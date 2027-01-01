@@ -3218,7 +3218,8 @@ DLLEXPORT int qore_pinned_path_unlink(const QorePinnedPath* pin, const char* nam
     \c QSEC_CREATE, and \c QSEC_DELETE too if a file has it, which the rename replaces (a link with the name is
     replaced itself, not the file that it reaches).  When no file had the new name at the check, the rename does not
     replace a file that got it since (with the call of the system that refuses to replace a file, where the system
-    and the file system have one) unless the policy allows its deletion too.  For an atomic write, a module writes a
+    and the file system have one) unless the policy allows its deletion too.  The policy must deny no path below either
+    of them (the file renamed can be a directory).  For an atomic write, a module writes a
     new file under a temporary name and renames it to the file of the path.
 
     @return 0 for OK, -1 for an error (an exception is raised, or \c errno is set; see qore_pinned_path_open())

@@ -38,6 +38,9 @@ module authors in `doxygen/lang/228_interruptible_io_module_guide.dox.tmpl` (`in
   a path, such as `/dev/stdout` of a process whose output is a pipe), so the rule for links does not depend on the
   file at the end of one; a module that replaces an open by name passes the flag.  With a policy the path is
   denied.
+- On macOS, the policy judges an entry of the pinned directory by its stored name (`q_policy_entry_name()`).  If that
+  name cannot be found out (several links of the file in the directory and a name that matches none of them, or
+  several links and a directory that cannot be read), the access is refused; without a policy, the name given is used.
 - The handle (`struct QorePinnedPath`) holds the pinned directory, the canonical directory, the access pinned, a
   reference to the policy manager and the generation of the work that pinned it (`runtime_get_thread_generation()`:
   unique in the process for a thread and for each work item of other code that a pooled thread runs, as Qore thread
@@ -58,6 +61,12 @@ module authors in `doxygen/lang/228_interruptible_io_module_guide.dox.tmpl` (`in
   are added.  A link met by an
   operation (`ELOOP`, `EMLINK` on FreeBSD) is a denial: "the path changed while it was checked" for the file of the
   path if it was not a link at the pin.  A FIFO or a device is not refused; the access check does not open the file.
+- A rename moves everything below a directory to other paths, and the rules of a policy are compared with paths.  The
+  checks of a rename therefore carry the internal flag `QSEC_PIN_TREE`: a path above a denied one is refused like an
+  access that is not allowed (`QoreFilesystemRules::checkRules()`), for the source and the target, by each policy in
+  force.  `symlink()` checks the path of the link in the same way.  The first check of `rename()` resolves a link at
+  the end of a path, so it leaves the flag out for a link; the check of the pinned entry has it.  For the file of the
+  path of a pin of the module API (name `nullptr`), the answer is taken at the pin (`move_denied`).
 - A rename to a name that no file had at the check uses the call that does not replace a file
   (`q_renameat_no_replace()` from `lib/ql_file.qpp`); if a file got the name since, its deletion is checked before it
   is replaced; without such a call the rename replaces it.

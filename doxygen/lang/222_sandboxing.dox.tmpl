@@ -5277,6 +5277,20 @@ sm.addFilesystemDeniedPath("/data/uploads/secrets");
 
     @note Denied paths always take precedence over allowed paths.
 
+    Rules are compared with paths, and a rename gives everything below a directory another path.  A directory that
+    contains a denied path can therefore not be renamed, and nothing can be renamed to a path that is above a denied
+    one (\c FILESYSTEM-ACCESS-DENIED).  For the same reason, no symbolic link can be made there.  A symbolic link that
+    leads to such a directory can be renamed, as this moves the link only.
+    @ref Qore::SandboxManager::isFilesystemTreeAccessAllowed() "SandboxManager::isFilesystemTreeAccessAllowed()" tells
+    code whether an access is allowed for a directory with everything below it.
+
+    Code with delete access to a place can move the files there to a place where it has create, delete and read access,
+    and read them there.  In a directory that does not distinguish the case of names, name the allowed paths, not the
+    denied ones, as a denied path may not match in another case.  On macOS, an operation on an entry of a directory,
+    such as a rename or a removal, is refused if the stored name of the entry cannot be found out, for example for a
+    file with several hard links in the same directory that is named with another case of a letter outside ASCII, or
+    for a file with several hard links in a directory that cannot be read.
+
     @subsection sandbox_fs_modes Access Mode Constants
 
     The following constants control filesystem access modes:

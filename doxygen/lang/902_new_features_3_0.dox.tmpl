@@ -482,10 +482,10 @@
     @ref Qore::InputStream::readNonBlock() "readNonBlock()" returns immediately (issue #8159).
 
     @par Filesystem Policy Query and the Mode of an Open File
-    @ref Qore::SandboxManager::isFilesystemAccessAllowed() "SandboxManager::isFilesystemAccessAllowed()" tells code
-    whether the filesystem policy in force for it allows an access to a path, and
-    @ref Qore::File::chmod() "File::chmod()" sets the mode of an open file
-    (<a href="https://github.com/qoretechnologies/qore/issues/8259">issue 8259</a>).
+    @ref Qore::SandboxManager::isFilesystemAccessAllowed() "SandboxManager::isFilesystemAccessAllowed()" and
+    @ref Qore::SandboxManager::isFilesystemTreeAccessAllowed() "SandboxManager::isFilesystemTreeAccessAllowed()" tell
+    code what the filesystem policy in force allows for a path and for a directory with everything below it, and
+    @ref Qore::File::chmod() "File::chmod()" sets the mode of an open file (issue #8259).
 
     @par Calls Confined to a Directory
     @ref Qore::SandboxManager::callWithFilesystemRoot() "SandboxManager::callWithFilesystemRoot()" confines the

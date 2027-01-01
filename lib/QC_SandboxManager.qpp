@@ -1011,6 +1011,43 @@ const QSEL_CODE_SAFETY = QSEL_CODE_SAFETY;
 const QSEL_TENANT_ISOLATION = QSEL_TENANT_ISOLATION;
 ///@}
 
+// returns true if the file-system policy in force allows the access (see SandboxManager::isFilesystemAccessAllowed())
+/* @param method the name of the method, for errors
+    @param flags 0 or QSEC_PIN_TREE
+*/
+static bool is_filesystem_access_allowed(const char* method, const QoreStringNode* path, int64 access_modes, int flags,
+        ExceptionSink* xsink) {
+    if (!access_modes || (access_modes & ~QSEC_ALL)) {
+        xsink->raiseException("SANDBOX-ARGUMENT-ERROR", "SandboxManager::%s(): invalid access modes " QLLD, method,
+            access_modes);
+        return false;
+    }
+    TempEncodingHelper npath(path, QCS_DEFAULT, xsink);
+    if (*xsink || q_check_path(**npath, "SANDBOX-PATH-ERROR", xsink)) {
+        return false;
+    }
+    QoreSandboxManagerHelper smh(QoreSandboxManagerHelper::Policy);
+    if (!smh) {
+        // no policy applies, so the access would not be checked
+        return true;
+    }
+    ExceptionSink xsink2;
+    // a question of the calling code: nothing is refused to it
+    QoreAccessProbe probe(xsink2);
+    if (smh->checkFilesystemAccess(npath->c_str(), (int)access_modes | flags, &xsink2)) {
+        return true;
+    }
+    // only a denial is the answer; any other error (the path cannot be resolved) is raised as for the operation
+    QoreValue err = xsink2.getExceptionErr();
+    QoreStringDataHelper err_str(err);
+    if (err_str && !strcmp(err_str.c_str(), "FILESYSTEM-ACCESS-DENIED")) {
+        xsink2.clear();
+        return false;
+    }
+    xsink->assimilate(xsink2);
+    return false;
+}
+
 //! Unified sandbox manager combining filesystem, network, and resource controls
 /** The SandboxManager class provides a unified interface for all
     sandboxing features including:
@@ -2125,6 +2162,9 @@ nothing SandboxManager::addFilesystemAllowedPath(string path, int access_modes) 
     @note Denied paths always take precedence over allowed paths.
     This allows for fine-grained "allow all except" patterns.
 
+    @note A directory that contains a denied path cannot be renamed, and nothing can be renamed to such a path
+    (\c FILESYSTEM-ACCESS-DENIED), as the rules are compared with paths.
+
     @note The path is canonicalized before it is stored; it does not have to exist yet.
 
     @throw SANDBOX-PATH-ERROR the path cannot be canonicalized
@@ -3114,35 +3154,42 @@ bool can_delete = SandboxManager::isFilesystemAccessAllowed("/var/spool/out/.tmp
     @since %Qore 3.0
 */
 static bool SandboxManager::isFilesystemAccessAllowed(string path, int access_modes) [dom=FILESYSTEM] {
-    if (!access_modes || (access_modes & ~QSEC_ALL)) {
-        xsink->raiseException("SANDBOX-ARGUMENT-ERROR", "SandboxManager::isFilesystemAccessAllowed(): invalid access "
-            "modes " QLLD, access_modes);
-        return QoreValue();
-    }
-    TempEncodingHelper npath(path, QCS_DEFAULT, xsink);
-    if (*xsink || q_check_path(**npath, "SANDBOX-PATH-ERROR", xsink)) {
-        return QoreValue();
-    }
-    QoreSandboxManagerHelper smh(QoreSandboxManagerHelper::Policy);
-    if (!smh) {
-        // no policy applies, so the access would not be checked
-        return true;
-    }
-    ExceptionSink xsink2;
-    // a question of the calling code: nothing is refused to it
-    QoreAccessProbe probe(xsink2);
-    if (smh->checkFilesystemAccess(npath->c_str(), (int)access_modes, &xsink2)) {
-        return true;
-    }
-    // only a denial is the answer; any other error (the path cannot be resolved) is raised as for the operation
-    QoreValue err = xsink2.getExceptionErr();
-    QoreStringDataHelper err_str(err);
-    if (err_str && !strcmp(err_str.c_str(), "FILESYSTEM-ACCESS-DENIED")) {
-        xsink2.clear();
-        return false;
-    }
-    xsink->assimilate(xsink2);
-    return QoreValue();
+    return is_filesystem_access_allowed("isFilesystemAccessAllowed", path, access_modes, 0, xsink);
+}
+
+//! Returns @ref True if the filesystem policy in force allows the given access to a path and everything below it
+/** As isFilesystemAccessAllowed(), but a path above a denied path (see addFilesystemDeniedPath()) is not allowed
+    either.  Only the rules of the policy are asked: the directory is not read, and what is below it does not have to
+    exist.
+    Code that renames or removes a directory as a whole uses it to know if it can do so before it changes anything.
+
+    Symbolic links below the path that lead to other directories are not considered.
+
+    @param path the path to check
+    @param access_modes the access, a combination of the @ref sandbox_fs_modes "QSEC_*" filesystem access modes;
+    all of them must be allowed
+
+    @return @ref True if the policy allows the access to the path and denies no path below it, or if no policy is in
+    force for the calling code; @ref False otherwise
+
+    @throw SANDBOX-PATH-ERROR the path cannot be resolved (for example, a component of it cannot be searched), as for
+    the operation; the path contains a NUL character (see @ref path_nul_characters)
+    @throw SANDBOX-ARGUMENT-ERROR \a access_modes is 0 or has bits that are not filesystem access modes
+
+    @note This method is in the \c FILESYSTEM @ref function_domains "functional domain": code restricted from the
+    file system cannot call it, but module code that such code calls can call it
+
+    @par Example:
+    @code{.py}
+bool can_remove = SandboxManager::isFilesystemTreeAccessAllowed("/var/spool/out/old", QSEC_DELETE);
+    @endcode
+
+    @see isFilesystemAccessAllowed()
+
+    @since %Qore 3.0
+*/
+static bool SandboxManager::isFilesystemTreeAccessAllowed(string path, int access_modes) [dom=FILESYSTEM] {
+    return is_filesystem_access_allowed("isFilesystemTreeAccessAllowed", path, access_modes, QSEC_PIN_TREE, xsink);
 }
 
 //! Registers a fixed privileged resource operation before entering sandbox execution

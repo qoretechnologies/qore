@@ -1,0 +1,467 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# test-platform: macos - renames and the resolution of paths under a file-system policy
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+# The rules of a file-system policy are compared with paths, and a rename gives everything below a directory another
+# path: a directory that contains a denied path cannot be renamed, and nothing can be renamed to a path above one.
+# SandboxManager::isFilesystemTreeAccessAllowed() answers the same question without a rename.
+
+%modern
+%no-child-restrictions
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+
+%requires QUnit
+%requires Util
+%requires FsUtil
+
+%exec-class SandboxRenameTreeTest
+
+class SandboxRenameTreeTest inherits QUnit::Test {
+    private {
+        #! the test directory
+        TmpDir tmp;
+        #! the directory of the test case, which the sandboxes allow
+        string dir;
+        #! the number of test directories
+        int count;
+    }
+
+    #! the code of the sandboxes: returns "ok" or the error and its description
+    const SandboxCode = '
+string sub run(string op, string from, string to) {
+    try {
+        if (op == "rename") {
+            rename(from, to);
+        } else if (op == "symlink") {
+            symlink(from, to);
+        } else {
+            rename_no_replace(from, to);
+        }
+        return "ok";
+    } catch (hash<ExceptionInfo> ex) {
+        return ex.err + ": " + ex.desc;
+    }
+}
+bool sub tree_allowed(string path, int modes) {
+    return SandboxManager::isFilesystemTreeAccessAllowed(path, modes);
+}
+bool sub allowed(string path, int modes) {
+    return SandboxManager::isFilesystemAccessAllowed(path, modes);
+}
+string sub nested(SandboxManager sm, string code_text, string op, string from, string to) {
+    Program p(PO_NEW_STYLE);
+    p.setSandboxManager(sm);
+    p.parse(code_text, "nested");
+    return p.callFunction("run", op, from, to);
+}
+bool sub nested_query(SandboxManager sm, string code_text, string path) {
+    Program p(PO_NEW_STYLE);
+    p.setSandboxManager(sm);
+    p.parse(code_text, "nested");
+    return p.callFunction("tree_allowed", path, QSEC_DELETE);
+}
+';
+
+    #! the rename functions
+    const Ops = ("rename", "rename_no_replace");
+
+    constructor() : QUnit::Test("sandbox rename of directory trees", "1.0", \ARGV) {
+        addTestCase("a directory that contains a denied path", \sourceTest());
+        addTestCase("a target above a denied path", \targetTest());
+        addTestCase("names that only begin alike", \prefixTest());
+        addTestCase("paths through links and links themselves", \linkTest());
+        addTestCase("names that end with a slash", \slashTest());
+        addTestCase("a symbolic link above a denied path", \symlinkTest());
+        addTestCase("names in another case", \caseTest());
+        addTestCase("a name that can be one of several links", \linkNameTest());
+        addTestCase("a denied path that does not exist", \missingTest());
+        addTestCase("a policy that allows by default", \defaultAllowTest());
+        addTestCase("other renames are allowed", \allowedTest());
+        addTestCase("two policies in force", \composedTest());
+        addTestCase("the query", \queryTest());
+        addTestCase("the query in a module of restricted code", \queryModuleTest());
+        addTestCase("FsUtil in restricted code", \fsUtilTest());
+        set_return_value(main());
+    }
+
+    globalSetUp() {
+        tmp = new TmpDir();
+    }
+
+    globalTearDown() {
+        delete tmp;
+    }
+
+    setUp() {
+        # the real path: the temporary directory can be reached through a link (macOS)
+        dir = realpath(tmp.path) + DirSep + "d" + ++count;
+        mkdir(dir);
+    }
+
+    #! Returns a policy that allows the directory of the test case but for the given paths below it
+    private SandboxManager getManager(softlist<string> denied) {
+        SandboxManager manager();
+        manager.setFilesystemDefaultPolicy(False);
+        manager.addFilesystemAllowedPath(dir, QSEC_ALL);
+        map manager.addFilesystemDeniedPath(path($1)), denied;
+        return manager;
+    }
+
+    #! Returns a Program with the given policy
+    private Program getSandbox(SandboxManager manager) {
+        Program p(PO_NEW_STYLE);
+        p.setSandboxManager(manager);
+        p.parse(SandboxCode, "sandbox");
+        return p;
+    }
+
+    #! Returns the path in the directory of the test case
+    private string path(string name) {
+        return dir + DirSep + name;
+    }
+
+    private createFile(string name, string data = "data") {
+        File f();
+        f.open2(path(name), O_CREAT | O_WRONLY | O_TRUNC, 0600);
+        f.write(data);
+    }
+
+    #! Checks that the rename is refused, and that the error does not name the denied path
+    private checkRefused(Program sandbox, string op, string from, string to, string denied_name = "secret") {
+        string label = sprintf("%s %s -> %s", op, from, to);
+        string rv = sandbox.callFunction("run", op, path(from), path(to));
+        assertRegex("^FILESYSTEM-ACCESS-DENIED: ", rv, label);
+        assertNRegex(denied_name, rv, label + ": the denied path is not named");
+    }
+
+    private checkOk(Program sandbox, string op, string from, string to) {
+        assertEq("ok", sandbox.callFunction("run", op, path(from), path(to)), sprintf("%s %s -> %s", op, from, to));
+    }
+
+    sourceTest() {
+        mkdir(path("a/b"), 0700, True);
+        createFile("a/b/secret");
+        Program sandbox = getSandbox(getManager("a/b/secret"));
+        foreach string op in (Ops) {
+            # the directory of the denied path, and one above it
+            checkRefused(sandbox, op, "a/b", "a/c");
+            checkRefused(sandbox, op, "a", "c");
+            # the same paths in other forms
+            checkRefused(sandbox, op, "a/b/", "a/c");
+            checkRefused(sandbox, op, "a/./b/../b", "a/c");
+            # the denied path itself
+            string rv = sandbox.callFunction("run", op, path("a/b/secret"), path("s"));
+            assertRegex("^FILESYSTEM-ACCESS-DENIED: ", rv);
+        }
+        assertEq("data", ReadOnlyFile::readTextFile(path("a/b/secret")));
+        assertFalse(path_exists(path("c")));
+        assertFalse(path_exists(path("a/c")));
+    }
+
+    targetTest() {
+        mkdir(path("src"));
+        createFile("src/secret", "own");
+        mkdir(path("there"));
+        Program sandbox = getSandbox(getManager(("there/secret", "new/sub/secret")));
+        foreach string op in (Ops) {
+            # the target exists (an empty directory, which rename() replaces), and does not exist
+            checkRefused(sandbox, op, "src", "there");
+            checkRefused(sandbox, op, "src", "new");
+            # a file cannot take the place of the directory either
+            checkRefused(sandbox, op, "src/secret", "new", "sub");
+        }
+        assertEq("own", ReadOnlyFile::readTextFile(path("src/secret")));
+        assertFalse(path_exists(path("there/secret")));
+        assertFalse(path_exists(path("new")));
+    }
+
+    prefixTest() {
+        map mkdir(path($1)), ("a", "ab", "abc");
+        createFile("ab/secret");
+        Program sandbox = getSandbox(getManager("ab/secret"));
+        checkOk(sandbox, "rename", "a", "a1");
+        checkOk(sandbox, "rename", "abc", "abc1");
+        checkOk(sandbox, "rename_no_replace", "a1", "a");
+        checkOk(sandbox, "rename_no_replace", "abc1", "abc");
+        checkRefused(sandbox, "rename", "ab", "x");
+        # a file beside the denied one
+        createFile("ab/secret2");
+        checkOk(sandbox, "rename", "ab/secret2", "ab/other");
+    }
+
+    linkTest() {
+        mkdir(path("real/sub"), 0700, True);
+        createFile("real/sub/secret");
+        symlink(path("real"), path("link"));
+        mkdir(path("src"));
+        Program sandbox = getSandbox(getManager("real/sub/secret"));
+        foreach string op in (Ops) {
+            checkRefused(sandbox, op, "link/sub", "x");
+            checkRefused(sandbox, op, "src", "link/sub");
+            # with a slash, the path names the directory
+            checkRefused(sandbox, op, "link/", "x");
+            checkRefused(sandbox, op, "src", "link/");
+            # a link that leads to such a directory is renamed itself
+            checkOk(sandbox, op, "link", "link2");
+            assertEq("SYMBOLIC-LINK", hlstat(path("link2")).type);
+            checkOk(sandbox, op, "link2", "link");
+        }
+        # a link is replaced as a link
+        symlink(path("real"), path("other"));
+        checkOk(sandbox, "rename", "other", "link");
+        assertTrue(is_file(path("real/sub/secret")));
+        # the rule names the path through the link
+        mkdir(path("real/two"));
+        createFile("real/two/secret");
+        sandbox = getSandbox(getManager("link/two/secret"));
+        checkRefused(sandbox, "rename", "real/two", "x");
+        checkOk(sandbox, "rename", "real/sub", "real/three");
+    }
+
+    #! a name that ends with a slash names a directory: a link there is not followed, and a file has no such name
+    slashTest() {
+        mkdir(path("plain"));
+        symlink(path("plain"), path("link"));
+        createFile("file");
+        Program sandbox = getSandbox(getManager("denied/secret"));
+        foreach string op in (Ops) {
+            checkOk(sandbox, op, "plain/", "moved/");
+            checkOk(sandbox, op, "moved", "plain");
+            foreach list<string> names in ((("link/", "x"), ("file/", "x"), ("file", "x/"), ("none/", "x"))) {
+                string rv = sandbox.callFunction("run", op, path(names[0]), path(names[1]));
+                assertRegex("^RENAME-ERROR: ", rv, sprintf("%s %y", op, names));
+            }
+            assertNothing(hlstat(path("x")));
+        }
+        # an existing target is reported first, as without the slash
+        mkdir(path("other"));
+        foreach list<string> names in ((("file", "plain/"), ("plain", "file/"), ("plain", "link/"), ("file/", "plain"),
+                ("link/", "file"), ("other/", "plain/"))) {
+            string rv = sandbox.callFunction("run", "rename_no_replace", path(names[0]), path(names[1]));
+            assertRegex("^PATH-EXISTS-ERROR: ", rv, sprintf("%y", names));
+        }
+        # an empty directory is replaced
+        checkOk(sandbox, "rename", "other/", "plain/");
+        assertNothing(hlstat(path("other")));
+        assertEq("SYMBOLIC-LINK", hlstat(path("link")).type);
+        assertTrue(is_dir(path("plain")));
+        assertTrue(is_file(path("file")));
+        foreach string name in (("new/", "plain/", "link/")) {
+            assertRegex("^SYMLINK-ERROR: ", sandbox.callFunction("run", "symlink", path("file"), path(name)), name);
+        }
+        assertNothing(hlstat(path("new")));
+    }
+
+    #! a link gives what is below its target a path below the link, as a rename does
+    symlinkTest() {
+        mkdir(path("mine"));
+        Program sandbox = getSandbox(getManager("new/secret"));
+        string rv = sandbox.callFunction("run", "symlink", path("mine"), path("new"));
+        assertRegex("^FILESYSTEM-ACCESS-DENIED: ", rv);
+        assertNRegex("secret", rv);
+        assertNothing(hlstat(path("new")));
+        checkOk(sandbox, "symlink", "mine", "new2");
+        assertEq("SYMBOLIC-LINK", hlstat(path("new2")).type);
+        # a link beside the denied path
+        mkdir(path("new"));
+        checkOk(sandbox, "symlink", "mine", "new/beside");
+        assertEq("SYMBOLIC-LINK", hlstat(path("new/beside")).type);
+        # a link above a path with an allow rule of its own
+        SandboxManager manager = getManager("new/secret");
+        manager.addFilesystemAllowedPath(path("up/down"), QSEC_READ);
+        checkOk(getSandbox(manager), "symlink", "mine", "up");
+        assertEq("SYMBOLIC-LINK", hlstat(path("up")).type);
+    }
+
+    #! names in another case, where the file system finds them
+    caseTest() {
+        mkdir(path("top"));
+        createFile("top/secret");
+        if (!is_dir(path("TOP"))) {
+            testSkip("the file system distinguishes names by case");
+        }
+        Program sandbox = getSandbox(getManager("top/secret"));
+        foreach string op in (Ops) {
+            checkRefused(sandbox, op, "TOP", "x");
+        }
+        assertTrue(is_file(path("top/secret")));
+    }
+
+    #! a file with two names in the directory, named with another case of a letter outside ASCII
+    linkNameTest() {
+        if (get_default_encoding() != "UTF-8") {
+            testSkip("the names need UTF-8");
+        }
+        if (PlatformOS != "Darwin") {
+            testSkip("stored names are judged on macOS only");
+        }
+        mkdir(path("top"));
+        createFile("top/Ä");
+        if (!is_file(path("top/ä"))) {
+            testSkip("the file system distinguishes names by case");
+        }
+        Program sandbox = getSandbox(getManager("z/secret"));
+        # the only name is found
+        checkOk(sandbox, "rename", "top/ä", "top/Ä");
+        assertEq(0, system(sprintf("ln '%s' '%s'", path("top/Ä"), path("top/other"))));
+        foreach string op in (Ops) {
+            checkRefused(sandbox, op, "top/ä", "x");
+            assertRegex("stored cannot be found out", sandbox.callFunction("run", op, path("top/ä"), path("x")));
+        }
+        assertTrue(is_file(path("top/Ä")));
+        # the stored name, and a name with another case of an ASCII letter, are clear
+        checkOk(sandbox, "rename", "top/OTHER", "y");
+        checkOk(sandbox, "rename", "top/Ä", "x");
+    }
+
+    missingTest() {
+        mkdir(path("a"));
+        Program sandbox = getSandbox(getManager("a/b/secret"));
+        foreach string op in (Ops) {
+            checkRefused(sandbox, op, "a", "c");
+        }
+        assertTrue(is_dir(path("a")));
+    }
+
+    defaultAllowTest() {
+        mkdir(path("a"));
+        createFile("a/secret");
+        mkdir(path("b"));
+        SandboxManager manager();
+        manager.setFilesystemDefaultPolicy(True);
+        manager.addFilesystemDeniedPath(path("a/secret"));
+        Program sandbox = getSandbox(manager);
+        foreach string op in (Ops) {
+            checkRefused(sandbox, op, "a", "c");
+        }
+        checkOk(sandbox, "rename", "b", "c");
+    }
+
+    allowedTest() {
+        mkdir(path("a/b"), 0700, True);
+        createFile("a/b/f");
+        createFile("old", "old");
+        mkdir(path("empty"));
+        Program sandbox = getSandbox(getManager("z/secret"));
+        # directories with all that is in them, also to another directory and over an empty one
+        checkOk(sandbox, "rename", "a/b", "c");
+        checkOk(sandbox, "rename_no_replace", "c", "a/d");
+        checkOk(sandbox, "rename", "a/d", "empty");
+        assertEq("data", ReadOnlyFile::readTextFile(path("empty/f")));
+        # files, also over another one
+        checkOk(sandbox, "rename", "empty/f", "old");
+        assertEq("data", ReadOnlyFile::readTextFile(path("old")));
+        # without a policy
+        rename(path("a"), path("z"));
+        assertTrue(is_dir(path("z")));
+    }
+
+    composedTest() {
+        mkdir(path("a"));
+        createFile("a/secret");
+        SandboxManager open = getManager(());
+        SandboxManager denying = getManager("a/secret");
+        foreach string op in (Ops) {
+            # the code of a Program that sandboxed code makes is governed by both policies
+            foreach list<auto> l in (((denying, open), (open, denying))) {
+                string rv = getSandbox(l[0]).callFunction("nested", l[1], SandboxCode, op, path("a"), path("b"));
+                assertRegex("^FILESYSTEM-ACCESS-DENIED: ", rv, op);
+                assertNRegex("secret", rv, op);
+                assertFalse(getSandbox(l[0]).callFunction("nested_query", l[1], SandboxCode, path("a")), op);
+            }
+        }
+        assertTrue(getSandbox(open).callFunction("nested_query", getManager(()), SandboxCode, path("a")));
+        assertEq("ok", getSandbox(open).callFunction("nested", getManager(()), SandboxCode, "rename", path("a"),
+            path("b")));
+    }
+
+    queryTest() {
+        mkdir(path("a/b"), 0700, True);
+        mkdir(path("ro"));
+        symlink(path("a"), path("link"));
+        SandboxManager manager = getManager(("a/b/secret", "missing/secret"));
+        Program sandbox = getSandbox(manager);
+        foreach string name in ("a", "a/b", "a/b/", "link/b", "link", "missing", "a/b/secret") {
+            assertFalse(sandbox.callFunction("tree_allowed", path(name), QSEC_DELETE), name);
+        }
+        # the path itself is allowed
+        assertTrue(sandbox.callFunction("allowed", path("a"), QSEC_DELETE));
+        foreach string name in ("ro", "a/c", "a/b/secre", "a/b/secret2", "none") {
+            assertTrue(sandbox.callFunction("tree_allowed", path(name), QSEC_ALL), name);
+        }
+        # outside of what is allowed, and a path above it
+        assertFalse(sandbox.callFunction("tree_allowed", dirname(dir), QSEC_READ));
+        # the access must be allowed
+        SandboxManager read_only();
+        read_only.setFilesystemDefaultPolicy(False);
+        read_only.addFilesystemAllowedPath(dir, QSEC_READ);
+        sandbox = getSandbox(read_only);
+        assertTrue(sandbox.callFunction("tree_allowed", path("a"), QSEC_READ));
+        assertFalse(sandbox.callFunction("tree_allowed", path("a"), QSEC_READ | QSEC_DELETE));
+        # no policy
+        assertTrue(SandboxManager::isFilesystemTreeAccessAllowed(path("a"), QSEC_ALL));
+        # invalid arguments; the modes have no other bits
+        foreach int modes in (0, 1 << 10, QSEC_READ | (1 << 29), -1) {
+            assertThrows("SANDBOX-ARGUMENT-ERROR", "isFilesystemTreeAccessAllowed",
+                \SandboxManager::isFilesystemTreeAccessAllowed(), (path("a"), modes));
+            assertThrows("SANDBOX-ARGUMENT-ERROR", "isFilesystemAccessAllowed",
+                \SandboxManager::isFilesystemAccessAllowed(), (path("a"), modes));
+        }
+        assertThrows("SANDBOX-PATH-ERROR", \SandboxManager::isFilesystemTreeAccessAllowed(),
+            (path("a") + "\0x", QSEC_READ));
+    }
+
+    queryModuleTest() {
+        createFile("RenameTreeQuery.qm", "%new-style
+module RenameTreeQuery {
+    version = \"1.0\";
+    desc = \"test module\";
+    author = \"test\";
+    url = \"https://qore.org\";
+    license = \"MIT\";
+}
+public namespace RenameTreeQuery {
+    public bool sub query(string path) {
+        return SandboxManager::isFilesystemTreeAccessAllowed(path, QSEC_DELETE);
+    }
+}
+");
+        mkdir(path("a"));
+        # code without the file system cannot load a module by its path: the host loads it first
+        Program host(PO_NEW_STYLE);
+        host.loadModule(path("RenameTreeQuery.qm"));
+        Program p(PO_NEW_STYLE | PO_NO_FILESYSTEM);
+        p.loadModule("RenameTreeQuery");
+        p.setSandboxManager(getManager("a/secret"));
+        # the code itself cannot call it
+        assertThrows("PARSE-EXCEPTION", "FILESYSTEM", \p.parse(),
+            ("sub f() { SandboxManager::isFilesystemTreeAccessAllowed(\"/x\", QSEC_READ); }", "direct"));
+        # the module's code can, under the policy of the caller
+        p.parse("bool sub ask(string path) { return query(path); }", "restricted");
+        assertFalse(p.callFunction("ask", path("a")));
+        assertTrue(p.callFunction("ask", path("b")));
+    }
+
+    fsUtilTest() {
+        mkdir(path("src"));
+        createFile("src/f", "new");
+        mkdir(path("dst"));
+        createFile("dst/secret", "kept");
+        createFile("dst/f", "old");
+        Program p(PO_NEW_STYLE | PO_NO_THREAD_CONTROL | PO_NO_PROCESS_CONTROL);
+        p.setSandboxManager(getManager("dst/secret"));
+        p.parse("%requires FsUtil
+            sub move(string from, string to) { move_path(from, to, True); }", "restricted");
+        # a directory that contains a denied path is not moved
+        assertThrows("FILESYSTEM-ACCESS-DENIED", \p.callFunction(), ("move", path("dst"), path("other")));
+        assertEq("kept", ReadOnlyFile::readTextFile(path("dst/secret")));
+        assertEq("old", ReadOnlyFile::readTextFile(path("dst/f")));
+        assertEq("new", ReadOnlyFile::readTextFile(path("src/f")));
+        assertFalse(path_exists(path("other")));
+        # another one is
+        p.callFunction("move", path("src"), path("other"));
+        assertEq("new", ReadOnlyFile::readTextFile(path("other/f")));
+    }
+}
