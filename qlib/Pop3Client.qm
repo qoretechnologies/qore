@@ -98,6 +98,9 @@ if (!h) {
     @section pop3client_relnotes Pop3Client Module Release Notes
 
     @subsection pop3client_v2_8 Pop3Client 2.8
+    - the clients of a POP3 connection use the \c logger, \c connect_timeout, \c io_timeout, \c max_mail_size and
+      \c max_response_size runtime options given to
+      @ref ConnectionProvider::AbstractConnection::get() "AbstractConnection::get()", which were ignored before
     - the size that the client uses for the value 0 of the \c max_response_size option is not raised by a higher limit
       of a connection's creator (see @ref ConnectionProvider::AbstractConnection::getClientLimits())
       (<a href="https://github.com/qoretechnologies/qore/issues/10305">issue 10305</a>)
@@ -3332,14 +3335,23 @@ public class Pop3Connection inherits ConnectionProvider::AbstractConnectionWithI
         execPollOperation(op, sprintf("pop3-ping:%s", name));
     }
 
+    #! The runtime options that replace the connection's own options for a client; see get()
+    /** @since %Pop3Client 2.8
+    */
+    const RuntimeOptions = ("logger", "connect_timeout", "io_timeout", "max_mail_size", "max_response_size");
+
     #! returns a @ref Pop3Client object
     /** @param connect if @ref True "True", then \c Pop3Client::Pop3Client::connect() is called
         @param rtopts runtime options for the connection
 
+        These runtime options replace the connection's own: \c logger, \c connect_timeout, \c io_timeout,
+        \c max_mail_size and \c max_response_size; other runtime options, such as credentials, are ignored
+
         @return a @ref Pop3Client object
     */
     private Pop3Client getImpl(bool connect = True, *hash<auto> rtopts) {
-        Pop3Client sc(url, opts + {"logger": logger});
+        # the target and the credentials are always the connection's own
+        Pop3Client sc(url, opts + {"logger": logger} + rtopts{RuntimeOptions});
         if (connect) {
             sc.connect();
         }

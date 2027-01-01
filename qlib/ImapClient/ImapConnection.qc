@@ -276,14 +276,23 @@ public class ImapConnection inherits ConnectionProvider::AbstractConnectionWithI
         execPollOperation(op, sprintf("imap-ping:%s", name));
     }
 
+    #! The runtime options that replace the connection's own options for a client; see get()
+    /** @since %ImapClient 1.10
+    */
+    const RuntimeOptions = ("logger", "connect_timeout", "io_timeout", "max_response_size");
+
     #! returns an @ref ImapClient::ImapClient "ImapClient" object
     /** @param connect if @ref True, \c ImapClient::connect() is called
         @param rtopts runtime options for the connection
 
+        These runtime options replace the connection's own: \c logger, \c connect_timeout, \c io_timeout and
+        \c max_response_size; other runtime options, such as credentials, are ignored
+
         @return an @ref ImapClient::ImapClient "ImapClient" object
     */
     private ImapClient getImpl(bool connect = True, *hash<auto> rtopts) {
-        ImapClient client(url, opts + {"logger": logger});
+        # the target and the credentials are always the connection's own
+        ImapClient client(url, opts + {"logger": logger} + rtopts{RuntimeOptions});
         if (connect) {
             client.connect();
         }

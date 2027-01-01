@@ -460,12 +460,9 @@ public class ConnectionClientLimitsTest inherits QUnit::Test {
                 assertEq(Limit, get(NOTHING, Limit, {h.opt: value}), label);
                 assertEq(Limit, create_object(h.cls, config).getConnectionOptions({h.opt: value}){h.opt}, label);
             }
-            # a negative number is left for the client, which refuses it; an IMAP connection makes its client without
-            # the runtime options
+            # a negative number is left for the client, which refuses it
             assertEq(-1, create_object(h.cls, config).getConnectionOptions({h.opt: -1}){h.opt}, h.cls);
-            if (h.cls != "SeenImapConnection") {
-                assertThrows(h.err, get, (NOTHING, Limit, {h.opt: -1}), h.cls + ": negative runtime option");
-            }
+            assertThrows(h.err, get, (NOTHING, Limit, {h.opt: -1}), h.cls + ": negative runtime option");
             # the client refuses these values with a limit too
             assertThrows(h.err, get, ({h.opt: 0}, Limit), h.cls + ": 0");
             assertThrows(h.err, get, ({h.opt: -1}, Limit), h.cls + ": negative");
