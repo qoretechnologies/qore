@@ -109,14 +109,14 @@ public:
     */
     DLLLOCAL QoreLazySharedBase(const ResolvedCallReferenceNode* builder, bool require_shared, ExceptionSink* xsink);
 
-    DLLLOCAL virtual void deref(ExceptionSink* xsink) {
+    DLLLOCAL virtual void deref(ExceptionSink* xsink) override {
         if (ROdereference()) {
             cleanup(xsink);
             delete this;
         }
     }
 
-    DLLLOCAL virtual void deref() {
+    DLLLOCAL virtual void deref() override {
         ExceptionSink xsink;
         deref(&xsink);
     }
