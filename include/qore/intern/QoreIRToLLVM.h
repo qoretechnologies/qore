@@ -583,7 +583,7 @@ private:
     bool lowerFunctionIntern(const QoreIRFunction& func, llvm::Module& module, std::string& error);
 
     //! Collects generic T/*T parameters eligible for two-body (entry test + cold ref slow body) lowering (qore#10312)
-    /** Returns empty unless @a func has at least one read or written T/*T parameter, stays within the size limit,
+    /** Returns empty unless @a func has at least one read or written T or *T parameter, stays within the size limit,
         and provably cannot introduce a reference into any such parameter inside the body (no reference-producing
         store, no lvalue-path write to the parameter, no closure/background capture, no \x address-of, no handlers).
     */
