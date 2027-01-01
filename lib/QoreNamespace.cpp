@@ -4779,7 +4779,6 @@ void qore_root_ns_private::parseCheckGlobalVarShadowedByQore(const QoreProgramLo
 
 AbstractCallReferenceNode* qore_root_ns_private::parseResolveCallReferenceIntern(
         UnresolvedProgramCallReferenceNode* fr) {
-    std::unique_ptr<UnresolvedProgramCallReferenceNode> fr_holder(fr);
     char* fname = fr->str;
 
     FunctionEntry* fe = parseFindFunctionEntryIntern(fname);
@@ -4802,6 +4801,8 @@ AbstractCallReferenceNode* qore_root_ns_private::parseResolveCallReferenceIntern
                     }
                 }
             }
+            // the caller replaces the unresolved reference with the one returned
+            fr->deref();
             return ref;
         }
         parse_error(*fr->loc, "parse options do not allow access to function '%s'; functional domain: %s%s", fname,
@@ -4811,7 +4812,7 @@ AbstractCallReferenceNode* qore_root_ns_private::parseResolveCallReferenceIntern
         parse_error(*fr->loc, "reference to function '%s()' cannot be resolved", fname);
     }
 
-    return fr_holder.release();
+    return fr;
 }
 
 static void get_params(const QoreListNode* params, QoreString& desc) {
