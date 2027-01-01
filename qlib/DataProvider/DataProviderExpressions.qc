@@ -1128,7 +1128,13 @@ const DpSourceOps = {
 };
 
 #! The arithmetic operators: in a condition, they have no result without all of their operands
-const DpArithmeticOps = {DP_OP_PLUS: True, DP_OP_MINUS: True, DP_OP_MULT: True, DP_OP_DIV: True};
+const DpArithmeticOps = {
+    DP_OP_PLUS: True,
+    DP_OP_MINUS: True,
+    DP_OP_MULT: True,
+    DP_OP_DIV: True,
+    DP_OP_MOD: True,
+};
 
 #! The other arguments that must have a value: in a condition, what is converted or measured is not 0 or empty text
 const DpValueArgPositions = {
@@ -1143,7 +1149,7 @@ const DpValueArgTypes = map {$1: True},
 
 #! Returns the positions of the arguments that an expression cannot be evaluated without
 list<int> sub dp_get_value_args(hash<DataProviderExpressionInfo> info) {
-    if (info.name == DP_OP_MULT || info.name == DP_OP_DIV) {
+    if (DpArithmeticOps{info.name}) {
         return ();
     }
     return map $#, info.args,
@@ -6347,7 +6353,9 @@ public const hash<auto> ExtendedExpressionImplementations = {
             "return_type_arg_priority": ("number", "float", "int"),
         },
         "impl": auto sub (hash<auto> rec, hash<DataProviderExpression> exp, *hash<auto> tc) {
-            return dp_mod(dp_eval_arg(rec, exp, 0, tc), dp_eval_arg(rec, exp, 1, tc));
+            auto arg0 = dp_eval_arg(rec, exp, 0, tc);
+            auto arg1 = dp_eval_arg(rec, exp, 1, tc);
+            return dp_no_result(tc, (arg0, arg1)) ? NOTHING : dp_mod(arg0, arg1);
         },
     },
 

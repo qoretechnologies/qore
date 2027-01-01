@@ -861,6 +861,24 @@ class DataProviderExpressionsTest inherits QUnit::Test {
         assertEq(1, eval_expr("mod", (10, 3)));
         assertEq(0, eval_expr("mod", (10, 5)));
         assertEq(2, eval_expr("mod", (17, 5)));
+
+        # mod follows the missing-values rule in conditions (#10434)
+        assertEq((), AbstractDataProvider::GenericExpressionImplementations{DP_OP_MOD}.value_args);
+        foreach hash<auto> rec in (({"a": NOTHING, "b": 2}, {"a": 2, "b": NOTHING}, {"a": NULL, "b": 2},
+                {"a": 2, "b": NULL})) {
+            hash<DataProviderExpression> cond = <DataProviderExpression>{
+                "exp": DP_SEARCH_OP_EQ,
+                "args": (
+                    <DataProviderExpression>{
+                        "exp": DP_OP_MOD,
+                        "args": (<DataProviderFieldReference>{"field": "a"},
+                            <DataProviderFieldReference>{"field": "b"}),
+                    },
+                    0,
+                ),
+            };
+            assertFalse(AbstractDataProvider::evalGenericExpressionValue(rec, cond));
+        }
     }
 
     newStringTests() {
