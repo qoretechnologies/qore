@@ -91,14 +91,10 @@
     @ref url_parse_modes and @ref porting_3_0_urls "URLs and Redirects".
 
     @par Transactions Report More Errors
-    A failed commit ends the transaction, so repeat all of its work; a connection lost in a commit or rollback raises an
-    error; and a PostgreSQL commit fails if one of its statements failed. Without autocommit, an
-    @ref Qore::SQL::SQLStatement "SQLStatement" starts a transaction on the server, so its writes need a commit. See
-    @ref porting_3_0_sql "Databases and SQL".
-
-    @par A Transaction That Is Lost With Its Connection Must Be Rolled Back
-    If the connection is lost in a transaction, later calls of the thread raise \c DATASOURCE-TRANSACTION-LOST until it
-    calls \c rollback(); then repeat the whole transaction. See @ref porting_3_0_sql "Databases and SQL".
+    A failed commit ends the transaction, so repeat all of its work; a PostgreSQL commit fails if a statement failed.
+    After a transaction loses its connection, calls raise \c DATASOURCE-TRANSACTION-LOST until \c rollback(). Without
+    autocommit, an @ref Qore::SQL::SQLStatement "SQLStatement" starts a transaction on the server, so its writes need a
+    commit. See @ref porting_3_0_sql "Databases and SQL".
 
     @par CSV Data Follows RFC 4180
     @ref csvutilintro "CsvUtil" doubles quotes to escape them and reads a backslash as an ordinary character. Set the

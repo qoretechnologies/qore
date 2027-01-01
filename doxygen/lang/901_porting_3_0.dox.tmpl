@@ -1782,8 +1782,10 @@
     If the connection is lost in a transaction, the later calls of the thread for the same
     @ref Qore::SQL::Datasource "Datasource", @ref Qore::SQL::DatasourcePool "DatasourcePool" or
     @ref Qore::SQL::SQLStatement "SQLStatement" raise \c DATASOURCE-TRANSACTION-LOST until the thread calls
-    \c rollback(), so a part of the transaction is never committed alone. A \c commit() raises the exception once and
-    ends the transaction as well. \c inTransaction() and \c currentThreadInTransaction() return @ref True until then.
+    \c rollback(), so a part of the transaction is never committed alone.
+
+    A \c commit() raises the exception once and ends the transaction as well. \c inTransaction() and
+    \c currentThreadInTransaction() return @ref True until then.
 
     Code that rolls back after an error, for example with @ref on_error, needs no change. Code that catches the error of
     the lost connection and goes on must call \c rollback() first and repeat the whole transaction. The exception's

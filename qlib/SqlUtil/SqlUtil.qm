@@ -45,7 +45,7 @@
 # enable all warnings
 
 module SqlUtil {
-    version = "3.44";
+    version = "3.45";
     desc = "user module for working with SQL data";
     author = "David Nichols <david@qore.org>";
     url = "http://qore.org";
@@ -893,6 +893,11 @@ SandboxManager::transferObjectToProgram(ds, tenant_pgm);
 */
 /** @page sqlutil_relnotes Release Notes for the SqlUtil Module
 
+    @section sqlutilv3_45 SqlUtil v3.45
+    - @ref SqlUtil::RestartableTransaction "RestartableTransaction" and
+      @ref SqlUtil::get_restart_transaction_reason() "get_restart_transaction_reason()" recognize a transaction that was
+      lost with its connection with every driver
+
     @section sqlutilv3_44 SqlUtil v3.44
     - added support for the \c statement_time database clock expression, which reads the clock no earlier than the
       start of the statement (see @ref sqlutil_statement_time;
@@ -913,9 +918,6 @@ SandboxManager::transferObjectToProgram(ds, tenant_pgm);
       @ref SqlUtil::AbstractTable::getInsertArgs() "AbstractTable::getInsertArgs()" and \c isRowByRowInsert(), so bulk
       insert operations bind the right returning placeholder types and handle row-by-row insert shapes consistently
       across blocks
-    - @ref SqlUtil::RestartableTransaction "RestartableTransaction" and
-      @ref SqlUtil::get_restart_transaction_reason() "get_restart_transaction_reason()" recognize a transaction that was
-      lost with its connection with every driver
 
     @section sqlutilv3_42 SqlUtil v3.42
     - added @ref SqlUtil::AbstractTable::describeForeignConstraints() "AbstractTable::describeForeignConstraints()"

@@ -212,7 +212,7 @@ public bool sub is_commit_outcome_unknown(hash<ExceptionInfo> ex) {
     - SqlUtil 3.2
     - SqlUtil 3.25 added the \a restart_unknown_commit parameter, and has no diagnostic for an unknown outcome of a
       commit without it
-    - SqlUtil 3.43 added the diagnostic for a transaction that was lost with its connection
+    - SqlUtil 3.45 added the diagnostic for a transaction that was lost with its connection
 */
 public *string sub get_restart_transaction_reason(string driver,
         hash<ExceptionInfo> ex, bool restart_unknown_commit = False) {
