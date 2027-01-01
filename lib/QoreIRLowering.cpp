@@ -13083,7 +13083,10 @@ void QoreIRLowering::releaseOwnScopeCompoundOperand(const QoreValue& lvalue, con
         right_needs_release = !isLocalNonClosureVar(rvar)
             || (rvar->getTypeInfo() && QoreTypeInfo::isReference(rvar->getTypeInfo()));
     } else if (right_expr.getType() == NT_SELF_VARREF || right_expr.getType() == NT_CLASS_VARREF
-            || qore_ir_expr_gives_owned_value(right_expr)) {
+            || qore_ir_expr_gives_owned_value(right_expr)
+            // a new call reference, which holds the value of a pseudo-method, such as the list in \f().size(); it is
+            // no value for qore_ir_expr_is_temporary(), which also decides on arguments and elements of literals
+            || dynamic_cast<const ParseObjectMethodReferenceNode*>(right_expr.getInternalNode())) {
         right_needs_release = true;
     }
     if (right_needs_release) {
