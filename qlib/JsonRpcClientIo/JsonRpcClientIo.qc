@@ -37,7 +37,7 @@ public namespace JsonRpcClientIo {
     @code{.py}
 JsonRpcClientIo client("http://localhost:8080/JSON");
 hash<auto> result = client.call("system.listMethods");
-printf("methods: %N\n", result);
+printf("methods: %Y\n", result);
 client.close();
     @endcode
 
