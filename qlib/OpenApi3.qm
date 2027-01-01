@@ -52,7 +52,7 @@ module OpenApi3 {
     # OpenApi3Schema::setTimeZoneLocaleImpl() and getTimeZoneLocaleImpl() call set_thread_tz() and get_thread_tz();
     # the public entry points on AbstractRestSchemaValidator declare [dom=LOCALE_CONTROL]
     domains = "LOCALE_CONTROL";
-    version = "1.24";
+    version = "1.27";
     desc = "OpenApi3 module providing functionality for OpenApi 3 schema definitions";
     author = "David Nichols <david@qore.org>";
     url = "http://qore.org";
@@ -575,6 +575,10 @@ OpenApi3Schema doc = OpenApi3Loader::fromFile(path, {
 */
 /** @page openapi3_relnotes OpenApi3 Module Release Notes
 
+
+    @section openapi3_1_27 OpenApi3 v1.27
+    - @ref OperationObject::getRequestBody() sends an array for \c application/x-ndjson as one JSON value
+      per line, including a final newline for a nonempty array
 
     @section openapi3_1_24 OpenApi3 v1.24
     - added @ref OpenApi3::ParameterObject::serializePathValue() "ParameterObject::serializePathValue()" and
@@ -5025,7 +5029,10 @@ public class OperationObject inherits ObjectBase, ParameterGroup, RestSchemaVali
     }
 
     #! Processes a generated request
-    /** @param pio the path item object
+    /** For an array sent as \c application/x-ndjson each element is encoded as compact JSON followed by
+        a newline. An empty array sends zero bytes.
+
+        @param pio the path item object
         @param body the request body
         @param headers reference to headers
         @param freeform if \c True, allow freeform validation (optional)
@@ -5065,6 +5072,15 @@ public class OperationObject inherits ObjectBase, ParameterGroup, RestSchemaVali
         if (ct == MimeTypeFormUrlEncoded && body.typeCode() == NT_HASH) {
             headers."Content-Type" = ct;
             return getFormUrlEncodedBody(body, content_encoding{ct});
+        }
+
+        if (ct == "application/x-ndjson" && body.typeCode() == NT_LIST) {
+            headers."Content-Type" = ct;
+            string lines = "";
+            foreach auto item in (body) {
+                lines += make_json(item) + "\n";
+            }
+            return lines;
         }
 
         if (MimeDataTypes{ct}) {
