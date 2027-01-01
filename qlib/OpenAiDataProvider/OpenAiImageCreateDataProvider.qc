@@ -64,7 +64,7 @@ public class OpenAiImageCreateDataProvider inherits OpenAiDataProviderCommon {
         @return the response to the request
     */
     private auto doRequestImpl(auto req, *hash<auto> request_options) {
-        # make the request and hardcode a base64-encoded JSON response
+        # GPT image models always return base64 and reject the legacy response_format parameter.
         if (req.model !~ /^gpt-image-/) {
             req.response_format = "b64_json";
         }

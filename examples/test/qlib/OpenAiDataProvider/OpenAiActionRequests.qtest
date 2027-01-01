@@ -51,7 +51,7 @@ public class OpenAiActionRequests inherits QUnit::Test {
         }});
         foreach hash<auto> item in (cases()) {
             hash<auto> row = item;
-            addTestCase(row.name, sub () { checkAction(root, handler, row); });
+            addTestCase(row.label ?? row.name, sub () { checkAction(root, handler, row); });
         }
         set_return_value(main());
     }
@@ -372,6 +372,16 @@ public class OpenAiActionRequests inherits QUnit::Test {
                     "model": "gpt-4o",
                 },
                 "bad": ({"id": ""}, {"id": " "}, {"id": "."}, {"id": ".."}),
+            },
+            {
+                "label": "create-image legacy format",
+                "name": "create-image",
+                "input": {"model": "dall-e-2", "n": 1, "prompt": "A hill"},
+                "method": "POST",
+                "path": "images/generations",
+                "body": {"model": "dall-e-2", "n": 1, "prompt": "A hill", "response_format": "b64_json"},
+                "reply": {"created": 1700000000, "data": ({"b64_json": "YQ=="},)},
+                "expected": {"created": 1700000000, "data": ({"b64_json": "YQ=="},)},
             },
             {
                 "name": "create-image",
