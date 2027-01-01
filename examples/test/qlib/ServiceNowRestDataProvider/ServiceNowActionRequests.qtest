@@ -24,12 +24,14 @@ class TableHandler inherits AbstractHttpRequestHandler {
         list<hash<auto>> calls = ();
         string fail_method;
         bool empty;
+        int arrivals = 0;
     }
 
     hash<HttpResponseInfo> handleRequest(hash<auto> cx, hash<auto> hdr, *data body) {
         if (TestConnectionCount::foreignTcpRequest(cx)) {
             return <HttpResponseInfo>{"code": 404};
         }
+        ++arrivals;
         list<string> parts = hdr.path.split("?");
         hash<auto> query = {};
         if (parts[1]) {
@@ -50,7 +52,7 @@ class TableHandler inherits AbstractHttpRequestHandler {
             return <HttpResponseInfo>{"code": 204};
         }
         return answer(hdr.method == "POST" ? 201 : 200, empty ? {} :
-            {"result": {"sys_id": "00000000000000000000000000000001", "short_description": "Paper"}});
+            {"result": {"sys_id": "00000000000000000000000000000001", "short_description": hdr.method == "PATCH" ? "Pen" : "Paper"}});
     }
 
     static hash<HttpResponseInfo> answer(int status, hash<auto> payload) {
@@ -145,9 +147,11 @@ class ServiceNowActionRequests inherits QUnit::Test {
 
         handler.calls = ();
         handler.fail_method = "";
+        int before = handler.arrivals;
         assertThrows(row.op == DPAT_CREATE ? "CREATE-RECORD-ERROR" : "SEARCH-OPTION-ERROR",
             sub () { call({"unknown_option": True}); });
         assertEq(0, handler.calls.size());
+        assertEq(before, handler.arrivals);
 
         if (row.method == "GET") {
             auto limited = call({"limit": 1});
