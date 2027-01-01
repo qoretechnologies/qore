@@ -273,6 +273,22 @@ public class DiagModuleCliTest inherits QUnit::Test {
         assertEq(0, rw_cf.rc, "separated .qc warning on code-frames rc 0");
         assertRegex("WarnHelper\\.qc:4:", rw_cf.stderr);
         assertRegex("int unused;", rw_cf.stderr);
+
+        # %disable-warning in .qm suppresses CLI-enabled warning in sibling .qc files too
+        writeFile(wqm,
+            "%new-style\n"
+            "%strict-args\n"
+            "%require-types\n"
+            "%disable-warning unreferenced-variable\n"
+            "module WarnSepMod {\n"
+            "    version = \"1.0\";\n"
+            "    desc = \"separated warning test module\";\n"
+            "    author = \"Test\";\n"
+            "    url = \"https://qore.org\";\n"
+            "}\n");
+        hash<auto> rw_dis = runCmd("--enable-warning=unreferenced-variable --diag-format=json " + shellQuote(wqm));
+        assertEq(0, rw_dis.rc, "separated .qc %disable-warning json rc 0");
+        assertEq("[]", trim(rw_dis.stdout), "separated .qc %disable-warning suppresses CLI warning");
     }
 
     testSameSourceAsQr() {

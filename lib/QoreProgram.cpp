@@ -2428,8 +2428,9 @@ void qore_parse_module_file_for_diagnostics(QoreProgram& pgm, const char* path, 
             return;
         }
 
+        pgm.setWarningMask(warning_mask);
         qore_program_private::get(pgm)->parsePending(main_source, path, xsink, wsink, warning_mask);
-        int commit_warn_mask = warning_mask | qore_program_private::getModuleFileWarningMask(&pgm);
+        int commit_warn_mask = qore_program_private::getModuleFileWarningMask(&pgm);
 
         // If this is a separated module (ParentDir/ParentDir.qm), also parse sibling .qc/.ql files
         if (!*xsink) {
