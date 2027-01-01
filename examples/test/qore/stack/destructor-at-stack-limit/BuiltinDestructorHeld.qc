@@ -54,10 +54,10 @@ class BuiltinDestructorHeldBase inherits QUnit::Test {
         timeout_cmd = trim(ENV.QORE_TIMEOUT_EXECUTABLE ?? backquote(
             "command -v timeout 2>/dev/null || command -v gtimeout 2>/dev/null || true"));
         foreach string cls in (Classes) {
-            addPartCase(1, "ast mode, " + cls, \heldTest(), "ast", cls);
-            addPartCase(1, "ir mode, " + cls, \heldTest(), "ir", cls);
-            addPartCase(2, "jit mode, " + cls, \heldTest(), "jit", cls);
-            addPartCase(3, "tiered mode, " + cls, \heldTest(), "tiered", cls);
+            addPartCase(1, "ast mode, " + cls, \heldTest(), ("ast", cls));
+            addPartCase(1, "ir mode, " + cls, \heldTest(), ("ir", cls));
+            addPartCase(2, "jit mode, " + cls, \heldTest(), ("jit", cls));
+            addPartCase(3, "tiered mode, " + cls, \heldTest(), ("tiered", cls));
         }
         set_return_value(main());
     }
@@ -69,9 +69,9 @@ class BuiltinDestructorHeldBase inherits QUnit::Test {
     }
 
     #! adds a case if it is in the part that this test runs: each case is in one part, and each part is a test
-    private addPartCase(int case_part, string name, code call, string mode, string cls) {
+    private addPartCase(int case_part, string name, code call, *softlist<auto> args) {
         if (case_part == part) {
-            addTestCase(name, call, (mode, cls));
+            addTestCase(name, call, args);
         }
     }
 
