@@ -1,0 +1,110 @@
+#!/usr/bin/env qore
+# Copyright 2026 Qore Technologies, s.r.o. SPDX-License-Identifier: MIT
+
+%modern
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+%requires QoreLlmTypes
+%exec-class RequestHelpersTest
+
+class OfflineProvider inherits AbstractLlmProvider {
+    constructor(hash<LlmBackendConfig> config) : AbstractLlmProvider(config) {
+    }
+
+    string getMode() {
+        return "callback";
+    }
+
+    hash<LlmCompletionResult> complete(string system_prompt, string user_prompt,
+            *hash<auto> schema, *hash<LlmRequestOptions> opts) {
+        throw "UNEXPECTED-CALL", "No completion expected";
+    }
+
+    hash<ChatResponse> chat(list<hash<ChatMessage>> messages, *list<hash<ToolDefinition>> tools,
+            *hash<LlmRequestOptions> opts) {
+        throw "UNEXPECTED-CALL", "No chat expected";
+    }
+}
+
+class RequestHelpersTest inherits QUnit::Test {
+    constructor() : Test("RequestHelpersTest", "1.0") {
+        addTestCase("Explicit false and zero override defaults for one call", \overrides());
+        addTestCase("A cancelled request reports the reason supplied by its caller", \cancelled());
+        addTestCase("Operation tasks see their own operation and share cancellation with the caller", \operation());
+        addTestCase("Shutdown drains accepted tasks and refuses new ones", \dispatch());
+        set_return_value(main());
+    }
+
+    private overrides() {
+        OfflineProvider provider(<LlmBackendConfig>{"mode": "callback", "disable_reasoning": True,
+            "max_retries": 7});
+        hash<LlmRequestOptions> opts = <LlmRequestOptions>{"disable_reasoning": False, "max_retries": 0};
+        assertFalse(provider.getRequestDisableReasoning(opts));
+        assertEq(0, provider.getRequestMaxRetries(opts));
+        assertEq(0, provider.getRequestRateLimitRetries(opts));
+        opts.rate_limit_retries = 2;
+        assertEq(2, provider.getRequestRateLimitRetries(opts));
+        assertEq(0, provider.getRequestMaxRetries(opts));
+        assertTrue(provider.getRequestDisableReasoning(NOTHING));
+        assertEq(7, provider.getRequestMaxRetries(NOTHING));
+        assertEq(7, provider.getRequestRateLimitRetries(NOTHING));
+        OfflineProvider neutral(<LlmBackendConfig>{"mode": "callback"});
+        assertNothing(neutral.getRequestDisableReasoning(NOTHING));
+    }
+
+    private cancelled() {
+        OfflineProvider provider(<LlmBackendConfig>{"mode": "callback"});
+        hash<LlmRequestOptions> opts = <LlmRequestOptions>{"cancellation": new LlmCancellation()};
+        assertNothing(provider.getRequestCancelledError(NOTHING));
+        assertNothing(provider.getRequestCancelledError(opts));
+        opts.cancellation.cancel("stop here");
+        hash<ExceptionInfo> ex = provider.getRequestCancelledError(opts);
+        assertEq("LLM-CANCELLED", ex.err);
+        assertTrue(ex.desc.contains("stop here"));
+    }
+
+    private operation() {
+        LlmThreadPoolExecutor pool();
+        on_exit {
+            pool.shutdown();
+        }
+        hash<LlmAsyncCallOptions> config = <LlmAsyncCallOptions>{"executor": pool};
+        hash<LlmRequestOptions> opts = <LlmRequestOptions>{};
+        LlmAsyncOperation op = LlmAsyncOperation::forCall(\opts, config);
+        assertFalse(opts.cancellation.isCancelled());
+        assertFalse(op.inTask());
+        op.post(sub () {
+            op.complete(op.inTask());
+        });
+        assertTrue(op.get(5s));
+        assertFalse(op.inTask());
+
+        LlmCancellation supplied();
+        opts.cancellation = supplied;
+        LlmAsyncOperation second = LlmAsyncOperation::forCall(\opts, config);
+        second.cancel("done");
+        assertTrue(supplied.isCancelled());
+        second.post(sub () {
+            supplied.check();
+            second.complete(False);
+        });
+        assertThrows("LLM-CANCELLED", \second.get(), 5s);
+    }
+
+    private dispatch() {
+        LlmThreadPoolExecutor pool();
+        Queue results();
+        code<nothing()> task = sub () {
+            results.push("ran");
+        };
+        code<nothing(hash<ExceptionInfo>)> failed = sub (hash<ExceptionInfo> ex) {
+            results.push(ex.err);
+        };
+        pool.executeWithErrorCallback(task, failed);
+        pool.shutdown();
+        assertEq(1, results.size());
+        assertEq("ran", results.get());
+        assertThrows("LLM-ASYNC-EXECUTOR-ERROR", \pool.executeWithErrorCallback(), (task, failed));
+        assertEq(0, results.size());
+    }
+}
