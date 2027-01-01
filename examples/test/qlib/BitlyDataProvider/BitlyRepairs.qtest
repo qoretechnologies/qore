@@ -201,6 +201,33 @@ public class BitlyRepairsTest inherits QUnit::Test {
         assertEq((string(get_epoch_seconds(date("2026-02-01T00:00:00Z"))),), by_key.created_before,
             "ISO 8601 created_before converted to Unix epoch seconds");
         assertEq(("1700000000",), by_key.modified_after, "numeric Unix epoch seconds passed through unchanged");
+
+        # Date with explicit numeric timezone offset (+02:00) and date without timezone
+        handler.requests = ();
+        handler.queued_responses = ({"code": 200, "body": {"links": ()}},);
+        list<hash<auto>> tz_recs = map $1, dp.searchRecords(NOTHING, {
+            "group_guid": "Bg123",
+            "created_after": "2026-01-15T14:30:00+02:00",
+            "created_before": "2026-01-15T12:30:00",
+        });
+        assertEq(0, tz_recs.size());
+        assertEq(1, handler.requests.size());
+        hash<string, list<string>> tz_by_key = {};
+        foreach list<string> kv in (parseQueryPairs(handler.requests[0].query)) {
+            push tz_by_key{kv[0]}, kv[1];
+        }
+        assertEq(("1768480200",), tz_by_key.created_after, "ISO 8601 with +02:00 offset converted to UTC epoch");
+        assertEq((string(get_epoch_seconds(date("2026-01-15T12:30:00"))),), tz_by_key.created_before,
+            "ISO 8601 without timezone converted to local epoch");
+
+        # Invalid timestamps are refused before any HTTP request (even without group_guid)
+        foreach string bad in (("not-a-date", "2026-02-30", "2026-13-01", "P1D", "2026-01-15extra")) {
+            handler.requests = ();
+            assertThrows("BITLY-INVALID-DATE", "created_after", sub () {
+                dp.searchRecords(NOTHING, {"created_after": bad});
+            }, NOTHING, sprintf("invalid timestamp %y refused", bad));
+            assertEq(0, handler.requests.size(), sprintf("invalid timestamp %y sent no HTTP request", bad));
+        }
     }
 
     qrCodeUpdateAndResponseTest() {
