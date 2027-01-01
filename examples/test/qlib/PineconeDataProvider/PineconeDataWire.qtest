@@ -1,0 +1,202 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+# SPDX-License-Identifier: MIT
+# test-platform: macos - schema action requests over loopback HTTP
+
+%modern
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+%requires HttpServerUtil
+%requires HttpServer
+%requires RestClientIo
+%requires DataProvider
+%requires RestSchemaActions
+%requires PineconeDataProvider
+%requires json
+%requires ../../TestConnectionCount.qm
+%exec-class PineconeDataWire
+
+# The test index belongs to the local recorder. No discovery or remote connection is needed.
+class RecorderIndexRouter inherits RestSchemaHostRouter {
+    public {
+        *string requested;
+    }
+
+    constructor(RestClient::AbstractRestClient client) : RestSchemaHostRouter(client) {
+    }
+
+    RestClient::AbstractRestClient getClient(hash<RestSchemaHostSourceInfo> src, string key, code<string()> resolve) {
+        requested = key;
+        return getParentClient();
+    }
+}
+
+# A successful reply (including empty 202), then the documented 500.
+class PineconeDataHandler inherits AbstractHttpRequestHandler {
+    public {
+        Queue requests();
+    }
+    private {
+        int status;
+        *string response;
+    }
+
+    constructor(int code, auto answer) {
+        status = code;
+        if (exists answer) {
+            response = make_json(answer);
+        }
+    }
+
+    hash handleRequest(hash cx, hash hdr, *data body) {
+        if (TestConnectionCount::foreignTcpRequest(cx)) {
+            return <HttpResponseInfo>{"code": 404};
+        }
+        string content = hdr."content-type" ?? hdr."Content-Type" ?? "";
+        requests.push({"method": hdr.method, "path": cx.raw_path,
+            "version": hdr."x-pinecone-api-version" ?? hdr."X-Pinecone-Api-Version",
+            "body": body ? parse_json(body.toString()) : NOTHING, "content": content});
+        int code = status;
+        status = 500;
+        if (code == 500) {
+            if (cx.raw_path.startsWith("/vectors/") || cx.raw_path == "/query"
+                    || cx.raw_path == "/describe_index_stats"
+                    || (cx.raw_path.startsWith("/namespaces") && cx.raw_path.find("/documents/") < 0)) {
+                return makeResponse(500, make_json({"code": 13, "message": "synthetic failure"}),
+                    {"Content-Type": "application/json"});
+            }
+            return makeResponse(500, make_json({"status": 500, "error": {"code": "INTERNAL",
+                "message": "synthetic failure"}}), {"Content-Type": "application/json"});
+        }
+        return response ? makeResponse(code, response, {"Content-Type": "application/json"})
+            : makeResponse(code, NOTHING);
+    }
+}
+
+class PineconeDataWire inherits QUnit::Test {
+    constructor() : Test("Pinecone collections and data", "1.0", \ARGV) {
+        foreach hash<auto> row in (cases()) {
+            registerCase(row);
+        }
+        set_return_value(main());
+    }
+
+    # Each closure must retain its own row after registration.
+    private registerCase(hash<auto> row) {
+        addTestCase(row.name, sub () { check(row); });
+    }
+
+    private check(hash<auto> row) {
+        HttpServer server(<HttpServerOptionInfo>{});
+        on_exit delete server;
+        PineconeDataHandler handler(row.status, row.answer);
+        server.setDefaultHandler("test", handler);
+        int port = server.addListener(<HttpListenerOptionInfo>{"node": "127.0.0.1", "service": 0}).port;
+        RestClientIo::RestClientIo client({"url": sprintf("http://127.0.0.1:%d", port),
+            "http_version": "1.1", "headers": {"X-Pinecone-Api-Version": "2026-07"}});
+        RecorderIndexRouter router(client);
+        RestSchemaActionSet actions = row.options.index ? PineconeSchema::getDataActionSet()
+            : PineconeSchema::getControlActionSet();
+        RestSchemaActionDataProvider provider(actions, actions.getOperationEx(row.name), client, router);
+        auto answer = provider.doRequest(row.options);
+        hash<auto> req = handler.requests.get(5s);
+        assertEq(row.options.index, router.requested);
+        assertEq(row.method, req.method);
+        assertEq(row.path, req.path);
+        assertEq("2026-07", req.version);
+        if (exists row.body) {
+            assertTrue(req.content.startsWith("application/json"));
+        }
+        assertEq(row.body, req.body);
+        assertEq(row.answer, answer);
+        auto action = DataProviderActionCatalog::getAppActionEx("Pinecone", row.name);
+        if (exists row.answer) {
+            # JSON fractions arrive as floats. The catalog declares these fields as numbers.
+            hash<auto> expected = row.answer;
+            switch (row.name) {
+                case "query-vectors":
+                    expected.matches[0].score = number(0.75);
+                    break;
+                case "fetch-vectors":
+                case "fetch-vectors-by-metadata":
+                    expected.vectors.v1.values = (number(0.25), number(0.75));
+                    break;
+                case "search-records":
+                    expected.result.hits[0]._score = number(0.75);
+                    break;
+                case "search-documents":
+                    expected.matches[0]._score = number(0.75);
+                    break;
+            }
+            assertEq(expected, action.output_type.acceptsValue(answer));
+        } else {
+            assertNothing(action.output_type);
+        }
+        assertThrows("REST-RESPONSE-ERROR", \provider.doRequest(), (row.options,));
+        assertEq(row.path, handler.requests.get(5s).path);
+        assertThrows("REST-SCHEMA-ACTION-ERROR", \provider.doRequest(),
+            (row.options + {"unknown_data_option": 1},));
+        assertEq(0, handler.requests.size());
+    }
+
+    private hash<auto> op(string name, string method, string path, hash<auto> params, auto answer,
+            int status = 200, *hash<auto> body, *hash<auto> flat) {
+        hash<auto> options = params + (flat ?? body ?? {});
+        if (!path.startsWith("/collections")) {
+            options.index = "orchard";
+        }
+        return {"name": name, "method": method, "path": path, "options": options,
+            "body": body, "answer": answer, "status": status};
+    }
+
+    # https://github.com/pinecone-io/pinecone-api/tree/ba55db9f1929c2783009b98280f04586fb63f5a9/2026-07
+    # db_control and db_data, API version 2026-07
+    private list<hash<auto>> cases() {
+        hash<auto> collection = {"name": "harvest", "status": "Initializing", "environment": "us-east1-gcp"};
+        hash<auto> cname = {"collection_name": "harvest"};
+        hash<auto> ns = {"namespace": "pear"};
+        hash<auto> desc = {"name": "pear", "record_count": "0"};
+        hash<auto> vector = {"id": "v1", "values": (0.25, 0.75)};
+        hash<auto> filter = {"fruit": {"$eq": "pear"}};
+        hash<auto> fetched = {"vectors": {"v1": vector}, "namespace": "pear"};
+        hash<auto> query = {"inputs": {"text": "trees"}, "top_k": 2};
+        hash<auto> doc = {"_id": "d1", "title": "Orchard"};
+        hash<auto> usage = {"read_units": 2};
+        string docs = "/namespaces/pear/documents/";
+        return (
+            op("create-collection", "POST", "/collections", {}, collection, 201,
+                {"name": "harvest", "source": "orchard"}),
+            op("describe-collection", "GET", "/collections/harvest", cname, collection),
+            op("delete-collection", "DELETE", "/collections/harvest", cname, NOTHING, 202),
+            op("describe-index-stats", "POST", "/describe_index_stats", {},
+                {"dimension": 2, "totalVectorCount": 4}, 200, {"filter": filter}),
+            op("query-vectors", "POST", "/query", {}, ns + {"matches": ({"id": "v1", "score": 0.75},)},
+                200, ns + {"vector": (0.25, 0.75), "topK": 2, "includeValues": False}),
+            op("upsert-vectors", "POST", "/vectors/upsert", {}, {"upsertedCount": 1}, 200,
+                ns + {"vectors": (vector,)}),
+            op("update-vector", "POST", "/vectors/update", {}, {"matchedRecords": 1}, 200,
+                ns + {"id": "v1", "setMetadata": {"fruit": "pear"}}),
+            op("delete-vectors", "POST", "/vectors/delete", {}, {}, 200, ns + {"ids": ("v1",)}),
+            op("fetch-vectors", "GET", "/vectors/fetch?ids=v1&ids=v2", {"ids": ("v1", "v2")},
+                {"vectors": {"v1": vector}}),
+            op("fetch-vectors-by-metadata", "POST", "/vectors/fetch_by_metadata", {}, fetched, 200,
+                ns + {"filter": filter, "limit": 4}),
+            op("list-vector-ids", "GET", "/vectors/list?prefix=v", {"prefix": "v"}, {"vectors": ({"id": "v1"},)}),
+            op("list-namespaces", "GET", "/namespaces?limit=3", {"limit": 3}, {"namespaces": (desc,)}),
+            op("create-namespace", "POST", "/namespaces", {}, desc, 200, {"name": "pear"}),
+            op("describe-namespace", "GET", "/namespaces/pear", ns, desc),
+            op("delete-namespace", "DELETE", "/namespaces/pear", ns, {}),
+            op("search-records", "POST", "/records/namespaces/pear/search", ns,
+                ns + {"result": {"hits": ({"_id": "a", "_score": 0.75, "fields": {"text": "orchard"}},)},
+                    "usage": usage}, 200, {"query": query}, query),
+            op("upsert-documents", "POST", docs + "upsert", ns, {"upserted_count": 1}, 202, {"documents": (doc,)}),
+            op("search-documents", "POST", docs + "search", ns,
+                ns + {"matches": (doc + {"_score": 0.75},), "usage": usage}, 200,
+                {"score_by": ({"type": "text", "fields": ("title",), "query": "trees"},), "top_k": 2,
+                    "include_fields": ("title",)}),
+            op("fetch-documents", "POST", docs + "fetch", ns, ns + {"documents": {"d1": doc}, "usage": usage},
+                200, {"ids": ("d1",)}),
+        );
+    }
+}
