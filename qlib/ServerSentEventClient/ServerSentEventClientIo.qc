@@ -1491,7 +1491,9 @@ public class ServerSentEventClientIo inherits Logger::LoggerWrapper, ConnectionP
             asyncapi_channel = opts.asyncapi_channel;
         }
         if (!asyncapi_validator && asyncapi_url) {
-            asyncapi_validator = AsyncApi::AsyncApi3Loader::fromUrl(asyncapi_url);
+            asyncapi_validator = EnvReferenceProof::readGranted(asyncapi_url, auto sub (string location) {
+                return AsyncApi::AsyncApi3Loader::fromUrl(location);
+            });
         }
         if (asyncapi_validator && !asyncapi_channel) {
             throw "SSE-ERROR", "option 'asyncapi_channel' is required when 'asyncapi' or 'validator' is configured";

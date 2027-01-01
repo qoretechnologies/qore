@@ -1,0 +1,121 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+
+# Copyright 2026 Qore Technologies, s.r.o.
+
+# The processors of DataProviderML that read their tokenizer file at the first record, and the Vertex AI embedder, keep
+# the location that their creator gave with its references to environment variables: an object that the host made under
+# a grant works for code that a sandbox governs, one made without a grant only for the host, and the governed code
+# itself gets no environment variables.
+
+%modern
+%no-child-restrictions
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+
+%requires ../../LiveProviderTest.qm
+%requires QUnit
+%requires Util
+%requires DataProviderML
+%requires QoreRagUtils
+%requires VertexAiRestClient
+
+%exec-class TokenizerLocationCallersTest
+
+public class TokenizerLocationCallersTest inherits QUnit::Test {
+    private {
+        Program governor(PO_NEW_STYLE);
+
+        # the host's text for the variable, which is not set, is empty: the error for the missing file has the path
+        const Missing = "FILE-OPEN2-ERROR: cannot open '/no-such-directory/tokenizer.json'";
+
+        const MissingKey = "GCP-AUTH-ERROR: cannot read the configured GCP credential location";
+
+        const Refused = "the reference \"\\$QTOK_LOCATION_UNSET\" to an environment variable is not allowed: a sandbox "
+            "governs the calling code";
+    }
+
+    constructor() : Test("TokenizerLocationCallers", "1.0", \ARGV) {
+        addTestCase("tokenize processor", \callerTest(), (object sub () {
+            return new QoreTokenizeProcessor({"text_field": "text",
+                "tokenizer_config_path": "$QTOK_LOCATION_UNSET/no-such-directory/tokenizer.json"});
+        }, \TokenizerLocationCallersTest::process(), Missing));
+        addTestCase("chunk processor", \callerTest(), (object sub () {
+            return new QoreChunkTextProcessor({"text_field": "text",
+                "tokenizer_config_path": "$QTOK_LOCATION_UNSET/no-such-directory/tokenizer.json"});
+        }, \TokenizerLocationCallersTest::process(), Missing));
+        addTestCase("embed processor", \callerTest(), (object sub () {
+            return new QoreEmbedTextProcessor({"text_field": "text", "embedding_mode": "onnx",
+                "tokenizer_config_path": "$QTOK_LOCATION_UNSET/no-such-directory/tokenizer.json",
+                "embedding_model_path": "/no/such/model.onnx"});
+        }, \TokenizerLocationCallersTest::process(), Missing));
+        # the embedder is here as its module needs the tokenizer module, too
+        addTestCase("Vertex AI embedder", \callerTest(), (object sub () {
+            return new VertexAiEmbedder(<EmbedderConfig>{"backend": "vertex-ai", "model": "m",
+                "options": {"gcp_project_id": "p",
+                    "gcp_sa_json_path": "$QTOK_LOCATION_UNSET/no-such-directory/key.json"}});
+        }, auto sub (object o) { return o.encode("x"); }, MissingKey));
+        set_return_value(main());
+    }
+
+    globalSetUp() {
+        SandboxManager sm();
+        sm.setFilesystemDefaultPolicy(True);
+        sm.setNetworkDefaultPolicy(True);
+        sm.setEnforcementLevel(QSEL_TENANT_ISOLATION);
+        governor.setSandboxManager(sm);
+    }
+
+    #! makes the object with the permission to replace the references in its location for whoever uses it
+    private static object underGrant(code<object()> create) {
+        *EnvReferenceProof proof = EnvReferenceProof::create((
+            "$QTOK_LOCATION_UNSET/no-such-directory/tokenizer.json",
+            "$QTOK_LOCATION_UNSET/no-such-directory/key.json",
+        ));
+        *EnvReferenceGrant grant = proof.grant();
+        return create();
+    }
+
+    callerTest(code<object()> create, code use, string missing) {
+        # the host makes the object, for itself and for governed code
+        assertRegex("^" + missing, result(auto sub () { return use(create()); }), "made and used by the host");
+        object of_host = create();
+        assertRegex(Refused, result(auto sub () { return governed(auto sub () { return use(of_host); }); }),
+            "made by the host without a grant and used by governed code");
+        object granted = underGrant(create);
+        # the file with the expanded name is read, which fails; the error for governed code has the location as given
+        # and the reason without the path; the token of the Vertex AI embedder is got with the rights of its owner,
+        # and governed code is not told why there is none (qore#10148)
+        assertRegex(missing == MissingKey
+            ? "^OWNED-VALUE-ERROR: the owner of the object could not get what the request needs"
+            : '^FILE-OPEN2-ERROR: the file location cannot be used: '
+                '"\$QTOK_LOCATION_UNSET/no-such-directory/tokenizer.json": ',
+            result(auto sub () { return governed(auto sub () { return use(granted); }); }),
+            "made by the host under a grant and used by governed code");
+
+        # governed code makes the object
+        assertRegex(Refused, result(auto sub () { return governed(auto sub () { return use(create()); }); }),
+            "made and used by governed code");
+        assertRegex(Refused, result(auto sub () { return use(governed(create)); }),
+            "made by governed code and used by the host");
+    }
+
+    private auto governed(code call) {
+        return SandboxManager::callGoverned(call, governor);
+    }
+
+    private static string process(AbstractDataProcessor processor) {
+        code<auto(auto)> ignore = auto sub (auto v) { return v; };
+        processor.submit(ignore, {"text": "hello world"});
+        processor.flush(ignore);
+        return "processed";
+    }
+
+    private static string result(code call) {
+        try {
+            return sprintf("%y", call());
+        } catch (hash<ExceptionInfo> ex) {
+            return ex.err + ": " + ex.desc;
+        }
+    }
+}

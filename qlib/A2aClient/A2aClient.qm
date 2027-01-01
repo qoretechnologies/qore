@@ -30,9 +30,9 @@
 %requires Logger >= 1.12
 %requires DataProvider
 %requires ServerSentEventClient
-%requires HttpClientIo >= 1.29
+%requires HttpClientIo >= 1.56
 %requires HttpClientStreamingIo >= 1.6
-%requires(reexport) ConnectionProvider >= 3.2
+%requires(reexport) ConnectionProvider >= 3.41
 
 %modern
 
@@ -139,6 +139,10 @@ module A2aClient {
     - a key or a certificate in PEM format never signs or verifies an agent card with an \c HS* algorithm
       and a key that is not an RSA key never does with an \c RS* algorithm
       (<a href="https://github.com/qoretechnologies/qore/issues/10489">issue 10489</a>)
+    - a connection keeps the references to environment variables in the locations of its certificate and CA files and
+      replaces them when a file is read, not when the connection is created; sandboxed code that the connection is lent
+      to can use such a location only with the host's permission (see
+      @ref util_env_subst_grants "the permission")
 
     @subsection A2aClient_1_11 A2aClient v1.11
     - if an agent does not know the method of a call or answers it with the HTTP status 404, 405, or 501, and its agent

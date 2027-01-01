@@ -1,0 +1,87 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# test-exec-mode: children - every check runs in child processes that set their own --exec-mode
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+%modern
+%no-child-restrictions
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+%requires FsUtil
+%requires Util
+%requires json
+%requires ../../TestInterpreter.qm
+
+%exec-class EnvReferencePermissionTest
+
+#! The host's permission to replace references in the texts of an object that it gives to governed code
+class EnvReferencePermissionTest inherits QUnit::Test {
+    private {
+        TmpDir tmp("env-reference-permission-");
+    }
+
+    constructor() : Test("EnvReferencePermission", "1.0", \ARGV) {
+        foreach string mode in ("ast", "ir", "jit", "tiered") {
+            addTestCase(mode + ": objects with a permission", \permissionTest(), (mode,));
+        }
+        set_return_value(main());
+    }
+
+    globalSetUp() {
+        foreach string dir in (("api", "denied", "a$5", "lit$$5")) {
+            Dir d();
+            d.chdir(tmp.path + DirSep + dir);
+            d.create();
+        }
+        writeFile("api.yaml", "openapi: 3.0.0\ninfo:\n  title: t\n  version: '1'\nservers:\n"
+            "  - url: http://127.0.0.1:1/base\npaths:\n  /x:\n    get:\n      responses:\n        '200':\n"
+            "          description: ok\n");
+        writeFile("denied/api.yaml", "openapi: 3.0.0\n");
+        writeFile("async.yaml", "asyncapi: 3.0.0\ninfo:\n  title: t\n  version: '1'\nchannels:\n  events:\n"
+            "    address: /events\n    messages:\n      m:\n        payload:\n          type: object\n"
+            "operations:\n  r:\n    action: receive\n    channel:\n      $ref: '#/channels/events'\n");
+        # the token request goes to a port where no server listens
+        writeFile("sa.json", make_json({"type": "authorized_user", "client_id": "test", "client_secret": "test",
+            "refresh_token": "test", "token_uri": "http://127.0.0.1:1/token"}));
+        writeFile("rows.csv", "a,b\n1,2\n");
+        # a directory with dollar signs in its name that begin no reference
+        writeFile("lit$$5/rows.csv", "a,b\n1,2\n");
+        writeFile("lit$$5/rows.json", make_json(({"a": 1},)));
+        writeFile("lit$$5/ca.pem", ReadOnlyFile::readTextFile(normalize_dir(get_script_dir())
+            + "/../classes/SSLTrustStore/other-ca.pem"));
+        writeFile("rows.json", make_json(({"a": 1},)));
+        writeFile("tokenizer.json", make_json({"a": 1}));
+    }
+
+    private writeFile(string name, string data) {
+        File f();
+        f.open2(tmp.path + DirSep + name, O_CREAT | O_WRONLY | O_TRUNC);
+        f.write(data);
+    }
+
+    permissionTest(string mode) {
+        string child = normalize_dir(get_script_dir()) + DirSep + "ambient-host" + DirSep
+            + "EnvReferencePermissionChild.q";
+        # the directory "denied" in a form that is not the one of a normalized path
+        string parts = tmp.path + "//api/../denied";
+        string out = backquote(sprintf("cd '%s' && QGOV_DIR='%s' QGOV_PARTS='%s' QGOV_URL=http://127.0.0.1:1 "
+            "QORE_IR_THRESHOLD=1 QGOV_ONE=1 QGOV_UP=.. QGOV_BRACES='/a/{x}/{y}' QORE_MODULE_DIR='%s' '%s' "
+            "--exec-mode=%s '%s' "
+            "2>'%s/err'", tmp.path, tmp.path, parts, (normalize_dir(get_script_dir() + "/../../../../qlib"),
+            dirname(child), ENV.QORE_MODULE_DIR).join(PathSep), TestInterpreter::qore_interpreter(), mode, child,
+            tmp.path));
+        if (!out.val()) {
+            throw "CHILD-ERROR", ReadOnlyFile::readTextFile(tmp.path + "/err");
+        }
+        list<auto> results = parse_json(out);
+        # the rows of the processors need the modules of DataProviderML
+        assertGt(100, results.size(), "rows");
+        # all rows that differ are given, as the first failed assertion ends the test case
+        *hash<auto> differ = map {$1.name: sprintf("%y, not %y", $1.got, $1.want)}, results, $1.got != $1.want;
+        assertEq({}, differ ?? {}, "rows that differ");
+        foreach hash<auto> row in (results) {
+            assertEq(row.want, row.got, row.name);
+        }
+    }
+}

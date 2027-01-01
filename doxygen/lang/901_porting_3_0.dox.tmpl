@@ -2513,6 +2513,12 @@
     stood for all errors in %Qore 2.2.1, and an integer with a bit that is no flag is refused; @ref True "True" and
     \c -1 stand for all errors (issue #10153).
 
+    @par FsUtil Copies Symbolic Links to Directories as Links
+    Without \c follow_symlinks, \c copy_path(), \c merge_path(), \c copy_tree() and \c merge_tree() copy a link to a
+    directory as a link, as does the \c copy action of the @ref filedataproviderintro "FileDataProvider"; they copied or
+    merged the directory, which \c follow_symlinks still does. \c copy_tree() and \c merge_tree() refuse such a link as
+    the source. See the @ref fsutil_v1_6 "release notes of FsUtil" for this and other changed errors.
+
     @par FixedLengthUtil Validates Numeric Field Values
     A @ref fixedlengthutilintro "FixedLengthUtil" \c "int", \c "float" or \c "number" field value that is not a number
     of its type (ex: \c "12abc", read as \c 12 before) raises an exception when read or written; see
@@ -2582,6 +2588,18 @@
     %Program through @ref Qore::Program "Program", @ref Qore::Expression "Expression", debugger or reflection calls,
     nor delete their objects, also ones that other code gave it (see
     @ref sandbox_program_capability; <a href="https://github.com/qoretechnologies/qore/issues/9125">issue 9125</a>).
+
+    @par Environment Variables in Locations Used by Sandboxed Code
+    Environment variables in a file location or connection option are no longer replaced for code that a restricting
+    sandbox governs, also when the host made the object; a host that wants this calls
+    @ref ConnectionProvider::AbstractConnection::allowEnvReferences() "AbstractConnection::allowEnvReferences()" or
+    creates the object under a grant (see @ref util_env_subst_grants "EnvReferenceProof").
+
+    @par Environment Variables in the Path of a File URL
+    The references in the path of a \c file URL given to @ref Util::get_file_from_url() "get_file_from_url()" changed
+    for all code: <tt>\${NAME}</tt> and <tt>\$(NAME)</tt> are references as well as \c $NAME, and a dollar sign
+    before an underscore or a digit is not (\c $_NAME, \c $5); write <tt>\${_NAME}</tt> for such a name (see
+    @ref util_3_19 "Util 3.19").
 
     @par Name Resolution Requires the NETWORK Functional Domain
     @ref Qore::gethostbyname() "gethostbyname()", @ref Qore::getaddrinfo() "getaddrinfo()" and the other name-resolution
@@ -2696,9 +2714,15 @@
 
     @par File Data Providers and Connections Give Restricted Code Paths Relative to Their Root Directory
     For code restricted from external information, a locked @ref FileDataProvider::FileDataProvider "FileDataProvider"
-    gives the paths of its responses and errors relative to its root directory, and a
+    gives the paths of its responses relative to its root directory, and those of its errors as given, and a
     @ref ConnectionProvider::FilesystemConnection "FilesystemConnection" shows its directory as the root directory
     (see @ref filedataprovider_root_lock "Root Directory and Lock"; <a href="https://github.com/qoretechnologies/qore/issues/7954">issue 7954</a>).
+
+    @par Locked File Data Providers Take Only Relative Paths From Code That Does Not See Their Root Directory
+    Code that the root directory of a locked @ref FileDataProvider::FileDataProvider "FileDataProvider" is not shown to
+    gets \c SANDBOX-ERROR for an absolute path, and for one that leaves the root directory by its text and comes back,
+    such as \c "../root/file"; a host gives such code relative paths (see
+    @ref filedataprovider_v2_6 "FileDataProvider v2.6").
 
     @par Sandboxed Code Serializes and Deserializes Only the Public State of Trusted Classes
     Code with sandboxed callers, or restricted from a domain that a lent object is lent for, cannot serialize

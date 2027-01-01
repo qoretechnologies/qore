@@ -1482,6 +1482,16 @@ class SecondClientProxyTest inherits QUnit::Test {
             return c.discoverGateway() == "wss://gateway.example.invalid";
         }, False);
 
+        # a reference to an environment variable in the location of the CA certificates is replaced for the lookup too:
+        # from the directory in a variable that each environment of a test has, up to the root directory, and down again
+        reset();
+        *string tmp = ENV.TMPDIR;
+        string ca_file = (tmp && tmp.startsWith("/") && is_dir(tmp) ? "$TMPDIR" : "$HOME") + strmul("/..", 64)
+            + pki.ca_file;
+        assertEq("wss://gateway.example.invalid", DiscordWebSocketClient::DiscordWebSocketConnection::discoverUrl(
+            LookupUrl + "/api/gateway", {"ssl_ca_file": ca_file}));
+        assertEq(1, service.getRequests().size());
+
         # an option that turns the verification off is not for the discovery endpoint
         reset();
         foreach hash<auto> opts in ({"ssl_verify_cert": False}, {"accept_all_certs": True},

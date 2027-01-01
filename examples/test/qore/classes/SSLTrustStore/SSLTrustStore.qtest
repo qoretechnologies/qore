@@ -355,18 +355,23 @@ class SSLTrustStoreTest inherits QUnit::Test {
         Program p(PO_NEW_STYLE | PO_NO_FILESYSTEM);
         assertThrows("PARSE-EXCEPTION", \p.parse(), ("sub t() { SSLTrustStore::fromCaLocations(\"x\"); }", "nofs"));
 
-        # a connection reads the locations for the sandboxed code that it is lent to: one with a NUL character is refused
+        # sandboxed code that a connection is lent to gets no value for a reference in a location, whatever else the
+        # location has; a location without a reference that has a NUL character is refused
         p = new Program(PO_NEW_STYLE);
         p.parse("sub t(object c) { c.get(False); }", "lent");
         p.setSandboxManager(new SandboxManager());
+        string nul = "/ca" + (<00>).toString() + "x";
         foreach string opt in (("ssl_ca_file", "ssl_ca_path")) {
-            HttpConnection c({
-                "name": "c",
-                "url": "https://127.0.0.1:9/",
-                "opts": {opt: "$PATH/ca" + (<00>).toString() + "x"},
-            });
-            assertThrows("SSLTRUSTSTORE-ERROR",
-                "^path contains a NUL character; paths cannot contain NUL characters$", \p.callFunction(), ("t", c), opt);
+            code get_conn = HttpConnection sub (string path) {
+                return new HttpConnection({"name": "c", "url": "https://127.0.0.1:9/", "opts": {opt: path}});
+            };
+            foreach string path in (("$PATH/ca", "$PATH" + nul)) {
+                assertThrows("ENV-SUBSTITUTION-ERROR", "\"" + opt + "\" option cannot be read: ENV-SUBSTITUTION-ERROR$",
+                    \p.callFunction(), ("t", get_conn(path)), sprintf("%s: %y", opt, path));
+            }
+            assertThrows("HTTP-CLIENT-OPTION-ERROR",
+                "^path contains a NUL character; paths cannot contain NUL characters$", \p.callFunction(),
+                ("t", get_conn(get_script_dir() + nul)), opt);
         }
     }
 

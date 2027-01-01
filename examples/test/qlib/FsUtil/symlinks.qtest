@@ -546,7 +546,7 @@ public class SymlinksTest inherits QUnit::Test {
 
             # the path of the source leads through the destination
             hash<auto> before = content(work);
-            assertThrows("RENAME-ERROR", \move_path(), (work + "/dst/k/sub", work + "/dst", True));
+            assertThrows("PATH-OVERLAP-ERROR", \move_path(), (work + "/dst/k/sub", work + "/dst", True));
             assertEq(before, content(work));
             copy_tree(work + "/dst/k/sub", work + "/dst", False, True);
             assertEq({"two": "foreign two"}, content(work + "/dst"));
@@ -799,6 +799,42 @@ public class SymlinksTest inherits QUnit::Test {
                     symlink("n", dir + "/deep/dst/l");
                 }
             }
+
+            # the new link leads to a file that may only be read: a link to it cannot be renamed or removed, so the
+            # file is removed first, and nothing is left under another name
+            write(dir + "/only/ro", "ro");
+            symlink(dir + "/only/ro", dir + "/src/ro");
+            p = getProgram({
+                dir + "/src": QSEC_ALL,
+                dir + "/deep/dst": QSEC_ALL,
+                dir + "/only": QSEC_READ,
+            });
+            p.callFunction("copy_link", dir + "/src/ro", dir + "/deep/dst/f");
+            assertEq(dir + "/only/ro", readlink(dir + "/deep/dst/f"));
+            assertEq(("f", "l"), sort(keys content(dir + "/deep/dst")));
+            unlink(dir + "/deep/dst/f");
+            write(dir + "/deep/dst/f", "old");
+
+            # no other name is allowed beside the file or the link: it is removed first, and a link is made again
+            # (the policy takes the path of an existing link for that of its target, so the link is made after it)
+            unlink(dir + "/deep/dst/l");
+            p = getProgram({
+                dir + "/src": QSEC_ALL,
+                dir + "/only": QSEC_ALL,
+                dir + "/deep/dst/f": QSEC_ALL,
+                dir + "/deep/dst/l": QSEC_ALL,
+                dir + "/deep/dst/n": QSEC_ALL,
+            });
+            symlink("n", dir + "/deep/dst/l");
+            foreach string name in ("f", "l") {
+                before = content(dir);
+                assertThrows("FILESYSTEM-ACCESS-DENIED", \p.callFunction(),
+                    ("copy_link", dir + "/src/up", dir + "/deep/dst/" + name));
+                assertEq(before, content(dir), "the target is not allowed, no other name: " + name);
+                p.callFunction("copy_link", dir + "/src/to", dir + "/deep/dst/" + name);
+                assertEq(dir + "/only", readlink(dir + "/deep/dst/" + name));
+            }
+            assertEq(("f", "l"), sort(keys content(dir + "/deep/dst")));
         });
     }
 
@@ -812,7 +848,7 @@ public class SymlinksTest inherits QUnit::Test {
             write(work + "/dst/f", "old");
             chmod(work + "/dst", 0500);
             on_exit chmod(work + "/dst", 0700);
-            assertThrows("REMOVE-FILE-ERROR", "dst/f", \copy_file(), (work + "/l", work + "/dst/f", False, True));
+            assertThrows("SYMLINK-ERROR", "dst/f", \copy_file(), (work + "/l", work + "/dst/f", False, True));
             assertEq("old", ReadOnlyFile::readTextFile(work + "/dst/f"));
         });
     }
@@ -882,7 +918,8 @@ public class SymlinksTest inherits QUnit::Test {
             Program p(PO_NEW_STYLE | PO_NO_THREAD_CONTROL | PO_NO_PROCESS_CONTROL);
             p.parse("%requires FsUtil
                 sub copy(string src, string dst) { copy_tree(src, dst, False, True); }
-                sub move(string src, string dst) { move_path(src, dst, True); }", "restricted");
+                sub move(string src, string dst) { move_path(src, dst, True); }
+                sub copy_link(string src, string dst) { copy_file(src, dst, False, True); }", "restricted");
             p.callFunction("copy", work + "/src", work + "/dst");
             assertEq({"dst": {"f": "own"}, "src": {"f": "own"}}, content(work));
             symlink("nowhere", work + "/src/z");
@@ -891,6 +928,28 @@ public class SymlinksTest inherits QUnit::Test {
             unlink(work + "/src/z");
             p.callFunction("move", work + "/src", work + "/dst");
             assertEq({"dst": {"f": "own"}}, content(work));
+
+            # over a link: a directory that is copied or moved, and a link that is copied
+            symlink(foreign, work + "/l");
+            p.callFunction("copy", work + "/dst", work + "/l");
+            assertEq({"dst": {"f": "own"}, "l": {"f": "own"}}, content(work));
+            remove_tree(work + "/l");
+            symlink(foreign, work + "/l");
+            p.callFunction("move", work + "/dst", work + "/l");
+            assertEq({"l": {"f": "own"}}, content(work));
+            symlink("l/f", work + "/new");
+            symlink("nowhere", work + "/old");
+            p.callFunction("copy_link", work + "/new", work + "/old");
+            assertEq({"l": {"f": "own"}, "new": "-> l/f", "old": "-> l/f"}, content(work));
+
+            # the Program itself may not defer a cancellation, in its code or by name
+            Program p1(PO_NEW_STYLE | PO_NO_THREAD_CONTROL | PO_NO_PROCESS_CONTROL);
+            assertThrows("PARSE-EXCEPTION", "defer_thread_cancel", \p1.parse(),
+                ("sub direct() { defer_thread_cancel(sub () {}); }", "direct"));
+            Program p2(PO_NEW_STYLE | PO_NO_THREAD_CONTROL | PO_NO_PROCESS_CONTROL);
+            p2.parse("%requires FsUtil
+                sub by_name() { call_function(\"defer_thread_cancel\", sub () {}); }", "by name");
+            assertThrows("INVALID-FUNCTION-ACCESS", \p2.callFunction(), "by_name");
         });
     }
 }

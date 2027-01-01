@@ -36,6 +36,7 @@
 %requires RestClientIo
 %requires ConnectionProvider
 %requires FileLocationHandler
+%requires FsUtil
 %requires GoogleCloudStorageRestClient
 %requires GoogleCloudStorageDataProvider
 %requires OneDriveRestClient
@@ -310,6 +311,8 @@ public class FileLocationHandlerCloudPart3StreamingTest inherits QUnit::Test {
             \testGcsSmallWrite());
         addTestCase("GCS: resumable upload streaming with 256 KiB alignment & partial ack",
             \testGcsResumableUploadAndPartialAck());
+        addTestCase("GCS: uploads of governed code with a credential that the host permitted",
+            \testGcsGovernedUpload());
         addTestCase("GCS: cross-origin resumable Location refused & abort DELETE cleanup",
             \testGcsResumableCrossOriginAndAbort());
         addTestCase("GCS: 308 no-progress cap, missing Range at offset>0, final-chunk partial 308",
@@ -696,6 +699,136 @@ public class FileLocationHandlerCloudPart3StreamingTest inherits QUnit::Test {
         assertEq("REST-RESPONSE-ERROR", err_code);
         assertEq(500, err_status);
         assertTrue(deleted_abort);
+    }
+
+    #! Each request of an upload has a token, also in the thread and in the closure that read no credential
+    testGcsGovernedUpload() {
+        int chunk_sz = 256 * 1024;
+        binary payload = makePattern(2 * chunk_sz + 100);
+
+        Mutex m();
+        int tokens = 0;
+        bool fail = False;
+        list<string> seen;
+        StagedCloudHttpServer srv;
+        srv = new StagedCloudHttpServer(hash<auto> sub (hash<auto> req) {
+            AutoLock al(m);
+            if (req.path == "/token") {
+                # too short to be used again: each request for a token gets another one
+                return {
+                    "status": 200,
+                    "headers": {"Content-Type": "application/json"},
+                    "body": make_json({"access_token": "tok" + string(++tokens), "expires_in": 60,
+                        "token_type": "Bearer"}),
+                };
+            }
+            push seen, sprintf("%s %s", req.method, req.headers.authorization ?? "no token");
+            if (req.method == "POST") {
+                return {"status": 200, "headers": {"Location": srv.getUrl() + "/upload/resumable/governed"}};
+            }
+            if (req.method == "DELETE") {
+                return {"status": 499};
+            }
+            string range = req.headers."content-range";
+            if (fail && range !~ /^bytes 0-/) {
+                return {"status": 400, "body": "simulated failure"};
+            }
+            return range =~ /\/\*$/
+                ? {"status": 308, "headers": {"Range": "bytes=0-" + (range =~ x/-(\d+)\//)[0]}}
+                : {"status": 200};
+        });
+        on_exit srv.stop();
+
+        TmpDir tmp();
+        File f();
+        f.open2(tmp.path + "/credential.json", O_CREAT | O_WRONLY | O_TRUNC);
+        f.write(make_json({"type": "authorized_user", "client_id": "test", "client_secret": "test",
+            "refresh_token": "test", "token_uri": srv.getUrl() + "/token"}));
+        f.close();
+        # a location with a reference to any directory: the steps to the root end there
+        string name = (select keys ENV, $1 =~ /^[A-Za-z][A-Za-z0-9_]*$/ && ENV{$1} =~ /^\/[^:$]*$/
+            && is_dir(ENV{$1}))[0];
+        string location = sprintf("file://$%s/%s%s", name, strmul("../", 64), tmp.path.substr(1));
+        location += "/credential.json";
+
+        GoogleCloudStorageRestClient::GoogleCloudStorageRestClientIo rest({
+            "url": srv.getUrl(),
+            "data": "json",
+            "timeout": 10000,
+        });
+        hash<GoogleCloudStorageDataProvider::GcsAuthContext> auth = <GoogleCloudStorageDataProvider::GcsAuthContext>{
+            "project_id": "test-proj",
+            "access": "read_write",
+            "sa_json_path": location,
+        };
+        *EnvReferenceProof proof = EnvReferenceProof::create(location);
+        EnvReferenceGrant grant = proof.grant();
+        GoogleCloudStorageDataProvider::GoogleCloudStorageFileLocationHandler handler(rest, auth);
+        delete grant;
+        handler.getTransferProvider().setResumableChunkSize(chunk_sz);
+
+        SandboxManager sm();
+        sm.setFilesystemDefaultPolicy(True);
+        sm.setNetworkDefaultPolicy(True);
+        sm.setEnforcementLevel(QSEL_TENANT_ISOLATION);
+        Program governed(PO_NEW_STYLE);
+        governed.setSandboxManager(sm);
+
+        # not governed by a sandbox, but without access to external information
+        Program restricted(PO_NEW_STYLE | PO_NO_EXTERNAL_INFO);
+        restricted.parse("
+sub upload(object handler, binary data) {
+    object os = handler.getOutputStream('gcs', 'my-bucket/restricted.bin');
+    os.write(data);
+    os.close();
+    os.waitForIo();
+}
+", "restricted");
+
+        # returns the requests with the numbers of their tokens, counted from the first one of the upload
+        code upload = list<string> sub (bool stream, binary data, *string err, *bool options_only) {
+            seen = ();
+            int first = tokens;
+            string got = "none";
+            try {
+                if (options_only) {
+                    restricted.callFunction("upload", handler, data);
+                } else {
+                    SandboxManager::callGoverned(sub () {
+                        if (!stream) {
+                            handler.writeFile("gcs", "my-bucket/governed.bin", data);
+                            return;
+                        }
+                        FileLocationHandler::OutputStreamWrapper os
+                            = handler.getOutputStream("gcs", "my-bucket/governed.bin");
+                        os.write(data);
+                        os.close();
+                        os.waitForIo();
+                    }, governed);
+                }
+            } catch (hash<ExceptionInfo> ex) {
+                got = ex.err;
+            }
+            assertEq(err ?? "none", got);
+            return map $1 =~ /Bearer tok/
+                ? sprintf("%s %d", $1.split(" ")[0], ($1 =~ x/tok(\d+)/)[0].toInt() - first)
+                : $1, seen;
+        };
+
+        # in the thread of the call, each request gets its own token
+        assertEq(("POST 1",), upload(False, <78>), "file, one request");
+        assertEq(("POST 1", "PUT 2", "PUT 3", "PUT 4"), upload(False, payload), "file, in parts");
+        # in another thread, all have the token that was read for the call
+        assertEq(("POST 1",), upload(True, <78>), "stream, one request");
+        assertEq(("POST 1", "PUT 1", "PUT 1", "PUT 1"), upload(True, payload), "stream, in parts");
+        assertEq(("POST 1", "PUT 1", "PUT 1", "PUT 1"), upload(True, payload, NOTHING, True),
+            "stream of code without access to external information");
+        # the session of a failed upload is ended
+        fail = True;
+        assertEq(("POST 1", "PUT 2", "PUT 3", "DELETE 3"), upload(False, payload, "REST-RESPONSE-ERROR"),
+            "file, failed");
+        assertEq(("POST 1", "PUT 1", "PUT 1", "DELETE 1"), upload(True, payload, "REST-RESPONSE-ERROR"),
+            "stream, failed");
     }
 
     testGcsResumableEdgeCases() {

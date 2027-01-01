@@ -139,10 +139,10 @@ const OtherReaders = {
     },
     "a local file, or a file that the program names": {
         "DataProviderML/QoreChunkTextProcessor.qc": (
-            "parse_json(FileLocationHandler::getTextFileFromLocation(tokenizer_config_path));",
+            "tokenizer_config = parse_json(config_text",
         ),
         "DataProviderML/QoreEmbedTextProcessor.qc": (
-            "parse_json(FileLocationHandler::getTextFileFromLocation(tokenizer_config_path));",
+            "config.tokenizer_config = parse_json(config_text",
         ),
         "DataProviderML/QoreRerankerProcessor.qc": (
             "parse_json(FileLocationHandler::getTextFileFromLocation(copts.tokenizer_config_path));",
@@ -151,7 +151,7 @@ const OtherReaders = {
             "parse_json(FileLocationHandler::getTextFileFromLocation(copts.tokenizer_config_path));",
         ),
         "DataProviderML/QoreTokenizeProcessor.qc": (
-            "parse_json(FileLocationHandler::getTextFileFromLocation(tokenizer_config_path));",
+            "tokenizer_config = parse_json(config_text",
         ),
         "GcpAuth.qm": (
             "auto value = parse_json(text);",

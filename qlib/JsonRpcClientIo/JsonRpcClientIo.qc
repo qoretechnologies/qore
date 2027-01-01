@@ -152,7 +152,7 @@ JsonRpcClientIo client("http://localhost:8080/JSON", {"timeout": 30000});
     */
     constructor(string url, *hash<auto> opts) {
         # the TLS client options of the caller, checked (qore#9124)
-        hash<auto> tls = HttpClientIo::http_client_tls_client_options(opts);
+        hash<auto> tls = HttpClientIo::http_client_tls_client_options({"url": url} + opts);
         if (exists opts.proxy && (opts.proxy.typeCode() != NT_STRING || opts.proxy.val())) {
             proxy_url = opts.proxy;
         }

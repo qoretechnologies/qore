@@ -876,7 +876,7 @@ bool sub qore_mime_range_matches(string range, string mime_type) {
 }
 
 #! Loads a schema and its references
-/** In external file references, <tt>\$NAME</tt> expands to an empty string when the variable is unset or inaccessible.
+/** The location in an external reference is taken as written: no environment variable is replaced in it.
 */
 public class SwaggerLoader {
     #! Load %Swagger definition from a string.

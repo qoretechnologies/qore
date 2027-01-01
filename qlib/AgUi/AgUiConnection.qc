@@ -350,7 +350,7 @@ public class AgUiConnection inherits ConnectionProvider::HttpBasedConnection {
         } else if (http_url =~ /^aguis:/) {
             http_url = regex_subst(http_url, "^aguis:", "https:");
         }
-        return new AgUiHttpAgent(http_url, real_opts);
+        return new AgUiHttpAgent(http_url, bindEnvReferences(real_opts));
     }
 
     #! Returns an AG-UI HTTP agent backed by HttpClientIo
@@ -375,6 +375,11 @@ public class AgUiConnection inherits ConnectionProvider::HttpBasedConnection {
     #! Returns the ConnectionSchemeInfo hash for this object
     private hash<ConnectionSchemeInfo> getConnectionSchemeInfoImpl() {
         return ConnectionScheme;
+    }
+
+    #! Returns @ref True "True": the clients replace the environment variable references in the file locations
+    private bool keepsEnvReferences() {
+        return True;
     }
 }
 }

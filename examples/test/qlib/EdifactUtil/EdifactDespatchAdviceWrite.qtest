@@ -28,7 +28,41 @@ class EdifactDespatchAdviceWriteTest inherits QUnit::Test {
         addTestCase("atomic 0-byte write on invalid final record and max_output_bytes on both sinks",
             \testAtomicityAndLimits());
         addTestCase("charset, GS1 lengths, profile refusal, and error privacy", \testCharsetLengthAndPrivacy());
+        addTestCase("the path is prepared for the code that creates the provider", \testPathOfCreator());
         set_return_value(main());
+    }
+
+    #! a reference in the path is replaced for the creator, also when restricted code finishes the write
+    testPathOfCreator() {
+        Program p(PO_NEW_STYLE);
+        p.parse("%requires EdifactUtil
+object sub make(auto arg) {
+    return new EdifactDespatchAdviceWriteDataProvider(arg);
+}
+sub finish(object provider) {
+    provider.finishCreate();
+}", "borrower");
+        SandboxManager sm();
+        sm.setIsolationDomain("tenant-a");
+        sm.setNetworkDefaultPolicy(True);
+        sm.setFilesystemDefaultPolicy(True);
+        p.setSandboxManager(sm);
+
+        # from the directory in a variable that each environment of a test has, up to the root directory, and down again
+        *string dir = ENV.TMPDIR;
+        string location = "file://" + (dir && dir.startsWith("/") && is_dir(dir) ? "$TMPDIR" : "$HOME")
+            + strmul("/..", 64) + tmp.path + "/creator.edi";
+        # a string is the first parameter of the constructor for a path
+        foreach auto arg in ((location, {"path": location})) {
+            assertThrows("ENV-SUBSTITUTION-ERROR", \p.callFunction(), ("make", arg));
+            assertFalse(is_file(tmp.path + "/creator.edi"));
+
+            auto provider = create_object("EdifactDespatchAdviceWriteDataProvider", arg);
+            provider.createRecord(makeNestedShipment());
+            p.callFunction("finish", provider);
+            assertTrue(hstat(tmp.path + "/creator.edi").size > 0);
+            unlink(tmp.path + "/creator.edi");
+        }
     }
 
     private static hash<EdiDespatchAdvice> makeNestedShipment(string ship_num = "DES-2026-001") {

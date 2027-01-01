@@ -29,7 +29,7 @@
 # strict argument handling
 # enable all warnings
 
-%requires Util >= 3.13
+%requires Util >= 3.19
 # for following HTTP redirects; HttpUtil requires nothing from this module, so there is no cycle
 %requires HttpUtil
 # for creating HttpClientIo options at runtime; HttpClientIo is loaded dynamically, see FileLocationHandlerHttp.qc
@@ -744,6 +744,11 @@ private OutputStreamWrapper getOutputStreamImpl(string scheme, string location, 
     @section filelocationhandler_v3_29 FileLocationHandler v3.29
     - the exemption of a connection location from the check of the calling code ends with its call also if the calling
       code has used up the time that its cleanups have after a sandbox limit
+    - a reference to an environment variable in a file location of code that a restricting sandbox governs raises
+      \c ENV-SUBSTITUTION-ERROR; environment variables are not replaced for such code (see
+      @ref util_env_subst_callers "the rules")
+    - added @ref FileLocationHandler::FileLocationHandler::checkEnvironmentReferences()
+      "FileLocationHandler::checkEnvironmentReferences()" for objects that keep a location and read it later
 
     @section filelocationhandler_v3_28 FileLocationHandler v3.28
     - added @ref FileLocationHandler::WriteProviderOutput "WriteProviderOutput" for data providers that write their data

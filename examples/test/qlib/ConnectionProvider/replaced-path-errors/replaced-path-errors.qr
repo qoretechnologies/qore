@@ -122,6 +122,14 @@ sub copy_client(bool settings) {
 
 #! a poll operation as that of an older version of a module, which gives its errors as they are
 class PlainOperation inherits AbstractPollOperation {
+    private {
+        string text;
+    }
+
+    constructor(string text = ENV.TEST_DIR) {
+        self.text = text;
+    }
+
     string getGoal() {
         return "none";
     }
@@ -135,7 +143,7 @@ class PlainOperation inherits AbstractPollOperation {
     }
 
     *hash<SocketPollInfo> continuePoll() {
-        throw "PLAIN-ERROR", ENV.TEST_DIR;
+        throw "PLAIN-ERROR", text;
     }
 }
 
@@ -409,6 +417,10 @@ const Cases = {
     "given, operation without support": sub () {
         run_poll(new TextConnection({"ssl_ca_file": "$TEST_DIR/ca.pem"}).give(new PlainOperation()));
     },
+    # a dollar sign that begins no reference: the operation needs no support
+    "given, no variable": sub () {
+        run_poll(new TextConnection({"ssl_ca_file": "/no-such/a$5.pem"}).give(new PlainOperation("as it is")));
+    },
     "given, text not valid": sub () {
         new TextConnection({"ssl_ca_file": "$TEST_DIR/ca.pem"}).raise(invalid_text(ENV.TEST_DIR + "/ca.pem: bad"));
     },
@@ -500,25 +512,34 @@ RestClient::RestClient sub client_with_credentials(Program p) {
             "ssl_key_path": ENV.TEST_REAL + "/tls.key",
         },
     });
+    # the host permits the reference for the code that it lends the connection to
+    c.allowEnvReferences();
     RestClient::RestClient rv = p.callFunction("get", c);
-    unlink(ENV.TEST_REAL + "/copy-ca.pem");
+    # the directory must have no certificate for the other cases, which run in it again for the next caller
+    map unlink(ENV.TEST_REAL + "/" + $1), ("tls.key", "tls.crt", "copy-ca.pem");
     return rv;
 }
 
 #! prints the error of a case, with everything that it holds
 sub report(string caller, string files, string name, code c) {
-    if (name =~ /^copy of a client /) {
-        Program p(PO_NEW_STYLE | PO_NO_EXTERNAL_INFO);
-        p.parse("object sub get(object c) { return c.get(False); }", "restricted");
-        lent_ca_client = name =~ /TLS credentials$/ ? client_with_credentials(p)
-            : p.callFunction("get", client_conn("RestConnection", "rests", {"ssl_ca_path": "$TEST_REAL"}));
-    }
     if (name =~ /^client copy/) {
         File f();
         f.open2(ENV.TEST_REAL + "/api.json", O_CREAT | O_TRUNC | O_WRONLY, 0600);
         f.write("{\"swagger\": \"2.0\", \"info\": {\"title\": \"t\", \"version\": \"1\"}, \"paths\": {}}");
     }
     try {
+        if (name =~ /^copy of a client /) {
+            Program p(PO_NEW_STYLE | PO_NO_EXTERNAL_INFO);
+            p.parse("object sub get(object c) { return c.get(False); }", "restricted");
+            if (name =~ /TLS credentials$/) {
+                lent_ca_client = client_with_credentials(p);
+            } else {
+                AbstractConnection c = client_conn("RestConnection", "rests", {"ssl_ca_path": "$TEST_REAL"});
+                # the host permits the reference for the code that it lends the connection to
+                c.allowEnvReferences();
+                lent_ca_client = p.callFunction("get", c);
+            }
+        }
         c();
         printf("%s|%s|%s|no error\n", caller, files, name);
     } catch (hash<ExceptionInfo> ex) {

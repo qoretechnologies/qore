@@ -290,12 +290,13 @@ public class DocumentLinks {
     }
 
     #! Expands ${SCRIPT_DIR} and environment variables in a directive argument
-    /** For code restricted from external information (@ref Qore::PO_NO_EXTERNAL_INFO "PO_NO_EXTERNAL_INFO"), the
-        environment is empty: every variable expands to an empty string (see @ref sandbox_ambient_host_data)
+    /** For code restricted from external information (@ref Qore::PO_NO_EXTERNAL_INFO "PO_NO_EXTERNAL_INFO") and for
+        code that a restricting sandbox governs, the environment is empty: every variable expands to an empty string
+        (see @ref util_env_subst_callers "the rules")
     */
     static string expand(string arg, string dir) {
-        # the environment of the host only for a caller that could read it itself (qore#7586)
-        bool env_allowed = SandboxManager::callerMayReadExternalInfo();
+        # the values of environment variables only for a caller that may have them (qore#7586)
+        bool env_allowed = env_vars_allowed();
         string ret = replace(arg, "${SCRIPT_DIR}", dir);
         foreach string name in ((ret =~ x/\$\{(\w+)\}/g) ?? ()) {
             ret = replace(ret, "${" + name + "}", (env_allowed ? getenv(name) : NOTHING) ?? "");

@@ -70,6 +70,10 @@
         cannot be split unambiguously (as a query with a \c ";") is masked whole, also in an ordinary URL (see
         @ref connectionprovider_safe_urls "Safe Connection URLs";
         <a href="https://github.com/qoretechnologies/qore/issues/9317">issue 9317</a>)
+      - connections keep references to environment variables in their file locations as text and replace them only while
+        a client reads the file; code that a restricting sandbox governs gets no values without the host's permission
+        (see @ref connectionprovider_3_41 "ConnectionProvider 3.41", @ref util_3_19 "Util 3.19" and the modules that use
+        them)
       - a connection scheme that a scheme loader returns is checked and marked as registered when it is cached (see
         @ref connectionprovider_3_15 "ConnectionProvider 3.15"; <a
         href="https://github.com/qoretechnologies/qore/issues/6948">issue 6948</a>)
@@ -1076,6 +1080,9 @@
     - @ref utilintro "Util": new function
       @ref Util::substitute_env_vars_with_escape() "substitute_env_vars_with_escape()" for strings where <tt>$$</tt>
       stands for a literal dollar sign
+    - @ref Util::substitute_env_vars() "Util::substitute_env_vars()" and the library functions that replace environment
+      variables for their caller raise \c ENV-SUBSTITUTION-ERROR for a reference in the text of code that a restricting
+      sandbox governs (see @ref util_env_subst_callers "the rules")
     - @ref utilintro "Util" 3.7 expands unset environment variables in file paths to empty strings
       (<a href="https://github.com/qoretechnologies/qore/issues/9160">issue 9160</a>)
     - @ref csvutilintro "CsvUtil" 1.15 preserves a second U+FEFF after the leading UTF-8 byte order mark
@@ -1151,6 +1158,8 @@
       - the new @ref FsUtil::create_file_no_replace() "FsUtil::create_file_no_replace()" writes a file that appears at
         its path only complete and never replaces a file there (<a
         href="https://github.com/qoretechnologies/qore/issues/8069">issue 8069</a>)
+      - an exception for an error of the system, or for a target that exists, has the error number as its argument (see
+        @ref fsutil_v1_6 "FsUtil 1.6")
       - see @ref fsutil_v1_4 "FsUtil 1.4" for all changes
     - @ref mailmessageintro "MailMessage" module
       - the \c From header of a message created to be sent keeps the sender's display name, which was dropped

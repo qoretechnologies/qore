@@ -1,0 +1,428 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+# test-platform: macos - symbolic links to files and directories, and the mode of what is copied
+
+# A copy takes a symbolic link as a link, or, with follow_symlinks, as what it leads to
+
+%modern
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+%requires Util
+%requires FsUtil
+
+%exec-class CopyLinksTest
+
+class CopyLinksTest inherits QUnit::Test {
+    private {
+        TmpDir tmp;
+        string root;
+    }
+
+    constructor() : Test("copy links", "1.0") {
+        addTestCase("links in a directory are copied as links", \linksTest());
+        addTestCase("links in a directory are followed", \followTest());
+        addTestCase("a link is the source", \sourceTest());
+        addTestCase("a link is the source and the destination exists", \sourceExistingTest());
+        addTestCase("a dangling link", \danglingTest());
+        addTestCase("a link that leads back to its directory", \linkBackTest());
+        addTestCase("a merge replaces a link and does not write through it", \mergeTest());
+        addTestCase("a link does not replace a directory", \directoryTest());
+        addTestCase("the depth does not count for a link", \depthTest());
+        addTestCase("an error names the directory that cannot be made", \notWritableTest());
+        set_return_value(main());
+    }
+
+    globalSetUp() {
+        tmp = new TmpDir("copy-links-");
+        # the temporary directory can be reached through a symbolic link
+        root = realpath(tmp.path);
+    }
+
+    #! makes the directory "s" to copy and the directory "out" beside it
+    private string setup(string name) {
+        string dir = root + "/" + name;
+        map mkdir(dir + $1), ("", "/s", "/s/sub", "/out");
+        chmod(dir + "/s/sub", 0750);
+        chmod(dir + "/out", 0700);
+        CopyLinksTest::write(dir + "/s/f", "file f");
+        CopyLinksTest::write(dir + "/s/sub/g", "file g");
+        CopyLinksTest::write(dir + "/out/o", "file o");
+        symlink("f", dir + "/s/to-file");
+        symlink("sub", dir + "/s/to-dir");
+        symlink("../out", dir + "/s/to-out");
+        symlink(dir + "/out", dir + "/s/to-out-abs");
+        symlink("../out/o", dir + "/s/to-out-file");
+        return dir;
+    }
+
+    private static write(string path, string text) {
+        File f();
+        f.open2(path, O_CREAT | O_WRONLY | O_TRUNC, 0600);
+        f.write(text);
+    }
+
+    private static string read(string path) {
+        return ReadOnlyFile::readTextFile(path);
+    }
+
+    #! the links in the copy have the targets of the original ones
+    private checkLinks(string dir, string copy, string label) {
+        hash<string, string> targets = {
+            "to-file": "f",
+            "to-dir": "sub",
+            "to-out": "../out",
+            "to-out-abs": dir + "/out",
+            "to-out-file": "../out/o",
+        };
+        foreach hash<auto> i in (targets.pairIterator()) {
+            assertTrue(is_link(copy + "/" + i.key), label + ": " + i.key);
+            assertEq(i.value, readlink(copy + "/" + i.key), label + ": " + i.key);
+        }
+        assertEq("DIRECTORY", hlstat(copy + "/sub").type, label);
+        assertEq("file g", CopyLinksTest::read(copy + "/to-dir/g"), label);
+        # nothing was written through a link
+        assertEq(("o",), CopyLinksTest::names(dir + "/out"), label);
+    }
+
+    private static list<string> names(string path) {
+        Dir d();
+        d.chdir(path);
+        return sort(d.list());
+    }
+
+    linksTest() {
+        string dir = setup("links");
+        hash<string, code<auto(string, string)>> ops = {
+            "copy_tree": auto sub (string s, string t) { return copy_tree(s, t); },
+            "copy_tree collect": auto sub (string s, string t) { return copy_tree(s, t, False, False, False); },
+            "copy_path": auto sub (string s, string t) { return copy_path(s, t); },
+            "merge_tree": auto sub (string s, string t) { return merge_tree(s, t); },
+            "merge_path": auto sub (string s, string t) { return merge_path(s, t); },
+        };
+        foreach hash<auto> op in (ops.pairIterator()) {
+            string copy = dir + "/copy";
+            assertEq(copy, op.value(dir + "/s", copy), op.key);
+            checkLinks(dir, copy, op.key);
+            assertEq(CopyLinksTest::names(dir + "/s"), CopyLinksTest::names(copy), op.key);
+            remove_tree(copy);
+        }
+        # an existing copy is replaced
+        copy_tree(dir + "/s", dir + "/copy");
+        copy_tree(dir + "/s", dir + "/copy", False, True);
+        checkLinks(dir, dir + "/copy", "overwrite");
+    }
+
+    followTest() {
+        string dir = setup("follow");
+        hash<string, code<auto(string, string)>> ops = {
+            "copy_tree": auto sub (string s, string t) { return copy_tree(s, t, True); },
+            "copy_path": auto sub (string s, string t) { return copy_path(s, t, True); },
+            "merge_tree": auto sub (string s, string t) { return merge_tree(s, t, True); },
+            "merge_path": auto sub (string s, string t) { return merge_path(s, t, True); },
+        };
+        foreach hash<auto> op in (ops.pairIterator()) {
+            string copy = dir + "/copy";
+            assertEq(copy, op.value(dir + "/s", copy), op.key);
+            map assertEq("REGULAR", hlstat(copy + "/" + $1).type, op.key + ": " + $1), ("to-file", "to-out-file");
+            map assertEq("DIRECTORY", hlstat(copy + "/" + $1).type, op.key + ": " + $1),
+                ("to-dir", "to-out", "to-out-abs");
+            assertEq("file f", CopyLinksTest::read(copy + "/to-file"), op.key);
+            assertEq("file g", CopyLinksTest::read(copy + "/to-dir/g"), op.key);
+            map assertEq("file o", CopyLinksTest::read(copy + "/" + $1), op.key + ": " + $1),
+                ("to-out/o", "to-out-abs/o", "to-out-file");
+            # the mode is that of the directory
+            assertEq(0750, hstat(copy + "/to-dir").mode & 0777, op.key);
+            assertEq(0700, hstat(copy + "/to-out").mode & 0777, op.key);
+            remove_tree(copy);
+        }
+    }
+
+    sourceTest() {
+        string dir = setup("source");
+        hash<string, code<auto(string, string, bool)>> paths = {
+            "copy_path": auto sub (string s, string t, bool follow) { return copy_path(s, t, follow); },
+            "merge_path": auto sub (string s, string t, bool follow) { return merge_path(s, t, follow); },
+        };
+        foreach hash<auto> op in (paths.pairIterator()) {
+            foreach string name in ("to-file", "to-dir", "to-out") {
+                string label = op.key + ": " + name;
+                string copy = dir + "/s/copy";
+                assertEq(copy, op.value(dir + "/s/" + name, copy, False), label);
+                assertEq(readlink(dir + "/s/" + name), readlink(copy), label);
+                unlink(copy);
+                assertEq(copy, op.value(dir + "/s/" + name, copy, True), label);
+                assertEq(name == "to-file" ? "REGULAR" : "DIRECTORY", hlstat(copy).type, label);
+                remove_path(copy);
+            }
+            # with a separator at the end, the path is that of the directory
+            string copy = dir + "/copy";
+            op.value(dir + "/s/to-dir/", copy, False);
+            assertEq("DIRECTORY", hlstat(copy).type, op.key);
+            assertEq("file g", CopyLinksTest::read(copy + "/g"), op.key);
+            remove_tree(copy);
+        }
+        # the functions for directories take no link
+        hash<string, code<auto(string, string, bool)>> trees = {
+            "copy_tree": auto sub (string s, string t, bool follow) { return copy_tree(s, t, follow); },
+            "copy_tree overwrite": auto sub (string s, string t, bool follow) {
+                return copy_tree(s, t, follow, True);
+            },
+            "merge_tree": auto sub (string s, string t, bool follow) { return merge_tree(s, t, follow); },
+        };
+        foreach hash<auto> op in (trees.pairIterator()) {
+            string copy = dir + "/copy";
+            mkdir(copy);
+            CopyLinksTest::write(copy + "/kept", "kept");
+            assertThrows("NOT-DIRECTORY-ERROR", op.value, (dir + "/s/to-dir", copy, False), op.key);
+            assertEq(("kept",), CopyLinksTest::names(copy), op.key);
+            remove_tree(copy);
+            assertThrows("NOT-DIRECTORY-ERROR", op.value, (dir + "/s/to-dir", copy, False), op.key);
+            assertFalse(path_exists(copy), op.key);
+            op.value(dir + "/s/to-dir", copy, True);
+            assertEq("file g", CopyLinksTest::read(copy + "/g"), op.key);
+            remove_tree(copy);
+        }
+    }
+
+    sourceExistingTest() {
+        string dir = setup("source-existing");
+        string link = dir + "/s/to-dir";
+        hash<string, code<auto(string, string, bool)>> ops = {
+            "copy_path": auto sub (string s, string t, bool overwrite) { return copy_path(s, t, False, overwrite); },
+            "merge_path": auto sub (string s, string t, bool overwrite) { return merge_path(s, t, False, overwrite); },
+        };
+        foreach hash<auto> op in (ops.pairIterator()) {
+            # a directory, and a link to one: the new link is created in the directory
+            foreach string name in ("d", "link-to-d") {
+                string label = op.key + ": " + name;
+                mkdir(dir + "/d");
+                symlink("d", dir + "/link-to-d");
+                string copy = dir + "/" + name;
+                op.value(link, copy, False);
+                assertEq("sub", readlink(dir + "/d/to-dir"), label);
+                assertEq("d", readlink(dir + "/link-to-d"), label);
+                # once more: the link that is there is replaced with overwrite only
+                unlink(dir + "/d/to-dir");
+                symlink("nowhere", dir + "/d/to-dir");
+                assertThrows("PATH-EXISTS-ERROR", op.value, (link, copy, False), label);
+                assertEq("nowhere", readlink(dir + "/d/to-dir"), label);
+                op.value(link, copy, True);
+                assertEq("sub", readlink(dir + "/d/to-dir"), label);
+                assertEq(("to-dir",), CopyLinksTest::names(dir + "/d"), label);
+                # also one that leads to an existing directory, which stays as it is; the same call twice
+                mkdir(dir + "/d/sub");
+                CopyLinksTest::write(dir + "/d/sub/kept", "kept");
+                for (int i = 0; i < 2; ++i) {
+                    assertThrows("PATH-EXISTS-ERROR", op.value, (link, copy, False), label);
+                    op.value(link, copy, True);
+                    assertEq("sub", readlink(dir + "/d/to-dir"), label);
+                    assertEq(("kept",), CopyLinksTest::names(dir + "/d/sub"), label);
+                    assertEq(("sub", "to-dir"), sort(CopyLinksTest::names(dir + "/d")), label);
+                }
+                remove_tree(dir + "/d/sub");
+                # and one that leads to something that cannot be copied
+                unlink(dir + "/d/to-dir");
+                mkfifo(dir + "/d/fifo");
+                symlink("fifo", dir + "/d/to-dir");
+                assertThrows("PATH-EXISTS-ERROR", op.value, (link, copy, False), label);
+                op.value(link, copy, True);
+                assertEq("sub", readlink(dir + "/d/to-dir"), label);
+                assertEq("FIFO", hlstat(dir + "/d/fifo").type, label);
+                unlink(dir + "/d/fifo");
+                # a directory with that name is not
+                unlink(dir + "/d/to-dir");
+                mkdir(dir + "/d/to-dir");
+                CopyLinksTest::write(dir + "/d/to-dir/kept", "kept");
+                *hash<ExceptionInfo> ex;
+                try {
+                    op.value(link, copy, True);
+                } catch (hash<ExceptionInfo> ex0) {
+                    ex = ex0;
+                }
+                assertEq("UNSUPPORTED-TYPE-ERROR", ex.err, label);
+                assertEq(("kept",), CopyLinksTest::names(dir + "/d/to-dir"), label);
+                remove_tree(dir + "/d");
+                unlink(dir + "/link-to-d");
+            }
+            # a file, and a link to one, are replaced
+            foreach bool linked in (False, True) {
+                string label = op.key + ": " + (linked ? "a link to a file" : "a file");
+                string copy = dir + "/f";
+                CopyLinksTest::write(linked ? dir + "/target" : copy, "old");
+                if (linked) {
+                    symlink("target", copy);
+                }
+                assertThrows("PATH-EXISTS-ERROR", op.value, (link, copy, False), label);
+                op.value(link, copy, True);
+                assertEq("sub", readlink(copy), label);
+                if (linked) {
+                    assertEq("old", CopyLinksTest::read(dir + "/target"), label);
+                }
+                unlink(copy);
+            }
+            # nothing with a temporary name is left
+            assertEq((), (select CopyLinksTest::names(dir), $1 =~ /tmp/), op.key);
+            # a separator at the end of the destination
+            assertEq(dir + "/new", op.value(link, dir + "/new/", False), op.key);
+            assertEq("sub", readlink(dir + "/new"), op.key);
+            unlink(dir + "/new");
+            # it does not hide that the link leads to what it would replace, or what that is
+            foreach string end in ("", "/", "/.") {
+                string label = op.key + ": end " + end;
+                assertThrows("SAME-FILE-ERROR", op.value, (dir + "/s/to-file", dir + "/s/f" + end, True), label);
+                assertEq("file f", CopyLinksTest::read(dir + "/s/f"), label);
+                mkfifo(dir + "/fifo");
+                assertThrows("UNSUPPORTED-TYPE-ERROR", op.value, (link, dir + "/fifo" + end, True), label);
+                assertEq("FIFO", hlstat(dir + "/fifo").type, label);
+                unlink(dir + "/fifo");
+                CopyLinksTest::write(dir + "/old", "old");
+                assertEq(dir + "/old", op.value(link, dir + "/old" + end, True), label);
+                assertEq("sub", readlink(dir + "/old"), label);
+                unlink(dir + "/old");
+            }
+        }
+    }
+
+    danglingTest() {
+        string dir = setup("dangling");
+        symlink("nowhere", dir + "/s/dangling");
+        string copy = dir + "/copy";
+        copy_tree(dir + "/s", copy);
+        assertEq("nowhere", readlink(copy + "/dangling"));
+        remove_tree(copy);
+        assertEq(copy, copy_path(dir + "/s/dangling", copy));
+        assertEq("nowhere", readlink(copy));
+        unlink(copy);
+        # there is nothing to copy if it is followed
+        *hash<ExceptionInfo> ex;
+        try {
+            copy_tree(dir + "/s", copy, True);
+        } catch (hash<ExceptionInfo> ex0) {
+            ex = ex0;
+        }
+        assertEq("FILE-STAT-ERROR", ex.err);
+        assertEq(Err::ENOENT, ex.arg);
+        assertThrows("FILE-STAT-ERROR", \copy_path(), (dir + "/s/dangling", dir + "/copy2", True));
+        # the other files are copied if the errors are collected
+        remove_tree(copy);
+        assertThrows("COPY-TREE-ERROR", \copy_tree(), (dir + "/s", copy, True, False, False));
+        assertEq("file g", CopyLinksTest::read(copy + "/to-dir/g"));
+    }
+
+    linkBackTest() {
+        string dir = setup("back");
+        symlink("..", dir + "/s/sub/up");
+        symlink(".", dir + "/s/sub/self");
+        copy_tree(dir + "/s", dir + "/copy");
+        assertEq("..", readlink(dir + "/copy/sub/up"));
+        assertEq(".", readlink(dir + "/copy/sub/self"));
+        assertEq("file f", CopyLinksTest::read(dir + "/copy/sub/up/f"));
+        assertThrows("COPY-LOOP-ERROR", \copy_tree(), (dir + "/s", dir + "/copy2", True));
+    }
+
+    mergeTest() {
+        string dir = setup("merge");
+        string copy = dir + "/copy";
+        merge_tree(dir + "/s", copy);
+        # again, with and without overwrite: the same result
+        merge_tree(dir + "/s", copy, False, True);
+        checkLinks(dir, copy, "overwrite");
+        assertEq(CopyLinksTest::names(dir + "/s"), CopyLinksTest::names(copy));
+        merge_tree(dir + "/s", copy);
+        checkLinks(dir, copy, "again");
+        assertEq(("g",), CopyLinksTest::names(copy + "/sub"));
+
+        # what is there stays without overwrite, and is replaced with it
+        mkdir(dir + "/other");
+        unlink(copy + "/to-dir");
+        symlink("../other", copy + "/to-dir");
+        unlink(copy + "/to-out");
+        CopyLinksTest::write(copy + "/to-out", "a file");
+        merge_tree(dir + "/s", copy);
+        assertEq("../other", readlink(copy + "/to-dir"));
+        assertEq("a file", CopyLinksTest::read(copy + "/to-out"));
+        merge_tree(dir + "/s", copy, False, True);
+        checkLinks(dir, copy, "replaced");
+        assertEq((), CopyLinksTest::names(dir + "/other"));
+    }
+
+    directoryTest() {
+        string dir = setup("directory");
+        string copy = dir + "/copy";
+        foreach string name in ("to-file", "to-dir", "f") {
+            mkdir(copy);
+            mkdir(copy + "/" + name);
+            CopyLinksTest::write(copy + "/" + name + "/kept", "kept");
+            merge_tree(dir + "/s", copy);
+            assertEq(("kept",), CopyLinksTest::names(copy + "/" + name), name);
+            *hash<ExceptionInfo> ex;
+            try {
+                merge_tree(dir + "/s", copy, False, True);
+            } catch (hash<ExceptionInfo> ex0) {
+                ex = ex0;
+            }
+            assertEq("PATH-EXISTS-ERROR", ex.err, name);
+            assertEq(Err::EEXIST, ex.arg, name);
+            assertEq(("kept",), CopyLinksTest::names(copy + "/" + name), name);
+            # the rest is copied if the errors are collected
+            assertThrows("COPY-TREE-ERROR", \merge_tree(), (dir + "/s", copy, False, True, False), name);
+            assertEq("../out", readlink(copy + "/to-out"), name);
+            assertEq(("kept",), CopyLinksTest::names(copy + "/" + name), name);
+            remove_tree(copy);
+        }
+        # a file, also one that a link leads to, meets a link to a directory: it replaces the link
+        foreach hash<auto> i in ({"f": False, "to-out-file": True}.pairIterator()) {
+            mkdir(copy);
+            mkdir(dir + "/other");
+            symlink("../other", copy + "/" + i.key);
+            assertEq(copy, merge_tree(dir + "/s", copy, i.value, True), i.key);
+            assertEq((), CopyLinksTest::names(dir + "/other"), i.key);
+            assertEq("REGULAR", hlstat(copy + "/" + i.key).type, i.key);
+            assertEq(i.key == "f" ? "file f" : "file o", CopyLinksTest::read(copy + "/" + i.key), i.key);
+            remove_tree(copy);
+            rmdir(dir + "/other");
+        }
+    }
+
+    notWritableTest() {
+        if (!geteuid()) {
+            testSkip("root can write in every directory");
+        }
+        string dir = setup("not-writable");
+        mkdir(dir + "/ro");
+        mkdir(dir + "/ro/old");
+        chmod(dir + "/ro", 0500);
+        on_exit chmod(dir + "/ro", 0700);
+        hash<string, code<auto()>> ops = {
+            "copy_dir_structure": auto sub () { return copy_dir_structure(dir + "/s", dir + "/ro/new"); },
+            "copy_tree": auto sub () { return copy_tree(dir + "/s", dir + "/ro/new"); },
+            "copy_tree overwrite": auto sub () { return copy_tree(dir + "/s", dir + "/ro/new", False, True); },
+            "merge_tree": auto sub () { return merge_tree(dir + "/s", dir + "/ro/new"); },
+        };
+        foreach hash<auto> op in (ops.pairIterator()) {
+            *hash<ExceptionInfo> ex;
+            try {
+                op.value();
+            } catch (hash<ExceptionInfo> ex0) {
+                ex = ex0;
+            }
+            assertEq("DIR-CREATE-FAILURE", ex.err, op.key);
+            assertEq(Err::EACCES, ex.arg, op.key);
+            assertRegex("ro/new", ex.desc, op.key);
+        }
+        assertEq(("old",), CopyLinksTest::names(dir + "/ro"));
+    }
+
+    depthTest() {
+        string dir = setup("depth");
+        copy_tree(dir + "/s", dir + "/copy", False, False, True, 1);
+        assertEq("sub", readlink(dir + "/copy/to-dir"));
+        assertEq((), CopyLinksTest::names(dir + "/copy/sub"));
+        copy_tree(dir + "/s", dir + "/copy2", True, False, True, 1);
+        assertEq("DIRECTORY", hlstat(dir + "/copy2/to-dir").type);
+        assertEq((), CopyLinksTest::names(dir + "/copy2/to-dir"));
+    }
+}

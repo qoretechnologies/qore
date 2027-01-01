@@ -121,7 +121,7 @@ public class YamlRpcIoConnection inherits ConnectionProvider::HttpBasedConnectio
             http_url = regex_subst(http_url, "^yamlrpcio:", "http:");
         }
 
-        hash<auto> client_opts = real_opts - "url";
+        hash<auto> client_opts = bindEnvReferences(real_opts) - "url";
 
         return new YamlRpcClientIo(http_url, client_opts);
     }
@@ -138,6 +138,11 @@ public class YamlRpcIoConnection inherits ConnectionProvider::HttpBasedConnectio
     #! Returns the ConnectionSchemeInfo hash for this object
     private hash<ConnectionSchemeInfo> getConnectionSchemeInfoImpl() {
         return ConnectionScheme;
+    }
+
+    #! Returns @ref True "True": the clients replace the environment variable references in the file locations
+    private bool keepsEnvReferences() {
+        return True;
     }
 }
 
