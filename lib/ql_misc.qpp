@@ -4039,17 +4039,17 @@ nothing getByte() [flags=RUNTIME_NOOP,DEPRECATED] {
    return ntohs(*((unsigned short*)&ptr[offset]));
 }
 
-//! Returns the 32-bit integer value at the given 4-byte offset (the first value is at offset 0) or @ref nothing if the offset is not legal for the given data
+//! Reads a 32-bit integer starting at a byte offset
 /** This function assumes <a href="http://en.wikipedia.org/wiki/Most_significant_bit">MSB byte order</a> when retrieving the value from the data
 
     @param data the string data to process
-    @param offset the 4-byte offset of the data to retrieve (the first value is at offset 0)
+    @param offset the zero-based byte offset of the first of the four bytes to read
 
-    @return the 32-bit integer value at the given 4-byte offset (the first value is at offset 0) or @ref nothing if the offset is not legal for the given data
+    @return the 32-bit value or @ref nothing if four bytes cannot be read at that offset
 
     @par Example:
     @code{.py}
-*int val = get_word_32(str, 4); # returns the third 4-byte (32-bit) value in the string
+printf("%08x\n", get_word_32("ABCDEFGH", 1));  # 42434445 (BCDE)
     @endcode
 
     @note This function is identical to getWord32(), except this function has no @ref RUNTIME_NOOP variant
@@ -4066,17 +4066,17 @@ nothing getByte() [flags=RUNTIME_NOOP,DEPRECATED] {
    return ntohl(*((unsigned int*)&ptr[offset]));
 }
 
-//! Returns the 32-bit integer value at the given 4-byte offset (the first value is at offset 0) or @ref nothing if the offset is not legal for the given data
+//! Reads a 32-bit integer starting at a byte offset
 /** This function assumes <a href="http://en.wikipedia.org/wiki/Most_significant_bit">MSB byte order</a> when retrieving the value from the data
 
     @param data the binary data to process
-    @param offset the 4-byte offset of the data to retrieve (the first value is at offset 0)
+    @param offset the zero-based byte offset of the first of the four bytes to read
 
-    @return the 32-bit integer value at the given 4-byte offset (the first value is at offset 0) or @ref nothing if the offset is not legal for the given data
+    @return the 32-bit value or @ref nothing if four bytes cannot be read at that offset
 
     @par Example:
     @code{.py}
-*int val = get_word_32(bin, 2); # returns the third 4-byte (32-bit) value in the binary object
+printf("%08x\n", get_word_32(<4142434445464748>, 2));  # 43444546 (CDEF)
     @endcode
 
     @note This function is identical to getWord32(), except this function has no @ref RUNTIME_NOOP variant
@@ -4093,13 +4093,13 @@ nothing getByte() [flags=RUNTIME_NOOP,DEPRECATED] {
    return ntohl(*((unsigned int*)&ptr[offset]));
 }
 
-//! Returns the 32-bit integer value at the given 4-byte offset (the first value is at offset 0) or @ref nothing if the offset is not legal for the given data
+//! Reads a 32-bit integer starting at a byte offset
 /** This function assumes <a href="http://en.wikipedia.org/wiki/Most_significant_bit">MSB byte order</a> when retrieving the value from the data
 
     @param str the string data to process
-    @param offset the 4-byte offset of the data to retrieve (the first value is at offset 0)
+    @param offset the zero-based byte offset of the first of the four bytes to read
 
-    @return the 32-bit integer value at the given 4-byte offset (the first value is at offset 0) or @ref nothing if the offset is not legal for the given data
+    @return the 32-bit value or @ref nothing if four bytes cannot be read at that offset
 
     @note This function is identical to get_word_32(), except this function has a @ref RUNTIME_NOOP variant
 
@@ -4120,13 +4120,13 @@ printf("%08x\n", getWord32("ABCD"));  # 41424344
    return ntohl(*((unsigned int *)&ptr[offset]));
 }
 
-//! Returns the 32-bit integer value at the given 4-byte offset (the first value is at offset 0) or @ref nothing if the offset is not legal for the given data
+//! Reads a 32-bit integer starting at a byte offset
 /** This function assumes <a href="http://en.wikipedia.org/wiki/Most_significant_bit">MSB byte order</a> when retrieving the value from the data
 
     @param b the data to process
-    @param offset the 4-byte offset of the data to retrieve (the first value is at offset 0)
+    @param offset the zero-based byte offset of the first of the four bytes to read
 
-    @return the 32-bit integer value at the given 4-byte offset (the first value is at offset 0) or @ref nothing if the offset is not legal for the given data
+    @return the 32-bit value or @ref nothing if four bytes cannot be read at that offset
 
     @note This function is identical to get_word_32(), except this function has a @ref RUNTIME_NOOP variant
 
