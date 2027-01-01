@@ -1,0 +1,101 @@
+#!/usr/bin/env qore
+# Copyright 2026 Qore Technologies, s.r.o. SPDX-License-Identifier: MIT
+
+%modern
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+%requires QoreLlmUtils
+%requires QoreLlmTypes
+%exec-class StructuredOutputAndTelemetryTest
+
+class StructuredOutputAndTelemetryTest inherits QUnit::Test {
+    constructor() : Test("StructuredOutputAndTelemetryTest", "1.0") {
+        addTestCase("Repair preserves quoted delimiters and checks the requested shape", \repair());
+        addTestCase("The classifier prompt gives all three labels", \prompt());
+        addTestCase("Completion counts keep the two prompts separate", \completion());
+        addTestCase("Chat counts repeated roles and mixed content without copying text", \chat());
+        addTestCase("Response and stream summaries omit raw output", \output());
+        set_return_value(main());
+    }
+
+    private repair() {
+        hash<LlmStructuredRepairResult> parsed = LlmStructuredRepair::parseJsonValue(
+            "```json\n{\"items\":[\"雪}\",-2,false]}\n```", "object");
+        assertTrue(parsed.valid);
+        assertTrue(parsed.repaired);
+        assertEq({"items": ("雪}", -2, False)}, parsed.value);
+        string long_text = "é";
+        for (int i = 0; i < 12; ++i) {
+            long_text += long_text;
+        }
+        assertEq((long_text,), LlmStructuredRepair::parseJsonValue(
+            "[\"" + long_text + "\"] trailing text", "array").value);
+        assertEq(-42, LlmStructuredRepair::parseJsonValue("-42", NOTHING).value);
+        assertFalse(LlmStructuredRepair::parseJsonValue("[]", "object").valid);
+        assertFalse(LlmStructuredRepair::parseJsonValue(42, "array").valid);
+        assertFalse(LlmStructuredRepair::parseJsonValue(NOTHING, NOTHING).valid);
+        assertFalse(LlmStructuredRepair::parseJsonValue("  ", NOTHING).valid);
+        assertFalse(LlmStructuredRepair::parseJsonValue("not json", NOTHING).valid);
+    }
+
+    private prompt() {
+        string fragment = ActionIntentClassifier::getPromptFragment();
+        assertEq("INTENT: read-only|action-requested|confirmation-required", (split("\n", fragment))[0]);
+        assertTrue(fragment.contains("how-to"));
+        assertTrue(fragment.contains("status-check"));
+    }
+
+    private completion() {
+        hash<auto> summary = LlmTelemetry::completionRequestSummary("draw", "square", {"type": "object"}, NOTHING);
+        assertEq(2, summary.message_count);
+        assertEq(4, summary.system_prompt_bytes);
+        assertEq(6, summary.user_prompt_bytes);
+        assertTrue(summary.structured_output);
+        assertFalse(sprintf("%y", summary).contains("square"));
+        hash<auto> empty = LlmTelemetry::completionRequestSummary("", "", NOTHING, NOTHING);
+        assertFalse(empty.structured_output);
+        assertEq(0, empty.estimated_input_tokens);
+    }
+
+    private chat() {
+        list<hash<ChatMessage>> messages = (
+            <ChatMessage>{"role": "user", "content": "draw"},
+            <ChatMessage>{"role": "assistant", "content": "what"},
+            <ChatMessage>{"role": "user", "content_parts": (
+                <ContentPart>{"type": "text", "text": "square"},
+                <ContentPart>{"type": "image"},
+                <ContentPart>{"type": "file"},
+            )},
+        );
+        hash<auto> summary = LlmTelemetry::chatRequestSummary(messages, (<ToolDefinition>{"name": "paint"},),
+            NOTHING, True);
+        assertEq({"user": 2, "assistant": 1}, summary.role_counts);
+        assertEq(3, summary.message_count);
+        assertEq(14, summary.text_bytes);
+        assertEq(3, summary.content_part_count);
+        assertEq(1, summary.image_part_count);
+        assertEq(1, summary.file_part_count);
+        assertEq(("paint",), summary.tool_names);
+        assertTrue(summary.streaming);
+        assertFalse(sprintf("%y", summary).contains("square"));
+        hash<auto> empty = LlmTelemetry::chatRequestSummary((), NOTHING, NOTHING, False);
+        assertEq({}, empty.role_counts);
+        assertEq(0, empty.tool_count);
+        assertFalse(empty.streaming);
+    }
+
+    private output() {
+        hash<ChatResponse> response = <ChatResponse>{"stop_reason": "stop", "usage": {}, "content": "drawn"};
+        hash<auto> summary = LlmTelemetry::chatResponseSummary(response);
+        assertEq("stop", summary.stop_reason);
+        assertEq(5, summary.content_bytes);
+        assertFalse(sprintf("%y", summary).contains("drawn"));
+        response.content = NOTHING;
+        assertEq(0, LlmTelemetry::chatResponseSummary(response).content_bytes);
+        hash<ChatStreamEvent> event = <ChatStreamEvent>{"delta": "drawn"};
+        assertEq({"delta_index": 0, "done": False, "delta_bytes": 5}, LlmTelemetry::streamDeltaSummary(event, 0));
+        hash<ChatStreamEvent> end = <ChatStreamEvent>{"done": True, "raw": {"usage": {"detail": "hidden"}}};
+        assertEq({"delta_index": 1, "done": True, "delta_bytes": 0, "has_usage": True},
+            LlmTelemetry::streamDeltaSummary(end, 1));
+    }
+}
