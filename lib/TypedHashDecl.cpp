@@ -582,6 +582,9 @@ public:
         for (typed_hash_decl_private* p : forms) {
             if (p->unfinished) {
                 p->refuseParameterizedHashDecl();
+                // it gets no parent any more: a hashdecl that inherits it and is initialized later, as the parse goes on
+                // after an error, must not wait for one (see noteUnfinishedParent())
+                p->unfinished_parent = false;
             }
             p->deref();
         }

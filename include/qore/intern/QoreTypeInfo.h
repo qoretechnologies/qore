@@ -1965,7 +1965,8 @@ public:
 #ifdef DEBUG
     //! Returns true if no answer that depends on the members of a hashdecl has been stored in the type
     DLLLOCAL bool hasNoConversionCache() const {
-        return !store_entries_cache.load(std::memory_order_relaxed)
+        // whether the type accepts nothing does not depend on members
+        return !(store_entries_cache.load(std::memory_order_relaxed) & ~StoreEntriesOrNothing)
             && store_check_cache.load(std::memory_order_relaxed) == -1
             && convert_runs_code_cache.load(std::memory_order_relaxed) == -1;
     }
