@@ -34,7 +34,8 @@
 
     Set QORE_TEST_VALGRIND when the test runs under valgrind, which slows a program down many times: a slow response of
     the HTTP server, and one that stops in the middle, then have a limit ten times as long with the same pause, and the
-    times of their parts are printed.  QORE_TEST_HTTP_VERSION makes the requests with one HTTP version only:
+    times of their parts are printed.  The client that stops reading has this limit too.  QORE_TEST_HTTP_VERSION makes
+    the requests with one HTTP version only:
     QORE_TEST_VALGRIND=1 QORE_TEST_HTTP_VERSION=3 valgrind --fair-sched=yes qore -b <this file>
 */
 
@@ -81,7 +82,9 @@ const SlowLimit = Valgrind ? 30s : Limit;
 #! The number of pauses of this response, which together are longer than its limit
 const SlowPauses = Valgrind ? 70 : Pauses;
 
-#! The timeout of the clients whose response stops in the middle; the server must give the first part within it
+#! The timeout of the clients whose response stops in the middle, and of those that stop reading for longer than this
+/** The server must give the first part, and the rest after such a pause, without a longer delay
+*/
 const SilentLimit = Valgrind ? 30s : 3s;
 
 const Part = "0123456789";
@@ -472,10 +475,41 @@ public class HttpClientProgressTimeoutTest inherits QUnit::Test {
         }
         hash<string, hash<auto>> rv;
         while (rv.size() < keylist.size()) {
-            hash<auto> h = results.get(Guard);
+            hash<auto> h;
+            try {
+                h = results.get(Guard);
+            } catch (hash<ExceptionInfo> ex) {
+                string desc = sprintf("%s; %s", ex.desc, getProgressDesc(keylist, rv));
+                # also printed here, as the exception leaves this method only when all threads have ended
+                stderr.printf("%s: %s\n", ex.err, desc);
+                rethrow ex.err, desc;
+            }
             rv{h.key} = h.result;
         }
         return rv;
+    }
+
+    #! Returns the keys without a result, and the errors in the results so far; see runEach()
+    private static string getProgressDesc(list<string> keylist, *hash<string, hash<auto>> results) {
+        list<string> missing = ();
+        list<string> errors = ();
+        foreach string key in (keylist) {
+            *hash<auto> result = results{key};
+            if (!result) {
+                missing += key;
+                continue;
+            }
+            # some of the functions return the error of the request in their value
+            *hash<auto> ex = result.ex;
+            if (!ex && result.value.typeCode() == NT_HASH) {
+                ex = result.value;
+            }
+            if (ex.err) {
+                errors += sprintf("%s: %s: %s", key, ex.err, ex.desc);
+            }
+        }
+        return sprintf("no result: %s; errors in the other results: %s", missing.join(", "),
+            errors ? errors.join(", ") : "none");
     }
 
     #! Waits until the client has closed the connection, which it does when it has the response
@@ -1061,7 +1095,7 @@ public class HttpClientProgressTimeoutTest inherits QUnit::Test {
             on_exit if (!stopped) {
                 raw.stop();
             }
-            HTTPClient client({"url": raw.getUrl(), "timeout": Limit, "connect_timeout": Guard});
+            HTTPClient client({"url": raw.getUrl(), "timeout": SilentLimit, "connect_timeout": Guard});
             hash<auto!> rv = {"received": 0};
             int last_us;
             {
@@ -1074,7 +1108,7 @@ public class HttpClientProgressTimeoutTest inherits QUnit::Test {
                         }
                         if (!rv.received) {
                             rv.event = events.get(Guard);
-                            usleep(Limit + Pause);
+                            usleep(SilentLimit + Pause);
                         }
                         rv.received += h.data.size();
                         last_us = clock_get_monotonic_us();
@@ -1096,7 +1130,7 @@ public class HttpClientProgressTimeoutTest inherits QUnit::Test {
             assertEq(rv.total, rv.received, i.key + ": all data is received");
             if (i.key == "silent") {
                 assertEq("SOCKET-TIMEOUT", rv.err, i.key + ": " + (rv.desc ?? "no exception"));
-                assertGe(Limit.durationMicroseconds(), rv.silent_us, i.key + ": the time starts again");
+                assertGe(SilentLimit.durationMicroseconds(), rv.silent_us, i.key + ": the time starts again");
             } else {
                 assertNothing(rv.err, i.key + ": " + (rv.desc ?? "no exception"));
             }
