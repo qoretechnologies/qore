@@ -217,6 +217,10 @@ private:
     HttpClientConnectionBase* conn;
 
     //! Holds the request for a read pass; everything is called with the lock held
+    /** request() and the destructor release the lock for a moment.  Nothing that runs meanwhile releases a Qore value
+        or calls Qore code, which could delete the object that has the lock or call fork() while this thread is counted
+        as waiting; keep it so.
+    */
     class PassHolder {
     public:
         DLLLOCAL explicit PassHolder(QoreThreadLock& lck) : lck(lck) {
