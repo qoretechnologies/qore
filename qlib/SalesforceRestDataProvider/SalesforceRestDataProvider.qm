@@ -30,7 +30,7 @@
 # strict argument handling
 # enable all warnings
 
-%requires(reexport) DataProvider >= 3.76
+%requires(reexport) DataProvider >= 3.79
 %requires(reexport) SalesforceRestClient >= 2.2
 # all Salesforce REST I/O runs on the async socket I/O controller
 %requires RestClientIo >= 1.43
@@ -46,7 +46,7 @@
 module SalesforceRestDataProvider {
     # the module registers process-wide functionality (data provider factories, types, apps or callbacks)
     domains = "PROCESS_CONTROL";
-    version = "2.15";
+    version = "2.16";
     desc = "user module providing a data provider API for Salesforce instances through the REST API";
     author = "David Nichols <david@qore.org>";
     url = "http://qore.org";
@@ -269,6 +269,11 @@ module SalesforceRestDataProvider {
     because dynamic children are exposed only when this provider was constructed from a connection.
 
     @section salesforcerestdataprovider_relnotes Release Notes
+
+    @subsection salesforcerestdataprovider_v2_16 SalesforceRestDataProvider v2.16
+    - a search expression that names a field that the object does not have is refused with \c INVALID-FIELD before a
+      record is read; a path of more than one key names a field of a related object and is still accepted
+      (<a href="https://github.com/qoretechnologies/qore/issues/10434">issue 10434</a>)
 
     @subsection salesforcerestdataprovider_v2_15 SalesforceRestDataProvider v2.15
     - @ref DataProvider::AbstractDataProvider::updateConnectionObjects() "updateConnectionObjects()" raises

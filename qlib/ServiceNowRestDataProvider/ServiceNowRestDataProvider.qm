@@ -30,7 +30,7 @@
 # strict argument handling
 # enable all warnings
 
-%requires(reexport) DataProvider >= 3.76
+%requires(reexport) DataProvider >= 3.79
 
 %requires RestClientIo >= 1.43
 %requires Logger >= 1.7
@@ -39,7 +39,7 @@
 module ServiceNowRestDataProvider {
     # the module registers process-wide functionality (data provider factories, types, apps or callbacks)
     domains = "PROCESS_CONTROL";
-    version = "2.10";
+    version = "2.11";
     desc = "user module providing a data provider API for ServiceNow instances through the REST API";
     author = "David Nichols <david@qore.org>";
     url = "http://qore.org";
@@ -277,6 +277,11 @@ module ServiceNowRestDataProvider {
 
     The table search option \c groupby has been withdrawn because it did not group the returned
     rows. Remove it from table searches and group the retrieved records in the caller.
+
+    @subsection servicenowrestdataprovider_v2_11 ServiceNowRestDataProvider v2.11
+    - a search expression that names a field that the table does not have is refused with \c INVALID-FIELD before a
+      record is read; it can always name the ID field \c sys_id, also when the description of the table does not list it
+      (<a href="https://github.com/qoretechnologies/qore/issues/10434">issue 10434</a>)
 
     @subsection servicenowrestdataprovider_v2_10 ServiceNowRestDataProvider v2.10
     - @ref DataProvider::AbstractDataProvider::updateConnectionObjects() "updateConnectionObjects()" raises
