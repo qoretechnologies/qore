@@ -3055,6 +3055,16 @@ void QuicSession::recordLocalCloseErrorLocked(int rv) {
     has_local_ccerr_ = true;
 }
 
+void QuicSession::setConnectionRefused() {
+    static constexpr char reason[] = "too many connections";
+    std::lock_guard<QuicSessionMutex> lock(mtx_);
+    if (!has_local_ccerr_) {
+        ngtcp2_ccerr_set_transport_error(&local_ccerr_, NGTCP2_CONNECTION_REFUSED,
+            reinterpret_cast<const uint8_t*>(reason), sizeof(reason) - 1);
+        has_local_ccerr_ = true;
+    }
+}
+
 void QuicSession::raiseReadErrorLocked(int rv, ExceptionSink* xsink) {
     // the last OpenSSL error is reported for a failure that is not a refused certificate
     unsigned long ssl_err = ERR_peek_last_error();
@@ -7159,6 +7169,9 @@ int QuicSession::recvStatelessResetCallback(ngtcp2_conn* /* conn */, const ngtcp
 
 void QuicSession::markClosed() {
     closed_.store(true, std::memory_order_release);
+
+    // Release the connection limit slot immediately when the session closes (idempotent)
+    releaseConnectionSlot();
 
     // Wake the threads waiting for the peer's SETTINGS
     wakeSettingsWaiters();

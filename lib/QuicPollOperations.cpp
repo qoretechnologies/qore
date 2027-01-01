@@ -2627,6 +2627,76 @@ void SocketQuicServerPollOperation::setInputStreamSendBoundDefault(int64_t min_r
     }
 }
 
+void SocketQuicServerPollOperation::setConnectionLimit(std::shared_ptr<HttpConnectionLimit> limit) {
+    AutoLocker al(sock->priv->m);
+    connection_limit_ = std::move(limit);
+}
+
+#ifdef DEBUG
+// see qore_quic_test_max_server_sessions()
+static std::atomic<size_t> quic_test_max_server_sessions{0};
+
+void qore_quic_test_max_server_sessions(size_t max) {
+    quic_test_max_server_sessions.store(max, std::memory_order_release);
+}
+#endif
+
+size_t SocketQuicServerPollOperation::getMaxSessions() const {
+#ifdef DEBUG
+    if (size_t max = quic_test_max_server_sessions.load(std::memory_order_acquire)) {
+        return max;
+    }
+#endif
+    // a listener with a higher limit of connections needs a session for each of them
+    return connection_limit_ ? std::max(MAX_QUIC_SERVER_SESSIONS,
+        static_cast<size_t>(connection_limit_->getEffectiveQuicMaxConnections())) : MAX_QUIC_SERVER_SESSIONS;
+}
+
+void SocketQuicServerPollOperation::logConnectionRefused(const char* what, int64_t max, const char* action) {
+    HttpConnectionLimit::RefusalLogDecision decision{true, 0};
+    if (connection_limit_) {
+        decision = connection_limit_->recordRefusal(q_clock_getmicros_monotonic());
+    }
+    if (!decision.should_log) {
+        return;
+    }
+    if (decision.suppressed > 0) {
+        qore_async_io_log(QORE_LOG_LEVEL_WARN,
+            "QUIC: max %s (%lld) reached, %s (%lld additional refusal(s) suppressed)", what, (long long)max, action,
+            (long long)decision.suppressed);
+    } else {
+        qore_async_io_log(QORE_LOG_LEVEL_WARN, "QUIC: max %s (%lld) reached, %s", what, (long long)max, action);
+    }
+}
+
+bool SocketQuicServerPollOperation::acquireConnectionSlot(QuicSession& session) {
+    if (!connection_limit_ || session.hasConnectionSlot()) {
+        return true;
+    }
+    HttpConnectionSlot slot = connection_limit_->tryAcquireQuic();
+    if (slot) {
+        // a session that another thread closed meanwhile takes no slot: it is given back here
+        session.setConnectionSlot(std::move(slot));
+        return true;
+    }
+    logConnectionRefused("connections", connection_limit_->getEffectiveQuicMaxConnections(),
+        "refusing a new connection");
+    // the client is told at once: a dropped packet would let it wait for its timeout
+    uint8_t close_buf[1280];
+    session.setConnectionRefused();
+    ssize_t close_len = session.writeConnectionClose(close_buf, sizeof(close_buf));
+    if (close_len > 0) {
+        struct sockaddr_storage remote_addr;
+        socklen_t remote_addrlen;
+        session.getRemoteAddrCopy(remote_addr, remote_addrlen);
+        (void)sendto(qore_socket_ops(sock->priv->socket).getDescriptor(), close_buf, static_cast<size_t>(close_len), 0,
+            reinterpret_cast<const struct sockaddr*>(&remote_addr), remote_addrlen);
+    }
+    // removed with the other closed sessions; see cleanupClosedSessions()
+    session.markClosed();
+    return false;
+}
+
 QoreHashNode* SocketQuicServerPollOperation::checkHeadersOnlyDispatch(bool& handled,
         ExceptionSink* xsink) {
     handled = false;
@@ -3083,12 +3153,9 @@ int SocketQuicServerPollOperation::recvAndProcessPacket(ExceptionSink* xsink, Qu
             return 0;
         }
 
-        // Enforce maximum session count to prevent memory exhaustion from
-        // a flood of Initial packets
-        if (sessions_.size() >= MAX_QUIC_SERVER_SESSIONS) {
-            qore_async_io_log(QORE_LOG_LEVEL_WARN,
-                "QUIC: max server sessions (%zu) reached, dropping new connection",
-                MAX_QUIC_SERVER_SESSIONS);
+        // the number of sessions in memory is limited before one is allocated, whatever their state (qore#10346)
+        if (sessions_.size() >= getMaxSessions()) {
+            logConnectionRefused("sessions", static_cast<int64_t>(getMaxSessions()), "dropping a new connection");
             return 0;
         }
 
@@ -3256,14 +3323,32 @@ int SocketQuicServerPollOperation::recvAndProcessPacket(ExceptionSink* xsink, Qu
         }
 
         // Clear target_out so the caller does not use this failed session
+        if (target_session->isClosed()) {
+            target_session->releaseConnectionSlot();
+        }
         if (target_out) {
             *target_out = nullptr;
         }
         return 0;
     }
 
-    // If handshake just completed and HTTP/3 not yet set up, do it now
-    if (target_session->isHandshakeComplete() && !target_session->isHttp3Ready()) {
+    // If the packet closed the session (e.g. peer CONNECTION_CLOSE or stateless reset), release its
+    // connection limit slot immediately rather than waiting for periodic session reaping
+    if (target_session->isClosed()) {
+        target_session->releaseConnectionSlot();
+    }
+
+    // If handshake just completed and HTTP/3 not yet set up, do it now; a closed session (a refused one that waits for
+    // its removal, for example) takes no slot anymore, whatever its client still sends
+    if (target_session->isHandshakeComplete() && !target_session->isHttp3Ready()
+            && !target_session->isMarkedClosed() && !target_session->isClosed()) {
+        // the connection counts for the listener's limit of TCP and QUIC connections from here on (qore#10346)
+        if (!acquireConnectionSlot(*target_session)) {
+            if (target_out) {
+                *target_out = nullptr;
+            }
+            return 0;
+        }
         target_session->setupHttp3(xsink);
         if (*xsink) {
             // Log and continue — a single session's HTTP/3 setup failure should not
@@ -3427,6 +3512,7 @@ void SocketQuicServerPollOperation::reportSessionClose(int64_t session_id, QuicS
     if (!session.reportCloseIfNew()) {
         return;
     }
+    session.releaseConnectionSlot();
     ASYNC_IO_TRACE("SocketQuicServerPollOperation::reportSessionClose session closed=%lld\n", (long long)session_id);
     collectEndedTunnels(session_id, session);
     session.endReads();

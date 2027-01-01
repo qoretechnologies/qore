@@ -1879,13 +1879,21 @@ option(QORE_DOX_TABLE_STRICT "treat malformed documentation tables as errors" ON
 # The functional domains of the builtins of every configuration are covered by the AOT runtime identity (qore#7508); the
 # optional sources are left out of it, so that the identity does not depend on the configuration: a module that calls
 # their builtins records their domains itself, and a build without them cannot run it.
-set(_qore_builtin_domain_qpp_src ${LIBQORE_QPP_SRC} ${PSEUDO_QPP_SRC})
+# Internal QPP classes omitted from public documentation and installed metadata,
+# while still contributing to AOT builtin domains and API identity
+set(LIBQORE_INTERNAL_QPP_SRC
+    lib/QC_HttpConnectionLimit.qpp
+)
+
+set(_qore_builtin_domain_qpp_src ${LIBQORE_QPP_SRC} ${LIBQORE_INTERNAL_QPP_SRC} ${PSEUDO_QPP_SRC})
 if (ENABLE_ALLOC_TRACKING AND Backtrace_FOUND)
     set(LIBQORE_QPP_SRC ${LIBQORE_QPP_SRC} lib/ql_alloc_tracking.qpp)
 endif ()
 
 qore_wrap_qpp_value(LIBQORE_QPP_CPP_SRC DOXLIST QPP_DOX_SRC METALIST QPP_META_SRC APILIST QPP_API_SRC
     ${LIBQORE_QPP_SRC})
+qore_wrap_qpp_value(LIBQORE_QPP_CPP_SRC APILIST QPP_API_SRC
+    ${LIBQORE_INTERNAL_QPP_SRC})
 qore_wrap_qpp_value(PSEUDO_QPP_CPP_SRC DOXLIST QPP_DOX_SRC METALIST QPP_META_SRC APILIST QPP_API_SRC
     ${PSEUDO_QPP_SRC})
 
@@ -2723,6 +2731,7 @@ if (SINGLE_COMPILATION_UNIT)
 #include \"${CMAKE_BINARY_DIR}/QC_Http1ClientPollOperationBase.cpp\"
 #include \"${CMAKE_BINARY_DIR}/QC_Http3ClientPollOperationBase.cpp\"
 #include \"${CMAKE_BINARY_DIR}/QC_Http3ServerPollOperation.cpp\"
+#include \"${CMAKE_BINARY_DIR}/QC_HttpConnectionLimit.cpp\"
 #include \"${CMAKE_BINARY_DIR}/QC_Http2ClientPollOperationBase.cpp\"
 #include \"${CMAKE_BINARY_DIR}/QC_HttpClientPingPollOperationBase.cpp\"
 #include \"${CMAKE_BINARY_DIR}/QC_HttpClientConnection.cpp\"
@@ -3514,6 +3523,10 @@ target_include_directories(qore-quic-poll-timeout-test PRIVATE
 add_executable(qore-http-fast-published-test examples/test/qore/misc/http_fast_published.cpp)
 target_include_directories(qore-http-fast-published-test PRIVATE ${CMAKE_SOURCE_DIR}/include)
 target_link_libraries(qore-http-fast-published-test PRIVATE Threads::Threads)
+# shared HTTP/QUIC connection counter and move-only RAII slot (qore#10346)
+add_executable(qore-http-connection-limit-test examples/test/cpp/http_connection_limit_test.cpp)
+target_include_directories(qore-http-connection-limit-test PRIVATE ${CMAKE_SOURCE_DIR}/include)
+target_link_libraries(qore-http-connection-limit-test PRIVATE Threads::Threads)
 add_executable(qore-asn1-time-test EXCLUDE_FROM_ALL
     examples/test/qore/classes/SSLCertificate/asn1_time.cpp)
 target_include_directories(qore-asn1-time-test PRIVATE
