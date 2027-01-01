@@ -1011,7 +1011,9 @@ protected:
 
         //! Returns true if \a sm was found to have no free slot
         DLLLOCAL bool isFull(const QoreSandboxManager* sm) const {
-            return std::find(full.begin(), full.end(), sm) != full.end();
+            return std::any_of(full.begin(), full.end(), [sm](const QoreSandboxManager* m) {
+                return QoreSandboxComposition::same(m, sm);
+            });
         }
 
         //! Notes that \a sm has no free slot, before a slot is tried, and registers the pool as waiting for one
@@ -1077,9 +1079,10 @@ protected:
         if (!pending_sbx) {
             sm->ref();
             pending_sbx = sm;
-        } else if (pending_sbx != sm) {
-            // more than one manager: every waiting pool is woken, which only costs the spurious wake-up of the pools
-            // waiting for another manager; no reference is needed for that
+        } else if (!QoreSandboxComposition::same(pending_sbx, sm)) {
+            // compared by the members, as each task can have a composition of its own; more than one manager: every
+            // waiting pool is woken, which only costs the spurious wake-up of the pools waiting for another manager; no
+            // reference is needed for that
             pending_all = true;
         }
     }
@@ -1128,7 +1131,8 @@ protected:
     */
     DLLLOCAL bool acquireWorkerSlotUnlocked(QoreSandboxManager* sm, QoreSandboxManager*& charged) {
         charged = nullptr;
-        if (reserved_sbx && sm == reserved_sbx) {
+        // the managers are compared by their members: with enclosing sandboxes, each task has a composition of its own
+        if (reserved_sbx && QoreSandboxComposition::same(sm, reserved_sbx)) {
             // the slot that submit() took, of this submitter's sandbox: it starts a worker only for a task of that
             // sandbox (qore#9437)
             charged = reserved_sbx;
@@ -1168,7 +1172,8 @@ protected:
         if (charged) {
             qore_sandbox_manager_ops(charged).releaseThreadSlotQuiet();
             markSlotReleasedUnlocked(charged);
-            // the manager of a manager that is never the last reference here: its destructor takes only leaf locks
+            // if this is the last reference to the manager (that of a composition made for one task can be), its
+            // destructor takes only leaf locks
             charged->deref(nullptr);
         }
     }
@@ -1179,7 +1184,7 @@ protected:
             return;
         }
         for (ThreadTask* t : q) {
-            if (t->sandboxManager() == reserved_sbx) {
+            if (QoreSandboxComposition::same(t->sandboxManager(), reserved_sbx)) {
                 return;
             }
         }

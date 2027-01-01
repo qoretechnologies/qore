@@ -6093,7 +6093,24 @@ sm.setMaxStackSize(1024 * 1024);
     \c THREAD-CREATION-FAILURE also when the operating system threads not joined yet fill the limit, as it would wait
     for the join of the thread that makes it.  Code that runs under a composition of sandboxes
     (@ref Qore::SandboxManager::callGovernedComposed() "SandboxManager::callGovernedComposed()") counts its threads
-    against the limit of each of them.  This applies also to a %Program with @ref Qore::PO_NO_THREAD_CONTROL "PO_NO_THREAD_CONTROL", whose code cannot
+    against the limit of each of them.
+
+    With nested sandboxes, a thread counts against the limit of the sandbox of the code that starts it and of the
+    sandbox of every enclosing call, also if a host gave the inner %Program a sandbox of its own before: against all of
+    them or, if one is full, against none, and once against a sandbox that is there twice.  A thread, a task and a timer
+    callback continue the calls of the code that started or submitted them, so what they start counts in the same way.
+    - the limits are read when a thread is started: a limit that is set, raised or lowered holds from the next start on
+    - the error of a refused start names the limit only if it is one of the sandbox that governs the code, not one of an
+      enclosing call
+    - a thread or a @ref Qore::Thread::ThreadPool "ThreadPool" that a lent object keeps for itself counts against the
+      sandbox in whose call it starts, as the memory of the object does; host code that uses an account of its own runs
+      in a trusted build (see
+      @ref Qore::SandboxManager::createTrustedBuildCall() "SandboxManager::createTrustedBuildCall()"), whose threads do
+      not count against the sandbox of its caller
+    - threads of inner sandboxes that run before an enclosing sandbox gets its first limit are not counted against it:
+      set the limit of an outer sandbox before the first call into it
+
+    The thread limit applies also to a %Program with @ref Qore::PO_NO_THREAD_CONTROL "PO_NO_THREAD_CONTROL", whose code cannot
     start threads itself but can cause threads through module code (see @ref sandbox_po_threads).
 
     The threads of a @ref Qore::Thread::ThreadPool "ThreadPool" (its own thread, which assigns tasks to workers, and
@@ -6118,7 +6135,10 @@ sm.setMaxStackSize(1024 * 1024);
     creates while a sandbox governs the calling code, counts its own thread (and the idle workers that it keeps) against
     the sandbox that governs the calling code, for its whole life.  A worker that it starts for a task counts against
     the sandbox of the code that submitted the task, so a shared pool that sandboxed code happened to create first
-    does not refuse, or charge, the code of the host or of another sandbox that uses it later.  The threads of a pool
+    does not refuse, or charge, the code of the host or of another sandbox that uses it later.  With nested sandboxes,
+    the threads that count against the sandbox of the creator count against those of the calls that enclose the
+    creation as well, and a worker started for a task also against those that enclose the submission; a worker that
+    takes a task of another submitter keeps counting where it was counted at its start.  The threads of a pool
     that a %Program without a sandbox manager creates while no sandbox governs the calling code are not counted for the
     creator, as they serve every caller; each task runs under the sandbox of the code that submitted it.
 
