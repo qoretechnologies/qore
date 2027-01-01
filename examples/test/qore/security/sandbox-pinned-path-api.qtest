@@ -159,6 +159,7 @@ hash<auto> sub pool_check(string path) {
         addTestCase("a FIFO at the path", \fifoTest());
         addTestCase("a file that gets the new name of a rename after the check", \renameRaceTest());
         addTestCase("no descriptor takes a closed standard descriptor number", \stdDescriptorTest());
+        addTestCase("a path that cannot be resolved as no descriptor is left", \descriptorLimitTest());
         set_return_value(main());
     }
 
@@ -696,7 +697,46 @@ hash<auto> sub pool_check(string path) {
             assertThrows("FILESYSTEM-ACCESS-DENIED", \pin(),
                 (sandbox, outside + DirSep + name + DirSep + "new", mode, False, PinEntry), name);
         }
+        # also if the directory cannot be resolved: a loop of links, a directory that cannot be searched, and ".." after
+        # a file
+        bool is_root = !geteuid();
+        code make_places = sub (string place) {
+            symlink("loop", place + DirSep + "loop");
+            mkdir(place + DirSep + "shut");
+            chmod(place + DirSep + "shut", 0);
+        };
+        code remove_places = sub (string place) {
+            unlink(place + DirSep + "loop");
+            rmdir(place + DirSep + "shut");
+        };
+        make_places(outside);
+        on_exit remove_places(outside);
+        symlink(outside, allowed + DirSep + "to_outside");
+        on_exit unlink(allowed + DirSep + "to_outside");
+        foreach string name in ("loop", "loop/x", "shut", "shut/x", "shut/x/y", basename(secret) + "/..", "none/..",
+            "loop/../../allowed", "shut/x/../../../allowed/none") {
+            # root can search every directory, so this path leads back to the place that is allowed
+            if (is_root && name =~ /^shut.*allowed/) {
+                continue;
+            }
+            foreach string base in (outside, allowed + DirSep + "to_outside") {
+                assertThrows("FILESYSTEM-ACCESS-DENIED", \pin(),
+                    (sandbox, base + DirSep + name + DirSep + "new", mode, False, PinEntry), base + ": " + name);
+            }
+        }
         # in a place that is allowed, it is the error of the system
+        make_places(allowed);
+        on_exit remove_places(allowed);
+        foreach string name in ("loop", "loop/x", "loop/../x", "none/../loop") {
+            assertEq({"errno": ELOOP},
+                pin(sandbox, allowed + DirSep + name + DirSep + "new", mode, False, PinEntry), name);
+        }
+        if (!is_root) {
+            foreach string name in ("shut/x", "none/../shut/x") {
+                assertEq({"errno": EACCES},
+                    pin(sandbox, allowed + DirSep + name + DirSep + "new", mode, False, PinEntry), name);
+            }
+        }
         string regular = allowed + DirSep + "regular";
         File r();
         r.open2(regular, O_CREAT | O_WRONLY);
@@ -919,6 +959,42 @@ hash<auto> sub pool_check(string path) {
             assertEq("FILESYSTEM-ACCESS-DENIED", res{pfx + "-" + o}, sprintf("%s: %s: the link is not followed", pfx,
                 o));
         }
+    }
+
+    #! without a descriptor, the path cannot be followed to the place where it ends: the answer does not tell what is
+    #! there (sandbox-pinned-path-api-limit-child.q)
+    descriptorLimitTest() {
+        if (PlatformOS == "Windows") {
+            testSkip("paths are pinned on POSIX only");
+        }
+        string allowed = dir + DirSep + "limit-allowed";
+        string outside = dir + DirSep + "limit-outside";
+        map mkdir($1), (allowed, outside, outside + DirSep + "dir");
+        symlink(outside, allowed + DirSep + "to_outside");
+        symlink("loop", outside + DirSep + "loop");
+        string err = dir + DirSep + "limit-child.err";
+        on_exit {
+            map unlink($1), (allowed + DirSep + "to_outside", outside + DirSep + "loop", err);
+            map rmdir($1), (outside + DirSep + "dir", outside, allowed);
+        }
+        # the interpreter, never the running executable (see runStdoutChild())
+        int rc;
+        string output = backquote(sprintf("ulimit -n 128 && exec %s %s %s 2>%s",
+            shellQuote(TestInterpreter::qore_interpreter()),
+            shellQuote(get_script_dir() + "sandbox-pinned-path-api-limit-child.q"), shellQuote(allowed),
+            shellQuote(err)), \rc);
+        string stderr = ReadOnlyFile::readTextFile(err);
+        assertEq(0, rc, "the child process ends normally: " + stderr);
+        assertEq("", stderr, "the child process writes no error");
+        hash<string, string> res = map {$1[0]: $1[1]},
+            (map ($1 =~ x/^RESULT ([^ ]+) (.*)$/), output.split("\n"), $1 != "");
+        assertEq("READONLYFILE-OPEN-ERROR", res.full, "no descriptor is left");
+        foreach string name in ("to_outside/none", "to_outside/dir", "to_outside/loop", "none") {
+            assertEq(sprintf("FILESYSTEM-ACCESS-DENIED: Access to '%s/<name>/new' denied: the policy cannot be "
+                "applied, as the path cannot be resolved", allowed), res{name}, name);
+        }
+        # a directory that is there and allowed has the error of the system
+        assertEq("errno " + EMFILE, res{"."}, "the directory that is allowed");
     }
 
     #! runs the child that pins /dev/stdout; its output is a pipe, or the file given; returns its results and data

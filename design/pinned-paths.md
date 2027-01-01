@@ -34,8 +34,14 @@ module authors in `doxygen/lang/228_interruptible_io_module_guide.dox.tmpl` (`in
   or removed: the decision is the check of the canonical path of the entry in the directory pinned, which fails closed
   like the other one.  `qore_pinned_path_open()`, and `qore_pinned_path_access()` for more than `F_OK`, refuse the
   entry of such a pin, also by its name, so that it is used only to make, replace, rename or remove an entry.  It
-  cannot be combined with `QORE_PIN_RESOLVE_LEAF_LINK` (`EINVAL`).  On Windows, where the check by name is the only
-  one, it is made with the flag, too.
+  cannot be combined with `QORE_PIN_RESOLVE_LEAF_LINK` (`EINVAL`). An error of the system tells what is at a path, so
+  it is returned only if the policy allows the place where it was met: `canonicalize()` gives that place
+  (`QoreCanonFailure::place`) for an error while the directory is resolved, and the canonical path is asked for if the
+  directory cannot be opened.  The error is the one that the walk along the path met itself.  If it is not one of the
+  path (no descriptor is left), or the walk meets none while the system gave one (a link was changed), the place is
+  unknown and the access is denied, with one text for all such cases.  A path that goes through a place that is not
+  allowed and back with `..` is judged by where it ends if it can be resolved, as in every check.
+  On Windows, where the check by name is the only one, it is made with the flag, too.
 - The access pinned must not be 0 (`EINVAL`).
 - A path that reaches a descriptor whose file has no path (a procfs descriptor link of a pipe or socket, as
   `/dev/stdout` can; a descriptor alias such as macOS `/dev/fd/N`) cannot be pinned.  Without a policy,

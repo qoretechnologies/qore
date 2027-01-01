@@ -3040,6 +3040,12 @@ struct stat;
     QoreSandboxManager::checkFilesystemAccess(), for a hard link with the access to the content that the new name
     gives.
 
+    If the directory of the entry cannot be resolved or opened, the error of the operating system is set in \c errno
+    (ex: \c ELOOP for a loop of links) only if the policy allows the access at the place where the error was met, with
+    the names after it; otherwise the access is denied, so that the error does not tell what is in a place that the
+    policy does not allow.  It is also denied if that place cannot be found out (ex: the process has no descriptor
+    left).
+
     The access given is asked for the entry itself, also if it is a directory; if the operation gives what is below the
     directory another path, @ref QORE_PIN_TREE is needed as well, which asks in addition if the policy denies anything
     below it.
@@ -3092,7 +3098,8 @@ struct stat;
     @param flags 0 or a combination of @ref QORE_PIN_RESOLVE_LEAF_LINK (without it, an existing link at the path is
     not followed by any operation; an open of it fails with \c ELOOP), @ref QORE_PIN_TREE and @ref QORE_PIN_ENTRY
     @param xsink a denial of the policy is raised here (\c FILESYSTEM-ACCESS-DENIED), as is an error resolving the
-    path that the policy checks (\c SANDBOX-PATH-ERROR, ex: a loop of links), as every check of the policy raises it;
+    path that the policy checks (\c SANDBOX-PATH-ERROR, ex: a loop of links; not with @ref QORE_PIN_ENTRY, which sets
+    \c errno for it on systems where paths are pinned), as every check of the policy raises it;
     any other error of the operating system raises nothing and sets \c errno, so that the module raises its own
     error
 
