@@ -42,6 +42,9 @@ class AsyncApiNullForArray inherits QUnit::Test {
         const DateBesideArray = {"type": "object", "properties": {"q": Array, "d": Date}};
         const ByteBesideArray = {"type": "object", "properties": {"q": Array, "d": {"type": "string",
             "format": "byte"}}};
+        const AbcBesideNullOrArray = {"oneOf": (
+            {"type": "object", "properties": {"q": Null, "d": Text + {"pattern": "^abc$"}}},
+            {"type": "object", "properties": {"q": Array, "d": Text}})};
         const TextBesideNull = {"type": "object", "properties": {"q": Null, "d": Text}};
 
         #! The values that rows check
@@ -98,6 +101,29 @@ class AsyncApiNullForArray inherits QUnit::Test {
             ("null, or array or null inside", {"oneOf": (Null, ArrayOrNull)}, NOTHING, Refused),
             # an "anyOf" takes the array, but another alternative of it accepts null, too
             ("array or null in an anyOf, or null", {"oneOf": ({"anyOf": (Array, Null)}, Null)}, NOTHING, Refused),
+            # it is not known if the schema itself accepts what the check accepts
+            ("array, or a condition that refuses null", {"oneOf": (Array, {"if": {}, "then": False})}, NOTHING,
+                Refused),
+            ("array, or nullable text with an enum without null", {"oneOf": (Array, Text + {"nullable": True,
+                "enum": ("a",)})}, NOTHING, Refused),
+            ("array, or nullable text with null in the enum", {"oneOf": (Array, Text + {"nullable": True,
+                "enum": ("a", NOTHING)})}, NOTHING, NOTHING),
+            ("array, or a nullable text that is not null", {"oneOf": (Array, Text + {"nullable": True,
+                "allOf": (Text,)})}, NOTHING, Refused),
+            ("SQL null for a nullable text with an enum without null", {"oneOf": (
+                {"type": "object", "properties": {"q": Null, "d": Text + {"nullable": True, "enum": ("a",)}}},
+                {"type": "object", "properties": {"q": Array, "d": Text + {"nullable": True}}})},
+                {"q": NOTHING, "d": NULL}, Refused),
+            # the expression of a pattern can match a text with a line feed that the pattern does not match
+            ("text with a pattern", AbcBesideNullOrArray, TextWithoutQ, TextWithoutQ),
+            ("text with a line feed and a pattern", AbcBesideNullOrArray, {"d": "abc\n", "q": NOTHING}, Refused),
+            # the length of a date is not checked
+            ("date for a text with a limit", {"oneOf": (
+                {"type": "object", "properties": {"q": Null, "d": Text + {"maxLength": 3}}},
+                {"type": "object", "properties": {"q": Array, "d": Text}})},
+                {"q": NOTHING, "d": 2026-01-02Z}, Refused),
+            ("list in p, or too few properties", {"oneOf": (ListProp, NullProp + {"minProperties": 5})}, NoP, Refused),
+            ("array, or null with an extension", {"oneOf": (Array, Null + {"x-note": "any"})}, NOTHING, NOTHING),
             ("null or array in an anyOf, or null", {"oneOf": ({"anyOf": (Null, Array)}, Null)}, NOTHING, Refused),
             ("array or anything in an anyOf, or null", {"oneOf": ({"anyOf": (Array, Any)}, Null)},
                 NOTHING, Refused),
@@ -144,10 +170,10 @@ class AsyncApiNullForArray inherits QUnit::Test {
         const ConvertedRows = (
             # the first alternative of an "anyOf" that accepts the object makes the date
             ("date beside an array or null, or any object", {"anyOf": (DateBesideArrayOrNull, Object)}, NoQ,
-                NoQ + {"d": 2026-01-02Z}),
+                NoQ + {"d": date("2026-01-02")}),
             ("any object, or a date beside an array or null", {"anyOf": (Object, DateBesideArrayOrNull)}, NoQ, NoQ),
             ("date beside an array, or any object", {"anyOf": (DateBesideArray, Object)}, NoQ,
-                NoQ + {"d": 2026-01-02Z}),
+                NoQ + {"d": date("2026-01-02")}),
         );
 
         #! Rows for sent values: the alternative that is taken sends the text as it is, the other one as base64 text
@@ -178,6 +204,7 @@ class AsyncApiNullForArray inherits QUnit::Test {
     constructor() : Test("null for arrays in AsyncApi", "1.0", \ARGV) {
         addTestCase("sent messages", \sentTest());
         addTestCase("received messages", \receivedTest());
+        addTestCase("deep values", \deepTest());
         addTestCase("converted values", \convertedTest());
         set_return_value(main());
     }
@@ -194,6 +221,28 @@ class AsyncApiNullForArray inherits QUnit::Test {
         assertEq((), getWrong(Rows, auto sub (AsyncApi3Schema api, auto value) {
             api.validateIncomingMessage("c", \value, {});
             return value;
+        }));
+    }
+
+    #! The check of "uniqueItems" ends without a result for a deep value, so that each match counts
+    deepTest() {
+        hash<auto> schema = {"oneOf": (ListProp, NullProp)};
+        hash<auto> unique = {"oneOf": ({"type": "object", "properties": {"p": Null,
+            "q": Array + {"uniqueItems": True}}}, NullProp, ListProp)};
+        hash<auto> value = parse_json("{\"p\": null, \"q\": " + strmul("[", 60) + strmul("]", 60) + "}");
+        hash<auto> deep = parse_json("{\"p\": null, \"q\": " + strmul("[", 140) + strmul("]", 140) + "}");
+        list<auto> rows = (
+            ("60 levels", schema, value, value),
+            ("140 levels", schema, deep, Refused),
+            ("140 levels with uniqueItems", unique, deep, Refused),
+        );
+        assertEq((), getWrong(rows, auto sub (AsyncApi3Schema api, auto sent) {
+            api.components.schemas.a.check(True, False, "/", "POST", "value", \sent);
+            return sent;
+        }));
+        assertEq((), getWrong(rows, auto sub (AsyncApi3Schema api, auto received) {
+            api.components.schemas.a.check(False, False, "/", "POST", "value", \received);
+            return received;
         }));
     }
 

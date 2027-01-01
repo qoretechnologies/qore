@@ -420,6 +420,26 @@ wsc.setAsyncApiValidator(asyncapi, "myChannel");
 
     An \c anyOf takes the first alternative that accepts the value.  If this one accepts it with \c null for an array
     and another one could accept it without that, a \c oneOf around it counts the \c anyOf as any other alternative.
+    This is also so for:
+    - a value with more than 64 levels of lists and objects
+    - a date or binary value for a schema with limits such as \c maxLength, and a text with other characters than
+      printable ASCII for a schema with a \c pattern
+    - a schema with a keyword that the check does not evaluate, such as \c if, \c contains, \c patternProperties,
+      \c minProperties or a \c const that is \c null
+    - \c null, if a schema that is nullable has a \c const, an \c enum without \c null or a composition
+    - a schema of a document that was serialized by an older version of this module
+
+    An alternative that the check refuses does not count, also if its schema accepts the value.  If one of the other
+    alternatives accepts the value without \c null for an array, and the rest only with it, the value is accepted,
+    although two alternatives match it.  The check is stricter than the schema in some cases, such as:
+    - a number such as \c 1.0 for the type \c integer, and an integer that does not fit in 64 bits
+    - a text that does not have the form of its \c format, such as \c date, and a number with a \c format other than
+      \c float and \c double
+    - a date or binary value that is sent, for a schema without such a format
+    - the limits of a received integer with the format \c unix-time, which are compared with the date
+    - a text for a \c pattern whose expression matches less than in JSON Schema, such as \c "\s" for a non-breaking
+      space
+    - a schema with an \c enum that has a value with more than 128 levels of lists and objects itself
 
     @since AsyncApi 1.15
 
@@ -2052,6 +2072,88 @@ public class SchemaObject inherits ObjectBase, SchemaBase, RestSchemaValidator::
         #! If more than one part of the schema checks the parts of a value
         /** Not set in a restored schema whose data does not have it; it is then found again for each check */
         *bool checks_parts_again;
+
+        #! @ref True if the check evaluates all keywords of the schema that restrict a value
+        /** Not @ref True if the schema has another keyword than those in @ref WholeKeywords and @ref TypeKeywords, and
+            in a restored schema whose data does not have it: then it is not known if the schema itself accepts a value
+            that the check accepts
+        */
+        *bool checks_all;
+
+        #! If the schema has a keyword that limits a single value
+        *bool has_limits;
+
+        #! If the schema has an \c enum without \c null, which the enumerated values do not say
+        *bool enum_without_null;
+
+        #! The keywords that restrict no value, and those that the check evaluates for each type
+        const WholeKeywords = {
+            "type": True,
+            "nullable": True,
+            "title": True,
+            "description": True,
+            "default": True,
+            "example": True,
+            "examples": True,
+            "deprecated": True,
+            "readOnly": True,
+            "writeOnly": True,
+            "externalDocs": True,
+            "discriminator": True,
+            "format": True,
+            "allOf": True,
+            "oneOf": True,
+            "anyOf": True,
+            "not": True,
+            "$schema": True,
+            "$id": True,
+            "$comment": True,
+            "definitions": True,
+            "contentEncoding": True,
+            "contentMediaType": True,
+        };
+
+        #! The keywords that the check evaluates only for some types, which are the keys of each hash
+        /** \c "any" is a schema without a type.  \c minProperties, \c maxProperties and \c multipleOf are not evaluated
+        */
+        const TypeKeywords = {
+            "minLength": {"string": True, "any": True},
+            "maxLength": {"string": True, "any": True},
+            "pattern": {"string": True, "any": True},
+            "minimum": {"integer": True, "number": True, "any": True},
+            "maximum": {"integer": True, "number": True, "any": True},
+            "exclusiveMinimum": {"integer": True, "number": True, "any": True},
+            "exclusiveMaximum": {"integer": True, "number": True, "any": True},
+            "enum": {"string": True, "integer": True, "number": True, "boolean": True},
+            "items": {"array": True, "any": True},
+            "minItems": {"array": True},
+            "maxItems": {"array": True},
+            "uniqueItems": {"array": True},
+            "properties": {"object": True, "any": True},
+            "additionalProperties": {"object": True, "any": True},
+            "required": {"object": True, "any": True},
+        };
+
+        #! The keywords that limit a single value
+        const ValueKeywords = {
+            "minLength": True,
+            "maxLength": True,
+            "pattern": True,
+            "minimum": True,
+            "maximum": True,
+            "exclusiveMinimum": True,
+            "exclusiveMaximum": True,
+            "enum": True,
+        };
+
+        #! The formats whose values can be dates or binary data, for which the check evaluates no @ref ValueKeywords
+        const ConvertedFormats = {
+            "byte": True,
+            "binary": True,
+            "date": True,
+            "date-time": True,
+            "unix-time": True,
+        };
     }
 
     #! Constructor
@@ -2080,6 +2182,13 @@ public class SchemaObject inherits ObjectBase, SchemaBase, RestSchemaValidator::
         # Default type to "any" if not specified
         if (!type) {
             type = "any";
+        }
+        checks_all = SchemaObject::isWhole(oh, type);
+        if (map True, keys oh, ValueKeywords{$1}) {
+            has_limits = True;
+        }
+        if (oh."enum".typeCode() == NT_LIST && !(map True, oh."enum", !exists $1 || $1 === NULL)) {
+            enum_without_null = True;
         }
 
         # Register component schemas in the cache before reading child schemas so self-referential and
@@ -2215,6 +2324,55 @@ public class SchemaObject inherits ObjectBase, SchemaBase, RestSchemaValidator::
         } else {
             readParts();
         }
+    }
+
+    #! Returns if the check of a value can accept what the keywords of the schema refuse
+    /** The limits are not checked for a date or binary value.  The expression of a \c pattern can match other texts here
+        than in JSON Schema, such as one with a line feed at the end, but not if the text has only printable ASCII
+    */
+    private:internal bool isUnsureValue(auto value) {
+        int code = value.typeCode();
+        return code == NT_DATE || code == NT_BINARY
+            || (code == NT_STRING && pattern.val() && value =~ /[^\x20-\x7e]/);
+    }
+
+    #! Returns if the check evaluates all keywords of a schema that restrict a value
+    private:internal static bool isWhole(hash<auto> oh, string type) {
+        foreach string key in (keys oh) {
+            if (WholeKeywords{key} || key =~ /^x-/) {
+                continue;
+            }
+            # a constant that is null is not compared; limits are not checked for a date or binary value, which the text
+            # or integer of a format can be
+            if (key == "const" ? !exists oh.const : !TypeKeywords{key}{type}
+                || (key == "enum" && !SchemaObject::isWholeEnum(oh{key}, type))
+                || (ValueKeywords{key} && ConvertedFormats{oh.format ?? ""})) {
+                return False;
+            }
+        }
+        return True;
+    }
+
+    #! Returns if the check compares a value with an enumeration as the schema says
+    /** The values are compared by their text, and no value is compared with an enumeration that has only \c null
+    */
+    private:internal static bool isWholeEnum(auto values, string type) {
+        if (values.typeCode() != NT_LIST) {
+            return False;
+        }
+        bool rv = False;
+        foreach auto value in (values) {
+            if (!exists value || value === NULL) {
+                continue;
+            }
+            int code = value.typeCode();
+            if (type == "string" ? code != NT_STRING : type == "boolean" ? code != NT_BOOLEAN
+                : !inlist(code, (NT_INT, NT_FLOAT, NT_NUMBER))) {
+                return False;
+            }
+            rv = True;
+        }
+        return rv;
     }
 
     #! Finds what the checks need to know about the parts of the schema, when they have been read
@@ -2565,6 +2723,17 @@ public class SchemaObject inherits ObjectBase, SchemaBase, RestSchemaValidator::
             return;
         }
 
+        # it is not known if the schema itself accepts a value that the check accepts
+        if (!checks_all || (has_limits && isUnsureValue(value))) {
+            Priv::null_for_array = max(Priv::null_for_array ?? 0, Priv::NullPossible);
+        }
+
+        # the other keywords are not asked for null, which they can refuse
+        if (nullable && (!exists value || value === NULL)
+            && (exists constValue || enum_without_null || allOf || oneOf || anyOf || notSchema)) {
+            Priv::null_for_array = max(Priv::null_for_array ?? 0, Priv::NullPossible);
+        }
+
         # Handle nullable
         if (!exists value && nullable) {
             return;
@@ -2702,7 +2871,8 @@ public class SchemaObject inherits ObjectBase, SchemaBase, RestSchemaValidator::
             }
             int matches = 0;
             # the matches without null for an array: if there is more than one match, and exactly one of these, it is
-            # taken; this decides only values that are refused otherwise, as more than one alternative accepts them
+            # taken; this decides only values that are refused otherwise, as more than one alternative accepts them; one
+            # that the check refuses, but not its schema, is not counted
             int exact = 0;
             # set if it is not certain that a match needs null for an array: then each match counts
             bool possible = False;
@@ -2745,6 +2915,10 @@ public class SchemaObject inherits ObjectBase, SchemaBase, RestSchemaValidator::
                     }
                 }
             } while (alternatives.tryLists(matches > 0));
+            if (matches > 1 && exact == 1 && Priv::is_deep(value)) {
+                # it is not known if an alternative refused the value
+                possible = True;
+            }
             Priv::null_for_array = max(accepted_null, null_before);
             # an alternative that is not decided can be the only one without null for an array
             if (!alternatives.isUndecided(pname, (possible ? matches : exact) < 2)) {
@@ -5539,7 +5713,7 @@ thread_local *bool schema_in_not;
 */
 thread_local *int null_for_array;
 
-#! A value of @ref null_for_array : another alternative of an \c anyOf could accept the value without this
+#! A value of @ref null_for_array : it is not known if the schema itself accepts the value without this
 const NullPossible = 1;
 
 #! A value of @ref null_for_array : the value is accepted only with \c null for an array
@@ -5553,6 +5727,41 @@ thread_local *ValueCheckAccess check_access;
 
 #! The object that holds what is handed over for a "not" in this thread (see NotSchemaValue::getHandOver())
 thread_local *NotSchemaHandOver not_hand_over;
+
+#! The levels of lists and objects in a value from which it counts as deep
+/** The check of a \c const, \c enum or \c uniqueItems ends at 128 levels without a result; a single value for an
+    array can add levels to those of the value
+*/
+const DeepLevels = 64;
+
+#! Returns if a value is so deep that the check of an alternative can have ended without a result
+/** Such an alternative looks as if it refused the value
+*/
+bool sub is_deep(auto value, int level = 0) {
+    switch (value.typeCode()) {
+        case NT_LIST:
+            if (level == DeepLevels) {
+                return True;
+            }
+            foreach auto part in (value) {
+                if (is_deep(part, level + 1)) {
+                    return True;
+                }
+            }
+            break;
+        case NT_HASH:
+            if (level == DeepLevels) {
+                return True;
+            }
+            foreach hash<auto> part in (value.pairIterator()) {
+                if (is_deep(part.value, level + 1)) {
+                    return True;
+                }
+            }
+            break;
+    }
+    return False;
+}
 
 #! Returns the object that holds what is handed over for a "not" in this thread
 NotSchemaHandOver sub get_not_hand_over() {
