@@ -1,0 +1,87 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+
+/*  SessionHelpers.qtest Copyright 2026 Qore Technologies, s.r.o.
+    MIT License
+*/
+
+%modern
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires DebugMcpServer
+%requires QUnit
+
+%exec-class SessionHelpersTest
+
+class FixtureSession inherits DebugMcpSession {
+    public {
+        list<string> filters = ();
+    }
+
+    public bool isProgramEnded() {
+        return False;
+    }
+
+    public close() {
+    }
+
+    public *hash<auto> doCommandImpl(hash<auto> data) {
+        switch (data.cmd) {
+            case "exception/filter/get":
+                return {"result": filters};
+            case "program//databreakpoint//list":
+                return {"result": ({"id": 8}, {"id": 42})};
+            case "program/3/databreakpoint//create":
+                if (data.root.global == "counter") {
+                    return {"result": {"id": 42, "description": "counter", "local": False}};
+                }
+        }
+        throw "TEST-ERROR", "unexpected command";
+    }
+}
+
+public class SessionHelpersTest inherits QUnit::Test {
+    constructor() : Test("SessionHelpers", "1.0") {
+        addTestCase("Exception filters and current thread", \threadTest());
+        addTestCase("Reports keep extra fields for one report", \reportTest());
+        addTestCase("Data breakpoint creation and lookup", \breakpointTest());
+        set_return_value(main());
+    }
+
+    threadTest() {
+        FixtureSession session();
+        assertEq(("none",), session.getExceptionFilters());
+        session.filters = ("user", "CUSTOM-ERROR");
+        assertEq(("user", "CUSTOM-ERROR"), session.getExceptionFilters());
+        assertThrows("DEBUG-COMMAND", sub () {
+            session.selectThread(NOTHING);
+        });
+        assertEq(17, session.selectThread(17));
+        assertEq(17, session.selectThread(NOTHING));
+        assertEq(21, session.selectThread(21));
+    }
+
+    reportTest() {
+        FixtureSession session();
+        assertEq(NOTHING, session.getPauseDetails());
+        hash<auto> report = session.makeReport({"note": "走行中"});
+        assertEq(True, report.ok);
+        assertEq(False, report.state.programEnded);
+        assertEq("走行中", report.note);
+        assertEq(NOTHING, session.makeReport(NOTHING).note);
+    }
+
+    breakpointTest() {
+        FixtureSession session();
+        assertEq(True, session.isDataBreakpoint(42));
+        assertEq(False, session.isDataBreakpoint(-1));
+        hash<auto> failed = session.setDataBreakpoint("counter", NOTHING, NOTHING, NOTHING, NOTHING, NOTHING);
+        assertEq(False, failed.ok);
+        assertTrue(failed.error.size() > 0);
+        session.setContextValue("programId", 3);
+        hash<auto> report = session.setDataBreakpoint("counter", NOTHING, NOTHING, NOTHING, NOTHING, NOTHING);
+        assertEq(True, report.ok);
+        assertEq(42, report.dataBreakpoint);
+        assertEq(False, report.local);
+        assertEq("counter", report.description);
+    }
+}
