@@ -16235,6 +16235,17 @@ static int executeInitFunctions(
                             || target_var->parseGetVar() != shadow_var->parseGetVar())) {
                     assign_global(shadow_var);
                 }
+                if (xsink) {
+                    // not stored: it stays pending like a constant or static variable whose value is refused, as an
+                    // initializer that is not ready yet can have given NOTHING; if no round stores it, the load fails
+                    // with the error
+                    record_store_error();
+                    xsink.clear();
+                    result.discard(&xsink);
+                    desc_done[di] = false;
+                    --this_round_executed;
+                    break;
+                }
                 result.discard(&xsink);
                 if (xsink) {
                     ++failed;
@@ -16377,10 +16388,13 @@ static int executeInitFunctions(
                     last_error_pending[di] ? " (pending)" : "");
                 // An unfinished dependency can yield NOTHING during a retry. Once retries are exhausted,
                 // fail the script at startup even if it never reads the constant (qore#10189).  The interpreter fails
-                // a script whose static variable cannot be initialized, and so does this load.
-                if (script_load && failure_sink && !*failure_sink && !last_error_pending[di]
+                // a script whose static or global variable cannot be initialized, and so does this load.  A global
+                // variable has no second chance, as a read of it does not run its initializer: any error counts
+                const bool global_var = descriptors[di].target_type == AOTCompiledInitFunc::GLOBAL_VAR
+                    || descriptors[di].target_type == AOTCompiledInitFunc::GLOBAL_VAR_CONSTRUCT;
+                if (script_load && failure_sink && !*failure_sink && (global_var || (!last_error_pending[di]
                         && (last_error[di] == "CONSTANT-INITIALIZER-ERROR"
-                            || descriptors[di].target_type == AOTCompiledInitFunc::STATIC_VAR)) {
+                            || descriptors[di].target_type == AOTCompiledInitFunc::STATIC_VAR)))) {
                     failure_sink->raiseException(last_error[di].c_str(), "%s", last_desc[di].c_str());
                 }
                 if (first_any_err_di == descriptors.size()) {
