@@ -58,7 +58,7 @@ public class GrokResponseGetDataProvider inherits GrokDataProviderCommon {
 
     #! Makes a request and returns the response
     private auto doRequestImpl(auto req, *hash<auto> request_options) {
-        hash<auto> rv = doRestCommand("GET", "responses/" + encode_url(req.id, True)).body;
+        hash<auto> rv = doRestCommand("GET", "responses/" + grokPathId(req.id)).body;
         # Post-process response to populate synthetic fields
         if (rv.output) {
             rv.output_text = GrokModelCreateResponseDataProvider::getOutputText(rv.output);
