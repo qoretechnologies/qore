@@ -28,9 +28,19 @@ class PushdownOfflineDatasource inherits Qore::SQL::AbstractDatasource {
     *int getPort() {}
     *string getDBEncoding() {}
     string getDriverName() { return "jni"; }
+    public {
+        int version_calls = 0;
+        bool fail_version = False;
+    }
     private { auto version; }
     constructor(auto ver = 80000) { version = ver; }
-    auto getServerVersion() { return version; }
+    auto getServerVersion() {
+        ++version_calls;
+        if (fail_version) {
+            throw "DBI:MYSQL:SERVER-ERROR", "simulated server version failure";
+        }
+        return version;
+    }
     auto getClientVersion() {}
     string getConfigString() { return ""; }
     hash<auto> getConfigHash() { return {}; }
@@ -105,6 +115,35 @@ class SqlUtilExpressionNotPushdownableTest inherits QUnit::Test {
         checkClocks(new PgsqlTable(ds, "pd_t"), "now()", "statement_timestamp()");
         checkClocks(new MysqlTable(ds, "pd_t"), "now(6)", "now(6)");
         checkClocks(new MysqlTable(new PushdownOfflineDatasource(50500), "pd_t"), "now(6)", NOTHING);
+
+        # moving a MysqlTable to a connection with another version re-reads the version once, copy() carries it,
+        # and a failed version lookup leaves nothing stored
+        PushdownOfflineDatasource ds80(80004);
+        MysqlTable moved(ds80, "pd_t");
+        assertEq(1, ds80.version_calls);
+        assertTrue(exists moved.getExpressionMap(){DP_FUNC_STATEMENT_TIME}.code);
+        assertTrue(exists moved.getExpressionMap(){DP_FUNC_STATEMENT_TIME}.code);
+        assertEq(1, ds80.version_calls);
+
+        PushdownOfflineDatasource ds55(50500);
+        ds55.fail_version = True;
+        moved.setDatasource(ds55);
+        assertEq(0, ds55.version_calls);
+        assertThrows("DBI:MYSQL:SERVER-ERROR", sub () { moved.getExpressionMap(); });
+        assertEq(1, ds55.version_calls);
+        # failure left nothing stored: next call retries and caches False for 50500
+        ds55.fail_version = False;
+        assertFalse(exists moved.getExpressionMap(){DP_FUNC_STATEMENT_TIME}.code);
+        assertFalse(exists moved.getExpressionMap(){DP_FUNC_STATEMENT_TIME}.code);
+        assertEq(2, ds55.version_calls);
+        # copy() carries the cached value without querying the server
+        assertFalse(exists moved.copy().getExpressionMap(){DP_FUNC_STATEMENT_TIME}.code);
+        assertEq(2, ds55.version_calls);
+
+        PushdownOfflineDatasource ds80b(80004);
+        moved.setDatasource(ds80b);
+        assertTrue(exists moved.getExpressionMap(){DP_FUNC_STATEMENT_TIME}.code);
+        assertEq(1, ds80b.version_calls);
         # OracleTable needs the native module even with an offline datasource.
         if (get_module_hash().oracle) {
             checkClocks(new OracleTable(ds, "pd_t"), "systimestamp", "systimestamp");
