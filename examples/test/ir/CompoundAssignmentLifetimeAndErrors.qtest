@@ -1,11 +1,15 @@
 #!/usr/bin/env qore
 # -*- mode: qore; indent-tabs-mode: nil -*-
+# test-exec-mode: parent - every case but that of the IR, which a child process dumps, runs in the test's own process
 # Copyright (C) 2026 Qore Technologies, s.r.o.
 
 %modern
 
 %prepend-module-path "${SCRIPT_DIR}/../../../qlib"
 %requires QUnit
+%requires ../TestInterpreter.qm
+%requires FsUtil
+%requires ../ExecModeHarness.qm
 
 %exec-class CompoundAssignmentLifetimeAndErrorsTest
 
@@ -104,7 +108,52 @@ class CompoundAssignmentLifetimeAndErrorsTest inherits QUnit::Test {
             \testFunctionalOperatorsWithCompoundAssign());
         addTestCase("destructor exception timing in try for case (a) vs case (b)",
             \testDestructorExceptionInTry());
+        addTestCase("only an operand that can hold an object has a release of its own in the IR",
+            \testOperandReleaseInstructions());
         set_return_value(main());
+    }
+
+    #! returns the number of release.owned.temp instructions in the IR of a script with the given code
+    private int countReleases(string code) {
+        TmpDir tmp("compound-assignment-operand-release-");
+        string path = tmp.path + "/script.q";
+        {
+            File f();
+            f.open2(path, O_CREAT | O_WRONLY | O_TRUNC);
+            f.write("%modern\n" + code + "\n");
+        }
+        string qore_bin = TestInterpreter::qore_interpreter();
+        string libdir = ENV.QORE_LIBDIR ?? dirname(qore_bin);
+        string dump = ExecModeHarness::run_any(sprintf("LD_LIBRARY_PATH=%s DYLD_LIBRARY_PATH=%s QORE_LIBDIR=%s %s -b "
+            "--exec-mode=ir --ir-dump %s", libdir, libdir, libdir, qore_bin, path));
+        assertRegex("^func ", dump, code + ": the IR is dumped");
+        return (select dump.split("\n"), $1 =~ /^ *release\.owned\.temp /).size();
+    }
+
+    #! the operand of a compound assignment is released with an instruction only if that can run a destructor
+    /** An instruction for each string that is appended to another one added blocks and exception edges, which made
+        AOT code compile a function with some 60 such statements without optimization
+        (ir/CleanupFrameTableBudget.qtest)
+    */
+    testOperandReleaseInstructions() {
+        string cls = "class T { private { int i = 1; } } T sub mk() { return new T(); } auto sub any() { return 1; } ";
+        # negative: operands that cannot hold an object
+        foreach string code in (
+            "int i = 3; string s = \"a\"; s += i.toString(); s += (i + 1).toString();",
+            "int i = 3; *string s; s += i.toString();",
+            "int i = 3; hash<auto> h = {\"k\": \"a\"}; h.k += i.toString();",
+            "string t = \"a,b\"; list<auto> l = (); l += t.split(\",\");",
+        ) {
+            assertEq(0, countReleases(cls + code), code);
+        }
+        # operands that can hold one, and one of an unknown type
+        foreach string code in (
+            "auto v = 2; v *= mk();",
+            "hash<auto> h = {\"k\": 2}; h.k *= mk();",
+            "auto v = 2; v *= any();",
+        ) {
+            assertEq(1, countReleases(cls + code), code);
+        }
     }
 
     testNonRefTypedVarHoldsToStatementEnd() {

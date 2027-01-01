@@ -13069,7 +13069,9 @@ void QoreIRLowering::releaseOwnScopeCompoundOperand(const QoreValue& lvalue, con
     if (!right.isValid() || !qore_mutation_operand_has_own_scope(lvalue, false)) {
         return;
     }
-    if (isImmediateCleanupFreeType(getExprTypeInfo(right_expr))) {
+    // the release of an operand whose type cannot hold an object, such as a string, runs no destructor, so it is left
+    // to the end of the statement: an instruction here would add blocks and an exception edge to the code of each `+=`
+    if (!qore_ir_lvalue_type_may_hold_object(getExprTypeInfo(right_expr))) {
         return;
     }
     bool right_needs_release = false;
