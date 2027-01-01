@@ -52,7 +52,7 @@ module OpenApi3 {
     # OpenApi3Schema::setTimeZoneLocaleImpl() and getTimeZoneLocaleImpl() call set_thread_tz() and get_thread_tz();
     # the public entry points on AbstractRestSchemaValidator declare [dom=LOCALE_CONTROL]
     domains = "LOCALE_CONTROL";
-    version = "1.24";
+    version = "1.26";
     desc = "OpenApi3 module providing functionality for OpenApi 3 schema definitions";
     author = "David Nichols <david@qore.org>";
     url = "http://qore.org";
@@ -537,6 +537,26 @@ or a date, and a \c date-time string property of an object alternative a date
     A header parameter with the name \c Accept, \c Content-Type or \c Authorization is ignored, as the OpenAPI
     Specification requires: its value is not checked, and a request without it is not refused.
 
+    @section openapi3_repeated_files Multipart file arrays
+
+    A client sends one part per file in a binary array. By default the name of each part ends in
+    \c [], for example \c images[]. For a service expecting the field name unchanged, set
+    \c x-qore-repeat-file-name to the boolean \c true in that property's Encoding Object.
+    This example sends each file under \c images and preserves its own filename and contents.
+
+    @code{.yaml}
+    multipart/form-data:
+      schema:
+        type: object
+        properties:
+          images:
+            type: array
+            items: {type: string, format: binary}
+      encoding:
+        images:
+          x-qore-repeat-file-name: true
+    @endcode
+
     @section openapi3_sensitive_schemas Credentials in Values
 
     The \c x-qore-sensitive extension in the schema of a property declares that the value of the property is a
@@ -575,6 +595,10 @@ OpenApi3Schema doc = OpenApi3Loader::fromFile(path, {
 */
 /** @page openapi3_relnotes OpenApi3 Module Release Notes
 
+
+    @section openapi3_1_26 OpenApi3 v1.26
+    - the multipart Encoding Object option \c x-qore-repeat-file-name sends file arrays as repeated parts
+      with the original field name in @ref OpenApi3::OperationObject::serializeMultipartBody()
 
     @section openapi3_1_24 OpenApi3 v1.24
     - added @ref OpenApi3::ParameterObject::serializePathValue() "ParameterObject::serializePathValue()" and
@@ -4941,6 +4965,8 @@ public class OperationObject inherits ObjectBase, ParameterGroup, RestSchemaVali
         @throw BASE64-PARSE-ERROR encoded file contents are invalid
         @throw SERIALIZATION-ERROR a structured part encoding is unsupported
 
+        By default file arrays append \c [] to the field name. Set \c x-qore-repeat-file-name to
+        \c true in the property's Encoding Object to repeat the field name unchanged for each file.
         Text parameters precede file parts so APIs can read their options before streaming an upload.
     */
     static hash<MessageInfo> serializeMultipartBody(hash<auto> body,
@@ -4954,8 +4980,9 @@ public class OperationObject inherits ObjectBase, ParameterGroup, RestSchemaVali
                     || entry.value.typeCode() == NT_BINARY) {
                 bool array = entry.value.typeCode() == NT_LIST;
                 list<auto> values = array ? entry.value : (entry.value,);
+                bool repeat = encoding{entry.key}."x-qore-repeat-file-name" === True;
+                string name = array && !repeat ? entry.key + "[]" : entry.key;
                 foreach auto value in (values) {
-                    string name = entry.key + (array ? "[]" : "");
                     if (value.typeCode() == NT_HASH) {
                         hash<auto> file = FileDataType.acceptsValue(value);
                         files += <FormDataMessageInfo>{"name": name, "filename": file.name,
