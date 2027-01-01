@@ -757,7 +757,9 @@ class WebSocketDeletedHandlerTest inherits QUnit::Test {
         events.delete_handler = sub () {
             delete handler;
         };
-        HttpServer server(<HttpServerOptionInfo>{"logger": logger});
+        # An open connection whose handler is gone can outlive the entire drain.
+        # Keep graceful shutdown and its expiry, without waiting five seconds per stop.
+        HttpServer server(<HttpServerOptionInfo>{"logger": logger, "drain_timeout": 2s});
         on_error {
             server.stop();
             delete server;
