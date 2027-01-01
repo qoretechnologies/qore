@@ -459,7 +459,7 @@ class ProfileObserver inherits DataProvider::Observer {
 }
 
 AbstractDataProvider event = klaviyo.getChildProviderEx("events").getChildProviderEx("new_profile");
-event.registerObserver(new ProfileObserver());
+cast<DataProvider::Observable>(event).registerObserver(new ProfileObserver());
 cast<DelayedObservable>(event).observersReady();
     @endcode
 

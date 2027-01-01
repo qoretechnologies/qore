@@ -454,7 +454,7 @@ class PaymentObserver inherits DataProvider::Observer {
 
 AbstractDataProvider event = paddle.getChildProviderEx("events")
     .getChildProviderEx("transaction-completed");
-event.registerObserver(new PaymentObserver());
+cast<DataProvider::Observable>(event).registerObserver(new PaymentObserver());
 cast<DelayedObservable>(event).observersReady();
     @endcode
 

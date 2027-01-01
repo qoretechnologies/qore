@@ -85,7 +85,6 @@ module GoogleDocumentAiRestClient {
     @par Example: process a document
 
     @code{.py}
-%modern
 %requires GoogleDocumentAiRestClient
 GoogleDocumentAiRestClient::GoogleDocumentAiRestClient rest({
     "url": "https://us-documentai.googleapis.com",

@@ -76,8 +76,6 @@ module NetSuiteRestClient {
     @code{.py}
 #!/usr/bin/env qore
 
-%modern
-
 %requires NetSuiteRestClient
 %requires ConnectionProvider
 

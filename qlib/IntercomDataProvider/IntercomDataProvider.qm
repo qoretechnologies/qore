@@ -405,7 +405,7 @@ class ContactObserver inherits DataProvider::Observer {
 }
 
 AbstractDataProvider event = intercom.getChildProviderEx("events").getChildProviderEx("new-contact");
-event.registerObserver(new ContactObserver());
+cast<DataProvider::Observable>(event).registerObserver(new ContactObserver());
 cast<DelayedObservable>(event).observersReady();
     @endcode
 

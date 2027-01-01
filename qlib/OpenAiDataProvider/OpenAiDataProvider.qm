@@ -764,8 +764,8 @@ OpenAiRestConnection rc = get_connection("openai");
 OpenAiDataProvider::OpenAiDataProvider prov(cast<RestClientIo::RestClientIo>(rc.getAsync()));
 
 AbstractDataProvider stream = prov.getChildProviderEx("responses").getChildProviderEx("stream");
-stream.registerObserver(myObserver);
-stream.observersReady();
+cast<DataProvider::Observable>(stream).registerObserver(myObserver);
+cast<DataProvider::DelayedObservable>(stream).observersReady();
 stream.doRequest({
     "model": "gpt-6-luna",
     "input": (
