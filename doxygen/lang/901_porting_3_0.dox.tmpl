@@ -2384,8 +2384,28 @@
 
     @par Converted Values of Schema Alternatives
     @ref asyncapiintro "AsyncApi" and @ref openapi3intro "OpenApi3" keep the value converted by the matching
-    oneOf or first matching anyOf alternative. A received date or byte string can now be a date or binary value.
-    Remove any second conversion in application code.
+    oneOf or first matching anyOf alternative. With OpenApi3, a received date or byte string can now be a date or
+    binary value: remove any second conversion in application code.
+
+    @par Limits of Received Dates and Base64 Texts
+    @ref openapi3intro "OpenApi3" and @ref swaggerintro "Swagger" check \c enum, \c pattern, \c minLength and
+    \c maxLength of a string with the format \c byte, \c date or \c date-time with the text that they receive, and
+    refuse a value that breaks them. Before, these limits were ignored for received values.
+
+    @par Single Values and Lists in Schema Alternatives
+    %Qore 2.2 has no module for OpenAPI 3 and AsyncAPI, and Swagger 2.0 has neither \c anyOf nor \c oneOf, so nothing
+    changes for code written for it.  @ref asyncapiintro "AsyncApi" makes a list with one element of a single value only
+    if no alternative accepts the value as it is, as @ref openapi3intro "OpenApi3" does (see
+    @ref asyncapi_single_values "Single Values for Arrays"):
+    - with <tt>{"anyOf": [{"type": "array", "items": {"type": "string"}}, {"type": "string"}]}</tt>, <tt>"x"</tt> is sent
+      as <tt>"x"</tt>
+    - <tt>{"oneOf": [{"type": "string"}, {"type": "array", "items": {"type": "string"}}]}</tt> accepts <tt>"x"</tt>
+
+    @par Undeclared Properties in OpenAPI Documents
+    @ref openapi3intro "OpenApi3" refuses a property that a schema excludes with <tt>additionalProperties: false</tt> in
+    all places. Unlike in JSON Schema, a member of an \c allOf with it does not exclude the properties of the other
+    members. A received response can have properties that the document neither declares nor excludes; see
+    @ref openapi3_undeclared "Properties that a Schema Does Not Declare".
 
     @par OpenAPI 3.1 Lists of Types
     @ref openapi3intro "OpenApi3" tries the listed types in order for parameter text. With integer before string,

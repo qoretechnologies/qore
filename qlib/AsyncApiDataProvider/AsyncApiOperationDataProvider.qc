@@ -451,14 +451,15 @@ public class AsyncApiOperationDataProvider inherits AsyncApiDataProviderBase, Da
 
     #! Validates an inbound operation message and returns the matched AsyncAPI message name
     private string validateIncomingOperationMessage(reference<auto> msg, reference<hash<auto>> headers) {
-        *AsyncApi::MessageObject matched = op.validateMessageAndGetSchema(\msg, \headers);
+        *AsyncApi::MessageObject matched = op.validateMessageAndGetSchema(\msg, \headers, NOTHING, True);
         return matched ? matched.name ?? operation_id : operation_id;
     }
 
     #! Builds observable event data while preserving scalar/list payloads
     private static hash<auto> makeEventData(auto msg, hash<auto> headers, string message_name) {
         if (msg.typeCode() == NT_HASH) {
-            hash<auto> rv = msg;
+            # a received message keeps its own type, which can be a hash with values of one type only
+            hash<auto!> rv = msg;
             if (headers) {
                 rv.headers = headers;
             }

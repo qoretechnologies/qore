@@ -1,0 +1,174 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+# A schema without a "type" checks the parts of an object and of a list, and accepts values of other types
+
+%modern
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+
+%requires QUnit
+%requires AsyncApi
+
+%exec-class AsyncApiSchemasWithoutTypeTest
+
+class AsyncApiSchemasWithoutTypeTest inherits QUnit::Test {
+    public {
+        const Err = "SCHEMA-VALIDATION-ERROR";
+    }
+
+    constructor() : Test("AsyncApiSchemasWithoutType", "1.0", \ARGV) {
+        addTestCase("the properties of an object", \objectTest());
+        addTestCase("the items of a list", \listTest());
+        addTestCase("parts of a composition", \compositionTest());
+        addTestCase("the schemas true and false", \booleanTest());
+        addTestCase("values that are sent", \outgoingTest());
+        set_return_value(main());
+    }
+
+    objectTest() {
+        AsyncApi3Schema s = schema({"properties": {"a": {"type": "integer"}}, "required": ("a",)});
+        check(s, {"a": 1, "b": 2});
+        refuse(s, {"a": "x"}, "value.a");
+        refuse(s, {"b": 1}, "missing required property");
+        # the keywords for objects say nothing about other values
+        check(s, "text");
+        check(s, 5);
+        check(s, ({"b": 1},));
+        s = schema({"required": ("a",)});
+        check(s, {"a": NOTHING});
+        refuse(s, {}, "missing required property");
+        s = schema({"properties": {"a": {}}, "additionalProperties": False});
+        check(s, {"a": "x"});
+        refuse(s, {"b": 1}, "unexpected property");
+        s = schema({"additionalProperties": {"type": "boolean"}});
+        check(s, {"a": True});
+        refuse(s, {"a": 1}, "value.a");
+        # a schema that says nothing
+        check(schema({}), {"a": {"b": (1, "x")}});
+    }
+
+    listTest() {
+        AsyncApi3Schema s = schema({"items": {"type": "integer"}});
+        check(s, (1, 2));
+        check(s, ());
+        refuse(s, (1, "x"));
+        check(s, "text");
+        check(s, {"a": "x"});
+        s = schema({"items": {"required": ("a",)}});
+        check(s, ({"a": 1}, 5));
+        refuse(s, ({"a": 1}, {"b": 1}), "missing required property");
+    }
+
+    compositionTest() {
+        AsyncApi3Schema s = schema({
+            "type": "object",
+            "properties": {"a": {"type": "integer"}, "b": {"type": "integer"}},
+            "allOf": ({"required": ("a",)}, {"properties": {"b": {"maximum": 5}}}),
+        });
+        check(s, {"a": 1, "b": 5});
+        refuse(s, {"b": 5}, "missing required property");
+        refuse(s, {"a": 1, "b": 6}, "value.b");
+        s = schema({"type": "object", "oneOf": ({"required": ("a",)}, {"required": ("b",)})});
+        check(s, {"a": 1});
+        check(s, {"b": 1});
+        refuse(s, {"a": 1, "b": 1}, "multiple oneOf");
+        refuse(s, {"c": 1}, "does not match any oneOf");
+        s = schema({"type": "object", "anyOf": ({"required": ("a",)}, {"required": ("b",)})});
+        check(s, {"a": 1, "b": 1});
+        refuse(s, {"c": 1});
+        s = schema({"type": "object", "not": {"required": ("a",)}});
+        check(s, {"b": 1});
+        refuse(s, {"a": 1}, "must not match");
+    }
+
+    booleanTest() {
+        check(schema(True), {"a": 1});
+        check(schema(True), "text");
+        refuse(schema(False), {"a": 1});
+        refuse(schema(False), "text");
+        AsyncApi3Schema s = schema({"type": "object", "properties": {"a": True, "b": False},
+            "additionalProperties": False});
+        check(s, {"a": "any"});
+        refuse(s, {"b": 1}, "value.b");
+        refuse(s, {"c": 1}, "unexpected property");
+        s = schema({"type": "array", "items": False});
+        check(s, ());
+        refuse(s, (1,));
+        check(schema({"items": True}), (1, "x"));
+        check(schema({"allOf": (True, {"type": "integer"})}), 1);
+        refuse(schema({"allOf": (False, {"type": "integer"})}), 1);
+        check(schema({"oneOf": (False, {"type": "integer"})}), 1);
+        refuse(schema({"oneOf": (True, {"type": "integer"})}), 1, "multiple oneOf");
+        check(schema({"anyOf": (False, True)}), 1);
+        refuse(schema({"anyOf": (False, False)}), 1);
+        # inside a "not", where the text of the schema decides
+        s = schema({"type": "object", "not": {"properties": {"a": False}}});
+        check(s, {"a": 1});
+        refuse(s, {"b": 1}, "must not match");
+        # the payload itself
+        auto msg = {"a": 1};
+        payload(True).validateIncomingMessage("events", \msg, {});
+        assertThrows(Err, sub () { payload(False).validateIncomingMessage("events", \msg, {}); });
+    }
+
+    outgoingTest() {
+        AsyncApi3Schema s = schema({
+            "properties": {
+                "when": {"type": "string", "format": "date-time"},
+                "data": {"type": "string", "format": "byte"},
+                "list": {"items": {"type": "string", "format": "date-time"}},
+            },
+            "not": {"required": ("other",)},
+        });
+        auto msg = {"value": {"when": 2026-12-30T10:00:00Z, "data": <abcd>, "list": (2026-12-30T10:00:00Z,)}};
+        hash<auto> h = {};
+        s.validateOutgoingMessage("events", \msg, \h);
+        assertEq({"value": {"when": "2026-12-30T10:00:00+00:00", "data": "q80=",
+            "list": ("2026-12-30T10:00:00+00:00",)}}, msg);
+        # a "not" decides about the parts of a list and of an object as they are sent
+        hash<auto> date_type = {"type": "string", "format": "date-time"};
+        hash<auto> this_year = {"type": "string", "pattern": "^2026"};
+        foreach hash<auto> i in (
+            {"schema": {"items": date_type, "not": {"type": "array", "items": this_year}},
+                "refused": (2026-12-30T10:00:00Z,), "sent": (2027-01-02T10:00:00Z,)},
+            {"schema": {"properties": {"a": date_type}, "not": {"type": "object", "properties": {"a": this_year}}},
+                "refused": {"a": 2026-12-30T10:00:00Z}, "sent": {"a": 2027-01-02T10:00:00Z}},
+        ) {
+            s = schema(i.schema);
+            msg = {"value": i.sent};
+            s.validateOutgoingMessage("events", \msg, \h);
+            msg = {"value": i.refused};
+            assertThrows(Err, "must not match", sub () { s.validateOutgoingMessage("events", \msg, \h); });
+        }
+    }
+
+    private check(AsyncApi3Schema s, auto value) {
+        auto msg = {"value": value};
+        s.validateIncomingMessage("events", \msg, {});
+        testAssertion(sprintf("%y is accepted", value), bool sub () { return True; });
+    }
+
+    private refuse(AsyncApi3Schema s, auto value, string text = "") {
+        auto msg = {"value": value};
+        assertThrows(Err, text, sub () { s.validateIncomingMessage("events", \msg, {}); }, NOTHING,
+            sprintf("%y", value));
+    }
+
+    private static AsyncApi3Schema schema(auto value) {
+        return payload({"type": "object", "properties": {"value": value}});
+    }
+
+    private static AsyncApi3Schema payload(auto value) {
+        return new AsyncApi3Schema("", {
+            "asyncapi": "3.0.0",
+            "info": {"title": "types", "version": "1.0.0"},
+            "channels": {"events": {"address": "/events", "messages": {"event": {"payload": value}}}},
+            "operations": {
+                "sendEvent": {"action": "send", "channel": {"$ref": "#/channels/events"}},
+                "receiveEvent": {"action": "receive", "channel": {"$ref": "#/channels/events"}},
+            },
+        });
+    }
+}

@@ -31,6 +31,7 @@
 %requires QUnit
 %requires DataProvider
 %requires OpenApi3
+%requires json
 %requires Swagger
 
 %exec-class AllOfRecursiveReferencesTest
@@ -57,6 +58,7 @@ public class AllOfRecursiveReferencesTest inherits QUnit::Test {
                 \sharedPropertyTest(), kind);
             addTestCase(kind + ": a reference with an XML description", \xmlTest(), kind);
             addTestCase(kind + ": schemas composed of each other", \cycleTest(), kind);
+            addTestCase(kind + ": an object that refers to itself extends another such object", \treeTest(), kind);
             addTestCase(kind + ": a described reference to the own object has the object's type",
                 \describedTest(), kind);
             addTestCase(kind + ": the types check the later properties", \validationTest(), kind);
@@ -232,7 +234,96 @@ public class AllOfRecursiveReferencesTest inherits QUnit::Test {
         });
         foreach string name in (("A", "B", "C", "D")) {
             assertTrue(inlist(name.lwr(), fields(schemaType(doc, name))), name);
+            # the types can be made, but no value can be checked
+            assertThrows("INVALID-REFERENCE", sub () {
+                auto value = {"a": "x"};
+                schema(doc, name).check(True, True, "/", "POST", "value", \value);
+            });
         }
+    }
+
+    #! Each of two objects has a property with its own type, and one is composed of the other or both are composed
+    treeTest(string kind) {
+        hash<auto> base = obj({"parent": ref(kind, "Base"), "n": S});
+        hash<auto> own = obj({"parent": ref(kind, "Derived"), "m": I});
+        # the properties beside the "allOf" or in a member of it, and either schema first; "z" is composed last
+        foreach hash<auto> derived in (({"allOf": (ref(kind, "Base"), obj({"z": S}))} + own,
+                {"allOf": (ref(kind, "Base"), own, obj({"z": S}))},
+                {"allOf": (own, ref(kind, "Base"), obj({"z": S}))})) {
+            foreach hash<auto> schemas in (({"Base": base, "Derived": derived}, {"Derived": derived, "Base": base})) {
+                string label = make_json(schemas);
+                object doc = document(kind, schemas);
+                assertEq(("n", "parent"), fields(schemaType(doc, "Base"), "parent"), label);
+                assertEq(("m", "n", "parent", "z"), fields(schemaType(doc, "Derived")), label);
+                if (kind == "OpenApi3" || keys derived == ("allOf", "type", "properties")) {
+                    assertEq(("m", "n", "parent", "z"), fields(schemaType(doc, "Derived"), "parent", "parent"), label);
+                }
+            }
+        }
+
+        # two trees that know nothing of each other
+        object doc = document(kind, {
+            "A": obj({"k": ref(kind, "A"), "a": S}),
+            "B": obj({"k": ref(kind, "B"), "b": I}),
+            "C": {"allOf": (ref(kind, "A"), ref(kind, "B"))},
+        });
+        assertEq(("a", "k"), fields(schemaType(doc, "A"), "k", "k"));
+        assertEq(("b", "k"), fields(schemaType(doc, "B"), "k", "k"));
+        # OpenApi3 composes the declarations, Swagger keeps the first
+        assertEq(kind == "OpenApi3" ? ("a", "b", "k") : ("a", "k"), fields(schemaType(doc, "C"), "k", "k", "k"));
+        if (kind == "OpenApi3") {
+            AbstractDataProviderType t = schemaType(doc, "C");
+            hash<auto> value = {"a": "x", "k": {"b": 1, "k": {"a": "y", "b": 2}}};
+            assertEq(value, t.acceptsValue(value));
+            assertThrows("TYPE-VALUE-ERROR", \t.acceptsValue(), {"k": {"k": {"b": "x"}}});
+            assertThrows("SCHEMA-VALIDATION-ERROR", sub () {
+                auto wrong = {"k": {"k": {"b": "x"}}};
+                schema(doc, "C").check(True, True, "/", "POST", "value", \wrong);
+            });
+        }
+
+        # each of the two leads to the other one's property
+        doc = document(kind, {
+            "A": obj({"k": ref(kind, "B"), "a": S}),
+            "B": obj({"k": ref(kind, "A"), "b": I}),
+            "C": {"allOf": (ref(kind, "A"), ref(kind, "B"))},
+        });
+        assertEq(("a", "b", "k"), fields(schemaType(doc, "C")));
+        assertEq(kind == "OpenApi3" ? ("a", "b", "k") : ("b", "k"), fields(schemaType(doc, "C"), "k"));
+
+        # many ways lead to each pair of the two families, and each pair is composed once
+        hash<auto!> families = {"C": {"allOf": (ref(kind, "A0"), ref(kind, "B0"))}};
+        foreach string family in ("A", "B") {
+            hash<auto> links = map {"p" + $1: ref(kind, family + $1)}, xrange(0, 12);
+            families += map {family + $1: obj(links + {(family.lwr()): S})}, xrange(0, 12);
+        }
+        doc = document(kind, families);
+        list<string> links = sort(map "p" + $1, xrange(0, 12));
+        assertEq(kind == "OpenApi3" ? ("a", "b") + links : ("a",) + links,
+            fields(schemaType(doc, "C"), "p11", "p3", "p0", "p11"));
+
+        # two properties have the same composition, and a third member adds to one of them only
+        if (kind == "OpenApi3") {
+            doc = document(kind, {
+                "A": obj({"k": ref(kind, "A"), "a": S}),
+                "B": obj({"k": ref(kind, "B"), "b": I}),
+                "PA": obj({"p": ref(kind, "A"), "q": ref(kind, "A")}),
+                "PB": obj({"p": ref(kind, "B"), "q": ref(kind, "B")}),
+                "PZ": obj({"p": obj({"z": I})}),
+                "C": {"allOf": (ref(kind, "PA"), ref(kind, "PB"), ref(kind, "PZ"))},
+                "D": {"allOf": (map obj({"in": ref(kind, $1)}), ("PA", "PB", "PZ"))},
+            });
+            foreach hash<auto> i in (({"name": "C"}, {"name": "D", "way": "in"})) {
+                list<auto> top = (schemaType(doc, i.name),) + (i.way ? (i.way,) : ());
+                assertEq(("a", "b", "k", "z"), call_function_args(\fields(), top + "p"), i.name);
+                assertEq(("a", "b", "k"), call_function_args(\fields(), top + "q"), i.name + ": only the other one");
+                assertEq(("a", "b", "k"), call_function_args(\fields(), top + ("p", "k")), i.name);
+            }
+        }
+
+        # an object in its own "allOf" has nothing to add to itself
+        doc = document(kind, {"D": {"allOf": (ref(kind, "D"),)} + obj({"k": ref(kind, "D")})});
+        assertEq(("k",), fields(schemaType(doc, "D"), "k", "k"));
     }
 
     describedTest(string kind) {

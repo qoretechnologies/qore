@@ -66,7 +66,7 @@ module RestSchemaValidator {
     # the module's own code defers thread cancellation while it undoes the writes of a type build
     # (defer_thread_cancel())
     domains = "LOCALE_CONTROL,THREAD_CONTROL";
-    version = "2.28";
+    version = "2.30";
     desc = "RestSchemaValidator module providing an abstract REST schema validation API";
     author = "David Nichols <david.nichols@qoretechnologies.com>";
     url = "http://qore.org";
@@ -113,6 +113,29 @@ module RestSchemaValidator {
       registering it
 
     @section restschemavalidator_relnotes RestSchemaValidator Module Release Notes
+
+    @subsection restschemavalidator_2_30 RestSchemaValidator v2.30
+    - the check of a received message in AsyncApi keeps a text with the format \c binary as a text and an integer for
+      the type \c number as an integer for all schemas of a composition; before, they got binary data and a
+      floating-point number, which a schema for a text without this format and one for an integer refused
+
+    @subsection restschemavalidator_2_29 RestSchemaValidator v2.29
+    - added @ref RestSchemaValidator::SchemaCircle "SchemaCircle", with which the modules OpenApi3, Swagger and AsyncApi
+      refuse a value whose check comes back to the same schema for the same value, and
+      @ref RestSchemaValidator::SchemaVisit "SchemaVisit", which records the schemas that a check has met
+    - an array schema takes a single value as a list with one element only once: a single value for an array whose
+      elements lead back to the array, such as a list of lists of any depth, is refused with \c SCHEMA-VALIDATION-ERROR
+    - in a composition, a single value is made a list with one element only if the value as it is is refused; see
+      @ref asyncapi_single_values "AsyncApi"
+    - the limits \c enum, \c pattern, \c minLength and \c maxLength of a string with the format \c byte, \c date or
+      \c date-time are checked for a received value, too, with the text that was received; before, they were ignored,
+      so that a value that broke them was accepted
+    - @ref RestSchemaValidator::AbstractParameterObject::convertQueryArg() "AbstractParameterObject::convertQueryArg()"
+      has the argument \a keep_text, with which such a text is not converted before the check of its schema
+    - added @ref RestSchemaValidator::AbstractRestSchemaValidator::decodeReferenceToken()
+      "AbstractRestSchemaValidator::decodeReferenceToken()" and
+      @ref RestSchemaValidator::AbstractRestSchemaValidator::encodeReferenceToken()
+      "AbstractRestSchemaValidator::encodeReferenceToken()" for the names in references
 
     @subsection restschemavalidator_2_28 RestSchemaValidator v2.28
     - numeric enumeration checks, schema cache hashing, and JSON value comparisons preserve full numeric precision
@@ -615,6 +638,12 @@ public namespace RestSchemaValidator {
 
     #! The object with the value that a \c "not" is about in this thread (see NotSchemaValue::getPlace())
     thread_local *NotSchemaHandOver not_hand_over;
+
+    #! If the thread checks a value that was received and that is not converted: the text of a \c "byte" is encoded
+    thread_local *bool received_text;
+
+    #! The schemas that the thread has met for the value that it checks now; see SchemaVisit
+    thread_local *hash<string, hash<string, bool>> visited_schemas;
 
     #! Thread-local staging cache for deferred type builds in an active catalog publication batch
     /** Scoped to the current thread's @ref DataProvider::DataProvider::getPublicationBatchId() "getPublicationBatchId()";
@@ -1753,10 +1782,23 @@ public namespace RestSchemaValidator {
                 string path, string method, string name, reference<auto> value) {
             # accept a single value for an array (= one-element list)
             if (type == "array") {
-                # convert to a list before checking
-                if (exists value && value.typeCode() != NT_LIST) {
-                    value = (value,);
+                if (!exists value || value.typeCode() == NT_LIST) {
+                    checkArrayParam(serialize, request, items, path, method, name, \value);
+                    return;
                 }
+                # a composition asks first if the value is accepted as it is
+                if (NotSchemaHandOver::refusesSingleValue(not_hand_over)) {
+                    throw "SCHEMA-VALIDATION-ERROR", sprintf("Parameter %y for %s %y and %s %y has type %y; expecting "
+                        "an array", name, getPathLabel(), path, getMethodLabel(), method, value.type());
+                }
+                # the element is the same value: if the elements lead back to this schema, the value is no list
+                if (visited_schemas && SchemaVisit::isWrapping(self)) {
+                    throw "SCHEMA-VALIDATION-ERROR", sprintf("Parameter %y for %s %y and %s %y has type %y; expecting "
+                        "an array", name, getPathLabel(), path, getMethodLabel(), method, value.type());
+                }
+                SchemaVisit visit = SchemaVisit::wrap(self);
+                # convert to a list before checking
+                value = (value,);
                 checkArrayParam(serialize, request, items, path, method, name, \value);
             } else {
                 on_error rethrow $1.err, sprintf("%s (while checking parameter %y)", $1.desc, name), $1.arg;
@@ -1925,6 +1967,12 @@ public namespace RestSchemaValidator {
                 string name, int v, reference<auto> value) {
             # NOTE: "number" also accepts "int"
             if (type == "number") {
+                if (received_text) {
+                    # the next schema of a composition sees the integer that was received
+                    auto converted = v;
+                    checkIntern(serialize, request, type, format, path, method, name, v.toNumber(), \converted);
+                    return;
+                }
                 checkIntern(serialize, request, type, format, path, method, name, v.toNumber(), \value);
                 return;
             }
@@ -2125,9 +2173,17 @@ public namespace RestSchemaValidator {
             if (serialize) {
                 switch (format) {
                     case "byte":
-                        value = make_base64_string(v);
+                        if (received_text) {
+                            checkBase64Text(path, method, name, v);
+                        } else {
+                            value = make_base64_string(v);
+                        }
                         break;
                     case "binary":
+                        if (received_text) {
+                            # the next schema of a composition sees the text; as for binary data, no limits are checked
+                            return;
+                        }
                         value = binary(v);
                         break;
                     case "date":
@@ -2139,16 +2195,14 @@ public namespace RestSchemaValidator {
                         break;
                 }
             } else {
+                if (inlist(format, ("byte", "date", "date-time"))) {
+                    # the limits are those of the text, which the conversion does not keep
+                    checkStringIntern(path, method, name, v);
+                }
                 switch (format) {
                     # NOTE: deserializes to a binary object
                     case "byte":
-                        try {
-                            value = parse_base64_string(v);
-                        } catch (hash<ExceptionInfo> ex) {
-                            throw "SCHEMA-VALIDATION-ERROR", sprintf("Parameter %y for %s %y and %s %y of type %y "
-                                "is invalid (%s)", name, getPathLabel(), path, getMethodLabel(), method, format,
-                                ex.err);
-                        }
+                        value = checkBase64Text(path, method, name, v);
                         break;
                     # NOTE: deserializes to a binary object
                     case "binary":
@@ -2176,6 +2230,16 @@ public namespace RestSchemaValidator {
             }
             if (value.typeCode() == NT_STRING) {
                 checkStringIntern(path, method, name, value);
+            }
+        }
+
+        #! Returns the data of a base64 text that was received
+        private:internal binary checkBase64Text(string path, string method, string name, string v) {
+            try {
+                return parse_base64_string(v);
+            } catch (hash<ExceptionInfo> ex) {
+                throw "SCHEMA-VALIDATION-ERROR", sprintf("Parameter %y for %s %y and %s %y of type %y is invalid (%s)",
+                    name, getPathLabel(), path, getMethodLabel(), method, "byte", ex.err);
             }
         }
 
@@ -2248,6 +2312,8 @@ public namespace RestSchemaValidator {
 
             checkEnumValueList(path, method, name, value);
 
+            # nothing has been met yet for the elements; a value that this schema takes as a list is its own element
+            *SchemaVisit part = visited_schemas && !SchemaVisit::isWrapping(self) ? SchemaVisit::enterPart() : NOTHING;
             hash<string, bool> seen;
             foreach auto val in (\value) {
                 if (items) {
@@ -2399,6 +2465,83 @@ public namespace RestSchemaValidator {
             bool readOnly = False;
         }
 
+        private {
+            #! The name of the schema, or an empty text, if it refers back to itself for the same value
+            /** Set only by setOnCircle(); a check calls enterCheck() and enterNotValue() only if this exists
+
+                @since RestSchemaValidator 2.29
+            */
+            *string on_circle;
+        }
+
+        #! Returns the schemas that check the same value as this one, by their place in it, such as \c "allOf/0"
+        /** @return the schemas; an empty hash if there are none.  This method returns an empty hash.
+
+            @since RestSchemaValidator 2.29
+        */
+        hash<string, AbstractSchemaObject> getSameValueSchemas() {
+            return {};
+        }
+
+        #! Records that the schema refers back to itself for the same value; called by SchemaCircle::mark()
+        /** @param name the name of the schema in its document, or an empty text if it has none
+
+            @since RestSchemaValidator 2.29
+        */
+        final setOnCircle(string name) {
+            AbstractRestSchemaValidator::checkNotPublished(self, "mark the schema");
+            SandboxManager::checkSharedObjectChange(self, "mark the schema");
+            on_circle = name;
+        }
+
+        #! Returns @ref True if the schema refers back to itself for the same value
+        /** @since RestSchemaValidator 2.29
+        */
+        final bool isOnCircle() {
+            return exists on_circle;
+        }
+
+        #! Returns the name of a schema that refers back to itself for the same value, if it has one
+        /** @since RestSchemaValidator 2.29
+        */
+        final *string getCircleName() {
+            return on_circle.val() ? on_circle : NOTHING;
+        }
+
+        #! Returns the way back to this schema for the same value, if it is not on a circle that setOnCircle() records
+        /** @return the way, or @ref nothing if SchemaCircle finds it.  This method returns @ref nothing.
+
+            @since RestSchemaValidator 2.29
+        */
+        *string getOwnCircle() {
+            return NOTHING;
+        }
+
+        #! Records that the check of a value has come to this schema; called first by each method that checks a value
+        /** @param method the method, and whatever makes a second call of it for the same value another one
+
+            @return an object to hold until the method returns, or @ref nothing if the schema is on no circle
+
+            @throw INVALID-REFERENCE the check has come back to the schema for the same value; see
+            SchemaCircle::refuse()
+
+            @since RestSchemaValidator 2.29
+        */
+        final *SchemaVisit enterCheck(string method) {
+            return exists on_circle ? SchemaVisit::enter(self, SchemaVisit::Checks, method) : NOTHING;
+        }
+
+        #! Records that a value is made as a \c "not" sees it, in which the alternatives are checked anew
+        /** @return an object to hold until the method returns, or @ref nothing if the schema is on no circle
+
+            @throw INVALID-REFERENCE this has come back to the schema for the same value; see SchemaCircle::refuse()
+
+            @since RestSchemaValidator 2.29
+        */
+        final *SchemaVisit enterNotValue() {
+            return exists on_circle ? SchemaVisit::enter(self, SchemaVisit::NotValues, "") : NOTHING;
+        }
+
         #! Returns the validation constraints of the schema for its data type
         /** @return the constraints of the schema that its data type enforces and describes, including the number
             of properties of objects, if any
@@ -2458,6 +2601,290 @@ public namespace RestSchemaValidator {
         */
         abstract AbstractDataField getField(string name, *string desc, bool required = True, *object rest,
             auto default_value);
+    }
+
+    #! The schemas that a thread has met for the value that it checks, while a method that checks the value runs
+    /** The check of a schema that refers back to itself for the same value ends when it comes back to the schema.  Each
+        object adds what its method has met, and its destructor restores what was there before.
+
+        Nothing has been met for a part of the value, such as an element or a property.  A single value that an array
+        schema takes as a list with one element is its own element: the array schema takes it once only, and the other
+        schemas can be met again for the element.
+
+        @since RestSchemaValidator 2.29
+    */
+    public class SchemaVisit {
+        public {
+            #! The schemas that check the value
+            const Checks = "checks";
+
+            #! The schemas that make the value of a \c "not"
+            const NotValues = "not";
+
+            #! The array schemas that have taken the value as a list with one element
+            const Arrays = "arrays";
+        }
+
+        private:internal {
+            *hash<string, hash<string, bool>> before = visited_schemas;
+        }
+
+        private:internal constructor(*hash<string, hash<string, bool>> now) {
+            visited_schemas = now;
+        }
+
+        destructor() {
+            visited_schemas = before;
+        }
+
+        #! Records a schema that is on a circle; called by AbstractSchemaObject::enterCheck() and enterNotValue()
+        /** @param schema the schema
+            @param kind @ref Checks or @ref NotValues; the checks that are made for the value of a \c "not" are others
+            @param method what makes a second visit another one
+
+            @throw INVALID-REFERENCE the schema has been met; see SchemaCircle::refuse()
+        */
+        static SchemaVisit enter(AbstractSchemaObject schema, string kind, string method) {
+            string key = method + get_object_unique_hash(schema);
+            if (visited_schemas{kind}{key}) {
+                SchemaCircle::refuse(schema);
+            }
+            hash<string, hash<string, bool>> now = visited_schemas ?? {};
+            if (kind == NotValues) {
+                remove now{Checks};
+            }
+            now{kind} = (now{kind} ?? {}) + {key: True};
+            return new SchemaVisit(now);
+        }
+
+        #! Begins with a part of the value
+        /** @return an object to hold until the parts are checked, or @ref nothing if nothing has been met
+        */
+        static *SchemaVisit enterPart() {
+            return visited_schemas ? new SchemaVisit() : NOTHING;
+        }
+
+        #! Begins with a single value that an array schema takes as a list with one element
+        static SchemaVisit wrap(AbstractSchemaBaseValidator schema) {
+            hash<string, hash<string, bool>> now = {};
+            now{Arrays} = (visited_schemas{Arrays} ?? {}) + {get_object_unique_hash(schema): True};
+            return new SchemaVisit(now);
+        }
+
+        #! Begins with the element of such a list where the caller knows the array schemas that have taken the value
+        /** @return an object to hold until the element is done, or @ref nothing if nothing else has been met
+        */
+        static *SchemaVisit enterSingleElement() {
+            *hash<string, hash<string, bool>> now = visited_schemas{(Arrays,)};
+            return visited_schemas.size() > now.size() ? new SchemaVisit(now) : NOTHING;
+        }
+
+        #! Begins with the whole value that a \c "not" is about, while a part of it is checked
+        /** The value is made as at the beginning of its check: the schemas met since then check it anew, and the array
+            schemas take it again.  The schemas that make the value of a \c "not" are still known.
+
+            @param arrays the result of getArrays() where the check of the whole value began
+
+            @return an object to hold until the value is made, or @ref nothing if nothing has been met
+        */
+        static *SchemaVisit enterWholeValue(*hash<string, bool> arrays) {
+            if (!visited_schemas && !arrays) {
+                return NOTHING;
+            }
+            hash<string, hash<string, bool>> now = visited_schemas{(NotValues,)} ?? {};
+            if (arrays) {
+                now{Arrays} = arrays;
+            }
+            return new SchemaVisit(now);
+        }
+
+        #! Returns the array schemas that have taken the value that this thread checks as a list with one element
+        static *hash<string, bool> getArrays() {
+            return visited_schemas{Arrays};
+        }
+
+        #! Returns @ref True if the array schema has taken the value that this thread checks as a list with one element
+        static bool isWrapping(AbstractSchemaBaseValidator schema) {
+            return visited_schemas{Arrays} ? (visited_schemas{Arrays}{get_object_unique_hash(schema)} ?? False) : False;
+        }
+    }
+
+    #! Finds schemas that refer back to themselves for the same value through \c allOf, \c oneOf or \c anyOf
+    /** The check of such a schema would begin again and again.  The document can be used, and also the schema with a
+        value that is decided before the check comes back to it; another value is refused.  A schema that refers back
+        to itself for a part of a value, as a tree does, is not one of them.  A \c not decides for itself, see
+        @ref NotSchemaCheck.
+
+        @since RestSchemaValidator 2.29
+    */
+    public class SchemaCircle {
+        private:internal {
+            # the order in which the schemas are found, and the first open one that each of them leads to
+            hash<string, int> found = {};
+            hash<string, int> first = {};
+            hash<string, bool> open = {};
+            list<string> open_list = ();
+            hash<string, bool> on_circle = {};
+        }
+
+        #! Marks the schemas of a document that refer back to themselves for the same value, when the document is read
+        /** A value whose check comes back to one of them is refused with \c INVALID-REFERENCE; a schema that only
+            leads to one is not marked.  Each schema is visited once, without a recursion of this method.
+
+            @param named the schemas of the document by their names, which the error uses.  A circle needs a reference
+            to one of them, so that they lead to all other schemas on one
+        */
+        static mark(*hash<string, AbstractSchemaObject> named) {
+            # most schemas of a document are not composed of others
+            list<AbstractSchemaObject> todo = ();
+            foreach AbstractSchemaObject schema in (named ? named.values() : ()) {
+                if (schema.getSameValueSchemas()) {
+                    push todo, schema;
+                }
+            }
+            SchemaCircle circle();
+            circle.search(todo);
+            hash<string, bool> found = circle.on_circle;
+            if (!found) {
+                return;
+            }
+            foreach hash<auto> i in (named.pairIterator()) {
+                if (remove found{get_object_unique_hash(i.value)}) {
+                    i.value.setOnCircle(i.key);
+                }
+            }
+            # the schemas without a name are reached from the given ones
+            hash<string, bool> seen = {};
+            while (found && todo) {
+                AbstractSchemaObject schema = pop todo;
+                string key = get_object_unique_hash(schema);
+                if (seen{key}) {
+                    continue;
+                }
+                seen{key} = True;
+                if (remove found{key}) {
+                    schema.setOnCircle("");
+                }
+                todo += schema.getSameValueSchemas().values();
+            }
+        }
+
+        private:internal search(list<AbstractSchemaObject> schemas) {
+            foreach AbstractSchemaObject start in (schemas) {
+                if (found.hasKey(get_object_unique_hash(start))) {
+                    continue;
+                }
+                list<auto> path = ();
+                push path, enter(start);
+                while (path) {
+                    hash<auto> current = pop path;
+                    if (current.next < current.members.size()) {
+                        AbstractSchemaObject member = current.members[current.next++];
+                        push path, current;
+                        string key = get_object_unique_hash(member);
+                        if (!found.hasKey(key)) {
+                            push path, enter(member);
+                        } else if (open{key}) {
+                            first{current.key} = min(first{current.key}, found{key});
+                            if (key == current.key) {
+                                on_circle{key} = True;
+                            }
+                        }
+                        continue;
+                    }
+                    if (path) {
+                        string parent = path.last().key;
+                        first{parent} = min(first{parent}, first{current.key});
+                    }
+                    if (first{current.key} == found{current.key}) {
+                        # the schemas found since then that are still open lead to each other
+                        bool several = open_list.last() != current.key;
+                        while (True) {
+                            string key = pop open_list;
+                            remove open{key};
+                            if (several) {
+                                on_circle{key} = True;
+                            }
+                            if (key == current.key) {
+                                break;
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        #! Refuses a value whose check has come back to a schema on a circle
+        /** @param schema the schema
+
+            @throw INVALID-REFERENCE always; the error has the shortest way back to the schema, or to the next one with
+            a name, and in \c arg the key \c schema_circle with it
+        */
+        static nothing refuse(AbstractSchemaObject schema) {
+            string way = schema.getOwnCircle() ?? SchemaCircle::getWay(SchemaCircle::getNamed(schema));
+            throw "INVALID-REFERENCE", sprintf("a value cannot be checked, as the schema document has an error: a "
+                "schema refers back to itself for the same value: %s", way), {"schema_circle": way};
+        }
+
+        #! Returns if an error is one of refuse()
+        /** An alternative that raises it does not refuse the value: it is not known if it accepts it, so that the error
+            must be raised again
+        */
+        static bool isRefusal(hash<ExceptionInfo> ex) {
+            return ex.err == "INVALID-REFERENCE" && ex.arg.typeCode() == NT_HASH && ex.arg.hasKey("schema_circle");
+        }
+
+        private:internal hash<auto> enter(AbstractSchemaObject schema) {
+            string key = get_object_unique_hash(schema);
+            int number = found.size();
+            found{key} = number;
+            first{key} = number;
+            open{key} = True;
+            push open_list, key;
+            return {"key": key, "members": schema.getSameValueSchemas().values(), "next": 0};
+        }
+
+        #! Returns the schema, or the next one with a name that it leads to, as a circle needs a reference to one
+        private:internal static AbstractSchemaObject getNamed(AbstractSchemaObject schema) {
+            list<AbstractSchemaObject> todo = (schema,);
+            hash<string, bool> seen = {};
+            for (int i = 0; i < todo.size(); ++i) {
+                if (todo[i].getCircleName()) {
+                    return todo[i];
+                }
+                string key = get_object_unique_hash(todo[i]);
+                if (!seen{key}) {
+                    seen{key} = True;
+                    todo += todo[i].getSameValueSchemas().values();
+                }
+            }
+            return schema;
+        }
+
+        #! Returns the shortest way back to a schema, or from it to a circle, if it is a copy of one on it
+        private:internal static string getWay(AbstractSchemaObject schema) {
+            string start = get_object_unique_hash(schema);
+            string name = schema.getCircleName() ?? "(" + schema.name + ")";
+            list<auto> todo = ();
+            push todo, {"schema": schema, "way": name};
+            hash<string, bool> seen = {};
+            string way = name;
+            for (int i = 0; i < todo.size(); ++i) {
+                foreach hash<auto> member in (todo[i].schema.getSameValueSchemas().pairIterator()) {
+                    string key = get_object_unique_hash(member.value);
+                    *string member_name = member.value.getCircleName();
+                    way = todo[i].way + " -> " + member.key + (member_name ? " -> " + member_name : "");
+                    if (key == start) {
+                        return way + (member_name ? "" : " -> " + name);
+                    }
+                    if (!seen{key}) {
+                        seen{key} = True;
+                        push todo, {"schema": member.value, "way": way};
+                    }
+                }
+            }
+            return way;
+        }
     }
 
     #! Decides if a value matches the schema of a \c not
@@ -2646,9 +3073,30 @@ public namespace RestSchemaValidator {
                 "because of %y in this schema", name, reason), {"undecided_not": reason};
         }
 
+        #! Refuses a value that no alternative of a composition accepts, while the value for a \c "not" is made
+        /** The alternatives have the value in different forms then, and none of them is the value that is sent
+
+            @throw SCHEMA-VALIDATION-ERROR always, with the key \c no_alternative in \c arg
+
+            @since RestSchemaValidator 2.29
+        */
+        static nothing refuseNoAlternative(string name) {
+            throw "SCHEMA-VALIDATION-ERROR", sprintf("value for %y does not match any of the alternatives", name),
+                {"no_alternative": True};
+        }
+
+        #! Returns @ref True if an error is that of refuseNoAlternative()
+        /** @since RestSchemaValidator 2.29
+        */
+        static bool isNoAlternative(hash<ExceptionInfo> ex) {
+            return ex.arg.typeCode() == NT_HASH && ex.arg.hasKey("no_alternative");
+        }
+
         #! Returns the reason if an error is that of refuseUndecided()
         static *string getUndecided(hash<ExceptionInfo> ex) {
-            return ex.arg.typeCode() == NT_HASH && ex.arg.undecided_not.typeCode() == NT_STRING
+            # the argument of another error can be a typed hash without this key
+            return ex.arg.typeCode() == NT_HASH && ex.arg.hasKey("undecided_not")
+                && ex.arg.undecided_not.typeCode() == NT_STRING
                 ? ex.arg.undecided_not : NOTHING;
         }
 
@@ -2769,6 +3217,17 @@ public namespace RestSchemaValidator {
                 : (value.microseconds() ? "YYYY-MM-DDTHH:mm:SS.y@" : "YYYY-MM-DDTHH:mm:SS@"));
         }
 
+        #! Sets if the thread checks a value that was received and that is not converted; returns the setting before
+        static *bool setReceivedText(*bool received) {
+            on_exit received_text = received;
+            return received_text;
+        }
+
+        #! Returns if the thread checks a value that was received and that is not converted
+        static bool isReceivedText() {
+            return received_text ?? False;
+        }
+
         #! Sets if the thread checks a value whose converted values are not sent, and returns the setting before
         static *bool setUnsent(*bool unsent) {
             on_exit unsent_result = unsent;
@@ -2838,7 +3297,9 @@ public namespace RestSchemaValidator {
         #! Returns the references of the mapped schemas of a discriminator by value
         private:internal static hash<auto> getMapping(auto discriminator) {
             return discriminator.typeCode() == NT_HASH && discriminator.mapping.typeCode() == NT_HASH
-                ? map {$1.key: $1.value =~ /[\/#:]/ ? $1.value : "#/components/schemas/" + replace($1.value, "~", "~0")},
+                ? map {$1.key: $1.value =~ /[\/#:]/
+                        ? $1.value
+                        : "#/components/schemas/" + AbstractRestSchemaValidator::encodeReferenceToken($1.value)},
                     discriminator.mapping.pairIterator(), $1.value.typeCode() == NT_STRING
                 : {};
         }
@@ -3454,8 +3915,60 @@ public namespace RestSchemaValidator {
     */
     public final class NotSchemaHandOver {
         public {
+            #! No composition checks the value: an array schema takes a single value as a list with one element
+            const Anywhere = 0;
+
+            #! The value is checked as it is: an array schema refuses a single value
+            const AsItIs = 1;
+
+            #! The value as it is is refused: an array schema takes a single value that no alternative accepts as it is
+            const Lists = 2;
+
             #! The schema, the object with the value and the sender, if there is something to take
             *hash<auto> given;
+
+            #! What an array schema does with a single value: @ref Anywhere, @ref AsItIs or @ref Lists
+            int single = Anywhere;
+
+            #! Set when an array schema refused a single value because of @ref AsItIs
+            bool list_wanted = False;
+        }
+
+        #! Returns @ref True if an array schema must not take a single value as a list, and records that one was met
+        static bool refusesSingleValue(*NotSchemaHandOver place) {
+            if (!place || place.single != AsItIs) {
+                return False;
+            }
+            place.list_wanted = True;
+            return True;
+        }
+
+        #! Returns the value with the lists that a check made of single values, and without its other conversions
+        /** @param given the value before the check
+            @param checked the value that the check returned for it
+
+            @return \a given, in which each single value that is a list in \a checked is a list with one element
+        */
+        static auto getWithLists(auto given, auto checked) {
+            if (checked.typeCode() == NT_LIST) {
+                bool single = given.typeCode() != NT_LIST;
+                if (single && (checked.size() != 1 || !exists given)) {
+                    return given;
+                }
+                list<auto!> rv = ();
+                foreach auto element in (single ? (given,) : given) {
+                    push rv, NotSchemaHandOver::getWithLists(element, checked[$#]);
+                }
+                return rv;
+            }
+            if (checked.typeCode() == NT_HASH && given.typeCode() == NT_HASH) {
+                hash<auto!> rv = {};
+                foreach hash<auto> i in (given.pairIterator()) {
+                    rv{i.key} = NotSchemaHandOver::getWithLists(i.value, checked{i.key});
+                }
+                return rv;
+            }
+            return given;
         }
     }
 
@@ -3477,8 +3990,23 @@ public namespace RestSchemaValidator {
             auto part;
             bool done = False;
 
+            # the array schemas that had taken the value as a list with one element before this object was made
+            *hash<string, bool> arrays;
+
+            # what an array schema does with a single value in the check of the whole value
+            int single = (not_hand_over.single ?? NotSchemaHandOver::Anywhere);
+
+            # the alternatives that are taken for the value, by the key of getChoiceKey()
+            *hash<string, int> choices;
+
+            # the object that this one was made of for one alternative
+            *NotSchemaValue origin;
+
             # why a "not" could not be decided; only the object of the outermost schema has it
             *string undecided;
+
+            # the error if no alternative accepts the whole value; only the object of the outermost schema has it
+            *hash<ExceptionInfo> refused;
         }
 
         #! Creates the object for a value
@@ -3495,6 +4023,7 @@ public namespace RestSchemaValidator {
             self.value = known ? known.value : value;
             done = exists known;
             before = value;
+            arrays = SchemaVisit::getArrays();
         }
 
         private:internal constructor(NotSchemaValue parent, auto part) {
@@ -3550,6 +4079,33 @@ public namespace RestSchemaValidator {
             return new NotSchemaValue(self, part);
         }
 
+        #! Returns the object for the value that is sent if an alternative of a composition is taken
+        /** @param schema the schema with the composition
+            @param keyword \c "oneOf" or \c "anyOf"
+            @param alternative the index of the alternative
+            @param value the value that the alternatives check
+
+            @since RestSchemaValidator 2.29
+        */
+        NotSchemaValue getChoice(AbstractSchemaObject schema, string keyword, int alternative, auto value) {
+            # the value of a part is the one that the schema of the part sends
+            NotSchemaValue rv = parent ? new NotSchemaValue(schema, isSent(), isRequest(), value)
+                : new NotSchemaValue(self.schema, serialize, request, before);
+            if (!parent) {
+                rv.arrays = arrays;
+            }
+            rv.choices = (parent ? {} : choices ?? {}) + {
+                NotSchemaValue::getChoiceKey(schema, keyword): alternative,
+            };
+            rv.origin = self;
+            return rv;
+        }
+
+        #! Returns the key for the alternative that is taken in a composition
+        static string getChoiceKey(AbstractSchemaObject schema, string keyword) {
+            return keyword + get_object_unique_hash(schema);
+        }
+
         #! Returns the object for the same value as another schema sends it
         NotSchemaValue getOther(auto value) {
             NotSchemaValue rv(self, NOTHING);
@@ -3566,8 +4122,8 @@ public namespace RestSchemaValidator {
 
         #! Sets why a \c "not" for the value or a part of it could not be decided, and returns the reason set before
         *string setUndecided(*string reason) {
-            if (parent) {
-                return parent.setUndecided(reason);
+            if (parent || origin) {
+                return (parent ?? origin).setUndecided(reason);
             }
             *string rv = undecided;
             undecided = reason;
@@ -3580,6 +4136,23 @@ public namespace RestSchemaValidator {
         checkDecided(string name) {
             if (undecided) {
                 NotSchemaCheck::refuseUndecided(name, undecided);
+            }
+        }
+
+        #! Raises the error again if a \c "not" asked for the whole value and no alternative of a composition accepts it
+        /** The outermost schema refuses the value then.  An alternative whose \c "not" asked has decided nothing: if
+            its error counted as a refusal of the alternative, another one could be the only one that is left in a
+            \c oneOf.
+
+            @throw SCHEMA-VALIDATION-ERROR see NotSchemaCheck::refuseNoAlternative()
+
+            @since RestSchemaValidator 2.29
+        */
+        checkRefused() {
+            if (parent) {
+                parent.checkRefused();
+            } else if (refused) {
+                throw refused.err, refused.desc, refused.arg;
             }
         }
 
@@ -3615,7 +4188,22 @@ public namespace RestSchemaValidator {
                         return self;
                     }
                 } else {
-                    value = schema.getNotValue(serialize, value, {"value": value, "request": request});
+                    checkRefused();
+                    *SchemaVisit visit = SchemaVisit::enterWholeValue(arrays);
+                    # an alternative can be checked as it is while the whole value can have lists
+                    NotSchemaHandOver place = NotSchemaValue::getPlace();
+                    int single_now = place.single;
+                    on_exit place.single = single_now;
+                    place.single = single;
+                    try {
+                        value = schema.getNotValue(serialize, value,
+                            {"value": value, "request": request, "choices": choices});
+                    } catch (hash<ExceptionInfo> ex) {
+                        if (NotSchemaCheck::isNoAlternative(ex)) {
+                            refused = ex;
+                        }
+                        rethrow;
+                    }
                 }
                 done = True;
             }
@@ -3626,6 +4214,9 @@ public namespace RestSchemaValidator {
     #! The alternatives of a composition that accept the value unless a \c "not" matches it, which is not known
     /** A clear refusal of an alternative counts, whether it comes before or after such a \c "not".
 
+        If the value can be sent with lists made of single values, all alternatives are first asked for the value as it
+        is, and only if none accepts it, for the value with lists; see tryLists().
+
         @since RestSchemaValidator 2.22
     */
     public class NotSchemaAlternatives {
@@ -3633,13 +4224,72 @@ public namespace RestSchemaValidator {
             *NotSchemaValue not_value;
             *string earlier;
             *string undecided;
+
+            # set while the alternatives are asked for the value as it is before they are asked for it with lists
+            *NotSchemaHandOver place;
+            bool wanted_before = False;
+
+            # set if each alternative is asked for the value that is sent if it is taken
+            bool own = False;
         }
 
-        constructor(*NotSchemaValue not_value) {
+        constructor(*NotSchemaValue not_value, *NotSchemaHandOver place) {
+            if (place.single == NotSchemaHandOver::Lists) {
+                self.place = place;
+                own = True;
+                wanted_before = place.list_wanted;
+                place.single = NotSchemaHandOver::AsItIs;
+                place.list_wanted = False;
+            }
             if (not_value) {
                 self.not_value = not_value;
                 earlier = not_value.setUndecided();
             }
+        }
+
+        destructor() {
+            endAsItIs();
+        }
+
+        private:internal endAsItIs() {
+            if (place) {
+                place.single = NotSchemaHandOver::Lists;
+                place.list_wanted = wanted_before;
+                remove place;
+            }
+        }
+
+        #! Returns the object that an alternative gets for its "not"
+        /** While lists are looked for, there is no value yet that all schemas send: each alternative is asked for the
+            value that is sent if it is the one that is taken.  The value that is found is checked by all schemas
+            after that.
+
+            @param schema the schema with the composition
+            @param keyword \c "oneOf" or \c "anyOf"
+            @param alternative the index of the alternative
+            @param value the value that the alternatives check
+
+            @since RestSchemaValidator 2.29
+        */
+        *NotSchemaValue getNotValue(AbstractSchemaObject schema, string keyword, int alternative, auto value) {
+            return own && not_value ? not_value.getChoice(schema, keyword, alternative, value) : not_value;
+        }
+
+        #! Returns if the alternatives have to be asked again, for the value with lists made of single values
+        /** @param matched if an alternative accepted the value
+
+            @since RestSchemaValidator 2.29
+        */
+        bool tryLists(bool matched) {
+            if (!place) {
+                return False;
+            }
+            bool again = !matched && place.list_wanted;
+            endAsItIs();
+            if (again) {
+                remove undecided;
+            }
+            return again;
         }
 
         #! Returns if the alternative that accepted the value did so in any case
@@ -3650,8 +4300,15 @@ public namespace RestSchemaValidator {
         }
 
         #! Called for the error of an alternative
+        /** @throw INVALID-REFERENCE the error is one of @ref SchemaCircle::refuse(), which decides nothing
+            @throw SCHEMA-VALIDATION-ERROR the whole value is refused, see NotSchemaValue::checkRefused()
+        */
         addError(hash<ExceptionInfo> ex) {
+            if (SchemaCircle::isRefusal(ex)) {
+                throw ex.err, ex.desc, ex.arg;
+            }
             if (not_value) {
+                not_value.checkRefused();
                 not_value.setUndecided();
             }
             undecided = undecided ?? NotSchemaCheck::getUndecided(ex);
@@ -5872,6 +6529,9 @@ public namespace RestSchemaValidator {
             @param dates if @ref True, a date, such as \c "2026-01-31", is accepted for every integer, as its
             epoch seconds; otherwise only for an integer with the format \c "unix-time" (since RestSchemaValidator
             2.20)
+            @param keep_text if @ref True, a string with the format \c "date", \c "date-time" or \c "byte" is returned
+            as it is, for a value that was received: the check of its schema applies the limits to the text and then
+            converts it (since RestSchemaValidator 2.27)
 
             @return the converted value; a value the schema does not describe is returned unchanged
 
@@ -5884,10 +6544,11 @@ public namespace RestSchemaValidator {
             @since RestSchemaValidator 2.5
         */
         static auto convertQueryArg(*string type, *string format, *AbstractSchemaObject items, string path,
-                string method, string name, auto value, bool allow_empty = False, bool dates = True) {
+                string method, string name, auto value, bool allow_empty = False, bool dates = True,
+                bool keep_text = False) {
             if (type != "array") {
                 return AbstractParameterObject::convertQueryScalar(type, format, path, method, name, value,
-                    allow_empty, dates);
+                    allow_empty, dates, keep_text);
             }
             switch (value.typeCode()) {
                 case NT_STRING:
@@ -5905,7 +6566,7 @@ public namespace RestSchemaValidator {
             list<auto> rv = ();
             foreach auto v in (value) {
                 rv += AbstractParameterObject::convertQueryScalar(items.type, items.format, path, method,
-                    name, v, allow_empty, dates);
+                    name, v, allow_empty, dates, keep_text);
             }
             return rv;
         }
@@ -5914,7 +6575,11 @@ public namespace RestSchemaValidator {
         /** @see @ref convertQueryArg()
         */
         private static auto convertQueryScalar(*string type, *string format, string path, string method,
-                string name, auto value, bool allow_empty = False, bool dates = True) {
+                string name, auto value, bool allow_empty = False, bool dates = True, bool keep_text = False) {
+            if (keep_text && type == "string" && value.typeCode() == NT_STRING
+                && inlist(format, ("byte", "date", "date-time"))) {
+                return value;
+            }
             switch (type) {
                 case "integer": {
                     if (value.typeCode() == NT_STRING) {
@@ -7973,6 +8638,49 @@ setCatalogType(AbstractRestSchemaObject so, AbstractDataProviderType t) {
                     "schema gives its own base path and logger with AbstractRestSchemaValidator::runInView()", action,
                     obj.className());
             }
+        }
+
+        #! Returns the name of a part of a document that a reference in its fragment has at one place
+        /** The fragment of a \c "$ref" is part of a URI, so its percent-encoding is decoded first (RFC 6901 section 6),
+            then \c "~1" is \c "/" and at last \c "~0" is \c "~" (section 4).  A \c "%" without two hexadecimal digits
+            after it stays as it is, and \c "%2F" is a \c "/" in the name: it does not separate two names.
+
+            @param token the text in the reference
+
+            @return the name in the document
+
+            @throw INVALID-REFERENCE the decoded bytes are not valid UTF-8 text, or the text has a \c "%00"
+
+            @since RestSchemaValidator 2.29
+        */
+        static string decodeReferenceToken(string token) {
+            string rv = token;
+            if (token.find("%") >= 0) {
+                if (token.find("%00") >= 0) {
+                    throw "INVALID-REFERENCE", sprintf("the text %y of a reference has a \"%%00\", which no name can "
+                        "have", token);
+                }
+                try {
+                    rv = decode_url(token);
+                } catch (hash<ExceptionInfo> ex) {
+                    throw "INVALID-REFERENCE", sprintf("cannot decode the percent-encoded text %y of a reference: %s: "
+                        "%s", token, ex.err, ex.desc);
+                }
+            }
+            return replace(replace(rv, "~1", "/"), "~0", "~");
+        }
+
+        #! Returns a name in the form that it has in the fragment of a reference
+        /** The opposite of @ref decodeReferenceToken()
+
+            @param name the name in the document
+
+            @return the text for the reference
+
+            @since RestSchemaValidator 2.29
+        */
+        static string encodeReferenceToken(string name) {
+            return replace(replace(replace(name, "~", "~0"), "/", "~1"), "%", "%25");
         }
 
         #! Returns the view of this schema that the thread runs code in, if any (see runInView())

@@ -1,0 +1,385 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+
+%modern
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+
+%requires QUnit
+%requires RestSchemaValidator
+%requires OpenApi3
+%requires Swagger
+
+%requires json
+
+%exec-class ReceivedTextLimitsTest
+
+#! The limits of a string with the format byte, date or date-time are those of the text that is received
+public class ReceivedTextLimitsTest inherits QUnit::Test {
+    private {
+        const Json = {"content-type": "application/json"};
+        const Err = "SCHEMA-VALIDATION-ERROR";
+
+        #! For each limit a text that keeps it and one that does not
+        const Rows = (
+            {"limit": {"format": "date", "enum": ("2024-01-31",)}, "good": "2024-01-31", "bad": "2024-02-01",
+                "error": "enum"},
+            {"limit": {"format": "date-time", "maxLength": 20}, "good": "2024-02-01T00:00:00Z",
+                "bad": "2024-02-01T00:00:00.000Z", "error": "too long"},
+            {"limit": {"format": "date-time", "minLength": 15}, "good": "2024-02-01T00:00:00Z", "bad": "2024-02-01",
+                "error": "too short"},
+            {"limit": {"format": "date", "pattern": "^2024-01"}, "good": "2024-01-02", "bad": "2024-02-01",
+                "error": "pattern"},
+            {"limit": {"format": "byte", "maxLength": 4}, "good": "YWJj", "bad": "YWJjYWJj", "error": "too long"},
+            {"limit": {"format": "byte", "enum": ("YWJj",)}, "good": "YWJj", "bad": "ZGVm", "error": "enum"},
+            # a string without a format had its limits checked before
+            {"limit": {"maxLength": 4}, "good": "abc", "bad": "abcdef", "error": "too long"},
+        );
+    }
+
+    constructor() : Test("ReceivedTextLimitsTest", "1.0", \ARGV) {
+        addTestCase("bodies", \bodyTest());
+        addTestCase("compositions", \compositionTest());
+        addTestCase("parameters", \parameterTest());
+        addTestCase("parameters with several values", \partsTest());
+        addTestCase("converted values", \valueTest());
+        addTestCase("a format in one of several alternatives", \alternativeTest());
+        addTestCase("lists in a composition", \listTest());
+        addTestCase("objects in a composition", \objectTest());
+        addTestCase("dates in a YAML enum", \yamlTest());
+        addTestCase("values that are sent", \sentTest());
+        set_return_value(main());
+    }
+
+    private static object load(string api, hash<auto> op) {
+        hash<auto> doc = (api == "Swagger"
+            ? {"swagger": "2.0", "consumes": ("application/json",), "produces": ("application/json",)}
+            : {"openapi": "3.0.3"})
+            + {"info": {"title": "t", "version": "1"}, "paths": {"/p/{id}": {"post": op}}};
+        return api == "Swagger" ? SwaggerLoader::fromString(make_json(doc), True)
+            : OpenApi3Loader::fromString(make_json(doc), True);
+    }
+
+    #! Returns the operation with the schema for the request and the response body
+    private static hash<auto> getBodyOp(string api, hash<auto> body) {
+        hash<auto> id = {"in": "path", "name": "id", "required": True};
+        return api == "Swagger"
+            ? {"parameters": (id + {"type": "string"}, {"in": "body", "name": "b", "schema": body}),
+                "responses": {"200": {"description": "d", "schema": body}}}
+            : {"parameters": (id + {"schema": {"type": "string"}},),
+                "requestBody": {"content": {"application/json": {"schema": body}}},
+                "responses": {"200": {"description": "d", "content": {"application/json": {"schema": body}}}}};
+    }
+
+    private static auto request(object doc, string path, hash<auto> body = {}, hash<auto> hdrs = {}) {
+        hash<auto> headers = Json + hdrs;
+        return doc.parseRequest("POST", path, make_json(body), \headers);
+    }
+
+    private static auto response(object doc, hash<auto> body) {
+        return doc.parseResponse("POST", "/p/{id}", 200, make_json(body), Json);
+    }
+
+    private checkBody(object doc, hash<auto> row, hash<auto> good, hash<auto> bad, string label) {
+        request(doc, "/p/1", good);
+        response(doc, good);
+        assertThrows(Err, row.error, sub () { request(doc, "/p/1", bad); }, NOTHING, label + " request");
+        assertThrows(Err, row.error, sub () { response(doc, bad); }, NOTHING, label + " response");
+    }
+
+    bodyTest() {
+        foreach string api in (("OpenApi3", "Swagger")) {
+            foreach hash<auto> row in (Rows) {
+                hash<auto> s = {"type": "string"} + row.limit;
+                object doc = load(api, getBodyOp(api, {
+                    "type": "object",
+                    "properties": {"v": s, "l": {"type": "array", "items": s}},
+                }));
+                string label = sprintf("%s %y", api, row.limit);
+                checkBody(doc, row, {"v": row.good}, {"v": row.bad}, label);
+                checkBody(doc, row, {"l": (row.good, row.good)}, {"l": (row.good, row.bad)}, label + " list");
+            }
+        }
+    }
+
+    #! One schema converts the text, another one has the limit
+    compositionTest() {
+        foreach hash<auto> row in (Rows) {
+            hash<auto> s = {"type": "string"} + row.limit;
+            hash<auto> format = {"type": "string"} + s{("format",)};
+            hash<auto> limit = s - "format";
+            object doc = load("OpenApi3", getBodyOp("OpenApi3", {
+                "type": "object",
+                "properties": {
+                    "all": {"allOf": (s,)},
+                    "after": {"allOf": (format, limit)},
+                    "before": {"allOf": (limit, format)},
+                    "beside": {"allOf": (format,)} + (limit - "type"),
+                    "any": {"anyOf": (s,)},
+                    "mixed": {"allOf": (format,), "anyOf": (limit,)},
+                    # the format of an alternative is not one of the schema around it
+                    "deep": {"allOf": ({"anyOf": (format,)}, limit)},
+                    "deep_mixed": {"allOf": ({"anyOf": (format,)},), "anyOf": (limit,)},
+                },
+            }));
+            foreach string key in (("all", "after", "before", "beside", "any", "mixed", "deep", "deep_mixed")) {
+                string label = sprintf("%s %y", key, row.limit);
+                hash<auto> good = {key: row.good};
+                hash<auto> bad = {key: row.bad};
+                request(doc, "/p/1", good);
+                hash<auto> result = response(doc, good);
+                assertEq(!exists row.limit.format, result.body{key}.typeCode() == NT_STRING, label);
+                assertThrows(Err, sub () { request(doc, "/p/1", bad); }, NOTHING, label);
+                assertThrows(Err, sub () { response(doc, bad); }, NOTHING, label);
+            }
+        }
+    }
+
+    parameterTest() {
+        foreach string api in (("OpenApi3", "Swagger")) {
+            foreach hash<auto> row in (Rows) {
+                hash<auto> s = {"type": "string"} + row.limit;
+                hash<auto> p = api == "Swagger" ? s : {"schema": s};
+                list<auto> params = (
+                    {"in": "path", "name": "id", "required": True} + p,
+                    {"in": "query", "name": "q"} + p,
+                    {"in": "header", "name": "X-H"} + p,
+                );
+                hash<string, code> places = {
+                    "path": sub (object doc, string v) { request(doc, "/p/" + v); },
+                    "query": sub (object doc, string v) { request(doc, "/p/" + row.good + "?q=" + v); },
+                    "header": sub (object doc, string v) { request(doc, "/p/" + row.good, {}, {"x-h": v}); },
+                };
+                if (api == "OpenApi3") {
+                    params += {"in": "cookie", "name": "ck"} + p;
+                    places.cookie = sub (object doc, string v) {
+                        request(doc, "/p/" + row.good, {}, {"cookie": "ck=" + v});
+                    };
+                }
+                object doc = load(api, {"parameters": params, "responses": {"200": {"description": "d"}}});
+                foreach hash<auto> i in (places.pairIterator()) {
+                    code call = i.value;
+                    call(doc, row.good);
+                    assertThrows(Err, row.error, sub () { call(doc, row.bad); }, NOTHING,
+                        sprintf("%s %s %y", api, i.key, row.limit));
+                }
+            }
+        }
+    }
+
+    #! Arrays and objects in a query and in a cookie
+    partsTest() {
+        foreach string api in (("OpenApi3", "Swagger")) {
+            foreach hash<auto> row in (Rows) {
+                hash<auto> s = {"type": "string"} + row.limit;
+                hash<auto> list_type = {"type": "array", "items": s};
+                list<auto> params = ({"in": "path", "name": "id", "required": True}
+                    + (api == "Swagger" ? {"type": "string"} : {"schema": {"type": "string"}}),);
+                hash<string, code> places = {
+                    "list": sub (object doc, string v) { request(doc, "/p/1?l=" + row.good + "," + v); },
+                };
+                if (api == "Swagger") {
+                    params += {"in": "query", "name": "l", "collectionFormat": "csv"} + list_type;
+                } else {
+                    hash<auto> object_type = {"type": "object", "properties": {"x": s}};
+                    params += (
+                        {"in": "query", "name": "l", "explode": False, "schema": list_type},
+                        {"in": "query", "name": "o", "style": "deepObject", "explode": True, "schema": object_type},
+                        {"in": "cookie", "name": "c", "explode": False, "schema": object_type},
+                        {"in": "cookie", "name": "cl", "explode": False, "schema": list_type},
+                        {"in": "cookie", "name": "e", "explode": True, "schema": object_type},
+                    );
+                    places += {
+                        "deepObject": sub (object doc, string v) { request(doc, "/p/1?o%5Bx%5D=" + v); },
+                        "cookie object": sub (object doc, string v) {
+                            request(doc, "/p/1", {}, {"cookie": "c=x," + v});
+                        },
+                        "cookie list": sub (object doc, string v) { request(doc, "/p/1", {}, {"cookie": "cl=" + v}); },
+                        "cookie parts": sub (object doc, string v) { request(doc, "/p/1", {}, {"cookie": "x=" + v}); },
+                    };
+                }
+                object doc = load(api, {"parameters": params, "responses": {"200": {"description": "d"}}});
+                foreach hash<auto> i in (places.pairIterator()) {
+                    code call = i.value;
+                    call(doc, row.good);
+                    assertThrows(Err, row.error, sub () { call(doc, row.bad); }, NOTHING,
+                        sprintf("%s %s %y", api, i.key, row.limit));
+                }
+            }
+        }
+    }
+
+    #! The application gets the same values as before
+    valueTest() {
+        hash<auto> day = {"type": "string", "format": "date", "maxLength": 10};
+        hash<auto> file = {"type": "string", "format": "byte", "maxLength": 4};
+        foreach string api in (("OpenApi3", "Swagger")) {
+            object doc = load(api, getBodyOp(api, {"type": "object", "properties": {"d": day, "f": file}}));
+            hash<auto> result = response(doc, {"d": "2024-01-31", "f": "YWJj"});
+            assertEq({"d": date("2024-01-31"), "f": binary("abc")}, result.body, api);
+            # a text that is no date or no base64 text
+            assertThrows(Err, sub () { response(doc, {"d": "2024-13-31"}); }, NOTHING, api);
+            assertThrows(Err, sub () { response(doc, {"f": "a!!"}); }, NOTHING, api);
+        }
+    }
+
+    #! One of several alternatives converts the text, and another schema has the limit
+    alternativeTest() {
+        hash<auto> day = {"type": "string", "format": "date"};
+        hash<auto> limit = {"type": "string", "pattern": "^2024-01"};
+        hash<auto> number = {"type": "integer"};
+        hash<auto> types = {
+            "members": {"allOf": ({"anyOf": (day, number)}, {"pattern": "^2024-01"})},
+            "formats": {"allOf": ({"anyOf": (day, {"type": "string", "format": "byte"})}, limit)},
+            "member": {"allOf": ({"anyOf": (day, number)},), "anyOf": (limit, number)},
+            "both": {"oneOf": (day, number), "anyOf": (limit, number)},
+        };
+        object doc = load("OpenApi3", getBodyOp("OpenApi3", {"type": "object", "properties": types}));
+        foreach string key in (keys types) {
+            assertEq({key: date("2024-01-31")}, response(doc, {key: "2024-01-31"}).body, key);
+            assertThrows(Err, sub () { response(doc, {key: "2024-02-01"}); }, NOTHING, key);
+        }
+    }
+
+    #! Each schema of a composition gets the elements of a list as they came, also those of a list from a single value
+    listTest() {
+        hash<auto> list_type = {"type": "array"};
+        hash<auto> days = list_type + {"items": {"type": "string", "format": "date"}};
+        hash<auto> limits = list_type + {"items": {"type": "string", "pattern": "^2024-01"}};
+        hash<auto> types = {
+            "one": {"allOf": (list_type,), "anyOf": (list_type + {"minItems": 1},)},
+            "exactly_one": {"allOf": (list_type,), "oneOf": (list_type + {"minItems": 1},)},
+            "members": {"allOf": (days, limits)},
+            "members_reversed": {"allOf": (limits, days)},
+            "any": {"allOf": (days,), "anyOf": (limits,)},
+            "own": {"allOf": (days,)} + limits,
+            # what one member has converted stays converted
+            "between": {"allOf": (limits, days, list_type + {"maxItems": 5})},
+        };
+        object doc = load("OpenApi3", getBodyOp("OpenApi3", {"type": "object", "properties": types}));
+        foreach string key in (keys types) {
+            bool plain = key =~ /one/;
+            foreach auto given in (("2024-01-31", ("2024-01-31",), ("2024-01-31", "2024-01-30"))) {
+                softlist<auto> wanted = map plain ? $1 : date($1), given;
+                assertEq({key: wanted}, response(doc, {key: given}).body, sprintf("%s %y", key, given));
+            }
+            if (!plain) {
+                foreach auto given in (("2024-02-01", ("2024-02-01",), ("2024-01-31", "2024-02-01"))) {
+                    assertThrows(Err, sub () { response(doc, {key: given}); }, NOTHING, sprintf("%s %y", key, given));
+                }
+            }
+        }
+
+        # each member converts another part
+        doc = load("OpenApi3", getBodyOp("OpenApi3", {"type": "object", "properties": {"l": {"allOf": (
+            list_type + {"items": {"type": "object", "properties": {
+                "day": {"type": "string", "format": "date"},
+                "file": {"type": "string"},
+            }}},
+            list_type + {"items": {"type": "object", "properties": {
+                "day": {"type": "string"},
+                "file": {"type": "string", "format": "byte"},
+            }}},
+        )}}}));
+        assertEq({"l": (
+            {"day": date("2024-01-31"), "file": binary("abc")},
+            {"day": date("2024-01-30"), "file": binary("ab")},
+        )}, response(doc, {"l": (
+            {"day": "2024-01-31", "file": "YWJj"},
+            {"day": "2024-01-30", "file": "YWI="},
+        )}).body);
+    }
+
+    #! Each schema of a composition gets a property of an object as it came
+    objectTest() {
+        code obj = hash<auto> sub (hash<auto> property) {
+            return {"type": "object", "properties": {"x": property}};
+        };
+        hash<auto> day = obj({"type": "string", "format": "date"});
+        hash<auto> limit = obj({"type": "string", "pattern": "^2024-01"});
+        hash<auto> types = {
+            "own_and_one": limit + {"oneOf": (day,)},
+            "own_and_any": limit + {"anyOf": (day,)},
+            "own_day": day + {"anyOf": (limit,)},
+            "one_and_any": {"type": "object", "oneOf": (day,), "anyOf": (limit,)},
+            "limit_first": {"type": "object", "oneOf": (limit,), "anyOf": (day,)},
+            "member": limit + {"allOf": ({"type": "object", "anyOf": (day,)},)},
+            "deep_member": limit + {"allOf": ({"type": "object", "allOf": ({"type": "object", "oneOf": (day,)},)},)},
+            "members": {"type": "object", "allOf": (
+                {"type": "object", "anyOf": (day,)},
+                {"type": "object", "anyOf": (limit,)},
+            )},
+            "member_and_one": {"type": "object", "allOf": ({"type": "object", "anyOf": (day,)},), "oneOf": (limit,)},
+        };
+        object doc = load("OpenApi3", getBodyOp("OpenApi3", {"type": "object", "properties": types}));
+        foreach string key in (keys types) {
+            assertEq({key: {"x": date("2024-01-31")}}, response(doc, {key: {"x": "2024-01-31"}}).body, key);
+            assertThrows(Err, sub () { response(doc, {key: {"x": "2024-02-01"}}); }, NOTHING, key);
+        }
+
+        # each schema converts another property
+        doc = load("OpenApi3", getBodyOp("OpenApi3", {"type": "object", "properties": {"o": {
+            "type": "object",
+            "properties": {
+                "day": {"type": "string"},
+                "file": {"type": "string", "format": "byte"},
+                "none": {"type": "string", "nullable": True},
+            },
+            "anyOf": ({"type": "object", "properties": {
+                "day": {"type": "string", "format": "date"},
+                "file": {"type": "string"},
+                "none": {"type": "string"},
+            }},),
+        }}}));
+        assertEq({"o": {"day": date("2024-01-31"), "file": binary("abc")}},
+            response(doc, {"o": {"day": "2024-01-31", "file": "YWJj"}}).body);
+        # a property without a value that one of the schemas leaves out is left out
+        assertEq({"o": {"file": binary("abc")}}, response(doc, {"o": {"file": "YWJj", "none": NOTHING}}).body);
+    }
+
+    #! A date in a YAML document can be a date value, whose text is not known
+    yamlTest() {
+        string yaml = "
+openapi: 3.0.3
+info: {title: t, version: '1'}
+paths:
+  /p/{id}:
+    post:
+      responses:
+        '200':
+          description: d
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  d: {type: string, format: date, enum: [2024-01-31]}
+";
+        object doc = OpenApi3Loader::fromString(yaml);
+        assertEq(date("2024-01-31"), response(doc, {"d": "2024-01-31"}).body.d);
+        assertThrows(Err, "enum", sub () { response(doc, {"d": "2024-02-01"}); });
+    }
+
+    #! A value that a client sends in a query is encoded once
+    sentTest() {
+        foreach string api in (("OpenApi3", "Swagger")) {
+            hash<string, hash<auto>> schemas = {
+                "day": {"type": "string", "format": "date", "maxLength": 10},
+                "file": {"type": "string", "format": "byte", "maxLength": 4},
+            };
+            object doc = load(api, {
+                "parameters": ({"in": "path", "name": "id", "required": True}
+                    + (api == "Swagger" ? {"type": "string"} : {"schema": {"type": "string"}}),)
+                    + (map {"in": "query", "name": $1.key} + (api == "Swagger" ? $1.value : {"schema": $1.value}),
+                        schemas.pairIterator()),
+                "responses": {"200": {"description": "d"}},
+            });
+            string way = doc.processRequest("POST", "/p/1?day=2024-01-31&file=YWJj", NOTHING, Json).uri_path;
+            assertRegex("day=2024-01-31(&|$)", way, api);
+            assertRegex("file=YWJj(&|$)", way, api);
+            # the limits of a sent value were checked before
+            assertThrows(Err, "too long", sub () {
+                doc.processRequest("POST", "/p/1?file=YWJjYWJj", NOTHING, Json);
+            }, NOTHING, api);
+        }
+    }
+}
