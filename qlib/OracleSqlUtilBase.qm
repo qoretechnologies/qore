@@ -47,7 +47,7 @@
 # enable all warnings
 
 module OracleSqlUtilBase {
-    version = "1.21";
+    version = "1.22";
     desc = "user module for working with Oracle SQL data";
     author = "David Nichols <david@qore.org>";
     url = "http://qore.org";
@@ -416,6 +416,9 @@ hash schema = (
     description hash keys.
 */
 /** @page ora_relnotes Release Notes
+
+    @section oracle122 OracleSqlUtilBase v1.22
+    - comparisons of comparison results now raise \c EXPRESSION-ERROR before binding the operands
 
     @section oracle121 OracleSqlUtilBase v1.21
     - added support for the \c statement_time database clock expression
@@ -3335,6 +3338,10 @@ public class OracleDatabase inherits SqlUtil::AbstractDatabase {
 /** this is the specialization of SqlUtil::AbstractTable
 */
 public class OracleTable inherits SqlUtil::AbstractTable {
+    private bool supportsNestedComparisonsImpl() {
+        return False;
+    }
+
     public {
         #! The leading keyword of a select query; an optimizer hint is only recognized directly after it
         const SelectKeyword = "select";
