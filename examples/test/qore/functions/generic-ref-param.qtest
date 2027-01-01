@@ -351,6 +351,18 @@ sub read_and_raising_call<T>(*T x) {
     raise_for_call_test(int(x));
 }
 
+int sub assign_ref_in_expr<T>(*T x, reference<int> target, int new_val) {
+    auto r = (x = \target);
+    r = new_val;
+    return int(x);
+}
+
+int sub add_assign_ref_in_expr<T>(*T x, reference<int> target, int new_val) {
+    auto r = (x += \target);
+    r = new_val;
+    return int(x);
+}
+
 public class GenericRefParamTest inherits QUnit::Test {
     constructor() : Test("GenericRefParamTest", "1.0") {
         addTestCase("issue forms: generic function and generic method", \testIssueForms());
@@ -463,6 +475,15 @@ public class GenericRefParamTest inherits QUnit::Test {
         write_wrong_then_right<reference<int>>(\iv, "not-an-int", 77, \caught);
         assertTrue(caught);
         assertEq(77, iv);
+
+        # assignment value of (x = \target) and (x += \target) on *T must yield the reference, matching ast
+        int target1 = 10;
+        assertEq(55, assign_ref_in_expr<reference<int>>(NOTHING, \target1, 55));
+        assertEq(55, target1);
+
+        int target2 = 20;
+        assertEq(66, add_assign_ref_in_expr<reference<int>>(NOTHING, \target2, 66));
+        assertEq(66, target2);
     }
 
     testCacheInvalidation() {

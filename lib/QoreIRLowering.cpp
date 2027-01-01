@@ -21148,9 +21148,10 @@ bool QoreIRLowering::callArgumentMayPassReference(const QoreValue& arg) const {
 
 // documented in QoreIRLowering.h
 bool QoreIRLowering::assignmentValueMayBeReference(const VarRefNode* var, const QoreValue& right) const {
-    // a variable of a type other than a reference type never holds a reference; a reference-typed variable is
+    // a variable of a type that cannot hold a reference never holds one; a reference-typed variable is
     // assigned through its lvalue path
-    if (!var || QoreTypeInfo::hasType(var->getTypeInfo())) {
+    if (!var || !QoreTypeInfo::mayBeReference(var->getTypeInfo())
+            || QoreTypeInfo::isReference(var->getTypeInfo())) {
         return false;
     }
     if (right.getType() == NT_REFERENCE || right.getType() == NT_PARSEREFERENCE) {
