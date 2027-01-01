@@ -33774,6 +33774,27 @@ static int applyAOTSourceModernDefault(QoreProgram& pgm, const std::string& cano
     return 0;
 }
 
+// Keep the public aggregate entry point unchanged. Only the batch caller has the original inputs to compare.
+using AOTInputMatches = std::function<bool(size_t, const std::string&, const std::string&)>;
+
+static bool compileScriptAggregateImpl(
+        const std::vector<std::string>& target_files,
+        const std::string& output_path,
+        const std::string& aggregate_symbol,
+        const QoreParseOptions& parse_options,
+        std::string& error,
+        int opt_level,
+        const char* target_triple,
+        bool include_source,
+        const std::vector<std::string>& require_modules,
+        const std::vector<std::string>& stub_files,
+        const std::vector<std::string>& parse_defines,
+        const std::vector<std::string>& parse_option_flags,
+        int* compiled_count_out,
+        bool register_native_inputs,
+        QoreProgram* parsed_program,
+        const AOTInputMatches& matches);
+
 bool QoreAOT::compileScriptFilesBatch(
         const std::vector<std::string>& target_files,
         const std::string& output_dir,
@@ -34180,12 +34201,15 @@ bool QoreAOT::compileScriptFilesBatch(
     // populate shared expression caches, and doing this after the parallel
     // worker phase would make aggregate metadata depend on worker order.
     if (script_aggregate_output
-            && !QoreAOT::compileScriptAggregate(target_files,
+            && !compileScriptAggregateImpl(target_files,
                 *script_aggregate_output, *script_aggregate_symbol,
                 parse_options, error, opt_level, target_triple, include_source,
                 require_modules, stub_files, parse_defines, parse_option_flags,
                 script_aggregate_compiled_count_out,
-                script_aggregate_native_registers, *qpgm)) {
+                script_aggregate_native_registers, *qpgm,
+                [&](size_t i, const std::string& path, const std::string& source) {
+                    return entries[i].canon == path && entries[i].source == source;
+                })) {
         return false;
     }
     const auto aggregate_done = std::chrono::steady_clock::now();
@@ -34709,6 +34733,28 @@ bool QoreAOT::compileScriptAggregate(
         int* compiled_count_out,
         bool register_native_inputs,
         QoreProgram* parsed_program) {
+    return compileScriptAggregateImpl(target_files, output_path, aggregate_symbol, parse_options, error,
+        opt_level, target_triple, include_source, require_modules, stub_files, parse_defines, parse_option_flags,
+        compiled_count_out, register_native_inputs, parsed_program, {});
+}
+
+static bool compileScriptAggregateImpl(
+        const std::vector<std::string>& target_files,
+        const std::string& output_path,
+        const std::string& aggregate_symbol,
+        const QoreParseOptions& parse_options,
+        std::string& error,
+        int opt_level,
+        const char* target_triple,
+        bool include_source,
+        const std::vector<std::string>& require_modules,
+        const std::vector<std::string>& stub_files,
+        const std::vector<std::string>& parse_defines,
+        const std::vector<std::string>& parse_option_flags,
+        int* compiled_count_out,
+        bool register_native_inputs,
+        QoreProgram* parsed_program,
+        const AOTInputMatches& matches) {
     if (target_files.empty()) {
         error = "compileScriptAggregate: target_files is empty";
         return false;
@@ -34753,18 +34799,29 @@ bool QoreAOT::compileScriptAggregate(
         SrcEntry e;
         e.canon = r;
         free(r);
-        e.source = QoreDir::get_file_content(e.canon.c_str());
-        if (e.source.empty()) {
+        std::string source = QoreDir::get_file_content(e.canon.c_str());
+        if (source.empty()) {
             error = "target source file is empty or unreadable: " + e.canon;
             return false;
         }
-        e.source = qore_aot_strip_include_directives(e.source);
-        if (!combined_source.empty()) {
-            combined_source.push_back('\n');
+        source = qore_aot_strip_include_directives(source);
+        // Hash this read only if it represents the same input that the batch parsed.
+        if (matches && !matches(aggregate_input_i, e.canon, source)) {
+            error = "qcc input changed while building '" + output_path + "'; retry required: '" + e.canon + "'";
+            return false;
         }
-        combined_source += e.source;
+        if (include_source) {
+            if (!combined_source.empty()) {
+                combined_source.push_back('\n');
+            }
+            combined_source += source;
+        }
         aggregate_hash = XXH64(e.canon.data(), e.canon.size(), aggregate_hash);
-        aggregate_hash = XXH64(e.source.data(), e.source.size(), aggregate_hash);
+        aggregate_hash = XXH64(source.data(), source.size(), aggregate_hash);
+        if (!parsed_program) {
+            // Standalone parsing still needs the individual files for parsePending().
+            e.source = std::move(source);
+        }
         target_set.insert(e.canon);
         entries.push_back(std::move(e));
         ++aggregate_input_i;
@@ -35039,6 +35096,7 @@ bool QoreAOT::compileScriptAggregate(
                 if (include_source) {
                     serializeEmbeddedSource(writer, func_slots,
                         combined_source.c_str(), (int)combined_source.size());
+                    std::string().swap(combined_source);
                 }
             }
         } else {
