@@ -328,6 +328,15 @@ class HttpClientStreamListeners {
     */
     private:internal static bool submitTaskIntern(HttpClientStreamListeners me, string key, code run,
             *CallContext ctx, Counter entered, *code<nothing(code<nothing()>, bool)> submitter) {
+        *HttpClientStreamTaskGuard guard;
+        if (!submitter) {
+            try {
+                guard = new HttpClientStreamTaskGuard(me, key, run, ctx, entered);
+            } catch (hash<ExceptionInfo> ex) {
+                # the caller still has the stream
+                return False;
+            }
+        }
         code<nothing()> task = nothing sub () {
             try {
                 on_exit if (!submitter && entered.getCount()) {
@@ -335,6 +344,8 @@ class HttpClientStreamListeners {
                     if (!better || !HttpClientStreamListeners::submitTaskIntern(me, key, run, better, entered)) {
                         me.giveBack(key, True);
                     }
+                    # only now: each call here can be refused, this assignment cannot
+                    guard.done = True;
                 }
                 if (ctx) {
                     # as if the kept notification had made the call: under its sandbox and in its time
@@ -371,12 +382,14 @@ class HttpClientStreamListeners {
         bool given_back = False;
         try {
             Qore::AsyncIoController::submitTask(task: task, cancel_callback: sub () {
-                given_back = True;
                 me.giveBack(key, True);
+                given_back = True;
+                guard.done = True;
             });
             return True;
         } catch (hash<ExceptionInfo> ex) {
             # the controller is stopping, or it cannot start a thread for the task
+            guard.done = True;
             return given_back;
         }
     }
@@ -392,6 +405,25 @@ class HttpClientStreamListeners {
             me.giveBack(key, True);
         }
         submitted = defer_thread_cancel(submit, me, key, run, NOTHING, entered);
+    }
+
+    #! Gives the stream of a task back that was refused before it called the listener
+    /** For @ref HttpClientStreamTaskGuard: runs in the thread that drops the task
+    */
+    static taskRefused(HttpClientStreamListeners me, string key, code run, *CallContext ctx, Counter entered) {
+        {
+            bool submitted = False;
+            on_exit if (!submitted) {
+                me.giveBack(key, True);
+            }
+            if (*CallContext better = me.takeBetterKept(key, ctx)) {
+                code submit = submit_task_call ?? \HttpClientStreamListeners::submitTaskIntern();
+                submitted = defer_thread_cancel(submit, me, key, run, better, entered);
+            }
+        }
+        # after the stream was given back, as with the error of a task that began
+        me.logError(key, "TASK-REFUSED: the task was refused or ended before it called the listener, as its sandbox was "
+            "stopped or has no time left; the notification stays recorded");
     }
 
     #! Submits a task that makes the calls that are left; it takes over the stream from the caller
@@ -661,6 +693,42 @@ class HttpClientStreamTask {
     #! There is no timer: the stream stays with the caller
     disarm() {
         armed = False;
+    }
+}
+
+#! The stream of a listener that a task is to call; see @ref HttpClientStreamListeners
+/** The task's closure holds it.  A task that is refused when it is called, as the sandbox that governs it was stopped
+    or had no time left while the task waited for a thread, runs none of its statements, and its cancel callback is not
+    called either; the calls that give the stream back in the task or in the callback can be refused as well.  The
+    stream would stay taken, and no notification would be delivered any more
+*/
+class HttpClientStreamTaskGuard {
+    public {
+        #! @ref True if the stream was given back, went to another task or stays with the caller
+        bool done = False;
+    }
+
+    private {
+        HttpClientStreamListeners listeners;
+        string key;
+        code run;
+        *CallContext ctx;
+        #! not zero until the calls have begun, which take over the stream
+        Counter entered;
+    }
+
+    constructor(HttpClientStreamListeners listeners, string key, code run, *CallContext ctx, Counter entered) {
+        self.listeners = listeners;
+        self.key = key;
+        self.run = run;
+        self.ctx = ctx;
+        self.entered = entered;
+    }
+
+    destructor() {
+        if (!done && entered.getCount()) {
+            HttpClientStreamListeners::taskRefused(listeners, key, run, ctx, entered);
+        }
     }
 }
 
