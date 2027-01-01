@@ -46,7 +46,7 @@ public class OnnxDiagnostics {
 hash<auto> info = QoreOnnxTools::OnnxModelTools::inspect("/models/fraud.onnx");
 hash<auto> diagnostics = QoreOnnxTools::OnnxDiagnostics::summarizeInspection(info);
 foreach string action in (diagnostics.recommended_actions) {
-    log(LL_INFO, action);
+    printf("%s\n", action);
 }
         @endcode
     */
@@ -91,7 +91,7 @@ foreach string action in (diagnostics.recommended_actions) {
 hash<QoreOnnxTools::OnnxValidationResult> validation =
     QoreOnnxTools::OnnxModelTools::validate("/models/fraud.onnx");
 if (!validation.valid) {
-    log(LL_ERROR, validation.diagnostics.recommended_actions);
+    printf("recommended actions: %y\n", validation.diagnostics.recommended_actions);
 }
         @endcode
     */
