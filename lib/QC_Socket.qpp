@@ -3335,7 +3335,7 @@ AbstractPollOperation<auto> Socket::startPollSend(binary data) [flags=NAMED_ARGS
     @par Example:
     @code{.py}
     AbstractPollOperation<auto> op = sock.startPollSendHttpResponse(200, "OK", "1.1", {"Content-Type": "text/plain"}, "Hello");
-    while (hash<SocketPollInfo> info = op.continuePoll()) {
+    while (*hash<SocketPollInfo> info = op.continuePoll()) {
         if (!Socket::poll((info,), 1s).size()) {
             throw "POLL-ERROR", "poll timed out";
         }
