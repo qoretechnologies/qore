@@ -69,6 +69,10 @@ server.start();
     Clients connect to \c ws://localhost:8080/ws/dpql. The full message schema
     is defined in @c DpqlWebSocket/DpqlApi.asyncapi.yaml.
 
+    Check for \c query in the \c features list of the initial \c session message before sending a query.
+    Set \c kind to \c query on each such request. The default is \c condition. A \c plan request takes
+    query text and optional \c queryOptions and provider \c options after a provider context has been set.
+
     @subsection dpqlws_v1_3 v1.3
     - a request over a WebSocket that has a value of a wrong type is answered with an error, and the connection stays
       open
