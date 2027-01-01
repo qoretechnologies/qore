@@ -239,8 +239,10 @@ gets `<builtin>:-1` as well.  Trusted code that must know where an exception was
   declares the constant is seen as well (`entered_pid`), and never if the error was raised in code of another Program
   that was entered; the view of restricted code does not test that Program.
 - **Only the Programs decide** (`qore_exception_location_for_view()`): the code that raised the exception (`loc_pids`)
-  and each call stack entry up to the one whose location an exception without its own takes must be seen, also an entry
-  whose source is named `<builtin>`.
+  and each non-`CT_RETHROW` call stack entry up to the one whose location an exception without its own takes must be
+  seen, also an entry whose source is named `<builtin>`.  `CT_RETHROW` entries are passed over without checking
+  whether the view sees them (also in the view of trusted code), because a `rethrow` does not raise the error, and its
+  own entry stays in the call stack where the view hides its place.
 - **Code without a frame of its own**: builtin code can run or parse the source of another Program than that of its
   call site (`Program::run()`, `Program::parse()`, an initializer).  The innermost frame is then that of the builtin
   code, whose Programs are those of the call site, while the location is in the other Program's source.

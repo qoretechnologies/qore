@@ -1,0 +1,92 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+# test-exec-mode: children - its checks run in child processes that set their own execution modes
+
+%modern
+%no-child-restrictions
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../../qlib"
+%requires QUnit
+%requires ../../../TestInterpreter.qm
+%requires FsUtil
+%requires ../../../ExecModeHarness.qm
+
+%exec-class RethrowBuiltinLocationTest
+
+#! Tests that rethrow on an exception raised by a builtin function keeps the original call site's location
+class RethrowBuiltinLocationTest inherits QUnit::Test {
+    public {
+        const Expected = (
+            "same_function: ok",
+            "caller_rethrow: ok",
+            "rethrow_twice: ok",
+            "rethrow_new_values: ok",
+            "on_error_rethrow: ok",
+            "module_method: ok",
+            "source_and_offset: ok",
+            "chain_preserved: ok",
+            "throw_and_language_unchanged: ok",
+        );
+
+        const ExecModes = ("ast", "ir", "jit", "tiered");
+        const OptLevels = ("0", "3");
+    }
+
+    private {
+        string qore_bin;
+        *string qcc_bin;
+        string libqore_dir;
+        string env;
+        string worker;
+    }
+
+    constructor() : QUnit::Test("RethrowBuiltinLocationTest", "1.0", \ARGV) {
+        qore_bin = TestInterpreter::qore_interpreter();
+        libqore_dir = ENV.QORE_LIBDIR ?? dirname(qore_bin);
+        qcc_bin = TestInterpreter::qcc_compiler();
+        env = sprintf("LD_LIBRARY_PATH=%s DYLD_LIBRARY_PATH=%s", libqore_dir, libqore_dir);
+        worker = get_script_dir() + DirSep + "rethrow-builtin-location-worker.qr";
+
+        addTestCase("each execution mode", \testExecModes());
+        addTestCase("qcc-compiled executable", \testCompiled());
+
+        set_return_value(main());
+    }
+
+    private checkOutput(string label, string out) {
+        list<string> lines = map trim($1), out.split("\n"), trim($1).val();
+        assertEq(Expected, lines, sprintf("%s: output mismatch", label));
+    }
+
+    testExecModes() {
+        foreach string mode in (ExecModes) {
+            string out = ExecModeHarness::run(sprintf("%s %s -b --enable-debug --exec-mode=%s %s", env,
+                sh_quote(qore_bin), mode, sh_quote(worker)));
+            checkOutput("mode=" + mode, out);
+        }
+    }
+
+    testCompiled() {
+        if (!qcc_bin) {
+            testSkip("qcc compiler not found");
+        }
+        TmpDir tmp("rethrow-builtin-loc-");
+        foreach string opt in (OptLevels) {
+            string exe = tmp.path + DirSep + "rethrow-builtin-loc-O" + opt;
+            hash<ExecModeHarness::ModeRunResult> cr = ExecModeHarness::run_command(
+                sprintf("%s %s -O%s -o %s %s", env, sh_quote(qcc_bin), opt, sh_quote(exe), sh_quote(worker)));
+            assertEq(0, cr.rc, sprintf("qcc -O%s compile failed: rc=%d err=%y out=%y", opt, cr.rc, cr.stderr, cr.out));
+            assertTrue(is_file(exe), sprintf("qcc -O%s did not produce executable %y", opt, exe));
+
+            hash<ExecModeHarness::ModeRunResult> r = ExecModeHarness::run_command(
+                sprintf("%s %s -b --enable-debug", env, sh_quote(exe)), NOTHING, "QORE_JIT_TIMING=1");
+            assertEq(0, r.rc, sprintf("qcc -O%s: rc=%d err=%y out=%y", opt, r.rc, r.stderr, r.out));
+            checkOutput("qcc -O" + opt, r.out);
+        }
+    }
+
+    private string sh_quote(string s) {
+        return "'" + replace(s, "'", "'\\''") + "'";
+    }
+}

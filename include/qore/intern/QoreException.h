@@ -595,26 +595,30 @@ public:
             while (i.next()) {
                 QoreValue v = i.getValue();
                 assert(v.getType() == NT_HASH);
-                QoreValue kv = v.get<const QoreHashNode>()->getKeyValue("file");
+                const QoreHashNode* h = v.get<const QoreHashNode>();
+                if (h->getKeyValue("typecode").getAsBigInt() == CT_RETHROW) {
+                    continue;
+                }
+                QoreValue kv = h->getKeyValue("file");
                 if (kv.getType() == NT_STRING) {
                     QoreStringValueHelper str(kv);
                     if (strcmp(str->c_str(), "<builtin>")) {
                         loc.file = str->c_str();
-                        kv = v.get<const QoreHashNode>()->getKeyValue("source");
+                        kv = h->getKeyValue("source");
                         if (kv.getType() == NT_STRING) {
                             QoreStringValueHelper source(kv);
                             loc.source = source->c_str();
                         }
-                        kv = v.get<const QoreHashNode>()->getKeyValue("lang");
+                        kv = h->getKeyValue("lang");
                         if (kv.getType() == NT_STRING) {
                             QoreStringValueHelper lang(kv);
                             loc.lang = lang->c_str();
                         }
-                        kv = v.get<const QoreHashNode>()->getKeyValue("line");
+                        kv = h->getKeyValue("line");
                         loc.start_line = kv.getAsBigInt();
-                        kv = v.get<const QoreHashNode>()->getKeyValue("endline");
+                        kv = h->getKeyValue("endline");
                         loc.end_line = kv.getAsBigInt();
-                        kv = v.get<const QoreHashNode>()->getKeyValue("offset");
+                        kv = h->getKeyValue("offset");
                         loc.offset = kv.getAsBigInt();
                         return;
                     }

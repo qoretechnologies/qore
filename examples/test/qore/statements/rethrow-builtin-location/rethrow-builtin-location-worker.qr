@@ -1,0 +1,362 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+%modern
+%no-child-restrictions
+
+%prepend-module-path "${SCRIPT_DIR}"
+%requires RethrowBuiltinLocationMod
+
+sub fail(string msg) {
+    throw "ASSERTION-ERROR", msg;
+}
+
+sub assert_eq(auto expected, auto actual, string label) {
+    if (expected != actual) {
+        fail(sprintf("%s: expected %y, got %y", label, expected, actual));
+    }
+}
+
+sub assert_ne(auto unexpected, auto actual, string label) {
+    if (unexpected == actual) {
+        fail(sprintf("%s: expected value != %y, got %y", label, unexpected, actual));
+    }
+}
+
+sub assert_loc_preserved(hash<ExceptionInfo> before, hash<ExceptionInfo> after, string label) {
+    assert_eq(before.file, after.file, label + ".file");
+    assert_eq(before.line, after.line, label + ".line");
+    assert_eq(before.endline, after.endline, label + ".endline");
+    assert_eq(before.source, after.source, label + ".source");
+    assert_eq(before.offset, after.offset, label + ".offset");
+}
+
+sub call_builtin_helper() {
+    ReadOnlyFile::readTextFile("/nonexistent/qore/rethrow-builtin-location/helper");
+}
+
+sub test_same_function() {
+    hash<ExceptionInfo> before;
+    hash<ExceptionInfo> after;
+    try {
+        try {
+            ReadOnlyFile::readTextFile("/nonexistent/qore/rethrow-builtin-location/same-fn");
+        } catch (hash<ExceptionInfo> ex1) {
+            before = ex1;
+            rethrow;
+        }
+    } catch (hash<ExceptionInfo> ex2) {
+        after = ex2;
+    }
+    assert_loc_preserved(before, after, "same_function");
+    assert_eq("FILE-OPEN2-ERROR", after.err, "same_function.err");
+    assert_eq("System", after.type, "same_function.type");
+    assert_eq("rethrow", after.callstack[0].type, "same_function.cs0.type");
+    assert_eq(CT_Rethrow, after.callstack[0].typecode, "same_function.cs0.typecode");
+    assert_ne(before.line, after.callstack[0].line, "same_function.cs0.line != builtin line");
+    assert_eq("builtin", after.callstack[1].type, "same_function.cs1.type");
+    assert_eq(before.line, after.callstack[1].line, "same_function.cs1.line");
+    printf("same_function: ok\n");
+}
+
+sub test_caller_rethrow() {
+    hash<ExceptionInfo> before;
+    hash<ExceptionInfo> after;
+    try {
+        try {
+            call_builtin_helper();
+        } catch (hash<ExceptionInfo> ex1) {
+            before = ex1;
+            rethrow;
+        }
+    } catch (hash<ExceptionInfo> ex2) {
+        after = ex2;
+    }
+    assert_loc_preserved(before, after, "caller_rethrow");
+    assert_eq("FILE-OPEN2-ERROR", after.err, "caller_rethrow.err");
+    assert_eq("rethrow", after.callstack[0].type, "caller_rethrow.cs0.type");
+    assert_eq(CT_Rethrow, after.callstack[0].typecode, "caller_rethrow.cs0.typecode");
+    assert_ne(before.line, after.callstack[0].line, "caller_rethrow.cs0.line != helper builtin line");
+    assert_eq("builtin", after.callstack[1].type, "caller_rethrow.cs1.type");
+    assert_eq(before.line, after.callstack[1].line, "caller_rethrow.cs1.line");
+    printf("caller_rethrow: ok\n");
+}
+
+sub test_rethrow_twice() {
+    hash<ExceptionInfo> before;
+    hash<ExceptionInfo> mid;
+    hash<ExceptionInfo> after;
+    try {
+        try {
+            try {
+                ReadOnlyFile::readTextFile("/nonexistent/qore/rethrow-builtin-location/twice");
+            } catch (hash<ExceptionInfo> ex1) {
+                before = ex1;
+                rethrow;
+            }
+        } catch (hash<ExceptionInfo> ex2) {
+            mid = ex2;
+            rethrow;
+        }
+    } catch (hash<ExceptionInfo> ex3) {
+        after = ex3;
+    }
+    assert_loc_preserved(before, mid, "rethrow_twice.mid");
+    assert_loc_preserved(before, after, "rethrow_twice.after");
+    assert_eq("rethrow", after.callstack[0].type, "rethrow_twice.cs0.type");
+    assert_eq(CT_Rethrow, after.callstack[0].typecode, "rethrow_twice.cs0.typecode");
+    assert_eq("rethrow", after.callstack[1].type, "rethrow_twice.cs1.type");
+    assert_eq(CT_Rethrow, after.callstack[1].typecode, "rethrow_twice.cs1.typecode");
+    assert_ne(after.callstack[0].line, after.callstack[1].line, "rethrow_twice.distinct_rethrow_lines");
+    assert_eq("builtin", after.callstack[2].type, "rethrow_twice.cs2.type");
+    assert_eq(before.line, after.callstack[2].line, "rethrow_twice.cs2.line");
+    printf("rethrow_twice: ok\n");
+}
+
+sub test_rethrow_new_values() {
+    # 3 new values: err, desc, arg
+    {
+        hash<ExceptionInfo> before;
+        hash<ExceptionInfo> after;
+        try {
+            try {
+                ReadOnlyFile::readTextFile("/nonexistent/qore/rethrow-builtin-location/new-vals-3");
+            } catch (hash<ExceptionInfo> ex1) {
+                before = ex1;
+                rethrow "NEW-ERR-3", "new desc 3", {"k": 42};
+            }
+        } catch (hash<ExceptionInfo> ex2) {
+            after = ex2;
+        }
+        assert_loc_preserved(before, after, "rethrow_new_values_3");
+        assert_eq("NEW-ERR-3", after.err, "rethrow_new_values_3.err");
+        assert_eq("new desc 3", after.desc, "rethrow_new_values_3.desc");
+        assert_eq({"k": 42}, after.arg, "rethrow_new_values_3.arg");
+        assert_eq("rethrow", after.callstack[0].type, "rethrow_new_values_3.cs0.type");
+    }
+
+    # 1 new value: only err overridden, desc and arg preserved
+    {
+        hash<ExceptionInfo> before;
+        hash<ExceptionInfo> after;
+        try {
+            try {
+                ReadOnlyFile::readTextFile("/nonexistent/qore/rethrow-builtin-location/new-vals-1");
+            } catch (hash<ExceptionInfo> ex1) {
+                before = ex1;
+                rethrow "NEW-ERR-1";
+            }
+        } catch (hash<ExceptionInfo> ex2) {
+            after = ex2;
+        }
+        assert_loc_preserved(before, after, "rethrow_new_values_1");
+        assert_eq("NEW-ERR-1", after.err, "rethrow_new_values_1.err");
+        assert_eq(before.desc, after.desc, "rethrow_new_values_1.desc");
+        assert_eq(before.arg, after.arg, "rethrow_new_values_1.arg");
+        assert_eq("rethrow", after.callstack[0].type, "rethrow_new_values_1.cs0.type");
+    }
+    printf("rethrow_new_values: ok\n");
+}
+
+sub test_on_error_rethrow() {
+    # plain rethrow in on_error
+    {
+        hash<ExceptionInfo> before;
+        hash<ExceptionInfo> after;
+        try {
+            {
+                on_error {
+                    before = $1;
+                    rethrow;
+                }
+                ReadOnlyFile::readTextFile("/nonexistent/qore/rethrow-builtin-location/on-error-plain");
+            }
+        } catch (hash<ExceptionInfo> ex) {
+            after = ex;
+        }
+        assert_loc_preserved(before, after, "on_error_plain");
+        assert_eq("FILE-OPEN2-ERROR", after.err, "on_error_plain.err");
+        assert_eq("rethrow", after.callstack[0].type, "on_error_plain.cs0.type");
+        assert_ne(before.line, after.callstack[0].line, "on_error_plain.cs0.line");
+    }
+
+    # rethrow with new values in on_error
+    {
+        hash<ExceptionInfo> before;
+        hash<ExceptionInfo> after;
+        try {
+            {
+                on_error {
+                    before = $1;
+                    rethrow "ON-ERROR-ERR", "on_error desc";
+                }
+                ReadOnlyFile::readTextFile("/nonexistent/qore/rethrow-builtin-location/on-error-args");
+            }
+        } catch (hash<ExceptionInfo> ex) {
+            after = ex;
+        }
+        assert_loc_preserved(before, after, "on_error_args");
+        assert_eq("ON-ERROR-ERR", after.err, "on_error_args.err");
+        assert_eq("on_error desc", after.desc, "on_error_args.desc");
+        assert_eq("rethrow", after.callstack[0].type, "on_error_args.cs0.type");
+    }
+    printf("on_error_rethrow: ok\n");
+}
+
+sub test_module_method() {
+    # caught and rethrown inside module method
+    hash<auto> res = RethrowBuiltinLocationMod::BuiltinThrower::catchAndRethrowInMethod();
+    assert_loc_preserved(res.before, res.after, "module_in_method");
+    assert_eq(True, res.after.file.find("RethrowBuiltinLocationMod.qm") >= 0, "module_in_method.file");
+    assert_eq("rethrow", res.after.callstack[0].type, "module_in_method.cs0.type");
+
+    # raised in module method, caught and rethrown in caller
+    hash<ExceptionInfo> before;
+    hash<ExceptionInfo> after;
+    try {
+        try {
+            RethrowBuiltinLocationMod::BuiltinThrower::raiseFromBuiltin();
+        } catch (hash<ExceptionInfo> ex1) {
+            before = ex1;
+            rethrow;
+        }
+    } catch (hash<ExceptionInfo> ex2) {
+        after = ex2;
+    }
+    assert_loc_preserved(before, after, "module_caller_rethrow");
+    assert_eq(True, after.file.find("RethrowBuiltinLocationMod.qm") >= 0, "module_caller_rethrow.file");
+    assert_ne(before.file, after.callstack[0].file, "module_caller_rethrow.cs0.file != module file");
+    assert_eq("rethrow", after.callstack[0].type, "module_caller_rethrow.cs0.type");
+    assert_eq("builtin", after.callstack[1].type, "module_caller_rethrow.cs1.type");
+    assert_eq(before.file, after.callstack[1].file, "module_caller_rethrow.cs1.file");
+    assert_eq(before.line, after.callstack[1].line, "module_caller_rethrow.cs1.line");
+    printf("module_method: ok\n");
+}
+
+sub test_source_and_offset() {
+    # Parse two units with distinct label, source, and offset so all 5 location fields are non-trivial
+    Program p();
+    string callee_code = "
+%modern
+sub raise_in_callee() {
+    ReadOnlyFile::readTextFile(\"/nonexistent/qore/rethrow-builtin-location/source-offset\");
+}
+";
+    string caller_code = "
+%modern
+hash<auto> sub run_rethrow() {
+    hash<ExceptionInfo> before;
+    hash<ExceptionInfo> after;
+    try {
+        try {
+            raise_in_callee();
+        } catch (hash<ExceptionInfo> ex1) {
+            before = ex1;
+            rethrow;
+        }
+    } catch (hash<ExceptionInfo> ex2) {
+        after = ex2;
+    }
+    return {\"before\": before, \"after\": after};
+}
+";
+    p.parsePending(callee_code, "callee-label.q", NOTHING, "callee-real-source.q", 100);
+    p.parsePending(caller_code, "caller-label.q", NOTHING, "caller-real-source.q", 250);
+    p.parseCommit();
+
+    hash<auto> res = p.callFunction("run_rethrow");
+    hash<ExceptionInfo> before = res.before;
+    hash<ExceptionInfo> after = res.after;
+    assert_eq("callee-label.q", before.file, "source_and_offset.before.file");
+    assert_eq("callee-real-source.q", before.source, "source_and_offset.before.source");
+    assert_eq(100, before.offset, "source_and_offset.before.offset");
+    assert_loc_preserved(before, after, "source_and_offset");
+    assert_eq("rethrow", after.callstack[0].type, "source_and_offset.cs0.type");
+    assert_eq("caller-label.q", after.callstack[0].file, "source_and_offset.cs0.file");
+    assert_eq("caller-real-source.q", after.callstack[0].source, "source_and_offset.cs0.source");
+    assert_eq(250, after.callstack[0].offset, "source_and_offset.cs0.offset");
+    printf("source_and_offset: ok\n");
+}
+
+sub test_chain_preserved() {
+    hash<ExceptionInfo> before;
+    hash<ExceptionInfo> after;
+    try {
+        try {
+            {
+                on_error {
+                    throw "CHAIN-SECOND", "second exception";
+                }
+                ReadOnlyFile::readTextFile("/nonexistent/qore/rethrow-builtin-location/chain");
+            }
+        } catch (hash<ExceptionInfo> ex1) {
+            before = ex1;
+            rethrow;
+        }
+    } catch (hash<ExceptionInfo> ex2) {
+        after = ex2;
+    }
+    assert_loc_preserved(before, after, "chain_preserved");
+    assert_eq("FILE-OPEN2-ERROR", after.err, "chain_preserved.err");
+    assert_eq(True, exists after.next, "chain_preserved.next_exists");
+    assert_eq("CHAIN-SECOND", after.next.err, "chain_preserved.next.err");
+    assert_eq("second exception", after.next.desc, "chain_preserved.next.desc");
+    assert_loc_preserved(before.next, after.next, "chain_preserved.next");
+    assert_eq("rethrow", after.callstack[0].type, "chain_preserved.cs0.type");
+    printf("chain_preserved: ok\n");
+}
+
+sub test_throw_and_language_unchanged() {
+    # explicit throw
+    {
+        hash<ExceptionInfo> before;
+        hash<ExceptionInfo> after;
+        try {
+            try {
+                throw "USER-ERR", "user desc", 123;
+            } catch (hash<ExceptionInfo> ex1) {
+                before = ex1;
+                rethrow;
+            }
+        } catch (hash<ExceptionInfo> ex2) {
+            after = ex2;
+        }
+        assert_loc_preserved(before, after, "throw_unchanged");
+        assert_eq("USER-ERR", after.err, "throw_unchanged.err");
+        assert_eq("User", after.type, "throw_unchanged.type");
+        assert_eq("rethrow", after.callstack[0].type, "throw_unchanged.cs0.type");
+    }
+
+    # language runtime error (division by zero)
+    {
+        hash<ExceptionInfo> before;
+        hash<ExceptionInfo> after;
+        int z = 0;
+        try {
+            try {
+                int x = 1 / z;
+                delete x;
+            } catch (hash<ExceptionInfo> ex1) {
+                before = ex1;
+                rethrow;
+            }
+        } catch (hash<ExceptionInfo> ex2) {
+            after = ex2;
+        }
+        assert_loc_preserved(before, after, "lang_error_unchanged");
+        assert_eq("DIVISION-BY-ZERO", after.err, "lang_error_unchanged.err");
+        assert_eq("rethrow", after.callstack[0].type, "lang_error_unchanged.cs0.type");
+    }
+    printf("throw_and_language_unchanged: ok\n");
+}
+
+test_same_function();
+test_caller_rethrow();
+test_rethrow_twice();
+test_rethrow_new_values();
+test_on_error_rethrow();
+test_module_method();
+test_source_and_offset();
+test_chain_preserved();
+test_throw_and_language_unchanged();

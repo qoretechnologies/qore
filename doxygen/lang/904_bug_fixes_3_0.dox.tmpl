@@ -7,6 +7,9 @@
 
     @section bug_fixes_3_0_language Language and Parsing
 
+    - @ref rethrow "rethrow" on an exception raised by a builtin function or method now keeps the original call site's
+      location (\c file, \c line, \c endline, \c source, \c offset) instead of replacing it with the location of the
+      \c rethrow statement.
     - The parser accepts line breaks and comments inside the angle brackets of
       @ref data_type_declarations "built-in complex types" without including them in the type name.
     - Expressions of @ref parse_if "%if" and @ref elif "%elif" that are nested too deeply raise a parse exception
