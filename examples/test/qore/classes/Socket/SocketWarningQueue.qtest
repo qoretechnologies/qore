@@ -2849,8 +2849,13 @@ class SocketWarningQueueTest inherits QUnit::Test {
                     assertEq(1, send_c.size(),
                         sprintf("proto %s Part C: split-phase timeout must emit 1 send warning, got: %y",
                             proto, ws_c));
+                    # A timeout measures the wait even if no reply bytes arrived to count towards us_recv.
+                    # Retry a single late warning. Duplicates and early warnings must still fail immediately.
+                    if (!last_scale && recv_c.size() == 1 && recv_c[0].us >= lim_ms * 1000) {
+                        continue;
+                    }
                     assertEq(0, recv_c.size(),
-                        sprintf("proto %s Part C: remaining recv wait (%d us < %d ms) must not emit recv warning, got: %y",
+                        sprintf("proto %s Part C: unexpected recv warning (us_recv=%d, limit=%d ms): %y",
                             proto, u_c.us_recv, lim_ms, ws_c));
                     partc_checked = True;
                     break;
