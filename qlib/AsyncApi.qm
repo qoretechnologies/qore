@@ -94,6 +94,8 @@ module AsyncApi {
 /** @page asyncapi_relnotes AsyncApi Module Release Notes
 
 
+    - getChannelNames() and getOperationIds() return empty lists when a document has no channels or operations
+
     @section asyncapi_1_13 AsyncApi v1.13
     - numeric \c enum and \c const values preserve full precision beyond 9 digits and integers outside 64-bit signed
       range in schema validation and generated data provider types
@@ -2641,12 +2643,12 @@ public class AsyncApi3Schema inherits ObjectBase, Logger::LoggerWrapper, Qore::S
 
     #! Returns a list of all channel names
     list<string> getChannelNames() {
-        return keys channels;
+        return (keys channels) ?? ();
     }
 
     #! Returns a list of all operation IDs
     list<string> getOperationIds() {
-        return keys operations;
+        return (keys operations) ?? ();
     }
 
     #! Returns a hash of channel -> operation list
