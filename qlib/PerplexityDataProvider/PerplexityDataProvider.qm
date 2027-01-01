@@ -41,7 +41,7 @@ module PerplexityDataProvider {
     # the module registers process-wide functionality (data provider factories, types, apps or callbacks)
     # the module's own code starts the background thread that produces a streamed response
     domains = "PROCESS_CONTROL,THREAD_CONTROL";
-    version = "1.5";
+    version = "1.6";
     desc = "user module providing a data provider API for Perplexity AI services";
     author = "David Nichols <david@qore.org>";
     url = "http://qore.org";
@@ -227,6 +227,11 @@ printf("Citations: %y\n", result.citations);
     @endcode
 
     @section perplexitydataprovider_relnotes Release Notes
+
+    @subsection perplexitydataproviderv1_6 PerplexityDataProvider v1.6
+    - simple and multi-chat replies accept search result \c place_metadata, choice deltas, search context
+      size, citation and reasoning token counts, search query counts and cost details, and allow null
+      \c usage and \c finish_reason values
 
     @subsection perplexitydataproviderv1_5 PerplexityDataProvider v1.5
     - @ref DataProvider::AbstractDataProvider::updateConnectionObjects() "updateConnectionObjects()" raises

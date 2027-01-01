@@ -60,7 +60,19 @@ class InferenceResponses inherits QUnit::Test {
         hash<auto> page = {"title": "Notes", "url": "https://example.invalid/", "snippet": "Hello",
             "date": "2026-01-01", "last_updated": "2026-01-02"};
         hash<auto> sonar = chat + {"model": "sonar", "citations": (page.url,),
-            "search_results": (page + {"source": "web"},)};
+            "search_results": (page + {"source": "web", "place_metadata": NULL},)};
+        # Sonar example and Choice / UsageInfo fields in https://docs.perplexity.ai/openapi.json
+        # https://docs.perplexity.ai/docs/agent-api/migrate-from-sonar/overview
+        sonar = parse_json(make_json(sonar));
+        hash<auto> details = sonar + {
+            "search_results": (page + {"source": "web", "place_metadata": {"name": "Library"}},),
+            "choices": (choice + {"delta": {"role": "assistant", "content": "Hi"}},),
+            "usage": usage + {"search_context_size": "low", "citation_tokens": 0, "num_search_queries": 1,
+                "reasoning_tokens": 0, "cost": {"input_tokens_cost": 0.001, "total_cost": 0.001}},
+        };
+        hash<auto> nullable = sonar + {"usage": NULL, "choices": (choice + {"finish_reason": NULL},)};
+        list<hash<auto>> variants = (details, parse_json(make_json(nullable)),
+            (sonar - "usage") + {"search_results": (page + {"source": "web"},)});
         hash<auto> prompt = {"model": "sonar", "messages": (user,)};
         string model = "accounts/fireworks/models/fixture";
         hash<auto> vectors = {"object": "list", "model": model,
@@ -69,10 +81,10 @@ class InferenceResponses inherits QUnit::Test {
         # Perplexity Sonar and Search, Fireworks inference v1. The raw path includes the query.
         list<hash<auto>> rows = ({
             "root": pplx, "name": "multi-chat", "path": "/chat/completions",
-            "input": prompt + {"temperature": 0.25, "max_tokens": 1}, "reply": sonar,
+            "input": prompt + {"temperature": 0.25, "max_tokens": 1}, "reply": sonar, "variants": variants,
         }, {
             "root": pplx, "name": "simple-chat", "path": "/chat/completions",
-            "input": user + {"model": "sonar"}, "body": prompt, "reply": sonar,
+            "input": user + {"model": "sonar"}, "body": prompt, "reply": sonar, "variants": variants,
             "expected": (sonar - "choices") + {"choice": choice},
         }, {
             "root": pplx, "name": "search", "path": "/search",
@@ -114,6 +126,17 @@ class InferenceResponses inherits QUnit::Test {
         checkRequest(row);
         assertEq(row.expected ?? row.reply, result);
         assertEq(result, dp.getResponseType().acceptsValue(result));
+        if (exists row.variants) {
+            foreach hash<auto> reply in (row.variants) {
+                recorder.reply = reply;
+                auto expected = row.name == "simple-chat"
+                    ? (reply - "choices") + {"choice": reply.choices[0]} : reply;
+                auto answer = dp.doRequest(row.input);
+                checkRequest(row);
+                assertEq(expected, answer);
+                assertEq(expected, dp.getResponseType().acceptsValue(answer));
+            }
+        }
         if (exists row.empty) {
             recorder.reply = row.empty;
             assertEq(row.empty, dp.getResponseType().acceptsValue(dp.doRequest(row.input)));
