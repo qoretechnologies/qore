@@ -353,6 +353,8 @@ class ExecModeMarkerTest(unittest.TestCase):
         #   started without an execution mode, whose module path makes ProviderIndexUtil library code
         # - diag-format-execution (#10137): its checks run child processes of the qore interpreter started without an
         #   execution mode, as the checks are of which command-line options execute the program
+        # - ColumnarTextEncoding (#10434): its checks run in child processes of the qore interpreter started without an
+        #   execution mode, as a process sets its default encoding (--charset) only from its start
         self.assertEqual(sorted(["examples/test/ir/AOTConstantImportStale.qtest",
                                  "examples/test/ir/AOTEnumMemberIdentity.qtest",
                                  "examples/test/qore/classes/ThreadPool/task-cancel-callback-process.qtest",
@@ -530,6 +532,7 @@ class ExecModeMarkerTest(unittest.TestCase):
                                  "examples/test/qore/misc/backquote-closed-std-descriptors.qtest",
                                  "examples/test/qore/misc/teardown-statics-at-exit/teardown-statics-at-exit.qtest",
                                  "examples/test/qore/stack/ir-lowering-stack-per-level/ir-lowering-stack-per-level.qtest",
+                                 "examples/test/qlib/DataProvider/ColumnarTextEncoding.qtest",
                                  "examples/test/qlib/DataProvider/DpqlActionSessionConnection.qtest",
                                  "examples/test/qlib/HttpServer/HttpServerRestrictedListenerAddress.qtest",
                                  "examples/test/qlib/RestClient/SealedOAuth2RestrictedTrustStore.qtest",

@@ -27,7 +27,7 @@
 # assume local scope for variables, do not use "$" signs
 %modern
 
-%requires(reexport) DataProvider >= 3.77
+%requires(reexport) DataProvider >= 3.79
 %requires(reexport) SmartSheetRestClient
 %requires RestClientIo >= 1.44
 %requires Logger >= 1.12
@@ -35,7 +35,7 @@
 module SmartSheetDataProvider {
     # the module registers process-wide functionality (data provider factories, types, apps or callbacks)
     domains = "PROCESS_CONTROL";
-    version = "1.7";
+    version = "1.8";
     desc = "User module providing a data provider API for Smartsheet spreadsheet and work "
         "management";
     author = "Qore Technologies <info@qoretechnologies.com>";
@@ -655,6 +655,18 @@ module SmartSheetDataProvider {
     To use this module, use \c "%requires SmartSheetDataProvider" in your code.
 
     @section smartsheetdataproviderrelnotes Release Notes
+
+    @subsection smartsheetdataproviderv1_8 SmartSheetDataProvider v1.8
+    - behaviour change: an update or a delete with a template reference without a value, or with \c "in" and an empty
+      list, is refused with \c WHERE-ERROR
+      (<a href="https://github.com/qoretechnologies/qore/issues/10169">issue 10169</a>)
+    - a search resolves a template reference in its condition and compares such a condition as an update or a delete
+      does; it found no row before (<a href="https://github.com/qoretechnologies/qore/issues/10434">issue 10434</a>)
+    - behaviour change: a search compares the text of a cell as a number, a date or a boolean value if the column has
+      that type, and a number with text as the number that the text stands for, as an update or a delete does: a search
+      for a date finds the cells with that date, and text that is not a number or a date has no order to one (see
+      @ref DataProvider::DataProviderSearchCondition "DataProviderSearchCondition")
+      (<a href="https://github.com/qoretechnologies/qore/issues/10434">issue 10434</a>)
 
     @subsection smartsheetdataproviderv1_7 SmartSheetDataProvider v1.7
     - @ref SmartSheetDataProvider::SmartSheetSheetDataProvider::updateRecordsImpl() "updateRecords()" now clears

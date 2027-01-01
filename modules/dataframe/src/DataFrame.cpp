@@ -3860,6 +3860,12 @@ QoreDataFrame* QoreDataFrame::valueCounts(const std::string& column, bool dropna
     return df;
 }
 
+bool QoreDataFrame::hasMissingValue(const std::string& column, ExceptionSink* xsink) const {
+    std::lock_guard<std::mutex> lk(mtx);
+    int idx = getColIdx(column, xsink);
+    return idx >= 0 && columns[idx].data->hasNull(xsink);
+}
+
 int64_t QoreDataFrame::nunique(const std::string& column, bool dropna,
         ExceptionSink* xsink) const {
     if (qore_check_cancel(xsink, "counting unique DataFrame values")) {

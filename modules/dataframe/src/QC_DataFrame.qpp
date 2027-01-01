@@ -1219,6 +1219,27 @@ int DataFrame::nunique(string column, bool dropna = True) [flags=RET_VALUE_ONLY,
     return df->nunique(dataFrameStdString(column), dropna, xsink);
 }
 
+//! Returns @ref True if the column has a missing value (@ref nothing or @ref null) in any row
+/** @param column the column name
+    @return @ref True if a row has no value in the column, @ref False if each row has one or there are no rows; a NaN
+    value is a value
+
+    The answer is the same as with <tt>df.column(column).compare("==", NOTHING).count() > 0</tt>, but no row mask is
+    built, and the search ends with the first missing value.
+
+    @par Example:
+    @code{.py}
+    if (customers.hasMissingValue("segment")) {
+        customers = customers.fillna("unknown");
+    }
+    @endcode
+
+    @throw DATAFRAME-COLUMN-ERROR if the column is not found
+*/
+bool DataFrame::hasMissingValue(string column) [flags=RET_VALUE_ONLY] {
+    return df->hasMissingValue(dataFrameStdString(column), xsink);
+}
+
 //! Converts the DataFrame to a list of record hashes
 /** @return list<hash<auto>> where each element is one row
 

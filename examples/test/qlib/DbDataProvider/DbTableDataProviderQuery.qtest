@@ -78,6 +78,32 @@ class ReferenceMemoryProvider inherits AbstractDataProvider {
     }
 }
 
+#! A column with a name and a type; the test makes no DDL
+class TypedColumn inherits AbstractColumn {
+    constructor(string name, string native_type) : AbstractColumn(name, native_type, NOTHING, 10, True) {
+    }
+
+    string getDdlName(string name) {
+        return name;
+    }
+
+    list<auto> getAddColumnSql(AbstractTable t) {
+        return ();
+    }
+
+    string getRenameSql(AbstractTable t, string new_name) {
+        return "";
+    }
+
+    private bool equalImpl(AbstractColumn c) {
+        return native_type == c.native_type;
+    }
+
+    private list<auto> getModifySqlImpl(AbstractTable t, AbstractColumn c, *hash<auto> opt) {
+        return ();
+    }
+}
+
 public class DbTableDataProviderQueryTest inherits QUnit::Test {
     private {
         *Datasource ds;
@@ -100,6 +126,7 @@ public class DbTableDataProviderQueryTest inherits QUnit::Test {
             \testSqlReviewR2Cases());
         addTestCase("randomized differential SQLite vs ReferenceMemoryProvider (250 fixed-seed queries)",
             \testRandomizedDifferentialSqlite());
+        addTestCase("a comparison of text with a number is not given to a database", \testTextAndNumberStayLocal());
         addTestCase("PostgreSQL native pushdown, date/time separation, and stored numeric NaN rule",
             \testPostgresqlPushdownAndNan());
         set_return_value(main());
@@ -145,6 +172,45 @@ public class DbTableDataProviderQueryTest inherits QUnit::Test {
             push rv, it.getValue();
         }
         return rv;
+    }
+
+    #! Databases convert text and numbers by rules of their own, so Qore evaluates such a comparison
+    testTextAndNumberStayLocal() {
+        Columns cols({
+            "num": new TypedColumn("num", "integer"),
+            "text": new TypedColumn("text", "varchar(10)"),
+        });
+        hash<DataProviderFieldReference> num = <DataProviderFieldReference>{"field": "num"};
+        hash<DataProviderFieldReference> text = <DataProviderFieldReference>{"field": "text"};
+        foreach string drv in ("pgsql", "oracle", "mysql", "sqlite3", "firebird", "freetds", "sybase") {
+            foreach string op in (DP_SEARCH_OP_EQ, DP_SEARCH_OP_NE, DP_SEARCH_OP_LT, DP_SEARCH_OP_LE, DP_SEARCH_OP_GT,
+                    DP_SEARCH_OP_GE, DP_SEARCH_OP_IN, DP_SEARCH_OP_BETWEEN) {
+                list<list<auto>> mixed;
+                list<list<auto>> same;
+                switch (op) {
+                    case DP_SEARCH_OP_IN:
+                        mixed = ((num, ("10", "5")), (num, (10, "5")), (text, (10, 5)), (text, ("10", 5)));
+                        same = ((num, (10, 5)), (text, ("10", "5")));
+                        break;
+                    case DP_SEARCH_OP_BETWEEN:
+                        mixed = ((num, "1", "5"), (num, 1, "5"), (text, 1, 5), (text, "1", 5));
+                        same = ((num, 1, 5), (text, "1", "5"));
+                        break;
+                    default:
+                        mixed = ((num, "5"), ("5", num), (text, 5), (5, text), (num, text), (text, num));
+                        same = ((num, 5), (5, num), (text, "5"), ("5", text));
+                }
+                bool uses_text = False;
+                foreach list<auto> args in (mixed) {
+                    assertFalse(DbTableDataProvider::exprCanPush(<DataProviderExpression>{"exp": op, "args": args},
+                        cols, drv, True, \uses_text), sprintf("%s: %s %y", drv, op, args));
+                }
+                foreach list<auto> args in (same) {
+                    assertTrue(DbTableDataProvider::exprCanPush(<DataProviderExpression>{"exp": op, "args": args},
+                        cols, drv, True, \uses_text), sprintf("%s: %s %y", drv, op, args));
+                }
+            }
+        }
     }
 
     testNativeSqlPushdown() {

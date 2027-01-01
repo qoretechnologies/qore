@@ -892,16 +892,7 @@ public const hash<auto> DefaultGenericSearchOpMap = {
             if (cmd.arg.typeCode() == NT_HASH) {
                 return cmd.arg{field_value} ?? False;
             }
-            bool unknown = False;
-            foreach auto val in (cmd.arg) {
-                if (!exists val || val === NULL) {
-                    unknown = True;
-                } else if (dp_eq(field_value, val)) {
-                    # compared as DP_SEARCH_OP_EQ does
-                    return True;
-                }
-            }
-            return unknown ? NOTHING : False;
+            return dp_in3(field_value, cmd.arg);
         },
     ),
     DP_SEARCH_OP_NOT: (
@@ -1096,14 +1087,13 @@ public hash<SearchOperatorInfo> sub dp_op_between(auto l, auto r) {
 AbstractDataProviderRecordIterator i = dp.searchRecords({"name": dp_op_in(200, 300, 500, 9)});
     @endcode
 
-    @note The result is that of \c "in" in SQL.  The field is compared with each value of the list as with
-    @ref dp_op_eq().  A record without a value (@ref nothing or @ref null) in the field is found neither by the
-    operator nor by its negation with @ref dp_op_not().  A list element without a value is equal to no value; the
-    negation of a list with such an element finds no record.  An empty list finds no record and its negation finds every
-    record, also in an update or a delete, where a provider can refuse an empty list; without a list, the operator and
-    its negation find no record.  The \c "in" expression of a provider that evaluates search expressions in memory
-    compares a value that is missing like any other value (see
-    @ref AbstractDataProvider::evalGenericExpression()).
+    @note For a record or a list element without a value, the result is that of \c "in" in SQL.  The field is compared
+    with each value of the list as with @ref dp_op_eq().  A record without a value (@ref nothing or @ref null) in the
+    field is found neither by the operator nor by its negation with @ref dp_op_not().  A list element without a value
+    is equal to no value; the negation of a list with such an element finds no record.  An empty list finds no record
+    and its negation finds every record, also in an update or a delete, where a provider can refuse an empty list;
+    without a list, the operator and its negation find no record.  It is the same in an expression (see
+    @ref AbstractDataProvider::evalGenericCondition()).
 
     @return an @ref SearchOperatorInfo hash for use in generic search criteria
 */
@@ -1119,14 +1109,13 @@ AbstractDataProviderRecordIterator i = dp.searchRecords({"name": dp_op_in(name_l
 
     @param args a list of values for the \c "in" operator
 
-    @note The result is that of \c "in" in SQL.  The field is compared with each value of the list as with
-    @ref dp_op_eq().  A record without a value (@ref nothing or @ref null) in the field is found neither by the
-    operator nor by its negation with @ref dp_op_not().  A list element without a value is equal to no value; the
-    negation of a list with such an element finds no record.  An empty list finds no record and its negation finds every
-    record, also in an update or a delete, where a provider can refuse an empty list; without a list, the operator and
-    its negation find no record.  The \c "in" expression of a provider that evaluates search expressions in memory
-    compares a value that is missing like any other value (see
-    @ref AbstractDataProvider::evalGenericExpression()).
+    @note For a record or a list element without a value, the result is that of \c "in" in SQL.  The field is compared
+    with each value of the list as with @ref dp_op_eq().  A record without a value (@ref nothing or @ref null) in the
+    field is found neither by the operator nor by its negation with @ref dp_op_not().  A list element without a value
+    is equal to no value; the negation of a list with such an element finds no record.  An empty list finds no record
+    and its negation finds every record, also in an update or a delete, where a provider can refuse an empty list;
+    without a list, the operator and its negation find no record.  It is the same in an expression (see
+    @ref AbstractDataProvider::evalGenericCondition()).
 
     @return an @ref SearchOperatorInfo hash for use in generic search criteria
 */
@@ -1305,7 +1294,8 @@ public class AbstractDataProviderRecordIterator<RecT> [legacy_raw] inherits Abst
     */
     static bool matchGeneric(hash<auto> record, hash<DataProviderExpression> where_cond,
             *hash<auto> template_context) {
-        return AbstractDataProvider::evalGenericExpression(record, where_cond, template_context);
+        # only a condition that is true matches; a missing value can make it unknown
+        return AbstractDataProvider::evalGenericCondition(record, where_cond, template_context) ?? False;
     }
 
     #! Validates operator hashes in a generic where hash before any record is read or changed
@@ -1394,8 +1384,8 @@ public class AbstractDataProviderRecordIterator<RecT> [legacy_raw] inherits Abst
     }
 
     #! Evaluates a generic search operator on the field value and record and returns the result
-    /** @return the result, or @ref nothing if it is unknown, as the result of \c "in" that depends on a record or a
-        list element without a value; the negation of an unknown result is unknown too
+    /** @return the result, or @ref nothing "NOTHING" if a missing value makes it unknown (see
+        @ref AbstractDataProvider::evalGenericCondition())
     */
     private static *bool evalOperator(string field, hash<auto> cmd, hash<auto> op, hash<auto> record,
             *hash<auto> template_context) {
@@ -1424,6 +1414,35 @@ public class AbstractDataProviderRecordIterator<RecT> [legacy_raw] inherits Abst
         # Resolve template references in the operator argument
         hash<auto> resolved_cmd = cmd;
         resolved_cmd.arg = AbstractDataProviderRecordIterator::resolveTemplateValue(cmd.arg, template_context);
+        string name = DefaultGenericSearchOpMap{cmd.op} ? cmd.op : OperatorAliasMap{cmd.op};
+        switch (name) {
+            # "no value" in the condition asks if the field has no value
+            case DP_SEARCH_OP_EQ:
+                return dp_eq3(field_value, resolved_cmd.arg, dp_is_missing(resolved_cmd.arg), template_context);
+            case DP_SEARCH_OP_NE:
+                return dp_not3(dp_eq3(field_value, resolved_cmd.arg, dp_is_missing(resolved_cmd.arg),
+                    template_context));
+            case DP_SEARCH_OP_LT:
+            case DP_SEARCH_OP_LE:
+            case DP_SEARCH_OP_GT:
+            case DP_SEARCH_OP_GE:
+                return dp_order3(name, field_value, resolved_cmd.arg, template_context);
+            case DP_SEARCH_OP_BETWEEN:
+                return dp_and3(dp_order3(DP_SEARCH_OP_GE, field_value, resolved_cmd.arg[0], template_context),
+                    dp_order3(DP_SEARCH_OP_LE, field_value, resolved_cmd.arg[1], template_context));
+            case DP_SEARCH_OP_IN:
+                if (resolved_cmd.arg.typeCode() == NT_LIST) {
+                    return dp_in3(field_value, resolved_cmd.arg, template_context);
+                }
+                break;
+            case DP_SEARCH_OP_REGEX:
+                if (dp_is_missing(field_value)) {
+                    # an invalid pattern is an error also for a record without a value
+                    op.code(resolved_cmd, "", field, record);
+                    return;
+                }
+                break;
+        }
         return op.code(resolved_cmd, field_value, field, record);
     }
 
@@ -1478,7 +1497,8 @@ public class AbstractDataProviderRecordIterator<RecT> [legacy_raw] inherits Abst
             }
             return True;
         }
-        return dp_eq(expects, val);
+        # "no value" in the condition asks if the field has no value
+        return dp_eq3(expects, val, dp_is_missing(val), template_context) ?? False;
     }
 }
 }

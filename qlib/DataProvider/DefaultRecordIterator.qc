@@ -41,6 +41,11 @@ public class DefaultRecordIterator<RecT> [legacy_raw] inherits AbstractDataProvi
         *hash<auto> template_context;
     }
 
+    private:internal {
+        #! The template context with the numbers of the texts in the condition, which are converted once
+        *hash<auto> match_context;
+    }
+
     #! Returns an iterator for zero or more records matching the search options
     /** @param i the iterator; must return a record hash in the getValue() method
         @param where_cond the search criteria
@@ -65,6 +70,7 @@ public class DefaultRecordIterator<RecT> [legacy_raw] inherits AbstractDataProvi
             ? AbstractDataProvider::prepareExpression(cast<hash<DataProviderExpression>>(where_cond))
             : where_cond;
         self.template_context = template_context;
+        match_context = dp_add_text_numbers(template_context, self.where_cond);
         if (exists search_options.columns && search_options.columns.typeCode() != NT_LIST) {
             search_options.columns = list(search_options.columns);
         }
@@ -135,8 +141,8 @@ public class DefaultRecordIterator<RecT> [legacy_raw] inherits AbstractDataProvi
         }
         while (i.next()) {
             if (!where_cond || (where_cond instanceof hash<DataProviderExpression>
-                    ? matchGeneric(i.getValue(), cast<hash<DataProviderExpression>>(where_cond), template_context)
-                    : matchGeneric(i.getValue(), where_cond, template_context, record_type))) {
+                    ? matchGeneric(i.getValue(), cast<hash<DataProviderExpression>>(where_cond), match_context)
+                    : matchGeneric(i.getValue(), where_cond, match_context, record_type))) {
                 # the limit is tested before the offset, so that a limit already reached stops the walk
                 # rather than skipping records to an offset that can produce nothing
                 if (atLimit()) {
