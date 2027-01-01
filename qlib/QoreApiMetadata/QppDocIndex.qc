@@ -51,9 +51,11 @@ public class QppDocIndex {
 
     #! Build an index from all .meta.json files in a directory
     /** @param dir_path path to directory containing .meta.json files
+        @param checkpoint optional callback called without arguments between files and symbols.
+        An exception from it stops the build and propagates to the caller.
         @return hash keyed by qualified name, values are metadata hashes
     */
-    static hash<string, hash<auto>> buildFromDirectory(string dir_path) {
+    static hash<string, hash<auto>> buildFromDirectory(string dir_path, *code checkpoint) {
         hash<string, hash<auto>> index();
         Dir d();
         if (!d.chdir(dir_path)) {
@@ -61,16 +63,22 @@ public class QppDocIndex {
         }
         list<string> files = d.listFileNames(regex: "\\.meta\\.json$");
         foreach string fname in (files) {
+            if (checkpoint) {
+                checkpoint();
+            }
             string path = dir_path + "/" + fname;
             string content = ReadOnlyFile::readTextFile(path);
             hash<auto> meta = parse_json(content);
-            QppDocIndex::indexMetadata(meta, \index);
+            QppDocIndex::indexMetadata(meta, \index, checkpoint);
         }
         # recurse into subdirectories (per-module metadata layout)
         list<string> subdirs = d.listDirNames();
         foreach string subdir in (subdirs) {
+            if (checkpoint) {
+                checkpoint();
+            }
             hash<string, hash<auto>> sub_index =
-                QppDocIndex::buildFromDirectory(dir_path + "/" + subdir);
+                QppDocIndex::buildFromDirectory(dir_path + "/" + subdir, checkpoint);
             index += sub_index;
         }
         return index;
@@ -78,12 +86,15 @@ public class QppDocIndex {
 
     #! Index a single parsed metadata hash into the index
     private static indexMetadata(hash<auto> meta,
-            reference<hash<string, hash<auto>>> index) {
+            reference<hash<string, hash<auto>>> index, *code checkpoint) {
         *string source_file = meta.source_file;
 
         # index classes
         if (meta.classes) {
             foreach hash<auto> cls in (meta.classes) {
+                if (checkpoint) {
+                    checkpoint();
+                }
                 string qname =
                     QppDocIndex::qualifiedName(cls.namespace_path, cls.name);
                 QppDocIndex::enrichClass(\cls);
@@ -94,6 +105,9 @@ public class QppDocIndex {
                 # also index individual methods with class prefix
                 if (cls.instance_methods) {
                     foreach hash<auto> m in (cls.instance_methods) {
+                        if (checkpoint) {
+                            checkpoint();
+                        }
                         string mname = qname + "::" + m.name;
                         QppDocIndex::enrichCallable(\m);
                         m.source_file = source_file;
@@ -109,6 +123,9 @@ public class QppDocIndex {
                 }
                 if (cls.static_methods) {
                     foreach hash<auto> m in (cls.static_methods) {
+                        if (checkpoint) {
+                            checkpoint();
+                        }
                         string mname = qname + "::" + m.name;
                         QppDocIndex::enrichCallable(\m);
                         m.source_file = source_file;
@@ -128,6 +145,9 @@ public class QppDocIndex {
         # index functions
         if (meta.functions) {
             foreach hash<auto> func in (meta.functions) {
+                if (checkpoint) {
+                    checkpoint();
+                }
                 string qname = QppDocIndex::qualifiedName(
                     func.namespace_path, func.name);
                 QppDocIndex::enrichCallable(\func);
@@ -144,6 +164,9 @@ public class QppDocIndex {
         # index constants
         if (meta.constants) {
             foreach hash<auto> c in (meta.constants) {
+                if (checkpoint) {
+                    checkpoint();
+                }
                 string qname =
                     QppDocIndex::qualifiedName(c.namespace_path, c.name);
                 QppDocIndex::enrichTypeUse(\c, "type_name", "type_info",
@@ -157,6 +180,9 @@ public class QppDocIndex {
         # index hashdecls
         if (meta.hashdecls) {
             foreach hash<auto> hd in (meta.hashdecls) {
+                if (checkpoint) {
+                    checkpoint();
+                }
                 string qname =
                     QppDocIndex::qualifiedName(hd.namespace_path, hd.name);
                 QppDocIndex::enrichHashdecl(\hd);
@@ -169,6 +195,9 @@ public class QppDocIndex {
         # index enums
         if (meta.enums) {
             foreach hash<auto> en in (meta.enums) {
+                if (checkpoint) {
+                    checkpoint();
+                }
                 string qname =
                     QppDocIndex::qualifiedName(en.namespace_path, en.name);
                 en.source_file = source_file;

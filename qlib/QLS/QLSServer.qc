@@ -1531,8 +1531,17 @@ public class QLSServer {
         }
     }
 
+    #! Stops only the background build, between stages and between names
+    /** The worker owns its unfinished indexes. Unwind to the worker before any of them reach the shared cache. */
+    private:internal checkMetadataShutdown() {
+        if (asyncMetadataLoading && (shutdown || !running)) {
+            throw "QLS-METADATA-STOP", "the server is shutting down";
+        }
+    }
+
     #! Build immutable builtin metadata and lookup indexes into a standalone cache entry
-    private:internal static *hash<auto> buildBuiltinMetadataEntry(*string metadir, string cacheKey) {
+    private:internal *hash<auto> buildBuiltinMetadataEntry(*string metadir, string cacheKey) {
+        checkMetadataShutdown();
         # step 1: extract runtime structure via reflection
         hash<QoreApiMetadata::NamespaceInfo> runtimeMeta;
         try {
@@ -1541,32 +1550,37 @@ public class QLSServer {
             return NOTHING;
         }
 
+        checkMetadataShutdown();
+        *code checkpoint = asyncMetadataLoading ? \checkMetadataShutdown() : NOTHING;
         # step 2: load qpp doc index (if available)
         *hash<string, hash<auto>> docIndex;
         if (metadir) {
             try {
-                docIndex = QoreApiMetadata::QppDocIndex::buildFromDirectory(metadir);
+                docIndex = QoreApiMetadata::QppDocIndex::buildFromDirectory(metadir, checkpoint);
             } catch (hash<ExceptionInfo> ex) {
                 # continue with runtime metadata only
             }
         }
 
+        checkMetadataShutdown();
         # step 3: merge
         hash<QoreApiMetadata::NamespaceInfo> merged;
         try {
-            merged = QoreApiMetadata::SymbolMerger::merge(runtimeMeta, NOTHING, docIndex);
+            merged = QoreApiMetadata::SymbolMerger::merge(runtimeMeta, NOTHING, docIndex, checkpoint);
         } catch (hash<ExceptionInfo> ex) {
             return NOTHING;
         }
 
+        checkMetadataShutdown();
         # step 4: build fast lookup indexes in local hashes
         hash<string, list<hash<auto>>> localByName = {};
         hash<string, hash<auto>> localByQualified = {};
         hash<string, hash<auto>> localClassByName = {};
         hash<string, list<string>> localPrefixIndex = {};
-        QLSServer::buildMetadataIndexInto(merged, \localByName, \localByQualified, \localClassByName,
+        buildMetadataIndexInto(merged, \localByName, \localByQualified, \localClassByName,
             \localPrefixIndex);
 
+        checkMetadataShutdown();
         # step 5: the resolver for expressions, with the pseudo-classes of the basic types, which are only in the
         # qpp metadata
         list<hash<QoreApiMetadata::ClassInfo>> pseudoClasses = docIndex
@@ -1593,7 +1607,8 @@ public class QLSServer {
             metadataLoadingCounter.dec();
         }
         try {
-            *hash<auto> entry = QLSServer::buildBuiltinMetadataEntry(metadir, cacheKey);
+            *hash<auto> entry = buildBuiltinMetadataEntry(metadir, cacheKey);
+            checkMetadataShutdown();
             if (!entry) {
                 log(0, "WARNING: background builtin metadata loading produced no metadata");
                 return;
@@ -1608,6 +1623,9 @@ public class QLSServer {
                 "pseudo-classes)", entry.metaByName.size(), entry.metaByQualifiedName.size(),
                 entry.metaClassByName.size(), entry.docCount, entry.pseudoClassCount);
         } catch (hash<ExceptionInfo> ex) {
+            if (ex.err == "QLS-METADATA-STOP") {
+                return;
+            }
             log(0, "WARNING: background builtin metadata loading failed - %s: %s", ex.err, ex.desc);
         }
     }
@@ -1640,7 +1658,7 @@ public class QLSServer {
             return;
         }
 
-        *hash<auto> entry = QLSServer::buildBuiltinMetadataEntry(metadir, cacheKey);
+        *hash<auto> entry = buildBuiltinMetadataEntry(metadir, cacheKey);
         if (!entry) {
             log(0, "WARNING: builtin metadata loading produced no metadata");
             return;
@@ -1663,14 +1681,14 @@ public class QLSServer {
     }
 
     #! Build fast lookup indexes from the metadata tree into target hashes
-    private:internal static buildMetadataIndexInto(hash<auto> ns,
+    private:internal buildMetadataIndexInto(hash<auto> ns,
             reference<hash<string, list<hash<auto>>>> byName,
             reference<hash<string, hash<auto>>> byQualified,
             reference<hash<string, hash<auto>>> classByName,
             reference<hash<string, list<string>>> prefixIndex) {
         # index classes
         foreach hash<auto> c in (ns.classes) {
-            QLSServer::indexMetadataEntryInto(c.name, c.full_name, c + {"symbol_type": "class"},
+            indexMetadataEntryInto(c.name, c.full_name, c + {"symbol_type": "class"},
                 \byName, \byQualified, \prefixIndex);
             classByName{c.name} = c;
             # also index by unqualified full_name parts
@@ -1679,50 +1697,51 @@ public class QLSServer {
             }
             # index methods
             foreach hash<auto> m in (c.instance_methods) {
-                QLSServer::indexMetadataEntryInto(m.name, m.full_name,
+                indexMetadataEntryInto(m.name, m.full_name,
                     m + {"symbol_type": "method", "class_name": c.name}, \byName, \byQualified, \prefixIndex);
             }
             foreach hash<auto> m in (c.static_methods) {
-                QLSServer::indexMetadataEntryInto(m.name, m.full_name,
+                indexMetadataEntryInto(m.name, m.full_name,
                     m + {"symbol_type": "static_method", "class_name": c.name}, \byName, \byQualified, \prefixIndex);
             }
         }
 
         # index functions
         foreach hash<auto> f in (ns.functions) {
-            QLSServer::indexMetadataEntryInto(f.name, f.full_name, f + {"symbol_type": "function"},
+            indexMetadataEntryInto(f.name, f.full_name, f + {"symbol_type": "function"},
                 \byName, \byQualified, \prefixIndex);
         }
 
         # index constants
         foreach hash<auto> c in (ns.constants) {
-            QLSServer::indexMetadataEntryInto(c.name, c.full_name, c + {"symbol_type": "constant"},
+            indexMetadataEntryInto(c.name, c.full_name, c + {"symbol_type": "constant"},
                 \byName, \byQualified, \prefixIndex);
         }
 
         # index hashdecls
         foreach hash<auto> h in (ns.hashdecls) {
-            QLSServer::indexMetadataEntryInto(h.name, h.full_name, h + {"symbol_type": "hashdecl"},
+            indexMetadataEntryInto(h.name, h.full_name, h + {"symbol_type": "hashdecl"},
                 \byName, \byQualified, \prefixIndex);
         }
 
         # index enums
         foreach hash<auto> e in (ns.enums) {
-            QLSServer::indexMetadataEntryInto(e.name, e.full_name, e + {"symbol_type": "enum"},
+            indexMetadataEntryInto(e.name, e.full_name, e + {"symbol_type": "enum"},
                 \byName, \byQualified, \prefixIndex);
         }
 
         # recurse into child namespaces
         foreach hash<auto> child in (ns.namespaces) {
-            QLSServer::buildMetadataIndexInto(child, \byName, \byQualified, \classByName, \prefixIndex);
+            buildMetadataIndexInto(child, \byName, \byQualified, \classByName, \prefixIndex);
         }
     }
 
     #! Add an entry to the target metadata indexes
-    private:internal static indexMetadataEntryInto(string name, string fullName, hash<auto> entry,
+    private:internal indexMetadataEntryInto(string name, string fullName, hash<auto> entry,
             reference<hash<string, list<hash<auto>>>> byName,
             reference<hash<string, hash<auto>>> byQualified,
             reference<hash<string, list<string>>> prefixIndex) {
+        checkMetadataShutdown();
         if (!byName{name}) {
             byName{name} = ();
             # add to prefix index on first occurrence of this name

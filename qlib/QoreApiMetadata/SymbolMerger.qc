@@ -41,11 +41,13 @@ public class SymbolMerger {
     /** @param reflection_meta structural metadata from reflection
         @param ast_meta optional source-level metadata from astparser
         @param doc_index optional qpp .meta.json index from QppDocIndex
+        @param checkpoint optional callback called without arguments between symbols when enriching the
+        reflection tree. An exception from it stops the merge and propagates to the caller.
         @return enriched NamespaceInfo tree with documentation merged in
     */
     static hash<NamespaceInfo> merge(hash<NamespaceInfo> reflection_meta,
             *hash<NamespaceInfo> ast_meta,
-            *hash<string, hash<auto>> doc_index) {
+            *hash<string, hash<auto>> doc_index, *code checkpoint) {
         # flatten AST metadata into qualified-name-keyed lookup tables
         hash<string, hash<auto>> ast_classes();
         hash<string, hash<auto>> ast_functions();
@@ -68,7 +70,7 @@ public class SymbolMerger {
         # walk the reflection tree and enrich with docs
         return SymbolMerger::enrichNamespace(reflection_meta, ast_classes,
             ast_functions, ast_constants, ast_hashdecls, ast_enums,
-            ast_methods, ast_namespace_docs, doc_index);
+            ast_methods, ast_namespace_docs, doc_index, checkpoint);
     }
 
     #! Returns the pseudo-classes of the basic types from a qpp doc index
@@ -204,7 +206,7 @@ list<string> string_methods = map $1.name, (select SymbolMerger::extractPseudoCl
             hash<string, hash<auto>> ast_enums,
             hash<string, hash<auto>> ast_methods,
             hash<string, string> ast_namespace_docs,
-            hash<string, hash<auto>> doc_index) {
+            hash<string, hash<auto>> doc_index, *code checkpoint) {
         hash<NamespaceInfo> result = ns;
         if (*string desc = ast_namespace_docs{ns.full_name}) {
             result.description = desc;
@@ -213,15 +215,21 @@ list<string> string_methods = map $1.name, (select SymbolMerger::extractPseudoCl
         # enrich classes
         list<hash<ClassInfo>> enriched_classes = ();
         foreach hash<ClassInfo> c in (ns.classes) {
+            if (checkpoint) {
+                checkpoint();
+            }
             enriched_classes +=
                 SymbolMerger::enrichClass(c, ast_classes, ast_methods,
-                    doc_index);
+                    doc_index, checkpoint);
         }
         result.classes = enriched_classes;
 
         # enrich functions
         list<hash<FunctionInfo>> enriched_funcs = ();
         foreach hash<FunctionInfo> f in (ns.functions) {
+            if (checkpoint) {
+                checkpoint();
+            }
             enriched_funcs +=
                 SymbolMerger::enrichFunction(f, ast_functions, doc_index);
         }
@@ -230,6 +238,9 @@ list<string> string_methods = map $1.name, (select SymbolMerger::extractPseudoCl
         # enrich constants
         list<hash<ConstantInfo>> enriched_consts = ();
         foreach hash<ConstantInfo> c in (ns.constants) {
+            if (checkpoint) {
+                checkpoint();
+            }
             enriched_consts +=
                 SymbolMerger::enrichConstant(c, ast_constants, doc_index);
         }
@@ -238,6 +249,9 @@ list<string> string_methods = map $1.name, (select SymbolMerger::extractPseudoCl
         # enrich hashdecls
         list<hash<HashdeclInfo>> enriched_hds = ();
         foreach hash<HashdeclInfo> h in (ns.hashdecls) {
+            if (checkpoint) {
+                checkpoint();
+            }
             enriched_hds +=
                 SymbolMerger::enrichHashdecl(h, ast_hashdecls, doc_index);
         }
@@ -246,6 +260,9 @@ list<string> string_methods = map $1.name, (select SymbolMerger::extractPseudoCl
         # enrich enums
         list<hash<EnumInfo>> enriched_enums = ();
         foreach hash<EnumInfo> e in (ns.enums) {
+            if (checkpoint) {
+                checkpoint();
+            }
             enriched_enums +=
                 SymbolMerger::enrichEnum(e, ast_enums, doc_index);
         }
@@ -254,9 +271,12 @@ list<string> string_methods = map $1.name, (select SymbolMerger::extractPseudoCl
         # recurse into child namespaces
         list<hash<NamespaceInfo>> enriched_ns = ();
         foreach hash<NamespaceInfo> child in (ns.namespaces) {
+            if (checkpoint) {
+                checkpoint();
+            }
             enriched_ns += SymbolMerger::enrichNamespace(child, ast_classes,
                 ast_functions, ast_constants, ast_hashdecls, ast_enums,
-                ast_methods, ast_namespace_docs, doc_index);
+                ast_methods, ast_namespace_docs, doc_index, checkpoint);
         }
         result.namespaces = enriched_ns;
 
@@ -267,7 +287,7 @@ list<string> string_methods = map $1.name, (select SymbolMerger::extractPseudoCl
     private static hash<ClassInfo> enrichClass(hash<ClassInfo> ci,
             hash<string, hash<auto>> ast_classes,
             hash<string, hash<auto>> ast_methods,
-            hash<string, hash<auto>> doc_index) {
+            hash<string, hash<auto>> doc_index, *code checkpoint) {
         hash<ClassInfo> result = ci;
 
         # try AST class docs first
@@ -302,6 +322,9 @@ list<string> string_methods = map $1.name, (select SymbolMerger::extractPseudoCl
         # enrich methods
         list<hash<MethodInfo>> enriched_inst = ();
         foreach hash<MethodInfo> m in (ci.instance_methods) {
+            if (checkpoint) {
+                checkpoint();
+            }
             enriched_inst +=
                 SymbolMerger::enrichMethod(m, ast_methods, doc_index);
         }
@@ -309,6 +332,9 @@ list<string> string_methods = map $1.name, (select SymbolMerger::extractPseudoCl
 
         list<hash<MethodInfo>> enriched_static = ();
         foreach hash<MethodInfo> m in (ci.static_methods) {
+            if (checkpoint) {
+                checkpoint();
+            }
             enriched_static +=
                 SymbolMerger::enrichMethod(m, ast_methods, doc_index);
         }

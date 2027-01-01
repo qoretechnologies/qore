@@ -1543,6 +1543,18 @@ class C {
         hash<QoreApiMetadata::NamespaceInfo> merged =
             QoreApiMetadata::SymbolMerger::merge(refl, ast);
 
+        # Stopping between symbols must leave the input reusable.
+        int visits = 0;
+        assertThrows("STOP-MERGE", sub () {
+            QoreApiMetadata::SymbolMerger::merge(refl, ast, NOTHING, sub () {
+                if (++visits == 2) {
+                    throw "STOP-MERGE", "stop between symbols";
+                }
+            });
+        });
+        assertEq(merged, QoreApiMetadata::SymbolMerger::merge(refl, ast, NOTHING, sub () { ++visits; }));
+        assertGt(2, visits);
+
         # class should have AST description
         assertEq(1, merged.classes.size());
         assertEq("A test class from AST", merged.classes[0].description);
@@ -2343,6 +2355,18 @@ class C {
             f.write(make_json(meta));
         }
         hash<string, hash<auto>> doc_index = QoreApiMetadata::QppDocIndex::buildFromMetaFiles((path,));
+
+        # A single file with several symbols also has checkpoints inside it.
+        int visits = 0;
+        assertThrows("STOP-INDEX", sub () {
+            QoreApiMetadata::QppDocIndex::buildFromDirectory(dir, sub () {
+                if (++visits == 3) {
+                    throw "STOP-INDEX", "stop inside the metadata file";
+                }
+            });
+        });
+        assertEq(doc_index, QoreApiMetadata::QppDocIndex::buildFromDirectory(dir, sub () { ++visits; }));
+        assertGt(3, visits);
 
         list<hash<QoreApiMetadata::ClassInfo>> classes =
             QoreApiMetadata::SymbolMerger::extractPseudoClasses(doc_index);
