@@ -1485,6 +1485,10 @@ public class ColumnarExpressionFilter {
                 if (op == DP_OP_MOD && !isFloatOperand(result.value) && !isFloatOperand(rhs.value)) {
                     return evalBufferExpressionAsList(records, expr);
                 }
+                # text operands in -, *, /, % follow row text-number conversion and error rules
+                if (op != DP_OP_PLUS && (isText(result.value) || isText(rhs.value))) {
+                    return evalBufferExpressionAsList(records, expr);
+                }
                 if (result.value.typeCode() == NT_BUFFER
                         && (!rhs.vector || rhs.value.typeCode() == NT_BUFFER)) {
                     result = {"value": applyArithmetic(op, result.value, rhs.value), "vector": True};

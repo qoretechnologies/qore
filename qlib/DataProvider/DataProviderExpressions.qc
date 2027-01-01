@@ -712,6 +712,79 @@ bool sub dp_decimal_pair(int a, int b) {
         || (b == NT_NUMBER && (a == NT_INT || a == NT_FLOAT));
 }
 
+#! Converts a string operand of an arithmetic operator (-, *, /, %) to its numeric value
+/** Leading and trailing whitespace is trimmed before calling dp_text_numbers(), leaving dp_text_numbers() unchanged
+    so comparison semantics are preserved.
+
+    @param value the text operand
+    @param op the arithmetic operator symbol ("-", "*", "/", or "%")
+    @param arg_pos 1-based argument position for error reporting
+    @param as_float if @ref True, return a float (when the other operand is a float)
+
+    @return an integer, float, or arbitrary-precision number
+
+    @throw DATA-PROVIDER-EXPRESSION-ERROR if \a value is empty or does not represent a number
+*/
+auto sub dp_arith_text_value(string value, string op, int arg_pos, bool as_float) {
+    if (!value.isEncodingValid()) {
+        throw "DATA-PROVIDER-EXPRESSION-ERROR",
+            sprintf("operator %y argument %d is text that does not represent a number", op, arg_pos);
+    }
+    string trimmed = trim(value);
+    if (!trimmed.val()) {
+        throw "DATA-PROVIDER-EXPRESSION-ERROR",
+            sprintf("operator %y argument %d cannot be empty text; use nullif(x, \"\") to treat empty text as a "
+                "missing value", op, arg_pos);
+    }
+    *hash<auto> parsed = dp_text_numbers(trimmed);
+    if (!parsed) {
+        throw "DATA-PROVIDER-EXPRESSION-ERROR",
+            sprintf("operator %y argument %d is text that does not represent a number", op, arg_pos);
+    }
+    return as_float ? parsed.floating.toFloat() : parsed.exact;
+}
+
+#! Evaluates -, *, /, or % when at least one operand is a string
+auto sub dp_arith_text_op(auto a, auto b, string op, int at, int bt) {
+    bool is_float = at == NT_FLOAT || bt == NT_FLOAT;
+    if (at == NT_STRING) {
+        a = dp_arith_text_value(a, op, 1, is_float);
+        at = a.typeCode();
+    }
+    if (bt == NT_STRING) {
+        b = dp_arith_text_value(b, op, 2, is_float);
+        bt = b.typeCode();
+    }
+    if (is_float || at == NT_BUFFER || bt == NT_BUFFER) {
+        auto result = try_decimal_float_op(a, b, op);
+        if (exists result) {
+            return result;
+        }
+    }
+    if (dp_decimal_pair(at, bt)) {
+        switch (op) {
+            case "-":
+                return decimal_subtract(dp_num_operand(a, b), dp_num_operand(b, a));
+            case "*":
+                return decimal_multiply(dp_num_operand(a, b), dp_num_operand(b, a));
+            case "/":
+                return decimal_divide(dp_num_operand(a, b), dp_num_operand(b, a));
+            case "%":
+                return decimal_modulus(dp_num_operand(a, b), dp_num_operand(b, a));
+        }
+    }
+    switch (op) {
+        case "-":
+            return a - b;
+        case "*":
+            return a * b;
+        case "/":
+            return a / b;
+        case "%":
+            return a % b;
+    }
+}
+
 #! Implements expression add with decimal arithmetic for number operands
 auto sub dp_add(auto a, auto b) {
     if (a.typeCode() == NT_FLOAT || b.typeCode() == NT_FLOAT || a.typeCode() == NT_BUFFER
@@ -729,60 +802,103 @@ auto sub dp_add(auto a, auto b) {
 
 #! Implements expression subtract with decimal arithmetic for number operands
 auto sub dp_sub(auto a, auto b) {
-    if (a.typeCode() == NT_FLOAT || b.typeCode() == NT_FLOAT || a.typeCode() == NT_BUFFER
-            || b.typeCode() == NT_BUFFER) {
+    int at = a.typeCode();
+    int bt = b.typeCode();
+    if (at == NT_INT && bt == NT_INT) {
+        return a - b;
+    }
+    if (at == NT_FLOAT || bt == NT_FLOAT || at == NT_BUFFER || bt == NT_BUFFER) {
+        if (at == NT_STRING || bt == NT_STRING) {
+            return dp_arith_text_op(a, b, "-", at, bt);
+        }
         auto result = try_decimal_float_op(a, b, "-");
         if (exists result) {
             return result;
         }
     }
-    if (dp_decimal_pair(a.typeCode(), b.typeCode())) {
+    if (dp_decimal_pair(at, bt)) {
         return decimal_subtract(dp_num_operand(a, b), dp_num_operand(b, a));
+    }
+    if (at == NT_HASH) {
+        return a - b;
+    }
+    if (at == NT_STRING || bt == NT_STRING) {
+        return dp_arith_text_op(a, b, "-", at, bt);
     }
     return a - b;
 }
 
 #! Implements expression multiply with decimal arithmetic for number operands
 auto sub dp_mul(auto a, auto b) {
-    if (a.typeCode() == NT_FLOAT || b.typeCode() == NT_FLOAT || a.typeCode() == NT_BUFFER
-            || b.typeCode() == NT_BUFFER) {
+    int at = a.typeCode();
+    int bt = b.typeCode();
+    if (at == NT_INT && bt == NT_INT) {
+        return a * b;
+    }
+    if (at == NT_FLOAT || bt == NT_FLOAT || at == NT_BUFFER || bt == NT_BUFFER) {
+        if (at == NT_STRING || bt == NT_STRING) {
+            return dp_arith_text_op(a, b, "*", at, bt);
+        }
         auto result = try_decimal_float_op(a, b, "*");
         if (exists result) {
             return result;
         }
     }
-    if (dp_decimal_pair(a.typeCode(), b.typeCode())) {
+    if (dp_decimal_pair(at, bt)) {
         return decimal_multiply(dp_num_operand(a, b), dp_num_operand(b, a));
+    }
+    if (at == NT_STRING || bt == NT_STRING) {
+        return dp_arith_text_op(a, b, "*", at, bt);
     }
     return a * b;
 }
 
 #! Implements expression divide with decimal arithmetic for number operands
 auto sub dp_div(auto a, auto b) {
-    if (a.typeCode() == NT_FLOAT || b.typeCode() == NT_FLOAT || a.typeCode() == NT_BUFFER
-            || b.typeCode() == NT_BUFFER) {
+    int at = a.typeCode();
+    int bt = b.typeCode();
+    if (at == NT_INT && bt == NT_INT) {
+        return a / b;
+    }
+    if (at == NT_FLOAT || bt == NT_FLOAT || at == NT_BUFFER || bt == NT_BUFFER) {
+        if (at == NT_STRING || bt == NT_STRING) {
+            return dp_arith_text_op(a, b, "/", at, bt);
+        }
         auto result = try_decimal_float_op(a, b, "/");
         if (exists result) {
             return result;
         }
     }
-    if (dp_decimal_pair(a.typeCode(), b.typeCode())) {
+    if (dp_decimal_pair(at, bt)) {
         return decimal_divide(dp_num_operand(a, b), dp_num_operand(b, a));
+    }
+    if (at == NT_STRING || bt == NT_STRING) {
+        return dp_arith_text_op(a, b, "/", at, bt);
     }
     return a / b;
 }
 
 #! Implements expression modulus with decimal arithmetic for number operands
 auto sub dp_mod(auto a, auto b) {
-    if (a.typeCode() == NT_FLOAT || b.typeCode() == NT_FLOAT || a.typeCode() == NT_BUFFER
-            || b.typeCode() == NT_BUFFER) {
+    int at = a.typeCode();
+    int bt = b.typeCode();
+    if (at == NT_INT && bt == NT_INT) {
+        return a % b;
+    }
+    if (at == NT_FLOAT || bt == NT_FLOAT || at == NT_BUFFER || bt == NT_BUFFER) {
+        if (at == NT_STRING || bt == NT_STRING) {
+            return dp_arith_text_op(a, b, "%", at, bt);
+        }
         auto result = try_decimal_float_op(a, b, "%");
         if (exists result) {
             return result;
         }
     }
-    if (dp_decimal_pair(a.typeCode(), b.typeCode())) {
+    if (dp_decimal_pair(at, bt)) {
         return decimal_modulus(dp_num_operand(a, b), dp_num_operand(b, a));
+    }
+    if (at == NT_STRING || bt == NT_STRING) {
+        return dp_arith_text_op(a, b, "%", at, bt);
     }
     return a % b;
 }
@@ -3624,8 +3740,9 @@ public const hash<auto> ExtendedExpressionImplementations = {
             "name": DP_OP_PLUS,
             "display_name": "addition (+)",
             "short_desc": "Adds values and returns the result",
-            "desc": "The plus (+) operator adds values and returns the result; works with numbers, strings, "
-                "dates, and lists",
+            "desc": "The plus (+) operator adds values and returns the result; works with numbers, strings "
+                "(concatenation, not numeric addition), dates, and lists; what a database does with a text column is "
+                "the database's own rule",
             "symbol": "+",
             "groups": "Data Manipulation",
             "args": (DataProviderSignatureAnyType,),
@@ -3652,7 +3769,10 @@ public const hash<auto> ExtendedExpressionImplementations = {
             "name": DP_OP_MINUS,
             "display_name": "subtraction (-)",
             "short_desc": "Subtracts the second value from the first",
-            "desc": "The minus (-) operator subtracts one value from another and returns the result",
+            "desc": "The minus (-) operator subtracts one value from another and returns the result; text holding a "
+                "number is converted to that number (decimals or out-of-range integers as arbitrary-precision "
+                "numbers, non-numeric text raises an error); what a database does with a text column is the "
+                "database's own rule",
             "symbol": "-",
             "groups": "Data Manipulation",
             "args": (DataProviderSignatureAnyType, DataProviderSignatureAnyType),
@@ -3684,7 +3804,10 @@ public const hash<auto> ExtendedExpressionImplementations = {
             "name": DP_OP_MULT,
             "display_name": "multiplication (*)",
             "short_desc": "Multiplies numbers and returns the result",
-            "desc": "The multiply (*) operator multiplies numbers and returns the result",
+            "desc": "The multiply (*) operator multiplies numbers and returns the result; text holding a number is "
+                "converted to that number (decimals or out-of-range integers as arbitrary-precision numbers, "
+                "non-numeric text raises an error); what a database does with a text column is the database's own "
+                "rule",
             "symbol": "*",
             "groups": "Data Manipulation",
             "args": (DataProviderSignatureNumberType,),
@@ -3711,7 +3834,10 @@ public const hash<auto> ExtendedExpressionImplementations = {
             "name": DP_OP_DIV,
             "display_name": "division (/)",
             "short_desc": "Divides the first number by the second",
-            "desc": "The division (/) operator divides the first number by the second and returns the result.\n\n"
+            "desc": "The division (/) operator divides the first number by the second and returns the result; text "
+                "holding a number is converted to that number (decimals or out-of-range integers as "
+                "arbitrary-precision numbers, non-numeric text raises an error); what a database does with a text "
+                "column is the database's own rule.\n\n"
                 "A `DIVISION-BY-ZERO` exception is thrown if the second argument is zero",
             "symbol": "/",
             "groups": "Data Manipulation",
@@ -6332,7 +6458,10 @@ public const hash<auto> ExtendedExpressionImplementations = {
             "name": DP_OP_MOD,
             "display_name": "modulus (%)",
             "short_desc": "Returns the remainder of dividing the first argument by the second",
-            "desc": "Returns the remainder of dividing the first argument by the second (modulus operator)",
+            "desc": "Returns the remainder of dividing the first argument by the second (modulus operator); text "
+                "holding a number is converted to that number (decimals or out-of-range integers as "
+                "arbitrary-precision numbers, non-numeric text raises an error); what a database does with a text "
+                "column is the database's own rule",
             "symbol": "%",
             "groups": "Data Manipulation",
             "args": (DataProviderSignatureNumberType, DataProviderSignatureNumberType),

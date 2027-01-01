@@ -1125,5 +1125,21 @@ public class DataProviderQueryTest inherits QUnit::Test {
         assertEq(3.75n, rows[0].add_fn);
         assertEq("number", rows[0].add_fn.type());
         assertEq(NULL, rows[0].mul_miss);
+
+        # Text-number arithmetic via local query evaluator (#10484)
+        InMemoryQueryProvider txt_prov((
+            {"id": 1, "price": "2.25", "qty": 2},
+            {"id": 2, "price": " 2 ", "qty": 3},
+        ));
+        list<hash<auto>> txt_rows = collect(txt_prov.searchQuery(<DataProviderQuery>{
+            "output": (
+                <DataProviderQueryOutput>{"name": "id", "expression": <DataProviderFieldReference>{"field": "id"}},
+                <DataProviderQueryOutput>{"name": "total", "expression": <DataProviderExpression>{"exp": DP_OP_MULT, "args": (<DataProviderFieldReference>{"field": "price"}, <DataProviderFieldReference>{"field": "qty"})}},
+            ),
+        }, opts));
+        assertEq(4.5n, txt_rows[0].total);
+        assertEq("number", txt_rows[0].total.type());
+        assertEq(6, txt_rows[1].total);
+        assertEq("integer", txt_rows[1].total.type());
     }
 }
