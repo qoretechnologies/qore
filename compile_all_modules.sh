@@ -92,6 +92,7 @@ MODULES=(
     "qlib/Sqlite3SqlUtil.qm Sqlite3SqlUtil"
     "qlib/XdbcFirebirdSqlUtilBase.qm XdbcFirebirdSqlUtilBase"
     "qlib/WebSocketClient.qm WebSocketClient"
+    "qlib/DebugWebSocket.qm DebugWebSocket"
     "qlib/TableMapper.qm TableMapper"
     "qlib/DbDataProvider DbDataProvider"
     "qlib/FtpPoller.qm FtpPoller"
