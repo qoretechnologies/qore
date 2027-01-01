@@ -224,7 +224,7 @@ public class QdrantSearchRecordIterator inherits DataProvider::AbstractDataProvi
     }
 
     #! Returns a single record if the iterator is valid
-    /** @throw INVALID-ITERATOR the iterator is not pointing at a valid element
+    /** @throw ITERATOR-ERROR the iterator is not pointing at a valid element
     */
     hash<auto> getValue() {
         return i.getValue();

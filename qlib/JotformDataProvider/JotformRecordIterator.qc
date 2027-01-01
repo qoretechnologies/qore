@@ -92,7 +92,7 @@ public class JotformRecordIterator inherits DataProvider::AbstractDataProviderRe
     #! Returns the current record value
     /** @return the current record as a hash
 
-        @throw INVALID-ITERATOR the iterator is not valid
+        @throw ITERATOR-ERROR the iterator is not valid
     */
     hash<auto> getValue() {
         return i.getValue();
@@ -103,7 +103,7 @@ public class JotformRecordIterator inherits DataProvider::AbstractDataProviderRe
 
         @return the field value
 
-        @throw INVALID-ITERATOR the iterator is not valid
+        @throw ITERATOR-ERROR the iterator is not valid
     */
     auto memberGate(string key) {
         return getValue(){key};

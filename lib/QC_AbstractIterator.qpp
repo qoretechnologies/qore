@@ -64,7 +64,8 @@ while (i.next()) {
 }
     @endcode
 
-    @throw INVALID-ITERATOR the iterator is not pointing at a valid element
+    @throw ITERATOR-ERROR there is no current element in a collection or line iterator
+    @throw INVALID-ITERATOR there is no current element in a channel, range, regex match, or string iterator
 
     @see AbstractIterator::valid()
  */
