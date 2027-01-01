@@ -271,10 +271,10 @@ public class CopyTreeTest inherits QUnit::Test {
         string non_existing = join_paths(tmp_root, "non-existing");
         assertThrows("DIR-STAT-ERROR", \copy_tree(), (non_existing, dest_dir));
 
-        # try and copy a file instead of a directory
+        # try and copy a file instead of a directory: nothing is created for it
         assertThrows("DIR-READ-FAILURE", \copy_tree(), (file_path, dest_dir, NOTHING, True));
-        # without overwrite it will complain about destination path existing instead
-        assertThrows("PATH-EXISTS-ERROR", \copy_tree(), (file_path, dest_dir));
+        assertThrows("DIR-READ-FAILURE", \copy_tree(), (file_path, dest_dir));
+        assertFalse(path_exists(join_paths(dest_dir, basename(file_path))));
 
         # try and copy a directory into itself
         assertThrows("SAME-DIR-ERROR", \copy_tree(), (dest_dir, dest_dir));

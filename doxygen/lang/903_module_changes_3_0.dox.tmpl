@@ -1131,6 +1131,9 @@
         (<a href="https://github.com/qoretechnologies/qore/issues/6604">issue 6604</a>)
       - see @ref fixedlengthutil_v1_7 "FixedLengthUtil 1.7" for all changes
     - @ref fsutilintro "FsUtil" module
+      - a symbolic link is removed or copied as a link, and with \c overwrite an existing directory is replaced when
+        its copy is complete; directories inside each other raise \c PATH-OVERLAP-ERROR (see @ref fsutil_symlinks
+        "Symbolic Links" and @ref fsutil_v1_6 "FsUtil 1.6")
       - @ref FsUtil::walk() "FsUtil::walk()" visits a directory tree in top-down or bottom-up order with optional
         symbolic link traversal (see @ref fsutil_v1_5 "FsUtil 1.5", issue #3000)
       - @ref FsUtil::remove_tree() "FsUtil::remove_tree()" and @ref FsUtil::TmpDir "FsUtil::TmpDir" can remove entries
