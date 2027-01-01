@@ -81,9 +81,7 @@ ML::OnnxSessionPool pool(
 
 Future f = pool.runAsync({"X": features});
 hash<auto> scored = f.get();
-printf("queued=%d completed=%d\n",
-    pool.getStats().queued_runs,
-    pool.getStats().completed_runs);
+printf("runs=%d\n", pool.getPoolStats().total_runs);
     @endcode
 
     @section ai_model_provider_policy Provider Policy and Fallback
@@ -222,7 +220,7 @@ DataFrame::DataFrame batch({
 
 DataFrame::DataFrame scored = proc.processRecordsShape(
     batch, DataProviderShape::DataFrameBlock);
-printf("rows=%d columns=%y\n", scored.rowCount(), scored.columnNames());
+printf("rows=%d columns=%y\n", scored.shape().rows, scored.columnNames());
     @endcode
 
     For transformer-style models with multiple named inputs, use \c input_map
