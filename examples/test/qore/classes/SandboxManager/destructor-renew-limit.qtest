@@ -274,28 +274,30 @@ class DestructorRenewLimitTest inherits QUnit::Test {
         would prove nothing; if it ends before the limit of the thread, the limit of B is in force itself, and the
         library goes another way.  This range is small, and its place depends on the frames of the build and the
         execution mode, so the greatest limit is searched with which the recursion is less deep than without it, and one
-        is taken that is at least 8 KB smaller and with which the recursion ends at least two levels earlier: a depth is
-        measured to one level only (see assertOuterLimitHeld()).
+        is taken that is at least 8 KB smaller and with which the recursion ends at least three levels earlier: a depth
+        is measured to one level only (see assertOuterLimitHeld()).
 
         @param measure returns the depth of the recursion in the destructor with the given stack limit of B
         @param reach returns the deepest recursion of the code of B with the given stack limit of B: it does not
         depend on a limit that lies beyond the limit of the thread
 
         @return \c stack: the limit, \c depth: the depth with it, \c free: the depth without it, to be compared with
-        a later one, as the function can have been compiled meanwhile; \c depth is 0 if there is no such limit
+        a later one, as the function can have been compiled meanwhile; \c depth is 0 if there is no such limit: the
+        caller tries it again where the destructor starts at another place of the stack
     */
     private static hash<auto> findOuterLimit(code<int(int)> measure, code<int(int)> reach) {
         const int Margin = 8192;
+        const int MinLevels = 3;
         int free_depth = measure(FreeStackLimit);
         for (int stack = 480 * 1024; stack >= 256 * 1024; stack -= 4096) {
             if (measure(stack) < free_depth) {
                 stack -= Margin;
                 int depth = measure(stack);
-                while (depth > free_depth - 2 && stack > 256 * 1024) {
+                while (depth > free_depth - MinLevels && stack > 256 * 1024) {
                     stack -= 4096;
                     depth = measure(stack);
                 }
-                if (depth && depth <= free_depth - 2 && reach(stack - Margin) == reach(FreeStackLimit)) {
+                if (depth && depth <= free_depth - MinLevels && reach(stack - Margin) == reach(FreeStackLimit)) {
                     return {"stack": stack, "depth": depth, "free": free_depth};
                 }
                 break;
@@ -306,8 +308,9 @@ class DestructorRenewLimitTest inherits QUnit::Test {
 
     #! Asserts that the limit of B from findOuterLimit() ended the recursion of a destructor after a time limit
     /** The code of the baseline ends with its own exception and the timed one with the exception of the time limit, so
-        the object is released from another place, and the recursion can end one level later with the same limit.
-        Without the limit it reaches at least two levels more than the baseline (see findOuterLimit()).
+        the object is released from another place, and the recursion can end one level later or earlier than that
+        of the baseline.  Without the limit the baseline reaches at least three levels more (see findOuterLimit()), so
+        the timed run would reach at least two levels more than the baseline with the limit.
 
         @param label the label of the assertions
         @param r the result of the row: \c before, \c b2 and \c free are the depths of the baseline, after the time
@@ -3287,7 +3290,7 @@ nothing sub diveRel(int n, Queue q) {
             # the limit of the thread counts from its start, so each call is made at the start of a thread of its own
             hash<auto> r = measureStable(hash<auto> sub () {
                 return runWithLoadRetry("stack-join-ord1", 40, hash<auto> sub (int limit_ms) {
-                    code measureDepth = hash<auto> sub (string make_func, int call_limit_ms,
+                    code measureDepth = hash<auto> sub (int level, string make_func, int call_limit_ms,
                             int stack_b) {
                         smB.setMaxStackSize(stack_b);
                         smA.setWallTimeLimit(5000);
@@ -3303,7 +3306,7 @@ nothing sub diveRel(int n, Queue q) {
                         *string err;
                         int start_us = clock_getmicros_monotonic();
                         try {
-                            runInThread(sub () { pB.callFunction("diveRel", 1, q); });
+                            runInThread(sub () { pB.callFunction("diveRel", level, q); });
                         } catch (hash<ExceptionInfo> ex) {
                             # SANDBOX-TIMEOUT from ExpireA is expected
                             err = ex.err;
@@ -3318,18 +3321,26 @@ nothing sub diveRel(int n, Queue q) {
                         };
                     };
 
-                    hash<auto> limit = findOuterLimit(int sub (int stack_b) {
-                        return measureDepth("makeNoExpireA", 5000, stack_b).depth;
-                    }, int sub (int stack_b) {
+                    code reach = int sub (int stack_b) {
                         smB.setMaxStackSize(stack_b);
                         return findDeepest(sub (int n) {
                             runInThread(sub () { pB.callFunction("diveRel", n, getProbeQueue()); });
                         });
-                    });
-                    hash<auto> b2 = measureDepth("makeExpireA", limit_ms, limit.stack);
+                    };
+                    # each level of diveRel() starts the destructor at another place, so that other limits of B end its
+                    # recursion between two levels
+                    int level = 0;
+                    hash<auto> limit;
+                    do {
+                        ++level;
+                        limit = findOuterLimit(int sub (int stack_b) {
+                            return measureDepth(level, "makeNoExpireA", 5000, stack_b).depth;
+                        }, reach);
+                    } while (!limit.depth && level < 8);
+                    hash<auto> b2 = measureDepth(level, "makeExpireA", limit_ms, limit.stack);
                     # a second baseline: it is another one if diveA() was compiled meanwhile
-                    hash<auto> after = measureDepth("makeNoExpireA", 5000, limit.stack);
-                    hash<auto> free = measureDepth("makeNoExpireA", 5000, FreeStackLimit);
+                    hash<auto> after = measureDepth(level, "makeNoExpireA", 5000, limit.stack);
+                    hash<auto> free = measureDepth(level, "makeNoExpireA", 5000, FreeStackLimit);
                     # the limit of the destructor of ExpireA, and then the same limit for its cleanup
                     *string no_time = getNoTimeReason(b2.depth, b2.start_us, limit_ms * 2, b2.end_us);
                     if (no_time) {
@@ -3343,6 +3354,7 @@ nothing sub diveRel(int n, Queue q) {
                             "after": after.depth,
                             "stack_b": limit.stack,
                             "free": limit.free,
+                            "level": level,
                             "b2_us": b2.end_us - b2.start_us,
                             "b2_err": b2.err,
                             "depth_changed": free.depth != limit.free,
