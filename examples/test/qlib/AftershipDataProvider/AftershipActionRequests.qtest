@@ -1,0 +1,385 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# test-platform: macos - connections to a loopback test server
+# Copyright 2026 Qore Technologies, s.r.o.
+
+%modern
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires ../../TestConnectionCount.qm
+%requires QUnit
+%requires DataProvider
+%requires Logger
+%requires HttpServerUtil
+%requires HttpServer
+%requires json
+%requires AftershipDataProvider
+%exec-class AftershipActionRequests
+
+#! Answer only requests sent to this test's listener.
+class AftershipRecorder inherits AbstractHttpRequestHandler {
+    public {
+        list<hash<auto>> calls = ();
+        list<auto> replies = ();
+        bool reject;
+    }
+
+    hash<HttpResponseInfo> handleRequest(hash<auto> cx, hash<auto> hdr, *data body) {
+        if (TestConnectionCount::foreignTcpRequest(cx)) {
+            return <HttpResponseInfo>{"code": 404};
+        }
+        hash<auto> uri = parse_uri_query(hdr.path);
+        int index = calls.size();
+        push calls, {"method": hdr.method, "path": uri.method, "query": uri.params ?? {},
+            "body": body ? parse_json(body.toString()) : NOTHING};
+        return <HttpResponseInfo>{
+            "code": reject ? 400 : 200,
+            "hdr": {"Content-Type": MimeTypeJson},
+            "body": make_json(reject ? {"status": 400, "title": "invalid sample"} : replies[index] ?? {}),
+        };
+    }
+}
+
+public class AftershipActionRequests inherits QUnit::Test {
+    constructor() : Test("AftershipActionRequests", "1.0", \ARGV) {
+        HttpServer server(<HttpServerOptionInfo>{"logger": new Logger("server", LoggerLevel::getLevelError())});
+        on_exit server.stop();
+        int port = server.addListener(<HttpListenerOptionInfo>{"node": "127.0.0.1", "service": 0}).port;
+        AftershipRecorder handler();
+        server.setDefaultHandler("aftership", handler);
+        AftershipDataProvider::AftershipDataProvider root({"apikey": "test-key", "restclient_options": {
+            "url": "http://127.0.0.1:" + port,
+        }});
+        addTestCase("provider-specific non-event actions have request cases", sub () {
+            list<hash<DataProviderActionInfo>> actions = DataProviderActionCatalog::getActions(
+                AftershipDataProvider::AppName);
+            assertEq(sort(map $1.action, actions, $1.action_code != DPAT_EVENT
+                && $1.action != AbstractDataProvider::GenericApiCallActionName), sort(map $1.name, cases()));
+        });
+        foreach hash<auto> item in (cases()) {
+            hash<auto> row = item;
+            addTestCase(row.name, sub () { checkAction(root, handler, row); });
+        }
+        set_return_value(main());
+    }
+
+    # https://www.aftership.com/docs/tracking/ and https://www.aftership.com/docs/returns/
+    private list<hash<auto>> cases() {
+        return (
+            {
+                "name": "create-tracking",
+                "input": {"tracking_number": "123", "slug": "ups"},
+                "method": "POST",
+                "path": "tracking/2026-01/trackings",
+                "body": {"tracking_number": "123", "slug": "ups"},
+                "reply": {
+                    "data": {"id": "t", "tracking_number": "123", "checkpoints": ({"message": "Arrived"},)},
+                },
+                "expected": {"id": "t", "tracking_number": "123", "checkpoints": ({"message": "Arrived"},)},
+            },
+            {
+                "name": "get-tracking",
+                "input": {"id": "t"},
+                "method": "GET",
+                "path": "tracking/2026-01/trackings/t",
+                "reply": {
+                    "data": {"id": "t", "tracking_number": "123", "checkpoints": ({"message": "Arrived"},)},
+                },
+                "expected": {"id": "t", "tracking_number": "123", "checkpoints": ({"message": "Arrived"},)},
+                "bad": ({"id": "../x"}, {"id": ""}),
+            },
+            {
+                "name": "update-tracking",
+                "input": {"id": "t", "title": "Box"},
+                "method": "PUT",
+                "path": "tracking/2026-01/trackings/t",
+                "body": {"title": "Box"},
+                "reply": {
+                    "data": {"id": "t", "tracking_number": "123", "checkpoints": ({"message": "Arrived"},)},
+                },
+                "expected": {"id": "t", "tracking_number": "123", "checkpoints": ({"message": "Arrived"},)},
+                "bad": ({"id": "../x", "title": "Box"}, {"id": "", "title": "Box"}),
+            },
+            {
+                "name": "delete-tracking",
+                "input": {"id": "t"},
+                "method": "DELETE",
+                "path": "tracking/2026-01/trackings/t",
+                "reply": {
+                    "data": {"id": "t", "tracking_number": "123", "checkpoints": ({"message": "Arrived"},)},
+                },
+                "expected": {"id": "t", "tracking_number": "123", "checkpoints": ({"message": "Arrived"},)},
+                "bad": ({"id": "../x"}, {"id": ""}),
+            },
+            {
+                "name": "retrack",
+                "input": {"id": "t"},
+                "method": "POST",
+                "path": "tracking/2026-01/trackings/t/retrack",
+                "reply": {
+                    "data": {"id": "t", "tracking_number": "123", "checkpoints": ({"message": "Arrived"},)},
+                },
+                "expected": {"id": "t", "tracking_number": "123", "checkpoints": ({"message": "Arrived"},)},
+                "bad": ({"id": "../x"}, {"id": ""}),
+            },
+            {
+                "name": "mark-as-completed",
+                "input": {"id": "t", "reason": "DELIVERED"},
+                "method": "POST",
+                "path": "tracking/2026-01/trackings/t/mark-as-completed",
+                "body": {"reason": "DELIVERED"},
+                "reply": {
+                    "data": {"id": "t", "tracking_number": "123", "checkpoints": ({"message": "Arrived"},)},
+                },
+                "expected": {"id": "t", "tracking_number": "123", "checkpoints": ({"message": "Arrived"},)},
+                "bad": ({"id": "../x", "reason": "DELIVERED"}, {"id": "", "reason": "DELIVERED"}),
+            },
+            {
+                "name": "get-last-checkpoint",
+                "input": {"id": "t"},
+                "method": "GET",
+                "path": "tracking/2026-01/trackings/t",
+                "reply": {
+                    "data": {"id": "t", "tracking_number": "123", "checkpoints": ({"message": "Arrived"},)},
+                },
+                "expected": {"message": "Arrived"},
+                "bad": ({"id": "../x"}, {"id": ""}),
+            },
+            {
+                "name": "detect-courier",
+                "input": {"tracking_number": "123"},
+                "method": "POST",
+                "path": "tracking/2026-01/couriers/detect",
+                "body": {"tracking_number": "123"},
+                "reply": {"data": {"total": 1, "couriers": ({"slug": "ups", "name": "UPS"},)}},
+                "expected": {"total": 1, "couriers": ({"slug": "ups", "name": "UPS"},)},
+            },
+            {
+                "name": "create-return",
+                "input": {
+                    "external_order_id": "o",
+                    "return_items": (
+                        {
+                            "external_order_item_id": "i",
+                            "intended_return_quantity": 1,
+                            "return_reason": "Size",
+                            "resolution": "refund",
+                            "refund_destination": "original_payment",
+                        },
+                    ),
+                },
+                "method": "POST",
+                "path": "returns/2026-01/returns",
+                "body": {
+                    "order": {"external_id": "o"},
+                    "return_items": (
+                        {
+                            "external_order_item_id": "i",
+                            "intended_return_quantity": 1,
+                            "return_reason": "Size",
+                            "resolution": "refund",
+                            "refund_destination": "original_payment",
+                        },
+                    ),
+                },
+                "reply": {"data": {"id": "r"}},
+                "expected": {"id": "r"},
+            },
+            {
+                "name": "get-return",
+                "input": {"id": "r"},
+                "method": "GET",
+                "path": "returns/2026-01/returns/r",
+                "reply": {"data": {"id": "r"}},
+                "expected": {"id": "r"},
+                "bad": ({"id": "../x"}, {"id": ""}),
+            },
+            {
+                "name": "approve-return",
+                "input": {"id": "r"},
+                "method": "POST",
+                "path": "returns/2026-01/returns/r/approve",
+                "reply": {"data": {"id": "r"}},
+                "expected": {"id": "r"},
+                "bad": ({"id": "../x"}, {"id": ""}),
+            },
+            {
+                "name": "resolve-return",
+                "input": {"id": "r"},
+                "method": "POST",
+                "path": "returns/2026-01/returns/r/resolve",
+                "reply": {"data": {"id": "r"}},
+                "expected": {"id": "r"},
+                "bad": ({"id": "../x"}, {"id": ""}),
+            },
+            {
+                "name": "reject-return",
+                "input": {"id": "r", "reason": "Late"},
+                "method": "POST",
+                "path": "returns/2026-01/returns/r/reject",
+                "body": {"reject_reason": "Late"},
+                "reply": {"data": {"id": "r"}},
+                "expected": {"id": "r"},
+                "bad": (
+                    {"id": "../x", "reason": "Late"},
+                    {"id": "", "reason": "Late"},
+                    {"id": "r", "reason": " "},
+                ),
+            },
+            {
+                "name": "add-return-shipment",
+                "input": {
+                    "id": "r",
+                    "courier_code": "ups",
+                    "tracking_number": "123",
+                    "label": {
+                        "url": "https://example.invalid/label",
+                        "total_charge": {"amount": "2.00", "currency": "USD"},
+                    },
+                },
+                "method": "POST",
+                "path": "returns/2026-01/returns/r/attach-shipments",
+                "body": {
+                    "shipments": (
+                        {
+                            "slug": "ups",
+                            "tracking_number": "123",
+                            "label": {
+                                "url": "https://example.invalid/label",
+                                "total_charge": {"amount": "2.00", "currency": "USD"},
+                            },
+                        },
+                    ),
+                },
+                "reply": {"data": {"id": "r"}},
+                "expected": {"id": "r"},
+                "bad": (
+                    {
+                        "id": "../x",
+                        "courier_code": "ups",
+                        "tracking_number": "123",
+                        "label": {
+                            "url": "https://example.invalid/label",
+                            "total_charge": {"amount": "2.00", "currency": "USD"},
+                        },
+                    },
+                    {
+                        "id": "",
+                        "courier_code": "ups",
+                        "tracking_number": "123",
+                        "label": {
+                            "url": "https://example.invalid/label",
+                            "total_charge": {"amount": "2.00", "currency": "USD"},
+                        },
+                    },
+                ),
+            },
+            {
+                "name": "search-trackings",
+                "input": {"limit": 1},
+                "method": "GET",
+                "path": "tracking/2026-01/trackings",
+                "query": {"limit": "1"},
+                "reply": {
+                    "data": {
+                        "trackings": (
+                            {
+                                "id": "t",
+                                "tracking_number": "123",
+                                "checkpoints": ({"message": "Arrived"},),
+                            },
+                        ),
+                    },
+                },
+                "expected": ({"id": "t", "tracking_number": "123", "checkpoints": ({"message": "Arrived"},)},),
+                "find": True,
+                "empty": {"data": {"trackings": ()}},
+                "record": AftershipTrackingDataType,
+            },
+            {
+                "name": "search-returns",
+                "input": {"outcome": "refund", "limit": 1},
+                "method": "GET",
+                "path": "returns/2026-01/returns",
+                "query": {"limit": "1", "page": "1", "outcome": "refund"},
+                "reply": {"data": {"returns": ({"id": "r"},)}},
+                "expected": ({"id": "r"},),
+                "find": True,
+                "empty": {"data": {"returns": ()}},
+                "record": AftershipReturnDataType,
+            },
+            {
+                "name": "list-couriers",
+                "input": {"limit": 1},
+                "method": "GET",
+                "path": "tracking/2026-01/couriers",
+                "reply": {"data": {"couriers": ({"slug": "ups", "name": "UPS"},)}},
+                "expected": ({"slug": "ups", "name": "UPS"},),
+                "find": True,
+                "empty": {"data": {"couriers": ()}},
+                "record": AftershipCourierDataType,
+            },
+        );
+    }
+
+    private auto invoke(AbstractDataProvider op, hash<auto> row) {
+        if (row.find) {
+            return map $1, op.searchRecords(NOTHING, row.input);
+        }
+        return op.doRequest(row.input);
+    }
+
+    private checkAction(AbstractDataProvider root, AftershipRecorder handler, hash<auto> row) {
+        hash<DataProviderActionInfo> action = DataProviderActionCatalog::getAppActionEx(
+            AftershipDataProvider::AppName, row.name);
+        AbstractDataProvider op = root.getChildProviderPath(action.path);
+        handler.calls = ();
+        handler.reject = False;
+        handler.replies = (row.reply,);
+        auto result = invoke(op, row);
+        assertEq(handler.replies.size(), handler.calls.size(), row.name);
+        hash<auto> call = handler.calls[0];
+        assertEq(row.method, call.method, row.name);
+        assertEq(row.path, call.path, row.name);
+        assertEq(row.query ?? {}, call.query, row.name);
+        assertEq(row.body, call.body, row.name);
+        assertEq(row.expected, result, row.name);
+        if (action.action_code == DPAT_API) {
+            op.getResponseType().acceptsValue(result);
+        }
+        if (row.find) {
+            foreach auto item in (result) {
+                row.record.acceptsValue(item);
+            }
+            assertThrows("SEARCH-OPTION-ERROR", sub () {
+                op.searchRecords(NOTHING, row.input + {"unknown_option": True});
+            });
+        } else {
+            assertThrows("REQUEST-OPTION-ERROR", sub () {
+                op.doRequest(row.input, {"unknown_option": True});
+            });
+        }
+        foreach auto bad in (row.bad) {
+            assertThrows("INVALID-REQUEST", sub () { invoke(op, row + {"input": bad}); });
+        }
+        assertEq(1, handler.calls.size());
+        handler.calls = ();
+        if (exists row.empty) {
+            handler.replies = (row.empty,);
+            assertEq((), invoke(op, row), row.name);
+            assertEq(1, handler.calls.size(), row.name);
+            handler.calls = ();
+            assertEq((), (map $1, op.searchRecords(NOTHING, row.input + {"limit": 0})), row.name);
+            assertEq(0, handler.calls.size(), row.name);
+        }
+        handler.reject = True;
+        try {
+            invoke(op, row);
+            fail(row.name);
+        } catch (hash<ExceptionInfo> ex) {
+            assertEq("REST-RESPONSE-ERROR", ex.err, row.name);
+            assertEq(400, ex.arg.status_code, row.name);
+            assertEq("invalid sample", ex.arg.body.title, row.name);
+        }
+        assertEq(1, handler.calls.size(), row.name);
+    }
+}
