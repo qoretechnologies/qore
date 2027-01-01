@@ -63,6 +63,10 @@ class EchoRestClass inherits AbstractRestClass {
         return RestHandlerStaticTargetTest::called(self, "postOpened");
     }
 
+    hash<HttpHandlerResponseInfo> postLogIn(hash<auto> cx, *hash<auto> ah) {
+        return RestHandlerStaticTargetTest::called(self, "postLogIn");
+    }
+
     hash<HttpHandlerResponseInfo> options(hash<auto> cx, *hash<auto> ah) {
         return RestHandlerStaticTargetTest::called(self, "options");
     }
@@ -195,6 +199,10 @@ class TargetHandler inherits RestHandler {
     hash<HttpHandlerResponseInfo> postOpened(hash<auto> cx, *hash<auto> ah) {
         return RestHandlerStaticTargetTest::called(self, "postOpened");
     }
+
+    hash<HttpHandlerResponseInfo> postLogIn(hash<auto> cx, *hash<auto> ah) {
+        return RestHandlerStaticTargetTest::called(self, "postLogIn");
+    }
 }
 
 #! A handler for messages whose field "action" has its own meaning
@@ -247,6 +255,12 @@ class RestHandlerStaticTargetTest inherits QUnit::Test {
 
         const Timeout = 20s;
         const NoClass = <ExpectedTarget>{"state": RestTargetNoClass, "implemented": False};
+        #! the last name of the path is found nowhere
+        const NoLast = <ExpectedTarget>{
+            "state": RestTargetNoClass,
+            "implemented": False,
+            "body_action": True,
+        };
         const Invalid = <ExpectedTarget>{"state": RestTargetInvalid, "implemented": False};
         const NotKnown = <ExpectedTarget>{"state": RestTargetNotKnown, "implemented": False};
     }
@@ -368,18 +382,18 @@ class RestHandlerStaticTargetTest inherits QUnit::Test {
             "/echo?x=1": expect("echo", "get"),
             "/echo?x=/sub": expect("echo", "get"),
             "/v1": expect("v1", "get"),
-            "/v2": NoClass,
+            "/v2": NoLast,
             # a name can have encoded characters, and an encoded slash does not end it
             "/ec%68o": expect("echo", "get"),
-            "/echo%2fsub": NoClass,
+            "/echo%2fsub": NoLast,
             "/echo/a%2Fb": expect("a/b", "get"),
             "/echo/a/b": NoClass,
-            "/other": NoClass,
-            "/echo/other": NoClass,
+            "/other": NoLast,
+            "/echo/other": NoLast,
             "/echo/other/sub": NoClass,
-            "/Echo": NoClass,
+            "/Echo": NoLast,
             # a method that is no REST action
-            "/echo/size": NoClass,
+            "/echo/size": NoLast,
         }.pairIterator()) {
             check("plain", "GET", i.key, i.value);
         }
@@ -397,8 +411,8 @@ class RestHandlerStaticTargetTest inherits QUnit::Test {
         }
         # these are valid, and an incomplete escape sequence is plain text
         check("plain", "GET", "/echo?a=%00", expect("echo", "get"));
-        check("plain", "GET", "/%zz", NoClass);
-        check("plain", "GET", "/%", NoClass);
+        check("plain", "GET", "/%zz", NoLast);
+        check("plain", "GET", "/%", NoLast);
         check("plain", "GET", "/echo?%zz=1", expect("echo", "get"));
         # text that is not valid without an escape sequence
         checkAnswer("plain", "GET", binary_to_string(<2f6563686fff>, "UTF-8"), Invalid);
@@ -438,6 +452,29 @@ class RestHandlerStaticTargetTest inherits QUnit::Test {
             assertTrue(rv.rest_class === call.cls, target);
             assertEq("postOpened", call.method, target);
         }
+        # an action can also be joined with the last name of the path, if that is the name of no class
+        message = {"action": "log"};
+        foreach hash<auto> i in ({
+            "/echo/in": handlers.plain.resolveStaticTarget("POST", "/echo").rest_class,
+            "/in": handlers.plain,
+        }.pairIterator()) {
+            check("plain", "POST", i.key, NoLast);
+            assertEq(200, send("plain", "POST", i.key, message), i.key);
+            hash<auto> call = calls.get();
+            assertTrue(i.value === call.cls, i.key);
+            assertEq("postLogIn", call.method, i.key);
+            # without a body action, if the query has one, and if the handler does not use the argument
+            check("message", "POST", i.key, NoClass);
+            assertEq(404, send("message", "POST", i.key, message), i.key);
+            checkAnswer("plain", "POST", i.key + "?action=opened", NoClass);
+            assertEq(404, send("plain", "POST", i.key + "?action=opened", message), i.key);
+            check("plain", "POST", i.key + "?action=log",
+                expect(i.value.name(), "postLogIn", {"query_action": True, "body_action": False}));
+        }
+        # not with a name before the last one
+        check("plain", "POST", "/other/in", NoClass);
+        assertEq(404, send("plain", "POST", "/other/in", message));
+        assertEq(0, calls.size());
         # not if the query has one, if the method is OPTIONS, or if the handler does not use the argument
         foreach list<string> row in ((
             ("plain", "POST", "/echo?action=opened"),
@@ -485,7 +522,7 @@ class RestHandlerStaticTargetTest inherits QUnit::Test {
             "body_action": False,
         }));
         # a name in the path is not the name of a stream method
-        check("plain", "POST", "/stream/records", NoClass);
+        check("plain", "POST", "/stream/records", NoLast);
     }
 
     rootPathTest() {
@@ -527,7 +564,7 @@ class RestHandlerStaticTargetTest inherits QUnit::Test {
         checkAnswer("plain", "POST", "/dispatch/opened", NotKnown);
         # such a class changes nothing for the others, and a private method with such a name does not count
         check("plain", "GET", "/private", expect("private", "get"));
-        check("plain", "GET", "/private/x", NoClass);
+        check("plain", "GET", "/private/x", NoLast);
     }
 
     handlerTest() {
