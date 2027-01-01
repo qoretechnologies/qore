@@ -92,6 +92,11 @@
 #define PROC_SUPER_MAGIC 0x9fa0
 #endif
 #endif
+#ifdef __APPLE__
+// for getattrlistat(), attrreference_t, ATTR_CMN_EXTENDED_SECURITY and fsobj_type_t / VLNK
+#include <sys/attr.h>
+#include <sys/vnode.h>
+#endif
 #include <map>
 #include <memory>
 #include <mutex>
@@ -13948,21 +13953,112 @@ int q_sandbox_pinned_has_acl(QoreSandboxManager& sm, const char* name, bool foll
         return -1;
     }
     if (pin.alias) {
+        // the pinned object is the alias descriptor itself; read its ACL from the open descriptor
+        // (no read permission is required on an already-open descriptor)
         return q_fd_has_acl(pin.dirfd, has_acl);
     }
-    // O_EVTONLY queries metadata without requiring read permission; O_NONBLOCK prevents blocking on FIFOs
-    // (on macOS O_EVTONLY alone still blocks in fifo_open() until a writer appears); O_NOCTTY avoids acquiring
-    // a controlling terminal; O_NOFOLLOW refuses a link swap when follow is true, O_SYMLINK opens a link itself
-    int flags = O_EVTONLY | O_NONBLOCK | O_NOCTTY | O_CLOEXEC | (follow ? O_NOFOLLOW : O_SYMLINK);
-    int fd;
+    // Read the ACL without opening the object.  Unlike Linux O_PATH, macOS open(O_EVTONLY) still enforces
+    // read permission (EACCES on a mode-0000 file even for the owner), so a plain file with no read access
+    // could not be queried.  getattrlistat() reads the extended-security attribute directly: it stays relative
+    // to the pinned directory descriptor (no unchecked full-path lookup) and needs no read permission.  The
+    // extended-security attribute carries a kauth_filesec blob whose layout (magic, two 16-byte GUIDs, then the
+    // kauth_acl entry count) is stable on disk and in the getattrlist ABI; the KERNEL-only struct definitions
+    // are not available in userspace, so the fixed offsets below are read explicitly and guarded by the magic.
+    static const unsigned KFS_MAGIC = 0x012cc16dU;          // KAUTH_FILESEC_MAGIC
+    static const unsigned KFS_NOACL = 0xffffffffU;          // KAUTH_FILESEC_NOACL (acl_entrycount sentinel)
+    static const size_t KFS_ENTRYCOUNT_OFF = 36;            // magic(4) + fsec_owner(16) + fsec_group(16)
+    struct attrlist al;
+    memset(&al, 0, sizeof(al));
+    al.bitmapcount = ATTR_BIT_MAP_COUNT;
+    // ATTR_CMN_RETURNED_ATTRS tells us exactly which attributes the filesystem returned (so an unsupported
+    // extended-security attribute is distinguished from an empty one); it is always returned first
+    al.commonattr = ATTR_CMN_RETURNED_ATTRS | ATTR_CMN_OBJTYPE | ATTR_CMN_EXTENDED_SECURITY;
+    // FSOPT_NOFOLLOW: never follow the leaf.  When follow is true and the leaf is now a symbolic link, the
+    // object was replaced after it was pinned: refuse with ELOOP (matching the Linux O_NOFOLLOW branch and the
+    // previous O_NOFOLLOW open).  When follow is false, report the link's own extended security (as O_SYMLINK did).
+    char buf[8192];
+    int rc;
     do {
-        fd = qore_move_internal_descriptor(openat(pin.dirfd, pin.leaf.c_str(), flags));
-    } while (fd < 0 && errno == EINTR);
-    if (fd < 0) {
+        rc = getattrlistat(pin.dirfd, pin.leaf.c_str(), &al, buf, sizeof(buf), FSOPT_NOFOLLOW);
+    } while (rc < 0 && errno == EINTR);
+    if (rc < 0) {
+        // a filesystem that does not support the extended-security attribute has no ACL; any other error
+        // (permissions on the directory, I/O, a vanished entry) propagates
+        if (errno == ENOTSUP || errno == EOPNOTSUPP) {
+            has_acl = false;
+            return 0;
+        }
         return -1;
     }
-    ON_BLOCK_EXIT(close, fd);
-    return q_fd_has_acl(fd, has_acl);
+    // walk the fixed-field region in bitmap order, guided by the returned-attributes set; any field
+    // we cannot read within the returned length, or a rights answer we cannot parse, is an error
+    const char* p = buf;
+    uint32_t total;
+    memcpy(&total, p, sizeof(total));
+    p += sizeof(total);
+    // the length must at least cover itself and the returned-attributes set, and fit the buffer
+    if (total < sizeof(total) + sizeof(attribute_set_t) || total > sizeof(buf)) {
+        errno = EIO;
+        return -1;
+    }
+    attribute_set_t returned;
+    memcpy(&returned, p, sizeof(returned));
+    p += sizeof(returned);
+    // the result never depends on the caller's initial value: default to "no ACL" (also the answer
+    // when no extended security is reported); an answer we cannot read is an error below, not "no ACL"
+    has_acl = false;
+    fsobj_type_t objtype = VNON;
+    if (returned.commonattr & ATTR_CMN_OBJTYPE) {
+        if (p + sizeof(objtype) > buf + total) {
+            errno = EIO;
+            return -1;
+        }
+        memcpy(&objtype, p, sizeof(objtype));
+        p += sizeof(objtype);
+    } else if (follow) {
+        // without the object type the swapped-link check cannot be made
+        errno = EIO;
+        return -1;
+    }
+    if (follow && objtype == VLNK) {
+        // the object was replaced by a link after it was pinned
+        errno = ELOOP;
+        return -1;
+    }
+    if (returned.commonattr & ATTR_CMN_EXTENDED_SECURITY) {
+        if (p + sizeof(attrreference_t) > buf + total) {
+            errno = EIO;
+            return -1;
+        }
+        // attr_dataoffset is relative to the attribute reference's own position in the buffer
+        const char* sec_ref_pos = p;
+        attrreference_t sec_ref;
+        memcpy(&sec_ref, p, sizeof(sec_ref));
+        p += sizeof(sec_ref);
+        if (sec_ref.attr_length != 0) {
+            // attr_length == 0 means no ACL; validate the blob in integers before forming a pointer:
+            // long enough for the entry count, a non-negative offset, and wholly within the length
+            if (sec_ref.attr_length < KFS_ENTRYCOUNT_OFF + sizeof(uint32_t)
+                || sec_ref.attr_dataoffset < 0
+                || (uint64_t)(sec_ref_pos - buf) + (uint64_t)sec_ref.attr_dataoffset
+                    + sec_ref.attr_length > total) {
+                errno = EIO;
+                return -1;
+            }
+            const char* blob = sec_ref_pos + sec_ref.attr_dataoffset;
+            uint32_t magic;
+            memcpy(&magic, blob, sizeof(magic));
+            if (magic != KFS_MAGIC) {
+                errno = EIO;
+                return -1;
+            }
+            uint32_t entrycount;
+            memcpy(&entrycount, blob + KFS_ENTRYCOUNT_OFF, sizeof(entrycount));
+            // zero entries counts as none, matching q_apple_check_acl_result()
+            has_acl = (entrycount != KFS_NOACL && entrycount > 0);
+        }
+    }
+    return 0;
 #else
     // other platforms: perform the same sandbox-pinned existence check as hstat(), then return false
     struct stat sbuf;

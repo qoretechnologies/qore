@@ -356,6 +356,7 @@ qore_ci_suite "mongodb module C++ tests" gosu qore:qore env \
 qore_ci_start_stack_capture qore
 qore_ci_suite "Qore tests (run_tests.sh)" gosu qore:qore env \
     QORE_TEST_RETRY_FLAKY=1 \
+    QORE_TEST_RETRY_ARTIFACT="${QORE_SRC_DIR}/passed-on-retry.txt" \
     QORE_DEBUG_BINARY="${QORE_DEBUG_BINARY}" \
     QORE_RELEASE_BINARY="${QORE_RELEASE_BINARY}" \
     QORE_BINARY="${QORE_BINARY}" \

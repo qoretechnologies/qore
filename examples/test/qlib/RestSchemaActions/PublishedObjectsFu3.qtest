@@ -562,19 +562,23 @@ code sub make_inner_reader(string a) {
         {
             on_exit DataProviderActionCatalog::dbgSetTrustedDeferredHostStart(NOTHING);
             # getActions(outer_app, False) triggers the lazy worker -> inner_reader() -> start() failure;
-            # inner_reader() gets the error as any reader whose job cannot run does, and doInit() records it as the
-            # error of the outer registration, whose callback did not handle it
-            sb.callFunction("read_app", outer_app);
+            # inner_reader() gets the error as any reader whose job cannot run does, and the outer registration
+            # stays pending without recording an initialization failure (cabbe5e627)
+            assertEq((), sb.callFunction("read_app", outer_app) ?? ());
             assertEq(1, start_calls, "overridden start() was invoked once");
             hash<string, string> failures = map {$1.app: $1.error},
                 DataProviderActionCatalog::getInitializationFailures();
-            assertEq("DATA-PROVIDER-LAZY-INIT-ERROR", failures{outer_app});
+            assertEq(NOTHING, failures{outer_app});
             # the inner registration did not run, so it did not fail: the next reader runs it (qore#8970)
             assertEq(NOTHING, failures{inner_app});
-            assertEq(("inner-act",), map $1.action, DataProviderActionCatalog::getActions(inner_app, False));
             assertEq(0, DataProviderActionCatalog::dbgGetTrustedDeferredHostJobCount(),
                 "no stale N2 jobs left after start() failure");
         }
+        # with a working start(), the next request runs the pending outer registration and registers outer-act
+        assertEq(("outer-act",), map $1.action, sb.callFunction("read_app", outer_app));
+        assertEq(("inner-act",), map $1.action, DataProviderActionCatalog::getActions(inner_app, False));
+        assertEq(0, DataProviderActionCatalog::dbgGetTrustedDeferredHostJobCount(),
+            "no stale N2 jobs left after pending outer_app runs");
 
         # 2. After clearing the override, a fresh re-entrant pair succeeds cleanly with zero leaked state
         string outer_app2 = registerTempApp("N2OuterOk");

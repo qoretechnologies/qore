@@ -199,8 +199,8 @@ string str = \"a\";
 auto untyped = \"a\";
 int unassigned;
 int assigned = 2;
-printf(\"negative index: %s\\n\", result(int sub () { return t_int(\\li[-1]); }));
-printf(\"negative index, optional reference: %s\\n\", result(int sub () { return t_int_or_nothing(\\li[-1]); }));
+printf(\"negative index: %s\\n\", result(int sub () { return t_int(\\li[-2]); }));
+printf(\"negative index, optional reference: %s\\n\", result(int sub () { return t_int_or_nothing(\\li[-2]); }));
 printf(\"undeclared member: %s\\n\", result(int sub () { return t_int(\\declared.missing); }));
 # the member does not exist when the argument is checked; it must not be created by the check, and the call assigns it
 printf(\"member not yet set: %s\\n\", result(int sub () { return t_int(\\no_members.missing); }));

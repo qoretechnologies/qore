@@ -43,7 +43,7 @@ class RecordingDefaultsClient inherits RestClientIo::RestClientIo {
 }
 
 #! A default value whose check waits until its thread is cancelled, or fails with the given error
-/** The type of a date asks the value for its type code when it checks it, which calls the method of this class
+/** The base64url binary type asks the value for its type code when it checks it, which calls the method of this class
 */
 class StoppedDefault {
     public {
@@ -323,7 +323,7 @@ public class GoogleSchemaDefaultsTest inherits QUnit::Test {
                         "properties": {
                             "at": {
                                 "type": "string",
-                                "format": "date-time",
+                                "format": "byte",
                                 "description": "test",
                                 "default": value,
                             },
