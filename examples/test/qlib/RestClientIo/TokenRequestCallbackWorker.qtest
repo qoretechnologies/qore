@@ -102,6 +102,8 @@ class TokenRequestCallbackWorkerTest inherits QUnit::Test {
         assertEq({"token": "token-1", "on_worker": True}, getTokenInCallback(new RestClientIo({
             "url": "http://127.0.0.1:1",
             "timeout": Limit,
+            # only the token request of the test is made, and none by the constructor
+            "skip_login": True,
             "oauth2_grant_type": "client_credentials",
             "oauth2_sealed_credentials": new SealedOAuth2Credentials({
                 "client_id": "id",
@@ -119,6 +121,8 @@ class TokenRequestCallbackWorkerTest inherits QUnit::Test {
         RestClientIo client({
             "url": "http://127.0.0.1:1",
             "timeout": Limit,
+            # only the token request of the test is made, and none by the constructor
+            "skip_login": True,
             "oauth2_grant_type": "client_credentials",
             "oauth2_client_id": "id",
             "oauth2_client_secret": "invented-secret",

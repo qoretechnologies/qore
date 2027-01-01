@@ -72,6 +72,12 @@ const Part = "0123456789";
 #! The body of the slow response
 const SlowBody = strmul(Part, Pauses);
 
+#! The header of a response whose parts are given to a receive callback as they arrive, with every HTTP version
+/** This is so for an event stream, and for a chunked body, which only HTTP/1.1 has; any other body is given to the
+    callback in one piece at its end
+*/
+const PartsHdr = {"Content-Type": "text/event-stream"};
+
 #! The HTTP versions
 const Versions = ("1.1", "2", "3");
 
@@ -150,7 +156,7 @@ class ProgressHandler inherits AbstractHttpRequestHandler {
                     AutoLock al(m);
                     silent_us{key} = clock_get_monotonic_us();
                     return binary(Part);
-                }), rhdr);
+                }), PartsHdr);
 
             case "/none":
                 hold.waitForZero(Guard);
@@ -165,7 +171,7 @@ class ProgressHandler inherits AbstractHttpRequestHandler {
                 return makeResponse(200, new ClosureBody(*binary sub () {
                     auto v = q.get(Guard);
                     return v.typeCode() == NT_BINARY ? v : NOTHING;
-                }), rhdr);
+                }), PartsHdr);
             }
 
             case "/busy":
@@ -174,7 +180,7 @@ class ProgressHandler inherits AbstractHttpRequestHandler {
                         return binary(Part);
                     }
                     return busy.waitForZero(100ms) ? binary(Part) : NOTHING;
-                }), rhdr);
+                }), PartsHdr);
 
             case "/upload":
                 return makeResponse(200, string(readSlowly(cx."header-info")), rhdr);
@@ -453,7 +459,7 @@ public class HttpClientProgressTimeoutTest inherits QUnit::Test {
                 "data": "text",
             });
             on_exit client.disconnect();
-            return client.get("/slow");
+            return client.get("/slow").body;
         });
         map checkSlow($1.key, SlowBody, $1.value), results.pairIterator();
     }
@@ -529,9 +535,10 @@ public class HttpClientProgressTimeoutTest inherits QUnit::Test {
         on_exit listener.close();
         HTTPClient client({"url": listener.getUrl(), "timeout": Limit, "connect_timeout": Guard});
         client.setHttp2Mode("h2c");
-        on_exit client.disconnect();
         hash<string, hash<auto>> results = runEach(("client", "server"), auto sub (string key) {
             if (key == "client") {
+                # the server's side ends when the client has closed its connection
+                on_exit client.disconnect();
                 return string(client.send(binary(strmul("x", size)), "POST", "/", NOTHING, True).body);
             }
             RawHttp2TestServer::RawHttp2Connection conn = listener.accept(Guard);
