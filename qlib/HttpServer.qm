@@ -44,7 +44,7 @@
 %enable-debug
 
 module HttpServer {
-    version = "1.47";
+    version = "1.48";
     desc = "HttpServer module for a multi-threaded HTTP server";
     author = "David Nichols <david@qore.org>";
     url = "http://qore.org";
@@ -609,6 +609,12 @@ log("started listener on %s", lh.desc);
     See @subpage http_relnotes "HttpServer Module Release Notes" for the changes in each version.
 */
 /** @page http_relnotes HttpServer Module Release Notes
+
+    @section http1_48 HttpServer 1.48
+    - a request for whose path the regular expression of a handler gives no result (a \c REGEX-ERROR exception) is
+      served by the other handlers and the default handler instead of ending with an error; the new method
+      @ref HttpServer::HttpServer::handlerPathFailed() "handlerPathFailed()" is called once for each such handler and
+      logs its name
 
     @section http1_47 HttpServer 1.47
     - added @ref HttpServer::HttpServer::setLogCallback() "HttpServer::setLogCallback()": the messages of the server's
@@ -2354,10 +2360,11 @@ public class HttpServer inherits HttpServer::AbstractLogger {
 
         #! Gate protecting listener map and listener lifecycle operations
         /** @anchor httpserver_lock_pin
-            Every method of \c HttpServer, \c HttpListener, \c DynamicHttpHandlerList, \c ResponseAfterSendNotifier,
-            \c SseEventSourceRun, \c DedicatedConnectionHolder, and \c ExternalConnectionKeeper that takes a member
-            lock (\c lm, \c fast_routes_lock, \c response_filter_lock, \c stop_m, \c m, \c dhl) or waits/broadcasts
-            on a member \c Condition
+            Every method of \c HttpServer, \c HttpListener, \c HttpHandlerList, \c DynamicHttpHandlerList,
+            \c ResponseAfterSendNotifier, \c SseEventSourceRun, \c DedicatedConnectionHolder, and
+            \c ExternalConnectionKeeper that takes a member lock (\c lm, \c fast_routes_lock,
+            \c response_filter_lock, \c stop_m, \c m, \c dhl,
+            \c path_failure_lock) or waits/broadcasts on a member \c Condition
             (\c stop_cond, \c cond) or \c WaitGroup (\c c, \c cThreads, \c dThreads) pins the synchronization object
             in a local variable first and releases through a scope guard (\c AutoGate, \c AutoLock, \c AutoReadLock,
             \c AutoWriteLock) or through the local pin:
@@ -2777,6 +2784,9 @@ if (!server.acceptsHttpMethod("PROPFIND")) {
     *HandlerInfo findGlobalHandler(hash<auto> hdr, *reference<string> root_path) {
         int score = 0;
         *HandlerInfo hi = handlers.findHandler(hdr, \score, False, \root_path);
+        if (handlers.path_failures) {
+            reportPathFailures(handlers);
+        }
         # the full path searches the dynamic handlers too, unless a permanent handler matched the path, and a dynamic
         # handler takes the request from a permanent one that matched less or from the default handler: a request that
         # one could serve is left to the full path (qore#9063)
@@ -2787,6 +2797,21 @@ if (!server.acceptsHttpMethod("PROPFIND")) {
             hi = defaultHandler;
         }
         return hi;
+    }
+
+    #! Calls handlerPathFailed() for each handler of the list that is not reported yet
+    /** @param list the handlers of the server or of a listener; its lock must not be held
+    */
+    reportPathFailures(HttpHandlerList list) {
+        foreach HandlerInfo hi in (list.takePathFailures()) {
+            try {
+                handlerPathFailed(hi.name, hi.obj);
+            } catch (hash<ExceptionInfo> ex) {
+                # the error is not that of the request
+                logErrorIntern("handler %y: the report about its path failed: %s: %s", hi.name, get_ex_pos(ex),
+                    log_get_masked_exception_summary(ex));
+            }
+        }
     }
 
     #! Returns the calls of the server that its listeners use internally (qore#7011)
@@ -2942,11 +2967,17 @@ if (!server.acceptsHttpMethod("PROPFIND")) {
             return;
         }
         hi = handlers.findHandler(hdr, \score, False, \root_path);
+        if (handlers.path_failures) {
+            reportPathFailures(handlers);
+        }
         # the dynamic handlers are searched only if there are any: a server without them does not take their lock and
         # pass the references of the call for each request (qore#5759); a dynamic handler that is set while this
         # request runs serves the requests that read it as set
         if (score < 3 && dhandlers.handlers) {
             *HandlerInfo dhi = dhandlers.findHandler(hdr, \score, \dhh, \root_path);
+            if (dhandlers.path_failures) {
+                reportPathFailures(dhandlers);
+            }
             if (dhi) {
                 hi = dhi;
             }
@@ -7113,6 +7144,25 @@ http.setListenerLogOptionsID(0, HttpServer::LLO_RECV_HEADERS | HttpServer::LLO_S
         } catch () {
             # a logging failure is not the server's (see above)
         }
+    }
+
+    #! Called when the regular expression of a handler's path gave no result for the path of a request
+    /** The regular expression engine ends a match that exceeds a limit of the engine or of the expression with a
+        \c REGEX-ERROR exception.  The handler does not get such a request: the search goes on with the other handlers
+        and the default handler.
+
+        The method is called once for each handler that is set, for the first such request, in the thread that searches
+        the handler.  It logs an error with the name of the handler; a subclass can reimplement it to tell the owner of
+        the handler.  An exception is logged and does not end the request.
+
+        @param name the name of the handler
+        @param handler the handler
+
+        @since %HttpServer 1.48
+    */
+    handlerPathFailed(string name, HttpServer::AbstractHttpRequestHandler handler) {
+        logErrorIntern("handler %y: the regular expression of its path gave no result for a request: the handler does "
+            "not get requests for which this happens; this is logged once", name);
     }
 
     #! called to log error information to the registered error log code
@@ -14466,7 +14516,11 @@ public class HttpListener inherits Qore::Socket, HttpServer::HttpListenerInterfa
     }
 
     *HandlerInfo findHandler(hash<auto> hdr, reference<int> score, bool finalv = False, *reference<string> root_path) {
-        return handlers.findHandler(hdr, \score, finalv, \root_path);
+        *HandlerInfo hi = handlers.findHandler(hdr, \score, finalv, \root_path);
+        if (handlers.path_failures) {
+            serv.reportPathFailures(handlers);
+        }
+        return hi;
     }
 
     bool hasHandlers() {
@@ -23219,6 +23273,10 @@ class HandlerInfo {
         #! True if the handler decides for each request whether it reads the body itself, decided when the handler is
         #! set from its class (see DeferredRequestBody::handlerDecides())
         bool decides_body;
+        #! True if the regular expression engine gave up on the path of a request
+        bool path_failed;
+        #! True if that was reported (see HttpHandlerList::takePathFailures())
+        bool path_failure_reported;
     }
 
     #! Creates the object from the parameters
@@ -23252,8 +23310,20 @@ class HandlerInfo {
 
     #! called when matching a request; returns a code giving the match level; 0 = no match, 1 = only the Content-Type matches, 2 = special header matches, 3 = URL matches
     int matchRequest(hash<auto> hdr, int score) {
-        if (path_re && hdr.path && path_re.match(hdr.path)) {
-            return 3;
+        if (path_re && hdr.path) {
+            try {
+                if (path_re.match(hdr.path)) {
+                    return 3;
+                }
+            } catch (hash<ExceptionInfo> ex) {
+                # every other error, such as the end of a canceled thread or a limit of the caller, ends the request
+                if (ex.err != "REGEX-ERROR") {
+                    rethrow;
+                }
+                # it is not known if the path matches: the handler does not get the request, also not for its headers
+                path_failed = True;
+                return 0;
+            }
         }
         # the case where isregex is False was already handled by HttpHandlerList::findHandler using TreeMap
         # we get here only if the path does not match
@@ -23288,6 +23358,36 @@ class HttpHandlerList {
     public {
         hash<string, HandlerInfo> handlers;
         TreeMap treeMap();
+        #! True if a search found a handler whose path failed and that was not reported
+        bool path_failures;
+    }
+
+    private {
+        #! for the report of the handlers whose path failed; no other lock is taken and no code is called with it
+        Mutex path_failure_lock();
+        #! the handlers to report
+        *list<HandlerInfo> path_failure_list;
+    }
+
+    #! Notes a handler whose path failed, once for each handler
+    private notePathFailure(HandlerInfo hi) {
+        # pinned for the scope: see @ref httpserver_lock_pin
+        Mutex lock_pin = path_failure_lock;
+        AutoLock al(lock_pin);
+        if (!hi.path_failure_reported) {
+            hi.path_failure_reported = True;
+            push path_failure_list, hi;
+            path_failures = True;
+        }
+    }
+
+    #! Returns the handlers whose path failed, each of them in one call only; call it without the lock of the list
+    list<HandlerInfo> takePathFailures() {
+        # pinned for the scope: see @ref httpserver_lock_pin
+        Mutex lock_pin = path_failure_lock;
+        AutoLock al(lock_pin);
+        path_failures = False;
+        return remove path_failure_list ?? ();
     }
 
     /*
@@ -23416,6 +23516,9 @@ class HttpHandlerList {
         # this runs for each request whose path is no key of the tree map (qore#5759)
         foreach HandlerInfo hi in (handlers.values()) {
             int scr = hi.matchRequest(hdr, score);
+            if (!scr && hi.path_failed && !hi.path_failure_reported) {
+                notePathFailure(hi);
+            }
             #printf("findHandler() path: %s ct: %y %y score: %d (regex: %y)\n", hdr.path, hdr."content-type", hi.name,
             #    scr, hi.isregex);
             if (scr > score) {
