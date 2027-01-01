@@ -312,6 +312,7 @@ public class ConnectionClientLimitsTest inherits QUnit::Test {
         check(client, conn, Limit, "higher", {Opt: Large * 2});
         check(client, conn, Limit, "no maximum", {Opt: 0});
         check(client, conn, Limit, "no value", {Opt: NOTHING});
+        check(client, conn, Limit, "not a number", {Opt: @nan@});
     }
 
     holderTest(string client) {
@@ -453,6 +454,18 @@ public class ConnectionClientLimitsTest inherits QUnit::Test {
             config += {"opts": h.opts, "limits": {h.opt: Limit}};
             assertEq(Limit, create_object(h.cls, config).getConnectionOptions(){h.opt}, h.cls);
             assertEq(Limit, create_object(h.cls, config).getConnectionOptions({h.opt: Large}){h.opt}, h.cls);
+            # a value that no comparison finds higher or lower
+            foreach auto value in ((@nan@, @nan@n)) {
+                string label = sprintf("%s: %s %y", h.cls, value.type(), value);
+                assertEq(Limit, get(NOTHING, Limit, {h.opt: value}), label);
+                assertEq(Limit, create_object(h.cls, config).getConnectionOptions({h.opt: value}){h.opt}, label);
+            }
+            # a negative number is left for the client, which refuses it; an IMAP connection makes its client without
+            # the runtime options
+            assertEq(-1, create_object(h.cls, config).getConnectionOptions({h.opt: -1}){h.opt}, h.cls);
+            if (h.cls != "SeenImapConnection") {
+                assertThrows(h.err, get, (NOTHING, Limit, {h.opt: -1}), h.cls + ": negative runtime option");
+            }
             # the client refuses these values with a limit too
             assertThrows(h.err, get, ({h.opt: 0}, Limit), h.cls + ": 0");
             assertThrows(h.err, get, ({h.opt: -1}, Limit), h.cls + ": negative");
@@ -484,6 +497,7 @@ public class ConnectionClientLimitsTest inherits QUnit::Test {
         assertEq(Limit - 1, conn.subtypeOptions(info(Limit - 1)){Opt}, "a lower default");
         assertEq(Limit, conn.subtypeOptions(info(), {Opt: Large}){Opt}, "a higher value of the caller");
         assertEq(Limit - 1, conn.subtypeOptions(info(), {Opt: Limit - 1}){Opt}, "a lower value of the caller");
+        assertEq(-1, conn.subtypeOptions(info(), {Opt: -1}){Opt}, "a negative value: the client refuses it");
         config += {"opts": {"max_redirects": 3, Opt: Large}};
         assertEq(Limit, new SubtypeConnection(config).subtypeOptions(info()){Opt}, "a higher value of the connection");
         # runtime options of an asynchronous client
@@ -492,9 +506,10 @@ public class ConnectionClientLimitsTest inherits QUnit::Test {
             assertEq(Limit, SeenOptions::opts{Opt}, "runtime option of an asynchronous client");
         }
         # options that are given to the data provider directly
-        foreach auto value in ((Large, 0, NOTHING)) {
+        foreach auto value in ((Large, 0, NOTHING, @nan@, "NaN", "x")) {
             conn.getDataProvider("sub", {Opt: value});
             assertEq(Limit, SeenOptions::opts{Opt}, sprintf("given %y", value));
+            assertEq(Limit, conn.subtypeOptions(info(Large), {Opt: value}){Opt}, sprintf("subtype option %y", value));
         }
         conn.getDataProvider("sub", {"max_redirects": 1});
         assertEq({"max_redirects": 1}, SeenOptions::opts, "only given options are lowered here");

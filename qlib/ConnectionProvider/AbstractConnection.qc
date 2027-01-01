@@ -3387,6 +3387,8 @@ constructor(hash<auto> config) : RestConnection(config) {
         @note
         - a limit has the meaning of its option: \c max_response_body_size limits a body that is received into memory as
           a whole, not one that is read piece by piece from a stream
+        - the client of a data provider subtype that uses another protocol is not limited by an option that the
+          connection's scheme does not declare, as there can be no limit for it
         - a token request with sealed OAuth2 credentials is not limited: the object with the credentials makes it, with
           settings of its own, at the token server that the credentials name; neither are the token requests with which
           clients for the cloud services of Azure and Google exchange their own credentials, nor the requests to the
@@ -3457,7 +3459,8 @@ constructor(hash<auto> config) : RestConnection(config) {
     }
 
     #! Returns the lower of an option's value and its limit
-    /** A value that is no size, such as a negative number, is returned as it is: the client refuses it
+    /** A negative number is returned as it is: the client refuses it.  A value that cannot be compared with the limit
+        (\c NaN) gives the limit.
     */
     private:internal auto getLimitedValue(string opt, auto value) {
         *number size;
@@ -3465,13 +3468,9 @@ constructor(hash<auto> config) : RestConnection(config) {
             case NT_INT:
             case NT_FLOAT:
             case NT_NUMBER:
-                size = value.toNumber();
-                break;
+            # a client can convert text to a number; text without a number is 0
             case NT_STRING:
-                # a client can convert a number that is given as text
-                if (value =~ /^\s*[-+]?[0-9.]/) {
-                    size = value.toNumber();
-                }
+                size = value.toNumber();
                 break;
         }
         if (!exists size) {
@@ -3483,7 +3482,8 @@ constructor(hash<auto> config) : RestConnection(config) {
             *int zero = getZeroSizeMeaningImpl(opt);
             return exists zero && (!zero || zero > limit) ? limit : value;
         }
-        return size > limit ? limit : value;
+        # not "size > limit": every comparison with NaN is false
+        return size <= limit ? value : limit;
     }
 
     #! Gives a new client the limits of the connection's creator, which it keeps
@@ -4060,7 +4060,10 @@ constructor(hash<auto> config) : RestConnection(config) {
     }
 
     #! Returns options for each data provider subtype
-    /** A size option has at most the limit that the connection's creator gave for it; see getClientLimits()
+    /** A size option has at most the limit that the connection's creator gave for it; see getClientLimits().  An option
+        that has a limit but neither a value nor a declared default is left out, as the limit could be higher than the
+        client's own default: if the client has no limit of its own without the option, the connection class adds it
+        with <tt>limitClientOptions(opts, True)</tt>
 
         @param subtype_options subtype option descriptions
         @param constructor_options any additional constructor options required by the data provider
