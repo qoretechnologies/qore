@@ -1094,7 +1094,7 @@ public class ModelRegistry {
         @param version_id the version ID to tag
         @param tag_name the tag to apply
 
-        @throw ML-REGISTRY-ERROR if the version is not found
+        @throw ML-REGISTRY-ERROR if the version is not found or the tag name is empty, \c ".", or \c ".."
     */
     nothing tag(string name, string version_id, string tag_name) {
         backend.tag(name, version_id, tag_name);
@@ -1105,7 +1105,7 @@ public class ModelRegistry {
         @param version_id the version ID
         @param tag_name the tag to remove
 
-        @throw ML-REGISTRY-ERROR if the version is not found
+        @throw ML-REGISTRY-ERROR if the version is not found or the tag name is empty, \c ".", or \c ".."
     */
     nothing untag(string name, string version_id, string tag_name) {
         backend.untag(name, version_id, tag_name);

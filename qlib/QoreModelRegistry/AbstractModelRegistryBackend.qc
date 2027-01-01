@@ -539,7 +539,7 @@ public class AbstractModelRegistryBackend {
         @param version_id the version ID to tag
         @param tag_name the tag to apply
 
-        @throw ML-REGISTRY-ERROR if the version is not found
+        @throw ML-REGISTRY-ERROR if the version is not found or the tag name is invalid (see @ref validateTagName())
     */
     abstract nothing tag(string name, string version_id, string tag_name);
 
@@ -548,7 +548,7 @@ public class AbstractModelRegistryBackend {
         @param version_id the version ID
         @param tag_name the tag to remove
 
-        @throw ML-REGISTRY-ERROR if the version is not found
+        @throw ML-REGISTRY-ERROR if the version is not found or the tag name is invalid (see @ref validateTagName())
     */
     abstract nothing untag(string name, string version_id, string tag_name);
 
@@ -657,6 +657,41 @@ public class AbstractModelRegistryBackend {
             throw "ML-REGISTRY-ERROR",
                 sprintf("invalid tenant_id '%s': must contain only alphanumeric "
                     "characters, hyphens, and underscores", tid);
+        }
+    }
+
+    #! Validates an artifact name as the name of a file in a package
+    /** @param artifact_name the artifact name to validate
+
+        @throw ML-REGISTRY-ERROR if the name is empty, \c ".", or \c "..", or has a path separator
+
+        @since QoreModelRegistry 1.5
+    */
+    static nothing validateArtifactName(string artifact_name) {
+        if (!artifact_name.val()) {
+            throw "ML-REGISTRY-ERROR", "artifact name must not be empty";
+        }
+        if (artifact_name == "." || artifact_name == ".." || artifact_name =~ /[\\\/]/) {
+            throw "ML-REGISTRY-ERROR", sprintf("invalid artifact name '%s': path separators and traversal segments are "
+                "not allowed", artifact_name);
+        }
+    }
+
+    #! Validates a tag name
+    /** A tag can have any other character, also \c "/".
+
+        @param tag_name the tag name to validate
+
+        @throw ML-REGISTRY-ERROR if the name is empty, \c ".", or \c "..", which cannot be a segment of a path
+
+        @since QoreModelRegistry 1.5
+    */
+    static nothing validateTagName(string tag_name) {
+        if (!tag_name.val()) {
+            throw "ML-REGISTRY-ERROR", "tag name must not be empty";
+        }
+        if (tag_name == "." || tag_name == "..") {
+            throw "ML-REGISTRY-ERROR", sprintf("invalid tag name '%s': it cannot be a segment of a path", tag_name);
         }
     }
 }

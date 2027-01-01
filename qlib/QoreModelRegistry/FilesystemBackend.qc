@@ -87,6 +87,7 @@ public class FilesystemBackend inherits AbstractModelRegistryBackend {
             hash<ModelVersionInfo> metadata) {
         AbstractModelRegistryBackend::validateModelName(name);
         AbstractModelRegistryBackend::validateVersionId(metadata.version_id);
+        map AbstractModelRegistryBackend::validateTagName($1), metadata.tags;
         string version_id = metadata.version_id;
         string ext = metadata.format ?? "qml";
         if (!metadata.artifacts) {
@@ -135,7 +136,7 @@ public class FilesystemBackend inherits AbstractModelRegistryBackend {
             binary artifact, hash<ModelArtifactInfo> metadata) {
         AbstractModelRegistryBackend::validateModelName(name);
         AbstractModelRegistryBackend::validateVersionId(version_id);
-        validateArtifactName(artifact_name);
+        AbstractModelRegistryBackend::validateArtifactName(artifact_name);
         string model_dir = getModelDir(name);
         hash<ModelVersionInfo> version_meta = getVersionMetadata(name, version_id);
 
@@ -207,7 +208,7 @@ public class FilesystemBackend inherits AbstractModelRegistryBackend {
     binary loadNamedArtifact(string name, string version_id, string artifact_name) {
         AbstractModelRegistryBackend::validateModelName(name);
         AbstractModelRegistryBackend::validateVersionId(version_id);
-        validateArtifactName(artifact_name);
+        AbstractModelRegistryBackend::validateArtifactName(artifact_name);
         if (artifact_name == "model") {
             return loadArtifact(name, version_id);
         }
@@ -284,6 +285,7 @@ public class FilesystemBackend inherits AbstractModelRegistryBackend {
     nothing tag(string name, string version_id, string tag_name) {
         AbstractModelRegistryBackend::validateModelName(name);
         AbstractModelRegistryBackend::validateVersionId(version_id);
+        AbstractModelRegistryBackend::validateTagName(tag_name);
         string model_dir = getModelDir(name);
         index_mutex.lock();
         on_exit index_mutex.unlock();
@@ -311,6 +313,7 @@ public class FilesystemBackend inherits AbstractModelRegistryBackend {
     nothing untag(string name, string version_id, string tag_name) {
         AbstractModelRegistryBackend::validateModelName(name);
         AbstractModelRegistryBackend::validateVersionId(version_id);
+        AbstractModelRegistryBackend::validateTagName(tag_name);
         string model_dir = getModelDir(name);
         index_mutex.lock();
         on_exit index_mutex.unlock();
@@ -662,19 +665,6 @@ public class FilesystemBackend inherits AbstractModelRegistryBackend {
     #! Private: returns the named-artifact directory for a version
     private string getVersionArtifactDir(string model_dir, string version_id) {
         return getVersionDir(model_dir, version_id) + DirSep + "artifacts";
-    }
-
-    #! Private: validates an artifact name as a package-local filename
-    private static nothing validateArtifactName(string artifact_name) {
-        if (!artifact_name.val()) {
-            throw "ML-REGISTRY-ERROR", "artifact name must not be empty";
-        }
-        if (artifact_name == "." || artifact_name == ".."
-                || artifact_name =~ /[\\\/]/) {
-            throw "ML-REGISTRY-ERROR",
-                sprintf("invalid artifact name '%s': path separators and traversal "
-                    "segments are not allowed", artifact_name);
-        }
     }
 
     #! Private: returns the effective base directory, scoped to tenant if applicable
