@@ -352,6 +352,9 @@ public class MutationObserverPgsqlTest inherits QUnit::Test {
         hash<SqlMutationEventInfo> out = obs.outcome();
         assertEq(SQL_MUTATION_OUTCOME_LOST_CONNECTION, out.outcome);
         assertTrue(out.replay_safe);
+        # the first statement is lost with the connection: the thread ends the transaction before it goes on
+        assertTrue(ds.currentThreadInTransaction());
+        ds.rollback();
         assertFalse(ds.currentThreadInTransaction());
 
         # the server really discarded the transaction: neither row survived

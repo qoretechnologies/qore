@@ -49,20 +49,18 @@ enum class minus_equals_lvalue_e {
     GENERIC,
 };
 
-// returns how the -= operator treats the given lvalue type and its dereferenced type
-minus_equals_lvalue_e get_minus_equals_lvalue_kind(const QoreTypeInfo* ti, const QoreTypeInfo* check_ti) {
+// returns how the -= operator treats the given lvalue type; for a reference the type that it refers to, as the
+// operation is made on the referenced lvalue
+minus_equals_lvalue_e get_minus_equals_lvalue_kind(const QoreTypeInfo* ti) {
     // a value of a type parameter has its bound, or a type known only at run time (qore#5774)
     if (const QoreTypeInfo* src = QoreTypeInfo::getTypeParameterSourceType(ti)) {
         ti = src;
     }
-    if (const QoreTypeInfo* src = QoreTypeInfo::getTypeParameterSourceType(check_ti)) {
-        check_ti = src;
-    }
-    if (QoreTypeInfo::isType(check_ti, NT_HASH)
-        || QoreTypeInfo::isType(check_ti, NT_OBJECT)
-        || QoreTypeInfo::isType(check_ti, NT_FLOAT)
-        || QoreTypeInfo::isType(check_ti, NT_NUMBER)
-        || QoreTypeInfo::isType(check_ti, NT_DATE)) {
+    if (QoreTypeInfo::isType(ti, NT_HASH)
+        || QoreTypeInfo::isType(ti, NT_OBJECT)
+        || QoreTypeInfo::isType(ti, NT_FLOAT)
+        || QoreTypeInfo::isType(ti, NT_NUMBER)
+        || QoreTypeInfo::isType(ti, NT_DATE)) {
         return minus_equals_lvalue_e::KEEP;
     }
     // if the lhs type is not one of the above types, there are 2 possibilities: the lvalue has no value, in which
@@ -116,12 +114,11 @@ int QoreMinusEqualsOperatorNode::parseInitImpl(QoreValue& val, QoreParseContext&
     // the parse-time checks are made on the plain type T of an or-nothing lvalue (*T): an operation that T refuses
     // can never succeed on *T; the error names the declared type, and the result type and the runtime operation
     // follow the declared type
-    const QoreTypeInfo* plain_ti = get_or_nothing_base_type(ti);
     const QoreTypeInfo* plain_check_ti = get_or_nothing_base_type(check_ti);
-    minus_equals_lvalue_e kind = get_minus_equals_lvalue_kind(ti, check_ti);
-    minus_equals_lvalue_e check_kind = (plain_ti == ti && plain_check_ti == check_ti)
+    minus_equals_lvalue_e kind = get_minus_equals_lvalue_kind(check_ti);
+    minus_equals_lvalue_e check_kind = plain_check_ti == check_ti
         ? kind
-        : get_minus_equals_lvalue_kind(plain_ti, plain_check_ti);
+        : get_minus_equals_lvalue_kind(plain_check_ti);
 
     if (check_kind == minus_equals_lvalue_e::INT) {
         if (check_lvalue_int(loc, ti, "-=")) {
@@ -144,7 +141,7 @@ int QoreMinusEqualsOperatorNode::parseInitImpl(QoreValue& val, QoreParseContext&
 
     // an lvalue that converts the integer (ex: softstring, softbool) is assigned the converted difference: the
     // generic operator, whose value, computed from the converted value, has no type known at parse time (qore#6304)
-    if (kind == minus_equals_lvalue_e::INT && qore_lvalue_converts_result(ti, NT_INT)) {
+    if (kind == minus_equals_lvalue_e::INT && qore_lvalue_converts_result(check_ti, NT_INT)) {
         kind = minus_equals_lvalue_e::GENERIC;
     }
     // an inferred type (ParseNode::hasInferredType()) is no fact about the lvalue's value, which decides at runtime

@@ -3987,6 +3987,12 @@ public:
     //! a class is always built again by qore_class_private::relinkCopiedAncestry(), whose rebuildAncestors() takes the
     //! reference for the nodes of the copy that need it
     std::atomic<bool> held_ref{false};
+    //! the class of the node holds a reference to the constants of the parent class (qore_class_private::const_refs)
+    //! for the Programs that share it; changed under the lock of the registry of ancestries, never copied; see
+    //! qore_class_private::holdParentData()
+    std::atomic<bool> holds_consts{false};
+    //! as \a holds_consts, for the static variables of the parent class (qore_class_private::data_refs)
+    std::atomic<bool> holds_data{false};
 
     DLLLOCAL BCNode(const QoreProgramLocation* loc, NamedScope* c, ClassAccess a) : loc(loc), cname(c), access(a),
             is_virtual(false), parameterized_parent_registered(false), parent_only(false) {
@@ -5343,6 +5349,20 @@ public:
     */
     mutable QoreReferenceCounter data_refs;
 
+    //! the next class whose constants have been released and whose references to those of its parent classes are to be
+    //! given back, and true while the class is in such a list; under the lock of the registry of ancestries
+    /** Links in the class itself, as the release allocates nothing (qore#7841) and is not recursive: a hierarchy can
+        be deeper than the stack of the thread; see releaseDataCascade()
+    */
+    mutable const qore_class_private* next_released_consts = nullptr;
+    mutable bool released_consts_listed = false;
+    //! as \a next_released_consts, for the static variables
+    mutable const qore_class_private* next_released_data = nullptr;
+    mutable bool released_data_listed = false;
+    //! true while the class holds references to the constants and static variables of each of its parent classes, and
+    //! each of these does too; see holdParentData(); under the lock of the registry of ancestries
+    mutable bool parent_data_held = false;
+
     unsigned num_methods, num_user_methods, num_static_methods, num_static_user_methods;
 
     // type information for the class, may not have a pointer to the same QoreClass
@@ -5751,6 +5771,73 @@ public:
     // add a base class to this class
     DLLLOCAL void addBaseClass(QoreClass* qc, bool virt);
 
+private:
+    //! See releaseConstantCascade() and releaseVariableCascade()
+    template <typename F, QoreReferenceCounter qore_class_private::*Count, std::atomic<bool> BCNode::*Holds,
+        const qore_class_private* qore_class_private::*Next, bool qore_class_private::*Listed>
+    DLLLOCAL void releaseDataCascade(F& release) {
+        bool holds = false;
+        // another thread can add nodes to a class whose ancestry is not final; such a class holds nothing
+        if (scl && ancestryFinal()) {
+            for (const BCNode* n : *scl) {
+                if ((n->*Holds).load(std::memory_order_acquire)) {
+                    holds = true;
+                    break;
+                }
+            }
+        }
+        if (!holds) {
+            release(*this);
+            return;
+        }
+        // the classes whose last reference was released, in the order in which this happened; a class is in one list
+        // only: a Program that is created from one whose data is being released references the constants and variables
+        // again, and can release them while another thread has the class in its list, which gives back the references
+        // to the parent classes then
+        const qore_class_private* first = nullptr;
+        const qore_class_private* last = nullptr;
+        auto append = [&first, &last](const qore_class_private* qc) {
+            if (qc->*Listed) {
+                return;
+            }
+            const_cast<qore_class_private*>(qc)->*Listed = true;
+            if (last) {
+                const_cast<qore_class_private*>(last)->*Next = qc;
+            } else {
+                first = qc;
+            }
+            last = qc;
+        };
+        std::unique_lock<std::mutex> al = lockAncestry();
+        append(this);
+        while (first) {
+            qore_class_private* qc = const_cast<qore_class_private*>(first);
+            first = qc->*Next;
+            if (!first) {
+                last = nullptr;
+            }
+            qc->*Next = nullptr;
+            qc->*Listed = false;
+            al.unlock();
+            release(*qc);
+            al.lock();
+            // a class at the top of the hierarchy has no parent classes; whoever releases the last reference gives the
+            // references back, if the class is referenced again
+            if (!qc->scl || (qc->*Count).reference_count()) {
+                continue;
+            }
+            qc->parent_data_held = false;
+            for (BCNode* n : *qc->scl) {
+                if ((n->*Holds).exchange(false, std::memory_order_acq_rel)
+                        && (n->sclass->priv->*Count).ROdereference()) {
+                    append(n->sclass->priv);
+                }
+            }
+        }
+    }
+
+public:
+
     // add a base class to this class with explicit access level
     DLLLOCAL void addBaseClass(QoreClass* qc, ClassAccess access, bool virt);
 
@@ -6037,15 +6124,87 @@ public:
         refs.ROreference();
     }
 
+    //! Makes the class hold the constants and static variables of its parent classes for the Programs that share it
+    /** A Program that shares the class reaches those of its parent classes at every level through it.  The class takes
+        one reference to the data of each direct parent class when the first other Program takes it, and so does each
+        parent class for its own ones, so that each class of a hierarchy is visited once, whatever the number of the
+        Programs and of their classes.  The references to the constants are given back when the constants of the class
+        are released, and the ones to the static variables when its static variables are.  The Program that declares the
+        class has the parent classes as long as it has the class, so they do not live longer than without this.
+
+        Not possible while the class can still get ancestors (ancestryFinal()), or if the data of a parent class has
+        been released already: the entry of the class in the class list holds the references then (see
+        QoreClassParentRefs).
+
+        The caller holds a reference to the constants and one to the static variables of the class.
+
+        @return true if the data of all parent classes that do not end with the process are held
+
+        @throw std::bad_alloc the references taken until then are kept; the next call continues
+    */
+    DLLLOCAL bool holdParentData() const;
+
+#ifdef DEBUG
+    //! Returns true if each ancestor of the class is the class of one of its nodes or an ancestor of one of these
+    /** holdParentData() relies on it; see there.  With the lock of the registry of ancestries
+    */
+    DLLLOCAL bool dbgParentsReachAncestors() const;
+#endif
+
+    //! Returns true if the class holds a reference to the constants of a parent class; see holdParentData()
+    DLLLOCAL bool holdsParentConstants() const {
+        // another thread can add nodes to a class whose ancestry is not final; such a class holds nothing
+        if (scl && ancestryFinal()) {
+            for (const BCNode* n : *scl) {
+                if (n->holds_consts.load(std::memory_order_acquire)) {
+                    return true;
+                }
+            }
+        }
+        return false;
+    }
+
+    //! Returns true for a static builtin class: its data, and that of its parent classes, ends with the process
+    /** A class that a binary module has not added to a namespace yet can become the class of a Program: a module can add
+        a subclass to a Program, from which other Programs import it, while the class itself still gets its base classes
+        (qore#7614).  Its data ends with that Program then.  The class is marked as the Program's before it is published
+        (see QoreNamespace::addSystemClass()), so the marks are read in the reverse order here.
+    */
+    DLLLOCAL bool endsWithProcess() const {
+        return reachable.load(std::memory_order_acquire) && type_owner.isTypeOwnerSystem();
+    }
+
+    //! Runs \a release for the class, whose last reference to the constants was released, and then for each parent
+    //! class whose last one this releases; see holdParentData()
+    /** Not recursive, and allocates nothing.  The caller references the class, whose list of ancestors references the
+        other ones.
+
+        @param release called with each class without a lock; it can run code
+    */
+    template <typename F>
+    DLLLOCAL void releaseConstantCascade(F release) {
+        releaseDataCascade<F, &qore_class_private::const_refs, &BCNode::holds_consts,
+            &qore_class_private::next_released_consts, &qore_class_private::released_consts_listed>(release);
+    }
+
+    //! As releaseConstantCascade(), for the static variables
+    template <typename F>
+    DLLLOCAL void releaseVariableCascade(F release) {
+        releaseDataCascade<F, &qore_class_private::data_refs, &BCNode::holds_data,
+            &qore_class_private::next_released_data, &qore_class_private::released_data_listed>(release);
+    }
+
     //! Releases references to the constants and static variables of the class, but none to the class itself
     /** The caller makes sure that the class exists; see deref() for the arguments
     */
     DLLLOCAL void releaseDataRefs(bool ns_const, bool ns_vars, bool ns_data, ExceptionSink* xsink) {
         if (ns_const && const_refs.ROdereference()) {
-            // constants may not be empty when deleting an uninitialized user class
-            if (!constlist.empty()) {
-                constlist.deleteAll(xsink);
-            }
+            releaseConstantCascade([xsink](qore_class_private& qc) {
+                // constants may not be empty when deleting an uninitialized user class
+                if (!qc.constlist.empty()) {
+                    qc.constlist.deleteAll(xsink);
+                }
+            });
         }
         // the values are released before the variables, as for deleteClassData(); exceptions raised by the
         // destructors are reported when each sink goes out of scope, unless the caller gives one
@@ -6058,13 +6217,18 @@ public:
                 releaseVarValues(&local_xsink);
             }
         }
-        if (ns_data && data_refs.ROdereference() && !vars.empty()) {
-            if (xsink) {
-                vars.del(xsink);
-            } else {
-                ExceptionSink local_xsink;
-                vars.del(&local_xsink);
-            }
+        if (ns_data && data_refs.ROdereference()) {
+            releaseVariableCascade([xsink](qore_class_private& qc) {
+                if (qc.vars.empty()) {
+                    return;
+                }
+                if (xsink) {
+                    qc.vars.del(xsink);
+                } else {
+                    ExceptionSink local_xsink;
+                    qc.vars.del(&local_xsink);
+                }
+            });
         }
     }
 
@@ -7737,7 +7901,9 @@ public:
 
     DLLLOCAL void clearConstants(ConstantReleaseList& l) {
         if (const_refs.ROdereference()) {
-            constlist.clear(l);
+            releaseConstantCascade([&l](qore_class_private& qc) {
+                qc.constlist.clear(l);
+            });
         }
     }
 
@@ -7748,7 +7914,7 @@ public:
 
         @param l the values
         @param holds the references that all class lists of the Program hold: one Program can hold several references to
-        the constants of a class, as the entry of each subclass that it took from elsewhere holds one (see
+        the constants of a class, as each subclass of it can hold one for the Program (see holdParentData() and
         QoreClassParentRefs).  A class whose number is not needed is not there.  The number for this class is set to
         zero, so that its values are appended only once: each value in the list stands for one reference that a constant
         holds (see QoreConstantOnlyObjectFinder)
@@ -7758,13 +7924,15 @@ public:
             return;
         }
         int count = const_refs.reference_count();
-        if (count == 1) {
-            // the caller holds it, so this is not called for the class again
-            constlist.collectValues(l);
+        auto i = holds.counts.find(this);
+        if (i == holds.counts.end()) {
+            if (count == 1) {
+                // the caller holds it, so this is not called for the class again
+                constlist.collectValues(l);
+            }
             return;
         }
-        class_const_holds_t::iterator i = holds.find(this);
-        if (i == holds.end() || !i->second) {
+        if (!i->second) {
             return;
         }
         if (count == i->second) {
@@ -7775,7 +7943,9 @@ public:
 
     DLLLOCAL void clearConstants(ExceptionSink* xsink) {
         if (const_refs.ROdereference()) {
-            constlist.deleteAll(xsink);
+            releaseConstantCascade([xsink](qore_class_private& qc) {
+                qc.constlist.deleteAll(xsink);
+            });
         }
     }
 
@@ -7928,43 +8098,52 @@ public:
     */
     DLLLOCAL void releaseClassData(ExceptionSink* xsink) {
         if (data_refs.ROdereference()) {
-            vars.del(xsink);
-            QoreProgram* p = nullptr;
-            // a class whose sandboxed source Program is released is restricted from now on (qore#7303); the state is
-            // decided once, and the restriction epoch changes only when it can make the class restricted, before the
-            // state is stored and outside dataLock() (a change of state can be paused between its changes of the
-            // epoch in a debug build, and the lock must not be held then): if the release can restrict the class, the
-            // epoch changes and the release is decided again under the lock
-            std::unique_ptr<QoreRestrictionChangeHelper> rch;
-            while (true) {
-                {
-                    // see getReferencedSourceProgram()
-                    std::lock_guard<std::mutex> al(dataLock());
-                    QoreProgram* cur = spgm.load();
-                    if (!cur) {
-                        break;
-                    }
-                    const bool sandboxed = qore_program_is_sandboxed(cur);
-                    if (!sandboxed || rch) {
-                        released_spgm_id.store(cur->getProgramId());
-                        released_sandboxed.store(sandboxed);
-                        // the options of the Program that releases the class, decided with the sandboxed state
-                        // under the same lock (qore#8007)
-                        released_lent_restricted.store(qore_program_restricts_lent_domain(cur));
-                        setReleasedInModuleLocked(cur);
-                        p = spgm.exchange(nullptr);
-                        break;
-                    }
+            releaseVariableCascade([xsink](qore_class_private& qc) {
+                qc.deleteVarsAndReleaseProgram(xsink);
+            });
+        }
+    }
+
+    //! Deletes the static variables, whose last reference was released, and releases the source Program
+    /** See releaseClassData()
+    */
+    DLLLOCAL void deleteVarsAndReleaseProgram(ExceptionSink* xsink) {
+        vars.del(xsink);
+        QoreProgram* p = nullptr;
+        // a class whose sandboxed source Program is released is restricted from now on (qore#7303); the state is
+        // decided once, and the restriction epoch changes only when it can make the class restricted, before the
+        // state is stored and outside dataLock() (a change of state can be paused between its changes of the
+        // epoch in a debug build, and the lock must not be held then): if the release can restrict the class, the
+        // epoch changes and the release is decided again under the lock
+        std::unique_ptr<QoreRestrictionChangeHelper> rch;
+        while (true) {
+            {
+                // see getReferencedSourceProgram()
+                std::lock_guard<std::mutex> al(dataLock());
+                QoreProgram* cur = spgm.load();
+                if (!cur) {
+                    break;
                 }
-                rch.reset(new QoreRestrictionChangeHelper);
+                const bool sandboxed = qore_program_is_sandboxed(cur);
+                if (!sandboxed || rch) {
+                    released_spgm_id.store(cur->getProgramId());
+                    released_sandboxed.store(sandboxed);
+                    // the options of the Program that releases the class, decided with the sandboxed state
+                    // under the same lock (qore#8007)
+                    released_lent_restricted.store(qore_program_restricts_lent_domain(cur));
+                    setReleasedInModuleLocked(cur);
+                    p = spgm.exchange(nullptr);
+                    break;
+                }
             }
-            // the epoch changes again once the state is stored, before the Program is released (as above)
-            rch.reset();
-            if (p) {
-                // see above
-                qore_bump_method_dispatch_epoch();
-                releaseSourceProgram(p, xsink);
-            }
+            rch.reset(new QoreRestrictionChangeHelper);
+        }
+        // the epoch changes again once the state is stored, before the Program is released (as above)
+        rch.reset();
+        if (p) {
+            // see above
+            qore_bump_method_dispatch_epoch();
+            releaseSourceProgram(p, xsink);
         }
     }
 

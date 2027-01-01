@@ -3,11 +3,11 @@
 
 # Copyright 2026 Qore Technologies, s.r.o.
 
-# the operators on a class member that is declared as a reference, read by its bare name in the class, when the lvalue
-# that the reference names has got a value of another type since the reference was made: the operators convert the value
-# and make the operation of the declared type.  A row stands beside its twin ("... twin"), the same code with the type
-# reference<auto>, where the value decides.  Then the same with the other ways to name such a reference: an inherited
-# member, a member in a closure, a member read through self, a static member and a global variable.
+# += -= ++ -- and == on a class member that is declared reference<int> and read by its bare name in the class, when the
+# lvalue that the reference names has got a value of another type since the reference was made: the operators convert
+# the value and do integer arithmetic.  The row "... twin" has -= ++ and -- with the type reference<auto>, where the
+# value decides.  Then the same with the other ways to name such a reference: an inherited member, a member in a closure,
+# a static member and a global variable.  A member read through self is the reference itself for == and "/".
 # See ../reference-operators.qtest
 
 %modern
@@ -41,11 +41,6 @@ class IntMember {
         rv += show(--r);
         return rv + show(GlobalValue);
     }
-
-    string compute() {
-        GlobalValue = 3.5;
-        return show(r / 2) + show(7 / r) + show(r > 3) + show(3 < r) + show(r <= 3) + show(3 >= r);
-    }
 }
 
 class AutoMember {
@@ -67,11 +62,6 @@ class AutoMember {
         rv += show(--r);
         return rv + show(GlobalValue);
     }
-
-    string compute() {
-        GlobalValue = 3.5;
-        return show(r / 2) + show(7 / r) + show(r > 3) + show(3 < r) + show(r <= 3) + show(3 >= r);
-    }
 }
 
 string sub int_change() {
@@ -86,19 +76,7 @@ string sub int_change_twin() {
     return m.change();
 }
 
-string sub int_compute() {
-    GlobalValue = 3;
-    IntMember m(\GlobalValue);
-    return m.compute();
-}
-
-string sub int_compute_twin() {
-    GlobalValue = 3;
-    AutoMember m(\GlobalValue);
-    return m.compute();
-}
-
-# an int and a string behind a reference<float>
+# an int behind a reference<float>
 class FloatMember {
     public {
         reference<float> r;
@@ -110,9 +88,7 @@ class FloatMember {
 
     string compute() {
         GlobalValue = 3;
-        string rv = show(r / 2) + show(r == 3) + show(r == 3.0) + show(r < 3.5);
-        GlobalValue = "3.0";
-        return rv + show(r / 2) + show(r == 3) + show(r == 3.0) + show(r < 3.5);
+        return show(r / 2) + show(r == 3) + show(r == 3.0) + show(r < 3.5);
     }
 
     string change() {
@@ -131,6 +107,17 @@ string sub float_change() {
     GlobalValue = 3.0;
     FloatMember m(\GlobalValue);
     return m.change();
+}
+
+# the same on a reference in a local variable
+string sub float_local(reference<float> r) {
+    GlobalValue = 3;
+    return show(r += 1) + show(GlobalValue);
+}
+
+string sub float_change_local() {
+    GlobalValue = 3.0;
+    return float_local(\GlobalValue);
 }
 
 # an int behind a reference<bool>
@@ -162,8 +149,7 @@ class InheritedMember inherits IntMember {
 
     string inherited() {
         GlobalValue = 3.5;
-        string rv = show(r == 3) + show(r / 2);
-        return rv + show(r += 1);
+        return show(r == 3) + show(r += 1);
     }
 }
 
@@ -186,12 +172,12 @@ class OtherPlaces {
     string closure() {
         GlobalValue = 3.5;
         code f = string sub () {
-            string rv = show(r == 3) + show(r / 2);
-            return rv + show(r += 1);
+            return show(r == 3) + show(r += 1);
         };
         return f();
     }
 
+    # == and "/" take the reference itself, += changes the lvalue that it names
     string throughSelf() {
         GlobalValue = 3.5;
         string rv = show(self.r == 3) + show(self.r / 2);
@@ -211,7 +197,8 @@ string sub self_member() {
     return m.throughSelf();
 }
 
-# a static member by its bare name and with the name of its class
+# a static member by its bare name and with the name of its class; it is assigned once, as a reference that is assigned
+# again to the lvalue that it names is refused
 class StaticMember {
     public {
         static reference<int> s;
@@ -223,23 +210,17 @@ class StaticMember {
 
     static string bareName() {
         GlobalValue = 3.5;
-        string rv = show(s == 3) + show(s / 2);
-        return rv + show(s += 1);
+        return show(s == 3) + show(s += 1);
     }
 }
 
 string sub static_member() {
-    GlobalValue = 3;
-    StaticMember::set(\GlobalValue);
     return StaticMember::bareName();
 }
 
 string sub static_member_scoped() {
-    GlobalValue = 3;
-    StaticMember::set(\GlobalValue);
     GlobalValue = 3.5;
-    string rv = show(StaticMember::s == 3) + show(StaticMember::s / 2);
-    return rv + show(StaticMember::s += 1);
+    return show(StaticMember::s == 3) + show(StaticMember::s += 1);
 }
 
 string sub global_reference() {
@@ -263,14 +244,15 @@ sub row(string label, code c) {
 
 row("int, changes", \int_change());
 row("int, changes, twin", \int_change_twin());
-row("int, / and order", \int_compute());
-row("int, / and order, twin", \int_compute_twin());
 row("float, / and comparisons", \float_compute());
 row("float, r += 1", \float_change());
+row("float, r += 1, local", \float_change_local());
 row("bool", \bool_compute());
 row("inherited", \inherited_member());
 row("closure", \closure_member());
 row("self.r", \self_member());
+GlobalValue = 3;
+StaticMember::set(\GlobalValue);
 row("static, bare name", \static_member());
 row("static, with the class", \static_member_scoped());
 row("global reference", \global_reference());

@@ -1,13 +1,12 @@
 int, changes: integer:2.00 integer:3.00 integer:4.00 integer:2.00 integer:2.00
 int, changes, twin: float:2.50 float:3.50 float:4.50 float:2.50 float:2.50
-int, / and order: integer:1.00 integer:2.00 bool:0.00 bool:0.00 bool:1.00 bool:1.00
-int, / and order, twin: float:1.75 float:2.00 bool:1.00 bool:1.00 bool:0.00 bool:0.00
-float, / and comparisons: float:1.50 bool:1.00 bool:1.00 bool:1.00 float:1.50 bool:1.00 bool:1.00 bool:1.00
-float, r += 1: float:4.00 float:4.00
+float, / and comparisons: float:1.50 bool:1.00 bool:1.00 bool:1.00
+float, r += 1: integer:4.00 integer:4.00
+float, r += 1, local: integer:4.00 integer:4.00
 bool: bool:1.00 bool:0.00 bool:0.00
-inherited: bool:1.00 integer:1.00 integer:4.00
-closure: bool:1.00 integer:1.00 integer:4.00
-self.r: bool:1.00 integer:1.00 integer:4.00
-static, bare name: bool:1.00 integer:1.00 integer:4.00
-static, with the class: bool:1.00 integer:1.00 integer:4.00
+inherited: bool:1.00 integer:4.00
+closure: bool:1.00 integer:4.00
+self.r: bool:0.00 float:0.00 integer:4.00
+static, bare name: bool:1.00 integer:4.00
+static, with the class: bool:1.00 integer:4.00
 global reference: bool:1.00 integer:1.00 integer:4.00

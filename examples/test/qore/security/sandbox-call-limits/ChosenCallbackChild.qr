@@ -1,0 +1,114 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+%modern
+%allow-debugger
+
+%prepend-module-path "${SCRIPT_DIR}/../../.."
+%prepend-module-path "${SCRIPT_DIR}/../../../../../qlib"
+%requires QUnit
+%requires FsUtil
+%requires ExecModeHarness
+%requires TestInterpreter
+
+%try-module sqlite3
+%define NoSqlite3
+%endtry
+
+%include ../SandboxCallLimits.qc
+
+#! Runs the canceled-task callback cases in a child process so their stderr reports are counted rather than logged
+class ChosenCallbackRunner inherits SandboxCallLimitsBase {
+    static list<hash<auto>> runAll(string mode_name) {
+        ExecMode mode = Modes{mode_name};
+        list<hash<auto>> rv = ();
+        foreach string limit in ("none", "time", "interrupt") {
+            foreach string chosen in ("task", "pool", "callback", "setter") {
+                rv += runOne(mode, limit, chosen);
+            }
+        }
+        return rv;
+    }
+
+    private static hash<auto> runOne(ExecMode mode, string limit, string chosen) {
+        SandboxManager sm();
+        code stop = sub () { sm.requestInterrupt(); };
+        string src = "our bool submitted = False; ThreadPool sub make() { return new ThreadPool(1); }"
+            " sub set(ThreadPool pool, code c) { pool.setTaskCancelCallback(c); }"
+            " sub call(code setter, code c) { setter(c); }"
+            " sub t(ThreadPool pool, *code c, code stop) { try { stop(); while (True) { } } catch () { }"
+            " map (map pool.submit(sub () { }, c), xrange(0, 50)), xrange(0, 60); submitted = True; }";
+        Program p;
+        ThreadPool pool;
+        if (chosen == "callback") {
+            p = new Program(PO_NEW_STYLE);
+            p.setExecMode(mode);
+            p.parse(src, "tenant");
+            p.run();
+            pool = p.callFunction("make");
+            p.setSandboxManager(sm);
+        } else {
+            p = tenant(mode, src, sm);
+            pool = chosen == "pool" ? p.callFunction("make") : new ThreadPool(1);
+        }
+        Counter c();
+        # the last task is one of the host, which tells when the pool has released its tasks
+        code count = sub (code task, auto data) {
+            if (!(data instanceof ReleaseSignal)) {
+                c.inc();
+            }
+        };
+        switch (chosen) {
+            case "pool":
+            case "callback":
+                p.callFunction("set", pool, count);
+                break;
+            case "setter":
+                p.callFunction("call", \pool.setTaskCancelCallback(), count);
+                break;
+        }
+        switch (limit) {
+            case "time":
+                sm.setWallTimeLimit(WallMs);
+                stop = sub () { };
+                break;
+            case "none":
+                stop = sub () { throw "NO-LIMIT"; };
+                break;
+        }
+        Queue busy();
+        Queue gate();
+        pool.submit(sub () {
+            # the task has the sandbox of a pool that sandboxed code created
+            defer_thread_cancel(sub () {
+                busy.push(True);
+                gate.get(Guard);
+                # the only worker deletes the pool while the tasks are queued
+                delete pool;
+            });
+        });
+        busy.get(Guard);
+        HostLock timer();
+        exceptions(p, "t", (pool, chosen == "task" ? sub () { c.inc(); } : NOTHING, stop));
+        # the pool releases the data of its last task after the callbacks of all tasks
+        Queue last();
+        pool.submit(sub () { }, NOTHING, new ReleaseSignal(last));
+        gate.push(True);
+        last.get(Guard);
+        bool in_time = timer.inTime(limit == "time" ? WallMs : 0);
+        int calls = c.getCount();
+        sm.clearInterrupt();
+        return {
+            "limit": limit,
+            "chosen": chosen,
+            "submitted": boolean(p.getGlobalVariable("submitted")),
+            "calls": calls,
+            "in_time": in_time,
+        };
+    }
+}
+
+string mode_name = ARGV[0];
+map printf("%s\t%s\t%d\t%d\t%d\n", $1.limit, $1.chosen, $1.submitted ? 1 : 0, $1.calls, $1.in_time ? 1 : 0),
+    ChosenCallbackRunner::runAll(mode_name);

@@ -133,6 +133,10 @@ sub add(reference<int> r) {
 add(\total);
     @endcode
 
+    On a reference with another target type, such as <tt>reference<auto></tt> or <tt>reference<*string></tt>, and on a
+    \c reference without a target type, <tt>+=</tt> and <tt>-=</tt> do what they do on a variable of the target type,
+    also if the reference is a member of a class or a hashdecl.
+
     The @ref reference_complex_type "reference" elements of a value that is stored into a variable, a member or an
     element of a container are bound before the value is stored, with no lock of the target held, so a reference
     can refer to the target's own object or variable, and threads whose stores refer to each other's targets do not

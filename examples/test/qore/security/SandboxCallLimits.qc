@@ -2893,6 +2893,9 @@ public class SandboxCallLimitsBase inherits QUnit::Test {
             }
             Program p = tenant(mode, Src, sm);
             ThreadPool pool(4);
+            pool.setTaskErrorCallback(*bool sub (code task, auto data, hash<ExceptionInfo> ex) {
+                return True;
+            });
             Counter c();
             try {
                 if (err == "SANDBOX-ERROR") {
@@ -2966,101 +2969,79 @@ public class SandboxCallLimitsBase inherits QUnit::Test {
                 assertGt(0, c.getCount(), limit + ": tasks of the host");
             }
         }
-        # a cancel callback that sandboxed code can choose is paid for in the same way
-        foreach string limit in ("none", "time", "interrupt") {
-            map chosenCallbackTest(mode, limit, $1), ("task", "pool", "callback", "setter");
-        }
+        # a cancel callback that sandboxed code can choose is paid for in the same way: run in a child process so
+        # the ~20,000 unhandled exception reports per mode from refused cancel callbacks are counted instead of
+        # flooding the test log
+        chosenCallbackChildTest(mode);
     }
 
-    #! a callback of the host that sandboxed code chose for the canceled tasks is paid for by that code
-    /** @param mode the execution mode
-        @param limit "time" or "interrupt"; "none": without a limit, the callback is called for each task
-        @param chosen "task": the sandboxed code submits it with each task to a pool of the host; "pool": it sets it for
-        a pool that it created; "callback": as "pool", where the Program got its sandbox after it had created the pool;
-        "setter": it sets it for a pool of the host with a call reference that the host lends to it
-    */
-    private chosenCallbackTest(ExecMode mode, string limit, string chosen) {
-        string label = sprintf("%s, chosen with the %s", limit, chosen);
-        SandboxManager sm();
-        code stop = sub () { sm.requestInterrupt(); };
-        string src = "our bool submitted = False; ThreadPool sub make() { return new ThreadPool(1); }"
-            " sub set(ThreadPool pool, code c) { pool.setTaskCancelCallback(c); }"
-            " sub call(code setter, code c) { setter(c); }"
-            " sub t(ThreadPool pool, *code c, code stop) { try { stop(); while (True) { } } catch () { }"
-            " map (map pool.submit(sub () { }, c), xrange(0, 50)), xrange(0, 60); submitted = True; }";
-        Program p;
-        ThreadPool pool;
-        if (chosen == "callback") {
-            p = new Program(PO_NEW_STYLE);
-            p.setExecMode(mode);
-            p.parse(src, "tenant");
-            p.run();
-            pool = p.callFunction("make");
-            p.setSandboxManager(sm);
-        } else {
-            p = tenant(mode, src, sm);
-            pool = chosen == "pool" ? p.callFunction("make") : new ThreadPool(1);
-        }
-        Counter c();
-        # the last task is one of the host, which tells when the pool has released its tasks
-        code count = sub (code task, auto data) {
-            if (!(data instanceof ReleaseSignal)) {
-                c.inc();
+    #! runs all chosenCallbackTest() combinations for one mode in a child process and checks both results and stderr
+    private chosenCallbackChildTest(ExecMode mode) {
+        string mode_name;
+        foreach hash<auto> m in (Modes.pairIterator()) {
+            if (m.value == mode) {
+                mode_name = m.key;
+                break;
             }
-        };
-        switch (chosen) {
-            case "pool":
-            case "callback":
-                p.callFunction("set", pool, count);
-                break;
-            case "setter":
-                p.callFunction("call", \pool.setTaskCancelCallback(), count);
-                break;
         }
-        switch (limit) {
-            case "time":
-                sm.setWallTimeLimit(WallMs);
-                stop = sub () { };
-                break;
-            case "none":
-                stop = sub () { throw "NO-LIMIT"; };
-                break;
-        }
-        Queue busy();
-        Queue gate();
-        pool.submit(sub () {
-            # the task has the sandbox of a pool that sandboxed code created
-            defer_thread_cancel(sub () {
-                busy.push(True);
-                gate.get(Guard);
-                # the only worker deletes the pool while the tasks are queued
-                delete pool;
-            });
-        });
-        busy.get(Guard);
-        HostLock timer();
-        exceptions(p, "t", (pool, chosen == "task" ? sub () { c.inc(); } : NOTHING, stop));
-        # the pool releases the data of its last task after the callbacks of all tasks
-        Queue last();
-        pool.submit(sub () { }, NOTHING, new ReleaseSignal(last));
-        gate.push(True);
-        last.get(Guard);
-        bool in_time = timer.inTime(limit == "time" ? WallMs : 0);
-        int calls = c.getCount();
-        sm.clearInterrupt();
-        assertTrue(p.getGlobalVariable("submitted"), label + ": 3000 tasks");
-        if (limit == "none") {
-            assertEq(3000, calls, label);
-        } else if (limit == "interrupt") {
-            # the tasks were submitted after the interrupt was requested, so there is nothing to clean up for them
-            assertEq(0, calls, label);
-        } else {
-            # on a slow machine, the second of the rest can end before the first callback runs
-            if (in_time) {
-                assertGt(0, calls, label);
+        string child = get_script_dir() + "/sandbox-call-limits/ChosenCallbackChild.qr";
+        hash<ModeRunResult> r = ExecModeHarness::run_command(sprintf("%s -b '%s' %s",
+            TestInterpreter::qore_interpreter(), child, mode_name));
+        ExecModeHarness::check_loader_warnings(r);
+        assertEq(0, r.rc, sprintf("%s: chosenCallback child exited cleanly", mode_name));
+        list<string> lines = select r.stdout.split("\n"), $1.val();
+        assertEq(12, lines.size(), sprintf("%s: 12 chosenCallback combinations", mode_name));
+        int expected_interrupted = 0;
+        int expected_timeout = 0;
+        # a pool that sandboxed code created: its sandbox ends also the task that holds the worker until the tasks are
+        # queued, which gives one more report; a time limit ends it only on a slow machine
+        int own_pools = 0;
+        foreach string line in (lines) {
+            list<string> parts = line.split("\t");
+            assertEq(5, parts.size(), sprintf("%s: malformed child row %y", mode_name, line));
+            string limit = parts[0];
+            string chosen = parts[1];
+            bool submitted = boolean(int(parts[2]));
+            int calls = int(parts[3]);
+            bool in_time = boolean(int(parts[4]));
+            string label = sprintf("%s, chosen with the %s", limit, chosen);
+            assertTrue(submitted, label + ": 3000 tasks");
+            if (limit == "none") {
+                assertEq(3000, calls, label);
+            } else if (limit == "interrupt") {
+                # the tasks were submitted after the interrupt was requested, so there is nothing to clean up for them
+                assertEq(0, calls, label);
+                expected_interrupted += 3000;
+                if (chosen == "pool" || chosen == "callback") {
+                    ++own_pools;
+                }
+            } else {
+                # on a slow machine, the second of the rest can end before the first callback runs
+                if (in_time) {
+                    assertGt(0, calls, label);
+                }
+                assertLe(1010, calls, label);
+                expected_timeout += 3000 - calls;
             }
-            assertLe(1010, calls, label);
         }
+        int interrupted_reports = 0;
+        int pos = 0;
+        while ((pos = r.stderr.find("PROGRAM-INTERRUPTED:", pos)) >= 0) {
+            ++interrupted_reports;
+            pos += 20;
+        }
+        int timeout_reports = 0;
+        pos = 0;
+        while ((pos = r.stderr.find("SANDBOX-TIMEOUT:", pos)) >= 0) {
+            ++timeout_reports;
+            pos += 16;
+        }
+        assertEq(2, own_pools, sprintf("%s: pools of sandboxed code", mode_name));
+        assertEq(expected_interrupted + own_pools, interrupted_reports,
+            sprintf("%s: interrupt refused cancel-callback reports on child stderr", mode_name));
+        string label = sprintf("%s: time refused cancel-callback reports on child stderr", mode_name);
+        assertGe(expected_timeout, timeout_reports, label);
+        assertLe(expected_timeout + own_pools, timeout_reports, label);
     }
 
     #! an operation of the host that sandboxed code started ends after an interrupt, and the host's code cleans up

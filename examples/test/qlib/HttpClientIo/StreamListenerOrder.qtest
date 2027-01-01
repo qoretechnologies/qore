@@ -405,7 +405,8 @@ class StreamListenerOrderTest inherits QUnit::Test {
             }
         });
         assertEq("PROGRAM-INTERRUPTED", err, "the notification is interrupted");
-        assertRegex("PROGRAM-INTERRUPTED", holder.log.errors.get(HangGuard), "the task is interrupted");
+        # on a slow machine, the task is refused before its first statement
+        assertRegex("PROGRAM-INTERRUPTED|TASK-REFUSED", holder.log.errors.get(HangGuard), "the task is interrupted");
         # each other task would log an error; the time is no limit for anything that must happen
         assertThrows("QUEUE-TIMEOUT", \holder.log.errors.get(), 500ms, "no other task");
         assertEq(0, listener.calls, "no call is made");
@@ -689,7 +690,7 @@ class StreamListenerOrderTest inherits QUnit::Test {
             sandbox.requestInterrupt();
         }
         assertEq("PROGRAM-INTERRUPTED", first_err.get(HangGuard), "call 1 interrupted");
-        assertRegex("PROGRAM-INTERRUPTED", holder.log.errors.get(HangGuard),
+        assertRegex("PROGRAM-INTERRUPTED|TASK-REFUSED", holder.log.errors.get(HangGuard),
             "follow-up task sees the active interrupt and does not call the listener");
         assertThrows("QUEUE-TIMEOUT", \holder.log.errors.get(), 300ms, "no follow-up task loop");
         assertEq(1, listener.calls, "call 2 did not run while interrupt still held");

@@ -5203,7 +5203,12 @@ public:
         // the references of all class lists are counted before the values of any are read
         class_const_holds_t holds;
         ns.priv->countClassConstantHolds(holds);
+        std::vector<const qore_class_private*> held = holds.addParents();
         ns.priv->collectConstantValues(l, holds);
+        // the parent classes that only other classes hold for the Program
+        for (const qore_class_private* qc : held) {
+            qc->collectConstantValues(l, holds);
+        }
     }
 
     DLLLOCAL static void clearData(RootQoreNamespace& ns, ExceptionSink* xsink) {

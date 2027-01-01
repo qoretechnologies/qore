@@ -16807,6 +16807,13 @@ void QoreIRToLLVM::spillPinnedCallTarget(const QoreIRInstruction* pin, llvm::Fun
     }
     llvm::IRBuilder<> entry_builder(&llvm_func->getEntryBlock(), llvm_func->getEntryBlock().begin());
     llvm::AllocaInst* slot = entry_builder.CreateAlloca(i64_type, nullptr, "call.target.slot");
+    // a pin in a try block (an Invoke) has ended its LLVM block with the branch of its exception check: the store goes
+    // before the branch, as nothing can follow it in the block; on the edge of an exception, nothing reads the slot
+    // (qore#10490)
+    llvm::IRBuilderBase::InsertPointGuard insert_point_guard(*builder);
+    if (llvm::Instruction* term = qoreGetTerminator(builder->GetInsertBlock())) {
+        builder->SetInsertPoint(term);
+    }
     // volatile: the optimizer would otherwise replace the value read from the slot by the value stored in it
     llvm::StoreInst* store = builder->CreateStore(i->second, slot, true);
     call_target_spills[id] = {check_count, slot, store};
@@ -24279,6 +24286,28 @@ static void appendQoreIRInstructionDiagnostic(std::string& error,
     error += formatQoreIRFallbackInstruction(inst);
 }
 
+//! Adds where the code of a function starts to an error that is not about one of its instructions
+/** A group of sources is compiled together, and the name of the function alone does not tell which of them has it
+    (qore#10490)
+*/
+static void appendQoreIRFunctionLocation(std::string& error, const QoreIRFunction& func) {
+    for (const auto& block : func.blocks) {
+        for (const auto& inst : block->instructions) {
+            if (!inst || !inst->loc || inst->loc->start_line <= 0) {
+                continue;
+            }
+            const char* file = inst->loc->getFile();
+            if (file && *file) {
+                error += "; the code starts at ";
+                error += file;
+                error += ":";
+                error += std::to_string(inst->loc->start_line);
+                return;
+            }
+        }
+    }
+}
+
 static bool setAotExpressionFallbackError(std::string& error,
         const QoreIRInstruction* inst, const char* reason) {
     error = "unsupported AOT expression lowering";
@@ -25216,6 +25245,7 @@ bool QoreIRToLLVM::lowerFunctionIntern(const QoreIRFunction& func, llvm::Module&
     if (const char* fail_name = aotTestFailLowering()) {
         if (strstr(func.name.c_str(), fail_name)) {
             error = "lowering of IR function '" + func.name + "' failed by request of QORE_AOT_TEST_FAIL_LOWERING";
+            appendQoreIRFunctionLocation(error, func);
             return false;
         }
     }
@@ -28985,6 +29015,11 @@ bool QoreIRToLLVM::lowerFunctionIntern(const QoreIRFunction& func, llvm::Module&
                 }
                 return false;
             }
+#ifdef DEBUG
+            // the block that the instruction ended, if it did: no code of the instruction can follow its end
+            const llvm::BasicBlock* ended_block = qoreGetTerminator(builder->GetInsertBlock())
+                ? builder->GetInsertBlock() : nullptr;
+#endif
             endCallTargetReload(inst);
             if (call_target_pin_inst == inst) {
                 spillPinnedCallTarget(inst, llvm_func);
@@ -29113,6 +29148,9 @@ bool QoreIRToLLVM::lowerFunctionIntern(const QoreIRFunction& func, llvm::Module&
                     }
                 }
             }
+#ifdef DEBUG
+            assert(!ended_block || qoreGetTerminator(ended_block));
+#endif
         }
 
         // Record the final block after lowering all instructions.
@@ -29138,6 +29176,7 @@ bool QoreIRToLLVM::lowerFunctionIntern(const QoreIRFunction& func, llvm::Module&
                             block->name.c_str(), builder->GetInsertBlock()->getName().str().c_str());
                 }
                 error = "missing terminator in lowered block '" + block->name + "'";
+                appendQoreIRFunctionLocation(error, func);
                 return false;
             }
         }
@@ -29668,6 +29707,7 @@ bool QoreIRToLLVM::lowerFunctionIntern(const QoreIRFunction& func, llvm::Module&
     for (auto& bb : *llvm_func) {
         if (!qoreGetTerminator(bb)) {
             error = "missing terminator in LLVM block '" + bb.getName().str() + "'";
+            appendQoreIRFunctionLocation(error, func);
             return false;
         }
     }
@@ -29793,6 +29833,7 @@ bool QoreIRToLLVM::lowerFunctionIntern(const QoreIRFunction& func, llvm::Module&
                     qore_dump_llvm_ir([&](llvm::raw_ostream& os) { llvm_func->print(os); });
                 }
                 error = "LLVM verification failed: " + verify_error;
+                appendQoreIRFunctionLocation(error, func);
                 return false;
             }
         }
@@ -54868,9 +54909,10 @@ bool QoreIRToLLVM::tryEmitListIndexAccess(const QoreIRInstruction* inst, llvm::M
     // by the helper.  For other lists the tests would only add to the call that most of their elements need
     bool int_elements = false;
     if (current_ir_func) {
-        const QoreIRValueFacts* list_facts = current_ir_func->getValueFacts(inst->operands[0]);
-        const QoreTypeInfo* element_type = list_facts && list_facts->type_info
-            ? QoreTypeInfo::getUniqueReturnComplexList(list_facts->type_info) : nullptr;
+        // the declared type of a local or a parameter: its facts can have only the kind of the value, a list (see
+        // qore_ir_propagate_exact_boxed_local_facts())
+        const QoreTypeInfo* element_type = QoreTypeInfo::getUniqueReturnComplexList(
+            qore_ir_value_input_type(*current_ir_func, inst->operands[0]));
         int_elements = element_type == bigIntTypeInfo || element_type == bigIntOrNothingTypeInfo;
     }
     auto read_element = [&](llvm::Value* idx_int) -> llvm::Value* {

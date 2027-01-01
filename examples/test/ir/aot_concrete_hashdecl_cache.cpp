@@ -13,9 +13,18 @@
 #include <barrier>
 #include <cstdio>
 #include <cstring>
+#include <memory>
 #include <string>
 #include <thread>
 #include <vector>
+
+//! Releases the reference of the owner of a context: a context is deleted only with its last reference
+struct ContextReleaser {
+    void operator()(QoreAOTContext* ctx) const {
+        QoreAOTContext::release(ctx);
+    }
+};
+typedef std::unique_ptr<QoreAOTContext, ContextReleaser> ContextPtr;
 
 static bool check(QoreAOTContext* ctx, const char* path, int expected, bool concrete = true) {
     ExceptionSink xsink;
@@ -70,7 +79,8 @@ static bool programReuse() {
         snprintf(paths[i], sizeof(paths[i]), "H%d", i);
     }
     // A no-Program context must follow the current Program, even when that Program is destroyed and replaced.
-    QoreAOTContext unowned;
+    ContextPtr unowned_ptr(new QoreAOTContext);
+    QoreAOTContext& unowned = *unowned_ptr;
     for (int run = 0; run < 12; ++run) {
         ExceptionSink xsink;
         QoreProgramHelper pgm(PO_MODERN, xsink);
@@ -78,7 +88,8 @@ static bool programReuse() {
             return false;
         }
         QoreProgramContextHelper current(*pgm);
-        QoreAOTContext owned;
+        ContextPtr owned_ptr(new QoreAOTContext);
+        QoreAOTContext& owned = *owned_ptr;
         owned.pgm = *pgm;
         for (int round = 0; round < 2; ++round) {
             for (int i = 0; i < 64; ++i) {
@@ -103,7 +114,8 @@ static bool concurrent(bool shared) {
         return false;
     }
     QoreProgramContextHelper current(*pgm);
-    QoreAOTContext common;
+    ContextPtr common_ptr(new QoreAOTContext);
+    QoreAOTContext& common = *common_ptr;
     common.pgm = *pgm;
     std::atomic<bool> ok{true};
     std::barrier start(4);
@@ -112,7 +124,8 @@ static bool concurrent(bool shared) {
         threads.emplace_back([&]() {
             QoreForeignThreadHelper foreign;
             QoreProgramContextHelper current(*pgm);
-            QoreAOTContext own;
+            ContextPtr own_ptr(new QoreAOTContext);
+            QoreAOTContext& own = *own_ptr;
             own.pgm = *pgm;
             auto* ctx = shared ? &common : &own;
             start.arrive_and_wait();
@@ -158,7 +171,8 @@ static bool colliding() {
         return false;
     }
     QoreProgramContextHelper current(*pgm);
-    QoreAOTContext ctx;
+    ContextPtr ctx_ptr(new QoreAOTContext);
+    QoreAOTContext& ctx = *ctx_ptr;
     ctx.pgm = *pgm;
     alignas(1024) static char hd_paths[4][1024];
     alignas(1024) static char type_paths[4][1024];

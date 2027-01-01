@@ -35604,6 +35604,19 @@ static int qore_background_helper_callee(const QoreIRBackgroundInstruction& inst
     return callee;
 }
 
+//! refuses to start a thread with a helper whose owner was not recorded, which nothing would keep for the thread
+/** @param owner_set QoreIRFunction::helper_variant_set of the helper, or QoreAOTContext::owner_set of its context
+*/
+static int qore_check_background_helper_owner(bool owner_set, ExceptionSink* xsink) {
+    if (owner_set) [[likely]] {
+        return 0;
+    }
+    assert(false);
+    xsink->raiseException("BACKGROUND-HELPER-ERROR", "internal error: the code of a background expression has no "
+        "recorded owner");
+    return -1;
+}
+
 //! starts a background helper thread with the values given by native or interpreted starting code
 static uint64_t qore_background_helper_start(const QoreBackgroundHelperCode& code, LocalVar* const* params,
         const uint64_t* values, int nvalues, QoreBackgroundHelperSelf self_mode, int callee, ExceptionSink* xsink) {
@@ -35623,6 +35636,9 @@ static uint64_t qore_background_helper_start(const QoreBackgroundHelperCode& cod
 QoreValue qore_ir_start_background_helper(const QoreIRBackgroundInstruction& inst, const QoreValue* values,
         ExceptionSink* xsink) {
     assert(inst.kind == QoreIRBackgroundKind::Helper && inst.helper_ir);
+    if (qore_check_background_helper_owner(inst.helper_ir->helper_variant_set, xsink)) {
+        return QoreValue();
+    }
     QoreBackgroundHelperCode code;
     code.ir = inst.helper_ir.get();
     return do_op_background_helper(code, inst.helper_params.data(), values, inst.helper_params.size(),
@@ -35633,6 +35649,9 @@ extern "C" DLLEXPORT uint64_t qore_rt_background_helper(const QoreIRBackgroundIn
         uint64_t (*helper_fn)(ExceptionSink*), uint64_t* values, int nvalues, ExceptionSink* xsink) try {
     assert(inst && inst->kind == QoreIRBackgroundKind::Helper && helper_fn);
     assert(static_cast<size_t>(nvalues) == inst->helper_params.size());
+    if (qore_check_background_helper_owner(inst->helper_ir->helper_variant_set, xsink)) {
+        return toBits(QoreValue());
+    }
     QoreBackgroundHelperCode code;
     code.ir = inst->helper_ir.get();
     code.jit_fn = helper_fn;
@@ -35644,6 +35663,9 @@ extern "C" DLLEXPORT uint64_t qore_rt_background_helper_aot(QoreAOTContext* ctx,
         uint64_t (*helper_fn)(QoreAOTContext*, ExceptionSink*), const int32_t* param_slots, uint64_t* values,
         int nvalues, int uses_self, int callee, ExceptionSink* xsink) try {
     assert(ctx && helper_fn);
+    if (qore_check_background_helper_owner(ctx->owner_set, xsink)) {
+        return toBits(QoreValue());
+    }
     // the helper's parameters are local variables of the starting function's context, which the helper shares
     std::vector<LocalVar*> params;
     params.reserve(nvalues);

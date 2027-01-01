@@ -16,8 +16,9 @@
 %exec-class AOTHashDeclCodeInitListTest
 
 #! The initializers of a compiled module's hashdecl run in the module's Program, whatever is loaded first
-/** While a compiled module is loaded, values are converted to its hashdecls before the members with expressions as
-    default values have them.  The list of the members whose initializers are code must be made again afterwards.
+/** The list of the members whose initializers are code is made when a value is first converted to a hashdecl.  The
+    loader of a compiled module converts values only after all members with expressions as default values have them, so
+    no list is made without such a member and has to be made again.
 */
 class AOTHashDeclCodeInitListTest inherits QUnit::Test {
     private {
@@ -26,7 +27,7 @@ class AOTHashDeclCodeInitListTest inherits QUnit::Test {
         const Modes = ("ast", "ir", "jit", "tiered");
 
         #! the default value of AInner::m is code when the member is added, that of AInner::b is set later; the plain
-        #! hashes in ZOuter are converted to AInner in between
+        #! hashes in ZOuter and Values::p are converted to AInner while the module is loaded, after both
         const ModuleSource = "%modern
 # the initializer of AInner::b is a method of the debugger domain
 %allow-debugger
@@ -54,6 +55,7 @@ public namespace CodeInitList {
         public {
             const D = {'k': <AInner>{'a': 6, 'm': {'x': 3}, 'b': 7}};
             static hash<string, hash<AInner>> s = {'k': <AInner>{'a': 8, 'm': {'x': 4}, 'b': 9}};
+            static hash<string, hash<AInner>> p = {'k': {'a': 10, 'm': {'x': 5}, 'b': 11}};
         }
     }
 
@@ -68,7 +70,8 @@ public namespace CodeInitList {
 
     public string sub defaults() {
         hash<ZOuter> o();
-        return sprintf('%d %d %d %d', o.d.k.b, o.l[0].b, Values::D.k.b, Values::s.k.b);
+        return sprintf('%d %d %d %d %d', o.d.k.b, o.l[0].b, Values::D.k.b, Values::s.k.b,
+            Values::p.k.b);
     }
 }
 ";
@@ -96,7 +99,7 @@ p.parse(\"
         return sprintf('%y %y %s', CodeInitList::from_list(l) == id, t.b == id, CodeInitList::defaults());
     }
 \", 'code-init-list');
-printf(\"made early: %y\\n%s\\n\", made > 0, p.callFunction('f'));
+printf(\"made again: %d\\n%s\\n\", made, p.callFunction('f'));
 ";
     }
 
@@ -130,7 +133,7 @@ printf(\"made early: %y\\n%s\\n\", made > 0, p.callFunction('f'));
             r = ExecModeHarness::run_command(sprintf("QORE_MODULE_DIR=%s %s -b --exec-mode=%s %s/run.q", tmp.path,
                 qore_bin, mode, tmp.path));
             assertEq(0, r.rc, mode + ": exit status: " + r.out);
-            assertEq("made early: True\nTrue True 3 5 7 9\n", r.stdout, mode);
+            assertEq("made again: 0\nTrue True 3 5 7 9 11\n", r.stdout, mode);
         }
     }
 }

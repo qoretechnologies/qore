@@ -91,9 +91,82 @@ bool sub startFailing() {
         \"to\": -1s,
     });
     return call_function(\"dbg_async_io_wait_held_step_results\", 3, 20s);
+}
+
+class Deleted {
+    use() {
+    }
+}
+
+# an operation of this Program, whose onComplete() is refused a call of the module's code while the modules are deleted
+class RefusedOperation inherits FailingOperation {
+    private {
+        Deleted deleted();
+    }
+    constructor() {
+        # the member keeps its reference to the object
+        *Deleted obj = deleted;
+        delete obj;
+    }
+}
+
+# uses a deleted object on exit: nothing is reported
+class RefusedAndDeletedOperation inherits RefusedOperation {
+    onComplete(hash<SocketPollResultInfo> result) {
+        printf(\"refused callback ran\\n\");
+        flush();
+        on_exit deleted.use();
+        Holder::refused();
+    }
+}
+
+# raises another exception as well: reported
+class RefusedAndOtherOperation inherits RefusedOperation {
+    onComplete(hash<SocketPollResultInfo> result) {
+        on_exit throw \"OTHER-ERROR\", \"another exception\";
+        on_exit deleted.use();
+        Holder::refused();
+    }
+}
+
+# the code itself throws an exception with the error code of a deleted object: reported
+class RefusedAndThrownOperation inherits RefusedOperation {
+    onComplete(hash<SocketPollResultInfo> result) {
+        on_exit throw \"OBJECT-ALREADY-DELETED\", \"thrown by the callback\";
+        Holder::refused();
+    }
+}
+
+# catches the refusal, so that only the use of the deleted object is left: reported
+class CaughtAndDeletedOperation inherits RefusedOperation {
+    onComplete(hash<SocketPollResultInfo> result) {
+        try {
+            Holder::refused();
+        } catch (hash<ExceptionInfo> ex) {
+        }
+        deleted.use();
+    }
+}
+
+bool sub startRefused() {
+    call_function(\"dbg_async_io_hold_step_results\", True);
+    on_exit call_function(\"dbg_async_io_hold_step_results\", False);
+    foreach object op in ((new RefusedAndDeletedOperation(), new RefusedAndOtherOperation(),
+        new RefusedAndThrownOperation(), new CaughtAndDeletedOperation())) {
+        EventNotifier notifier();
+        Holder::notifiers += notifier;
+        AsyncIoController::submit(<SocketPollOperationInfo>{
+            \"sock\": notifier,
+            \"spop\": op,
+            \"owner\": Owner,
+            \"to\": -1s,
+        });
+    }
+    return call_function(\"dbg_async_io_wait_held_step_results\", 7, 20s);
 }", "nested");
         ModuleExitCompletion::Holder::nested_held = ModuleExitCompletion::Holder::sp.callFunction("start");
         ModuleExitCompletion::Holder::failing_held = ModuleExitCompletion::Holder::sp.callFunction("startFailing");
+        ModuleExitCompletion::Holder::refused_held = ModuleExitCompletion::Holder::sp.callFunction("startRefused");
         ModuleExitCompletion::Holder::timer_held = ModuleExitCompletion::Holder::startTimer();
     };
 }
@@ -154,6 +227,8 @@ public class Holder {
         static bool nested_held;
         #! True if the result of the first step of the other Program's failing operation is held
         static bool failing_held;
+        #! True if the results of the first steps of the other Program's operations that call refused() are held
+        static bool refused_held;
         #! True if the dispatch of the timer's callback is held
         static bool timer_held;
         #! the Program that is not a module's that creates the second operation
@@ -165,6 +240,12 @@ public class Holder {
     #! submits the operation and returns once the result of its first step is held
     static bool start() {
         return submitHeld(1);
+    }
+
+    #! module code: a call of it from another thread is refused while the modules are deleted
+    static refused() {
+        printf("refused code ran\n");
+        flush();
     }
 
     #! submits an operation and returns once the results of the first steps of the given number of operations are

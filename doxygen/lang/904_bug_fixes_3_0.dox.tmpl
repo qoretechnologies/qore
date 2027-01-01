@@ -816,6 +816,9 @@
     - @ref plus_equals_operator "+=" on a variable without a type that is @ref null "NULL" handles it as one with no
       value: a string, list or other value is assigned, and no value leaves it \c NULL, instead of the result being an
       integer (<a href="https://github.com/qoretechnologies/qore/issues/9670">issue 9670</a>)
+    - @ref plus_equals_operator "+=" and @ref minus_equals_operator "-=" on a member declared as a
+      @ref lvalue_references "reference" to \c auto, an or-nothing type or a union, or without a target type, go by the
+      value that the reference names, instead of converting a float, number, string or list to an integer
 
     @section bug_fixes_3_0_strings Strings, Encodings and Formatting
 

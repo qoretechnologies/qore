@@ -981,6 +981,12 @@ table.create();
         inDb = False;
         # the keys of another connection's driver are read again
         remove driver_option_keys;
+        remove initial_server_version;
+        setDatasourceImpl(nds);
+    }
+
+    #! hook called under @ref l when setDatasource() replaces the connection
+    private setDatasourceImpl(AbstractDatasource nds) {
     }
 
     private doTableOptions(*hash<auto> nopts) {

@@ -616,9 +616,10 @@ test-ubuntu-amd64:
   script:
     - test/docker_test/test-ubuntu.sh
   artifacts:
-    when: on_failure
+    when: always
     paths:
       - crash-dumps/
+      - passed-on-retry.txt
     expire_in: 7 days
 
 test-ubuntu-arm64:
@@ -644,9 +645,10 @@ test-ubuntu-arm64:
     - if [ "$CI_NODE_INDEX" = 2 ]; then export QORE_CI_MAX_TEST_JOBS=8; fi
     - test/docker_test/test-ubuntu.sh
   artifacts:
-    when: on_failure
+    when: always
     paths:
       - crash-dumps/
+      - passed-on-retry.txt
     expire_in: 7 days
 
 test-alpine-amd64:
@@ -664,9 +666,10 @@ test-alpine-amd64:
   script:
     - test/docker_test/test-alpine.sh
   artifacts:
-    when: on_failure
+    when: always
     paths:
       - crash-dumps/
+      - passed-on-retry.txt
     expire_in: 7 days
 
 test-alpine-arm64:
@@ -690,9 +693,10 @@ test-alpine-arm64:
     - if [ "$CI_NODE_INDEX" = 2 ]; then export QORE_CI_MAX_TEST_JOBS=8; fi
     - test/docker_test/test-alpine.sh
   artifacts:
-    when: on_failure
+    when: always
     paths:
       - crash-dumps/
+      - passed-on-retry.txt
     expire_in: 7 days
 
 test-tiered-ubuntu-amd64:
@@ -732,9 +736,10 @@ test-tiered-ubuntu-amd64:
           exit 1
         fi
   artifacts:
-    when: on_failure
+    when: always
     paths:
       - crash-dumps/
+      - passed-on-retry.txt
     expire_in: 7 days
 
 test-jit-ubuntu-amd64:
@@ -774,9 +779,10 @@ test-jit-ubuntu-amd64:
           exit 1
         fi
   artifacts:
-    when: on_failure
+    when: always
     paths:
       - crash-dumps/
+      - passed-on-retry.txt
     expire_in: 7 days
 
 test-ir-ubuntu-amd64:
@@ -816,9 +822,10 @@ test-ir-ubuntu-amd64:
           exit 1
         fi
   artifacts:
-    when: on_failure
+    when: always
     paths:
       - crash-dumps/
+      - passed-on-retry.txt
     expire_in: 7 days
 
 # One job: without the harness tests that the default-mode jobs run, its tests take about 830 s
@@ -866,9 +873,10 @@ test-ast-ubuntu-amd64:
           exit 1
         fi
   artifacts:
-    when: on_failure
+    when: always
     paths:
       - crash-dumps/
+      - passed-on-retry.txt
     expire_in: 7 days
 
 # The build-system tests (examples/test/cmake): the CMake macros and scripts, qpp, qcc and the documentation toolchain,
@@ -996,6 +1004,7 @@ test-macos:
     when: always
     paths:
       - crash-dumps/
+      - passed-on-retry.txt
     expire_in: 7 days
 
 test-perf:

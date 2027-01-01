@@ -56,6 +56,7 @@
 class qore_class_private;
 class QoreIRFunction;
 struct QoreAOTContext;
+struct QoreBackgroundHelperCode;
 struct QoreAOTCallRefEntry;
 struct QoreAOTLazyClosureIR;
 struct QoreAOTLazyFunctionIR;
@@ -673,6 +674,67 @@ private:
 DLLLOCAL inline void qore_release_specialized_ir(QoreSpecializedIR* s) {
     QoreSpecializedIRRef ref(s);
 }
+
+//! Records the variant whose code \a func is in the helpers of the background expressions in \a func
+/** Called for every function that can be run, when its IR is final and before it is published: a thread is not started
+    with a helper whose variant was not recorded (see QoreIRFunction::helper_variant)
+    @param func the function, whose handlers and helpers are included
+    @param variant the variant, or nullptr for the top-level code of a Program
+*/
+DLLLOCAL void qore_ir_set_helper_variant(const QoreIRFunction& func, const AbstractQoreFunctionVariant* variant);
+
+//! The code that a background thread runs for a background expression, which is not deleted while the thread runs
+/** References the variant whose code starts the thread, which owns the IR, the native code's metadata and the nodes that
+    the expression's helper refers to, the generic specialization of it, if any, and the context of code compiled ahead of
+    time.  The initializers of compiled code have no variant: their context is released when they have run.  Top-level
+    code has no variant either: its Program owns it.
+
+    The references are taken by the starting thread, which runs the code.  Releasing them can delete the variant, which
+    can run destructors: no lock is held, and the thread's Program is still current (see op_background_thread()).
+*/
+class QoreBackgroundCodeRef {
+public:
+    DLLLOCAL QoreBackgroundCodeRef() = default;
+
+    //! takes the references for the helper \a code
+    DLLLOCAL explicit QoreBackgroundCodeRef(const QoreBackgroundHelperCode& code);
+
+    DLLLOCAL QoreBackgroundCodeRef(QoreBackgroundCodeRef&& old) noexcept : variant(old.variant),
+            aot_ctx(old.aot_ctx), specialization(std::move(old.specialization)) {
+        old.variant = nullptr;
+        old.aot_ctx = nullptr;
+    }
+
+    DLLLOCAL QoreBackgroundCodeRef& operator=(QoreBackgroundCodeRef&& old) noexcept {
+        if (this != &old) {
+            reset();
+            std::swap(variant, old.variant);
+            std::swap(aot_ctx, old.aot_ctx);
+            specialization = std::move(old.specialization);
+        }
+        return *this;
+    }
+
+    QoreBackgroundCodeRef(const QoreBackgroundCodeRef&) = delete;
+    QoreBackgroundCodeRef& operator=(const QoreBackgroundCodeRef&) = delete;
+
+    DLLLOCAL ~QoreBackgroundCodeRef() {
+        reset();
+    }
+
+    //! releases the references
+    DLLLOCAL void reset();
+
+    //! returns true if the object holds no reference
+    DLLLOCAL bool empty() const {
+        return !variant && !aot_ctx && !specialization;
+    }
+
+private:
+    AbstractQoreFunctionVariant* variant = nullptr;
+    QoreAOTContext* aot_ctx = nullptr;
+    QoreSpecializedIRRef specialization;
+};
 
 //! Returns a reference to the generic specialization that \a helper_ir belongs to, if any (issue #5765)
 /** \a helper_ir is the IR of a background expression's helper; the thread that runs it holds the reference

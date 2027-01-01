@@ -22,6 +22,7 @@
 import os
 from pathlib import Path
 import re
+import subprocess
 import sys
 import tempfile
 import textwrap
@@ -42,11 +43,16 @@ from test_watchdog import RunnerTree  # noqa: E402
 # Single source of truth for interface tokens between run_tests.sh, .gitlab-ci.yml, and this suite.
 CONTRACT = {
     "list_relpath": "examples/test/runner/known-flaky-tests.tsv",
+    "never_retry_relpath": "examples/test/runner/never-retry-patterns.txt",
     "enable_env": "QORE_TEST_RETRY_FLAKY",
     "file_env": "QORE_TEST_FLAKY_FILE",
+    "never_retry_env": "QORE_TEST_NEVER_RETRY_FILE",
+    "artifact_env": "QORE_TEST_RETRY_ARTIFACT",
     "job_env": "CI_JOB_NAME",
-    "retry_banner_re": re.compile(r"FLAKY RETRY.*#\d+", re.I),
-    "summary_heading": "Flaky tests (passed on retry):",
+    "retry_banner_re": re.compile(r"^RETRY: .+, first attempt exited \d+$", re.M),
+    "retry_issue_banner_re": re.compile(r"^RETRY: .+ \(#\d+\), first attempt exited \d+$", re.M),
+    "summary_heading": "Passed on the second attempt:",
+    "failed_summary_heading": "Failed on the second attempt:",
     "valid_platforms": frozenset({"macos", "alpine", "ubuntu", "linux", "arm64", "amd64"}),
 }
 
@@ -140,7 +146,17 @@ def write_flaky_file(tree, lines):
     return path
 
 
-def add_counting_test(tree, rel_name, fail_until=0, leak_on_attempts=(), extra_header="", directory="tests"):
+def add_counting_test(
+    tree,
+    rel_name,
+    fail_until=0,
+    leak_on_attempts=(),
+    extra_header="",
+    directory="tests",
+    fail_exit=1,
+    attempt1_stdout="",
+    attempt1_stderr="",
+):
     """Adds a deterministic Python stand-in .qtest that counts invocations via a state file in tree.root.
 
     - fail_until=0: always passes
@@ -162,8 +178,12 @@ def add_counting_test(tree, rel_name, fail_until=0, leak_on_attempts=(), extra_h
             fh.write(os.environ.get("TMPDIR", "") + "\\n")
         if attempt in {tuple(leak_on_attempts)!r}:
             (pathlib.Path(os.environ["TMPDIR"]) / f"leak-attempt-{{attempt}}.tmp").write_text("x")
+        if attempt == 1 and {attempt1_stdout!r}:
+            print({attempt1_stdout!r}, flush=True)
+        if attempt == 1 and {attempt1_stderr!r}:
+            print({attempt1_stderr!r}, file=sys.stderr, flush=True)
         print(f"fixture {rel_name} attempt={{attempt}} mark={{os.environ.get('QORE_TEST_PROCESS_MARK')}}", flush=True)
-        sys.exit(1 if attempt <= {int(fail_until)} else 0)
+        sys.exit({int(fail_exit)} if attempt <= {int(fail_until)} else 0)
     """)
     path = tree.add_test(rel_name, script, directory=directory)
     return str(path.relative_to(tree.root)), counter_file, tmpdir_log
@@ -275,10 +295,50 @@ class KnownFlakyListSchemaTest(unittest.TestCase):
         self.assertIn("known-flaky-tests.tsv", runner, "run_tests.sh must load known-flaky-tests.tsv")
         self.assertIn(CONTRACT["enable_env"], runner, f"run_tests.sh must gate retries on {CONTRACT['enable_env']}")
 
-        for job in ("ubuntu", "alpine", "tsan", "macos"):
+        for job in ("ubuntu", "alpine", "macos"):
             script = ROOT / f"examples/test/docker_test/test-{job}.sh"
+            text = script.read_text(encoding="utf-8")
             with self.subTest(job=job):
-                self.assertIn(f"{CONTRACT['enable_env']}=1", script.read_text(encoding="utf-8"))
+                self.assertIn(f"{CONTRACT['enable_env']}=1", text)
+                self.assertIn(f"{CONTRACT['artifact_env']}=", text)
+
+        tsan_script = (ROOT / "examples/test/docker_test/test-tsan.sh").read_text(encoding="utf-8")
+        self.assertNotIn(f"{CONTRACT['enable_env']}=1", tsan_script,
+                         "ThreadSanitizer job must not enable retries")
+
+        ci_yml = (ROOT / ".gitlab-ci.yml").read_text(encoding="utf-8")
+        self.assertIn("- passed-on-retry.txt", ci_yml)
+
+    def test_never_retry_patterns_valid_and_match_repo_tests(self):
+        """Every pattern in never-retry-patterns.txt must be a valid regex and match at least one repo .qtest."""
+        pat_path = ROOT / CONTRACT["never_retry_relpath"]
+        self.assertTrue(pat_path.is_file(), f"missing never-retry pattern list: {pat_path}")
+        patterns = [
+            ln.strip() for ln in pat_path.read_text(encoding="utf-8").splitlines()
+            if ln.strip() and not ln.lstrip().startswith("#")
+        ]
+        self.assertTrue(patterns, "never-retry-patterns.txt must not be empty")
+
+        # Validate Python regex compilation (converting POSIX [:alnum:] to \w-compatible class for check)
+        compiled = []
+        for pat in patterns:
+            py_pat = pat.replace("[:alnum:]", "A-Za-z0-9")
+            try:
+                compiled.append((pat, re.compile(py_pat)))
+            except re.error as exc:
+                self.fail(f"invalid regex in never-retry-patterns.txt: {pat!r}: {exc}")
+
+        matched = {pat: False for pat, _ in compiled}
+        for qtest in (ROOT / "examples" / "test").rglob("*.qtest"):
+            if all(matched.values()):
+                break
+            text = qtest.read_text(encoding="utf-8", errors="replace")
+            for pat, rx in compiled:
+                if not matched[pat] and rx.search(text):
+                    matched[pat] = True
+
+        unmatched = [pat for pat, hit in matched.items() if not hit]
+        self.assertEqual([], unmatched, f"stale never-retry patterns matched no .qtest in examples/test/: {unmatched}")
 
 
 
@@ -289,6 +349,7 @@ class KnownFlakyRunnerBehaviorTest(unittest.TestCase):
         env = {
             CONTRACT["enable_env"]: enable,
             CONTRACT["file_env"]: str(flaky_path),
+            CONTRACT["never_retry_env"]: str(ROOT / CONTRACT["never_retry_relpath"]),
             CONTRACT["job_env"]: ci_job,
             "QORE_TEST_JOBS": str(jobs),
         }
@@ -300,18 +361,27 @@ class KnownFlakyRunnerBehaviorTest(unittest.TestCase):
             tree = RunnerTree(d)
             rel, counter, _ = add_counting_test(
                 tree, "flaky-pass.qtest", fail_until=1,
+                attempt1_stdout="FIRST_ATTEMPT_DIAGNOSTIC_LINE",
                 extra_header="import os\nassert 'QORE_TEST_RETRY_FLAKY' not in os.environ\n"
-                             "assert 'QORE_TEST_FLAKY_FILE' not in os.environ\n",
+                             "assert 'QORE_TEST_FLAKY_FILE' not in os.environ\n"
+                             "assert 'QORE_TEST_RETRY_ARTIFACT' not in os.environ\n",
             )
             flaky = write_flaky_file(tree, [f"{rel}\ttest-jit-ubuntu-amd64\t#9284"])
+            artifact = tree.root / "passed-on-retry.txt"
 
-            result = self._run_with_flaky(tree, flaky, ci_job="test-jit-ubuntu-amd64", jobs="1")
+            result = self._run_with_flaky(
+                tree, flaky, ci_job="test-jit-ubuntu-amd64", jobs="1",
+                **{CONTRACT["artifact_env"]: str(artifact)},
+            )
             self.assertEqual(0, result.returncode, result.output)
             self.assertEqual(2, read_attempts(counter), result.output)
-            self.assertRegex(result.output, CONTRACT["retry_banner_re"])
+            self.assertRegex(result.output, CONTRACT["retry_issue_banner_re"])
+            self.assertIn("FIRST_ATTEMPT_DIAGNOSTIC_LINE", result.output)
             self.assertIn(CONTRACT["summary_heading"], result.output)
             self.assertIn(rel, result.output)
             self.assertIn("#9284", result.output)
+            self.assertTrue(artifact.is_file())
+            self.assertIn(f"{rel} (#9284)", artifact.read_text(encoding="utf-8"))
             self.assertRegex(result.output, r"Passed 1 out of +1 tests\. 0 tests failed\.")
             self.assertIn("TESTING RESULT: Success.", result.output)
 
@@ -355,35 +425,273 @@ class KnownFlakyRunnerBehaviorTest(unittest.TestCase):
             self.assertIn("Failed tests:", result.output)
             self.assertIn(rel, result.output)
             self.assertNotIn(CONTRACT["summary_heading"], result.output)
-            self.assertIn("Flaky tests (failed on retry):", result.output)
+            self.assertIn(CONTRACT["failed_summary_heading"], result.output)
             self.assertIn("TESTING RESULT: Failure.", result.output)
 
-    def test_unlisted_failure_never_retried(self):
-        with tempfile.TemporaryDirectory(prefix="qore-flaky-unlisted-") as d:
+    def test_unlisted_ordinary_failure_passes_on_retry_serial_and_parallel(self):
+        for jobs in ("1", "2"):
+            with self.subTest(jobs=jobs), tempfile.TemporaryDirectory(prefix="qore-retry-unlisted-") as d:
+                tree = RunnerTree(d)
+                rel, counter, _ = add_counting_test(
+                    tree, "ordinary-flaky.qtest", fail_until=1,
+                    attempt1_stdout="Assertion failure at ordinary-flaky.qtest:42",
+                )
+                flaky = write_flaky_file(tree, [])
+                artifact = tree.root / "passed-on-retry.txt"
+
+                result = self._run_with_flaky(
+                    tree, flaky, ci_job="test-ubuntu-amd64 1/2", jobs=jobs,
+                    **{CONTRACT["artifact_env"]: str(artifact)},
+                )
+                self.assertEqual(0, result.returncode, result.output)
+                self.assertEqual(2, read_attempts(counter), result.output)
+                self.assertRegex(result.output, rf"(?m)^RETRY: (?:\./)?{re.escape(rel)}, first attempt exited 1$")
+                self.assertIn("Assertion failure at ordinary-flaky.qtest:42", result.output)
+                self.assertIn(CONTRACT["summary_heading"], result.output)
+                art_lines = [ln.lstrip("./") for ln in artifact.read_text(encoding="utf-8").splitlines() if ln.strip()]
+                self.assertEqual([rel], art_lines)
+                self.assertIn("TESTING RESULT: Success.", result.output)
+
+    def test_local_default_unset_never_retries(self):
+        with tempfile.TemporaryDirectory(prefix="qore-retry-local-") as d:
             tree = RunnerTree(d)
-            rel_listed, c_listed, _ = add_counting_test(tree, "listed-ok.qtest", fail_until=0)
-            rel_unlisted, c_unlisted, _ = add_counting_test(tree, "unlisted-fail.qtest", fail_until=1)
-            flaky = write_flaky_file(tree, [f"{rel_listed}\ttest-jit-ubuntu-amd64\t#9284"])
-
-            result = self._run_with_flaky(tree, flaky, ci_job="test-jit-ubuntu-amd64", jobs="1")
+            rel, counter, _ = add_counting_test(tree, "local-fail.qtest", fail_until=1)
+            result = tree.run(QORE_TEST_JOBS="1")
             self.assertEqual(1, result.returncode, result.output)
-            self.assertEqual(1, read_attempts(c_unlisted), "unlisted test must never retry: " + result.output)
-            self.assertEqual(1, read_attempts(c_listed), result.output)
+            self.assertEqual(1, read_attempts(counter), result.output)
             self.assertNotRegex(result.output, CONTRACT["retry_banner_re"])
-            self.assertIn(rel_unlisted, result.output)
-            self.assertIn("TESTING RESULT: Failure.", result.output)
 
-    def test_scope_mismatch_never_retried(self):
-        with tempfile.TemporaryDirectory(prefix="qore-flaky-scope-miss-") as d:
+    def test_security_directory_never_retried(self):
+        with tempfile.TemporaryDirectory(prefix="qore-retry-secdir-") as d:
             tree = RunnerTree(d)
-            rel, counter, _ = add_counting_test(tree, "macos-only.qtest", fail_until=1)
-            flaky = write_flaky_file(tree, [f"{rel}\ttest-macos\t#9305"])
-
-            result = self._run_with_flaky(tree, flaky, ci_job="test-ubuntu-amd64 1/2", jobs="1")
+            rel, counter, _ = add_counting_test(
+                tree, "sec-check.qtest", fail_until=1, directory="examples/test/qore/security"
+            )
+            flaky = write_flaky_file(tree, [])
+            result = self._run_with_flaky(tree, flaky, ci_job="test-ubuntu-amd64", jobs="1")
             self.assertEqual(1, result.returncode, result.output)
-            self.assertEqual(1, read_attempts(counter), "scope mismatch must not retry: " + result.output)
+            self.assertEqual(1, read_attempts(counter), "security test must never retry: " + result.output)
             self.assertNotRegex(result.output, CONTRACT["retry_banner_re"])
-            self.assertIn("TESTING RESULT: Failure.", result.output)
+
+    def test_retry_never_marker_never_retried(self):
+        with tempfile.TemporaryDirectory(prefix="qore-retry-marker-") as d:
+            tree = RunnerTree(d)
+            rel, counter, _ = add_counting_test(
+                tree, "marked-never.qtest", fail_until=1, extra_header="# test-retry: never\n"
+            )
+            flaky = write_flaky_file(tree, [])
+            result = self._run_with_flaky(tree, flaky, ci_job="test-ubuntu-amd64", jobs="1")
+            self.assertEqual(1, result.returncode, result.output)
+            self.assertEqual(1, read_attempts(counter), "# test-retry: never must never retry: " + result.output)
+            self.assertIn("not repeated: marked # test-retry: never", result.output)
+            self.assertNotRegex(result.output, CONTRACT["retry_banner_re"])
+
+    def test_never_retry_pattern_groups_not_retried(self):
+        samples = [
+            ("sandbox", "# uses SandboxManager\n"),
+            ("memory_limits", "# tests setMemoryLimit\n"),
+            ("rights", "# tests PO_NO_NETWORK\n"),
+            ("signin", "# tests oauth2_grant_type\n"),
+        ]
+        for group, comment in samples:
+            with self.subTest(group=group), tempfile.TemporaryDirectory(prefix=f"qore-retry-pat-{group}-") as d:
+                tree = RunnerTree(d)
+                _, counter, _ = add_counting_test(
+                    tree, f"pat-{group}.qtest", fail_until=1, extra_header=comment
+                )
+                flaky = write_flaky_file(tree, [])
+                result = self._run_with_flaky(tree, flaky, ci_job="test-ubuntu-amd64", jobs="1")
+                self.assertEqual(1, result.returncode, result.output)
+                self.assertEqual(1, read_attempts(counter), f"{group} pattern must not retry: {result.output}")
+                self.assertIn("not repeated: sandbox, memory limits, rights, or sign-in", result.output)
+                self.assertNotRegex(result.output, CONTRACT["retry_banner_re"])
+
+    def test_missing_or_empty_never_retry_patterns_fails_closed(self):
+        for kind in ("missing", "empty"):
+            with self.subTest(kind=kind), tempfile.TemporaryDirectory(prefix=f"qore-retry-nolist-{kind}-") as d:
+                tree = RunnerTree(d)
+                _, counter, _ = add_counting_test(tree, "ordinary.qtest", fail_until=1)
+                flaky = write_flaky_file(tree, [])
+                pat_file = tree.root / "no-patterns.txt"
+                if kind == "empty":
+                    pat_file.write_text("# comments only\n\n", encoding="utf-8")
+                result = self._run_with_flaky(
+                    tree, flaky, ci_job="test-ubuntu-amd64", jobs="1",
+                    **{CONTRACT["never_retry_env"]: str(pat_file)},
+                )
+                self.assertEqual(1, result.returncode, result.output)
+                self.assertEqual(1, read_attempts(counter), f"{kind} pattern list must fail closed: {result.output}")
+                self.assertIn("not repeated: never-retry pattern list is missing or empty", result.output)
+                self.assertNotRegex(result.output, CONTRACT["retry_banner_re"])
+
+    def test_sibling_helper_file_matching_never_retry_blocks_retry(self):
+        with tempfile.TemporaryDirectory(prefix="qore-retry-sibling-") as d:
+            tree = RunnerTree(d)
+            # Shard .qtest has no never-retry pattern itself, but includes a sibling .qc that uses SandboxManager
+            rel, counter, _ = add_counting_test(
+                tree, "shard-1.qtest", fail_until=1, extra_header="# %include ShardHelper.qc\n"
+            )
+            helper = (tree.root / rel).parent / "ShardHelper.qc"
+            helper.write_text("# helper uses SandboxManager\n", encoding="utf-8")
+            flaky = write_flaky_file(tree, [])
+            result = self._run_with_flaky(tree, flaky, ci_job="test-ubuntu-amd64", jobs="1")
+            self.assertEqual(1, result.returncode, result.output)
+            self.assertEqual(1, read_attempts(counter), "sandbox helper .qc must block retry: " + result.output)
+            self.assertIn("not repeated: sandbox, memory limits, rights, or sign-in", result.output)
+            self.assertNotRegex(result.output, CONTRACT["retry_banner_re"])
+
+    def test_leading_slash_and_qm_helper_files_block_retry(self):
+        cases = [
+            ("leading-slash-qr", '# string p = get_script_dir() + "/helper.qr";\n', "helper.qr"),
+            ("sibling-qm", '# %requires ./HelperMod.qm\n', "HelperMod.qm"),
+        ]
+        for label, header, helper_name in cases:
+            with self.subTest(label=label), tempfile.TemporaryDirectory(prefix=f"qore-retry-{label}-") as d:
+                tree = RunnerTree(d)
+                rel, counter, _ = add_counting_test(
+                    tree, f"{label}.qtest", fail_until=1, extra_header=header
+                )
+                helper = (tree.root / rel).parent / helper_name
+                helper.write_text("# helper uses SandboxManager\n", encoding="utf-8")
+                flaky = write_flaky_file(tree, [])
+                result = self._run_with_flaky(tree, flaky, ci_job="test-ubuntu-amd64", jobs="1")
+                self.assertEqual(1, result.returncode, result.output)
+                self.assertEqual(1, read_attempts(counter), f"{label} helper must block retry: " + result.output)
+                self.assertIn("not repeated: sandbox, memory limits, rights, or sign-in", result.output)
+                self.assertNotRegex(result.output, CONTRACT["retry_banner_re"])
+
+    def test_real_tree_helper_and_security_tests_are_never_retried(self):
+        """Regression guard over the real tree: security-dir, leading-slash helper, and .qm helper tests."""
+        runner_src = (ROOT / "run_tests.sh").read_text(encoding="utf-8")
+        m = re.search(
+            r"(?ms)^retry_file_matches_never_retry\(\)\s*\{.*?^\}$",
+            runner_src,
+        )
+        self.assertIsNotNone(m, "retry_file_matches_never_retry() not found in run_tests.sh")
+        fn_src = m.group(0)
+        pat_file = ROOT / "examples/test/runner/never-retry-patterns.txt"
+        self.assertTrue(pat_file.is_file(), f"missing {pat_file}")
+        # Build compiled non-comment pattern file the same way run_tests.sh does
+        pats = [
+            line for line in pat_file.read_text(encoding="utf-8").splitlines()
+            if line.strip() and not line.lstrip().startswith("#")
+        ]
+        self.assertTrue(pats)
+        with tempfile.NamedTemporaryFile("w", encoding="utf-8", delete=False) as tf:
+            tf.write("\n".join(pats) + "\n")
+            compiled_pat = tf.name
+        try:
+            cases = [
+                ("security-dir", "examples/test/qore/security/caller-creation/caller-creation-compiled.qtest"),
+                ("leading-slash-helper", "examples/test/qlib/HttpServer/HttpServerStopRestrictedCaller-1.qtest"),
+                ("qm-helper", "examples/test/module-cpp-api/pending-class/pending-class-scoped-concurrent.qtest"),
+            ]
+            for label, rel in cases:
+                with self.subTest(label=label, rel=rel):
+                    full = ROOT / rel
+                    self.assertTrue(full.is_file(), f"missing real-tree test {rel}")
+                    proc = subprocess.run(
+                        ["sh", "-c", f'{fn_src}\nNEVER_RETRY_PATTERNS="$1"\nretry_file_matches_never_retry "$2"',
+                         "sh", compiled_pat, str(full)],
+                        capture_output=True, text=True, check=False,
+                    )
+                    self.assertEqual(0, proc.returncode,
+                                     f"{rel} ({label}) must match never-retry: {proc.stdout}{proc.stderr}")
+        finally:
+            os.unlink(compiled_pat)
+
+    def test_unreadable_named_helper_file_fails_closed(self):
+        with tempfile.TemporaryDirectory(prefix="qore-retry-missing-helper-") as d:
+            tree = RunnerTree(d)
+            _, counter, _ = add_counting_test(
+                tree, "missing-helper.qtest", fail_until=1,
+                extra_header='"""\n%include MissingHelper.qc\n"""\n',
+            )
+            flaky = write_flaky_file(tree, [])
+            result = self._run_with_flaky(tree, flaky, ci_job="test-ubuntu-amd64", jobs="1")
+            self.assertEqual(1, result.returncode, result.output)
+            self.assertEqual(1, read_attempts(counter), "unreadable named helper must fail closed: " + result.output)
+            self.assertIn("not repeated: sandbox, memory limits, rights, or sign-in", result.output)
+
+    def test_broken_never_retry_pattern_fails_closed(self):
+        with tempfile.TemporaryDirectory(prefix="qore-retry-badpat-") as d:
+            tree = RunnerTree(d)
+            _, counter, _ = add_counting_test(tree, "ordinary.qtest", fail_until=1)
+            flaky = write_flaky_file(tree, [])
+            bad_pat = tree.root / "broken-patterns.txt"
+            bad_pat.write_text("[unclosed-bracket\n", encoding="utf-8")
+            result = self._run_with_flaky(
+                tree, flaky, ci_job="test-ubuntu-amd64", jobs="1",
+                **{CONTRACT["never_retry_env"]: str(bad_pat)},
+            )
+            self.assertEqual(1, result.returncode, result.output)
+            self.assertEqual(1, read_attempts(counter), "broken regex pattern must fail closed: " + result.output)
+            self.assertIn("not repeated: sandbox, memory limits, rights, or sign-in", result.output)
+            self.assertNotRegex(result.output, CONTRACT["retry_banner_re"])
+
+    def test_memory_sanitizer_and_assertion_findings_never_retried(self):
+        findings = [
+            ("valgrind", "==1234== Invalid read of size 8 (valgrind)"),
+            ("asan", "ERROR: AddressSanitizer: heap-use-after-free"),
+            ("tsan", "WARNING: ThreadSanitizer: data race"),
+            ("lsan", "ERROR: LeakSanitizer: detected memory leaks"),
+            ("memory", "unhandled QORE System exception: MEMORY-LIMIT-EXCEEDED"),
+            ("cpp_assert_glibc", "qore: lib/foo.cpp:42: Assertion `x > 0' failed."),
+            ("cpp_assert_musl", "Assertion failed: x > 0 (lib/foo.cpp:42)"),
+            ("qore_assert", "ASSERTION-ERROR: invariant broken"),
+            ("child_crash_134", "Expected: 0, Actual: 134"),
+            ("child_crash_139", "Expected: 0, Actual: 139"),
+        ]
+        for name, line in findings:
+            with self.subTest(finding=name), tempfile.TemporaryDirectory(prefix=f"qore-retry-mem-{name}-") as d:
+                tree = RunnerTree(d)
+                rel, counter, _ = add_counting_test(
+                    tree, f"mem-{name}.qtest", fail_until=1, attempt1_stderr=line
+                )
+                flaky = write_flaky_file(tree, [])
+                result = self._run_with_flaky(tree, flaky, ci_job="test-ubuntu-amd64", jobs="1")
+                self.assertEqual(1, result.returncode, result.output)
+                self.assertEqual(1, read_attempts(counter), f"{name} finding must not retry: {result.output}")
+                self.assertNotRegex(result.output, CONTRACT["retry_banner_re"])
+
+    def test_tsan_job_never_retried(self):
+        for env_extra, ci_job in (
+            ({}, "test-tsan-ubuntu-amd64"),
+            ({"TSAN_OPTIONS": "halt_on_error=1"}, "test-ubuntu-amd64"),
+        ):
+            with self.subTest(ci_job=ci_job, extra=env_extra), tempfile.TemporaryDirectory(prefix="qore-retry-tsan-") as d:
+                tree = RunnerTree(d)
+                rel, counter, _ = add_counting_test(tree, "tsan-fail.qtest", fail_until=1)
+                flaky = write_flaky_file(tree, [])
+                result = self._run_with_flaky(tree, flaky, ci_job=ci_job, jobs="1", **env_extra)
+                self.assertEqual(1, result.returncode, result.output)
+                self.assertEqual(1, read_attempts(counter), "TSan job must never retry: " + result.output)
+                self.assertNotRegex(result.output, CONTRACT["retry_banner_re"])
+
+    def test_four_failures_stops_retrying(self):
+        with tempfile.TemporaryDirectory(prefix="qore-retry-four-") as d:
+            tree = RunnerTree(d)
+            counters = []
+            for idx in range(1, 5):
+                _, c, _ = add_counting_test(tree, f"fail-{idx}.qtest", fail_until=99)
+                counters.append(c)
+            flaky = write_flaky_file(tree, [])
+            result = self._run_with_flaky(tree, flaky, ci_job="test-ubuntu-amd64", jobs="1")
+            self.assertEqual(4, result.returncode, result.output)
+            attempts = [read_attempts(c) for c in counters]
+            self.assertEqual([2, 2, 2, 1], attempts,
+                             "first 3 failing files retry once, 4th failing file must not retry: " + result.output)
+
+    def test_exit_ge_124_never_retried(self):
+        for code in (124, 139):
+            with self.subTest(code=code), tempfile.TemporaryDirectory(prefix=f"qore-retry-exit-{code}-") as d:
+                tree = RunnerTree(d)
+                rel, counter, _ = add_counting_test(tree, f"crash-{code}.qtest", fail_until=1, fail_exit=code)
+                flaky = write_flaky_file(tree, [])
+                result = self._run_with_flaky(tree, flaky, ci_job="test-ubuntu-amd64", jobs="1")
+                self.assertEqual(1, result.returncode, result.output)
+                self.assertEqual(1, read_attempts(counter), f"exit {code} must not retry: {result.output}")
+                self.assertNotRegex(result.output, CONTRACT["retry_banner_re"])
 
     def test_disabled_when_opt_in_env_is_off(self):
         with tempfile.TemporaryDirectory(prefix="qore-flaky-disabled-") as d:
@@ -408,14 +716,15 @@ class KnownFlakyRunnerBehaviorTest(unittest.TestCase):
             self.assertEqual(1, read_attempts(counter), result.output)
             self.assertNotRegex(result.output, CONTRACT["retry_banner_re"])
 
-    def test_malformed_job_suffix_does_not_match(self):
+    def test_malformed_job_suffix_does_not_match_flaky_issue(self):
         with tempfile.TemporaryDirectory(prefix="qore-flaky-job-suffix-") as directory:
             tree = RunnerTree(directory)
             path, counter, _ = add_counting_test(tree, "wrong-suffix.qtest", fail_until=1)
             flaky = write_flaky_file(tree, [f"{path}\ttest-jit-ubuntu-amd64\t#9284"])
             result = self._run_with_flaky(tree, flaky, ci_job="test-jit-ubuntu-amd64 2/2 extra", jobs="1")
-            self.assertEqual(1, result.returncode, result.output)
-            self.assertEqual(1, read_attempts(counter), result.output)
+            self.assertEqual(0, result.returncode, result.output)
+            self.assertEqual(2, read_attempts(counter), result.output)
+            self.assertNotIn("#9284", result.output)
 
     def test_retry_gets_fresh_tmpdir_under_tmp_leaks_fail(self):
         with tempfile.TemporaryDirectory(prefix="qore-flaky-tmpdir-") as d:

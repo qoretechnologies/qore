@@ -11558,9 +11558,9 @@ printf(\"%s %s %s %s %s\\n\", L[0].format(\"IF\"), L[1].format(\"IF\"), H.w.form
     /** Its date literals keep the zone's DST offsets in every execution mode of the program that loads it.  Found by
         the module search in the module path, it is library code, parsed with its own options (qore#6874): a
         restricted Program loads it with its zone, unless a sandbox without a time zone path budget governs the
-        Program, as a sandbox also governs the module's code.  Outside the module path, or named by its path by code
-        that a sandbox governs, it takes the restrictions of the Program that loads it: such a Program cannot load it
-        (restricted code loads time zone regions only) and gets an error, not dates in UTC.
+        Program, as a sandbox also governs the module's code.  The path of that file gives the same module as its
+        name.  Outside the module path, it takes the restrictions of the Program that loads it: such a Program cannot
+        load it (restricted code loads time zone regions only) and gets an error, not dates in UTC.
     */
     testPathDateLiteralZoneModule() {
         TmpDir tmp("aot_tzmod_");
@@ -11642,6 +11642,8 @@ public namespace TzPathMod {
             "NLC=1 PRELOAD=" + path,
             "SB=" + dir + " BUDGET=1",
             "SB=" + dir + " BUDGET=1 NLC=1",
+            # the path of the file that the module search finds for the name gives the same library module
+            "SB=" + dir + " BUDGET=1 NLC=1 MODPATH=" + mod,
         );
         foreach string c in (library_cases) {
             assertEq(expected, backquote(sprintf("%s %s %s -b %s/restricted.q 2>&1", env, c, qore_bin, dir)),
@@ -11672,19 +11674,6 @@ public namespace TzPathMod {
             assertRegex("^MODULE-LOAD-ERROR: ", out, name);
             assertTrue(out.find(c[2]) >= 0, name + ": " + out);
             # no date at all, in the zone's offsets or in UTC
-            assertNRegex("[0-9]T[0-9]{2}:[0-9]{2}:[0-9]{2}(Z|[-+][0-9]{2}:[0-9]{2})", out, name);
-        }
-
-        # code that a sandbox governs names the module in the module path by its path: the load would register the
-        # module under the name of the module in the module path for every later user, so it is refused before the
-        # module is loaded at all (qore#7908), and the module's zone path is never reached
-        {
-            string c = "SB=" + dir + " BUDGET=1 NLC=1 MODPATH=" + mod;
-            string out = backquote(sprintf("%s %s %s -b %s/restricted.q 2>&1", env, c, qore_bin, dir));
-            string name = "restricted Program [" + c + "]";
-            assertRegex("^LOAD-MODULE-ERROR: ", out, name);
-            assertTrue(out.find("cannot load module 'TzPathMod' from path") >= 0, name + ": " + out);
-            assertTrue(out.find("under the name of module") >= 0, name + ": " + out);
             assertNRegex("[0-9]T[0-9]{2}:[0-9]{2}:[0-9]{2}(Z|[-+][0-9]{2}:[0-9]{2})", out, name);
         }
     }

@@ -5937,6 +5937,9 @@ BCNode::BCNode(const BCNode &old) : loc(old.loc), type_info(old.type_info), scla
 }
 
 BCNode::~BCNode() {
+    // given back when the last reference to the data of the class of the node was released
+    assert(!holds_consts.load(std::memory_order_relaxed));
+    assert(!holds_data.load(std::memory_order_relaxed));
     delete cname;
     if (cstr) {
         free(cstr);
@@ -5964,6 +5967,7 @@ void BCNode::holdUnreferencedClass(const QoreClass* cls) {
 void BCNode::resolveCopy(std::vector<QoreClass*>& released) {
     QoreClass* old = sclass;
     assert(old->priv->new_copy);
+    assert(!holds_consts.load(std::memory_order_relaxed) && !holds_data.load(std::memory_order_relaxed));
     sclass = old->priv->new_copy;
     if (held_ref.load(std::memory_order_acquire)) {
         // the caller made room in the vector
@@ -5973,6 +5977,7 @@ void BCNode::resolveCopy(std::vector<QoreClass*>& released) {
 }
 
 void BCNode::setClassPointer(QoreClass* qc) {
+    assert(!holds_consts.load(std::memory_order_relaxed) && !holds_data.load(std::memory_order_relaxed));
     // normalize to the canonical (primary) class pointer; see the declaration for details
     sclass = qc ? qore_class_private::get(*qc)->cls : nullptr;
 }
@@ -10357,6 +10362,8 @@ int qore_class_private::linkBaseClass(QoreClass* qc, bool virt, AncestryLinkMode
     // no base class may be added to a builtin class once its base classes are all added: it can be in use, and the
     // ancestries of its subclasses are final (qore#7614; see QoreClass::initializeBuiltin())
     assert(!node || !ancestry_opened || !ancestry_closed.load(std::memory_order_relaxed));
+    // nor to a class that holds the data of its parent classes for the Programs that share it (holdParentData())
+    assert(!node || !parent_data_held);
     if (node && mode == AncestryLinkMode::ParentOnly) {
         node->parent_only = true;
     }
