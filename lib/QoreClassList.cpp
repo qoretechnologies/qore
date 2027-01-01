@@ -196,9 +196,19 @@ bool qore_class_private::holdParentData() const {
     };
     // not recursive: a hierarchy can be deeper than the stack of the thread
     std::vector<Frame> stack;
+    // each class in the stack is a subclass of the one whose data has been released
+    auto lost = [&stack]() {
+        for (const Frame& f : stack) {
+            f.cls->parent_data_lost = true;
+        }
+        return false;
+    };
     std::unique_lock<std::mutex> al = lockAncestry();
     if (parent_data_held) {
         return true;
+    }
+    if (parent_data_lost) {
+        return false;
     }
     stack.push_back({this, 0});
     while (!stack.empty()) {
@@ -227,12 +237,15 @@ bool qore_class_private::holdParentData() const {
                 std::make_pair(&n->holds_data, &p->data_refs)}) {
             if (!i.first->load(std::memory_order_relaxed)) {
                 if (!i.second->optRef()) {
-                    return false;
+                    return lost();
                 }
                 i.first->store(true, std::memory_order_release);
             }
         }
         if (p->scl && !p->parent_data_held) {
+            if (p->parent_data_lost) {
+                return lost();
+            }
             QORE_CLASS_COPY_FAULT_POINT();
             stack.push_back({p, 0});
         }
