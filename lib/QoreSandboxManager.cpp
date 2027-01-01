@@ -1348,28 +1348,80 @@ static int resolve_descriptor_alias(const char* path, std::string& target) {
 #endif
 }
 
+//! Raises the denial for a path whose place is not known
+/** @return false, as the checks of a path by its name
+*/
+static bool q_deny_unresolved(const char* path, ExceptionSink* xsink) {
+    xsink->raiseException("FILESYSTEM-ACCESS-DENIED", "Access to '%s' denied: the policy cannot be applied, as the "
+        "path cannot be resolved", qore_msg_path(path).c_str());
+    return false;
+}
+
 bool QoreFilesystemSecurityManager::checkAccess(const char* path, int mode, ExceptionSink* xsink) {
+    std::unique_ptr<ExceptionSink> path_xsink;
+    if (!QoreSandboxComposition::checkAccess(*this, path, mode, xsink, path_xsink)) {
+        return false;
+    }
+    if (path_xsink) {
+        xsink->assimilate(*path_xsink);
+        return false;
+    }
+    return true;
+}
+
+bool QoreSandboxComposition::checkAccess(QoreFilesystemSecurityManager& fs, const char* path, int mode,
+        ExceptionSink* xsink, std::unique_ptr<ExceptionSink>& path_xsink) {
+    qore_fs_security_private* priv = fs.priv;
     if (priv->composition) {
         unsigned checked = 0;
         for (auto* manager : priv->composition->managers) {
             if (!(checked++ % 100) && qore_check_cancel(xsink, "sandbox policy intersection")) {
                 return false;
             }
-            if (!manager->filesystem().checkAccess(path, mode, xsink)) {
+            // a denial of any member is given, also if the path cannot be resolved for a member before it
+            if (!checkAccess(manager->filesystem(), path, mode, xsink, path_xsink)) {
                 return false;
             }
         }
         return true;
     }
-    // Canonicalize the path; a path that cannot be resolved is a resolution failure and not a
-    // policy decision, so SANDBOX-PATH-ERROR is propagated rather than reported as a denial
+    // an error of the path tells what is there: it is only given if the policy allows the place where it is met
+    auto path_error = [&](const std::string& place, int place_procfs, int err, ExceptionSink& sink) -> bool {
+        std::string root;
+        QoreFilesystemRules::Decision decision = priv->read()->checkRules(place, mode, place_procfs, root);
+        if (decision != QoreFilesystemRules::ALLOWED) {
+            // an error that is not one of the path (ex: no descriptor is left) gets the same text as if the place were
+            // not known, as it can depend on what is there which of the two it is
+            return q_is_path_error(err)
+                ? QoreFilesystemRules::applyDecision(decision, place_procfs, root, path, mode, xsink)
+                : q_deny_unresolved(path, xsink);
+        }
+        if (!path_xsink) {
+            path_xsink.reset(new ExceptionSink);
+            path_xsink->assimilate(sink);
+        } else {
+            sink.clear();
+        }
+        return true;
+    };
     // canonicalized into a sink of its own: the caller's sink can hold an exception already, which is no failure of
     // this check (qore#8669)
     ExceptionSink canon_xsink;
-    std::string canon = priv->canonicalize(path, &canon_xsink);
+    QoreCanonFailure failure;
+    std::string canon = priv->canonicalize(path, &canon_xsink, &failure);
     if (canon_xsink) {
-        xsink->assimilate(canon_xsink);
-        return false;
+        // an error without a place (an empty path, no current directory) tells nothing of the path
+        if (!failure.os_err || failure.place.empty()) {
+            xsink->assimilate(canon_xsink);
+            return false;
+        }
+        if (failure.unknown) {
+            canon_xsink.clear();
+            return q_deny_unresolved(path, xsink);
+        }
+        bool rv = path_error(failure.place, failure.procfs, failure.os_err, canon_xsink);
+        canon_xsink.clear();
+        return rv;
     }
 
     // a descriptor alias is checked as the file that it reaches
@@ -1411,9 +1463,12 @@ bool QoreFilesystemSecurityManager::checkAccess(const char* path, int mode, Exce
         } while (pfd < 0 && errno == EINTR);
         if (pfd < 0 && errno != ENOENT && errno != ENOTDIR) {
             int err = errno;
-            xsink->raiseException("SANDBOX-PATH-ERROR", "cannot check path '%s': %s", qore_msg_path(path).c_str(),
+            ExceptionSink sink;
+            sink.raiseException("SANDBOX-PATH-ERROR", "cannot check path '%s': %s", qore_msg_path(path).c_str(),
                 strerror(err));
-            return false;
+            bool rv = path_error(canon, q_procfs_path(canon), err, sink);
+            sink.clear();
+            return rv;
         }
         if (pfd >= 0) {
             ON_BLOCK_EXIT(close, pfd);
@@ -1436,9 +1491,12 @@ bool QoreFilesystemSecurityManager::checkAccess(const char* path, int mode, Exce
         struct stat sbuf;
         if (stat(path, &sbuf) && errno != ENOENT && errno != ENOTDIR) {
             int err = errno;
-            xsink->raiseException("SANDBOX-PATH-ERROR", "cannot check path '%s': %s", qore_msg_path(path).c_str(),
+            ExceptionSink sink;
+            sink.raiseException("SANDBOX-PATH-ERROR", "cannot check path '%s': %s", qore_msg_path(path).c_str(),
                 strerror(err));
-            return false;
+            bool rv = path_error(canon, q_procfs_path(canon), err, sink);
+            sink.clear();
+            return rv;
         }
     }
 #endif
@@ -13717,17 +13775,6 @@ static int open_dir_nofollow(const std::string& dir) {
 }
 #endif
 
-#ifndef _Q_WINDOWS
-//! Raises the denial for a path whose place is not known
-/** @return -1, as the functions that pin a path for an exception
-*/
-static int pin_unresolved(const char* name, ExceptionSink* xsink) {
-    xsink->raiseException("FILESYSTEM-ACCESS-DENIED", "Access to '%s' denied: the policy cannot be applied, as the "
-        "path cannot be resolved", qore_msg_path(name).c_str());
-    return -1;
-}
-#endif
-
 QoreSandboxPinnedPath::~QoreSandboxPinnedPath() {
 #ifndef _Q_WINDOWS
     if (dirfd >= 0) {
@@ -13843,10 +13890,13 @@ static int pin_descriptor_alias(QoreSandboxManager* sm, const char* name, int mo
 /** With \a descriptor (only without a manager), a path that reaches a descriptor whose file has no path (a procfs
     descriptor link of a pipe or socket) or a descriptor alias, which a pinned directory cannot represent, sets it and
     returns -3 without an error, so that the caller uses the path by its name (qore#8548)
+
+    With \a path_error, it is set if the exception raised is the error of a path that cannot be resolved, in a place
+    that the policy allows: pin.canon and pin.procfs have that place then, so that other policies can be asked for it
 */
 static int q_pin_path_intern(QoreSandboxManager* sm, const char* name, int mode, bool entry,
         QoreSandboxPinnedPath& pin, ExceptionSink* xsink, bool lookup = false, bool os_errno = false,
-        bool swap_point = true, bool* descriptor = nullptr);
+        bool swap_point = true, bool* descriptor = nullptr, bool* path_error = nullptr);
 #endif
 
 int q_sandbox_pin_path(QoreSandboxManager& sm, const char* name, int mode, bool entry, QoreSandboxPinnedPath& pin,
@@ -13862,7 +13912,7 @@ int q_sandbox_pin_path(QoreSandboxManager& sm, const char* name, int mode, bool 
 #ifndef _Q_WINDOWS
 static int q_pin_path_intern(QoreSandboxManager* sm, const char* name, int mode, bool entry,
         QoreSandboxPinnedPath& pin, ExceptionSink* xsink, bool lookup, bool os_errno, bool swap_point,
-        bool* descriptor) {
+        bool* descriptor, bool* path_error) {
     assert(pin.dirfd < 0);
     assert(!descriptor || !sm);
     // an operation that only queries the object (QSEC_PIN_QUERY) can query a descriptor alias
@@ -13920,24 +13970,45 @@ static int q_pin_path_intern(QoreSandboxManager* sm, const char* name, int mode,
                 *descriptor = true;
                 return -3;
             }
-            if (os_errno && failure.os_err) {
-                resolve_xsink.clear();
+            if (failure.os_err) {
                 // the policy is asked first for the place where the error was met, as the error tells what is there
                 // (an error for the current directory has no place, and tells nothing of the path)
                 if (sm && !failure.place.empty()) {
                     if (failure.unknown) {
-                        return pin_unresolved(name, xsink);
+                        resolve_xsink.clear();
+                        q_deny_unresolved(name, xsink);
+                        return -1;
                     }
                     if (entry) {
                         failure.place += failure.place == "/" ? pin.leaf : "/" + pin.leaf;
                     }
-                    if (!QoreSandboxComposition::checkCanonicalFilesystemAccess(*sm, failure.place.c_str(), name, mode,
-                            failure.procfs, xsink)) {
-                        return -1;
+                    if (q_is_path_error(failure.os_err)) {
+                        if (!QoreSandboxComposition::checkCanonicalFilesystemAccess(*sm, failure.place.c_str(), name,
+                                mode, failure.procfs, xsink)) {
+                            resolve_xsink.clear();
+                            return -1;
+                        }
+                    } else {
+                        ExceptionSink policy_xsink;
+                        if (!QoreSandboxComposition::checkCanonicalFilesystemAccess(*sm, failure.place.c_str(), name,
+                                mode, failure.procfs, &policy_xsink)) {
+                            policy_xsink.clear();
+                            resolve_xsink.clear();
+                            q_deny_unresolved(name, xsink);
+                            return -1;
+                        }
+                    }
+                    if (path_error) {
+                        pin.canon = failure.place;
+                        pin.procfs = failure.procfs;
+                        *path_error = true;
                     }
                 }
-                errno = failure.os_err;
-                return -2;
+                if (os_errno) {
+                    resolve_xsink.clear();
+                    errno = failure.os_err;
+                    return -2;
+                }
             }
             // a denial (a descriptor without a path) or an error of the resolution is raised
             xsink->assimilate(resolve_xsink);
@@ -13995,7 +14066,8 @@ static int q_pin_path_intern(QoreSandboxManager* sm, const char* name, int mode,
                 if (!QoreSandboxComposition::checkCanonicalFilesystemAccess(*sm, pin.canon.c_str(), name, mode,
                         pin.procfs, &policy_xsink)) {
                     policy_xsink.clear();
-                    return pin_unresolved(name, xsink);
+                    q_deny_unresolved(name, xsink);
+                    return -1;
                 }
             }
         }
@@ -14360,18 +14432,25 @@ int q_sandbox_pin_path_managers(const std::vector<QoreSandboxManager*>& managers
         bool entry, QoreSandboxPinnedPath& pin, ExceptionSink* xsink) {
     // the path is pinned with the first policy (the canonical path does not depend on the policy), and the canonical
     // path pinned is checked with the others, so that every policy judges the path pinned (qore#7518)
-    int rc = q_pin_path_intern(managers.empty() ? nullptr : managers[0], name, mode, entry, pin, xsink);
-    // an error of the system for a path that was resolved is only given if every policy allows the path
-    if (rc && (rc != -2 || pin.canon.empty())) {
+    ExceptionSink first_xsink;
+    bool path_error = false;
+    int rc = q_pin_path_intern(managers.empty() ? nullptr : managers[0], name, mode, entry, pin, &first_xsink, false,
+        false, true, nullptr, &path_error);
+    const int err = errno;
+    // an error of the system, or of a path that cannot be resolved, is only given if every policy allows its place
+    if (rc && !path_error && (rc != -2 || pin.canon.empty())) {
+        xsink->assimilate(first_xsink);
+        errno = err;
         return rc;
     }
-    const int err = errno;
     for (size_t i = 1; i < managers.size(); ++i) {
         if (!QoreSandboxComposition::checkCanonicalFilesystemAccess(*managers[i], pin.canon.c_str(), name,
                 mode, pin.procfs, xsink)) {
+            first_xsink.clear();
             return -1;
         }
     }
+    xsink->assimilate(first_xsink);
     errno = err;
     return rc;
 }

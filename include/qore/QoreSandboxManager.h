@@ -243,8 +243,9 @@ public:
         that paths naming files that have not been created yet can be checked.  Symbolic links
         are always resolved before the containment checks, including links whose target does not
         exist.  A path that cannot be resolved for any other reason (for example a component that
-        cannot be searched) raises SANDBOX-PATH-ERROR; this is a resolution failure and not an
-        access denial.
+        cannot be searched) raises SANDBOX-PATH-ERROR if the policy allows the place where the error is met; this is
+        a resolution failure and not an access denial.  The error tells what is there, so that in any other place, or
+        if the place is not known, the access is denied as for a path that can be resolved.
     */
     DLLEXPORT bool checkAccess(const char* path, int mode, ExceptionSink* xsink);
 
