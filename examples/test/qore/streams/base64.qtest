@@ -61,8 +61,32 @@ class Base64StreamTest inherits QUnit::Test {
         addTestCase("errors of the decoders are those of the parse functions", \errorTest());
         addTestCase("the data ends at padding", \paddingTest());
         addTestCase("NUL characters, line breaks, errors in input streams and after an error", \edgeTest());
+        addTestCase("camel-case Base64 functions on bytes and Unicode", \legacyBase64());
         set_return_value(main());
     }
+
+%disable-warning deprecated
+    private legacyBase64() {
+        assertEq("", makeBase64String(""));
+        assertEq("AP8=", makeBase64String(<00ff>));
+        assertEq("w6k=", makeBase64String("é", -1));
+        assertEq("YWJjZGVm\r\nZw==", makeBase64String("abcdefg", 8));
+        assertEq(binary(), parseBase64String(""));
+        assertEq(<00ff>, parseBase64String("AP8="));
+        assertEq("é", parseBase64StringToString("w6k=", "UTF-8"));
+        assertEq("abc", parseBase64StringToString("YWJj", NOTHING));
+        string text = "abc";
+        string encoded = "YWJj";
+        for (int i = 0; i < 14; ++i) {
+            text += text;
+            encoded += encoded;
+        }
+        assertEq(encoded, makeBase64String(text));
+        assertEq(text, parseBase64StringToString(encoded));
+        assertThrows("BASE64-PARSE-ERROR", \parseBase64String(), ("!AAA",));
+        assertThrows("BASE64-PARSE-ERROR", \parseBase64StringToString(), ("!AAA", "UTF-8"));
+    }
+%enable-warning deprecated
 
     #! returns data of the given size whose bytes take every value
     private static binary makeData(int size) {
