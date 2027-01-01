@@ -1010,9 +1010,10 @@ protected:
         if (!pending_sbx) {
             sm->ref();
             pending_sbx = sm;
-        } else if (pending_sbx != sm) {
-            // more than one manager: every waiting pool is woken, which only costs the spurious wake-up of the pools
-            // waiting for another manager; no reference is needed for that
+        } else if (!QoreSandboxComposition::same(pending_sbx, sm)) {
+            // compared by the members, as each task can have a composition of its own; more than one manager: every
+            // waiting pool is woken, which only costs the spurious wake-up of the pools waiting for another manager; no
+            // reference is needed for that
             pending_all = true;
         }
     }
@@ -1102,7 +1103,8 @@ protected:
         if (charged) {
             qore_sandbox_manager_ops(charged).releaseThreadSlotQuiet();
             markSlotReleasedUnlocked(charged);
-            // the manager of a manager that is never the last reference here: its destructor takes only leaf locks
+            // if this is the last reference to the manager (that of a composition made for one task can be), its
+            // destructor takes only leaf locks
             charged->deref(nullptr);
         }
     }

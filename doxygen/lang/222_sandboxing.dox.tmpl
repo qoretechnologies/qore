@@ -6084,9 +6084,12 @@ sm.setMaxStackSize(1024 * 1024);
     - the error of a refused start names the limit only if it is one of the sandbox that governs the code, not one of an
       enclosing call
     - a thread or a @ref Qore::Thread::ThreadPool "ThreadPool" that a lent object keeps for itself counts against the
-      sandbox in whose call it starts, as the memory of the object does; host code that uses an account of its own runs in a trusted build (see
+      sandbox in whose call it starts, as the memory of the object does; host code that uses an account of its own runs
+      in a trusted build (see
       @ref Qore::SandboxManager::createTrustedBuildCall() "SandboxManager::createTrustedBuildCall()"), whose threads do
       not count against the sandbox of its caller
+    - threads of inner sandboxes that run before an enclosing sandbox gets its first limit are not counted against it:
+      set the limit of an outer sandbox before the first call into it
 
     The thread limit applies also to a %Program with @ref Qore::PO_NO_THREAD_CONTROL "PO_NO_THREAD_CONTROL", whose code cannot
     start threads itself but can cause threads through module code (see @ref sandbox_po_threads).
