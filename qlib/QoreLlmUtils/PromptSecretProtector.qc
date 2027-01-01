@@ -311,7 +311,8 @@ public class PromptSecretProtector {
             case NT_LIST: {
                 list<auto> rv = ();
                 foreach auto item in (cast<list>(value)) {
-                    rv += redactSensitiveValue(item, redaction_text);
+                    # as an element, also if it is a list
+                    push rv, redactSensitiveValue(item, redaction_text);
                 }
                 return rv;
             }
@@ -646,7 +647,8 @@ public class PromptSecretProtector {
             case NT_LIST: {
                 list<auto> rv = ();
                 foreach auto item in (cast<list>(value)) {
-                    rv += replacePlaceholders(item, placeholders, redact,
+                    # as an element, also if it is a list
+                    push rv, replacePlaceholders(item, placeholders, redact,
                         redaction_text);
                 }
                 return rv;
@@ -688,7 +690,8 @@ public class PromptSecretProtector {
             case NT_LIST: {
                 list<auto> rv = ();
                 foreach auto item in (cast<list>(value)) {
-                    rv += replaceProtectedRawValues(item, placeholders,
+                    # as an element, also if it is a list
+                    push rv, replaceProtectedRawValues(item, placeholders,
                         marker);
                 }
                 return rv;
