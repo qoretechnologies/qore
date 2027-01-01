@@ -39,6 +39,7 @@
 #include <qore/Qore.h>
 #include <qore/InputStream.h>
 #include "qore/intern/HttpClientEventSink.h"
+#include "qore/intern/HttpClientProgress.h"
 #include "qore/intern/QoreHttpHeaderPairs.h"
 #include "qore/intern/QorePollOperationValues.h"
 
@@ -112,6 +113,8 @@ struct Http2StreamInfo {
     bool is_connect = false;       //!< True if this is a CONNECT request
     //! server: the monotonic time (microseconds) of the last data received on a CONNECT stream (qore#10351)
     int64_t last_data_us = 0;
+    //! client: the record of the data of the request, if a thread can wait for its response
+    std::shared_ptr<HttpClientProgress> http_progress;
 
     // Headers (values stored as vectors to support duplicate header names per RFC 7540 Section 8.1.2.5)
     std::map<std::string, std::vector<std::string>> headers;
@@ -468,12 +471,15 @@ public:
         @param streaming if true, the request body will be sent in streaming mode
         @param whole_response if true, the response to a request with \a streaming set is returned whole, as that of
         a request without it, and not delivered in parts as it arrives (qore#9779)
+        @param http_progress the record of the data of the request, if any; the stream has it before any of its data
+        can be sent
         @return stream ID on success, -1 on error
     */
     DLLLOCAL int32_t submitRequest(const char* method, const char* path,
         const strcase_str_map_t& headers,
         const void* body, size_t body_len, ExceptionSink* xsink,
-        bool streaming = false, bool whole_response = false);
+        bool streaming = false, bool whole_response = false,
+        std::shared_ptr<HttpClientProgress> http_progress = nullptr);
 
     //! Submit a request with support for duplicate header names (client-side)
     /** Uses a vector of pairs to allow multiple entries with the same header name,
@@ -487,12 +493,15 @@ public:
         @param streaming If true, keep the stream open for subsequent sendStreamData() calls
         @param whole_response if true, the response to a request with \a streaming set is returned whole, as that of
         a request without it, and not delivered in parts as it arrives (qore#9779)
+        @param http_progress the record of the data of the request, if any; the stream has it before any of its data
+        can be sent
         @return stream ID on success, -1 on error
     */
     DLLLOCAL int32_t submitRequest(const char* method, const char* path,
         const std::vector<std::pair<std::string, std::string>>& headers,
         const void* body, size_t body_len, ExceptionSink* xsink,
-        bool streaming = false, bool whole_response = false);
+        bool streaming = false, bool whole_response = false,
+        std::shared_ptr<HttpClientProgress> http_progress = nullptr);
 
     //! Submit a response (server-side)
     /** @param stream_id Stream ID for the response
@@ -1642,7 +1651,8 @@ private:
     template<typename HeaderRange>
     DLLLOCAL int32_t submitRequestImpl(const char* method, const char* path,
         const HeaderRange& headers, const void* body, size_t body_len,
-        ExceptionSink* xsink, bool streaming, bool whole_response);
+        ExceptionSink* xsink, bool streaming, bool whole_response,
+        std::shared_ptr<HttpClientProgress> http_progress);
     //! Answers a request with a fast route of the socket, if one qualifies (see design/http-server-fast-routes.md)
     /** Called from onFrameRecvCallback() for a server session when the HEADERS frame of a request without a body has
         been received, on the thread that is reading the connection, with the session lock held.  Nothing here runs
@@ -1766,6 +1776,23 @@ private:
 
     //! Advances client_send_progress for frames written to the socket; called under m
     DLLLOCAL void updateClientSendProgress();
+
+    //! A DATA frame of a client's request in the send buffer; accessed under m
+    struct HttpProgressFrame {
+        std::shared_ptr<HttpClientProgress> progress;
+        uint64_t start_pos;
+        uint64_t end_pos;
+    };
+
+    //! The DATA frames of requests with a record that are not completely written, in the order of the send buffer
+    std::deque<HttpProgressFrame> http_progress_frames;
+    //! The records of the DATA frames serialized during the current nghttp2_session_mem_send call
+    std::vector<std::shared_ptr<HttpClientProgress>> http_progress_serialized;
+    //! The position in the send buffer up to which updateHttpProgress() has recorded the data
+    uint64_t http_progress_pos = 0;
+
+    //! Records the time for the requests whose DATA was written to the socket since the last call; called under m
+    DLLLOCAL void updateHttpProgress();
 
     // Settings
     Http2Settings local_settings;

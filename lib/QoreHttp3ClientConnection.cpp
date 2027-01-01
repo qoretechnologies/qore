@@ -869,6 +869,21 @@ void Http3ClientConnection::closeConnection(ExceptionSink* xsink) {
     setClosed();
 }
 
+bool Http3ClientConnection::requestReadPass(const std::shared_ptr<HttpClientReadPassWaiter>& waiter) {
+    MethodGuard g(this);
+    if (!g.acquired()) {
+        return false;
+    }
+    // the poll operation is taken with a reference of its own under op_mu_, which guards the members
+    Http3PollOperationReaderRef op(getReferencedPollOp());
+    if (!op) {
+        return false;
+    }
+    op->requestReadPass(waiter);
+    wakeController();
+    return true;
+}
+
 void Http3ClientConnection::wakeController() const {
     if (!sock_obj) {
         return;

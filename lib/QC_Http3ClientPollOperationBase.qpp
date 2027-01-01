@@ -1673,6 +1673,10 @@ int64_t Http3ClientPollOperationPriv::submitRequest(const char* method, const ch
     }
 
     int64_t submit_done_us = q_get_monotonic_us();
+    // data that was sent or received before this is not missed: a wait for the response starts later
+    if (std::shared_ptr<HttpClientProgress> progress = qore_async_action_http_progress(action)) {
+        qore_socket_object_private(sock_obj).setQuicClientStreamHttpProgress(stream_id, std::move(progress));
+    }
     std::string sid = std::to_string(stream_id);
     {
         AutoLocker al(stream_lock);

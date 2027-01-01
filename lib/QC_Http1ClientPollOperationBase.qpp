@@ -387,6 +387,10 @@ QoreHashNode* Http1ClientPollOperationPriv::continuePoll(ExceptionSink* xsink) {
 
             case H1State::READING: {
                 QoreHashNode* rv = handleReading(xsink);
+                // a paused read pass says nothing about the data of the socket: a requested pass is answered by the
+                // first one after the pause.  The reader can end the pause after handleReading() has returned without
+                // reading: the pass is then answered here if the socket has no data, and otherwise the request is kept
+                // for the next pass, which the end of the pause wakes
                 if (!recv_backpressure_io || !recv_backpressure_io->isPaused()) {
                     idle_check.finishReadPass(*sock_obj, rv);
                 }
@@ -2458,6 +2462,7 @@ QoreHashNode* Http1ClientPollOperationPriv::continueCurrentRecvOp(ExceptionSink*
         if (op_bytes > current_op_recv_accounted) {
             req_recv_bytes += (op_bytes - current_op_recv_accounted);
             current_op_recv_accounted = op_bytes;
+            noteRequestDataLocked();
         }
         assert(io_dispatching);
         io_dispatching = false;
@@ -2537,6 +2542,7 @@ QoreHashNode* Http1ClientPollOperationPriv::continueCurrentSendOp(SocketPollOper
         if (op_sent > current_send_op_accounted) {
             req_send_actual_bytes += (op_sent - current_send_op_accounted);
             current_send_op_accounted = op_sent;
+            noteRequestDataLocked();
         }
         assert(io_dispatching);
         io_dispatching = false;
@@ -5088,6 +5094,7 @@ int64_t Http1ClientPollOperationPriv::submitRequest(const char* method, const ch
         }
     }
 
+    std::shared_ptr<HttpClientProgress> new_http_progress = qore_async_action_http_progress(action);
     // the error that refuses the request, raised after stream_lock
     std::string refused_err;
     std::string refused_desc;
@@ -5134,6 +5141,7 @@ int64_t Http1ClientPollOperationPriv::submitRequest(const char* method, const ch
             completed_channel_action = nullptr;
             completed_sid = 0;
             stream_action = refused_action.release();  // takes ownership
+            http_progress = std::move(new_http_progress);
             ++active_stream_count;
             active_sid = (int)stream_id;
             active_method = method;

@@ -36,7 +36,10 @@
 #include <qore/HttpClientConnection.h>
 #include <qore/ReferenceHolder.h>
 
+#include <memory>
 #include <string>
+
+class HttpClientReadPassWaiter;
 
 class QoreSocketObject;
 class QoreSSLCertificate;
@@ -384,6 +387,9 @@ public:
     DLLLOCAL Http1ClientPollOperationPriv* getPollOpPriv() const {
         return poll_op_priv;
     }
+
+    //! Asks the I/O thread for a read pass, whose end \a waiter is told; false if the connection has closed
+    DLLLOCAL bool requestReadPass(const std::shared_ptr<HttpClientReadPassWaiter>& waiter);
 
     //! Pushes the configured idle timeout down to the H1 poll op priv,
     //! enabling its nginx-style proactive idle-close path.  No-op if

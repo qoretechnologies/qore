@@ -237,6 +237,11 @@ public:
     */
     DLLLOCAL HttpClientIdleCheck::Result checkStreamIdle(int64_t stream_id, int64_t since_us, int64_t idle_us);
 
+    //! Asks for a read pass, whose end \a waiter is told; the caller wakes the connection's I/O thread
+    DLLLOCAL void requestReadPass(const std::shared_ptr<HttpClientReadPassWaiter>& waiter) {
+        idle_check.requestPass(waiter);
+    }
+
     //! Wait on stream_capacity_cond (for STREAM_ID_BLOCKED retry)
     DLLLOCAL void waitStreamCapacity(int64_t timeout_ms);
 
