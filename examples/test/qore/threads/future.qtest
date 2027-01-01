@@ -390,22 +390,23 @@ class FutureTest inherits QUnit::Test {
     testCancelWakesGetter() {
         Promise p();
         Future f = p.getFuture();
+        Counter ready(1);
         Counter c(1);
         *hash<ExceptionInfo> caught_ex;
         int tid = background sub() {
             on_exit c.dec();
             try {
+                ready.dec();
                 f.get();
             } catch (hash<ExceptionInfo> ex) {
                 caught_ex = ex;
             }
         }();
-        # a debug build of the library reports when the thread is blocked in get(); with other builds the Future is
-        # cancelled at once, and get() may find it cancelled when it starts, which raises the same exception
+        # Only debug builds expose a blocked get(). On other builds the getter may still be
+        # descheduled between ready.dec() and get(), which must raise the same exception.
+        ready.waitForZero();
         if (Option::HAVE_LIBRARY_DEBUGGING) {
             assertTrue(call_function("dbg_wait_for_cancellable_wait", tid, 30000), "get() waits");
-        } else {
-            usleep(50ms);
         }
         assertTrue(f.cancel());
         c.waitForZero();
