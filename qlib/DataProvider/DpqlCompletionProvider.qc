@@ -172,7 +172,7 @@ hash<string, AbstractDataField> fields = {
 
 DpqlCompletionProvider provider();
 list<hash<DpqlCompletionItem>> items = provider.getCompletions('@na', 3, fields);
-# Returns: [{"label": "name", "kind": "field", "insert_text": "name", ...}]
+# Returns: [{"label": "name", "kind": "field", "insert_text": "@name", ...}]
     @endcode
 */
 public class DpqlCompletionProvider {
