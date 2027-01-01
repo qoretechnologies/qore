@@ -631,4 +631,3 @@ bool q_sb_has_memory_limit() {
     }
     return false;
 }
-

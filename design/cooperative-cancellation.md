@@ -993,8 +993,10 @@ be much larger than the value, as the same long string can be in it many times. 
 bytes that were added before each element.  The text is charged to the sandbox as it grows, so the check finds the
 memory limit as well as the time limit.  `make_cbor()` does the same: it writes into the binary value that it returns.
 A check that the bytes cause counts as 4096 parts, however large the element was, so host code that goes on past a limit
-is stopped after about 25 more such checks.  No check follows the last element: the text can be over the limit by one
-string that exists already.
+is stopped after about 25 more such checks.  In a list, hash or object and in `make_cbor()`, no check follows the last
+element: the text can be over the limit by one string that exists already.  `sprintf()` makes a check after each
+argument, but the finished text of an argument such as `%y` is copied before it: the memory can be over the limit by one
+more copy of that text.
 
 A search for a sequence in a text (`qore_string_private::memmem_aligned()`) looks for the first byte
 with `memchr(3)`, compares the first two places that have it, as the setup of `memmem(3)` costs more than the pieces of
