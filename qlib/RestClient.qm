@@ -9181,7 +9181,7 @@ public final class SealedOAuth2Credentials {
                 "response-body": resp."response-body",
             }, "REST-RESPONSE-ERROR"), {"status_code": resp."code"};
         }
-        hash<auto> body = parse_json(resp."response-body");
+        hash<auto> body = parse_json(resp."response-body", json_peer_parse_options());
         if (!RestDiagnostics::isToken(body.access_token)) {
             throw "OAUTH2-SEALED-ERROR", sprintf("the token endpoint %y returned no access token",
                 getDiagnosticTokenUrl()), {"status_code": resp."code"};

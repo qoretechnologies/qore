@@ -11,6 +11,7 @@
 %requires OpenApi3
 %requires RestSchemaValidator
 %requires RestSchemaActions
+%requires ../../LiveProviderTest.qm
 %requires StripeDataProvider
 %requires AzureOpenAiDataProvider
 %requires GitLabDataProvider

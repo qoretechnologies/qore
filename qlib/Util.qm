@@ -50,7 +50,7 @@ module Util {
     init    = sub () { init(); };
     # the functional domains of the module's own code; its public members that would hand one of them to a caller
     # restricted from it declare it or check the calling code (qore#6954)
-    domains = "NETWORK,FILESYSTEM,EXTERNAL_INFO,REFLECTION";
+    domains = "NETWORK,FILESYSTEM,EXTERNAL_INFO,REFLECTION,THREAD_CONTROL";
 }
 
 /** @mainpage Util Module

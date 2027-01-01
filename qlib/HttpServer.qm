@@ -2454,9 +2454,6 @@ public class HttpServer inherits HttpServer::AbstractLogger {
         #! Enable automatic HTTP/3 (QUIC) listener creation
         bool enable_h3 = True;
 
-        #! Server-wide default maximum number of open connections per listener (0 = unlimited for TCP, 10000 for QUIC)
-        int max_connections = 0;
-
         #! Default max-age for Alt-Svc header (seconds)
         int alt_svc_max_age = 3600;
 
@@ -2488,6 +2485,9 @@ public class HttpServer inherits HttpServer::AbstractLogger {
     }
 
     private:internal {
+        #! Server-wide default maximum number of open connections per listener (0 = unlimited for TCP, 10000 for QUIC)
+        int max_connections = 0;
+
         #! starts the thread of stopNoWait() for code that runs in a sandbox
         static Priv::StopThreads server_stops(\HttpServer::serverStopThread());
 

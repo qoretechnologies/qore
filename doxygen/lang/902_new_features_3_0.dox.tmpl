@@ -124,10 +124,8 @@
     (<a href="https://github.com/qoretechnologies/qore/issues/5937">issue 5937</a>).
 
     @par Redeclaring a Constant of a Required Module
-    To redeclare a required module's public constant, use <tt>public const</tt> again with the same value.
-    The second declaration must be public even outside a module. A different value in a public declaration
-    causes a parse error that names the original module and, if a second module redeclared the constant,
-    that module too (see
+    To redeclare a public constant of a required module, use <tt>public const</tt> with the same value, outside a
+    module too; another value is a parse error that names the modules (see
     @ref user_module_inherited_exports "inherited constants and functions"; <a
     href="https://github.com/qoretechnologies/qore/issues/9159">issue 9159</a>).
 

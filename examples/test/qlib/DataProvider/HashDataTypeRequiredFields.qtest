@@ -14,6 +14,7 @@ class RequiredFieldsTest inherits QUnit::Test {
         addTestCase("Explicit optional containers retain required fields when present", \optional());
         addTestCase("Fully defaulted fields still provide a complete optional record", \defaulted());
         addTestCase("A record made optional by its defaults is described as optional", \defaultedState());
+        addTestCase("A type without fields is converted to an optional type", \withoutFields());
         set_return_value(main());
     }
 
@@ -33,6 +34,21 @@ class RequiredFieldsTest inherits QUnit::Test {
         assertThrows("MISSING-VALUE-ERROR", \t.acceptsValue(), ({},));
         assertEq({"code": "EUR", "flag": False}, t.acceptsValue({"code": "EUR"}));
         assertThrows("TYPE-VALUE-ERROR", \t.acceptsValue(), ({"code": "EUR", "unknown": 7},));
+    }
+
+    #! A type without fields has no required field, so checkConvertOrNothing() makes it optional
+    withoutFields() {
+        HashDataType t("Empty record");
+        assertEq(NOTHING, t.getFields());
+        assertTrue(t.isMandatory());
+        t.checkConvertOrNothing();
+        assertFalse(t.isMandatory());
+        assertEq(NOTHING, t.acceptsValue(NOTHING));
+        # a required field keeps the type as it is
+        HashDataType req("Invoice");
+        req.addField(code());
+        req.checkConvertOrNothing();
+        assertTrue(req.isMandatory());
     }
 
     requiredFirst() {
