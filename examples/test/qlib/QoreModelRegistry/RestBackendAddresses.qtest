@@ -1,7 +1,7 @@
 #!/usr/bin/env qore
 # -*- mode: qore; indent-tabs-mode: nil -*-
 
-# Copyright 2027 Qore Technologies, s.r.o.
+# Copyright 2026 Qore Technologies, s.r.o.
 
 # The names of artifacts and tags in the addresses of the requests of RestBackend, as a server gets them, and the names
 # that every backend refuses
