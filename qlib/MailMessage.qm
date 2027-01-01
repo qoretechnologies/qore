@@ -576,7 +576,7 @@ public string sub sanitize_filename(string filename) {
 #! The %Message class holds the information for a single email %Message
 /** @par Example:
     @code{.py}
-my MailMessage::Message msg("The Sender <sender@email.com>", "My Subject");
+MailMessage::Message msg("The Sender <sender@email.com>", "My Subject");
 msg.setBody(body);
 msg.addTO("My Best Friend <you@friend.com>");
 @endcode
