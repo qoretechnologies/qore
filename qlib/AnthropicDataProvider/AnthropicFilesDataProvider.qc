@@ -394,7 +394,7 @@ public class AnthropicFileGetDataProvider inherits AnthropicDataProviderCommon {
     private hash<DataProviderInfo> getStaticInfoImpl() { return ProviderInfo; }
 
     private auto doRequestImpl(auto req, *hash<auto> request_options) {
-        return doRestCommand("GET", "files/" + req.file_id, NOTHING, FilesBetaHeader).body;
+        return doRestCommand("GET", "files/" + resourceId(req.file_id), NOTHING, FilesBetaHeader).body;
     }
 }
 
@@ -421,7 +421,7 @@ public class AnthropicFileDeleteDataProvider inherits AnthropicDataProviderCommo
     private hash<DataProviderInfo> getStaticInfoImpl() { return ProviderInfo; }
 
     private auto doRequestImpl(auto req, *hash<auto> request_options) {
-        return doRestCommand("DELETE", "files/" + req.file_id, NOTHING, FilesBetaHeader).body;
+        return doRestCommand("DELETE", "files/" + resourceId(req.file_id), NOTHING, FilesBetaHeader).body;
     }
 }
 
@@ -449,8 +449,8 @@ public class AnthropicFileGetContentDataProvider inherits AnthropicDataProviderC
 
     private auto doRequestImpl(auto req, *hash<auto> request_options) {
         # fetch metadata first to get filename and mime_type
-        hash<auto> meta = doRestCommand("GET", "files/" + req.file_id, NOTHING, FilesBetaHeader).body;
-        hash<auto> resp = doRestCommand("GET", "files/" + req.file_id + "/content", NOTHING, FilesBetaHeader);
+        hash<auto> meta = doRestCommand("GET", "files/" + resourceId(req.file_id), NOTHING, FilesBetaHeader).body;
+        hash<auto> resp = doRestCommand("GET", "files/" + resourceId(req.file_id) + "/content", NOTHING, FilesBetaHeader);
         # convert binary content to base64 for FileDataType
         auto content = resp.body;
         if (content.typeCode() == NT_BINARY) {
