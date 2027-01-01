@@ -101,6 +101,7 @@ class DateTextSentTest inherits QUnit::Test {
         addTestCase("documents in use", \documentTest());
         addTestCase("received texts", \receivedTest());
         addTestCase("class with its own check", \ownCheckTest());
+        addTestCase("schema format", \formatTest());
         set_return_value(main());
     }
 
@@ -363,5 +364,19 @@ class DateTextSentTest inherits QUnit::Test {
             schema.check(True, True, "/", "POST", "value", \value);
             assertEq((row[2],), schema.texts, sprintf("%y", row));
         }
+    }
+
+    private formatTest() {
+        hash<auto> day = {"type": "string", "format": "date"};
+        object schema = load("Swagger", {"day": day}).day;
+        assertTrue(schema.serializeDateTimeStrings());
+        assertFalse(schema.hasSchemaCompositionFeatures());
+        assertFalse(schema.hasCompositionKeywords());
+        object choice = load("OpenApi3", {"choice": {"oneOf": (day, {"type": "integer"})}}).choice;
+        assertTrue(choice.hasSchemaCompositionFeatures());
+        assertTrue(choice.hasCompositionKeywords());
+        object receiver = load("OpenApi3", {"day": day}).day;
+        NotSchemaValue received(receiver, False, True, 2024-02-29Z);
+        assertEq("2024-02-29", received.getReceived(receiver).getValue());
     }
 }
