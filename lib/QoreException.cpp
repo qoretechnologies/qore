@@ -629,10 +629,11 @@ QoreException* QoreException::makeFromInfo(const QoreHashNode& info, const char*
     }
 
     // the call stack is a list of the exception's own, as it is not given to the code that gave the hash; its
-    // entries are CallStackInfo hashes, as in an exception of the runtime: a CallStackInfo hash is shared, or copied by
-    // the store if a weak reference in the value given designates it, and any other hash, such as the untyped hash
-    // that a function that rewrites the values of any hash returns, is checked and made a CallStackInfo hash, so that
-    // typed code can read the chain
+    // entries are CallStackInfo hashes, as in an exception of the runtime, so that typed code can read the chain: a
+    // hash of the library's own declaration, as the runtime makes them, is shared, or copied by the store if a weak
+    // reference in the value given designates it.  Any other hash is checked and made one: the untyped hash that a
+    // function that rewrites the values of any hash returns, and the CallStackInfo hash that a program makes, whose
+    // declaration is the copy that its Program has of it
     ReferenceHolder<QoreListNode> call_stack(new QoreListNode(hashdeclCallStackInfo->getTypeInfo()), xsink);
     // the locations of the hash are those that the code that gives it has: they are seen by the code that sees the
     // locations of that code (qore#9255)

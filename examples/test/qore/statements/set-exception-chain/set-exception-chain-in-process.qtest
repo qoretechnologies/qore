@@ -353,7 +353,8 @@ sub rewrite() {
 
     #! INVARIANT: a weak reference in "arg" to a part of the same chain does not change the chain either
     /** The copy that the call makes of the part is designated by the copy of that weak reference.  Only an entry of a
-        call stack is kept by the exception, so only that is copied once more
+        call stack is kept by the exception, which makes a CallStackInfo hash of its own from it; that is a conversion,
+        not one of the copies counted
     */
     ownReferenceTest() {
         list<string> expected = ("N1: first [\"f1\"]", "N2: second [\"f2\"]");
@@ -371,7 +372,7 @@ sub rewrite() {
                 SetExceptionChainInProcessTest::change(\weak, part);
             }, \copies);
 %ifdef QoreDebug
-            assertEq(call_copies + (part =~ /entry$/ ? 1 : 0), copies, part);
+            assertEq(call_copies, copies, part);
 %endif
             assertEq(expected, SetExceptionChainInProcessTest::texts(ex), part);
             # the premise: the change is one of the hash that was given
