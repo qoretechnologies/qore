@@ -2097,7 +2097,7 @@ static int socket_read_peer_credentials(int fd, SocketPeerCredentials& cred) {
 }
 #endif
 
-static QoreHashNode* socket_get_peer_credentials(QoreSocketObject* s, ExceptionSink* xsink) {
+static QoreHashNode* socket_get_peer_credentials([[maybe_unused]] QoreSocketObject* s, ExceptionSink* xsink) {
 #ifdef QORE_HAVE_PEER_CREDENTIALS
     SocketPeerCredentials cred;
     {
