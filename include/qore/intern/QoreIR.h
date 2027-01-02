@@ -6423,9 +6423,7 @@ public:
         reads the referenced lvalue (qore_local_reference_eval()) and a store that is not its declaration assigns it,
         as a variable on the runtime stack holding the reference reads and assigns it.  These locals are not in
         ir_only_locals, so that the IR optimizations keyed on that set, which take an IR-only local's storage to be
-        its value, leave them alone; the engines store them as IR-only locals (see hasIRStorage()).  Objects held in
-        reference_slot_locals do not take a QoreObject::realRef() (unlike real_reference_locals), so objects in a
-        reference cycle are collected once the cycle leaves scope.
+        its value, leave them alone; the engines store them as IR-only locals (see hasIRStorage()).
     */
     std::unordered_set<const void*> reference_slot_locals;
 
@@ -6855,9 +6853,6 @@ public:
     //! interpreter_take_over_param_moves): a frame bound from the runtime stack fills each one's slot from its variable
     //! when it starts, as the first load of the parameter would, so that no load misses (qore#8274)
     mutable std::vector<IRTakeOverParam> interpreter_seed_param_slots;
-    //! Parameters in reference_slot_locals: seeded unconditionally with their raw runtime value (preserving
-    //! NT_REFERENCE) on every non-direct_params entry, independent of take-over or QORE_DISABLE_IR_SEED_PARAM_SLOTS
-    mutable std::vector<IRTakeOverParam> interpreter_reference_param_seeds;
     //! Non-zero for the local slots of reference_slot_locals, whose slot can hold a reference that a store writes
     //! through
     mutable std::vector<uint8_t> interpreter_reference_slots;

@@ -3796,7 +3796,8 @@ bool qore_ir_local_may_hold_reference(const LocalVar* lv) {
     if (!lv) {
         return false;
     }
-    return QoreTypeInfo::mayBeReference(lv->getTypeInfo());
+    const QoreTypeInfo* ti = lv->getTypeInfo();
+    return !QoreTypeInfo::hasType(ti) || QoreTypeInfo::isReference(ti);
 }
 
 // documented in QoreIR.h
@@ -4238,16 +4239,14 @@ size_t QoreIRFunction::refineReferenceLocalsFromFacts() {
     }
     std::unordered_set<const void*> before = reference_store_locals;
     computeReferenceStoreLocals();
-    std::unordered_set<const void*> body_local_keys = buildBodyLocalKeys();
     size_t changed = 0;
     for (const void* key : before) {
         if (reference_store_locals.count(key)) {
             continue;
         }
-        // a body reference slot local that no store can give a reference any longer is an IR-only local; a parameter
-        // can always receive a reference from its caller and stays in reference_slot_locals; a local on the runtime
-        // stack stays there
-        if (body_local_keys.count(key) && reference_slot_locals.erase(key)) {
+        // a reference slot local that no store can give a reference any longer is an IR-only local; a local on the
+        // runtime stack stays there
+        if (reference_slot_locals.erase(key)) {
             ir_only_locals.insert(key);
         }
         ++changed;
@@ -4257,6 +4256,7 @@ size_t QoreIRFunction::refineReferenceLocalsFromFacts() {
     }
     // the instructions' is_ref follows (see computeIROnlyLocals())
     bool creates_reference = detectCreatesReference();
+    std::unordered_set<const void*> body_local_keys = buildBodyLocalKeys();
     for (const auto& block : blocks) {
         for (const auto& inst : block->instructions) {
             if (auto* local_inst = qore_ir_inst_cast<QoreIRLocalInstruction*>(inst.get())) {
@@ -4351,7 +4351,7 @@ static bool qore_ir_remove_root_keeps_storage(const LocalVar* lv) {
         return false;
     }
     const QoreTypeInfo* ti = lv->getTypeInfo();
-    return !QoreTypeInfo::mayBeReference(ti) && !QoreTypeInfo::isPlainType(ti, NT_INT)
+    return !QoreTypeInfo::isReference(ti) && !QoreTypeInfo::isPlainType(ti, NT_INT)
         && !QoreTypeInfo::isPlainType(ti, NT_FLOAT) && !QoreTypeInfo::isPlainType(ti, NT_BOOLEAN);
 }
 
@@ -4761,9 +4761,8 @@ void QoreIRFunction::computeIROnlyLocals(bool aot_method) {
             // loop, assigned each element as it is, keeps the runtime path.
             // the root of a remove keeps the runtime path: its storage would hold a reference, whose referenced
             // lvalue the remove removes (qore#7791)
-            const bool is_body_local = body_local_keys.count(key) > 0;
             if (!reference_created && !QoreTypeInfo::isReference(lv->getTypeInfo()) && !lv->isTopLevel()
-                    && (!is_body_local || reference_store_locals.count(key))
+                    && body_local_keys.count(key) && reference_store_locals.count(key)
                     && !element_store_locals.count(key) && !remove_roots.count(key)) {
                 printd(5, "  local '%s' (%p): reference slot (IR storage)\n", lv->getName(), key);
                 reference_slot_locals.insert(key);

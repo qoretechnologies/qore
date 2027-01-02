@@ -6813,12 +6813,10 @@ static void aotEraseOutlinedFunctions(llvm::Module& module, const std::vector<AO
     std::unordered_set<std::string> names;
     for (const auto& h : helpers) {
         names.insert(h.ir_func->name);
-        names.insert(h.ir_func->name + ".ref_slow");
         prefixes.push_back(h.ir_func->name + "_obe_");
         prefixes.push_back(h.ir_func->name + "_bg_");
     }
     if (coordinator_nested) {
-        names.insert(owner + ".ref_slow");
         prefixes.push_back(owner + "_obe_");
         prefixes.push_back(owner + "_bg_");
     }

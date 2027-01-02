@@ -380,7 +380,7 @@ static bool qore_ir_local_write_may_invalidate_caller_caches(
     if (!local || !func.ir_only_locals.count(reinterpret_cast<const void*>(local))) {
         return true;
     }
-    return local->closureUse() || QoreTypeInfo::mayBeReference(local->getTypeInfo());
+    return local->closureUse() || QoreTypeInfo::isReference(local->getTypeInfo());
 }
 
 static bool qore_ir_var_ref_write_may_invalidate_caller_caches(
@@ -2903,7 +2903,7 @@ bool qore_ir_compute_function_effect_summaries(
                     auto param_it = param_indexes.find(written_local);
                     if (param_it != param_indexes.end()
                             && written_local && !written_local->closureUse()
-                            && !QoreTypeInfo::mayBeReference(
+                            && !QoreTypeInfo::isReference(
                                 written_local->getTypeInfo())) {
                         effect.param_may_modify[param_it->second] = true;
                     } else {
@@ -2911,7 +2911,7 @@ bool qore_ir_compute_function_effect_summaries(
                         if (qore_ir_instruction_may_modify_caller_runtime_locals(
                                 *func, inst)) {
                             if (written_local && !written_local->closureUse()
-                                    && !QoreTypeInfo::mayBeReference(
+                                    && !QoreTypeInfo::isReference(
                                         written_local->getTypeInfo())) {
                                 if (!effect.local_may_modify_runtime_locals) {
                                     effect.local_modified_runtime_locals.insert(
@@ -11687,7 +11687,7 @@ static size_t qore_ir_specialize_bounded_typed_list_reads(QoreIRFunction& func,
             }
             auto* local = reinterpret_cast<const LocalVar*>(path->path.front().ref_ptr);
             return local && local != index_local && local != list_local
-                && !local->closureUse() && !QoreTypeInfo::mayBeReference(local->getTypeInfo());
+                && !local->closureUse() && !QoreTypeInfo::isReference(local->getTypeInfo());
         };
         // the body of a loop whose reads have no index check may only contain instructions that run no Qore code of
         // this thread and release no value that can be or hold an object (whose destructor runs code): such code could
@@ -22551,7 +22551,7 @@ size_t qore_ir_fuse_string_producer_consumers(QoreIRFunction& func,
                             == static_cast<const QoreIRLocalInstruction*>(
                                 operand_inst)->local
                         && !local->closureUse()
-                        && !QoreTypeInfo::mayBeReference(local->getTypeInfo())
+                        && !QoreTypeInfo::isReference(local->getTypeInfo())
                         && (!cross_block || !written_locals.count(local))) {
                     return static_cast<int16_t>(i);
                 }

@@ -1114,13 +1114,6 @@ bool qore_ir_fast_entry_param_is_private(
             || QoreTypeInfo::isReference(local->getTypeInfo())) {
         return false;
     }
-    const void* key = reinterpret_cast<const void*>(local);
-    // A written parameter in reference_slot_locals keeps its value (or ReferenceNode*) in its private slot and
-    // writes through the reference when its flag is set; testing the set (not the type) automatically excludes
-    // debugger-visible frames where reference_slot_locals is empty.
-    if (ir_func.reference_slot_locals.count(key)) {
-        return true;
-    }
     // An untyped ("auto") parameter can hold a reference too — the caller decides what it
     // receives — and a fast entry keeps the value off the runtime local stack, so a write to
     // it would land on the private copy instead of the caller's variable.  Reads are safe
@@ -1129,6 +1122,7 @@ bool qore_ir_fast_entry_param_is_private(
     if (qore_ir_local_may_hold_reference(local) && qore_ir_local_is_written(ir_func, local)) {
         return false;
     }
+    const void* key = reinterpret_cast<const void*>(local);
     if (ir_func.ir_only_locals.count(key)) {
         return true;
     }

@@ -11337,20 +11337,6 @@ const QoreUnionTypeInfo* QoreTypeInfo::getUnionType(const QoreTypeInfo* ti) {
     return ti->isUnion() ? static_cast<const QoreUnionTypeInfo*>(ti) : nullptr;
 }
 
-bool QoreTypeInfo::mayBeReference(const QoreTypeInfo* ti) {
-    if (!hasType(ti) || isReference(ti) || ti->isTypeParameter()) {
-        return true;
-    }
-    if (const QoreUnionTypeInfo* uti = getUnionType(ti)) {
-        for (const QoreTypeInfo* member : orphanable_type_vec_view_t(uti->getOrphanableMemberTypes())) {
-            if (!member || mayBeReference(member)) {
-                return true;
-            }
-        }
-    }
-    return false;
-}
-
 bool QoreTypeInfo::checkComplexCodeCompatibility(const QoreTypeInfo* target, const QoreTypeInfo* source) {
     // Get complex code types
     const QoreComplexCodeTypeInfo* target_code = getComplexCodeType(target);

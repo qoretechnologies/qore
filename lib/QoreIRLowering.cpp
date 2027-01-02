@@ -12247,7 +12247,7 @@ void QoreIRLowering::setReferenceLoadExceptionTarget(QoreIRInstruction* load, co
         || load->opcode == QoreIROpcode::AddAssignLocalInt);
     // the same rule as the interpreter's (qore_ir_type_may_hold_reference()): a variable of any other type cannot be
     // assigned a reference, which its type does not accept
-    if (exception_stack.empty() || !QoreTypeInfo::mayBeReference(type_info)) {
+    if (exception_stack.empty() || (QoreTypeInfo::hasType(type_info) && !QoreTypeInfo::isReference(type_info))) {
         return;
     }
     load->exception_target = exception_stack.back();
@@ -13407,11 +13407,6 @@ QoreIRValue QoreIRLowering::lowerAssignment(const QoreValue& expr, std::string& 
     make that check, so an enum lvalue takes the lvalue path, which makes the operation with LValueHelper as the AST
     interpreter does (qore#6197)
 */
-//! Returns true if a typed variable (not auto/any) may hold a reference at run time (reference<T>, T, *T, union)
-static bool qore_ir_typed_may_be_reference(const QoreTypeInfo* ti) {
-    return QoreTypeInfo::hasType(ti) && QoreTypeInfo::mayBeReference(ti);
-}
-
 static bool qore_ir_is_enum_lvalue_type(const QoreTypeInfo* ti) {
     return QoreTypeInfo::getReturnEnum(ti) != nullptr;
 }
@@ -13488,7 +13483,7 @@ const VarRefNode* QoreIRLowering::plusEqualsDirectLocal(const QorePlusEqualsOper
                 || QoreTypeInfo::getBaseType(ti) == NT_FLOAT
                 || QoreTypeInfo::getBaseType(ti) == NT_NUMBER
                 || QoreTypeInfo::getBaseType(ti) == NT_DATE
-                || qore_ir_typed_may_be_reference(ti)
+                || QoreTypeInfo::isReference(ti)
                 // a timeout lvalue adds a date as milliseconds, and an or-nothing lvalue (*T) with no value takes
                 // the default value of T, which the value alone does not show
                 || get_or_nothing_base_type(ti) != ti
@@ -13539,7 +13534,7 @@ const VarRefNode* QoreIRLowering::plusEqualsDirectLocal(const QorePlusEqualsOper
 // documented in QoreIRLowering.h
 QoreIROpcode QoreIRLowering::fusedPlusEqualsOpcode(const VarRefNode* left_var, const QoreValue& right_expr,
         bool force_int, bool value_used) {
-    if (!force_int || !isLocalNonClosureVar(left_var) || qore_ir_typed_may_be_reference(left_var->getTypeInfo())) {
+    if (!force_int || !isLocalNonClosureVar(left_var) || QoreTypeInfo::isReference(left_var->getTypeInfo())) {
         return QoreIROpcode::Invoke;
     }
     // the source is an int local, or a local of no type (auto) if the value of the operation is not used: the
@@ -13953,7 +13948,7 @@ const VarRefNode* QoreIRLowering::minusEqualsDirectLocal(const VarRefNode* left_
         if (QoreTypeInfo::getBaseType(ti) == NT_FLOAT
                 || QoreTypeInfo::getBaseType(ti) == NT_NUMBER
                 || QoreTypeInfo::getBaseType(ti) == NT_DATE
-                || qore_ir_typed_may_be_reference(ti)
+                || QoreTypeInfo::isReference(ti)
                 || QoreTypeInfo::isHashType(ti)
                 || QoreTypeInfo::getBaseType(ti) == NT_OBJECT
                 // a timeout lvalue subtracts a date as milliseconds, and an or-nothing lvalue (*T) with no value
@@ -13981,7 +13976,7 @@ QoreIROpcode QoreIRLowering::fusedMinusEqualsOpcode(const VarRefNode* left_var, 
         bool force_int) {
     if (!QORE_ENV_IS_SET("QORE_DISABLE_IR_FUSED_MINUS_EQUALS")
             && force_int && isLocalNonClosureVar(left_var)
-            && !qore_ir_typed_may_be_reference(left_var->getTypeInfo())
+            && !QoreTypeInfo::isReference(left_var->getTypeInfo())
             && right_expr.getType() == NT_INT) {
         return QoreIROpcode::IncrementLocalInt;
     }
@@ -14264,7 +14259,7 @@ QoreIRValue QoreIRLowering::lowerMultiplyEquals(const QoreValue& expr, std::stri
         const QoreTypeInfo* ti = left_var->getTypeInfo();
         if (QoreTypeInfo::getBaseType(ti) == NT_FLOAT
                 || QoreTypeInfo::getBaseType(ti) == NT_NUMBER
-                || qore_ir_typed_may_be_reference(ti)
+                || QoreTypeInfo::isReference(ti)
                 || qore_ir_multiplicative_store_may_fail(ti, op->getRight())
                 // an enum lvalue refuses the result (see qore_ir_is_enum_lvalue_type())
                 || qore_ir_is_enum_lvalue_type(ti)) {
@@ -14401,7 +14396,7 @@ QoreIRValue QoreIRLowering::lowerDivideEquals(const QoreValue& expr, std::string
         const QoreTypeInfo* ti = left_var->getTypeInfo();
         if (QoreTypeInfo::getBaseType(ti) == NT_FLOAT
                 || QoreTypeInfo::getBaseType(ti) == NT_NUMBER
-                || qore_ir_typed_may_be_reference(ti)
+                || QoreTypeInfo::isReference(ti)
                 || qore_ir_multiplicative_store_may_fail(ti, op->getRight())
                 // an enum lvalue refuses the result (see qore_ir_is_enum_lvalue_type())
                 || qore_ir_is_enum_lvalue_type(ti)) {
@@ -14527,7 +14522,7 @@ QoreIRValue QoreIRLowering::lowerModuloEquals(const QoreValue& expr, std::string
     // Reference-typed locals need lvalue semantics for write-through; an enum lvalue refuses the integer result
     // (see qore_ir_is_enum_lvalue_type())
     if (left_var && left_var->getTypeInfo()
-            && (qore_ir_typed_may_be_reference(left_var->getTypeInfo())
+            && (QoreTypeInfo::isReference(left_var->getTypeInfo())
                 || qore_ir_is_enum_lvalue_type(left_var->getTypeInfo()))) {
         left_var = nullptr;
     }
@@ -14609,7 +14604,7 @@ QoreIRValue QoreIRLowering::lowerAndEquals(const QoreValue& expr, std::string& e
     // Reference-typed locals need lvalue semantics for write-through; an enum lvalue refuses the integer result
     // (see qore_ir_is_enum_lvalue_type())
     if (left_var && left_var->getTypeInfo()
-            && (qore_ir_typed_may_be_reference(left_var->getTypeInfo())
+            && (QoreTypeInfo::isReference(left_var->getTypeInfo())
                 || qore_ir_is_enum_lvalue_type(left_var->getTypeInfo()))) {
         left_var = nullptr;
     }
@@ -14691,7 +14686,7 @@ QoreIRValue QoreIRLowering::lowerOrEquals(const QoreValue& expr, std::string& er
     // Reference-typed locals need lvalue semantics for write-through; an enum lvalue refuses the integer result
     // (see qore_ir_is_enum_lvalue_type())
     if (left_var && left_var->getTypeInfo()
-            && (qore_ir_typed_may_be_reference(left_var->getTypeInfo())
+            && (QoreTypeInfo::isReference(left_var->getTypeInfo())
                 || qore_ir_is_enum_lvalue_type(left_var->getTypeInfo()))) {
         left_var = nullptr;
     }
@@ -14773,7 +14768,7 @@ QoreIRValue QoreIRLowering::lowerXorEquals(const QoreValue& expr, std::string& e
     // Reference-typed locals need lvalue semantics for write-through; an enum lvalue refuses the integer result
     // (see qore_ir_is_enum_lvalue_type())
     if (left_var && left_var->getTypeInfo()
-            && (qore_ir_typed_may_be_reference(left_var->getTypeInfo())
+            && (QoreTypeInfo::isReference(left_var->getTypeInfo())
                 || qore_ir_is_enum_lvalue_type(left_var->getTypeInfo()))) {
         left_var = nullptr;
     }
@@ -14859,7 +14854,7 @@ const VarRefNode* QoreIRLowering::fusedIncDecLocal(const QoreValue& lvexp, bool 
     }
     auto* var = dynamic_cast<const VarRefNode*>(lvexp.getInternalNode());
     if (var && var->getType() != VT_IMMEDIATE && !isRangeLValue(lvexp)
-            && !qore_ir_typed_may_be_reference(var->getTypeInfo())
+            && !QoreTypeInfo::isReference(var->getTypeInfo())
             && !qore_ir_is_enum_lvalue_type(var->getTypeInfo())
             && isLocalOrClosureVar(var)) {
         return var;
@@ -14876,7 +14871,7 @@ QoreIRValue QoreIRLowering::lowerPreIncDec(const QoreValue& expr, const QoreValu
         auto* var = dynamic_cast<const VarRefNode*>(lvexp.getInternalNode());
         // an enum lvalue refuses the result and takes the lvalue path (see qore_ir_is_enum_lvalue_type())
         if (var && var->getType() != VT_IMMEDIATE && !isRangeLValue(lvexp)
-                && !qore_ir_typed_may_be_reference(var->getTypeInfo())
+                && !QoreTypeInfo::isReference(var->getTypeInfo())
                 && !qore_ir_is_enum_lvalue_type(var->getTypeInfo())) {
             // Fused path: emit single IncrementLocalInt (delta +1 or -1) for lvstack and closure-use locals.
             if (fusedIncDecLocal(lvexp, int_op) == var) {
@@ -14997,7 +14992,7 @@ QoreIRValue QoreIRLowering::lowerPostIncrement(const QoreValue& expr, std::strin
         // a variable that other threads can change takes the lvalue path below; see isSharedVar(); so does an enum
         // lvalue, which refuses the result (see qore_ir_is_enum_lvalue_type())
         if (var && var->getType() != VT_IMMEDIATE && !isRangeLValue(lvexp)
-                && !qore_ir_typed_may_be_reference(var->getTypeInfo()) && !changesThroughLValue(var)
+                && !QoreTypeInfo::isReference(var->getTypeInfo()) && !changesThroughLValue(var)
                 && !qore_ir_is_enum_lvalue_type(var->getTypeInfo())) {
             QoreIRValue old_value = loadVarRef(var, error, "post-increment-int", lvexp);
             if (!old_value.isValid()) {
@@ -15091,7 +15086,7 @@ QoreIRValue QoreIRLowering::lowerPostDecrement(const QoreValue& expr, std::strin
         // a variable that other threads can change takes the lvalue path below; see isSharedVar(); so does an enum
         // lvalue, which refuses the result (see qore_ir_is_enum_lvalue_type())
         if (var && var->getType() != VT_IMMEDIATE && !isRangeLValue(lvexp)
-                && !qore_ir_typed_may_be_reference(var->getTypeInfo()) && !changesThroughLValue(var)
+                && !QoreTypeInfo::isReference(var->getTypeInfo()) && !changesThroughLValue(var)
                 && !qore_ir_is_enum_lvalue_type(var->getTypeInfo())) {
             QoreIRValue old_value = loadVarRef(var, error, "post-decrement-int", lvexp);
             if (!old_value.isValid()) {
@@ -15922,7 +15917,7 @@ QoreIRValue QoreIRLowering::lowerShiftLeftEquals(const QoreValue& expr, std::str
     // Reference-typed locals need lvalue semantics for write-through; an enum lvalue refuses the integer result
     // (see qore_ir_is_enum_lvalue_type())
     if (left_var && left_var->getTypeInfo()
-            && (qore_ir_typed_may_be_reference(left_var->getTypeInfo())
+            && (QoreTypeInfo::isReference(left_var->getTypeInfo())
                 || qore_ir_is_enum_lvalue_type(left_var->getTypeInfo()))) {
         left_var = nullptr;
     }
@@ -15996,7 +15991,7 @@ QoreIRValue QoreIRLowering::lowerShiftRightEquals(const QoreValue& expr, std::st
     // Reference-typed locals need lvalue semantics for write-through; an enum lvalue refuses the integer result
     // (see qore_ir_is_enum_lvalue_type())
     if (left_var && left_var->getTypeInfo()
-            && (qore_ir_typed_may_be_reference(left_var->getTypeInfo())
+            && (QoreTypeInfo::isReference(left_var->getTypeInfo())
                 || qore_ir_is_enum_lvalue_type(left_var->getTypeInfo()))) {
         left_var = nullptr;
     }
@@ -17665,10 +17660,12 @@ QoreIRValue QoreIRLowering::lowerPush(const QoreValue& expr, std::string& error)
         // variable type has to be established before the declared type is read.
         const bool local_var = var && var->getType() == VT_LOCAL && var->ref.id;
         const QoreTypeInfo* local_type = local_var ? var->ref.id->getTypeInfo() : nullptr;
-        // A declared reference, untyped ("auto"), type parameter (T/*T), or union containing one may
-        // hold a reference at runtime.  Every other declared type (list<int>, *list<int>, softlist,
-        // list<auto>, ...) never can, and keeps the native sequence.
-        const bool local_may_be_reference = QoreTypeInfo::mayBeReference(local_type);
+        // A declared reference always holds one; an untyped ("auto") local may
+        // hold one at runtime.  Every other declared type (list<int>,
+        // *list<int>, softlist, list<auto>, ...) never can, and keeps the
+        // native sequence.
+        const bool local_may_be_reference = !QoreTypeInfo::hasType(local_type)
+            || QoreTypeInfo::isReference(local_type);
         // The native sequence is only linear when qore_ir_mark_local_list_pushes() proves the loaded list unique
         // and marks the push in place or the load as borrowed; otherwise the loaded value holds a second reference
         // and the generic ListPush copies the whole list before each push (copy-on-write for aliases), so N pushes
@@ -18751,7 +18748,7 @@ QoreIRValue QoreIRLowering::lowerListAssignment(const QoreValue& expr, std::stri
 
         const auto* var = entry.getType() == NT_VARREF ? entry.get<const VarRefNode>() : nullptr;
         if (var && var->getType() != VT_IMMEDIATE
-                && !(var->getTypeInfo() && qore_ir_typed_may_be_reference(var->getTypeInfo()))) {
+                && !(var->getTypeInfo() && QoreTypeInfo::isReference(var->getTypeInfo()))) {
             if (!storeVarRef(var, element_val, error, "list-assignment")) {
                 return QoreIRValue();
             }
@@ -21188,10 +21185,9 @@ bool QoreIRLowering::callArgumentMayPassReference(const QoreValue& arg) const {
 
 // documented in QoreIRLowering.h
 bool QoreIRLowering::assignmentValueMayBeReference(const VarRefNode* var, const QoreValue& right) const {
-    // a variable of a type that cannot hold a reference never holds one; a reference-typed variable is
+    // a variable of a type other than a reference type never holds a reference; a reference-typed variable is
     // assigned through its lvalue path
-    if (!var || !QoreTypeInfo::mayBeReference(var->getTypeInfo())
-            || QoreTypeInfo::isReference(var->getTypeInfo())) {
+    if (!var || QoreTypeInfo::hasType(var->getTypeInfo())) {
         return false;
     }
     if (right.getType() == NT_REFERENCE || right.getType() == NT_PARSEREFERENCE) {
@@ -21304,8 +21300,20 @@ bool QoreIRLowering::markReferenceArgumentAssignmentsUnknown(
 }
 
 //! Returns true if no value of the type can be a reference (issue #5784)
+/** A type without a type (auto, any) can hold one, and so can a reference type (reference, *reference,
+    reference<T>, *reference<T>): each of their values is returned as one of the type's return specs.
+*/
 static bool qore_ir_type_cannot_hold_reference(const QoreTypeInfo* type) {
-    return !QoreTypeInfo::mayBeReference(type);
+    if (!QoreTypeInfo::hasType(type) || type == autoTypeInfo || type == anyTypeInfo) {
+        return false;
+    }
+    for (const auto& ret : type->return_vec) {
+        qore_type_t t = ret.spec.getType();
+        if (t == NT_REFERENCE || t == NT_ALL || ret.spec.getComplexReference()) {
+            return false;
+        }
+    }
+    return true;
 }
 
 bool QoreIRLowering::callArgsMayHaveSideEffects(const QoreParseListNode* parse_args, const QoreListNode* args) const {

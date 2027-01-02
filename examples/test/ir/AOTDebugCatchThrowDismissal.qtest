@@ -33,8 +33,6 @@ class AOTDebugCatchThrowDismissalTest inherits QUnit::Test {
         addTestCase("qcc module compilation matrix with IR verification", \qccModuleMatrixTest());
         addTestCase("native and debug catch local slot order", \catchSlotOrderTest());
         addTestCase("JIT binds the native catch local on both paths", \nativeCatchLocalTest());
-        addTestCase("JIT generic *T reference with native catch local (--enable-debug, qore#10312)",
-            \genericRefCatchLocalTest());
         addTestCase("normal execution without dismissal (source and AOT)", \normalExecutionTest());
         addTestCase("debugger throw and rethrow dismissal preserves catch variable and scope",
             \dismissedThrowInCatchTest());
@@ -305,62 +303,6 @@ for (int i = 0; i < 3; ++i) {
         }
         checkCatchLocal(probe, "--exec-mode=jit", "QORE_DISABLE_JIT_INTERPROCEDURAL_REWRITES=1");
         checkCatchLocal(probe, "--exec-mode=jit", "QORE_JIT_SPLIT_MIN_INSTS=1 QORE_JIT_SPLIT_TARGET_INSTS=10");
-    }
-
-    # qore#10312: specialized generic function f<T>(*T x, ...) with a catch variable used in a throw under
-    # --enable-debug (native_throw_body with jit_entry_runtime_locals) must keep one general body in JIT so the
-    # catch variable is instantiated on the runtime stack before the throw.
-    genericRefCatchLocalTest() {
-        string probe = tmp.path + "/generic-ref-catch-local.q";
-        writeText(probe, '%modern
-class Wrapper {
-    static string formatError(string msg, string prefix) {
-        return prefix + msg;
-    }
-
-    static string cause(bool fail) {
-        if (fail) {
-            throw "ORIGINAL", "message";
-        }
-        return "ok";
-    }
-}
-
-string sub genericCatchThrow<T>(*T x, string prefix, bool fail) {
-    x = int(x) + 1;
-    try {
-        return Wrapper::cause(fail);
-    } catch (hash<ExceptionInfo> ex) {
-        throw ex.err, Wrapper::formatError(ex.desc ?? "", prefix);
-    }
-}
-
-int v = 10;
-for (int i = 0; i < 3; ++i) {
-    try {
-        printf("%s v=%d\n", genericCatchThrow<reference<int>>(\v, "caught ", i != 1), v);
-    } catch (hash<ExceptionInfo> e) {
-        printf("%s %s v=%d\n", e.err, e.desc, v);
-    }
-}
-');
-        # Expected output taken from ast mode
-        hash<ExecModeHarness::ModeRunResult> ast_r = runTool(
-            sprintf("%s -b --enable-debug --exec-mode=ast %s", qore_bin, probe),
-            "QORE_JIT_SYNC_COMPILE=1 QORE_IR_THRESHOLD=1 QORE_JIT_THRESHOLD=1");
-        ExecModeHarness::check_native(ast_r);
-        assertEq(0, ast_r.rc, ast_r.out);
-        string expected = trim(ast_r.out);
-        assertEq("ORIGINAL caught message v=11\nok v=12\nORIGINAL caught message v=13", expected, "ast expected");
-
-        foreach string opts in ("--exec-mode=ir", "--exec-mode=jit", "--exec-mode=tiered") {
-            hash<ExecModeHarness::ModeRunResult> r = runTool(
-                sprintf("%s -b --enable-debug %s %s", qore_bin, opts, probe),
-                "QORE_JIT_SYNC_COMPILE=1 QORE_IR_THRESHOLD=1 QORE_JIT_THRESHOLD=1");
-            ExecModeHarness::check_native(r);
-            assertEq(0, r.rc, r.out);
-            assertEq(expected, trim(r.out), opts);
-        }
     }
 
     private checkCatchLocal(string probe, string opts, string extra = "") {

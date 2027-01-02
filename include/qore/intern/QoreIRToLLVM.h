@@ -582,22 +582,6 @@ private:
     //! Lowers the function for lowerFunction()
     bool lowerFunctionIntern(const QoreIRFunction& func, llvm::Module& module, std::string& error);
 
-    //! Collects generic T/*T parameters eligible for two-body (entry test + cold ref slow body) lowering (qore#10312)
-    /** Returns empty unless @a func has at least one read or written T or *T parameter, stays within the size limit,
-        and provably cannot introduce a reference into any such parameter inside the body (no reference-producing
-        store, no lvalue-path write to the parameter, no closure/background capture, no \x address-of, no handlers).
-    */
-    std::vector<const LocalVar*> collectTwoBodyGenericRefParams(const QoreIRFunction& func) const;
-
-    //! Emits the cold, noinline reference-capable body `<fn_name>.ref_slow` for two-body lowering (qore#10312)
-    QORE_INTERN_NOINLINE llvm::Function* emitTwoBodyGenericRefSlowFunction(const QoreIRFunction& func,
-            llvm::Module& module, llvm::Function* primary_fn, const std::string& fn_name, std::string& error);
-
-    //! True while lowering the cold `.ref_slow` clone in emitTwoBodyGenericRefSlowFunction()
-    bool is_two_body_clone_ = false;
-    //! Generic T/*T parameters proven non-reference by the entry check of the fast body
-    std::unordered_set<const void*> no_ref_generic_params_;
-
     //! Records the error of slots assigned by the native code generation of \a func from the AOT slot map
     /** Sets AOTSlotMap::codegen_error if \a allocations has a slot that the slot map walk must assign and the error is
         not set yet (see AOTSlotMap::beginCodegen())
@@ -2340,8 +2324,7 @@ private:
 
     //! Returns true if a local keeps a reference it holds in its native cache (QoreIRFunction::reference_slot_locals)
     bool isReferenceSlotLocal(const void* key) const {
-        return !no_ref_generic_params_.count(key)
-            && current_ir_func && current_ir_func->reference_slot_locals.count(key)
+        return current_ir_func && current_ir_func->reference_slot_locals.count(key)
             && ir_only_locals_set && ir_only_locals_set->count(key);
     }
 
@@ -4140,8 +4123,7 @@ private:
     //! Releases the temps registered since the mark of \a scope_id; \a statement_end also releases the local
     //! reload state that is kept until the end of a statement (false for DiscardTempsKeep, which closes the scope
     //! of an operand in the middle of a statement)
-    void emitDiscardTemps(llvm::Module& module, uint32_t scope_id = 0, bool statement_end = true,
-        const QoreIRInstruction* held_only_check_inst = nullptr, bool* held_only_check_emitted = nullptr);
+    void emitDiscardTemps(llvm::Module& module, uint32_t scope_id = 0, bool statement_end = true);
 
     // Register an alloca-backed cleanup slot and, for large functions, add it to
     // the cleanup frame tables used by qore_rt_cleanup_run_frame().
