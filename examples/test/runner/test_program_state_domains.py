@@ -239,13 +239,24 @@ def close_paren(text, start):
     return -1
 
 
+# a comment block that starts a line, such as the documentation of a method
+COMMENT_BLOCK = re.compile(r"^[ \t]*/\*.*?\*/", re.M | re.S)
+
+
+def blank_comment_blocks(text):
+    """Returns the text with empty lines in the place of the comment blocks, so that the line numbers stay."""
+    return COMMENT_BLOCK.sub(lambda m: "\n" * m.group(0).count("\n"), text)
+
+
 def declarations(text, path="<text>"):
     """Returns the classes and the declarations of a qpp file.
 
     Returns ({class: properties}, [decl]); a decl is a dict with the keys path, line, cls (None for a function), name,
     static, params, ret and props.  A declaration is a signature at the start of a line that is followed by an
-    optional attribute list and the body ("{") or, for an abstract method, ";"; a call in a code example is not.
+    optional attribute list and the body ("{") or, for an abstract method, ";"; a call in a code example is not, and a
+    function that a code example in the documentation defines is not.
     """
+    text = blank_comment_blocks(text)
     classes = {m.group(1): properties(m.group(2)) for m in QCLASS.finditer(text)}
     decls = []
     for regex, is_method in ((QPP_METHOD, True), (QPP_FUNCTION, False)):
@@ -2021,6 +2032,13 @@ class ModuleDomainsCheckTest(unittest.TestCase):
 class ProgramStateDomainsCheckTest(unittest.TestCase):
     def read(self, text):
         return declarations(text, "lib/QC_Program.qpp")
+
+    def test_function_in_documentation_ignored(self):
+        """A function of a code example is no declaration; the method after the comment keeps its line."""
+        text = ("/**\n    @code{.py}\nsub start(DebugProgram dbg, Program child) {\n    dbg.addProgram(child);\n}\n"
+                "    @endcode\n*/\nnothing DebugProgram::addProgram(Program[QoreProgram] program) {\n}\n")
+        decls = declarations(text, "lib/QC_DebugProgram.qpp")[1]
+        self.assertEqual([("addProgram", "DebugProgram", 8)], [(d["name"], d["cls"], d["line"]) for d in decls])
 
     def test_fragment_ok(self):
         classes, decls = self.read(FRAGMENT)
