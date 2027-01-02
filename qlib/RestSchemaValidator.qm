@@ -4868,9 +4868,11 @@ public namespace RestSchemaValidator {
             return getTypeRequired(required);
         }
 
-        #! Returns a type from the cache; for the schema only, which holds its type build lock
-        /** It calls no method that a subclass can override, as another thread can wait for the lock.  Other code
-            reads the cache with getCachedDataType().
+        #! Returns a type from the cache; for the schema only, which holds its type build lock during a build
+        /** Without the lock, the schema uses the value only if no build was in progress meanwhile (see
+            @ref RestSchemaValidator::AbstractRestSchemaValidator::getTypeBuildState() "getTypeBuildState()").  It calls
+            no method that a subclass can override, as another thread can wait for the lock.  Other code reads the
+            cache with getCachedDataType().
 
             @param key the module's own key
             @param required @ref True for the mandatory type, @ref False for the "or nothing" type
@@ -4886,7 +4888,7 @@ public namespace RestSchemaValidator {
             return required ? dataType : orNothingDataType;
         }
 
-        #! Returns a field from the caches; for the schema only, which holds its type build lock
+        #! Returns a field from the caches; for the schema only, which holds its type build lock during a build
         /** It calls no method that a subclass can override; see readCachedDataType().  Other code reads the caches
             with getCachedField().
 
@@ -4966,19 +4968,18 @@ public namespace RestSchemaValidator {
 
         # process-wide registry getter (qore#8245)
         #! Returns the variant of this schema's type that a type build cached, or @ref nothing
-        /** Called by @ref RestSchemaValidator::AbstractRestSchemaValidator::getBuiltDataType() "AbstractRestSchemaValidator::getBuiltDataType()"
-            with the schema's type build lock held, when no type build is in progress: a cached type is then complete;
-            called outside of a type build of the calling thread, it reads the cache through that method, with the lock
-            held (qore#8966)
+        /** See @ref RestSchemaValidator::AbstractRestSchemaValidator::getBuiltDataType() "AbstractRestSchemaValidator::getBuiltDataType()":
+            outside of a type build of the calling thread, it reads the cache through that method, which never gives a
+            type of a build in progress: a cached type is then complete (qore#8966)
 
             @param required @ref True for the mandatory type, @ref False for the "or nothing" type
 
             @since RestSchemaValidator 2.5
         */
         *AbstractDataProviderType getCachedDataType(bool required) {
-            # outside of a type build of the calling thread, the cache is read with the type build lock held, so that
-            # a type of a build of another thread in progress, such as one of the tenant of an isolation domain, is
-            # never read (qore#8966)
+            # outside of a type build of the calling thread, the schema reads the cache, with the type build lock held
+            # if a build is in progress, so that a type of a build of another thread, such as one of the tenant of an
+            # isolation domain, is never returned (qore#8966)
             *AbstractRestSchemaValidator schema = getTypeBuildSchema();
             if (schema && !schema.isTypeBuildActive()) {
                 return schema.getBuiltDataType(self, required);
@@ -6210,10 +6211,9 @@ public namespace RestSchemaValidator {
         }
 
         #! Returns a canonical or per-use field that a type build cached, or @ref nothing
-        /** Called by @ref RestSchemaValidator::AbstractRestSchemaValidator::getBuiltField() "AbstractRestSchemaValidator::getBuiltField()"
-            with the schema's type build lock held, when no type build of another thread is in progress; called
-            outside of a type build of the calling thread, it reads the cache through that method, with the lock held
-            (qore#8966)
+        /** See @ref RestSchemaValidator::AbstractRestSchemaValidator::getBuiltField() "AbstractRestSchemaValidator::getBuiltField()":
+            outside of a type build of the calling thread, it reads the cache through that method, which never gives a
+            field of a build in progress (qore#8966)
 
             @param use @ref True for the per-use cache (keyed by the use key), @ref False for the canonical cache
             (keyed by the field name)
@@ -6223,8 +6223,7 @@ public namespace RestSchemaValidator {
             @since RestSchemaValidator 2.6
         */
         *AbstractDataField getCachedField(bool use, string cache_key, string key) {
-            # outside of a type build of the calling thread, the cache is read with the type build lock held (see
-            # getCachedDataType())
+            # outside of a type build of the calling thread, the schema reads the cache (see getCachedDataType())
             *AbstractRestSchemaValidator schema = getTypeBuildSchema();
             if (schema && !schema.isTypeBuildActive()) {
                 return schema.getBuiltField(self, use, cache_key, key);
@@ -6233,7 +6232,7 @@ public namespace RestSchemaValidator {
         }
 
         #! Returns a field from the caches for a caller outside of a type build of the schema; see getCallerField()
-        /** Read with the schema's type build lock held (see
+        /** Read with the schema's type build lock held if a type build is in progress (see
             @ref RestSchemaValidator::AbstractRestSchemaValidator::getBuiltField() "AbstractRestSchemaValidator::getBuiltField()")
         */
         private *AbstractDataField getCallerCacheField(bool use, string cache_key, string key) {
@@ -7886,8 +7885,9 @@ AbstractDataProviderType type = schema.runTypeBuild(AbstractDataProviderType sub
         # process-wide registry getter (qore#8245)
         #! Returns the variant of a schema object's type that a finished type build cached, or @ref nothing
         /** Reads the cache while no type build is in progress (see getTypeBuildState()), otherwise with the type
-            build lock held, so that a cached type is complete; a schema object's getDataType() starts a type build (see runTypeBuild()) only if the type is not
-            cached, so that asking for a cached type does not run a build (qore#6843)
+            build lock held, so that a cached type is complete; a schema object's getDataType() starts a type build
+            (see runTypeBuild()) only if the type is not cached, so that asking for a cached type does not run a build
+            (qore#6843)
 
             In a type build of the calling thread, the cache of the build is read; otherwise it waits for a type build
             of another thread
@@ -7929,9 +7929,9 @@ AbstractDataProviderType type = schema.runTypeBuild(AbstractDataProviderType sub
         }
 
         #! Returns a canonical or per-use field of a schema object that a finished type build cached, or @ref nothing
-        /** Reads the cache as getBuiltDataType() does, with the type build lock held if a build is in progress: the build of the tenant of an
-            isolation domain writes its fields into the caches only until it ends (see runTypeBuild()), so a field
-            read outside of a build is never one of a build in progress (qore#8966)
+        /** Reads the cache as getBuiltDataType() does, with the type build lock held if a build is in progress: the
+            build of the tenant of an isolation domain writes its fields into the caches only until it ends (see
+            runTypeBuild()), so a field returned outside of a build is never one of a build in progress (qore#8966)
 
             In a type build of the calling thread, the cache of the build is read; otherwise it waits for a type build
             of another thread
@@ -8043,6 +8043,10 @@ AbstractDataProviderType type = schema.runTypeBuild(AbstractDataProviderType sub
             held, before the first write of each build and again after its last one, so a value read from the caches
             without the lock is one of a finished build if this method returned the same even number directly before
             and directly after the read; if it did not, the value must be read again with the lock held.
+
+            A value that is not used is released by the thread that read it.  In a schema that the tenant of an
+            isolation domain owns, it can hold an object of the tenant's class, so that the destructor of that class can
+            run in the reader's thread.
 
             @return the number of changes of the state: even if no thread builds types, odd if one does
 

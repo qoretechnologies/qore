@@ -2184,8 +2184,8 @@ public class SwaggerSchema inherits ParameterGroup, AbstractRestSchemaValidator 
         }
         bool shared = SandboxManager::isSharedObject(self);
         if (shared && SandboxManager::isSharedObject(type)) {
-            # the response copy of a type of the document that was made before, read with the type build lock held
-            # outside of a type build of the calling thread, as the document's caches are (qore#8966)
+            # the response copy of a type of the document that was made before, read as the document's caches are:
+            # with the type build lock held if another thread builds types (qore#8966)
             *AbstractDataProviderType rv = readTypeCaches(*AbstractDataProviderType sub () {
                 return response_types{get_object_unique_hash(type)};
             });
