@@ -61,7 +61,7 @@ module DataProvider {
     # of lazy registrations and the restore of a pending one, the second copy of a failure that a stop ended, the
     # removal of a thread's frame of a lazy value or an app, and the wait for the static initializers
     domains = "DATABASE,PROCESS_CONTROL,THREAD_CONTROL,EMBEDDED_LOGIC";
-    version = "3.81";
+    version = "3.82";
     desc = "user module for data integration patterns and data and API introspection";
     author = "David Nichols <david@qore.org>";
     url = "http://qore.org";
@@ -2781,6 +2781,12 @@ auto v = limit.acceptsValue(NOTHING);  # NOTHING, not 20
     @endcode
 */
 /** @page dataprovider_relnotes Release Notes
+
+    @section dataprovider_v3_82 DataProvider v3.82
+    - fixed @ref DataProvider::Observable::notifyObservers() "Observable::notifyObservers()" so that an observer
+      deregistered while a notification is in progress (by an earlier observer or by another thread) is skipped instead
+      of still being called from the iteration snapshot; re-registering an observer creates a new registration entry
+      that is not confused with the deregistered one
 
     @section dataprovider_v3_81 DataProvider v3.81
     - an event source takes a renewed token or a new client only for the sign-in that it was made for, which
