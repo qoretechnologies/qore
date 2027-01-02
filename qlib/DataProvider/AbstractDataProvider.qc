@@ -6936,7 +6936,8 @@ if (provider.supportsRequestObservation()) {
         @since
         - %DataProvider 3.0
         - %DataProvider 3.76 refuses by default for event-source providers unless opted in and checks caller
-          ownership; added the \a sign_in argument
+          ownership
+        - %DataProvider 3.81 added the \a sign_in argument
     */
     updateConnectionObjects(object conn, object connobj, *string sign_in) {
         SandboxManager::checkObjectOwnedByCaller(self, "change the connection of");
