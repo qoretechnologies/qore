@@ -3212,7 +3212,7 @@ msg.attachInline("logo.png", MimeTypePng, logo_data, "logo123");
         if (enc == ContentEncoding::Default) {
             # issue #3275: if the data has a line with a single dot, then encode it with base64 encoding
             if (data.typeCode() == NT_STRING) {
-                if (data =~ /^.\r?$/m) {
+                if (data =~ /^\.\r?$/m) {
                     enc = ContentEncoding::Base64;
                 } else {
                     enc = ContentEncoding::QuotedPrintable;

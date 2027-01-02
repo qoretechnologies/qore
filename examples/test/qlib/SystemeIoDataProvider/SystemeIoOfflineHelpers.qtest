@@ -1,0 +1,120 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+%modern
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+%requires DataProvider
+%requires RestClientIo
+%requires SystemeIoDataProvider
+
+%exec-class SystemeIoOfflineHelpersTest
+
+#! Offline stub RestClientIo initialized only with http://example.invalid
+class StubSystemeIoRestClient inherits RestClientIo::RestClientIo {
+    public {
+        list<hash<auto>> calls = ();
+        hash<auto> next_response = {"body": {"id": 1}};
+    }
+
+    constructor() : RestClientIo({"url": "http://example.invalid"}) {
+    }
+
+    hash<RestClient::RestResponseInfo> restDoRequest(string method, string path, auto body, *hash<auto> hdr,
+            *hash<auto> opts) {
+        push calls, {"method": method, "path": path, "body": body, "hdr": hdr};
+        return cast<hash<RestClient::RestResponseInfo>>(next_response);
+    }
+
+    hash<RestClient::RestResponseInfo> restPatch(string path, auto body, *hash<auto> hdr, *hash<auto> opts) {
+        push calls, {"method": "PATCH", "path": path, "body": body, "hdr": hdr};
+        return cast<hash<RestClient::RestResponseInfo>>(next_response);
+    }
+}
+
+class TestSystemeIoProvider inherits SystemeIoDataProvider::SystemeIoDataProviderBase {
+    constructor(StubSystemeIoRestClient rest) : SystemeIoDataProviderBase(rest) {
+    }
+
+    string getName() {
+        return "test_systemeio";
+    }
+
+    private hash<DataProviderInfo> getStaticInfoImpl() {
+        return <DataProviderInfo>{"name": "test_systemeio", "type": "TestSystemeIoProvider"};
+    }
+}
+
+class SystemeIoOfflineHelpersTest inherits QUnit::Test {
+    constructor() : Test("SystemeIoOfflineHelpersTest", "1.0", \ARGV) {
+        addTestCase("SystemeIoDataProviderBase::doPatch", \testDoPatch());
+        addTestCase("SystemeIoDataProviderBase::makeFieldsOptional", \testMakeFieldsOptional());
+        addTestCase("SystemeIoWatchContactsDataProvider accessors", \testWatchContacts());
+        addTestCase("SystemeIoWatchTagsDataProvider accessors", \testWatchTags());
+        set_return_value(main());
+    }
+
+    testDoPatch() {
+        StubSystemeIoRestClient rest();
+        rest.next_response = {"body": {"id": 42, "email": "a@example.invalid"}};
+        TestSystemeIoProvider prov(rest);
+
+        hash<auto> res = prov.doPatch("contacts/42", {"email": "a@example.invalid"});
+        assertEq({"id": 42, "email": "a@example.invalid"}, res);
+        assertEq(1, rest.calls.size());
+        assertEq("PATCH", rest.calls[0].method);
+        assertEq({"email": "a@example.invalid"}, rest.calls[0].body);
+        assertEq("application/merge-patch+json", rest.calls[0].hdr."Content-Type");
+    }
+
+    testMakeFieldsOptional() {
+        hash<auto> fields = {
+            "s": {"type": StringType, "required": True, "desc": "str"},
+            "ss": {"type": SoftStringType, "required": True},
+            "i": {"type": IntType, "required": True},
+            "si": {"type": SoftIntType, "required": True},
+            "f": {"type": FloatType, "required": True},
+            "sf": {"type": SoftFloatType, "required": True},
+            "b": {"type": BoolType, "required": True},
+            "sb": {"type": SoftBoolType, "required": True},
+            "d": {"type": DateType, "required": True},
+            "sd": {"type": SoftDateType, "required": True},
+            "h": {"type": AutoHashType, "required": True},
+        };
+        hash<auto> opt = SystemeIoDataProviderBase::makeFieldsOptional(fields);
+        assertEq(fields.size(), opt.size());
+        foreach string k in (keys opt) {
+            assertFalse(opt{k}.required);
+        }
+        assertEq(StringOrNothingType, opt.s.type);
+        assertEq("str", opt.s.desc);
+        assertEq(SoftStringOrNothingType, opt.ss.type);
+        assertEq(IntOrNothingType, opt.i.type);
+        assertEq(SoftIntOrNothingType, opt.si.type);
+        assertEq(FloatOrNothingType, opt.f.type);
+        assertEq(SoftFloatOrNothingType, opt.sf.type);
+        assertEq(BoolOrNothingType, opt.b.type);
+        assertEq(SoftBoolOrNothingType, opt.sb.type);
+        assertEq(DateOrNothingType, opt.d.type);
+        assertEq(SoftDateOrNothingType, opt.sd.type);
+        # Unmapped type keeps original type
+        assertEq(AutoHashType, opt.h.type);
+    }
+
+    testWatchContacts() {
+        StubSystemeIoRestClient rest();
+        SystemeIoWatchContactsDataProvider w(rest);
+        assertTrue(w.getRecordDataType() instanceof SystemeIoContactDataType);
+        assertEq("registeredAt", w.getTimestampField());
+    }
+
+    testWatchTags() {
+        StubSystemeIoRestClient rest();
+        SystemeIoWatchTagsDataProvider w(rest);
+        assertTrue(w.getRecordDataType() instanceof SystemeIoTagDataType);
+        assertEq("", w.getTimestampField());
+    }
+}

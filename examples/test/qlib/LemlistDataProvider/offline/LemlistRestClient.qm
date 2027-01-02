@@ -1,0 +1,35 @@
+# Test-only transport for the provider. No service is contacted.
+%modern
+%requires RestClientIo
+module LemlistRestClient {
+    version = "1.0";
+    desc = "Offline fixture for Lemlist event tests";
+    author = "Qore Technologies";
+    url = "http://example.invalid";
+    license = "MIT";
+}
+public namespace LemlistRestClient {
+    public class LemlistRestClientIo inherits RestClientIo::RestClientIo {
+        constructor(hash<auto> opts) : RestClientIo::RestClientIo(opts) {
+        }
+
+        public {
+            int status = 200;
+            auto reply;
+            string last_path;
+            auto last_body;
+        }
+
+        hash<RestResponseInfo> restPatch(string path, auto body, *hash<auto> hdr) {
+            last_path = path;
+            last_body = body;
+            return <RestResponseInfo>{"status_code": status, "body": reply};
+        }
+    }
+
+    public class LemlistRestConnection {
+        LemlistRestClientIo getAsync() {
+            throw "UNEXPECTED-CALL", "No connection in offline tests";
+        }
+    }
+}

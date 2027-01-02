@@ -1,0 +1,33 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+%modern
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+%requires Sap4HanaRestClient
+%exec-class Sap4HanaRestClientMethodsTest
+
+class Sap4HanaRestClientMethodsTest inherits QUnit::Test {
+    constructor() : QUnit::Test("Sap4HanaRestClientMethods test", "1.0") {
+        addTestCase("Sap4HanaRestClientBase::raiseError", \testRaiseError());
+
+        set_return_value(main());
+    }
+
+    testRaiseError() {
+        # Plain format string with no arguments
+        assertThrows("SAP4HANARESTCLIENT-ERROR", "missing required parameter", sub () {
+            Sap4HanaRestClientBase::raiseError("missing required parameter");
+        });
+
+        # Format string with multiple arguments
+        assertThrows("SAP4HANARESTCLIENT-ERROR", "invalid option \"timeout\": expected int, got \"abc\", code 5",
+            sub () {
+                Sap4HanaRestClientBase::raiseError("invalid option %y: expected int, got %y, code %d",
+                    "timeout", "abc", 5);
+            });
+    }
+}

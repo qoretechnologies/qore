@@ -1,0 +1,22 @@
+# Test-only transport for the provider. No service is contacted.
+%modern
+%requires RestClientIo
+module ConvertApiRestClient {
+    version = "1.2";
+    desc = "Offline fixture for ConvertApi converter tests";
+    author = "Qore Technologies";
+    url = "http://example.invalid";
+    license = "MIT";
+}
+public namespace ConvertApiRestClient {
+    public class ConvertApiRestClientIo inherits RestClientIo::RestClientIo {
+        constructor(hash<auto> opts) : RestClientIo::RestClientIo(opts) {
+        }
+    }
+
+    public class ConvertApiRestConnection {
+        ConvertApiRestClientIo getAsync() {
+            throw "UNEXPECTED-CALL", "No connection in offline tests";
+        }
+    }
+}

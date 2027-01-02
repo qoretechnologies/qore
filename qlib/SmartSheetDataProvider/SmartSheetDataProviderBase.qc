@@ -295,7 +295,7 @@ public class SmartSheetDataProviderBase inherits DataProvider::AbstractDataProvi
 
     #! Builds a query string from a hash of parameters
     static string buildQueryString(hash<auto> params) {
-        list<string> parts;
+        list<string> parts = ();
         foreach string key in (keys params) {
             auto val = params{key};
             if (exists val) {
