@@ -864,13 +864,25 @@ public class OnnxExporter {
                     push nodes_truenodeids, 0;
                     push nodes_falsenodeids, 0;
 
-                    # Add averaged class probabilities for this leaf
+                    # Add averaged class probabilities for this leaf.
+                    # For binary classification (n_classes == 2), ONNX TreeEnsembleClassifier
+                    # expects a single positive-class weight on class_id 0 (s = P(class 1)),
+                    # from which ONNX Runtime computes Y_probs = [1 - s, s] and predicts
+                    # class_labels[1] iff s > 0.5; emitting both class_id 0 and class_id 1
+                    # causes ONNX Runtime to predict class 1 whenever P(class 1) > 0.
                     list<auto> probs = node.class_probs ?? ();
-                    for (int c = 0; c < n_classes; ++c) {
+                    if (n_classes == 2) {
                         push class_treeids, t;
                         push class_nodeids, n;
-                        push class_ids, c;
-                        push class_weights, (c < probs.size()) ? float(probs[c]) * tree_scale : 0.0;
+                        push class_ids, 0;
+                        push class_weights, (probs.size() > 1) ? float(probs[1]) * tree_scale : 0.0;
+                    } else {
+                        for (int c = 0; c < n_classes; ++c) {
+                            push class_treeids, t;
+                            push class_nodeids, n;
+                            push class_ids, c;
+                            push class_weights, (c < probs.size()) ? float(probs[c]) * tree_scale : 0.0;
+                        }
                     }
                 } else {
                     push nodes_featureids, int(node.feature_index);

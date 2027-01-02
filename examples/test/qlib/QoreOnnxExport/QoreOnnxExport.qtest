@@ -595,9 +595,13 @@ class OnnxExportTest inherits QUnit::Test {
             list<hash<auto>> ml_preds = rf.predictClassificationMatrix(test_x);
             ML::OnnxModel om(data, <ML::OnnxSessionConfig>{"providers": ()});
             hash<auto> onnx_out = om.run({"X": test_x});
+            list<auto> labels = onnx_out.Y;
             list<auto> probs = onnx_out.Y_probs;
+            assertEq(ml_preds.size(), labels.size(), "RF predicted label row count");
             assertEq(ml_preds.size(), probs.size(), "RF probability row count");
             for (int r = 0; r < ml_preds.size(); ++r) {
+                assertEq(ml_preds[r].predicted_class, int(labels[r]),
+                    sprintf("RF row=%d predicted label must match ML::RandomForest", r));
                 float p_sum = 0.0;
                 for (int c = 0; c < ml_preds[r].probabilities.size(); ++c) {
                     float got = float(probs[r][c]);
@@ -608,6 +612,50 @@ class OnnxExportTest inherits QUnit::Test {
                 }
                 assertTrue(abs(p_sum - 1.0) < 1e-5,
                     sprintf("RF row=%d probabilities must sum to 1.0; got %g", r, p_sum));
+            }
+
+            # Binary DecisionTree with guaranteed impure leaf (P(class 0)=0.75, P(class 1)=0.25) must predict label 0
+            ML::DecisionTree dt_impure({"task": "classification", "max_depth": 1});
+            dt_impure.fitMatrix(
+                ((1.0,), (1.0,), (1.0,), (1.0,), (5.0,)),
+                (0, 0, 0, 1, 1),
+            );
+            binary dt_data = QoreOnnxExport::OnnxExporter::export(dt_impure, "test_dt_impure_bin");
+            verifyOnnxBinary(dt_data, "DecisionTree-Impure-Binary");
+            list<list<float>> dt_test = ((1.0,), (5.0,));
+            list<hash<auto>> dt_ml = dt_impure.predictClassificationMatrix(dt_test);
+            ML::OnnxModel dt_om(dt_data, <ML::OnnxSessionConfig>{"providers": ()});
+            hash<auto> dt_out = dt_om.run({"X": dt_test});
+            for (int r = 0; r < dt_ml.size(); ++r) {
+                assertEq(dt_ml[r].predicted_class, int(dt_out.Y[r]),
+                    sprintf("DT impure row=%d predicted label must match ML::DecisionTree", r));
+                for (int c = 0; c < dt_ml[r].probabilities.size(); ++c) {
+                    assertTrue(abs(float(dt_out.Y_probs[r][c]) - dt_ml[r].probabilities[c]) < 1e-5,
+                        sprintf("DT impure row=%d class=%d: onnx=%g ml=%g",
+                            r, c, float(dt_out.Y_probs[r][c]), dt_ml[r].probabilities[c]));
+                }
+            }
+
+            # Binary RandomForest where trees disagree (0 < P(class 1) < 0.5) must still predict label 0
+            ML::RandomForest rf_mixed({"task": "classification", "n_trees": 5, "max_depth": 3, "seed": 42});
+            rf_mixed.fitMatrix(
+                ((1.0, 0.0), (1.5, 0.1), (2.0, 0.2), (5.0, 1.0), (5.5, 1.1), (6.0, 1.2)),
+                (0, 0, 0, 1, 1, 1),
+            );
+            binary rfm_data = QoreOnnxExport::OnnxExporter::export(rf_mixed, "test_rf_mixed_bin");
+            verifyOnnxBinary(rfm_data, "RandomForest-Mixed-Binary");
+            list<list<float>> rfm_test = ((1.2, 0.0), (3.5, 0.5), (5.8, 1.1));
+            list<hash<auto>> rfm_ml = rf_mixed.predictClassificationMatrix(rfm_test);
+            ML::OnnxModel rfm_om(rfm_data, <ML::OnnxSessionConfig>{"providers": ()});
+            hash<auto> rfm_out = rfm_om.run({"X": rfm_test});
+            for (int r = 0; r < rfm_ml.size(); ++r) {
+                assertEq(rfm_ml[r].predicted_class, int(rfm_out.Y[r]),
+                    sprintf("RF mixed row=%d predicted label must match ML::RandomForest", r));
+                for (int c = 0; c < rfm_ml[r].probabilities.size(); ++c) {
+                    assertTrue(abs(float(rfm_out.Y_probs[r][c]) - rfm_ml[r].probabilities[c]) < 1e-5,
+                        sprintf("RF mixed row=%d class=%d: onnx=%g ml=%g",
+                            r, c, float(rfm_out.Y_probs[r][c]), rfm_ml[r].probabilities[c]));
+                }
             }
         }
     }
