@@ -47,6 +47,9 @@ DLLLOCAL TypedHashDecl* init_hashdecl_SseMessageInfo(QoreNamespace& ns);
 DLLLOCAL TypedHashDecl* init_hashdecl_DatagramInfo(QoreNamespace& ns);
 DLLLOCAL TypedHashDecl* init_hashdecl_QuicGoawayStateInfo(QoreNamespace& ns);
 DLLLOCAL TypedHashDecl* init_hashdecl_LingeringCloseInfo(QoreNamespace& ns);
+DLLLOCAL TypedHashDecl* init_hashdecl_PeerCredentialsInfo(QoreNamespace& ns);
+
+DLLLOCAL extern const TypedHashDecl* hashdeclPeerCredentialsInfo;
 
 //! Checks a TLS verification mode from %Qore code before it is stored as a C int
 /** Accepts \c SSL_VERIFY_NONE and any combination of the verification flags of OpenSSL.

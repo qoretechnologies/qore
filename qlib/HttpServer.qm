@@ -21450,6 +21450,11 @@ class Http1HandlerSocket inherits Qore::Socket {
         refuse("upgradeServerToSSL");
     }
 
+    #! Raises an exception: a caller that may not read information on processes must not get it through the server
+    hash<PeerCredentialsInfo> getPeerCredentials() {
+        refuse("getPeerCredentials");
+    }
+
     #! Raises an exception
     int getPollableDescriptor() {
         refuse("getPollableDescriptor");

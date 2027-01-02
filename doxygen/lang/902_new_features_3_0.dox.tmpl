@@ -566,6 +566,11 @@
     \c v6only key of the @ref socket_info_hash "socket information hash"
     (<a href="https://github.com/qoretechnologies/qore/issues/7951">issue 7951</a>).
 
+    @par Credentials of the Other End of a Local Socket
+    @ref Qore::Socket::getPeerCredentials() "Socket::getPeerCredentials()" returns the user ID, the group ID and, on
+    Linux and macOS, the process ID of the process at the other end of a UNIX domain socket
+    (<a href="https://github.com/qoretechnologies/qore/issues/10495">issue 10495</a>).
+
     @par HTTP Server Frames With a Marker
     The HTTP server modules give a handler a @ref HttpServer::ServerFrameMarker "ServerFrameMarker" in each frame around
     its code that the handler can verify, so that it can give a context only to the server's frames (see
