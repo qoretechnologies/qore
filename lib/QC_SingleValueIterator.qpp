@@ -1,5 +1,5 @@
 /* -*- mode: c++; indent-tabs-mode: nil -*- */
-/** @file SingleValueIterator.qpp SingleValueIterator class definition */
+/** @file QC_SingleValueIterator.qpp SingleValueIterator class definition */
 /*
     Qore Programming Language
 

@@ -88,11 +88,12 @@ TreeMap::copy() {
     @param value the value to put into the TreeMap
 
     @throw HASH-KEY-ERROR the path has a NUL character
+    @throw ENCODING-CONVERSION-ERROR the path could not be converted to the default encoding
     @throw SANDBOX-REGISTRATION-ERROR a process-wide registration accepted the TreeMap (see
     @ref sandbox_registered_objects), and code that a sandbox with an isolation domain governs tried to put a value, or
     code that a sandbox governs tried to put an object that is not registered or code
 
-    @see TreeMap::remove()
+    @see TreeMap::take()
 
     @since %Qore 3.0 a path with a NUL character raises \c HASH-KEY-ERROR instead of being cut at the NUL character
  */
@@ -133,6 +134,7 @@ v = tm.get("def/g/hi/five", \h.unmatched);  # returns "5" and h.unmatched is "fi
     @return the value pointed to by the longest prefix of \c path or @ref nothing if no such mapping exists
 
     @throw HASH-KEY-ERROR the path has a NUL character
+    @throw ENCODING-CONVERSION-ERROR the path could not be converted to the default encoding
 
     @since
     - %Qore 0.8.13
@@ -150,6 +152,7 @@ v = tm.get("def/g/hi/five", \h.unmatched);  # returns "5" and h.unmatched is "fi
     @return the value removed from the TreeMap or @ref nothing if no exact match was found
 
     @throw HASH-KEY-ERROR the path has a NUL character
+    @throw ENCODING-CONVERSION-ERROR the path could not be converted to the default encoding
     @throw SANDBOX-REGISTRATION-ERROR a process-wide registration accepted the TreeMap (see
     @ref sandbox_registered_objects), and code that a sandbox with an isolation domain governs tried to remove a value
 

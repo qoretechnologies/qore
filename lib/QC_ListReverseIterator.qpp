@@ -55,11 +55,11 @@ public:
    QORE_NATIVE_FAST_PATH_REVERSE_REFVAL()
 };
 
-//! This class an iterator class for lists
+//! This class is a reverse iterator class for lists
 /** Call ListReverseIterator::next() to iterate through the list in reverse order; do not use the iterator if ListReverseIterator::next() returns @ref False.
-    A list can be iterated in reverse order by calling ListReverseIterator::prev() instead of ListReverseIterator::next()
+    A list can be iterated in forward order by calling ListReverseIterator::prev() instead of ListReverseIterator::next()
 
-    @par Example: ListIterator basic usage
+    @par Example: ListReverseIterator basic usage
     @code{.py}
     list<int> data = (1, 2, 3);
     ListReverseIterator<int> it(data);
@@ -119,7 +119,7 @@ ListReverseIterator::copy() {
 
     @par Example:
     @code{.py}
-while (i.prev()) {
+while (i.next()) {
     printf(" + %y\n", i.getValue());
 }
     @endcode
@@ -143,7 +143,7 @@ bool ListReverseIterator::next() {
 
     @par Example:
     @code{.py}
-while (i.next()) {
+while (i.prev()) {
     printf(" + %y\n", i.getValue());
 }
     @endcode

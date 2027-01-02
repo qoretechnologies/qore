@@ -33,9 +33,9 @@
 
 extern QoreClass* QC_OBJECTREVERSEITERATOR;
 
-//! This class an iterator class for objects
+//! This class is a reverse iterator class for objects
 /** Call ObjectPairReverseIterator::next() to iterate through the object in reverse order; do not use the iterator if ObjectPairReverseIterator::next() returns @ref False.
-    A object can be iterated in reverse order by calling ObjectPairReverseIterator::prev() instead of ObjectPairReverseIterator::next()
+    An object can be iterated in forward order by calling ObjectPairReverseIterator::prev() instead of ObjectPairReverseIterator::next()
 
     @par Example: ObjectPairReverseIterator basic usage
     @code{.py}
