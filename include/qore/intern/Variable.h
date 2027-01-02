@@ -2587,6 +2587,28 @@ public:
         cold_flags |= ColdRegisteredPath;
     }
 
+    //! Takes the lock of lockWeakWrite() for a change of a list or a hash in a member of a registered object that is
+    //! made in place, as a change through a weak reference to it is made in a copy of it, which takes that lock only
+    /** Called with the write lock of the object held and the lvalue bound to the member, for a removal by code that no
+        sandbox governs and for the writes of the scope of the object's own update, which are no registered writes
+        (see qore_object_private::checkSharedLValueChangeIntern()).  The lock is taken before the operation reads the
+        reference count of a container: a thread that changes the container through a weak reference takes its reference
+        to it and copies it in one hold of the lock, so it copies the container as it is before or after the whole
+        change.  A container that such a thread holds already when the count is read is copied by the
+        operation, which counts that in the container (copyOnWriteNode()): the other change, which was computed from the
+        contents before, is refused instead of being made in the container that the member does not hold any more.  So a
+        container that is changed in place has no such change pending
+
+        Nothing is done if the process never had a weak reference to a list or a hash: the flag can be read relaxed, as
+        a weak reference to a container of the member is made with the object's write lock held, or through another
+        weak reference, or before the container is stored in the member
+    */
+    DLLLOCAL void lockMemberChange() {
+        if (qore_weak_ever_pinned.load(std::memory_order_relaxed)) {
+            lockMemberChangeIntern();
+        }
+    }
+
     //! Notes whether the path reached a public member of an object with the rule of lent objects (see ColdLentPath,
     //! qore#9701); called for the last object that the path reached, if it has any rule for the writes of its members
     DLLLOCAL void setLentPath(bool lent) {
@@ -3143,9 +3165,16 @@ public:
     //! keeps the reference \a n that lockWeakList() or lockWeakHash() took until the helper releases its temporaries
     DLLLOCAL void holdWeakLock(AbstractQoreNode* n);
 
+    //! lockMemberChange() once the process has had a weak reference to a list or a hash
+    DLLLOCAL __attribute__((cold)) void lockMemberChangeIntern();
+
+    //! returns true if the helper holds the lock for lockMemberChange()
+    DLLLOCAL __attribute__((cold)) bool changesMember() const noexcept;
+
     //! takes the lock that serializes the changes of lists and hashes that are made through weak references
     //! (qore#9641), after the lock of the lvalue that holds the weak reference, which the helper holds; not taken for a
-    //! container of a registered graph (see weakRegisteredTarget()), whose changes are not serialized (qore#9670)
+    //! container of a registered graph that is changed through a weak reference (see weakRegisteredTarget()), whose
+    //! changes are not serialized (qore#9670), but for one that its owner changes in place (lockMemberChange())
     /** The container has no lock of its own, and each weak reference is held by an lvalue with a lock of its own, so
         without it two threads changing the container through two weak references change it at once.  There is one lock
         for all such containers, which is recursive: a path that goes on from one of them to another one holds it
@@ -3824,6 +3853,7 @@ public:
         }
         assert(t == NT_LIST);
         ensureUnique();
+        dbgLockedRemovalPoint("list");
         return getValue().get<QoreListNode>();
     }
 
@@ -3840,7 +3870,18 @@ public:
         }
         assert(t == NT_HASH);
         ensureUnique();
+        dbgLockedRemovalPoint("hash");
         return getValue().get<QoreHashNode>();
+    }
+
+    //! In a debug build, a test can hold the thread here, between the read of the reference count of the container and
+    //! its change, if the helper holds the lock of lockWeakWrite(); see dbg_hold_locked_change()
+    DLLLOCAL void dbgLockedRemovalPoint([[maybe_unused]] const char* point) {
+#ifdef DEBUG
+        if (cold_flags & ColdWeakWriteLocked) [[unlikely]] {
+            qore_dbg_locked_change_point(point);
+        }
+#endif
     }
 
     //! setDelta() for a container that a delete or remove changed (getRemovalList(), getRemovalHash())

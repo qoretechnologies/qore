@@ -135,9 +135,10 @@ struct qore_list_private {
     //! its other owners share (qore#7297): the assertions of uniqueness of its changes accept it then
     std::atomic<int> weak_change{0};
 
-    DLLLOCAL bool weakChangeAllowed() const {
-        return weak_change.load(std::memory_order_relaxed) > 0;
-    }
+    //! also true for a list that a weak reference designates or designated while the thread makes a change of a
+    //! registered object in place (LValueHelper::lockMemberChange()): a thread that reads the list through a weak
+    //! reference, or that found it not registered yet, takes its reference to it without the lock
+    DLLLOCAL bool weakChangeAllowed() const;
 #endif
     std::unique_ptr<std::vector<size_t>> eval_pos_map;
     size_t eval_result_size = 0;

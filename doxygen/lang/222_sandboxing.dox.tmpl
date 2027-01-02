@@ -2591,7 +2591,9 @@ tenant.callFunction("setLogger", new RestrictedLogger(logger));
     otherwise.
     A write through the
     owner itself (the member or the variable) keeps the containers that it changes, as for an owner that is not
-    registered: earlier weak references still designate the owner's value and see the change.  A container that
+    registered: earlier weak references still designate the owner's value and see the change.  A change made through a
+    weak reference that was computed before the owner changed the same container is refused in the same way (changed
+    meanwhile); the owner can then hold a copy, so that the weak reference becomes empty and must be taken again.  A container that
     another value holds as well is copied (copy on write), and an assignment of a new value replaces it.  When the
     write must wait for a lock (see above), it is refused (\c SANDBOX-REGISTRATION-ERROR, changed meanwhile) if a
     change of such a container made through a weak reference was committed in the meantime.

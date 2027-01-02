@@ -26150,7 +26150,7 @@ static QoreValue executeLVListRangeSliceRemoveImpl(LValueHelper& lvh, qore_type_
         if (!l) {
             return QoreValue();
         }
-        assert(weak_list || l->reference_count() == 1);
+        assert(weak_list || l->reference_count() == 1 || qore_list_private::get(*l)->weakChangeAllowed());
         assert(start >= 0 && stop >= start);
         size_t orig_size = l->size();
         // the list of a weak reference is shared with its owners

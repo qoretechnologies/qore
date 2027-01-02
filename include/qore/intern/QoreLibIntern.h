@@ -1141,6 +1141,10 @@ DLLLOCAL void qore_dbg_weak_source_unique_point(const AbstractQoreNode* n);
 //! qore_weak_source_designate_copy()); runs the hook of dbg_hold_weak_source_copy() ("designating list" or
 //! "designating hash", qore#9615)
 DLLLOCAL void qore_dbg_weak_source_designating_point(const AbstractQoreNode* n);
+//! the points of a change made with the lock of the changes through weak references held, and the one before a
+//! container of a registered graph is copied with it; runs the hook of dbg_hold_locked_change() ("member", "list",
+//! "hash" or "copy")
+DLLLOCAL void qore_dbg_locked_change_point(const char* point);
 //! returns the weak_holders word of the list or hash \a n (QoreWeakSourceWord): the count of the weak references that
 //! designate it and the marks; for dbg_weak_source_word() (qore#9615)
 DLLLOCAL unsigned qore_dbg_weak_source_word(const AbstractQoreNode* n);

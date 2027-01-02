@@ -2056,6 +2056,10 @@ public:
     //! checkSharedLValueChange() set up (qore#7882), or as LValueHelper::setValue() if there is none for it
     DLLLOCAL QORE_INTERN_NOINLINE void bindMemberLValue(QoreValue& slot, const QoreTypeInfo* mti, LValueHelper& lvh);
 
+    //! Takes the lock of the changes through weak references for a write of a member that is made in place, if the
+    //! object is registered; called last, with the object's write lock held (LValueHelper::lockMemberChange())
+    DLLLOCAL void lockRegisteredMemberChange(LValueHelper& lvh) const;
+
     //! the arguments of getSharedMemberLValue() and getSharedMemberLValuePrehashed(), passed by reference so that the
     //! call needs no stack arguments, which the normal path would set up a frame for (qore#7882)
     struct SharedMemberLValueArgs {
