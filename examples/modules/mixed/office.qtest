@@ -1,0 +1,22 @@
+#!/usr/bin/env qore
+# SPDX-License-Identifier: MIT
+%prepend-module-path "${SCRIPT_DIR}/../user"
+%prepend-module-path "${SCRIPT_DIR}"
+%requires OfficeOverlap
+%requires QUnit
+%exec-class OfficeTest
+
+class OfficeTest inherits QUnit::Test {
+    constructor() : Test("OfficeTest", "1.0") {
+        addTestCase("visits during office hours", \visits());
+        set_return_value(main());
+    }
+
+    visits() {
+        assertEq(480, OfficeOverlap::office_minutes("00:00", "24:00"));
+        assertEq(15, OfficeOverlap::office_minutes("08:45", "09:15"));
+        assertEq(0, OfficeOverlap::office_minutes("17:00", "17:45"));
+        assertThrows("CLOCK-ERROR", "expected HH:MM", \OfficeOverlap::office_minutes(), ("09:60", "10:00"));
+        assertThrows("INTERVAL-ERROR", "expected ordered", \OfficeOverlap::office_minutes(), ("11:00", "10:00"));
+    }
+}

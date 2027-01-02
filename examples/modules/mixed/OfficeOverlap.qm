@@ -1,0 +1,21 @@
+# SPDX-License-Identifier: MIT
+%requires ClockMinutes >= 1.0
+%requires minuteoverlap >= 1.0
+
+module OfficeOverlap {
+    version = "1.0";
+    desc = "Count minutes of a visit during office hours";
+    author = "Qore Technologies, s.r.o.";
+    license = "MIT";
+}
+
+public namespace OfficeOverlap {
+    #! Counts the minutes of a same-day visit inside the office window [09:00, 17:00).
+    /** @throw CLOCK-ERROR A clock time is invalid.
+        @throw INTERVAL-ERROR The visit ends before it starts.
+    */
+    public int sub office_minutes(string arrival, string departure) {
+        return MinuteOverlap::shared_minutes(ClockMinutes::parse_time(arrival),
+            ClockMinutes::parse_time(departure), 9 * 60, 17 * 60);
+    }
+}
