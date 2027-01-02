@@ -178,6 +178,7 @@ scoped lib/QC_Socket.qpp Socket::getQuicStreamWebSocketCloseRecord 1
 scoped lib/QC_Socket.qpp Socket::getServerAlias 1 # the socket compares objects with its alias but holds no reference to it
 scoped lib/QC_Socket.qpp Socket::getSslPinnedCertificate 1
 no-receiver lib/QC_Socket.qpp Socket::poll 1
+no-receiver lib/QC_Socket.qpp Socket::socketpair 1
 scoped lib/QC_Socket.qpp Socket::startPollAccept 1
 scoped lib/QC_Socket.qpp Socket::startPollConnect 1
 scoped lib/QC_Socket.qpp Socket::startPollConnectSsl 1
