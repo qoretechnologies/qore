@@ -35,7 +35,7 @@
 %requires(reexport) DataProvider >= 3.76
 %requires Logger >= 1.7
 %requires RestSchemaValidator >= 2.14
-%requires(reexport) AsyncApi >= 1.14
+%requires(reexport) AsyncApi >= 1.15
 %requires WebSocketClient >= 2.6
 
 # optional module for JSON serialization
@@ -161,6 +161,8 @@ AsyncApiDataProvider provider({
     - a received message is checked as it was received and is not changed (see @ref asyncapi_received)
     - an event from a message whose values all have one type, such as one with numbers only, no longer raises
       \c RUNTIME-TYPE-ERROR when its message ID is added
+    - the \c headers schema of a received message is not checked if the transport gives no headers, as WebSocket
+      connections have none; see @ref AsyncApiDataProvider::AbstractAsyncApiTransport::subscribe() "subscribe()"
 
     @subsection asyncapidataprovider_v1_9 AsyncApiDataProvider v1.9
     - @ref DataProvider::AbstractDataProvider::updateConnectionObjects() "updateConnectionObjects()" raises

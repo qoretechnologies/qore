@@ -445,13 +445,19 @@ public class AsyncApiOperationDataProvider inherits AsyncApiDataProviderBase, Da
     #! Handles a transport-delivered inbound message
     private handleIncomingMessage(auto msg, *hash<auto> headers) {
         hash<auto> hdrs = headers ?? {};
-        string message_name = validateIncomingOperationMessage(\msg, \hdrs);
+        string message_name = validateIncomingOperationMessage(\msg, \hdrs, exists headers);
         notifyObservers(message_name, makeEventData(msg, hdrs, message_name));
     }
 
     #! Validates an inbound operation message and returns the matched AsyncAPI message name
-    private string validateIncomingOperationMessage(reference<auto> msg, reference<hash<auto>> headers) {
-        *AsyncApi::MessageObject matched = op.validateMessageAndGetSchema(\msg, \headers, NOTHING, True);
+    /** @param msg the message
+        @param headers the headers
+        @param check_missing_headers False if the transport has no headers, so that missing ones are not checked
+    */
+    private string validateIncomingOperationMessage(reference<auto> msg, reference<hash<auto>> headers,
+            bool check_missing_headers) {
+        *AsyncApi::MessageObject matched = op.validateMessageAndGetSchema(\msg, \headers, False, True,
+            check_missing_headers);
         return matched ? matched.name ?? operation_id : operation_id;
     }
 
