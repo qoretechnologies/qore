@@ -181,7 +181,7 @@ class StrictParseErrorsTest inherits QUnit::Test {
         }
     }
 
-    #! returns the outcome of parsing the code: Error for a parse exception, Warn for a language-traps warning
+    #! returns the outcome of parsing the code: Error for a parse exception, Warn for a warning about the read
     private string outcome(string directives, string src) {
         # a Program that does not inherit the parse options of this test (%modern, no top-level statements)
         Program p(PO_NEW_STYLE, True);
@@ -191,7 +191,8 @@ class StrictParseErrorsTest inherits QUnit::Test {
             if (!w) {
                 return Ok;
             }
-            assertEq("LANGUAGE-TRAP", w.err);
+            # a read that is proven to come before any assignment has a warning of its own
+            assertEq(w.desc =~ /is read before any assignment/ ? "UNASSIGNED-VARIABLE" : "LANGUAGE-TRAP", w.err);
             return Warn;
         } catch (hash<ExceptionInfo> ex) {
             assertEq("PARSE-TYPE-ERROR", ex.err, ex.desc);
