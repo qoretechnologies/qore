@@ -11,7 +11,7 @@
 #! Module code running in its own Program uses its thread-local data for a restricted caller in every execution mode
 /** Module code runs with the restrictions of a sandboxed caller as well as its own, so a method of a module class that
     keeps a context in its thread-local data (Mapper::mapData(), the AbstractDataProcessor methods) failed with
-    \c INVALID-FUNCTION-ACCESS for a caller with \c PO_NO_THREAD_CONTROL, such as a Qorus workflow step.  Builtin
+    \c INVALID-FUNCTION-ACCESS for a caller with \c PO_NO_THREAD_CONTROL, such as a host workflow step.  Builtin
     variants flagged with \c QCF_OWN_PROGRAM_STATE change only the state that the Program running them keeps for the
     current thread; module code, which runs in the module's Program, can reach only the module's own thread-local data
     with them, so they are checked against the module's own restrictions.

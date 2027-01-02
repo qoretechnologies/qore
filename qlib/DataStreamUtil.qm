@@ -221,7 +221,7 @@ Datastream-Content-Encoding: bzip2
 Trailer: DataStream-Error
 Connection: Keep-Alive
 Date: Sun, 20 Apr 2014 07:49:51 GMT
-Server: Qorus-HTTP-Server/0.3.7
+Server: Example-HTTP-Server/1.0
     @endverbatim
 */
 /** @page connectprotocol Connect Protocol (DataStream 2.0)

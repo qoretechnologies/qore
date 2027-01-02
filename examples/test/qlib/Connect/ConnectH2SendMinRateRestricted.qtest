@@ -15,7 +15,7 @@
 #! the minimum send rate of their connection (qoretechnologies/qore#7280)
 /** Connect arms the timers of the checks of the minimum send rate of its server streams with the AsyncIoController
     builtins, which are tagged \c THREAD_CONTROL, and declares the domain in its module header; a sandboxed Program
-    restricted with \c PO_NO_THREAD_CONTROL and \c PO_NO_PROCESS_CONTROL, as a Qorus interface is, that loads it first
+    restricted with \c PO_NO_THREAD_CONTROL and \c PO_NO_PROCESS_CONTROL, as a sandboxed interface is, that loads it first
     still serves its streams, and the module's own timers bound them.  The tenant's handler sets a rate of 0 in its own
     copy of the request context: the module's trusted code takes the rate of the server's context, so a client that
     takes no data of a stream is still dropped within the rate's window, and the next write on the stream fails.

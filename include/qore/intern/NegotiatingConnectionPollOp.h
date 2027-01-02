@@ -154,7 +154,7 @@ public:
     //! Returns a static string describing the current @ref NegState
     //! ("connecting", "decided", "closed", or "unknown").  Safe to call
     //! from any thread.  Used by diagnostic logging on the timeout path
-    //! so the qorus-core log shows which state the state machine was
+    //! so the server log shows which state the state machine was
     //! stuck in when the negotiation timed out.
     DLLLOCAL const char* getStateName() const {
         switch (neg_state.load(std::memory_order_acquire)) {
@@ -246,7 +246,7 @@ private:
     //! Microsecond monotonic-clock time (q_get_monotonic_us(), #6150) at which this poll op was constructed
     //! (immediately before submission to the AsyncIoController).  Used
     //! by diagnostic logging to compute time-since-submit on each state
-    //! transition, so the qorus-core log can pinpoint exactly which step
+    //! transition, so the server log can pinpoint exactly which step
     //! stalled when an @c HTTPCLIENT-NEGOTIATE-TIMEOUT fires.
     int64_t submit_time_us = 0;
 

@@ -80,7 +80,7 @@ module RestClientDataProvider {
                     "app": app.name,
                     "path": "/" + AbstractDataProvider::GenericApiCallChildName,
                     "action": AbstractDataProvider::GenericApiCallActionName,
-                    # group is required by the Qorus action picker — actions without a `groups`
+                    # group is required by the action picker — actions without a `groups`
                     # value are silently dropped from the per-app picker UI even though they
                     # appear in the public catalog API
                     "groups": ("General",),
@@ -113,7 +113,7 @@ module RestClientDataProvider {
                     # that the form-rendering UI may bucket-sort by required-ness; grouping
                     # reinforces semantic adjacency independent of that sort.
                     # Option ordering rationale:
-                    # The Qorus UI bucket-sorts options into required-then-preselected-then-rest
+                    # The UI sorts options into required-then-preselected-then-rest
                     # (the `sort` integer is computed server-side, not settable from here). To keep
                     # `body_type` and `body` visually adjacent, both are marked preselected-but-not-
                     # required and registered consecutively; `body_type` has a `default_value` of

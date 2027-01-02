@@ -172,7 +172,7 @@ class SandboxCaptureApiTest inherits QUnit::Test {
     }
 
     #! host code that a native bridge runs for a sandboxed submitter's operation (a captured sandbox applied) is
-    #! governed by the submitter's sandbox: it cannot set the capabilities of the thread (qorus#867), while it can on a
+    #! governed by the submitter's sandbox: it cannot set the capabilities of the thread, while it can on a
     #! thread with no capture applied
     testCaptureCapabilityScope() {
         code set_scope = bool sub () {

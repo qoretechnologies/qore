@@ -2966,7 +2966,7 @@ bool expand_module_path_macros(const std::string& in, std::string& out, std::str
                 // same as SCRIPT_DIR for the top-level program, but in a module (.qm/.qc) it
                 // yields the parent program's script_dir.  We walk up via the thread-local
                 // getProgram() chain isn't stable here, so approximate with script_dir —
-                // this matches user intent in the Qorus case because the entrypoint directive
+                // this matches user intent in this case because the entrypoint directive
                 // fires during the top-level parse.  (Future work: thread a parent pointer
                 // through qore_program_private to distinguish the two.)
                 if (pp.script_dir.empty()) {

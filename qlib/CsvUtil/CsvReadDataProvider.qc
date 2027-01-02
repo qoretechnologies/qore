@@ -187,8 +187,8 @@ public class CsvReadDataProvider inherits DataProvider::AbstractDataProvider {
                     DTT_FromLocation: True,
                 }),
                 "desc": "The location of the CSV data; conflicts with `stream` and `data`; resolved with a call to "
-                    "[FileLocationHandler::getBinaryStreamFromLocation()](https://qoretechnologies.com/manual/qorus/"
-                    "current/qore/modules/FileLocationHandler/html/"
+                    "[FileLocationHandler::getBinaryStreamFromLocation()]("
+                    "https://docs.qore.org/3.0/qore/modules/FileLocationHandler/html/"
                     "class_file_location_handler_1_1_file_location_handler.html#a29c2338efc901a6b8f24542505e2a094); "
                     "for local `file://` locations, environment variables (`$VAR`, `${VAR}`, `$(VAR)`) are "
                     "substituted with `Util::substitute_env_vars()`, where an undefined variable becomes an empty "
@@ -215,7 +215,7 @@ public class CsvReadDataProvider inherits DataProvider::AbstractDataProvider {
                 "short_desc": "The default mask for date value input parsing",
                 "type": AbstractDataProviderTypeMap."string",
                 "desc": "The default date format for parsing `date` fields; see "
-                    "[Date Mask Format](https://qoretechnologies.com/manual/qorus/current/qore/lang/html/"
+                    "[Date Mask Format](https://docs.qore.org/3.0/qore/lang/html/"
                     "group__date__and__time__functions.html#date_mask) for more information on this option "
                     "(ex: `DD/MM/YYYY HH:mm:SS`)",
                 "example_value": "DD/MM/YYYY HH:mm:SS",
@@ -264,14 +264,14 @@ public class CsvReadDataProvider inherits DataProvider::AbstractDataProvider {
                 "desc": "A hash describing the CSV fields on input. Keys are field names as given by the "
                     "`header_names` or `headers` options (if neither is used, field names are numbers starting "
                     "with `0`). Values are "
-                    "[field types](https://qoretechnologies.com/manual/qorus/current/qore/modules/CsvUtil/html/"
+                    "[field types](https://docs.qore.org/3.0/qore/modules/CsvUtil/html/"
                     "class_csv_util_1_1_abstract_csv_iterator.html#abstractcsviterator_option_field_types) "
                     "or a hash with the following keys:\n"
-                    "- `type`: a [field type string](https://qoretechnologies.com/manual/qorus/current/qore/modules/"
+                    "- `type`: a [field type string](https://docs.qore.org/3.0/qore/modules/"
                         "CsvUtil/html/class_csv_util_1_1_abstract_csv_iterator.html"
                         "#abstractcsviterator_option_field_types)\n"
                     "- `format`: for `date` types, a "
-                        "[date format](https://qoretechnologies.com/manual/qorus/current/qore/lang/html/"
+                        "[date format](https://docs.qore.org/3.0/qore/lang/html/"
                         "group__date__and__time__functions.html#date_formatting); for `int`, `float`, or `number` "
                         "types, a number format string: "
                         "*<thousands_separator>*[*<decimal_separator>*[*<decimals>*]] "
@@ -280,10 +280,10 @@ public class CsvReadDataProvider inherits DataProvider::AbstractDataProvider {
                         "such as `DD.MM.YYYY`, `hh:mm AM`, `#.##0,00` or `€#,##0.00`, so that a file written with a "
                         "mask is read with the same mask as the same values; a value that does not fit it is an "
                         "error; cannot be given with `format`; see "
-                        "[ValueMask](https://qoretechnologies.com/manual/qorus/current/qore/modules/ValueMask/html/"
+                        "[ValueMask](https://docs.qore.org/3.0/qore/modules/ValueMask/html/"
                         "index.html) for the masks\n"
                     "- `timezone`: for `date` types only; passed to "
-                        "[TimeZone::constructor()](https://qoretechnologies.com/manual/qorus/current/qore/lang/html/"
+                        "[TimeZone::constructor()](https://docs.qore.org/3.0/qore/lang/html/"
                         "class_qore_1_1_time_zone.html#ab77972801cee2c9d116a9631dfd631d9) "
                         "to parse dates (overrides any default time zone; use when different columns have "
                         "different time zones)\n\n"

@@ -278,8 +278,8 @@ if (inspection.diagnostics.truncated) {
     @ref ProviderIndex::ProviderIndex::createDataProviderIndex() "ProviderIndex::createDataProviderIndex()" also
     returns them in the \c diagnostics member of its result.  A reason that is about the host (its index directory,
     its index files or the staging directory of a build) is only recorded for an inspection created by code that may
-    read external information (see @ref providerindexutil_external_info); Qorus and other consumers filter the
-    records further by the apps and actions that their user may see.
+    read external information (see @ref providerindexutil_external_info); applications that show the records can filter
+    them further by the apps and actions that their user may see.
 
     During provider discovery, a lookup that catches a module load error reports \c module-load-failed.
     Optional probes logged at debug level are omitted. A module load that blocks discovery is already reported

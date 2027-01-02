@@ -517,7 +517,7 @@ std::string qore_aot_memory_ledger_path(const std::string& domain) {
     return dir + name;
 }
 
-// The default model, measured at -O3 on the units of the four largest Qorus batches (728 units in all, and the largest
+// The default model, measured at -O3 on the units of an application’s four largest batches (728 units in all, and the largest
 // units of the largest batch), one unit at a time, with the resident memory each unit added to the process: once
 // lowered, a unit takes 590 to 810 bytes per LLVM instruction at most (3.4 GiB for 5.4 million instructions, the
 // largest), and the model's 896 bytes, plus a term for the square of the size of very large functions, covers every

@@ -543,7 +543,7 @@ private:
 
     //! The buffer that poll() reads the system's events into, kept from one poll to the next
     /** A poll that allocated and cleared its buffer, and a hash table to combine the events of each descriptor, cost
-        an idle I/O thread more than its wait (issue: qorus#820); the buffer is now only resized when the number of
+        an idle I/O thread more than its wait; the buffer is now only resized when the number of
         registrations needs a larger one, or is far smaller than it (see sizePollBuffer())
     */
 #ifdef DARWIN

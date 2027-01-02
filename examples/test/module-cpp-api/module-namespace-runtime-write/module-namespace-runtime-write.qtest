@@ -20,7 +20,7 @@
     holding the read lock of that Program's root namespace.  The public QoreNamespace API, which binary modules call
     on running Programs - module-jni adds its \c Jni namespace to a module's Program the first time Java code uses
     the module's classes - took no lock, so an import could read the namespace map in the middle of an insert: a
-    qorus-core start crashed in qore_ns_private::copyMergeCommittedNamespace() on a map entry with no namespace yet.
+    the server start crashed in qore_ns_private::copyMergeCommittedNamespace() on a map entry with no namespace yet.
 
     Debug builds assert that every runtime insert into a namespace attached to a root namespace holds that root's
     write lock, so the first case fails there without the lock; ThreadSanitizer builds report the race in the second;

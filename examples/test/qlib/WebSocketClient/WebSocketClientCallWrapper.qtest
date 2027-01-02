@@ -164,7 +164,7 @@ public class WebSocketClientCallWrapperTest inherits QUnit::Test {
             "without a call_wrapper the delivery callback runs with no embedder context");
     }
 
-    #! without the options, a client created in a host's capability scope uses its capabilities (qorus#867)
+    #! without the options, a client created in a host's capability scope uses its capabilities
     capabilityTest() {
         Ctx ctx();
         Queue delivered();

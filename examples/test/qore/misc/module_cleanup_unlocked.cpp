@@ -13,7 +13,7 @@
 // A user module that fails to load is destroyed with its Program, which runs the program cleanup callbacks of binary
 // modules.  A callback can take a lock of its own that is also held while calling the module manager, as the jni
 // module does with its module namespace cache lock and ModuleManager::getModuleHash(); destroying the module with the
-// module manager mutex held deadlocked two such threads (qorus-core: a failing service module load against a Java
+// module manager mutex held deadlocked two such threads (the server: a failing service module load against a Java
 // class being generated).  Each callback here calls the module manager while a failing module is destroyed: with the
 // mutex held, it would block on the (non-recursive) mutex held by its own thread, so the watchdog in main() fails the
 // test instead.

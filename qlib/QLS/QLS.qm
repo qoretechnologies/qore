@@ -207,7 +207,7 @@ server.main();
     The @ref QLS::QLSServer "QLSServer" maintains three document stores:
     - <b>Open documents</b> (@c documents): files currently open in the editor, updated on
       every @c textDocument/didChange notification; open documents keep their syntax trees
-    - <b>Workspace index</b> (@c workspaceIndex): Qore and Qorus source files with extensions
+    - <b>Workspace index</b> (@c workspaceIndex): source files with the extensions
       listed in @ref QLS::Files::QORE_EXTENSIONS, discovered in all workspace folders and indexed on
       initialization; folders added to or removed from the workspace
       (@c workspace/didChangeWorkspaceFolders) are indexed or removed
@@ -301,7 +301,7 @@ server.main();
     not changed since it was checked; after a change, the syntax errors of the syntax tree are shown until the
     document is saved again.  A script is only checked when the editor text is the same as the file.
 
-    Module, class and Qorus files are parts of a larger program, so only their syntax errors are reported.
+    Files of modules, classes and applications are parts of a larger program, so only their syntax errors are reported.
 
     The fixes of %Qore diagnostics are offered as @c quickfix code actions; machine-applicable fixes are
     preferred.

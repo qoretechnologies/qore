@@ -425,8 +425,8 @@ public:
     //! Returns the number of distinct modules that contributed to this namespace
     /** Returns 0 for namespaces not produced by any module (system / parse-declared
         without a current module context), 1 for single-module namespaces, and >1
-        for namespaces that span multiple modules (e.g. Qorus's @c OMQ namespace
-        contributed to by QorusVersion + QorusClientBase + QorusClientCore + ...).
+        for namespaces that span multiple modules (e.g. a shared @c OMQ namespace
+        contributed to by Version, ClientBase and ClientCore).
         Callers can use this to distinguish "module-owned" namespaces from shared
         ones — useful for policy decisions like whether to allow access via the
         legacy single-segment dotted path or to require the module-qualified form.

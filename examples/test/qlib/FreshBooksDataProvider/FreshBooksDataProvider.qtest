@@ -278,7 +278,7 @@ public class FreshBooksDataProviderTest inherits QUnit::Test {
 
     #! Sets up the FreshBooks client for integration tests
     private setupConnection() {
-        # Try to use a connection from Qorus if specified
+        # Try to use a configured connection if specified
         *string conn_name = LiveProvider::get("freshbooks", "FRESHBOOKS_CONNECTION", m_options.conn);
         if (conn_name) {
             if (m_options.verbose) {
@@ -297,7 +297,7 @@ public class FreshBooksDataProviderTest inherits QUnit::Test {
         if (!account_id || !business_id) {
             if (m_options.verbose) {
                 printf("Missing FreshBooks credentials. Required:\n");
-                printf("  - FRESHBOOKS_CONNECTION or -c option (Qorus connection name)\n");
+                printf("  - FRESHBOOKS_CONNECTION or -c option (configured connection name)\n");
                 printf("Or:\n");
                 printf("  - FRESHBOOKS_TOKEN or -t option (access token)\n");
                 printf("  - FRESHBOOKS_ACCOUNT_ID or -a option\n");

@@ -348,7 +348,7 @@ constructors, nor to an unrelated application Program merely because it contains
 A user module's Program inherited the parse options of the Program that loads it first (since qore#6874, only a module
 that is not library code does)
 (`QoreModuleManager::loadSeparatedModule()`, and for an AOT module `qore_aot_module_init`), including explicitly-allowed
-options such as `PO_ALLOW_INJECTION`, so whether one module had full access to another depended on load order: Qorus
+options such as `PO_ALLOW_INJECTION`, so whether one module had full access to another depended on load order. For example, a host
 loads `DataProvider` before its core Program enables injection and a provider module afterwards, so
 `AbstractDataProviderFactory::create()` was refused (#5556 follow-up). `qore_reflection_has_module_caller()` now also
 grants access to a target user module when the first application Program on the module call chain restricts no domain
@@ -480,9 +480,9 @@ manager. This is deliberate and documented: such Programs can already call each 
 references, so reflection grants nothing new. It matters only when one Program deliberately gives another a reflection
 handle.
 
-**Qorus tenants are not affected.** A sandboxed Qorus interface Program forbids reflection outright (`PO_NO_REFLECTION`
+**Tenant isolation.** Consider a sandboxed interface Program that forbids reflection outright (`PO_NO_REFLECTION`
 is part of `PO_LOCKDOWN`) and has its own `QoreSandboxManager`, so it is never "equally privileged and unmanaged"
-with respect to another tenant or to qorus-core, and it cannot use reflection at all. Module code that an interface
+with respect to another tenant or to the host, and it cannot use reflection at all. Module code that an interface
 calls does use reflection on its behalf — a `DataProvider` factory constructing a provider class of another module —
 under the [sandbox-manager rule](#sandbox-managers): the provider module's code runs under the interface's sandbox.
 
@@ -594,7 +594,7 @@ New exceptions are raised only where the caller could not have reached the code 
 `INVALID-FUNCTION-ACCESS` / `CREATE-OBJECT-ERROR` for a call or construction the caller's or target Program's
 restrictions forbid (previously the variant path and cross-Program calls bypassed this), and
 `REFLECTION-ACCESS-ERROR` / `UNKNOWN-NAMESPACE` for navigation or value access into a Program the caller is not
-entitled to. Trusted, equally- or more-privileged callers — including Qorus building interface objects by class name
+entitled to. Trusted, equally- or more-privileged callers — including a host building interface objects by class name
 in an interface Program whose restrictions allow the class — are unaffected.
 
 ## Regression coverage

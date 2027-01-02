@@ -648,7 +648,7 @@ and every wait of library code that is not listed.
 
 A binary module's wait made without `QoreQuiescentWaitHelper` holds back the free of every declaration retired after
 the thread entered Qore code, for as long as it blocks.  A server's threads that block in a module's receive for the
-life of the process (the ZeroMQ receivers and the event caches of Qorus, qorus#1548) kept every declaration retired
+life of the process (in this case, ZeroMQ receivers and event caches) kept every declaration retired
 after startup, with what each keeps (the copies of the classes that it inherits, its code): the Programs of services
 whose initialization failed leaked a class graph each.  The ZeroMQ module makes its waits with the helper.
 

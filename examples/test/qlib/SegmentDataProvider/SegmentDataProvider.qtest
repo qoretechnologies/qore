@@ -141,7 +141,7 @@ public class SegmentDataProviderTest inherits QUnit::Test {
             if (m_options.verbose) {
                 printf("No Segment token provided; skipping integration tests\n");
                 printf("  Use -t <token> or set SEGMENT_API_TOKEN env var\n");
-                printf("  Or use -c <connection_name> with Qorus connection\n");
+                printf("  Or select a configured connection with -c <connection_name>\n");
             }
             return;
         }

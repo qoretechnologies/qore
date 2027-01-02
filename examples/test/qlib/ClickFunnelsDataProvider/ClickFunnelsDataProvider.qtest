@@ -94,7 +94,7 @@ public class ClickFunnelsDataProviderTest inherits QUnit::Test {
 
     #! Sets up the ClickFunnels client for integration tests
     private setupConnection() {
-        # Try to use a connection from Qorus if specified
+        # Try to use a configured connection if specified
         *string conn_name = LiveProvider::get("clickfunnels", "CLICKFUNNELS_CONNECTION", m_options.conn);
         if (conn_name) {
             AbstractConnection conn = LiveProvider::connection("clickfunnels", "CLICKFUNNELS_CONNECTION",

@@ -838,7 +838,7 @@ class QoreAnalyticsProcessorsTest inherits QUnit::Test {
         assertEq(25.0, by_city.LA.total);
     }
 
-    #! A block of rows gives the records the rows give one at a time (qorus#1208)
+    #! A block of rows gives the records the rows give one at a time
     /** The block path grouped a row without a value of a group-by field under no value, and took a missing value
         as the first or last value, where a row submitted on its own is dropped and its missing value is ignored;
         a Qog reading records from a bulk source and its design PoC, which submits rows, gave different totals.

@@ -24,7 +24,7 @@
 
 #! the DebugMcpServer namespace contains all the definitions in the DebugMcpServer module
 public namespace DebugMcpServer {
-#! A debug session of a DebugMcpServer that attaches to a debug server, such as \c qdbg-server or Qorus
+#! A debug session of a DebugMcpServer that attaches to a debug server, such as \c qdbg-server
 public class DebugMcpRemoteSession inherits DebugMcpSession {
     public {
         #! the default time that the session waits for an answer of the debug server

@@ -1782,7 +1782,7 @@ if (cx."log-context") {
         dedicated persistent-handler threads blocked in @ref Qore::Thread::Queue::get() on the
         queue's idle TTL (default 75 s) exit promptly on shutdown.
 
-        Without this, a \c stopNoWait() shutdown path (the one Qorus uses) would
+        Without this, a \c stopNoWait() shutdown path would
         wait up to the full TTL for each dedicated handler before
         \c HttpListener::stop()'s connection-thread WaitGroup drains — making
         server shutdown visibly sluggish even though all I/O is async.

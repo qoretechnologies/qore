@@ -468,7 +468,7 @@ public class TableauDataProviderTest inherits QUnit::Test {
 
     #! Sets up the Tableau client for integration tests
     private setupConnection() {
-        # Try to use a connection from Qorus if specified
+        # Try to use a configured connection if specified
         *string conn_name = LiveProvider::get("tableau", "TABLEAU_CONNECTION", m_options.conn);
         if (conn_name) {
             if (m_options.verbose) {
@@ -486,7 +486,7 @@ public class TableauDataProviderTest inherits QUnit::Test {
         if (!subdomain || !token_name || !token_secret) {
             if (m_options.verbose) {
                 printf("Missing Tableau credentials. Required:\n");
-                printf("  - TABLEAU_CONNECTION or -c option (Qorus connection name)\n");
+                printf("  - TABLEAU_CONNECTION or -c option (configured connection name)\n");
                 printf("Or:\n");
                 printf("  - TABLEAU_SUBDOMAIN or -d option (e.g., us-east-23b)\n");
                 printf("  - TABLEAU_TOKEN_NAME or -n option (PAT name)\n");

@@ -1302,7 +1302,7 @@ auto status = rest.get("/status", NOTHING, \info, {"Authorization": NOTHING}).bo
     - added Kerberos/SPNEGO HTTP Negotiate authentication (the \c negotiate_auth option and related options) for
       synchronous and polling requests, @ref restclientiointro "RestClientIo" requests, SSE readers and polling
       pings
-    - <b>security</b>: a credential sent in a header with a name of its own, such as \c Qorus-Token, no longer appears
+    - <b>security</b>: a credential sent in a header with a name of its own, such as \c X-Service-Token, no longer appears
       in exception arguments, the request information (\c info) of a failed request or debug messages, nor where
       a server echoes it in an error: headers whose names contain \c token, \c secret, \c api-key or \c apikey,
       \c password or \c auth are redacted besides the known authentication headers, and a client can declare
@@ -1691,7 +1691,7 @@ public namespace RestClient {
     regard to case, as HTTP header names are case-insensitive):
     - is one of @ref SensitiveHeaders, or
     - contains \c token, \c secret, \c api-key or \c apikey, \c password or \c auth (@ref SensitiveHeaderPattern),
-      such as \c X-Custom-Token, \c Qorus-Token, \c X-Client-Secret and \c X-Auth-User, or
+      such as \c X-Custom-Token, \c X-Client-Secret and \c X-Auth-User, or
     - is declared sensitive by the client: with the \c sensitive_headers option of
       @ref RestClient::RestClient::constructor() "RestClient" and @ref restclientiointro "RestClientIo", or
       with \c addSensitiveHeaders() of either class
@@ -11221,7 +11221,7 @@ hash<auto> h = rest.getDefaultHeaders();
 
         @par Example:
         @code{.py}
-rest.addSensitiveHeaders("Qorus-Token");
+rest.addSensitiveHeaders("X-Service-Id");
         @endcode
 
         @param names the header names; matched without regard to case

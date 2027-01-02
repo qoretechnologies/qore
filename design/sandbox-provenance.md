@@ -364,7 +364,7 @@ path, host, or callback execution service. Giving a capability to a tenant is an
 Creation alone cannot track a trusted-created object subsequently configured by a tenant. Registration code must
 keep its interface-Program wrapper or bind the selected method/callback under that interface's context with
 `SandboxManager::bindCall()`. Shared clients are not mutated or automatically retagged by setters. This is
-execution provenance, not data taint tracking. Qorus registration wrappers remain necessary for these cases.
+execution provenance, not data taint tracking. Host registration wrappers remain necessary for these cases.
 
 The native ABI is preserved: objects use private storage, runtime call references use a sparse registry, and
 composite managers use the existing policy managers' private implementations. Native code invokes callbacks with
@@ -575,7 +575,7 @@ doxygen/lang/222_sandboxing.dox.tmpl. Tests: examples/test/qore/security/caller-
 
 Lending rule (qore#7945): restricted or sandboxed code works with its own connections and their clients and with what
 trusted code lends it: for code that may not receive the host's secrets, `get_connection*()` use only the caller-scoped
-provider modules (qore#6844; in Qorus, its own group's connections), while other restricted code is trusted with the
+provider modules (qore#6844; for example, its own group's connections), while other restricted code is trusted with the
 host's registered connections.  Lending an object authorizes the borrower to everything that the object holds: its
 secrets, connection options and information, `update_options` callback and datasource, and the connection of a data
 provider or the client that it uses, so a lent object's configuration or credentials reaching its borrower is not a

@@ -339,7 +339,7 @@ public class BigCommerceDataProviderTest inherits QUnit::Test {
 
     #! Sets up the BigCommerce client for integration tests
     private setupConnection() {
-        # Try to use a connection from Qorus if specified
+        # Try to use a configured connection if specified
         *string conn_name = LiveProvider::get("bigcommerce", "BIGCOMMERCE_CONNECTION", m_options.conn);
         if (conn_name) {
             if (m_options.verbose) {
@@ -372,7 +372,7 @@ public class BigCommerceDataProviderTest inherits QUnit::Test {
         if (!access_token || !store_hash) {
             if (m_options.verbose) {
                 printf("Missing BigCommerce credentials. Required:\n");
-                printf("  - BIGCOMMERCE_CONNECTION or -c option (Qorus connection name)\n");
+                printf("  - BIGCOMMERCE_CONNECTION or -c option (configured connection name)\n");
                 printf("Or OAuth2:\n");
                 printf("  - BIGCOMMERCE_CLIENT_ID or -I option\n");
                 printf("  - BIGCOMMERCE_CLIENT_SECRET or -S option\n");

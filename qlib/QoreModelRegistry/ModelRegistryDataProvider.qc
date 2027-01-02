@@ -499,7 +499,7 @@ public class ModelRegistryDataProvider inherits AbstractDataProvider {
     */
     constructor(*hash<auto> options) {
         hash<auto> copts = checkOptions("CONSTRUCTOR-ERROR", ConstructorOptions, options);
-        # qorus#244: backend dispatch now lives on ModelRegistry itself so
+        # backend dispatch now lives on ModelRegistry itself so
         # every registry consumer (this provider, QoreRegistryModelProcessor,
         # direct callers) builds backends through one code path.
         try {

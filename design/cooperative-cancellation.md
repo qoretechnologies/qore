@@ -1544,7 +1544,7 @@ of `destroyResource()` ends the chain before, on a small stack.  A trusted (libr
 the release to the hard cap with its last exception holding a pool, whose `destroyResource()` is skipped too, is the
 pool-guard case of the test.  The hard-limit mechanism itself is proved end to end by the trusted
 and trusted-holder chains (`examples/test/qore/misc/exception-release.qtest`).  The guard of
-the SQL mutation declaration at the hard cap is not reached by a test; it remains because a Qorus or driver caller
+the SQL mutation declaration at the hard cap is not reached by a test; it remains because a host application or driver
 could reach it.
 
 **Sandboxed classes: skipped when a request is pending.**  For a sandboxed class,

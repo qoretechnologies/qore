@@ -96,8 +96,8 @@
           "message": "Tekst pliku klucza JSON konta usługi"
         },
         "connection.VmVydGV4QWlSZXN0Q2xpZW50.scheme.VmVydGV4QWlSZXN0Q29ubmVjdGlvbg.option.Z2NwX3NhX2pzb24.desc": {
-          "source": "The key of a GCP service account: the whole text of the JSON key file that Google Cloud creates for the service account, pasted here.\n\n**A connection needs one of these to sign in to Google Cloud:**\n- this option\n- `gcp_sa_json_path`, the location of the key file on the server; it is ignored if this option is set\n- a login of the server itself (Application Default Credentials)\n\nThe AI features of Qorus itself, such as AI routes, read only the key's location: a connection for them needs `gcp_sa_json_path`",
-          "message": "Klucz konta usługi GCP: cały tekst pliku klucza JSON, który Google Cloud tworzy dla konta usługi, wklejony tutaj.\n\n**Połączenie potrzebuje jednej z tych rzeczy, aby zalogować się do Google Cloud:**\n- tej opcji\n- `gcp_sa_json_path`, lokalizacji pliku klucza na serwerze; jest ignorowana, jeśli ta opcja jest ustawiona\n- logowania samego serwera (Application Default Credentials)\n\nFunkcje AI samego Qorusa, takie jak trasy AI, odczytują tylko lokalizację klucza: połączenie dla nich wymaga `gcp_sa_json_path`"
+          "source": "The key of a GCP service account: the whole text of the JSON key file that Google Cloud creates for the service account, pasted here.\n\n**A connection needs one of these to sign in to Google Cloud:**\n- this option\n- `gcp_sa_json_path`, the location of the key file on the server; it is ignored if this option is set\n- a login of the server itself (Application Default Credentials)",
+          "message": "Klucz konta usługi GCP: cały tekst pliku klucza JSON, który Google Cloud tworzy dla konta usługi, wklejony tutaj.\n\n**Połączenie potrzebuje jednej z tych rzeczy, aby zalogować się do Google Cloud:**\n- tej opcji\n- `gcp_sa_json_path`, lokalizacji pliku klucza na serwerze; jest ignorowana, jeśli ta opcja jest ustawiona\n- logowania samego serwera (Application Default Credentials)"
         },
         "connection.VmVydGV4QWlSZXN0Q2xpZW50.scheme.VmVydGV4QWlSZXN0Q29ubmVjdGlvbg.option.Z2NwX3NhX2pzb25fcGF0aA.display_name": {
           "source": "Service-account JSON location",
@@ -108,8 +108,8 @@
           "message": "Lokalizacja pliku klucza JSON konta usługi"
         },
         "connection.VmVydGV4QWlSZXN0Q2xpZW50.scheme.VmVydGV4QWlSZXN0Q29ubmVjdGlvbg.option.Z2NwX3NhX2pzb25fcGF0aA.desc": {
-          "source": "Location of a GCP service-account JSON file for JWT-bearer auth; processed with `FileLocationHandler::getTextFileFromLocation()`, so it may be a bare path or any registered scheme (ex: `file:///etc/gcp/sa.json`, `http(s)://`, `sftp://`); ignored if `gcp_sa_json` is set. Without both, the server needs a login of its own (Application Default Credentials).\n\nThe AI features of Qorus itself, such as AI routes, read the key only from this location",
-          "message": "Lokalizacja pliku JSON konta usługi GCP do uwierzytelniania JWT-bearer; przetwarzana za pomocą `FileLocationHandler::getTextFileFromLocation()`, więc może to być prosta ścieżka lub dowolny zarejestrowany schemat (np. `file:///etc/gcp/sa.json`, `http(s)://`, `sftp://`); ignorowana, jeśli ustawiono `gcp_sa_json`. Bez obu serwer potrzebuje własnego logowania (Application Default Credentials).\n\nFunkcje AI samego Qorusa, takie jak trasy AI, odczytują klucz tylko z tej lokalizacji"
+          "source": "Location of a GCP service-account JSON file for JWT-bearer auth; processed with `FileLocationHandler::getTextFileFromLocation()`, so it may be a bare path or any registered scheme (ex: `file:///etc/gcp/sa.json`, `http(s)://`, `sftp://`); ignored if `gcp_sa_json` is set. Without both, the server needs a login of its own (Application Default Credentials).",
+          "message": "Lokalizacja pliku JSON konta usługi GCP do uwierzytelniania JWT-bearer; przetwarzana za pomocą `FileLocationHandler::getTextFileFromLocation()`, więc może to być prosta ścieżka lub dowolny zarejestrowany schemat (np. `file:///etc/gcp/sa.json`, `http(s)://`, `sftp://`); ignorowana, jeśli ustawiono `gcp_sa_json`. Bez obu serwer potrzebuje własnego logowania (Application Default Credentials)."
         }
       }
     }

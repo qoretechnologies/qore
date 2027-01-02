@@ -2937,7 +2937,7 @@ public class OpenAiLlmProvider inherits QoreLlmUtils::AbstractLlmProvider, HttpC
                 push parsed_tool_calls, <QoreLlmUtils::ChatToolCall>{
                     "id": tc.id,
                     "name": tc.function.name,
-                    # arguments that are not a JSON object are kept in _raw (qorus#673 run 673m46: a Mistral call
+                    # arguments that are not a JSON object are kept in _raw (a Mistral call
                     # wrote broken JSON in its arguments, and the JSON-PARSE-ERROR raised for it lost the response)
                     "arguments": QoreLlmUtils::AbstractLlmProvider::parseToolCallArguments(tc.function.arguments),
                 };

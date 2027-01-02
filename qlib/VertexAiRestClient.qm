@@ -520,8 +520,7 @@ public class VertexAiRestConnection inherits RestClient::RestConnection {
                         "creates for the service account, pasted here.\n\n**A connection needs one of these to sign "
                         "in to Google Cloud:**\n- this option\n- `gcp_sa_json_path`, the location of the key file on "
                         "the server; it is ignored if this option is set\n- a login of the server itself "
-                        "(Application Default Credentials)\n\nThe AI features of Qorus itself, such as AI routes, "
-                        "read only the key's location: a connection for them needs `gcp_sa_json_path`",
+                        "(Application Default Credentials)",
                     "sensitive": True,
                     "preselected": True,
                 },
@@ -535,8 +534,7 @@ public class VertexAiRestConnection inherits RestClient::RestConnection {
                         "be a bare path or any registered scheme (ex: "
                         "`file:///etc/gcp/sa.json`, `http(s)://`, `sftp://`); ignored if "
                         "`gcp_sa_json` is set. Without both, the server needs a login of its own "
-                        "(Application Default Credentials).\n\nThe AI features of Qorus itself, such as AI "
-                        "routes, read the key only from this location",
+                        "(Application Default Credentials).",
                     "freeform": True,
                     "sensitive": True,
                 },

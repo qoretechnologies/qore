@@ -230,7 +230,7 @@ public class FilePollerTest inherits QUnit::Test {
     }
 
     #! without the option, a poller created in a host's capability scope starts its thread with the host's
-    #! start_thread (qorus#867)
+    #! start_thread
     private capabilityTest() {
         TmpDir dir("FilePollerCapability-");
         Queue started();
@@ -255,7 +255,7 @@ public class FilePollerTest inherits QUnit::Test {
     }
 
     #! a restricted Program that loads the module first: the module declares THREAD_CONTROL, and in a scope it uses the
-    #! host's start_thread (qorus#867)
+    #! host's start_thread
     /** The module's requirement is set when it is first loaded, so the restricted Program must load it first: the
         check runs in a child process whose main Program does not load the module
     */

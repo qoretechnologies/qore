@@ -19,7 +19,7 @@
     entries are keyed by the IDs of the calling Program and the receiver's Program, which are never reused, and any
     class destruction makes all entries stale.  A replaced entry was kept until the process ended, for the threads that
     read the cache without a lock, so a process that kept creating and destroying Programs grew by an entry per call
-    site on each cycle: a Qorus server that reloaded a service every 14 seconds grew to 44 GB in 5 days (qorus#1148).
+    site on each cycle: a server that reloaded a service every 14 seconds grew to 44 GB in 5 days.
 
     A replaced entry is now retired and freed once no reader can hold it.  The first test runs an AOT-compiled call site
     over many destroyed Programs and checks, with a debug build of the library, that every entry it replaced was freed.

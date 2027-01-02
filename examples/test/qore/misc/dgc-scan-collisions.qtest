@@ -64,7 +64,7 @@ class Ring inherits Counted {
 /** A scan that cannot take an rsection that another scan holds waits until that scan has completed.  It used to
     wait only until the rsection was released, which the other scan also does when it rolls back to wait in turn:
     scans of one large set from different roots then kept waking each other, restarting and colliding again, and
-    none of them completed.  A qorus-core HTTP server stopped answering requests this way (issue #5561).
+    none of them completed.  An HTTP server stopped answering requests this way (issue #5561).
 */
 public class DgcScanCollisionsTest inherits QUnit::Test {
     public {

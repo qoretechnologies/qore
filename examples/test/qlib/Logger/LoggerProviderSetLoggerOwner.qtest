@@ -318,7 +318,7 @@ object sub provider_%s() {
     private hash<string, Program> programs(string code) {
         hash<string, Program> rv;
         {
-            # as Qorus creates the Program of a sandboxed interface of a portable group
+            # as a host creates a sandboxed interface Program
             # (QorusProgram::setSandboxPolicy())
             Program p(PO_NO_CHILD_PO_RESTRICTIONS);
             SandboxManager sm();

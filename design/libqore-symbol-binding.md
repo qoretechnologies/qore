@@ -112,15 +112,15 @@ the calls (`-Bsymbolic-functions`), and the compiler inlines some of them (`-fno
 `LD_PRELOAD` library, a module or an embedding program that defines a function with the same symbol changes only the
 calls from other objects. Interposing `libqore` internals is not a supported way of changing its behavior.
 
-Nothing in the tree, in Qorus or in the module repositories interposes a function of `libqore` for `libqore`'s own
+Nothing in the tree, in the application checked or in the module repositories interposes a function of `libqore` for `libqore`'s own
 calls (checked on 2026-12-02):
 - The ELF objects of the installed Qore (the `qore`, `qcc` and `qr` executables, the 726 binary modules under the
   module directories, the module repositories' among them, and the other libraries in its library directories) and
-  the 67 ELF objects of a Qorus build: none exports a function (a strong definition) that `libqore` exports too, except
+  the 67 ELF objects of an application build: none exports a function (a strong definition) that `libqore` exports too, except
   `libnghttp3` and Node.js's `libnode` (for the JavaScript module), which export functions of nghttp3 and c-ares. Those
   are C libraries that `libqore` links statically; the compiler options of `libqore` do not apply to them (they are
   targets of their own), and `-Bsymbolic-functions` binds `libqore`'s calls of them.
-- The sources of `lib/`, `modules/`, `include/`, `examples/`, the module repositories (`module-*`) and Qorus, for
+- The sources of `lib/`, `modules/`, `include/`, `examples/`, the module repositories (`module-*`) and the application, for
   `RTLD_NEXT`, `LD_PRELOAD`, `RTLD_DEEPBIND` and `DYLD_INSERT_LIBRARIES`: the interposers are test fixtures of libc
   functions (signals, processes, `fopen()`, `waitpid()`), of ODBC driver functions (module-odbc), the allocation
   tracking of `lib/AllocTracking.cpp` (`malloc()`), and module-openldap's `RTLD_DEEPBIND` for `libldap`. One

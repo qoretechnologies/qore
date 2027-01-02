@@ -838,7 +838,7 @@ public class Main inherits QUnit::Test {
     pingBodyViewHintTest() {
         # the ping body value type is intentionally permissive ("auto") because a ping body can be a hash, a string,
         # etc., but the overwhelmingly common case is a JSON object (hash); the scheme carries a "hash" ui_type hint
-        # so a UI opens a hash editor by default instead of forcing the operator to pick a data type first (qorus#281)
+        # so a UI opens a hash editor by default instead of forcing the operator to pick a data type first
         hash<ConnectionOptionInfo> ping_body = RestConnection::ConnectionScheme.options.ping_body;
         assertEq("auto", ping_body.type, "ping_body value type stays permissive");
         assertEq("hash", ping_body.ui_type, "ping_body carries a hash UI view hint");

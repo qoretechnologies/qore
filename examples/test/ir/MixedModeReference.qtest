@@ -11,7 +11,7 @@
 
 #! Regression test for mixed %modern / deprecated reference passing.
 /** A %modern Program may legitimately contain deprecated-format (non-%modern)
-    functions parsed with PO_MODERN disabled (e.g. Qorus old-style $-prefixed
+    functions parsed with PO_MODERN disabled (e.g. old-style $-prefixed
     workflow/step code).  Such functions are only IR-lowerable to the extent
     the IR interpreter implements legacy semantics; it does NOT implement
     pass-by-reference into an untyped parameter.  attemptIRLowering() must keep

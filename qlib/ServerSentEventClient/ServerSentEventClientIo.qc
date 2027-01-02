@@ -390,7 +390,7 @@ public class ServerSentEventClientIo inherits Logger::LoggerWrapper, ConnectionP
             }
         }
         yield = opts.yield;
-        # without the option, the capability of the code that the host runs, if any (qorus#867)
+        # without the option, the capability of the code that the host runs, if any
         start_thread = exists opts.start_thread ? opts.start_thread : get_thread_capability("start_thread");
         # the host's registration of producers, if any, as for the start_thread capability (qore#8815)
         close_ctl = new ProducerClose::ProducerCloseControl();
@@ -614,7 +614,7 @@ public class ServerSentEventClientIo inherits Logger::LoggerWrapper, ConnectionP
         closed while it was connecting: the host's close request or disconnect() was made before or during the open
         of the event stream, which it ends at once (the error of the ended open is the exception's argument)
         @throw HTTPCLIENT-CONNECT-ERROR the connection cannot be established
-        @throw LOCK-ERROR (with Qorus; any exception of the host's registration) the host is closing and refuses the
+        @throw LOCK-ERROR (for example; any exception of the host's registration) the host is closing and refuses the
         run
     */
     connect(*hash<auto> opts) {

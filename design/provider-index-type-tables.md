@@ -63,8 +63,7 @@ Forms of an app's actions (`IndexedTypeGraphForm`):
 
 - self-contained, in memory: each option type description that refers to the table gives it in
   `type_graph` (all descriptions of an app share the table value), so that
-  `AbstractDataProviderType::get()` restores the type from the description alone, as
-  `QorusIndexedAction` restores it; readers and the serialized readers give this form;
+  `AbstractDataProviderType::get()` restores the type from the description alone; readers and the serialized readers give this form;
 - stored, in a chunk and in the canonical YAML: the descriptions refer to one table of the app,
   which is stored once. Its types are those that the actions refer to, keyed `"1"`, `"2"`, ... in
   the order in which the actions, by name, and their options refer to them, so the stored form does
@@ -89,7 +88,7 @@ when two workers describe an action with other digests, the parent reads both fr
 the action's option types independently of the keys of their tables, so that the same action
 described with other keys does not conflict, and a difference in a type that it refers to does.
 
-Qorus validates a serialized index value by value with a limit per app (`QorusSystemToolCatalog`);
+A consumer can validate a serialized index value by value with a limit per app;
 it walks the table that an app's descriptions share once, and compares it once between two indexes.
 
 Measured (2026-10-25):

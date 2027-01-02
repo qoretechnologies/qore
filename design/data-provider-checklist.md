@@ -83,7 +83,7 @@ its overlay, not by module code).
       `--update-source-tree`, `--rekey-source-tree` without `--dry-run`) records the Qore that ran it, version and
       git hash, under `qore-data-provider-i18n` in `.qore-generator.json` in each catalog directory it writes (the
       directory of the catalog domains: `qlib/<Module>/i18n` or `qlib/<Module>.i18n`), keeping the entries of other
-      generators (the shape Qorus's catalog generators write, so one reader reads both). **Commit the record with
+      generators. **Commit the record with
       the catalogs**; it is not a catalog and is not installed. When a newer Qore generates the same catalogs, record
       it without writing a catalog with `--record-qore` and a check, for the whole tree:
       ```
