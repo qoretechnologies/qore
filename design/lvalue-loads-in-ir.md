@@ -106,7 +106,7 @@ reference and the generic `ListPush` copies the list before each push. That
 analysis is part of the IR optimization passes, which do not run for top-level
 code (interpreted, JIT, or AOT), so `lowerPush()` uses the structured lvalue path
 for every push in top-level code (`lowering_top_level`); it pushes in the
-variable's own storage. `examples/test/ir/IRTopLevelListPush.qtest` checks the
+variable's own storage. `examples/test/ir/IRLocalListPushLinear.qtest` checks the
 lowering and the scaling.
 
 ## Shared-Local Mutation Rule

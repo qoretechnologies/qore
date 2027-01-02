@@ -74,12 +74,16 @@ cmake --build build
 
 ## Make the change
 
+See the [implementation and testing guide](DEVELOPING.md) for worked module examples, coding conventions,
+test selection and documentation checks.
+
 1. Create a branch from `develop` in your fork.
 2. For a bug, write a test that fails first, then fix the bug.
 3. If you changed a module in `qlib/`, build it again, or the tests use the old version:
    `cmake --build build --target <Module>-qmod`
 4. Run the tests for the part that you changed. For example, for the `Mime` module: `./run_tests.sh -d qlib/Mime`
 5. Update the documentation if the behavior changed.
+6. Check [design and packaging impact](DEVELOPING.md#check-design-and-packaging-impact) and report any untested targets.
 
 Indent with 4 spaces, always use braces with `if`, `for`, `while` and similar statements, declare types, and follow the
 style of the file that you are changing.

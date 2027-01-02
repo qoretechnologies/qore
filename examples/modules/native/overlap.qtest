@@ -1,0 +1,22 @@
+#!/usr/bin/env qore
+# SPDX-License-Identifier: MIT
+%requires minuteoverlap
+%requires QUnit
+%exec-class OverlapTest
+
+class OverlapTest inherits QUnit::Test {
+    constructor() : Test("OverlapTest", "1.0") {
+        addTestCase("half-open intervals", \intervals());
+        set_return_value(main());
+    }
+
+    intervals() {
+        assertEq(30, MinuteOverlap::shared_minutes(30, 90, 60, 120));
+        assertEq(0, MinuteOverlap::shared_minutes(0, 60, 60, 120));
+        assertEq(0, MinuteOverlap::shared_minutes(90, 120, 0, 30));
+        assertEq(1440, MinuteOverlap::shared_minutes(0, 1440, 0, 1440));
+        assertThrows("INTERVAL-ERROR", "expected ordered", \MinuteOverlap::shared_minutes(), (0, 1, 2, 1));
+        assertThrows("INTERVAL-ERROR", "expected ordered", \MinuteOverlap::shared_minutes(), (-1, 1, 0, 1));
+        assertThrows("INTERVAL-ERROR", "expected ordered", \MinuteOverlap::shared_minutes(), (0, 1, 0, 1441));
+    }
+}

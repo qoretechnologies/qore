@@ -8,7 +8,7 @@ Pipeline processors are pluggable data transformation units in the Qore DataProv
 [Source] → [Filter] → [Transform] → [ML Predict] → [Aggregate] → [Sink]
 ```
 
-There are **49 processors** across 3 modules: 18 built-in Qore processors, 10 ML processors (native C++), and 14 BigML processors (cloud API), plus 7 third-party processors (Hugging Face, OpenAI, Anthropic, Google Gemini, etc.).
+The examples below cover processors in `DataProvider` and `DataProviderML`. The available processors depend on the modules installed and loaded.
 
 ## Quick Start: Using a Processor
 
@@ -836,9 +836,6 @@ qore examples/test/qlib/DataProvider/QoreStatisticalProcessors.qtest -v
 
 # ML processors (requires ml module)
 qore examples/test/qlib/DataProviderML/DataProviderMLProcessors.qtest -v
-
-# BigML processors (requires BIGML_USERNAME + BIGML_API_KEY env vars)
-qore examples/test/qlib/BigMLDataProvider/BigMLDataProvider.qtest -v
 ```
 
 ### Test Pattern
@@ -929,7 +926,7 @@ class MyProcessorTest inherits QUnit::Test {
 
 7. **Multiple outputs from transform** — If `processRecordImpl()` returns a list, it's interpreted as multiple output records. Wrap in a single-element list if the output is actually a list value: `return (list_value,)`.
 
-## Available Processors — Complete Reference
+## Processor examples
 
 ### Built-in (18) — `qlib/DataProvider/`
 
@@ -969,7 +966,9 @@ class MyProcessorTest inherits QUnit::Test {
 | `seasonal-decomposition` | ANALYTICS | `fields`, `window_size`, `seasonal_period` | Trend/seasonal/residual |
 | `onnx-model` | AGGREGATE | `model_path`, `fields`, `window_size` | ONNX Runtime (optional) |
 
-### BigML (14) — `qlib/BigMLDataProvider/`
+### Historical BigML examples
+
+These entries illustrate the connection-backed pattern. This source tree does not include a BigML provider.
 
 | Name | Capability | Key Options | Description |
 |------|-----------|-------------|-------------|
