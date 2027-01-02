@@ -2643,16 +2643,6 @@
       status code 403 is renewed, and a login whose new token is not accepted ends with an error (see
       @ref SalesforceRestClient::SalesforceRestClientBase::isAuthTokenError() "isAuthTokenError()";
       <a href="https://github.com/qoretechnologies/qore/issues/9997">issue 9997</a>)
-    - @ref qoreonnxexportintro "QoreOnnxExport" module:
-      - binary @ref Qore::ML::DecisionTree "DecisionTree" and @ref Qore::ML::RandomForest "RandomForest" classifiers
-        now emit a single positive-class weight on \c class_id \c 0 so ONNX Runtime predicts matching labels as well as
-        probabilities
-      - @ref Qore::ML::LinearRegression "LinearRegression" models fitted with \c normalize: @ref True no longer
-        prepend \c Sub / \c Div normalization nodes, avoiding double-normalization of input features
-      - @ref Qore::ML::MinMaxScaler "MinMaxScaler" exports now map constant features (\c data_max == \c data_min) to
-        \c feature_min instead of scaling by the target range width
-      - split-free @ref Qore::ML::IsolationForest "IsolationForest" exports now use a dynamic input feature dimension
-        so multi-feature inputs run in ONNX Runtime instead of failing with a fixed feature count of 1
 
     @section bug_fixes_3_0_sandboxing Sandboxing and Restricted Code
 
