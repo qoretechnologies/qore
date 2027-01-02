@@ -1,0 +1,251 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+
+/*  BigCommerceOfflineHelpers.qtest Copyright (C) 2026 Qore Technologies, s.r.o.
+
+    Permission is hereby granted, free of charge, to any person obtaining a
+    copy of this software and associated documentation files (the "Software"),
+    to deal in the Software without restriction, including without limitation
+    the rights to use, copy, modify, merge, publish, distribute, sublicense,
+    and/or sell copies of the Software, and to permit persons to whom the
+    Software is furnished to do so, subject to the following conditions:
+
+    The above copyright notice and this permission notice shall be included in
+    all copies or substantial portions of the Software.
+
+    THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+    IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+    FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+    AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+    LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING
+    FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
+    DEALINGS IN THE SOFTWARE.
+*/
+
+%modern
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+%requires DataProvider
+%requires BigCommerceRestClient
+%requires BigCommerceDataProvider
+
+%exec-class BigCommerceOfflineHelpersTest
+
+#! Offline mock BigCommerceRestClientIo initialized with an RFC 2606 URL; never performs network I/O
+class MockBigCommerceRestClientIo inherits BigCommerceRestClient::BigCommerceRestClientIo {
+    public {
+        #! Recorded requests
+        list<hash<auto>> requests = ();
+
+        #! Next response to return from restDoRequest()
+        hash<auto> next_response = {"body": {}};
+    }
+
+    constructor() : BigCommerceRestClientIo({"url": "http://example.invalid"}) {
+    }
+
+    hash<RestClient::RestResponseInfo> restDoRequest(string method, string path, auto body = NOTHING,
+            *hash<auto> hdr) {
+        requests += {
+            "method": method,
+            "path": path,
+            "body": body,
+        };
+        return <RestClient::RestResponseInfo>{
+            "status_code": next_response.status_code ?? 200,
+            "body": next_response.body,
+        };
+    }
+
+    reset(hash<auto> resp = {"body": {}}) {
+        requests = ();
+        next_response = resp;
+    }
+}
+
+#! Concrete subclass of BigCommerceDataProviderBase for testing base helper methods offline
+class TestBigCommerceBaseProvider inherits BigCommerceDataProvider::BigCommerceDataProviderBase {
+    constructor(BigCommerceRestClient::BigCommerceRestClientIo rest) : BigCommerceDataProviderBase(rest) {
+    }
+
+    string getName() {
+        return "test-bigcommerce";
+    }
+
+    private hash<DataProviderInfo> getStaticInfoImpl() {
+        return <DataProviderInfo>{
+            "name": "test-bigcommerce",
+            "type": "TestBigCommerceBaseProvider",
+        };
+    }
+}
+
+public class BigCommerceOfflineHelpersTest inherits QUnit::Test {
+    private {
+        MockBigCommerceRestClientIo mock_rest;
+        TestBigCommerceBaseProvider prov;
+    }
+
+    constructor() : Test("BigCommerceOfflineHelpersTest", "1.0") {
+        mock_rest = new MockBigCommerceRestClientIo();
+        prov = new TestBigCommerceBaseProvider(mock_rest);
+
+        addTestCase("doPostV3, doPutV3, doDeleteV3", \testV3Helpers());
+        addTestCase("doPostV2, doPutV2, doDeleteV2", \testV2Helpers());
+        addTestCase("doCreateSingleV3 and doUpdateSingleV3", \testSingleBatchV3Helpers());
+        addTestCase("formatDateTimeV3 and formatDateTimeV2", \testDateFormatting());
+        addTestCase("BigCommerceDataProviderFactory example methods", \testFactoryExampleMethods());
+
+        set_return_value(main());
+    }
+
+    private testV3Helpers() {
+        # doPostV3
+        mock_rest.reset({"body": {"data": {"id": 10, "name": "Widget"}, "meta": {}}});
+        hash<auto> post_res = prov.doPostV3("catalog/products", {"name": "Widget", "price": 9.99});
+        assertEq(1, mock_rest.requests.size());
+        assertEq("POST", mock_rest.requests[0].method);
+        assertEq("v3/catalog/products", mock_rest.requests[0].path);
+        assertEq({"name": "Widget", "price": 9.99}, mock_rest.requests[0].body);
+        assertEq(10, post_res.data.id);
+
+        # doPostV3 API error response (hash errors)
+        mock_rest.reset({"body": {"status": 422, "title": "Invalid field", "errors": {"name": "required"}}});
+        assertThrows("BIGCOMMERCE-API-ERROR", "Invalid field; name: required",
+            \prov.doPostV3(), ("catalog/products", {}));
+
+        # doPutV3
+        mock_rest.reset({"body": {"data": {"id": 10, "name": "Widget v2"}}});
+        hash<auto> put_res = prov.doPutV3("catalog/products/10", {"name": "Widget v2"});
+        assertEq("PUT", mock_rest.requests[0].method);
+        assertEq("v3/catalog/products/10", mock_rest.requests[0].path);
+        assertEq({"name": "Widget v2"}, mock_rest.requests[0].body);
+        assertEq("Widget v2", put_res.data.name);
+
+        # doPutV3 API error response (list errors)
+        mock_rest.reset({"body": {"status": 400, "title": "Bad request", "errors": ("e1", "e2")}});
+        assertThrows("BIGCOMMERCE-API-ERROR", "Bad request; e1; e2",
+            \prov.doPutV3(), ("catalog/products/10", {}));
+
+        # doDeleteV3 without params and with empty body -> {}
+        mock_rest.reset({"body": NOTHING});
+        hash<auto> del_res = prov.doDeleteV3("catalog/products/10");
+        assertEq("DELETE", mock_rest.requests[0].method);
+        assertEq("v3/catalog/products/10", mock_rest.requests[0].path);
+        assertEq(NOTHING, mock_rest.requests[0].body);
+        assertEq({}, del_res);
+
+        # doDeleteV3 with params (skips NOTHING values and URL-encodes values)
+        mock_rest.reset({"body": {"deleted": True}});
+        hash<auto> del_params_res = prov.doDeleteV3("customers", {"id:in": "1,2", "ignored": NOTHING});
+        assertEq("DELETE", mock_rest.requests[0].method);
+        assertEq("v3/customers?id:in=1%2C2", mock_rest.requests[0].path);
+        assertEq({"deleted": True}, del_params_res);
+    }
+
+    private testV2Helpers() {
+        # doPostV2
+        mock_rest.reset({"body": {"id": 101, "status": "Pending"}});
+        auto post_res = prov.doPostV2("orders", {"customer_id": 5});
+        assertEq("POST", mock_rest.requests[0].method);
+        assertEq("v2/orders", mock_rest.requests[0].path);
+        assertEq({"customer_id": 5}, mock_rest.requests[0].body);
+        assertEq(101, post_res.id);
+
+        # doPostV2 with NOTHING body
+        mock_rest.reset({"body": {"ok": True}});
+        assertEq({"ok": True}, prov.doPostV2("orders/101/actions"));
+        assertEq("POST", mock_rest.requests[0].method);
+        assertEq("v2/orders/101/actions", mock_rest.requests[0].path);
+        assertEq(NOTHING, mock_rest.requests[0].body);
+
+        # doPutV2
+        mock_rest.reset({"body": {"id": 101, "status_id": 2}});
+        auto put_res = prov.doPutV2("orders/101", {"status_id": 2});
+        assertEq("PUT", mock_rest.requests[0].method);
+        assertEq("v2/orders/101", mock_rest.requests[0].path);
+        assertEq({"status_id": 2}, mock_rest.requests[0].body);
+        assertEq(2, put_res.status_id);
+
+        # doDeleteV2
+        mock_rest.reset({"body": NOTHING});
+        auto del_res = prov.doDeleteV2("orders/101");
+        assertEq("DELETE", mock_rest.requests[0].method);
+        assertEq("v2/orders/101", mock_rest.requests[0].path);
+        assertEq(NOTHING, mock_rest.requests[0].body);
+        assertEq({}, del_res);
+
+        # V2 API error response
+        mock_rest.reset({"body": {"status": 404, "title": "Not Found"}});
+        assertThrows("BIGCOMMERCE-API-ERROR", "Not Found", \prov.doDeleteV2(), ("orders/999",));
+    }
+
+    private testSingleBatchV3Helpers() {
+        # doCreateSingleV3 wraps single record in list and extracts first element
+        mock_rest.reset({"body": {"data": ({"id": 42, "email": "alice@example.invalid"},), "meta": {}}});
+        hash<auto> created = prov.doCreateSingleV3("customers", {"email": "alice@example.invalid"});
+        assertEq("POST", mock_rest.requests[0].method);
+        assertEq("v3/customers", mock_rest.requests[0].path);
+        assertEq(({"email": "alice@example.invalid"},), mock_rest.requests[0].body);
+        assertEq({"id": 42, "email": "alice@example.invalid"}, created);
+
+        # doCreateSingleV3 fallback when data is empty list, single hash, or NOTHING
+        mock_rest.reset({"body": {"data": ()}});
+        assertEq({}, prov.doCreateSingleV3("customers", {"email": "empty@example.invalid"}));
+        mock_rest.reset({"body": {"data": {"id": 43}}});
+        assertEq({"id": 43}, prov.doCreateSingleV3("customers", {"email": "hash@example.invalid"}));
+        mock_rest.reset({"body": {}});
+        assertEq({}, prov.doCreateSingleV3("customers", {"email": "none@example.invalid"}));
+        # Malformed scalar data must still raise RUNTIME-TYPE-ERROR rather than silently returning {}
+        mock_rest.reset({"body": {"data": "unexpected"}});
+        assertThrows("RUNTIME-TYPE-ERROR", \prov.doCreateSingleV3(),
+            ("customers", {"email": "scalar@example.invalid"}));
+
+        # doUpdateSingleV3 wraps single record in list and extracts first element
+        mock_rest.reset({"body": {"data": ({"id": 42, "first_name": "Alice"},), "meta": {}}});
+        hash<auto> updated = prov.doUpdateSingleV3("customers", {"id": 42, "first_name": "Alice"});
+        assertEq("PUT", mock_rest.requests[0].method);
+        assertEq("v3/customers", mock_rest.requests[0].path);
+        assertEq(({"id": 42, "first_name": "Alice"},), mock_rest.requests[0].body);
+        assertEq({"id": 42, "first_name": "Alice"}, updated);
+
+        # doUpdateSingleV3 fallback when data is empty list, single hash, or NOTHING
+        mock_rest.reset({"body": {"data": ()}});
+        assertEq({}, prov.doUpdateSingleV3("customers", {"id": 42}));
+        mock_rest.reset({"body": {"data": {"id": 42, "first_name": "Bob"}}});
+        assertEq({"id": 42, "first_name": "Bob"}, prov.doUpdateSingleV3("customers", {"id": 42}));
+        mock_rest.reset({"body": {}});
+        assertEq({}, prov.doUpdateSingleV3("customers", {"id": 42}));
+        # Malformed scalar data must still raise RUNTIME-TYPE-ERROR rather than silently returning {}
+        mock_rest.reset({"body": {"data": "unexpected"}});
+        assertThrows("RUNTIME-TYPE-ERROR", \prov.doUpdateSingleV3(), ("customers", {"id": 42}));
+    }
+
+    private testDateFormatting() {
+        date utc_dt = 2026-01-02T15:04:05Z;
+        assertEq("2026-01-02T15:04:05+00:00", BigCommerceDataProviderBase::formatDateTimeV3(utc_dt));
+        assertEq("Fri, 02 Jan 2026 15:04:05 +0000", BigCommerceDataProviderBase::formatDateTimeV2(utc_dt));
+
+        # Non-UTC offset: formatDateTimeV2 converts via gmtime() to +0000
+        date offset_dt = 2026-01-02T17:04:05+02:00;
+        assertEq("Fri, 02 Jan 2026 15:04:05 +0000", BigCommerceDataProviderBase::formatDateTimeV2(offset_dt));
+        assertEq("2026-01-02T17:04:05+02:00", BigCommerceDataProviderBase::formatDateTimeV3(offset_dt));
+    }
+
+    private testFactoryExampleMethods() {
+        BigCommerceDataProviderFactory factory();
+
+        *hash<auto> opts = factory.getExampleProviderOptions();
+        assertTrue(exists opts);
+        assertTrue(opts.hasKey("bigcommercerestclient"));
+        assertTrue(opts.hasKey("bigcommercerestclient_options"));
+        assertEq(BigCommerceDataProviderBase::BaseConstructorOptions, opts);
+
+        AbstractDataProvider dp = factory.getProviderFromExampleImpl({"bigcommercerestclient": mock_rest});
+        assertTrue(dp instanceof BigCommerceDataProvider);
+        assertEq("bigcommerce", dp.getName());
+
+        assertThrows("CONSTRUCTOR-ERROR", \factory.getProviderFromExampleImpl(), ({"unknown_opt": 1},));
+    }
+}
