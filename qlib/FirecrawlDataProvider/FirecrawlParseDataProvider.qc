@@ -78,7 +78,9 @@ public class FirecrawlParseDataProvider inherits FirecrawlDataProviderBase {
     }
 
     #! Performs the parse request as a multipart upload
-    /** @throw PART-ERROR the filename or content type of the file contains a NUL, CR or LF character
+    /** @throw FIRECRAWL-UNSUPPORTED-FILE the file has no extension or an unsupported extension
+        @throw PART-ERROR the filename or content type of the file contains a NUL, CR or LF character
+        @throw FIRECRAWL-API-ERROR the Firecrawl API returned an error response
     */
     private auto doRequestImpl(auto req, *hash<auto> request_options) {
         # secret URL path segments of the client are masked in every exception that leaves this method, which sends
