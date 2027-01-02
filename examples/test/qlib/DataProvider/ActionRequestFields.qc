@@ -328,7 +328,7 @@ class ActionRequestFieldsBase inherits QUnit::Test {
                 "GitHubDataProvider", "GmailDataProvider", "GoHighLevelDataProvider", "Hl7v2Util",
                 "KeapDataProvider", "MailgunDataProvider", "MilvusDataProvider", "MistralDataProvider",
                 "OpenAiDataProvider", "OpenSearchDataProvider", "PerplexityDataProvider",
-                "RedisDataProvider", "SendCloudDataProvider", "SharePointDataProvider",
+                "RedditDataProvider", "RedisDataProvider", "SendCloudDataProvider", "SharePointDataProvider",
                 "SquareDataProvider", "SquarespaceDataProvider", "StabilityAiDataProvider",
                 "UnleashedDataProvider", "UnstructuredDataProvider", "VoyageDataProvider"
             ),

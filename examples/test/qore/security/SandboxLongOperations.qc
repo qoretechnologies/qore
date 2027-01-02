@@ -366,6 +366,7 @@ class C { public { auto a; auto b; } }
             "Qore::Http3ClientPollOperationBase", "Qore::Http3ServerPollOperation",
             "Qore::HttpAcceptPollOperationBase", "Qore::HttpClientConnectionBase",
             "Qore::HttpClientConnectionManagerBase", "Qore::HttpClientPingPollOperationBase",
+            "Qore::HttpConnectionLimit", "Qore::HttpConnectionSlot",
             "Qore::HttpFastRoutes", "Qore::HttpIdlePollOperationBase", "Qore::HttpKeepAlivePollOperationBase",
             "Qore::HttpWebSocketPollOperationBase", "Qore::InputStream", "Qore::ListHashReverseIterator",
             "Qore::ListReverseIterator", "Qore::LoggerInterfaceBase", "Qore::ObjectIterator",
