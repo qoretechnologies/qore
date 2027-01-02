@@ -350,12 +350,16 @@ static void set_builtin_or_nothing_type(const QoreTypeInfo* typeInfo, const Qore
 
 //! Returns the attributes of the complex type lock
 /** An error-checking lock in debug builds: a thread that takes it again (ex: that releases the last reference to a
-    declaration while it holds it) fails an assertion instead of waiting for itself.  Not with ThreadSanitizer, whose
-    record of the lock in a child process created with fork() needs a lock that the child can release (see
-    QoreForkThreadLock::child())
+    declaration while it holds it) fails an assertion instead of waiting for itself.  Not where a child process created
+    with fork() needs a lock that it can release (see QoreForkThreadLock::child()):
+    - with ThreadSanitizer, for its record of the lock
+    - with musl, where a thread has a list of the error-checking and recursive locks that it holds.  A lock that is
+      initialized again while the forking thread holds it stays in the list; when the thread takes it again, its entry
+      refers to itself, and the thread never ends: pthread_exit() goes through the list with a lock of the C library
+      held, for which the other threads of the child then wait.  musl defines no macro of its own
 */
 static const pthread_mutexattr_t* complex_type_lock_attr() {
-#if !defined(NDEBUG) && !defined(QORE_FORK_TSAN)
+#if !defined(NDEBUG) && !defined(QORE_FORK_TSAN) && (!defined(__linux__) || defined(__GLIBC__))
     static const pthread_mutexattr_t* attr = [] () -> const pthread_mutexattr_t* {
         static pthread_mutexattr_t a;
         if (pthread_mutexattr_init(&a) || pthread_mutexattr_settype(&a, PTHREAD_MUTEX_ERRORCHECK)) {

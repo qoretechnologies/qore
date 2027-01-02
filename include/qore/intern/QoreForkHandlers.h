@@ -520,7 +520,8 @@ public:
         @param recursive true if the lock is a QoreRecursiveThreadLock
         @param conds the conditions used with the lock
         @param attr the attributes of a lock that only its owner can release (an error-checking one), which was created
-        with them: like a recursive lock, it is initialized again in the child
+        with them: like a recursive lock, it is initialized again in the child.  Not for a lock with QFLM_ACQUIRE
+        where the C library is musl; see complex_type_lock_attr()
     */
     DLLLOCAL QoreForkThreadLock(QoreThreadLock& l, int rank, const char* name, QoreForkLockMode mode = QFLM_ACQUIRE,
             bool recursive = false, std::initializer_list<QoreCondition*> conds = {},
