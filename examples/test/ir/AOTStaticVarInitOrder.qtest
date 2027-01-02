@@ -3,7 +3,7 @@
 # test-exec-mode: children - each case runs in a child process of its own
 # test-platform: macos - qcc code generation and the initialization of the static variables of compiled code
 
-# Copyright (C) 2026 - 2027 Qore Technologies, s.r.o.
+# Copyright (C) 2026 Qore Technologies, s.r.o.
 
 %prepend-module-path "${SCRIPT_DIR}/../../../qlib"
 %requires QUnit
