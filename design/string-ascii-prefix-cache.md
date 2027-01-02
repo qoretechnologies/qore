@@ -103,7 +103,7 @@ would have covered, and it is faster than that walk. Cancellation stays at the s
 
 ## Tests
 
-`examples/test/qore/strings/ascii_string_index.qtest` runs:
+`examples/test/qore/strings/AsciiStringIndex-*.qtest` run:
 
 - `ascii_string_index.cpp` (`qore-ascii-string-index-test`): every mutator of the C++ API (also a trim in a stateful
   encoding, which swaps the text of the string) after the cache is filled

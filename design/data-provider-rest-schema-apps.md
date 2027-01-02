@@ -426,10 +426,10 @@ provider, or only needs the connection, never registers the actions at all.
   registration of the app would be refused with such types, and only the actions registered before the refusal would
   be left (qore#9872). `<App>SandboxFirst.qtest` and `<App>SandboxOrders.qtest` check the orders of the first
   readers for AssemblyAI, Azure OpenAI, Bedrock, Fireworks and Together.
-- `examples/test/qlib/RestSchemaActions/LazyModuleActions.qtest` loads every module that makes a lazy
-  registration, checks that loading builds no action set (`RestSchemaActionSet::getConstructionCount()`) and that
-  the first read builds them once, also from concurrent threads, and fails if a module with a lazy registration is
-  not in its list. `LazySchemaTypes.qtest` checks the type accessors, and
+- `examples/test/qlib/RestSchemaActions/LazyModuleActions-*.qtest` load every module that makes a lazy
+  registration, check that loading builds no action set (`RestSchemaActionSet::getConstructionCount()`) and that
+  the first read builds them once, also from concurrent threads, and fail if a module with a lazy registration is
+  missing from the list. `LazySchemaTypes.qtest` checks the type accessors, and
   `examples/test/qlib/DataProvider/LazyAppActions.qtest` covers the catalog.
 
 ### The type caches of schema objects and the garbage collector

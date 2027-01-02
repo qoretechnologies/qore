@@ -1703,7 +1703,7 @@ and checkpoint callbacks of a watch provider, `defer_thread_cancel()` called by 
 trusted code with a sandboxed callback, a sandboxed thread resource in thread teardown, stopped by a
 wall-time limit, an interrupt and a cancellation; trusted code keeping its deferral),
 `wait-deadline.qtest` (the timed waits woken over and over end at their timeout), and
-`examples/test/qlib/WebSocketClient/WebSocketClientStaleShutdown.qtest` (`WebSocketClient` and
+`examples/test/qlib/WebSocketClient/WebSocketClientStaleShutdown-*.qtest` (`WebSocketClient` and
 `DiscordWebSocketClient` destroyed on a cancelled thread close the connection and stop the heartbeat
 thread).
 

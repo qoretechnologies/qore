@@ -1159,7 +1159,7 @@ be what the AST operator returns:
   accept and return an integer (`check_lvalue_int()`), which store the integer computed as
   it is, so they return the value they compute.
 
-`examples/test/ir/CompoundAssignmentMatrix.qtest` checks every operator on every kind of
+`examples/test/ir/CompoundAssignmentMatrix-*.qtest` check every operator on every kind of
 lvalue, with typed and `auto` lvalues and operands, against the AST interpreter's output.
 
 ## IR Analysis And Optimization
