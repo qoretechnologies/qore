@@ -14,7 +14,7 @@
 #include <cstdint>
 #include <cstdio>
 
-int main(int /*argc*/, char** /*argv*/) {
+int main(int argc, char** argv) {
     qore_init(QL_GPL, "UTF-8", true);
     int rc = 0;
 
@@ -59,6 +59,27 @@ int main(int /*argc*/, char** /*argv*/) {
         const char* err = qore_last_error(nullptr);
         printf("MODERN-REFUSED: %s\n", err ? err : "(no error)");
         rc = 1;
+    }
+
+    // a .qr file parsed via parseFile() after explicit %no-negative-offsets is refused with PARSE-OPTION-ERROR
+    if (argc > 1) {
+        ExceptionSink xsink;
+        QoreProgram* p2 = new QoreProgram(PO_NEW_STYLE | PO_ALLOW_REPARSE);
+        p2->parse("%no-negative-offsets\n*int sub f() { return (1, 2)[-1]; }\n", "a", &xsink);
+        if (!xsink.isException()) {
+            p2->parseFile(argv[1], &xsink);
+        }
+        if (xsink.isException()) {
+            QoreStringValueHelper err(xsink.getExceptionErr());
+            QoreStringValueHelper desc(xsink.getExceptionDesc());
+            printf("QR-AFTER-NO-NEG: %s: %s\n", err->c_str(), desc->c_str());
+            xsink.clear();
+        } else {
+            printf("QR-AFTER-NO-NEG-ACCEPTED\n");
+            rc = 1;
+        }
+        p2->waitForTerminationAndDeref(&xsink);
+        xsink.clear();
     }
 
     qore_cleanup();

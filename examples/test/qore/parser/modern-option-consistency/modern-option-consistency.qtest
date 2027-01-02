@@ -63,6 +63,7 @@ class ModernOptionConsistencyTest inherits QUnit::Test {
         dir = get_script_dir();
         addTestCase("directives after %modern", \directivesAfterModern());
         addTestCase("%modern after a directive", \modernAfterDirective());
+        addTestCase("both orders in .q files", \bothOrdersInQFile());
         addTestCase("opting out with %old-style", \optOut());
         addTestCase("options that stay settable", \settable());
         addTestCase("API", \api());
@@ -104,6 +105,108 @@ class ModernOptionConsistencyTest inherits QUnit::Test {
         Program p(PO_MODERN);
         assertThrows("PARSE-OPTION-ERROR", "%modern cannot be used while %broken-range is in effect", \p.parse(),
             ("%old-style\n%broken-range\n%modern\n", "modern-again"));
+
+        # %no-negative-offsets before %modern (and after %old-style) must raise PARSE-OPTION-ERROR
+        {
+            Program pn(PO_NEW_STYLE);
+            assertThrows("PARSE-OPTION-ERROR", "%modern cannot be used while %no-negative-offsets is in effect",
+                \pn.parse(), ("%no-negative-offsets\n%modern\nint sub f() { return (1, 2)[-1]; }\n",
+                    "modern-after-no-negative-offsets"));
+        }
+        {
+            Program pn2(PO_MODERN);
+            assertThrows("PARSE-OPTION-ERROR", "%modern cannot be used while %no-negative-offsets is in effect",
+                \pn2.parse(), ("%old-style\n%no-negative-offsets\n%modern\n",
+                    "modern-again-after-no-negative-offsets"));
+        }
+        # completing %modern with individual directives after %no-negative-offsets
+        {
+            Program pn3(PO_DEFAULT);
+            assertThrows("PARSE-OPTION-ERROR",
+                "%modern \\(which the options set complete\\) cannot be used while %no-negative-offsets is in effect",
+                \pn3.parse(), ("%no-negative-offsets\n%new-style\n%require-types\n%strict-args\n"
+                    "%strong-encapsulation\n", "complete-modern-after-no-negative-offsets"));
+        }
+        # both a positive compatibility directive and %no-negative-offsets before %modern name both
+        {
+            Program pn4(PO_NEW_STYLE);
+            assertThrows("PARSE-OPTION-ERROR",
+                "%modern cannot be used while %broken-range, %no-negative-offsets is in effect",
+                \pn4.parse(), ("%no-negative-offsets\n%broken-range\n%modern\n",
+                    "modern-after-broken-range-and-no-negative-offsets"));
+        }
+        # re-enabling %negative-offsets before %modern is accepted
+        {
+            Program pn5(PO_NEW_STYLE);
+            pn5.parse("%no-negative-offsets\n%negative-offsets\n%modern\nint sub f() { return (1, 2)[-1]; }\n",
+                "modern-after-re-enabled-negative-offsets");
+            assertEq(2, pn5.callFunction("f"));
+        }
+        # PO_NEGATIVE_OFFSETS absent from the creating Program (not an explicit directive) is accepted
+        {
+            Program pn6(PO_NEW_STYLE);
+            pn6.disableParseOptions(new ParseOptions("negative-offsets"));
+            pn6.parse("%modern\nint sub f() { return (1, 2)[-1]; }\n", "modern-after-api-no-negative-offsets");
+            assertEq(2, pn6.callFunction("f"));
+        }
+        # %no-negative-offsets in a %push-parse-options included file does not block %modern after the scope pops
+        {
+            TmpDir tmp("modern-no-neg-push-");
+            File inc();
+            inc.open2(tmp.path + "/inc.qc", O_CREAT | O_WRONLY | O_TRUNC);
+            inc.write("%push-parse-options\n%no-negative-offsets\n");
+            inc.close();
+            Program pn7(PO_NEW_STYLE);
+            pn7.parse(sprintf("%%append-include-path %s\n%%include inc.qc\n%%modern\n"
+                "int sub f() { return (1, 2)[-1]; }\n", tmp.path), "modern-after-pushed-no-negative-offsets");
+            assertEq(2, pn7.callFunction("f"));
+
+            # Program::setParseOptions(PO_MODERN) after explicit %no-negative-offsets raises OPTION-ERROR
+            Program pn8(PO_NEW_STYLE | PO_ALLOW_REPARSE);
+            pn8.parse("%no-negative-offsets\n*int sub f() { return (1, 2)[-1]; }\n", "a");
+            assertNothing(pn8.callFunction("f"));
+            assertThrows("OPTION-ERROR", "Program::setParseOptions\\(\\): %modern cannot be set while "
+                "%no-negative-offsets is in effect", \pn8.setParseOptions(), PO_MODERN);
+            assertFalse((pn8.getParseOptions() & PO_MODERN) == PO_MODERN);
+
+            # Program::applySourceDefaults("m.qr") after explicit %no-negative-offsets raises OPTION-ERROR
+            Program pn9(PO_NEW_STYLE | PO_ALLOW_REPARSE);
+            pn9.parse("%no-negative-offsets\n*int sub f() { return (1, 2)[-1]; }\n", "a");
+            assertThrows("OPTION-ERROR", "Program::setParseOptions\\(\\): %modern cannot be set while "
+                "%no-negative-offsets is in effect", \pn9.applySourceDefaults(), "m.qr");
+            assertFalse(pn9.applySourceDefaults("m.q"));
+
+            # Program::replaceParseOptions(PO_MODERN) replaces everything and succeeds
+            Program pn10(PO_NEW_STYLE | PO_ALLOW_REPARSE);
+            pn10.parse("%no-negative-offsets\n*int sub f() { return (1, 2)[-1]; }\n", "a");
+            pn10.replaceParseOptions(PO_MODERN | PO_ALLOW_REPARSE);
+            pn10.parse("*int sub g() { return (1, 2)[-1]; }\n", "b");
+            assertEq(2, pn10.callFunction("g"));
+        }
+    }
+
+    bothOrdersInQFile() {
+        TmpDir tmp("modern-both-orders-");
+        list<string> all_directives = keys Refused + ("no-negative-offsets",);
+        foreach string d in (all_directives) {
+            string f1 = sprintf("%s/modern-then-%s.q", tmp.path, d);
+            File fh1();
+            fh1.open2(f1, O_CREAT | O_WRONLY | O_TRUNC);
+            fh1.write(sprintf("%%modern\n%%%s\nint sub f() { return 1; }\n", d));
+            fh1.close();
+            string out1 = ExecModeHarness::run_any(sprintf("%s %s --exec-mode=ast %s", env, qore_bin, f1));
+            assertRegex("PARSE-OPTION-ERROR: %" + d + " cannot be used while %modern is in effect", out1,
+                "modern then %" + d + " (.q)");
+
+            string f2 = sprintf("%s/%s-then-modern.q", tmp.path, d);
+            File fh2();
+            fh2.open2(f2, O_CREAT | O_WRONLY | O_TRUNC);
+            fh2.write(sprintf("%%%s\n%%modern\nint sub f() { return 1; }\n", d));
+            fh2.close();
+            string out2 = ExecModeHarness::run_any(sprintf("%s %s --exec-mode=ast %s", env, qore_bin, f2));
+            assertRegex("PARSE-OPTION-ERROR: %modern cannot be used while %" + d + " is in effect", out2,
+                "%" + d + " then modern (.q)");
+        }
     }
 
     optOut() {
@@ -659,7 +762,12 @@ class ModernOptionConsistencyTest inherits QUnit::Test {
             "-L%s -Wl,-rpath,%s -lqore %s -o %s 2>&1", cxx, root, libdir, dir, libdir, libdir,
             flags, exe));
         assertTrue(is_file(exe), "compile host: " + out);
-        out = ExecModeHarness::run_any(sprintf("%s %s", env, exe));
+        string qr_file = tmp.path + "/after-no-neg.qr";
+        File qrf();
+        qrf.open2(qr_file, O_CREAT | O_WRONLY | O_TRUNC);
+        qrf.write("*int sub g() { return (1, 2)[-1]; }\n");
+        qrf.close();
+        out = ExecModeHarness::run_any(sprintf("%s %s %s", env, exe, qr_file));
         assertRegex("STALE-REFUSED: PARSE-OPTION-ERROR: %modern and %broken-range cannot be set together: .*; "
             "rebuild the "
             "program with this version of Qore", out);
@@ -667,6 +775,8 @@ class ModernOptionConsistencyTest inherits QUnit::Test {
             "together", out);
 
         assertRegex("MODERN-CREATED", out);
+        assertRegex("QR-AFTER-NO-NEG: PARSE-OPTION-ERROR: .*after-no-neg.qr' is parsed in %modern mode by its "
+            "extension, which cannot be used while %no-negative-offsets is in effect", out);
 
         # the entry points of an AOT executable
         string run_exe = tmp.path + "/run-host";
