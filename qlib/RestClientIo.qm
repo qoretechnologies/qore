@@ -6180,6 +6180,8 @@ hash<RestClient::RestResponseInfo> resp = client.restDoRequestWithResponseLimit(
             # 4. If the token was rejected and OAuth2 is configured, try to refresh token and retry once
             # a subclass can decide by the body of the response if the token was rejected
             bool auth_retried = False;
+            # a request that was sent again after another thread's renewal is not sent again for its body
+            bool waited = False;
             if (!own_auth && keep_stream && raw_resp.status_code >= 300
                     && (canRetryAuth() || canUseNewLogin(hdr) || isOtherThreadRenewing(hdr))) {
                 loadStreamedErrorBody(\raw_resp);
@@ -6210,9 +6212,7 @@ hash<RestClient::RestResponseInfo> resp = client.restDoRequestWithResponseLimit(
                         add_note = exists refused;
                     }
                     do_retry = waitForLoginReplacement(hdr, NOTHING, \wait_note, wait_limit_ms, has_request_timeout);
-                    if (wait_note.val()) {
-                        auth_retried = True;
-                    }
+                    waited = do_retry || wait_note.val();
                 }
                 if (do_retry && (!refused || refused.repeat)) {
                     auth_retried = True;
@@ -6247,7 +6247,7 @@ hash<RestClient::RestResponseInfo> resp = client.restDoRequestWithResponseLimit(
             # payload when the token has expired; refresh and retry once
             if (isBodyAuthError(resp)) {
                 bool repeat = !refused || refused.repeat;
-                if (!auth_retried && !own_auth && (!refused || refused.same_origin)) {
+                if (!waited && !own_auth && (!refused || refused.same_origin)) {
                     bool do_retry = False;
                     if (canRetryAuth() || canUseNewLogin(hdr)) {
                         try {
@@ -6263,7 +6263,7 @@ hash<RestClient::RestResponseInfo> resp = client.restDoRequestWithResponseLimit(
                                 return resp;
                             }
                         }
-                    } else if (repeat) {
+                    } else if (repeat && !auth_retried) {
                         on_error add_note = exists refused;
                         do_retry = waitForLoginReplacement(hdr, NOTHING, \wait_note, wait_limit_ms,
                             has_request_timeout);
@@ -9623,6 +9623,8 @@ hash<RestClient::RestResponseInfo> resp = client.restDoRequestWithResponseLimit(
 
             # 5. If the token was rejected and OAuth2 is configured, try to refresh token and retry once
             bool auth_retried = False;
+            # a request that was sent again after another thread's renewal is not sent again for its body
+            bool waited = False;
             if (!own_auth && (!refused || refused.same_origin)) {
                 bool do_retry = False;
                 if (canRenewToken(raw, hdr)) {
@@ -9641,9 +9643,7 @@ hash<RestClient::RestResponseInfo> resp = client.restDoRequestWithResponseLimit(
                 } else if ((!refused || refused.repeat) && isTokenErrorResponse(raw)) {
                     on_error add_note = exists refused;
                     do_retry = waitForLoginReplacement(hdr, NOTHING, \wait_note);
-                    if (wait_note.val()) {
-                        auth_retried = True;
-                    }
+                    waited = do_retry || wait_note.val();
                 }
                 if (do_retry && (!refused || refused.repeat)) {
                     auth_retried = True;
@@ -9666,7 +9666,7 @@ hash<RestClient::RestResponseInfo> resp = client.restDoRequestWithResponseLimit(
             # 7. Body-level auth error retry (see restDoRequest)
             if (isBodyAuthError(resp)) {
                 bool repeat = !refused || refused.repeat;
-                if (!auth_retried && !own_auth && (!refused || refused.same_origin)) {
+                if (!waited && !own_auth && (!refused || refused.same_origin)) {
                     bool do_retry = False;
                     if (canRetryAuth() || canUseNewLogin(hdr)) {
                         try {
@@ -9682,7 +9682,7 @@ hash<RestClient::RestResponseInfo> resp = client.restDoRequestWithResponseLimit(
                                 return resp;
                             }
                         }
-                    } else if (repeat) {
+                    } else if (repeat && !auth_retried) {
                         on_error add_note = exists refused;
                         do_retry = waitForLoginReplacement(hdr, NOTHING, \wait_note);
                     }
