@@ -545,6 +545,20 @@ class OnnxExportTest inherits QUnit::Test {
             float got1 = out1[0].typeCode() == NT_LIST ? float(out1[0][0]) : float(out1[0]);
             assertTrue(abs(got1 - 0.5) < 1e-5,
                 sprintf("1-row IsolationForest ONNX score must be 0.5; got %g", got1));
+
+            # 1-row fit with >1 features (split-free trees) must accept multi-feature inputs
+            ML::IsolationForest iso1_multi({"n_trees": 2, "sample_size": 2, "seed": 1});
+            iso1_multi.fitMatrix(((1.0, 2.0, 3.0),));
+            binary data1m = QoreOnnxExport::OnnxExporter::export(iso1_multi, "test_iforest_1row_multi");
+            verifyOnnxBinary(data1m, "IsolationForest-1Row-Multi");
+            ML::OnnxModel om1m(data1m, <ML::OnnxSessionConfig>{"providers": ()});
+            list<auto> out1m = om1m.run({"X": ((1.0, 2.0, 3.0), (4.0, 5.0, 6.0))}).Y;
+            assertEq(2, out1m.size(), "1-row multi-feature IsolationForest score count");
+            for (int r = 0; r < out1m.size(); ++r) {
+                float gm = out1m[r].typeCode() == NT_LIST ? float(out1m[r][0]) : float(out1m[r]);
+                assertTrue(abs(gm - 0.5) < 1e-5,
+                    sprintf("1-row multi-feature IsolationForest row=%d score must be 0.5; got %g", r, gm));
+            }
         }
     }
 

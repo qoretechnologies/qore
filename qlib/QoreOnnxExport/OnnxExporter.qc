@@ -557,15 +557,19 @@ public class OnnxExporter {
         list<hash<auto>> initializers();
 
         # Determine n_features across all trees and nodes.
-        # Note: ML::IsolationForest does not expose getNumFeatures(), so n_features
-        # must be inferred from split feature indices; trailing unused features
-        # (including leaf-only trees, which default to 1) cannot be inferred here.
+        # ML::IsolationForest does not expose getNumFeatures(); when trees have no
+        # split nodes at all (e.g. a 1-sample fit or identical samples), use a
+        # dynamic feature dimension so multi-feature inputs are accepted by ONNX Runtime.
         int n_features = 1;
+        bool has_splits = False;
         for (int t = 0; t < n_trees; ++t) {
             list<auto> tree_nodes = trees[t];
             for (int n = 0; n < tree_nodes.size(); ++n) {
-                if (tree_nodes[n].feature >= n_features) {
-                    n_features = tree_nodes[n].feature + 1;
+                if (tree_nodes[n].feature >= 0) {
+                    has_splits = True;
+                    if (tree_nodes[n].feature >= n_features) {
+                        n_features = tree_nodes[n].feature + 1;
+                    }
                 }
             }
         }
@@ -615,8 +619,25 @@ public class OnnxExporter {
             nodes += OnnxGraphBuilder::makeNode("Pow", ("two", "normalized"), ("Y",));
         }
 
+        hash<auto> input_spec = has_splits
+            ? OnnxGraphBuilder::makeInput("X", n_features)
+            : {
+                "name": "X",
+                "type": {
+                    "tensor_type": {
+                        "elem_type": ONNX_FLOAT,
+                        "shape": {
+                            "dim": (
+                                {"dim_param": "N"},
+                                {"dim_param": "n_features"},
+                            ),
+                        },
+                    },
+                },
+            };
+
         hash<auto> model_proto = OnnxGraphBuilder::buildModel(name, nodes,
-            (OnnxGraphBuilder::makeInput("X", n_features),),
+            (input_spec,),
             (OnnxGraphBuilder::makeOutput("Y", 1),),
             initializers,
             # Both default opset and ai.onnx.ml opset

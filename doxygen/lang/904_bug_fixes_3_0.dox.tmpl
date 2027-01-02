@@ -2651,6 +2651,8 @@
         prepend \c Sub / \c Div normalization nodes, avoiding double-normalization of input features
       - @ref Qore::ML::MinMaxScaler "MinMaxScaler" exports now map constant features (\c data_max == \c data_min) to
         \c feature_min instead of scaling by the target range width
+      - split-free @ref Qore::ML::IsolationForest "IsolationForest" exports now use a dynamic input feature dimension
+        so multi-feature inputs run in ONNX Runtime instead of failing with a fixed feature count of 1
 
     @section bug_fixes_3_0_sandboxing Sandboxing and Restricted Code
 

@@ -105,6 +105,9 @@ hash<auto> result = onnx_model.run({"X": test_X});
     @section qoreonnxexportrelnotes QoreOnnxExport Module Release Notes
 
     @subsection qoreonnxexport_1_1 QoreOnnxExport Module Version 1.1
+    - @ref QoreOnnxExport::OnnxExporter::export() "OnnxExporter::export()" uses a dynamic feature dimension for
+      split-free @ref Qore::ML::IsolationForest "IsolationForest" models (such as 1-sample fits) so multi-feature
+      inputs run in ONNX Runtime
     - @ref QoreOnnxExport::OnnxExporter::export() "OnnxExporter::export()" maps constant @ref Qore::ML::MinMaxScaler
       "MinMaxScaler" features (\c data_max == \c data_min) to \c feature_min via a per-feature zero scale factor
     - @ref QoreOnnxExport::OnnxExporter::export() "OnnxExporter::export()" no longer prepends \c Sub / \c Div
