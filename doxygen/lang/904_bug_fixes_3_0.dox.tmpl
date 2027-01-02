@@ -7,6 +7,8 @@
 
     @section bug_fixes_3_0_language Language and Parsing
 
+    - The warning about a call that always returns a constant value names the warning switch that turns it off:
+      \c call-with-type-errors.
     - The parser accepts line breaks and comments inside the angle brackets of
       @ref data_type_declarations "built-in complex types" without including them in the type name.
     - Expressions of @ref parse_if "%if" and @ref elif "%elif" that are nested too deeply raise a parse exception
