@@ -58,3 +58,10 @@ done
 Expect three successful cases and 21 assertions per mode. If an import fails, check the module
 path, the versions in the two dependency declarations and whether qpp and qore come from
 the same installation. See the [contributor guide](https://github.com/qoretechnologies/qore/blob/develop/DEVELOPING.md) for production checks.
+
+## Continuous checks
+
+The regular test suite runs these examples in AST and IR with the interpreter under test.
+Run `qore --enable-debug ../test/ir/ContributorModules.qtest` from this directory to repeat
+the check in a source checkout. The Qore example always runs. The native and mixed case
+reports a skip when CMake, the matching SDK or a C++ compiler is unavailable.
