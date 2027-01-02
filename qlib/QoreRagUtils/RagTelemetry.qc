@@ -147,7 +147,7 @@ public class RagTelemetry {
         return rv;
     }
 
-    #! Estimates token count using the module-wide 4-byte heuristic
+    #! Estimates token count using the module-wide 4-character heuristic (\c string::length())
     /** @param text text to estimate
 
         @return estimated token count

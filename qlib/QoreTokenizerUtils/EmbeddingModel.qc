@@ -131,8 +131,8 @@ public class EmbeddingModel inherits HttpClientIo::AbstractOwnedObjects {
     #! Creates an EmbeddingModel with the given configuration
     /** @param config an @ref EmbeddingConfig hash specifying the backend and parameters
 
-        @throw EMBEDDING-CONFIG-ERROR if the mode is invalid or required parameters are missing
-        @throw EMBEDDING-DEPENDENCY-ERROR if required modules are not available
+        @throw EMBEDDING-CONFIG-ERROR if the mode is invalid, required parameters are missing,
+        or \c output_names is empty
     */
     constructor(hash<EmbeddingConfig> config) {
         mode = config.mode;
@@ -331,8 +331,9 @@ if (identity.complete) {
 
     #! Embeds texts via local ONNX model
     /** Tokenizes texts, pads to uniform length, runs ONNX inference in
-        sub-batches, mean-pools the last hidden state (weighted by attention
-        mask), and L2-normalizes the output vectors.
+        sub-batches, pools the last hidden state using the configured
+        \c pooling_strategy (defaulting to attention-mask-weighted mean
+        pooling), and L2-normalizes the output vectors.
 
         @param texts list of texts to embed
         @return list of float vectors, one per input text
@@ -344,8 +345,9 @@ if (identity.complete) {
 
     #! Embeds texts via local ONNX model and keeps the result as a dense tensor
     /** Tokenizes texts, pads to uniform length, runs ONNX inference in
-        sub-batches, mean-pools the last hidden state (weighted by attention
-        mask), and L2-normalizes the output vectors.
+        sub-batches, pools the last hidden state using the configured
+        \c pooling_strategy (defaulting to attention-mask-weighted mean
+        pooling), and L2-normalizes the output vectors.
 
         @param texts list of texts to embed
         @return a dense tensor with one embedding row per input text, or
