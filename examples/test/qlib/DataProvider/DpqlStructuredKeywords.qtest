@@ -259,34 +259,35 @@ class DpqlStructuredKeywordsTest inherits QUnit::Test {
             {"id": 4, "a": "null"},
         );
 
-        # All forms of notIn with bare null agree: a=5 -> False, a=6 -> True, a=NOTHING -> False, a="null" -> True
+        # All forms of notIn with bare null agree: a missing value in the list makes the result unknown for each value
+        # that is not in the list, as in SQL, so no record is found
         foreach string query in ('@a notIn (null, 5)', 'notIn(@a, (null, 5))',
                 '@a not in (null, 5)', 'notIn(@a, null, 5)') {
             hash<DataProviderExpression> exp = DpqlStructuredKeywordsTest::parse(query);
             assertFalse(AbstractDataProvider::evalGenericExpression(rows[0], exp), query + " (a=5)");
-            assertTrue(AbstractDataProvider::evalGenericExpression(rows[1], exp), query + " (a=6)");
+            assertFalse(AbstractDataProvider::evalGenericExpression(rows[1], exp), query + " (a=6)");
             assertFalse(AbstractDataProvider::evalGenericExpression(rows[2], exp), query + " (a=NOTHING)");
-            assertTrue(AbstractDataProvider::evalGenericExpression(rows[3], exp), query + " (a=\"null\")");
+            assertFalse(AbstractDataProvider::evalGenericExpression(rows[3], exp), query + " (a=\"null\")");
 
             DefaultRecordIterator it(rows.iterator(), exp);
-            assertEq((2, 4), (map $1.id, it), query + " search");
+            assertEq((), (map $1.id, it), query + " search");
         }
 
-        # Quoted "null" matches the string "null", not NOTHING
+        # Quoted "null" is the string "null"; a record without a value is not found with notIn
         {
             hash<DataProviderExpression> exp = DpqlStructuredKeywordsTest::parse('@a notIn ("null", 5)');
             DefaultRecordIterator it(rows.iterator(), exp);
-            assertEq((2, 3), (map $1.id, it), '@a notIn ("null", 5) search');
+            assertEq((2,), (map $1.id, it), '@a notIn ("null", 5) search');
         }
 
-        # in with bare null matches a=5 and a=NOTHING, not a="null"
+        # in with bare null matches a=5 only: the comparison with a missing value is unknown, as in SQL
         {
             hash<DataProviderExpression> exp = DpqlStructuredKeywordsTest::parse('@a in (null, 5)');
             DefaultRecordIterator it(rows.iterator(), exp);
-            assertEq((1, 3), (map $1.id, it), '@a in (null, 5) search');
+            assertEq((1,), (map $1.id, it), '@a in (null, 5) search');
         }
 
-        # listContainsAny with bare null vs quoted "null"
+        # listContainsAny with bare null, which fits no element, and with quoted "null"
         list<hash<auto>> list_rows = (
             {"id": 1, "tags": (NOTHING, 1)},
             {"id": 2, "tags": ("null", 1)},
@@ -296,7 +297,7 @@ class DpqlStructuredKeywordsTest inherits QUnit::Test {
         {
             DefaultRecordIterator it(list_rows.iterator(),
                 DpqlStructuredKeywordsTest::parse('@tags listContainsAny (null, 5)'));
-            assertEq((1, 3), (map $1.id, it), '@tags listContainsAny (null, 5)');
+            assertEq((3,), (map $1.id, it), '@tags listContainsAny (null, 5)');
         }
         {
             DefaultRecordIterator it(list_rows.iterator(),

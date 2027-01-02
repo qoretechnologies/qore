@@ -234,6 +234,8 @@ class EnvVarsGovernedCallersTest inherits QUnit::Test {
             # a document from a server reads no file without a "def_path" option, for any caller
             "not for a server": "^PERMISSION-DENIED: the file \"/x/\\$QGOV_NAME/s.json\" ",
             "no server": "^NETWORK-ACCESS-DENIED: ",
+            # a reference in an AsyncAPI document is never the location of a file, and names a schema of the document
+            "no schema": "^INVALID-REFERENCE: cannot resolve the schema reference \"/x/\\$QGOV_NAME/s.json#/a\"",
         };
         # the error for a document in a text, and for one from a server
         hash<string, list<string>> callers = {
@@ -254,9 +256,7 @@ class EnvVarsGovernedCallersTest inherits QUnit::Test {
                 bool server = i.key =~ / from a server$/;
                 string type = c.value[server ? 1 : 0];
                 if (i.key =~ /^asyncapi/ && type != "no server") {
-                    # a reference in an AsyncAPI document is never the location of a file
-                    assertEq("read", i.value, c.key + ": " + i.key);
-                    continue;
+                    type = "no schema";
                 }
                 assertRegex(errors{type}, i.value, c.key + ": " + i.key);
                 assertEq(-1, i.value.find(Name), c.key + ": " + i.key + ": no value in the error");
