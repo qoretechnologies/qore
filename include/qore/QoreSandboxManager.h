@@ -52,6 +52,7 @@ class ExceptionSink;
 class QoreString;
 class QoreHashNode;
 class QoreProgram;
+class QoreSandboxManager;
 class ResolvedCallReferenceNode;
 class QoreSandboxMemoryAccount;
 

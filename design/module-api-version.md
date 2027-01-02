@@ -428,6 +428,9 @@ add exported functions under API 2.4.
 inline read methods of `InputStream` call the first; a module built with the earlier headers keeps its own copies of
 them without the check, and works as before.
 
+`qore/QoreSandboxManager.h` declares the class `QoreSandboxManager` before its first use, so that the header compiles
+alone.  This changes nothing for a module.
+
 ## Guard
 
 `tools/qore-module-api-headers.py` hashes the installed public header set: the files that
