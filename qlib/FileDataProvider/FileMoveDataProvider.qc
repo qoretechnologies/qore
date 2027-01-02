@@ -68,9 +68,9 @@ public class FileMoveDataProvider inherits FileDataProviderBase {
 
         @return the response to the request
 
-        @throws SAME-FILE-ERROR If both paths point to the same file.
-        @throws FILE-STAT-ERROR If stat call for the source path fails
-        @throws PATH-EXISTS-ERROR If destination path exists and overwrite flag is False
+        @throw SAME-PATH-ERROR If both paths point to the same location
+        @throw FILE-STAT-ERROR If stat call for the source path fails
+        @throw PATH-EXISTS-ERROR If destination path exists and overwrite flag is False
     */
     private auto doRequestImpl(auto req, *hash<auto> request_options) {
         # the paths are the caller's input (qore#7806)

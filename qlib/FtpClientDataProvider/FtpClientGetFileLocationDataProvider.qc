@@ -24,7 +24,7 @@
 
 #! contains all public definitions in the FtpClientDataProvider module
 public namespace FtpClientDataProvider {
-#! The FTP client get file data provider class
+#! The FTP client get file location data provider class
 public class FtpClientGetFileLocationDataProvider inherits AbstractDataProvider {
     public {
         #! FTP connection
@@ -51,7 +51,7 @@ public class FtpClientGetFileLocationDataProvider inherits AbstractDataProvider 
         const ResponseType = new FtpClientPathDataType();
     }
 
-    #! Gets the object from constructor options
+    #! Creates the object from constructor options
     constructor(*hash<auto> options) {
         # a borrower of the provider changes its public members only with data: the client is used for all users
         SandboxManager::restrictBorrowedMemberChanges(self);
@@ -59,7 +59,7 @@ public class FtpClientGetFileLocationDataProvider inherits AbstractDataProvider 
         ftp = FtpClientDataProvider::getFtpClientConnection(options);
     }
 
-    #! Gets the object from an FTP connection
+    #! Creates the object from an FTP connection
     constructor(FtpClient ftp) {
         # a borrower of the provider changes its public members only with data: the client is used for all users
         SandboxManager::restrictBorrowedMemberChanges(self);
@@ -73,7 +73,7 @@ public class FtpClientGetFileLocationDataProvider inherits AbstractDataProvider 
 
     #! Makes a request and returns the response
     /** @param req the request info
-        @param request_options the request options; will be processed by validateRequestOptions() d
+        @param request_options the request options; will be processed by validateRequestOptions()
 
         @return the response to the request
     */

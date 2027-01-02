@@ -63,14 +63,16 @@ public class FileCopyDataProvider inherits FileDataProviderBase {
     }
 
     #! Makes a request and returns the response
-    /** @param req req the request info
+    /** @param req the request info
         @param request_options the request options; will be processed by validateRequestOptions()
 
         @return the response to the request
 
-        @throws SAME-DIR-ERROR If both paths point to the same file
-        @throws DIR-STAT-ERROR If stat call for the source path fails
-        @throws PATH-EXISTS-ERROR If destination path exists and overwrite flag is not set.
+        @throw SAME-FILE-ERROR If both paths point to the same file
+        @throw SAME-DIR-ERROR If both paths point to the same directory
+        @throw FILE-STAT-ERROR If stat call for the source file path fails
+        @throw DIR-STAT-ERROR If stat call for the source directory path fails
+        @throw PATH-EXISTS-ERROR If destination path exists and overwrite flag is not set
     */
     private auto doRequestImpl(auto req, *hash<auto> request_options) {
         # the paths are the caller's input (qore#7806)

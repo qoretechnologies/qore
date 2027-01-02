@@ -391,8 +391,16 @@ module CdsRestDataProvider {
         where record operations supported on the object can be executed
 
     The following classes are provided by this module for Dynamics 365:
+    - @ref CdsRestDataProvider::AbstractODataEntityDataProvider "AbstractODataEntityDataProvider"
+    - @ref CdsRestDataProvider::AbstractODataRecordIterator "AbstractODataRecordIterator"
+    - @ref CdsRestDataProvider::CdsCustomEntityWatchDataProvider "CdsCustomEntityWatchDataProvider"
+    - @ref CdsRestDataProvider::CdsEntityWatchDataProvider "CdsEntityWatchDataProvider"
+    - @ref CdsRestDataProvider::CdsEntityWatchDataProviderBase "CdsEntityWatchDataProviderBase"
+    - @ref CdsRestDataProvider::CdsEventsDataProvider "CdsEventsDataProvider"
     - @ref CdsRestDataProvider::CdsRestDataProvider "CdsRestDataProvider"
+    - @ref CdsRestDataProvider::CdsRestDataProviderBase "CdsRestDataProviderBase"
     - @ref CdsRestDataProvider::CdsRestDataProviderFactory "CdsRestDataProviderFactory"
+    - @ref CdsRestDataProvider::CdsRestTablesDataProvider "CdsRestTablesDataProvider"
     - @ref CdsRestDataProvider::ODataEntityDataProvider "ODataEntityDataProvider"
     - @ref CdsRestDataProvider::ODataRecordIterator "ODataRecordIterator"
 

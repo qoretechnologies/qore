@@ -306,7 +306,7 @@ hash<auto> result = chat.doRequest({
     "role": "user",
     "content": "What is the capital of France?",
 });
-printf("Response: %s\n", result.choice.message.content);
+printf("Response: %s\n", result.content);
     @endcode
 
     @subsection grokdataprovider_stream_example Streaming Responses

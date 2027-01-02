@@ -24,7 +24,7 @@
 
 #! contains all public definitions in the CdsRestDataProvider module
 public namespace CdsRestDataProvider {
-#! The CdsRest data provider class
+#! Base class for CdsRest data providers
 public class CdsRestDataProviderBase inherits DataProvider::AbstractDataProvider {
     public {
         #! Base constructor options (without app-specific options like "api")
