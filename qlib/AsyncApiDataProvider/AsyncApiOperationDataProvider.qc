@@ -521,18 +521,18 @@ public class AsyncApiOperationDataProvider inherits AsyncApiDataProviderBase, Da
         @param msg the already type-validated message payload; it is checked with the schema of this message only
         @param send_message_options optional transport headers/options; the \c headers are checked with the schema of
         the message's headers.  The transport gets the other options and \a message_id as headers, too; they are checked
-        only if the schema names them.  A header \c message_id of the caller is kept.
+        only if the schema names them.  A header \c message_id of the caller is kept.  A header or an option without a
+        value counts as not given.
 
         @throw SCHEMA-VALIDATION-ERROR the payload or the headers do not match the schemas of the message
         @throw TRANSPORT-ERROR if no transport is configured or the transport send fails
     */
     private sendMessageImpl(string message_id, auto msg, *hash<auto> send_message_options) {
+        # a header or an option without a value is not given
+        hash<auto> given = map {$1.key: $1.value}, send_message_options.headers.pairIterator(), exists $1.value;
         # a hash of the caller can have values of one type only
-        hash<auto!> headers = send_message_options && send_message_options.headers
-            ? send_message_options.headers : {};
-        if (send_message_options) {
-            headers += send_message_options - "headers";
-        }
+        hash<auto!> headers = given;
+        headers += map {$1.key: $1.value}, (send_message_options - "headers").pairIterator(), exists $1.value;
         # the message that the caller names is checked, and no other one
         *AsyncApi::MessageObject message = getMessage(message_id);
         if (!message) {
@@ -549,7 +549,6 @@ public class AsyncApiOperationDataProvider inherits AsyncApiDataProviderBase, Da
             headers.message_id = message_id;
         }
         # the message ID and the options are for the transport: they are headers of the document only if it names them
-        *hash<auto> given = send_message_options.headers;
         hash<auto!> checked = map {$1.key: $1.value}, headers.pairIterator(),
             given.hasKey($1.key) || message.namesHeader($1.key);
         message.validateHeaders(channel_name, operation_id, \checked);

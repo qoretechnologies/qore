@@ -536,6 +536,18 @@ public class AsyncApiDataProviderTest inherits QUnit::Test {
             assertEq({name: "own"}, sent(), name + ": a header of the caller");
             assertThrows(error, name, \op.sendMessage(), ("Order", msg, {"headers": {name: "x"}}));
         }
+        # a header or an option without a value is not given
+        op = getSender(transport, {"Order": closed + {"required": ("region",)}});
+        foreach string name in (("message_id", "Message_ID")) {
+            op.sendMessage("Order", msg, {"headers": {"region": "EU", name: NOTHING}, "reply_topic": NOTHING});
+            assertEq({"region": "EU", "message_id": "Order"}, sent(), name + " without a value");
+        }
+        assertThrows(error, "region", \op.sendMessage(), ("Order", msg, {"headers": {"region": NOTHING}}));
+        op = getSender(transport, {"Order": {"type": "object", "required": ("key",)}});
+        assertThrows(error, "key", \op.sendMessage(), ("Order", msg, {"key": NOTHING}));
+        op.sendMessage("Order", msg, {"headers": {"key": "k"}, "key": NOTHING});
+        assertEq({"key": "k", "message_id": "Order"}, sent(), "an option without a value keeps the header");
+
         # the case of a name counts for this protocol
         op = getSender(transport, {"Order": {"type": "object", "required": ("Message_ID",)}}, "kafka");
         assertThrows(error, "Message_ID", \op.sendMessage(), ("Order", msg));
