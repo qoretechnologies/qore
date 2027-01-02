@@ -320,7 +320,7 @@ public class PaddleRecordTables {
         if (!value.val()) {
             return;
         }
-        *list<string> m = (value.toString() =~ x/[?&]after=([^&]+)/);
+        *list<string> m = (value.toString() =~ x/^[^?#]*\?(?:[^&#]*&)*?after=([^&#]+)/);
         if (!m) {
             return;
         }
