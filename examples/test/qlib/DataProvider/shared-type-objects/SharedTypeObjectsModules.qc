@@ -9,13 +9,20 @@
 # getter without arguments of the module's public classes, which can build a value that the module shares on first
 # use, and reads every public constant that holds an object; tenant B, another sandboxed Program, then tries to
 # change each data type, data field and REST schema action set (through its request fields) that it got: every change
-# must be refused, as the objects are shared by every Program of the process.  A module that cannot be loaded here, or
-# an accessor that a sandboxed Program cannot use, fails the test with its reason: a module that is not checked could
-# share objects that sandboxed code can change.
+# must be refused, as the objects are shared by every Program of the process.
+#
+# An action set can build the request type of an action on first use (qore#10474).  What a sandboxed Program builds is
+# not kept: it gets a type of its own, which it can change, so tenant B's change of a request field may succeed while
+# the type is still to be built.  Then no later reader may see the change: not tenant B itself, which builds another
+# one, nor tenant C, nor code that no sandbox governs.  The latter's read makes the action keep the type, and from then
+# on every change must be refused.
+#
+# A module that cannot be loaded here, or an accessor that a sandboxed Program cannot use, fails the test with its
+# reason: a module that is not checked could share objects that sandboxed code can change.
 
 const SharedTypeObjectsParts = 4;
 
-#! the code of tenant B: tries to change the objects that it is given
+#! the code of tenant B, which tries to change the objects that it is given, and of the later readers of the objects
 const TenantChangeCode = "
 %new-style
 %requires DataProvider
@@ -29,6 +36,87 @@ string sub try_change(code c) {
     } catch (hash<ExceptionInfo> ex) {
         return ex.err;
     }
+}
+
+# returns the operations of an action set that are checked: the first ones that have request fields
+list<RestSchemaActionOperation> sub get_operations(RestSchemaActionSet set) {
+    list<RestSchemaActionOperation> rv = ();
+    foreach string action in (set.getActionNames()) {
+        RestSchemaActionOperation op = set.getOperationEx(action);
+        if (op.getRequestFields()) {
+            rv += op;
+            if (rv.size() == 3) {
+                break;
+            }
+        }
+    }
+    return rv;
+}
+
+# tries to change each field, and each type of a field that has fields, and returns the results
+list<string> sub change_fields(*hash<string, AbstractDataField> fields, int depth = 0) {
+    list<string> rv = ();
+    foreach AbstractDataField f in (fields.iterator()) {
+        AbstractDataProviderType t = f.getType();
+        # first the types, so that a change of the field cannot decide the result of its type
+        if (depth < 3) {
+            rv += change_fields(t.getFields(), depth + 1);
+            rv += change_fields(t.getElementType() ? t.getElementType().getFields() : NOTHING, depth + 1);
+        }
+        rv += try_change(sub () { t.setOptions({}); });
+        if (t instanceof HashDataType) {
+            HashDataType ht = t;
+            rv += try_change(sub () {
+                ht.addField(new QoreDataField(\"tenant_change\", \"tenant_change\",
+                    AbstractDataProviderType::anyDataType));
+            });
+        }
+        rv += try_change(sub () { f.setAttributes({\"tenant_change\": True}); });
+    }
+    return rv;
+}
+
+# returns True if a field or a type has a change of change_fields()
+bool sub has_change(*hash<string, AbstractDataField> fields, int depth = 0) {
+    foreach AbstractDataField f in (fields.iterator()) {
+        if (f.getName() == \"tenant_change\" || f.getAttributes().tenant_change) {
+            return True;
+        }
+        AbstractDataProviderType t = f.getType();
+        if (depth < 3 && (has_change(t.getFields(), depth + 1)
+                || has_change(t.getElementType() ? t.getElementType().getFields() : NOTHING, depth + 1))) {
+            return True;
+        }
+    }
+    return False;
+}
+
+# reads the request fields of the action sets in a value, and returns the actions where a change is seen
+list<string> sub read(string label, auto v, int depth = 0) {
+    list<string> rv = ();
+    if (depth > 2) {
+        return rv;
+    }
+    switch (v.typeCode()) {
+        case NT_HASH:
+        case NT_LIST: {
+            foreach auto e in (v.typeCode() == NT_HASH ? v.iterator() : v) {
+                rv += read(label, e, depth + 1);
+            }
+            break;
+        }
+        case NT_OBJECT: {
+            if (v instanceof RestSchemaActionSet) {
+                foreach RestSchemaActionOperation op in (get_operations(v)) {
+                    if (has_change(op.getRequestFields())) {
+                        rv += sprintf(\"%s: action %s\", label, op.getAction());
+                    }
+                }
+            }
+            break;
+        }
+    }
+    return rv;
 }
 
 # tries to change an object, and returns what was tried and its result
@@ -51,14 +139,21 @@ list<string> sub change(string label, auto v, int depth = 0) {
             } else if (v instanceof AbstractDataField) {
                 rv += sprintf(\"%s: field %s: %s\", label, v.getName(), try_change(sub () { v.setAttributes({}); }));
             } else if (v instanceof RestSchemaActionSet) {
-                foreach string action in (v.getActionNames()) {
-                    *hash<string, AbstractDataField> fields = v.getOperationEx(action).getRequestFields();
-                    if (fields) {
-                        AbstractDataField f = fields.firstValue();
-                        rv += sprintf(\"%s: action %s field %s: %s\", label, action, f.getName(),
-                            try_change(sub () { f.setAttributes({}); }));
-                        break;
+                foreach RestSchemaActionOperation op in (get_operations(v)) {
+                    bool pending = op.isRequestTypePending();
+                    *hash<string, AbstractDataField> fields = op.getRequestFields();
+                    list<string> results = change_fields(fields);
+                    string result = \"changed\";
+                    if (!inlist(\"changed\", results)) {
+                        result = \"refused\";
+                    } else if (!has_change(fields)) {
+                        # the check of the later readers would not see a change either
+                        result = \"changed, but the change is not seen in the changed fields\";
+                    } else if (pending && op.isRequestTypePending() && !has_change(op.getRequestFields())) {
+                        # the tenant's own objects, which the action does not keep
+                        result = \"own\";
                     }
+                    rv += sprintf(\"%s: action %s: %s\", label, op.getAction(), result);
                 }
             }
             break;
@@ -184,6 +279,16 @@ class SharedTypeObjectsModulesBase inherits QUnit::Test {
         return rv;
     }
 
+    #! returns a Program with TenantChangeCode, a sandboxed one or one that no sandbox governs
+    private static Program getProgram(string name, bool sandboxed) {
+        Program p(PO_NEW_STYLE | PO_NO_INHERIT_USER_CLASSES | PO_NO_INHERIT_USER_FUNC_VARIANTS);
+        if (sandboxed) {
+            p.setSandboxManager(new SandboxManager());
+        }
+        p.parse(TenantChangeCode, name);
+        return p;
+    }
+
     #! checks the shared objects of a module, and returns the reason why it or some of its accessors could not be checked
     private *string checkModule(string mod, reference<list<string>> changed, reference<int> checked) {
         try {
@@ -230,15 +335,28 @@ class SharedTypeObjectsModulesBase inherits QUnit::Test {
             }
         }
         # tenant B tries to change them
-        Program b(PO_NEW_STYLE | PO_NO_INHERIT_USER_CLASSES | PO_NO_INHERIT_USER_FUNC_VARIANTS);
-        b.setSandboxManager(new SandboxManager());
-        b.parse(TenantChangeCode, "tenant-b");
+        Program b = getProgram("tenant-b", True);
+        Program c = getProgram("tenant-c", True);
+        Program trusted = getProgram("trusted", False);
         foreach hash<auto> v in (values.pairIterator()) {
+            bool own;
             foreach string r in (b.callFunction("change", v.key, v.value)) {
                 ++checked;
-                if (r =~ /: changed$/) {
+                if (r =~ /: changed(,|$)/) {
                     changed += sprintf("%s: %s", mod, r);
+                } else if (r =~ /: own$/) {
+                    own = True;
                 }
+            }
+            # no later reader sees a change; the last one makes the actions keep their request types
+            foreach Program p in ((c, trusted)) {
+                map changed += sprintf("%s: %s: read by %s", mod, $1, p == c ? "tenant C" : "trusted code"),
+                    p.callFunction("read", v.key, v.value);
+            }
+            if (own) {
+                # the kept types refuse every change
+                map changed += sprintf("%s: %s: after the type was kept", mod, $1),
+                    b.callFunction("change", v.key, v.value), $1 !~ /: (refused|[A-Z-]+)$/;
             }
         }
         return reason;
