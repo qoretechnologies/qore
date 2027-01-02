@@ -377,8 +377,11 @@ string sub tamper(FileDataProvider::FileDataProvider dp, string path) {
             assertFalse(path_exists(outside + "-dir"), "tampered mkdir: nothing created " + k);
             # a read-only provider stays read-only
             AbstractDataProvider rdp = new FileDataProvider({"root": dir, "readonly": True});
-            assertEq("READONLY-ERROR", bp.callFunction("tamper_op", rdp, "create", {"path": dir + "/ro-new",
+            assertEq("READONLY-ERROR", bp.callFunction("tamper_op", rdp, "create", {"path": "ro-new",
                 "data": "x"}), "tampered read-only create " + k);
+            # code that does not see the root directory is refused an absolute path first
+            assertEq(kind == "noext" ? "SANDBOX-ERROR" : "READONLY-ERROR", bp.callFunction("tamper_op", rdp, "create",
+                {"path": dir + "/ro-new", "data": "x"}), "tampered read-only create, absolute path " + k);
             assertFalse(path_exists(dir + "/ro-new"), "tampered read-only create: nothing created " + k);
         }
 
@@ -390,7 +393,7 @@ string sub tamper(FileDataProvider::FileDataProvider dp, string path) {
             mkdir(ldir);
             symlink("../../" + basename(dir) + "/file", ldir + "/climb");
             AbstractDataProvider ldp = new FileDataProvider({"root": dir});
-            assertEq("no target", getProgram("noext", mode).callFunction("tamper_list", ldp, ldir, "climb"),
+            assertEq("no target", getProgram("noext", mode).callFunction("tamper_list", ldp, "links", "climb"),
                 "tampered listing: a target that names the root directory is not given " + mode);
         }
 
