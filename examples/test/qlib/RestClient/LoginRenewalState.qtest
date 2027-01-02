@@ -342,6 +342,10 @@ class LoginRenewalStateTest inherits QUnit::Test {
             addTestCase(cls + ": body auth refusal within MinimumTokenRefresh waits once and not after a repeated 401",
                 \refusedBodyAuthDuringRenewalTest(), cls);
         }
+        foreach string way in ("restGet", "doSignedRequest") {
+            addTestCase("RestClientIo: " + way + "(): a login refused in the body, and a wait that runs out of time",
+                \refusedBodyAuthWaitTimeoutTest(), way);
+        }
         addTestCase("RestClientIo: async request refused within MinimumTokenRefresh waits for an in-flight renewal",
             \refusedDuringRenewalAsyncIoTest());
         addTestCase("RestClientIo: async 200 and 401 with oauth2_alt_token_url and a lost signer",
@@ -1277,6 +1281,41 @@ class LoginRenewalStateTest inherits QUnit::Test {
             assertEq(2, server.token_requests, "error_passthru + body check: no extra token request");
             assertEq(("token-1",), (map $1.token, server.requests), "sent once, never retried after timed-out wait");
         }
+    }
+
+    #! A 200 response whose body refuses the login, if the wait for another thread's renewal runs out of time: an error
+    #! with a note about the wait, and the request is sent once (qore#10319)
+    refusedBodyAuthWaitTimeoutTest(string way) {
+        RecordingServer server();
+        server.setBodyAuthRefusal(True);
+        runDuringInFlightRenewalOpts("RestClientIo", server, "token-2", False,
+            {"rest_body_auth_error_check": {"auth_error": True}},
+            sub (object client, int renew2_tid, Counter release_token2, Queue token2_res) {
+                client.setTimeout(500);
+                int signed = 0;
+                try {
+                    if (way == "restGet") {
+                        client.restGet("api");
+                    } else {
+                        client.doSignedRequest("X-Signature", string sub (hash<auto> req) {
+                            return "signature-" + ++signed;
+                        }, "GET", "api", NOTHING);
+                    }
+                    fail("no error");
+                } catch (hash<ExceptionInfo> ex) {
+                    assertEq("REST-RESPONSE-ERROR", ex.err);
+                    assertEq("authorization error in the response (another thread's login renewal did not end within "
+                        "the client's time limit (500 ms))", ex.desc);
+                    assertEq(200, ex.arg.status_code);
+                    assertEq({"auth_error": True}, ex.arg.body);
+                }
+                assertEq(way == "restGet" ? 0 : 1, signed, "signatures");
+                assertEq(1, release_token2.getCount(), "the renewal is still running");
+                release_token2.dec();
+                assertEq("token-2", token2_res.get(30s));
+            });
+        assertEq(2, server.token_requests, "no extra token request");
+        assertEq(("token-1",), (map $1.token, server.requests), "sent once");
     }
 
     #! Async RestClientIo request refused within MinimumTokenRefresh waits for an in-flight renewal without extra token requests
