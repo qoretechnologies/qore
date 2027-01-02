@@ -20,7 +20,6 @@ module FixedVariantInventory {
     license = "MIT";
     init = sub () {
         FixedVariantInventory::ProgramObj = new Program(PO_NEW_STYLE);
-        FixedVariantInventory::SocketObj = new Socket();
     };
 }
 
@@ -90,6 +89,8 @@ public namespace FixedVariantInventory {
 
     #! calls each variant for the calling code: the error of a call that raised one, else "ran"
     public hash<string, string> sub run() {
+        # not in a case: an error here must not count as the refusal of the call
+        SocketObj = new Socket();
         return map {$1.key: try_call($1.value)}, Cases.pairIterator();
     }
 
