@@ -13,8 +13,7 @@ Relevant code:
 - `lib/AsyncIoControllerPriv.cpp` — `makeSocketWaitGenerationException()` (Phase 2) ends the operation when its
   socket object is deleted; `refreshSocketWaitGeneration()` and `hasSocketWaitGenerationChanged()` (Phase 3 and
   the sync-wait helper) no longer query a deleted object.
-- `include/qore/intern/qore_socket_private.h`, `lib/QoreSocketObject.cpp`, `lib/ql_debug.cpp` — the DEBUG-only
-  `dbg_force_async_io_deleted()` test hook.
+- `lib/ql_debug.cpp` provides the socket detachment hooks in library debugging builds.
 
 ## The defect (a client-triggerable denial of service)
 
@@ -173,10 +172,9 @@ released Qore is 2.2.1.  Only an instance running a Qore 3.0 development build i
 
 ## Coverage
 
-`examples/test/qlib/AsyncSocketIo/AbruptDropEviction.qtest` registers an operation on a readable socket (so the
-controller keeps it queued), simulates the backing object being deleted with the one-shot `dbg_force_async_io_deleted()`
-hook, and asserts the operation is evicted promptly with `SOCKET-CLOSED` rather than spinning.  Deleting the object
-for real would close its fd, so the event-driven controller would stop re-queuing the operation and never reach the
-deleted-socket path; the hook reproduces the production state — object gone, fd still firing — deterministically and
-without a race, exactly as `dbg_force_fd_swap_next_wait()` does for the sibling stale-fd case.  With the fix reverted
-the operation never completes and the test's bounded `Queue::get()` times out.
+`examples/test/qlib/AsyncSocketIo/AbruptDropEviction.qtest` exercises this case when
+`Option::HAVE_LIBRARY_DEBUGGING` is enabled. The test uses `dbg_detach_async_io_socket()`
+to remove the socket object's private data while keeping the detached data and file descriptor
+alive. This leaves the controller with a readable descriptor and no backing data on the object.
+The test expects prompt eviction with `SOCKET-CLOSED` and releases the retained data with
+`dbg_release_detached_async_io_sockets()` on exit.

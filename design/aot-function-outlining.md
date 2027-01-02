@@ -1,6 +1,6 @@
 # AOT automatic function-body outlining
 
-Status: in development (2026-07)
+Status: implemented and enabled by default. Set `QORE_AOT_OUTLINE_FN=0` to disable outlining.
 
 ## Problem
 
@@ -66,7 +66,7 @@ This generalizes the existing Phase 1.5 init-expression outliner
    `unique_ptr` blocks into helper `QoreIRFunction`s and records exact
    undo information. After LLVM lowering of helpers + coordinator, the
    inverse transform restores the original object (same instruction
-   pointers, same order). `cf.debug_ir`, `extractHandlerIRs`,
+   pointers, same order). `cf.debug_ir`, handler extraction,
    `extractAOTSlotIdentities` and QORD serialization then see the
    original IR — the serialized debug IR stays interpretable (the IR
    interpreter rejects `CallAOTHelper` by design).
