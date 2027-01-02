@@ -1,0 +1,308 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+%modern
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+%requires HttpServer
+%requires Logger
+%requires json
+%requires yaml
+%requires DataProvider
+%requires Connect
+%requires ConnectDataProvider
+%exec-class ConnectDataProviderMethodsTest
+
+#! Records observed Connect stream/datagram events
+class ConnectRecordingObserver inherits DataProvider::Observer {
+    public {
+        Mutex mx();
+        list<hash<auto>> events = ();
+        Counter terminal(1);
+    }
+
+    update(string event_id, hash<auto> data_) {
+        bool is_terminal = (event_id == EVENT_CONNECT_STREAM_COMPLETE
+            || event_id == EVENT_CONNECT_STREAM_ERROR
+            || event_id == EVENT_CONNECT_DATAGRAM_CLOSED
+            || event_id == EVENT_CONNECT_DATAGRAM_ERROR);
+        {
+            AutoLock al(mx);
+            events += {
+                "event_id": event_id,
+                "data": data_,
+            };
+        }
+        if (is_terminal && terminal.getCount() > 0) {
+            terminal.dec();
+        }
+    }
+
+    list<hash<auto>> getEvents() {
+        AutoLock al(mx);
+        return events;
+    }
+
+    bool waitForTerminal(timeout t = 5s) {
+        return terminal.waitForZero(t) == 0;
+    }
+}
+
+class ConnectDataProviderMethodsTest inherits QUnit::Test {
+    private {
+        *HttpServer http;
+        int port;
+        string url;
+        Mutex req_mx();
+        list<auto> received_requests = ();
+        *Queue gate_queue;
+    }
+
+    constructor() : QUnit::Test("ConnectDataProviderMethods test", "1.0") {
+        addTestCase("ConnectDataProviderFactory getDescImpl", \testFactoryGetDescImpl());
+        addTestCase("ConnectMethodDataProvider createCodecStatic", \testCreateCodecStatic());
+        addTestCase("ConnectStreamEventDataProvider getStreamErrorEvent", \testGetStreamErrorEvent());
+        addTestCase("ConnectStreamEventDataProvider setObserverRequest and waitForInactive",
+            \testStreamObserverRequestAndWaitForInactive());
+        addTestCase("ConnectDatagramEventDataProvider waitForInactive", \testDatagramWaitForInactive());
+
+        set_return_value(main());
+    }
+
+    globalSetUp() {
+        Logger logger("test", LoggerLevel::getLevelError());
+        Connect::ConnectHandler handler(NOTHING, new Connect::JsonConnectCodec());
+
+        # Fast server-streaming method that records the received request and emits count items
+        handler.registerServerStream("test.Methods", "StreamItems",
+            sub (auto req, Connect::ConnectServerStream stream, hash<auto> cx) {
+                {
+                    AutoLock al(req_mx);
+                    received_requests += req;
+                }
+                int count = (req.typeCode() == NT_HASH && exists req.count) ? int(req.count) : 1;
+                string tag = (req.typeCode() == NT_HASH && exists req.tag) ? string(req.tag) : "default";
+                for (int i = 0; i < count; ++i) {
+                    stream.write({"index": i, "tag": tag});
+                }
+            });
+
+        # Gated server-streaming method for deterministic waitForInactive timeout testing
+        handler.registerServerStream("test.Methods", "GatedStream",
+            sub (auto req, Connect::ConnectServerStream stream, hash<auto> cx) {
+                stream.write({"phase": "started"});
+                if (gate_queue) {
+                    gate_queue.get(5s);
+                }
+                stream.write({"phase": "finished"});
+            });
+
+        http = new HttpServer(<HttpServerOptionInfo>{
+            "logger": logger,
+            "debug": False,
+        });
+        http.setHandler("connect", "", NOTHING, handler);
+        http.setDefaultHandler("connect", handler);
+        http.waitForAsyncIo();
+        hash<auto> linfo = http.addListener(<HttpListenerOptionInfo>{
+            "service": 0,
+            "node": "127.0.0.1",
+            "http_version": "h2c",
+        });
+        port = linfo.port;
+        url = sprintf("http://127.0.0.1:%d", port);
+    }
+
+    globalTearDown() {
+        if (http) {
+            http.stop();
+            delete http;
+        }
+    }
+
+    testFactoryGetDescImpl() {
+        ConnectDataProviderFactory factory();
+        string desc = factory.getDescImpl();
+        assertEq(ConnectDataProviderFactory::FactoryInfo.desc, desc);
+        assertTrue(desc.val());
+        assertEq(desc, factory.getInfo().desc);
+    }
+
+    testCreateCodecStatic() {
+        # JSON codec
+        Connect::AbstractConnectCodec json_codec = ConnectMethodDataProvider::createCodecStatic(
+            <ConnectDataProviderOptions>{"url": "http://127.0.0.1:1", "codec": "json"});
+        assertEq("json", json_codec.name());
+        hash<auto> sample = {"k": "v", "n": 42};
+        assertEq(sample, json_codec.deserialize(json_codec.serialize(sample)));
+
+        # YAML codec (explicit)
+        Connect::AbstractConnectCodec yaml_codec = ConnectMethodDataProvider::createCodecStatic(
+            <ConnectDataProviderOptions>{"url": "http://127.0.0.1:1", "codec": "yaml"});
+        assertEq("yaml", yaml_codec.name());
+        assertEq(sample, yaml_codec.deserialize(yaml_codec.serialize(sample)));
+
+        # Default (omitted codec) returns YAML codec
+        Connect::AbstractConnectCodec default_codec = ConnectMethodDataProvider::createCodecStatic(
+            <ConnectDataProviderOptions>{"url": "http://127.0.0.1:1"});
+        assertEq("yaml", default_codec.name());
+
+        # Unrecognized codec name falls back to default YAML codec
+        Connect::AbstractConnectCodec fallback_codec = ConnectMethodDataProvider::createCodecStatic(
+            <ConnectDataProviderOptions>{"url": "http://127.0.0.1:1", "codec": "nonexistent"});
+        assertEq("yaml", fallback_codec.name());
+
+        # CBOR codec (Connect requires json and provides CborConnectCodec)
+        Connect::AbstractConnectCodec cbor_codec = ConnectMethodDataProvider::createCodecStatic(
+            <ConnectDataProviderOptions>{"url": "http://127.0.0.1:1", "codec": "cbor"});
+        assertEq("cbor", cbor_codec.name());
+        assertEq(sample, cbor_codec.deserialize(cbor_codec.serialize(sample)));
+    }
+
+    testGetStreamErrorEvent() {
+        # Error with explicit message
+        hash<auto> ev_msg = ConnectStreamEventDataProvider::getStreamErrorEvent(
+            <Connect::ConnectErrorInfo>{
+                "code": Connect::CONNECT_ERROR_NOT_FOUND,
+                "message": "record 123 not found",
+            });
+        assertEq({
+            "err": Connect::CONNECT_ERROR_NOT_FOUND,
+            "desc": "record 123 not found",
+        }, ev_msg);
+
+        # Error with empty message falls back to code-based description
+        hash<auto> ev_empty = ConnectStreamEventDataProvider::getStreamErrorEvent(
+            <Connect::ConnectErrorInfo>{
+                "code": Connect::CONNECT_ERROR_INTERNAL,
+                "message": "",
+            });
+        assertEq(Connect::CONNECT_ERROR_INTERNAL, ev_empty.err);
+        assertEq(
+            sprintf("the Connect stream ended with error code %y and no message", Connect::CONNECT_ERROR_INTERNAL),
+            ev_empty.desc);
+
+        # Error with NOTHING message falls back to code-based description
+        hash<auto> ev_nothing = ConnectStreamEventDataProvider::getStreamErrorEvent(
+            <Connect::ConnectErrorInfo>{
+                "code": Connect::CONNECT_ERROR_UNAVAILABLE,
+            });
+        assertEq(Connect::CONNECT_ERROR_UNAVAILABLE, ev_nothing.err);
+        assertEq(
+            sprintf("the Connect stream ended with error code %y and no message", Connect::CONNECT_ERROR_UNAVAILABLE),
+            ev_nothing.desc);
+    }
+
+    testStreamObserverRequestAndWaitForInactive() {
+        hash<ConnectDataProviderOptions> opts = <ConnectDataProviderOptions>{
+            "url": url,
+            "codec": "json",
+            "protocol": "h2",
+        };
+
+        # 1. setObserverRequest delivers exact request payload and waitForInactive returns True on completion
+        {
+            AutoLock al(req_mx);
+            received_requests = ();
+        }
+        ConnectStreamEventDataProvider stream_dp("test.Methods", "StreamItems",
+            Connect::CONNECT_RPC_SERVER_STREAM, opts);
+        ConnectRecordingObserver obs();
+        stream_dp.registerObserver(obs);
+        stream_dp.setObserverRequest({"count": 3, "tag": "alpha"});
+        stream_dp.observersReady();
+
+        assertTrue(stream_dp.waitForInactive(5s));
+        assertFalse(stream_dp.isActive());
+        assertTrue(obs.waitForTerminal(5s));
+        # Subsequent waitForInactive returns True immediately when already inactive
+        assertTrue(stream_dp.waitForInactive(10ms));
+
+        {
+            AutoLock al(req_mx);
+            assertEq(1, received_requests.size());
+            assertEq({"count": 3, "tag": "alpha"}, received_requests[0]);
+        }
+        list<hash<auto>> evs = obs.getEvents();
+        assertEq(4, evs.size());
+        assertEq(EVENT_CONNECT_STREAM_MESSAGE, evs[0].event_id);
+        assertEq({"index": 0, "tag": "alpha"}, evs[0].data);
+        assertEq({"index": 2, "tag": "alpha"}, evs[2].data);
+        assertEq(EVENT_CONNECT_STREAM_COMPLETE, evs[3].event_id);
+
+        # 2. setObserverRequest(NOTHING) clears a previously set request
+        {
+            AutoLock al(req_mx);
+            received_requests = ();
+        }
+        ConnectStreamEventDataProvider stream_dp2("test.Methods", "StreamItems",
+            Connect::CONNECT_RPC_SERVER_STREAM, opts);
+        ConnectRecordingObserver obs2();
+        stream_dp2.registerObserver(obs2);
+        stream_dp2.setObserverRequest({"count": 5, "tag": "will-be-cleared"});
+        stream_dp2.setObserverRequest(NOTHING);
+        stream_dp2.observersReady();
+
+        assertTrue(stream_dp2.waitForInactive(5s));
+        assertFalse(stream_dp2.isActive());
+        assertTrue(obs2.waitForTerminal(5s));
+        list<hash<auto>> evs2 = obs2.getEvents();
+        assertEq(2, evs2.size());
+        assertEq({"index": 0, "tag": "default"}, evs2[0].data);
+        assertEq(EVENT_CONNECT_STREAM_COMPLETE, evs2[1].event_id);
+
+        # 3. waitForInactive returns False on timeout while stream is still active, then True after release
+        gate_queue = new Queue();
+        on_exit {
+            delete gate_queue;
+        }
+        ConnectStreamEventDataProvider gated_dp("test.Methods", "GatedStream",
+            Connect::CONNECT_RPC_SERVER_STREAM, opts);
+        ConnectRecordingObserver obs3();
+        gated_dp.registerObserver(obs3);
+        gated_dp.observersReady();
+
+        assertFalse(gated_dp.waitForInactive(50ms));
+        assertTrue(gated_dp.isActive());
+
+        gate_queue.push(True);
+        assertTrue(gated_dp.waitForInactive(5s));
+        assertFalse(gated_dp.isActive());
+    }
+
+    testDatagramWaitForInactive() {
+        # Datagrams require HTTP/3; using the loopback fixture URL with protocol "h2"
+        # deterministically fails datagram startup and transitions active to False
+        hash<ConnectDataProviderOptions> opts = <ConnectDataProviderOptions>{
+            "url": url,
+            "codec": "json",
+            "protocol": "h2",
+            "timeout_ms": 500,
+        };
+
+        ConnectDatagramEventDataProvider dg_dp("test.Methods", "DatagramEcho", opts);
+
+        # Before observersReady(), active is True -> waitForInactive times out and returns False
+        assertTrue(dg_dp.isActive());
+        assertFalse(dg_dp.waitForInactive(50ms));
+
+        # Starting the datagram loop over h2 fails deterministically and transitions active to False
+        ConnectRecordingObserver obs();
+        dg_dp.registerObserver(obs);
+        dg_dp.observersReady();
+
+        assertTrue(dg_dp.waitForInactive(5s));
+        assertFalse(dg_dp.isActive());
+        assertTrue(obs.waitForTerminal(5s));
+
+        # Calling waitForInactive again once inactive returns True immediately
+        assertTrue(dg_dp.waitForInactive(10ms));
+
+        list<hash<auto>> evs = obs.getEvents();
+        assertTrue(evs.size() >= 1);
+        assertEq(EVENT_CONNECT_DATAGRAM_ERROR, evs[0].event_id);
+    }
+}

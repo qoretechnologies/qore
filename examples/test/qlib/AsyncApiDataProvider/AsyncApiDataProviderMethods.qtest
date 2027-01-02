@@ -1,0 +1,210 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+%modern
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+%requires DataProvider
+%requires AsyncApi
+%requires WebSocketClient
+%requires AsyncApiDataProvider
+%exec-class AsyncApiDataProviderMethodsTest
+
+#! Minimal offline transport for testing getTransport / setTransport
+class MockAsyncApiTransport inherits AsyncApiDataProvider::AbstractAsyncApiTransport {
+    public {
+        string label;
+        list<hash<auto>> sent = ();
+    }
+
+    constructor(string label = "mock") {
+        self.label = label;
+    }
+
+    send(string channel, auto msg, *hash<auto> headers) {
+        sent += {
+            "channel": channel,
+            "msg": msg,
+            "headers": headers,
+        };
+    }
+
+    string getProtocol() {
+        return "mock";
+    }
+
+    bool isConnected() {
+        return True;
+    }
+
+    connect() {
+    }
+
+    disconnect() {
+    }
+}
+
+class AsyncApiDataProviderMethodsTest inherits QUnit::Test {
+    private {
+        const SampleSchemaYaml = "asyncapi: '3.0.0'
+info:
+  title: Methods Test API
+  version: '1.0.0'
+channels:
+  orders:
+    address: orders/{orderId}
+    parameters:
+      orderId:
+        description: Order ID
+    messages:
+      orderEvent:
+        payload:
+          type: object
+          properties:
+            id:
+              type: string
+  alerts:
+    address: alerts/system
+    messages:
+      alertEvent:
+        payload:
+          type: object
+          properties:
+            text:
+              type: string
+operations:
+  sendOrder:
+    action: send
+    channel:
+      $ref: '#/channels/orders'
+    summary: Publish an order event
+    description: Sends a newly created order to the orders channel.
+  receiveAlert:
+    action: receive
+    channel:
+      $ref: '#/channels/alerts'
+    summary: Receive system alerts
+  sendOrderDescOnly:
+    action: send
+    channel:
+      $ref: '#/channels/orders'
+    description: Description without summary.
+  receiveAlertMinimal:
+    action: receive
+    channel:
+      $ref: '#/channels/alerts'
+";
+    }
+
+    constructor() : QUnit::Test("AsyncApiDataProviderMethods test", "1.0") {
+        addTestCase("AsyncApiDataProviderCommon getTransport and setTransport", \testGetAndSetTransport());
+        addTestCase("AsyncApiOperationDataProvider getOperationAction", \testGetOperationAction());
+        addTestCase("AsyncApiOperationDataProvider getOperationDesc", \testGetOperationDesc());
+        addTestCase("WebSocketTransport getWebSocketClient", \testWebSocketTransportGetClient());
+
+        set_return_value(main());
+    }
+
+    testGetAndSetTransport() {
+        AsyncApi::AsyncApi3Schema schema = AsyncApi::AsyncApi3Loader::fromString(SampleSchemaYaml);
+        AsyncApi::ChannelObject orders_ch = schema.channels.orders;
+        AsyncApi::OperationObject send_op = schema.operations.sendOrder;
+
+        # Provider created with NOTHING transport returns NOTHING from getTransport()
+        AsyncApiOperationDataProvider op_none(schema, NOTHING, "orders", orders_ch, "sendOrder", send_op);
+        assertNothing(op_none.getTransport());
+
+        # setTransport installs a transport and getTransport returns the exact same object
+        MockAsyncApiTransport t1("first");
+        op_none.setTransport(t1);
+        assertTrue(op_none.getTransport() === t1);
+
+        # Replacing transport updates getTransport and routes subsequent operations through the new transport
+        MockAsyncApiTransport t2("second");
+        op_none.setTransport(t2);
+        assertTrue(op_none.getTransport() === t2);
+        assertFalse(op_none.getTransport() === t1);
+
+        # Constructor with initial transport exposes it via getTransport()
+        AsyncApiOperationDataProvider op_init(schema, t1, "orders", orders_ch, "sendOrder", send_op);
+        assertTrue(op_init.getTransport() === t1);
+    }
+
+    testGetOperationAction() {
+        AsyncApi::AsyncApi3Schema schema = AsyncApi::AsyncApi3Loader::fromString(SampleSchemaYaml);
+
+        AsyncApiOperationDataProvider send_dp(schema, NOTHING, "orders", schema.channels.orders,
+            "sendOrder", schema.operations.sendOrder);
+        assertEq("send", send_dp.getOperationAction());
+
+        AsyncApiOperationDataProvider recv_dp(schema, NOTHING, "alerts", schema.channels.alerts,
+            "receiveAlert", schema.operations.receiveAlert);
+        assertEq("receive", recv_dp.getOperationAction());
+    }
+
+    testGetOperationDesc() {
+        AsyncApi::AsyncApi3Schema schema = AsyncApi::AsyncApi3Loader::fromString(SampleSchemaYaml);
+
+        # Both summary and description
+        string full_desc = AsyncApiOperationDataProvider::getOperationDesc(
+            "sendOrder", schema.operations.sendOrder, "orders");
+        assertEq(
+            "AsyncAPI operation \"sendOrder\" (send) on channel \"orders\"\n\n"
+            "## Summary\n\nPublish an order event\n\n"
+            "## Description\n\nSends a newly created order to the orders channel.",
+            full_desc);
+
+        # Matches instance getDesc()
+        AsyncApiOperationDataProvider op_dp(schema, NOTHING, "orders", schema.channels.orders,
+            "sendOrder", schema.operations.sendOrder);
+        assertEq(full_desc, op_dp.getDesc());
+
+        # Summary only
+        string summary_only = AsyncApiOperationDataProvider::getOperationDesc(
+            "receiveAlert", schema.operations.receiveAlert, "alerts");
+        assertEq(
+            "AsyncAPI operation \"receiveAlert\" (receive) on channel \"alerts\"\n\n"
+            "## Summary\n\nReceive system alerts",
+            summary_only);
+
+        # Description only
+        string desc_only = AsyncApiOperationDataProvider::getOperationDesc(
+            "sendOrderDescOnly", schema.operations.sendOrderDescOnly, "orders");
+        assertEq(
+            "AsyncAPI operation \"sendOrderDescOnly\" (send) on channel \"orders\"\n\n"
+            "## Description\n\nDescription without summary.",
+            desc_only);
+
+        # Neither summary nor description
+        string minimal = AsyncApiOperationDataProvider::getOperationDesc(
+            "receiveAlertMinimal", schema.operations.receiveAlertMinimal, "alerts");
+        assertEq(
+            "AsyncAPI operation \"receiveAlertMinimal\" (receive) on channel \"alerts\"",
+            minimal);
+    }
+
+    testWebSocketTransportGetClient() {
+        # 1. Options constructor creates and owns a WebSocketClientWithSerialization
+        WebSocketTransport t_owned({
+            "url": "ws://127.0.0.1:1/events",
+            "data": "json",
+        });
+        WebSocketClient::WebSocketClientWithSerialization owned_wsc = t_owned.getWebSocketClient();
+        assertTrue(owned_wsc instanceof WebSocketClient::WebSocketClientWithSerialization);
+        assertEq("ws://127.0.0.1:1/events", owned_wsc.getUrl());
+        assertFalse(owned_wsc.isOpen());
+        assertEq("ws", t_owned.getProtocol());
+
+        # 2. Existing client constructor returns the exact same client instance
+        WebSocketClient::WebSocketClientWithSerialization external_wsc({
+            "url": "ws://127.0.0.1:1/shared",
+            "data": "yaml",
+        });
+        WebSocketTransport t_ext(external_wsc);
+        assertTrue(t_ext.getWebSocketClient() === external_wsc);
+        assertEq("ws://127.0.0.1:1/shared", t_ext.getWebSocketClient().getUrl());
+    }
+}
