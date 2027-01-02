@@ -128,7 +128,8 @@ public class InferredContainerNowParserTest inherits QUnit::Test {
         code get_ids = list<string> sub (string stmt) {
             Program p(PO_NEW_STYLE | PO_REQUIRE_TYPES | PO_STRICT_ARGS);
             p.setParseDiagnosticsCollected(True);
-            p.parse("nothing sub f() { int x; " + stmt + " }", stmt, WARN_LANGUAGE_TRAPS);
+            # a read of a variable that never had a value has its own warning flag (qore#10491)
+            p.parse("nothing sub f() { int x; " + stmt + " }", stmt, WARN_LANGUAGE_TRAPS | WARN_UNASSIGNED_VARIABLE);
             return cast<list<string>>(map $1.id, p.getParseDiagnostics());
         };
         assertEq(("UNINITIALIZED-LOCAL-READ",), get_ids("int y = x;"), "read");
