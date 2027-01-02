@@ -19,13 +19,13 @@
     &nbsp;&nbsp;&nbsp;&nbsp;[...] \n
     <tt>}</tt>
 
-    The base type specifier (<tt>: <em>base_type</em></tt>) is optional. When omitted, the base type
-    is inferred from the first member value. If no members have explicit values, the base type
-    defaults to @ref int_type "int". All member values must be of the same type as the enum's
-    base type (whether explicit or inferred).
+    Every member needs an explicit value. For example, <tt>enum Level { Low = 0, High = 1 }</tt>
+    is valid. Omitting either value raises a parse error, even with an explicit base type.
+    The base type specifier (<tt>: <em>base_type</em></tt>) is optional. When it is omitted, %Qore
+    infers the base type from the first member value. All member values must have that type.
 
     @par Supported Base Types
-    - @ref int_type "int" - integer values (default when no base type is specified and no values are given)
+    - @ref int_type "int" - integer values
     - @ref string_type "string" - string values
     - @ref float_type "float" - floating-point values
     - @ref number_type "number" - arbitrary-precision numeric values
