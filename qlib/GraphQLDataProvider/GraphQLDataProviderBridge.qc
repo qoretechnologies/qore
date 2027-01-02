@@ -986,10 +986,11 @@ map log(LoggerLevel::WARN, "table %y is not in the GraphQL schema: %s", $1.name,
         @param return_records whether update/delete return the affected records
 
         @return a spec hash compatible with the static exec* resolver helpers
+        @throw INVALID-CHILD-PROVIDER the named child is unavailable
     */
     static hash<auto> makeChildSpec(AbstractDataProvider parentP, string childName,
             bool allow_templates, bool return_records) {
-        AbstractDataProvider cp = parentP.getChildProvider(childName);
+        AbstractDataProvider cp = parentP.getChildProviderEx(childName);
         hash<DataProviderInfo> cinfo = cp.getInfo();
         *hash<auto> searchOpts;
         try {
@@ -1009,8 +1010,9 @@ map log(LoggerLevel::WARN, "table %y is not in the GraphQL schema: %s", $1.name,
     }
 
     #! searches a child provider's records, applying limit/offset paging
+    /** @throw INVALID-CHILD-PROVIDER the named child is unavailable */
     static list<auto> searchChild(AbstractDataProvider parentP, string childName, hash<auto> args) {
-        AbstractDataProvider cp = parentP.getChildProvider(childName);
+        AbstractDataProvider cp = parentP.getChildProviderEx(childName);
         AbstractDataProviderRecordIterator it = cp.searchRecords();
         int limit = args.limit ?? DefaultSearchLimit;
         int offset = args.offset ?? 0;
