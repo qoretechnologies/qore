@@ -2,6 +2,7 @@
 # -*- mode: qore; indent-tabs-mode: nil -*-
 
 %modern
+%allow-weak-references
 
 %prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
 %requires QUnit
@@ -62,6 +63,37 @@ class ScriptedFilter inherits DataProvider::AbstractEventFilter {
     }
 }
 
+#! An observer that runs a callback during update()
+class CallbackObserver inherits DataProvider::Observer {
+    public {
+        list<string> seen = ();
+    }
+
+    private {
+        code<nothing(string, hash<auto>, CallbackObserver)> cb;
+    }
+
+    constructor(code<nothing(string, hash<auto>, CallbackObserver)> cb) {
+        self.cb = cb;
+    }
+
+    update(string event_id, hash<auto> data_) {
+        push seen, event_id;
+        cb(event_id, data_, self);
+    }
+}
+
+#! A foreign (non-Observer subclass) observer for testing ObserverWrapper
+class ForeignObserver {
+    public {
+        list<string> seen = ();
+    }
+
+    update(string event_id, hash<auto> data_) {
+        push seen, event_id;
+    }
+}
+
 public class ObservableTest inherits QUnit::Test {
     constructor() : Test("ObservableTest", "1.0") {
         addTestCase("a clean notification throws nothing", \cleanNotificationTest());
@@ -70,6 +102,11 @@ public class ObservableTest inherits QUnit::Test {
         addTestCase("only subscribed observers are notified and counted", \eventIdFilteringTest());
         addTestCase("a failing event filter is reported like an observer", \filterFailureTest());
         addTestCase("a deregistered observer is not notified", \deregistrationTest());
+        addTestCase("deregistered by an earlier observer during notification", \deregisteredByEarlierObserverTest());
+        addTestCase("deregistered by another thread and Program destroyed", \deregisteredByOtherThreadProgramGoneTest());
+        addTestCase("deregistered and registered again during notification", \deregisteredAndReregisteredTest());
+        addTestCase("observer removes itself during notification", \selfDeregistrationTest());
+        addTestCase("weak reference registrations and deregistration", \weakRegistrationTest());
         addTestCase("the observers are handed over", \handoverTest());
         addTestCase("a handover without observers", \emptyHandoverTest());
 
@@ -190,6 +227,187 @@ public class ObservableTest inherits QUnit::Test {
         obs.notifyObservers("evt", {});
         assertEq((), removed.seen, "a deregistered observer cannot fail the notification");
         assertEq(("evt",), kept.seen);
+    }
+
+    #! An observer deregistered by an earlier observer during notifyObservers() must be skipped
+    deregisteredByEarlierObserverTest() {
+        DataProvider::Observable obs();
+        ScriptedObserver target("target", "SHOULD-NOT-BE-CALLED");
+        ScriptedFilter filter(True, "FILTER-SHOULD-NOT-RUN");
+        ForeignObserver foreign();
+        ScriptedObserver survivor("survivor");
+        CallbackObserver remover(sub (string event_id, hash<auto> data_, CallbackObserver me) {
+            assertTrue(obs.deregisterObserver(target));
+            assertTrue(obs.deregisterObserver(foreign));
+        });
+        obs.registerObserver(remover);
+        obs.registerObserverWithFilter(target, filter, "other-evt");
+        obs.registerObserver(foreign);
+        obs.registerObserver(survivor);
+
+        obs.notifyObservers("evt", {});
+        assertEq(("evt",), remover.seen);
+        assertEq((), target.seen, "observer deregistered by earlier observer must get 0 calls");
+        assertEq(0, filter.calls, "filter of deregistered observer must not run");
+        assertEq((), foreign.seen, "wrapped foreign observer deregistered by earlier observer must get 0 calls");
+        assertEq(("evt",), survivor.seen, "remaining registered observer still receives the event");
+    }
+
+    #! An observer deregistered by another thread whose Program is destroyed before dispatch must not fail
+    deregisteredByOtherThreadProgramGoneTest() {
+        DataProvider::Observable obs();
+        Counter entered(1);
+        Counter release(1);
+        Counter done(1);
+        *hash<ExceptionInfo> producer_err;
+
+        CallbackObserver blocker(sub (string event_id, hash<auto> data_, CallbackObserver me) {
+            entered.dec();
+            release.waitForZero();
+        });
+        ScriptedObserver survivor("survivor");
+
+        # Create an observer inside a child Program that will be destroyed before the producer resumes
+        Program child(PO_NEW_STYLE | PO_STRICT_ARGS | PO_REQUIRE_TYPES);
+        child.loadModule("DataProvider");
+        child.parse("
+            class ChildObserver inherits DataProvider::Observer {
+                public {
+                    int calls = 0;
+                }
+                update(string event_id, hash<auto> data_) {
+                    ++calls;
+                }
+            }
+            object sub make_child_observer() {
+                return new ChildObserver();
+            }
+        ", "child-observer");
+        object child_obs = child.callFunction("make_child_observer");
+
+        obs.registerObserver(blocker);
+        obs.registerObserver(child_obs);
+        obs.registerObserver(survivor);
+
+        background sub () {
+            on_exit {
+                done.dec();
+            }
+            try {
+                obs.notifyObservers("evt", {"n": 1});
+            } catch (hash<ExceptionInfo> ex) {
+                producer_err = ex;
+            }
+        }();
+
+        # Wait deterministically until the producer is inside blocker.update()
+        entered.waitForZero();
+
+        # Deregister the child observer and destroy its Program completely before releasing the producer
+        assertTrue(obs.deregisterObserver(child_obs));
+        remove child_obs;
+        delete child;
+
+        release.dec();
+        done.waitForZero();
+
+        assertEq(NOTHING, producer_err,
+            sprintf("producer must not fail with PROGRAM-ERROR after deregistration: %Y", producer_err));
+        assertEq(("evt",), blocker.seen);
+        assertEq(("evt",), survivor.seen);
+    }
+
+    #! Deregistering and re-registering an observer during notification creates a new entry
+    deregisteredAndReregisteredTest() {
+        DataProvider::Observable obs();
+        ScriptedObserver target("target");
+        bool first_call = True;
+        CallbackObserver churner(sub (string event_id, hash<auto> data_, CallbackObserver me) {
+            if (first_call) {
+                first_call = False;
+                assertTrue(obs.deregisterObserver(target));
+                obs.registerObserver(target, "evt2");
+            }
+        });
+        obs.registerObserver(churner);
+        obs.registerObserver(target);
+
+        # In-flight notification skips the old deregistered entry even though target was re-registered
+        obs.notifyObservers("evt", {});
+        assertEq(("evt",), churner.seen);
+        assertEq((), target.seen, "old deregistered entry is skipped even after re-registration");
+
+        # Subsequent notifications honor the new registration (only "evt2", not "evt")
+        obs.notifyObservers("evt", {});
+        assertEq((), target.seen);
+        obs.notifyObservers("evt2", {});
+        assertEq(("evt2",), target.seen, "new registration receives subsequent matching events");
+
+        # Replacing an observer in-place without explicit deregistration also skips the superseded entry
+        DataProvider::Observable obs2();
+        ScriptedObserver replaced("replaced");
+        bool replaced_once = False;
+        CallbackObserver replacer(sub (string event_id, hash<auto> data_, CallbackObserver me) {
+            if (!replaced_once) {
+                replaced_once = True;
+                obs2.registerObserver(replaced, "evt2");
+            }
+        });
+        obs2.registerObserver(replacer);
+        obs2.registerObserver(replaced);
+        obs2.notifyObservers("evt", {});
+        assertEq((), replaced.seen, "superseded entry is skipped in-flight");
+        obs2.notifyObservers("evt2", {});
+        assertEq(("evt2",), replaced.seen);
+    }
+
+    #! An observer that deregisters itself completes its current call and is not called again
+    selfDeregistrationTest() {
+        DataProvider::Observable obs();
+        ScriptedObserver after("after");
+        CallbackObserver self_remover(sub (string event_id, hash<auto> data_, CallbackObserver me) {
+            assertTrue(obs.deregisterObserver(me));
+            assertFalse(obs.deregisterObserver(me));
+        });
+        obs.registerObserver(self_remover);
+        obs.registerObserver(after);
+
+        obs.notifyObservers("evt1", {});
+        assertEq(("evt1",), self_remover.seen);
+        assertEq(("evt1",), after.seen);
+        assertEq(1, obs.getObserverCount());
+
+        obs.notifyObservers("evt2", {});
+        assertEq(("evt1",), self_remover.seen, "self-deregistered observer is not notified again");
+        assertEq(("evt1", "evt2"), after.seen);
+    }
+
+    #! Weak-reference registrations and deregistration via weak references
+    weakRegistrationTest() {
+        DataProvider::Observable obs();
+        ScriptedObserver target("target");
+        Observer weak_target := target;
+        ScriptedObserver survivor("survivor");
+        CallbackObserver remover(sub (string event_id, hash<auto> data_, CallbackObserver me) {
+            assertTrue(obs.deregisterObserver(weak_target));
+        });
+
+        obs.registerObserver(remover);
+        obs.registerObserver(weak_target);
+        obs.registerObserver(survivor);
+
+        obs.notifyObservers("evt", {});
+        assertEq(("evt",), remover.seen);
+        assertEq((), target.seen, "observer registered and deregistered via weak ref gets 0 calls");
+        assertEq(("evt",), survivor.seen);
+
+        # Register via strong ref, deregister via weak ref
+        assertTrue(obs.deregisterObserver(remover));
+        obs.registerObserver(target);
+        assertTrue(obs.deregisterObserver(weak_target));
+        obs.notifyObservers("evt2", {});
+        assertEq((), target.seen);
+        assertEq(("evt", "evt2"), survivor.seen);
     }
 
     #! One or several observers are notified by the object that they are handed over to, and only by it

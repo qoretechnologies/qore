@@ -184,6 +184,11 @@ public class Observable {
     /** @param observer the observer to be deregistered
 
         @return True if found otherwise False
+
+        If a notification in @ref notifyObservers() is already running when this method is called (from another thread
+        or from an observer notified before \a observer), \a observer is skipped if the notification has not yet
+        dispatched to it.  A deregistration that occurs between that check and the call to @ref Observer::update()
+        (or while @ref Observer::update() is already running) does not prevent that in-flight call from executing.
     */
     bool deregisterObserver(Observer observer) {
         return removeObserver(get_object_unique_hash(observer));
@@ -194,6 +199,11 @@ public class Observable {
 
         @return True if found otherwise False
 
+        If a notification in @ref notifyObservers() is already running when this method is called (from another thread
+        or from an observer notified before \a observer), \a observer is skipped if the notification has not yet
+        dispatched to it.  A deregistration that occurs between that check and the call to \c update() (or while
+        \c update() is already running) does not prevent that in-flight call from executing.
+
         @note this variant is meant for observer objects implemented in other languages
     */
     bool deregisterObserver(object observer) {
@@ -203,15 +213,22 @@ public class Observable {
     #! Registers an observer; one that is registered again needs the events again
     private:internal addObserver(object observer, hash<ObserverEventInfo> info) {
         string key = get_object_unique_hash(observer);
+        if (*hash<ObserverEventInfo> prev = observer_map{key}) {
+            prev.state.deregistered = True;
+        }
         observer_map{key} = info;
         remove stopped_observers{key};
     }
 
     #! Removes an observer; returns @ref True if it was registered
     private:internal bool removeObserver(string key) {
-        bool rv = exists (remove observer_map{key});
+        *hash<ObserverEventInfo> prev = remove observer_map{key};
         remove stopped_observers{key};
-        return rv;
+        if (prev) {
+            prev.state.deregistered = True;
+            return True;
+        }
+        return False;
     }
 
     #! Returns @ref True if any observer is registered
@@ -244,6 +261,9 @@ public class Observable {
     */
     final bool hasListeners(*Observer except) {
         foreach hash<auto> i in (observer_map.pairIterator()) {
+            if (i.value.state.deregistered) {
+                continue;
+            }
             *object observer = getRegisteredObject(i.value);
             if (!observer || observer == except || stopped_observers{i.key}) {
                 continue;
@@ -297,12 +317,15 @@ public class Observable {
         and every remaining observer was skipped
     */
     notifyObservers(string event_id, hash<auto> data_) {
-        list<hash<ExceptionInfo>> errors();
+        *list<hash<ExceptionInfo>> errors;
         int notified = 0;
-        foreach hash<ObserverEventInfo> info in (observer_map.iterator()) {
+        foreach auto info in (observer_map.values()) {
+            if (info.state.deregistered) {
+                continue;
+            }
             try {
                 if (!info.event_map || info.event_map{event_id}
-                    || (info.filter && info.filter.filter(event_id, data_))) {
+                    || (info.filter && info.filter.filter(event_id, data_) && !info.state.deregistered)) {
                     ++notified;
                     info.observer.update(event_id, data_);
                 }
@@ -357,6 +380,11 @@ public class Observable {
         SandboxManager::checkObjectOwnedByCaller(target, "replace the observers of");
         # the map has no value if no observer was ever registered or after an earlier handover
         if (*hash<string, hash<ObserverEventInfo>> observers = remove source.observer_map) {
+            if (*hash<string, hash<ObserverEventInfo>> replaced = target.observer_map) {
+                foreach hash<ObserverEventInfo> prev in (replaced.iterator()) {
+                    prev.state.deregistered = True;
+                }
+            }
             target.stopped_observers = remove source.stopped_observers ?? {};
             target.observer_map = observers;
         }
@@ -460,6 +488,14 @@ public class AbstractEventFilter inherits Qore::Serializable {
 
 # private namespace; not exported
 namespace Priv {
+# Mutable registration state shared between observer_map and any in-flight notifyObservers() iterator
+class ObserverEntryState {
+    public {
+        # Set to True when this registration is deregistered or replaced
+        bool deregistered = False;
+    }
+}
+
 # Stores an observer with any subscribed events
 hashdecl ObserverEventInfo {
     # Observer
@@ -468,8 +504,11 @@ hashdecl ObserverEventInfo {
     # event filter object
     *AbstractEventFilter filter;
 
-    # Map of subscribed event IDs; if the map is empty, then all events are registered
-    hash<string, bool> event_map;
+    # Map of subscribed event IDs; if not set or empty, then all events are registered
+    *hash<string, bool> event_map;
+
+    # Shared registration state so an in-flight notifyObservers() skips deregistered entries
+    ObserverEntryState state();
 }
 
 # wraps a foreign observer object as an Observer

@@ -61,7 +61,7 @@ module DataProvider {
     # of lazy registrations and the restore of a pending one, the second copy of a failure that a stop ended, the
     # removal of a thread's frame of a lazy value or an app, and the wait for the static initializers
     domains = "DATABASE,PROCESS_CONTROL,THREAD_CONTROL,EMBEDDED_LOGIC";
-    version = "3.79";
+    version = "3.80";
     desc = "user module for data integration patterns and data and API introspection";
     author = "David Nichols <david@qore.org>";
     url = "http://qore.org";
@@ -2755,6 +2755,12 @@ auto v = limit.acceptsValue(NOTHING);  # NOTHING, not 20
 */
 /** @page dataprovider_relnotes Release Notes
 
+
+    @section dataprovider_v3_80 DataProvider v3.80
+    - fixed @ref DataProvider::Observable::notifyObservers() "Observable::notifyObservers()" so that an observer
+      deregistered while a notification is in progress (by an earlier observer or by another thread) is skipped instead
+      of still being called from the iteration snapshot; re-registering an observer creates a new registration entry
+      that is not confused with the deregistered one
 
     @section dataprovider_v3_79 DataProvider v3.79
     - pipelines and bulk readers can limit each block by the bytes of its string and binary values, with
