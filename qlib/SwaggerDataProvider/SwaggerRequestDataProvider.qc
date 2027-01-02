@@ -619,7 +619,7 @@ public class SwaggerRequestDataProvider inherits SwaggerDataProviderBase {
             case NT_BOOLEAN:
                 return v ? "true" : "false";
             case NT_LIST:
-                return foldl $1 + "," + $2, (map getUriValue($1, format), v);
+                return join(",", (map getUriValue($1, format), v));
             case NT_DATE: {
                 if (schema.getUtcDates()) {
                     TimeZone utc(0);
