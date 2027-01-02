@@ -44,10 +44,10 @@ Working across Windows and Linux
 ---------------------------------
 
 * Keep projects in the Linux file system (for example, ~/src) for faster
-  builds. Pass Linux paths to Qore. To run C:\work\hello.q from PowerShell
+  builds. Pass Linux paths to Qore. To run C:\work\hello.qr from PowerShell
   with the default drive mounts, use this command.
 
-      wsl -d Ubuntu-26.04 -- qore /mnt/c/work/hello.q
+      wsl -d Ubuntu-26.04 -- qore /mnt/c/work/hello.qr
 
 * For Visual Studio Code, install VS Code and its WSL extension on Windows.
   Run "code ." in the Linux project directory and install the Qore extension
