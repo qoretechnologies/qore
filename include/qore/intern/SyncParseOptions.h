@@ -119,6 +119,11 @@ struct ParseOptionsOverlayFrame {
         (see qore_program_private::getModernResetOptions(); issue #6382)
     */
     QoreParseOptions directive_compat;
+    //! other frames: the options that %modern implies that parse directives explicitly disabled in the frame
+    /** With the ones that directives disabled for the whole Program, they are the code's own: %modern is refused
+        while they remain disabled (see qore_program_private_base::parseCheckModernConflict())
+    */
+    QoreParseOptions directive_disabled_modern_implied;
 
     DLLLOCAL explicit ParseOptionsOverlayFrame(Kind kind) : kind(kind) {
     }

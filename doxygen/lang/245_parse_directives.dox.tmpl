@@ -2715,7 +2715,7 @@ binary b = <102030>[-2..-1];        # <2030>
     @par Description:
     Clears @ref negative-offsets "%negative-offsets" in the current parse context, for a source file that depends on legacy negative-index behavior, for example expecting list and binary single indexes below zero to return @ref nothing instead of addressing from the end.
 
-    This directive cannot be used while @ref modern "%modern" is in effect, which implies @ref negative-offsets "%negative-offsets": it raises a \c PARSE-OPTION-ERROR parse exception there (see @ref modern_option_consistency); legacy code that depends on it is parsed without @ref modern "%modern" (as a <tt>.q</tt> file, or after @ref old-style "%old-style").
+    This directive cannot be used while @ref modern "%modern" is in effect, which implies @ref negative-offsets "%negative-offsets": it raises a \c PARSE-OPTION-ERROR parse exception there (see @ref modern_option_consistency); legacy code that depends on it is parsed without @ref modern "%modern" (as a <tt>.q</tt> file, or after @ref old-style "%old-style").  Likewise, enabling @ref modern "%modern" after <tt>%%no-negative-offsets</tt> (by directive, by file extension, or through @ref Qore::Program::setParseOptions() "Program::setParseOptions()" / @ref Qore::Program::applySourceDefaults() "Program::applySourceDefaults()") raises the same conflict error, unless @ref negative-offsets "%negative-offsets" re-enabled the option or the directive was in a @ref push-parse-options "%push-parse-options" scope that has ended; an option that the application disabled through the API does not count.
 
     @par Example:
     @code{.py}
