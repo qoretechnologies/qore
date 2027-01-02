@@ -555,7 +555,7 @@ public class SendCloudDataProviderBase inherits DataProvider::AbstractDataProvid
                 }
             }
         });
-        return rest.updateToken(info.token_type, info.token, info.refresh_token, info.token_expiry);
+        return rest.updateToken(info.token_type, info.token, info.refresh_token, info.token_expiry, True);
     }
 
     #! Stores the client of a base URL, which setLogger() gives a new logger from then on

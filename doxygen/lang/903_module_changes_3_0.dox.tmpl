@@ -96,9 +96,9 @@
       - see @ref connectionproviderrelnotes "the ConnectionProvider release notes"
     - @ref dataproviderintro "DataProvider" module
       - event-source providers now refuse @ref DataProvider::AbstractDataProvider::updateConnectionObjects()
-        "updateConnectionObjects()" by default, support in-place token renewal via
-        @ref DataProvider::AbstractDataProvider::updateConnectionToken() "updateConnectionToken()", and support
-        account-marked watch checkpoints (see @ref dataprovider_v3_74 "DataProvider v3.74")
+        "updateConnectionObjects()" by default, support token renewal for the same sign-in via
+        @ref DataProvider::AbstractDataProvider::updateConnectionToken() "updateConnectionToken()" (see
+        @ref dataprovider_v3_81 "v3.81"), and account-marked watch checkpoints (see @ref dataprovider_v3_76 "v3.76")
       - a pipeline's threads belong to the code that created the pipeline, and each record is processed under the
         sandbox of the code that submitted it (see @ref dataprovider_pipeline_threads "Data Provider Pipeline Threads";
         <a href="https://github.com/qoretechnologies/qore/issues/7002">issue 7002</a>)

@@ -45,7 +45,7 @@
 # enable all warnings
 
 module SqlUtil {
-    version = "3.46";
+    version = "3.47";
     desc = "user module for working with SQL data";
     author = "David Nichols <david@qore.org>";
     url = "http://qore.org";
@@ -898,6 +898,10 @@ SandboxManager::transferObjectToProgram(ds, tenant_pgm);
     filtering is enabled, a filter that needs this clock must evaluate it on the database.
 */
 /** @page sqlutil_relnotes Release Notes for the SqlUtil Module
+
+    @section sqlutilv3_47 SqlUtil v3.47
+    - @ref SqlUtil::sqlutil_native_type_is_structured() "sqlutil_native_type_is_structured()" refuses a type with two
+      spaces before its array brackets (ex: \c "int  []"), as its documentation says
 
     @section sqlutilv3_46 SqlUtil v3.46
     - fixed @ref SqlUtil::AbstractTable::upsertFromSelectCommit() "AbstractTable::upsertFromSelectCommit()" with the
@@ -11766,7 +11770,8 @@ sqlutil_register_table_resolver(\MyTableRegistry::getTable());
         if (regex(t, "[(),\\[\\]*-]")) {
             return False;
         }
-        list<string> words = t.split(" ");
+        # a space that is left at the end (ex: "int  []" without its brackets) gives an empty word, which is refused
+        list<string> words = t.split(" ", False, True);
         if (!words || inlist("", words)) {
             return False;
         }

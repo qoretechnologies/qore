@@ -377,6 +377,8 @@ try {
       has returned, also for copies and for the clients that the client holds
       (@ref RestClientIo::RestClientIo::setHeldUrlPathMask() "setHeldUrlPathMask()"); requires HttpClientIo 1.58
       (<a href="https://github.com/qoretechnologies/qore/issues/10247">issue 10247</a>)
+    - @ref RestClientIo::RestClientIo::updateToken() "RestClientIo::updateToken()" keeps a token of the client that
+      expires later only with the new argument \a keep_newer, as a token of another sign-in can expire earlier, too
 
     @subsection restclientio_v1_48 Version 1.48
     - a blocking token request that a token signer signs (see
@@ -11660,7 +11662,8 @@ rest.addSensitiveHeaders("Qorus-Token");
                     remove new_refresh_token;
                 }
             } else if (updating && (rest_io_token_updates{id}.repair
-                || keepHeldTokenIntern(token_type, token, new_refresh_token, token_expiry))) {
+                || keepHeldTokenIntern(token_type, token, new_refresh_token, token_expiry,
+                    rest_io_token_updates{id}.keep_newer))) {
                 if (!token_val.val()) {
                     # a login failed meanwhile
                     rest_io_token_updates{id}.gone = True;
@@ -11753,11 +11756,12 @@ rest.addSensitiveHeaders("Qorus-Token");
             return given;
         }
 
-        #! Gives the client a renewed token, unless it has this token or a newer one already
+        #! Gives the client a renewed token, unless it has this token already
         /** Unlike @ref setToken(), this method changes nothing if the client has this token already: a client that
             shares its login goes on sharing it (see @ref restclient_shared_login), and only a later expiry is taken
-            over.  Nothing is changed either if both tokens have an expiry and that of the client is later, so a late
-            renewal does not replace a newer token.  A token that comes with another refresh token is not the same one.
+            over.  With \a keep_newer nothing is changed either if both tokens have an expiry and that of the client is
+            later, so a late renewal does not replace a newer token.  A token that comes with another refresh token is
+            not the same one.
             In all other cases the method works as @ref setToken(): a client that shared its login leaves the others,
             and has no refresh token if none is given here.
 
@@ -11770,22 +11774,26 @@ rest.addSensitiveHeaders("Qorus-Token");
             @param token the access token
             @param new_refresh_token an optional refresh token
             @param token_expiry an optional token expiry timestamp
+            @param keep_newer keep the token of the client if both have an expiry and that of the client is later; only
+            for a token that is known to belong to the same sign-in as the one of the client, as a token of another
+            sign-in can expire earlier, too
 
             @return @ref True if the client holds this token or a newer one
 
             @since %RestClientIo 1.43
         */
-        bool updateToken(string token_type, string token, *string new_refresh_token, *date token_expiry) {
+        bool updateToken(string token_type, string token, *string new_refresh_token, *date token_expiry,
+                softbool keep_newer = False) {
             # asked here, as setToken() sees this module as its caller; a library module that calls this method, such as
             # that of a data provider, passes on a token that other code gave it, so the code that it acts for counts
             bool drop = isLoginLent() && !AbstractRestClient::isCalledByTrustedCode();
             # True if the change of the token that the client holds is only completed
             bool repair = False;
-            list<auto> args = (token_type, token, new_refresh_token, token_expiry);
+            list<auto> args = (token_type, token, new_refresh_token, token_expiry, keep_newer);
             {
                 AutoLock kept_lock(login_report_lock);
                 AutoWriteLock al(config_lock);
-                if (keepHeldTokenIntern(token_type, token, new_refresh_token, token_expiry)) {
+                if (keepHeldTokenIntern(token_type, token, new_refresh_token, token_expiry, keep_newer)) {
                     if (token_changes_done == token_changes) {
                         return True;
                     }
@@ -11801,7 +11809,8 @@ rest.addSensitiveHeaders("Qorus-Token");
             }
             string id = get_object_unique_hash(self);
             *hash<auto> outer = rest_io_token_updates{id};
-            rest_io_token_updates{id} = {} + {"active": True, "drop": drop, "repair": repair};
+            rest_io_token_updates{id} = {} + {"active": True, "drop": drop, "repair": repair,
+                "keep_newer": keep_newer};
             on_exit {
                 if (outer) {
                     rest_io_token_updates{id} = outer;
@@ -11812,7 +11821,7 @@ rest.addSensitiveHeaders("Qorus-Token");
             setToken(token_type, token, new_refresh_token, token_expiry);
             if (rest_io_token_updates{id}.gone) {
                 # the token that was to be completed is not there any more, so the given one is used
-                return updateToken(args[0], args[1], args[2], args[3]);
+                return updateToken(args[0], args[1], args[2], args[3], args[4]);
             }
             # only now, as a subclass can have further steps
             if (*int change = rest_io_token_updates{id}.change) {
@@ -11828,12 +11837,13 @@ rest.addSensitiveHeaders("Qorus-Token");
         }
 
         #! Returns @ref True if updateToken() leaves the token that the client has: the same one, or a newer one
-        /** The client goes on sharing its login then (see @ref restclient_shared_login).
+        /** The client goes on sharing its login then (see @ref restclient_shared_login).  A newer one is left only if
+            \a keep_newer is @ref True: the time alone does not show that both tokens belong to the same sign-in.
 
             To be called with \c login_report_lock and the write lock of \c config_lock held
         */
         private:internal bool keepHeldTokenIntern(string token_type, string token, *string new_refresh_token,
-                *date token_expiry) {
+                *date token_expiry, *bool keep_newer) {
             if (token_val === token && (token_type_val ?? "Bearer").lwr() == token_type.lwr()
                 && (!new_refresh_token || new_refresh_token === refresh_token)) {
                 if (token_expiry && (!oauth2_token_expiry || token_expiry > oauth2_token_expiry)) {
@@ -11841,7 +11851,8 @@ rest.addSensitiveHeaders("Qorus-Token");
                 }
                 return True;
             }
-            return token_val.val() && oauth2_token_expiry && token_expiry && token_expiry < oauth2_token_expiry;
+            return keep_newer && token_val.val() && oauth2_token_expiry && token_expiry
+                && token_expiry < oauth2_token_expiry;
         }
 
         #! Returns any token set for the connection

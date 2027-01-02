@@ -25,12 +25,12 @@
 %requires qore >= 2.0
 %modern
 
-%requires(reexport) DataProvider >= 3.76
+%requires(reexport) DataProvider >= 3.81
 %requires(reexport) UnstructuredRestClient >= 1.4
 %requires(reexport) RestSchemaActions >= 1.21
 %requires OpenApi3 >= 1.28
 %requires json
-%requires RestClientIo >= 1.43
+%requires RestClientIo >= 1.49
 %requires HttpUtil
 
 module UnstructuredDataProvider {

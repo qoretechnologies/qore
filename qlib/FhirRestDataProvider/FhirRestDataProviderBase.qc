@@ -292,7 +292,8 @@ public class FhirRestDataProviderBase inherits DataProvider::AbstractDataProvide
     }
 
     private bool updateConnectionTokenImpl(hash<DataProvider::ConnectionTokenInfo> info) {
-        return fhir ? fhir.updateToken(info.token_type, info.token, info.refresh_token, info.token_expiry) : False;
+        return fhir
+            ? fhir.updateToken(info.token_type, info.token, info.refresh_token, info.token_expiry, True) : False;
     }
 }
 }

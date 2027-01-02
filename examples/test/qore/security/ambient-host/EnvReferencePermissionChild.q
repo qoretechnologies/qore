@@ -1355,6 +1355,48 @@ sub literalRows() {
     });
 }
 
+#! A connection with a size limit of its creator and a permitted reference: both hold for each client (qore#10305)
+sub limitRows() {
+    const int Limit = 1000;
+    const hash<auto> Opts = {"max_response_body_size": 5000};
+    RestConnection rest({"name": "rest", "desc": "test", "url": "rest://127.0.0.1:1",
+        "opts": Opts + {"openapi3": ApiLocation}, "limits": {"max_response_body_size": Limit}});
+    host("limit and permission: REST connection, marked", True, auto sub () { return rest.allowEnvReferences(); });
+    HttpConnection http({"name": "http", "desc": "test", "url": "http://127.0.0.1:1",
+        "opts": Opts + {"ssl_ca_file": Mixed + "/ca.pem"}, "limits": {"max_response_body_size": Limit}});
+    host("limit and permission: HTTP connection, marked", True, auto sub () { return http.allowEnvReferences(); });
+    hash<string, code> ways = {
+        "REST connection, get()": auto sub () {
+            RestClient client = rest.get(False);
+            return sprintf("%s %d", kind(client), client.getMaxResponseBodySize());
+        },
+        "REST connection, getAsync()": auto sub () {
+            object client = rest.getAsync(False);
+            return sprintf("%s %d", kind(client), client.getConnectionManager().getMaxResponseBodySize());
+        },
+        "HTTP connection, getConnectionOptions()": auto sub () {
+            hash<auto> opts = http.getConnectionOptions();
+            # the host, which gets the variable, gets the path for its client to read
+            string what = opts.ssl_trust_store instanceof SSLTrustStore
+                ? Schema
+                : (opts.ssl_ca_file === ENV.QGOV_DIR + "/lit$$5/ca.pem" ? "path" : "other path");
+            return sprintf("%s %d", what, opts.max_response_body_size);
+        },
+        "HTTP connection, get()": auto sub () {
+            return sprintf("%s %d", Schema, http.get(False).getMaxResponseBodySize());
+        },
+    };
+    # other code than the host gets the certificates
+    hash<string, string> host_wants = {
+        "HTTP connection, getConnectionOptions()": sprintf("path %d", Limit),
+    };
+    foreach hash<auto> i in (ways.pairIterator()) {
+        string want = sprintf("%s %d", Schema, Limit);
+        host("limit and permission: " + i.key + ", host", host_wants{i.key} ?? want, i.value);
+        guest("limit and permission: " + i.key + ", governed", want, i.value);
+    }
+}
+
 proofRows();
 connectionLocationRows();
 literalRows();
@@ -1365,4 +1407,5 @@ objectRows();
 thiefRows();
 readerRows();
 interruptRows();
+limitRows();
 print(make_json(results));

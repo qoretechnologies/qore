@@ -62,6 +62,9 @@
 
 %exec-class EventSourceConnectionUpdateTest
 
+#! The mark of the sign-in of a provider whose token is renewed
+const SignIn = "sign-in-1";
+
 class TrackedRestClientIo inherits RestClientIo::RestClientIo {
     public {
         string label;
@@ -612,6 +615,7 @@ public class EventSourceConnectionUpdateTest inherits QUnit::Test {
             GoogleRestClient::GoogleRestClientIo gc1({"url": s.url, "token": "gmail-tok-1"});
             GoogleRestClient::GoogleRestClientIo gc2({"url": s.url, "token": "gmail-tok-2"});
             FastGmailWatch gm(gc1, {"q": "in:inbox", "start_date": now_us() - 1h});
+            gm.setConnectionSignIn(SignIn);
             Queue cp_q();
             gm.setCheckpointPersistence(NOTHING, sub (hash<auto> cp) { cp_q.push(cp); });
             RecordingObserver gobs();
@@ -629,6 +633,7 @@ public class EventSourceConnectionUpdateTest inherits QUnit::Test {
 
             # Token renewal works in place without dropping covered_msg
             assertTrue(gm.updateConnectionToken(<ConnectionTokenInfo>{
+                "sign_in": SignIn,
                 "token": "gmail-tok-1-renewed",
                 "token_expiry": now_us() + 1h,
             }));
@@ -636,7 +641,7 @@ public class EventSourceConnectionUpdateTest inherits QUnit::Test {
             assertTrue(gm.getCoveredMsg(){"msg-shared-id"}, "token renewal must preserve covered_msg");
 
             # Connection swap clears covered_msg on next poll -> msg-shared-id is fetched again under gc2!
-            gm.updateConnectionObjects(gc2, gc2);
+            gm.updateConnectionObjects(gc2, gc2, SignIn);
             assertTrue(gm.getRestClient() === gc2);
             gobs.waitEvent(10s);
             assertRegex("gmail-tok-2", fetch_q.get(10s));
@@ -676,6 +681,7 @@ public class EventSourceConnectionUpdateTest inherits QUnit::Test {
                     {"id": "l1", "name": "Loc"}, {"id": "s1", "name": "Sens"});
             }
             RecordingObserver obs();
+            ebw.setConnectionSignIn(SignIn);
             ebw.registerObserver(obs);
             ebw.observersReady();
             on_exit ebw.stopEvents();
@@ -686,6 +692,7 @@ public class EventSourceConnectionUpdateTest inherits QUnit::Test {
 
             # a renewed token is the same account
             assertTrue(ebw.updateConnectionToken(<ConnectionTokenInfo>{
+                "sign_in": SignIn,
                 "token": "t1-renewed",
                 "token_expiry": now_us() + 1h,
             }));
@@ -696,7 +703,7 @@ public class EventSourceConnectionUpdateTest inherits QUnit::Test {
             # a client with another token only, as after the renewal of a saved token: the account is not known to be
             # another one
             RestClientIo::RestClientIo eb2({"url": s.url, "token": "t2"});
-            ebw.updateConnectionObjects(eb2, eb2);
+            ebw.updateConnectionObjects(eb2, eb2, SignIn);
             waitPolls(polls.t2);
             assertEq(1, obs.count(), "a new token");
 
@@ -707,7 +714,7 @@ public class EventSourceConnectionUpdateTest inherits QUnit::Test {
                     {"token": "t5", "username": "b@example.com", "password": "p1", "events": 2},
                 )) {
                 EmpathicBuildingRestClientIo c(i{"token", "username", "password"} + {"url": s.url, "skip_login": True});
-                ebw.updateConnectionObjects(c, c);
+                ebw.updateConnectionObjects(c, c, SignIn);
                 waitPolls(polls{i.token});
                 assertEq(i.events, obs.count(), i.token);
             }
@@ -718,7 +725,7 @@ public class EventSourceConnectionUpdateTest inherits QUnit::Test {
             EmpathicBuildingRestClientIo c({"url": s2.url, "token": "t5", "username": "b@example.com",
                 "password": "p1", "skip_login": True});
             polls.t5.clear();
-            ebw.updateConnectionObjects(c, c);
+            ebw.updateConnectionObjects(c, c, SignIn);
             waitPolls(polls.t5);
             assertEq(3, obs.count(), "another server");
         }
@@ -884,9 +891,12 @@ public class EventSourceConnectionUpdateTest inherits QUnit::Test {
         XeroRestClient::XeroRestClientIo xr1({"url": "http://127.0.0.1:1", "token": "xr1"});
         XeroRestClient::XeroRestClientIo xr2({"url": "http://127.0.0.1:1", "token": "xr2"});
         XeroNewContactDataProvider xrw(xr1);
-        xrw.updateConnectionObjects(xr2, xr2);
+        xrw.setConnectionSignIn(SignIn);
+        xrw.updateConnectionObjects(xr2, xr2, SignIn);
         assertTrue(xrw.getRestClient() === xr2);
-        assertTrue(xrw.updateConnectionToken(<ConnectionTokenInfo>{"token": "xr2-new", "token_expiry": now_us() + 1h}));
+        assertTrue(xrw.updateConnectionToken(<ConnectionTokenInfo>{
+            "sign_in": SignIn, "token": "xr2-new", "token_expiry": now_us() + 1h,
+        }));
         assertEq("xr2-new", xr2.getToken());
 
         # 4. Polling continues on the OLD client after a refusal!
@@ -943,11 +953,20 @@ public class EventSourceConnectionUpdateTest inherits QUnit::Test {
         # 1. Webhook trigger (GitHub)
         GitHubRestClient::GitHubRestClientIo gh({"url": "http://127.0.0.1:1", "token": "gh-0"});
         GitHubNewIssueDataProvider ghp(gh, {"owner": "o", "repo": "r"});
-        assertTrue(ghp.updateConnectionToken(<ConnectionTokenInfo>{"token": "gh-1", "token_expiry": t1}));
-        assertTrue(ghp.updateConnectionToken(<ConnectionTokenInfo>{"token": "gh-2", "token_expiry": t2}));
-        assertTrue(ghp.updateConnectionToken(<ConnectionTokenInfo>{"token": "gh-3", "token_expiry": t3}));
+        ghp.setConnectionSignIn(SignIn);
+        assertTrue(ghp.updateConnectionToken(<ConnectionTokenInfo>{
+            "sign_in": SignIn, "token": "gh-1", "token_expiry": t1,
+        }));
+        assertTrue(ghp.updateConnectionToken(<ConnectionTokenInfo>{
+            "sign_in": SignIn, "token": "gh-2", "token_expiry": t2,
+        }));
+        assertTrue(ghp.updateConnectionToken(<ConnectionTokenInfo>{
+            "sign_in": SignIn, "token": "gh-3", "token_expiry": t3,
+        }));
         assertEq("gh-3", gh.getToken());
-        assertTrue(ghp.updateConnectionToken(<ConnectionTokenInfo>{"token": "gh-stale", "token_expiry": t_old}));
+        assertTrue(ghp.updateConnectionToken(<ConnectionTokenInfo>{
+            "sign_in": SignIn, "token": "gh-stale", "token_expiry": t_old,
+        }));
         assertEq("gh-3", gh.getToken(), "older token must not replace newer on webhook trigger");
 
         # 2. Position trigger (OneDrive) polling a loopback server sees renewed token on next poll!
@@ -977,33 +996,58 @@ public class EventSourceConnectionUpdateTest inherits QUnit::Test {
 
         OneDriveRestClient::OneDriveRestClientIo od({"url": s.url, "token": "od-tok-0"});
         FastOneDriveWatch odp(od, {"poll_interval": 1});
+        odp.setConnectionSignIn(SignIn);
         odp.registerObserver(new RecordingObserver());
         odp.observersReady();
         on_exit odp.stopEvents();
 
-        assertTrue(odp.updateConnectionToken(<ConnectionTokenInfo>{"token": "od-tok-1", "token_expiry": t1}));
-        assertTrue(odp.updateConnectionToken(<ConnectionTokenInfo>{"token": "od-tok-2", "token_expiry": t2}));
-        assertTrue(odp.updateConnectionToken(<ConnectionTokenInfo>{"token": "od-tok-3", "token_expiry": t3}));
-        assertTrue(odp.updateConnectionToken(<ConnectionTokenInfo>{"token": "od-stale", "token_expiry": t_old}));
+        assertTrue(odp.updateConnectionToken(<ConnectionTokenInfo>{
+            "sign_in": SignIn, "token": "od-tok-1", "token_expiry": t1,
+        }));
+        assertTrue(odp.updateConnectionToken(<ConnectionTokenInfo>{
+            "sign_in": SignIn, "token": "od-tok-2", "token_expiry": t2,
+        }));
+        assertTrue(odp.updateConnectionToken(<ConnectionTokenInfo>{
+            "sign_in": SignIn, "token": "od-tok-3", "token_expiry": t3,
+        }));
+        assertTrue(odp.updateConnectionToken(<ConnectionTokenInfo>{
+            "sign_in": SignIn, "token": "od-stale", "token_expiry": t_old,
+        }));
         assertEq("Bearer od-tok-3", saw_tok3.get(10s));
 
         # 3. IMAP position trigger monotonic token renewal
         ImapClient::ImapClient im("imaps://127.0.0.1:1", {"username": "user1", "token": "im-0"});
         ImapMessageWatchDataProvider imp(im);
-        assertTrue(imp.updateConnectionToken(<ConnectionTokenInfo>{"token": "im-1", "token_expiry": t1}));
-        assertTrue(imp.updateConnectionToken(<ConnectionTokenInfo>{"token": "im-2", "token_expiry": t2}));
-        assertTrue(imp.updateConnectionToken(<ConnectionTokenInfo>{"token": "im-3", "token_expiry": t3}));
+        imp.setConnectionSignIn(SignIn);
+        assertTrue(imp.updateConnectionToken(<ConnectionTokenInfo>{
+            "sign_in": SignIn, "token": "im-1", "token_expiry": t1,
+        }));
+        assertTrue(imp.updateConnectionToken(<ConnectionTokenInfo>{
+            "sign_in": SignIn, "token": "im-2", "token_expiry": t2,
+        }));
+        assertTrue(imp.updateConnectionToken(<ConnectionTokenInfo>{
+            "sign_in": SignIn, "token": "im-3", "token_expiry": t3,
+        }));
         assertEq("im-3", im.getToken());
-        assertTrue(imp.updateConnectionToken(<ConnectionTokenInfo>{"token": "im-stale", "token_expiry": t_old}));
+        assertTrue(imp.updateConnectionToken(<ConnectionTokenInfo>{
+            "sign_in": SignIn, "token": "im-stale", "token_expiry": t_old,
+        }));
         assertEq("im-3", im.getToken(), "older token must not replace newer on IMAP trigger");
 
         # 4. Time trigger (Apollo) three renewals in a row
         ApolloRestClient::ApolloRestClientIo ap({"url": "http://127.0.0.1:1", "token": "ap-0",
             "oauth2_client_id": "cid", "oauth2_client_secret": "csec"});
         ApolloWatchContactsCreatedDataProvider app(ap);
-        assertTrue(app.updateConnectionToken(<ConnectionTokenInfo>{"token": "ap-1", "token_expiry": t1}));
-        assertTrue(app.updateConnectionToken(<ConnectionTokenInfo>{"token": "ap-2", "token_expiry": t2}));
-        assertTrue(app.updateConnectionToken(<ConnectionTokenInfo>{"token": "ap-3", "token_expiry": t3}));
+        app.setConnectionSignIn(SignIn);
+        assertTrue(app.updateConnectionToken(<ConnectionTokenInfo>{
+            "sign_in": SignIn, "token": "ap-1", "token_expiry": t1,
+        }));
+        assertTrue(app.updateConnectionToken(<ConnectionTokenInfo>{
+            "sign_in": SignIn, "token": "ap-2", "token_expiry": t2,
+        }));
+        assertTrue(app.updateConnectionToken(<ConnectionTokenInfo>{
+            "sign_in": SignIn, "token": "ap-3", "token_expiry": t3,
+        }));
         assertEq("ap-3", ap.getToken());
 
         # 5. the clients of a SendCloud provider for other base URLs keep a login of their own
@@ -1037,10 +1081,12 @@ public class EventSourceConnectionUpdateTest inherits QUnit::Test {
             "oauth2_token_use_basic_auth": True,
         };
         TestSendCloudDerivedProvider scp(sc_root, sc_creds);
+        scp.setConnectionSignIn(SignIn);
         RestClientIo::RestClientIo sc_other = scp.makeDerived("http://127.0.0.1:2/api/v3");
         string sc_other_token = sc_other.getToken();
         assertRegex("^own-", sc_other_token, "SendCloud client for another server");
         assertTrue(scp.updateConnectionToken(<ConnectionTokenInfo>{
+            "sign_in": SignIn,
             "token": "sc-1", "refresh_token": "sc-refresh-1", "token_expiry": t1,
         }));
         assertEq("sc-1", sc_root.getToken());
@@ -1076,11 +1122,13 @@ public class EventSourceConnectionUpdateTest inherits QUnit::Test {
             "oauth2_token_expiry": now_us() + 1h,
         });
         TestSendCloudDerivedProvider scp_same(sc_oauth, sc_creds);
+        scp_same.setConnectionSignIn(SignIn);
         RestClientIo::RestClientIo sc_same = scp_same.makeDerived(sc_srv.url + "/api/v3");
         assertTrue(sc_same === scp_same.makeDerived(sc_srv.url + "/api/v3"));
         assertEq("sc-0", sc_same.getToken());
         RestClientIo::RestClientIo sc_other2 = scp_same.makeDerived("http://127.0.0.1:2/api/v3");
         assertTrue(scp_same.updateConnectionToken(<ConnectionTokenInfo>{
+            "sign_in": SignIn,
             "token": "sc-2", "refresh_token": "sc-refresh-2", "token_expiry": now_us() + 2h,
         }));
         RestClientIo::RestClientIo sc_new = scp_same.makeDerived(sc_srv.url + "/api/v3");

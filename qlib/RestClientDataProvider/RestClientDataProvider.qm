@@ -30,10 +30,10 @@
 # strict argument handling
 # enable all warnings
 
-%requires(reexport) DataProvider >= 3.76
+%requires(reexport) DataProvider >= 3.81
 %requires Logger >= 1.7
-%requires(reexport) RestClient >= 2.57
-%requires(reexport) RestClientIo >= 1.47
+%requires(reexport) RestClient >= 2.62
+%requires(reexport) RestClientIo >= 1.49
 %requires FileLocationHandler
 %requires RestSchemaValidator >= 2.14
 %requires Swagger >= 2.9

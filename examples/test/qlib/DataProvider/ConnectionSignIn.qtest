@@ -1,0 +1,713 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+%modern
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+
+%requires ../../TestConnectionCount.qm
+%include ../../qore/classes/FtpServer.qc
+
+%requires Util
+%requires QUnit
+%requires reflection
+%requires FsUtil
+%requires Logger
+%requires DataProvider
+%requires FilePoller
+%requires FtpPoller
+%requires RestClient
+%requires RestClientIo
+%requires RestSchemaDataProvider
+%requires WebSocketClient
+%requires MailgunRestClient
+%requires MailgunDataProvider
+%requires GitHubRestClient
+%requires GitHubDataProvider
+%requires OneDriveRestClient
+%requires OneDriveDataProvider
+%requires ApolloRestClient
+%requires ApolloDataProvider
+%requires ImapClient
+%requires ImapClientDataProvider
+
+%exec-class ConnectionSignInTest
+
+#! The marks of two sign-ins
+const Mark = "mark-of-the-first-sign-in";
+const Other = "mark-of-the-second-sign-in";
+
+#! The limit of a wait that ends at once if the test passes
+const HangGuard = 60s;
+
+#! A provider that can take another client
+class SwapProvider inherits DataProvider::AbstractDataProvider {
+    public {
+        transient *object client;
+        #! called when the client is replaced
+        transient *code replacing;
+        *string reason;
+    }
+
+    constructor(*object client, *string reason) {
+        self.client = client;
+        self.reason = reason;
+    }
+
+    string getName() {
+        return "swap";
+    }
+
+    private hash<DataProviderInfo> getStaticInfoImpl() {
+        return <DataProviderInfo>{"name": "swap", "type": "SwapProvider"};
+    }
+
+    private *string getUpdateConnectionUnsupportedReasonImpl() {
+        return reason;
+    }
+
+    private updateConnectionObjectsImpl(object conn, object connobj) {
+        if (*code call = replacing) {
+            call();
+        }
+        client = connobj;
+    }
+
+    private bool updateConnectionTokenImpl(hash<ConnectionTokenInfo> info) {
+        return client.updateToken(info.token_type, info.token, info.refresh_token, info.token_expiry, True);
+    }
+}
+
+#! A provider that overrides the method of Qore 2.2 with two arguments
+class OldProvider inherits DataProvider::AbstractDataProvider {
+    public {
+        transient object client;
+        bool event_source;
+    }
+
+    constructor(object client, bool event_source) {
+        self.client = client;
+        self.event_source = event_source;
+    }
+
+    string getName() {
+        return "old";
+    }
+
+    private hash<DataProviderInfo> getStaticInfoImpl() {
+        return <DataProviderInfo>{"name": "old", "type": "OldProvider", "supports_observable": event_source};
+    }
+
+    updateConnectionObjects(object conn, object connobj) {
+        client = connobj;
+    }
+}
+
+#! A WebSocket client that does not connect
+class OfflineWsClient inherits WebSocketClient::WebSocketClientWithSerialization {
+    constructor() : WebSocketClientWithSerialization({"url": "ws://127.0.0.1:1"}) {
+    }
+
+    hash<auto> connect(*hash<auto> opts, *reference<hash<auto>> info) {
+        return {};
+    }
+}
+
+class WsProvider inherits WebSocketClient::WebSocketClientDataProviderBase {
+    constructor(OfflineWsClient client) : WebSocketClientDataProviderBase({"wsclient": client}) {
+    }
+
+    string getName() {
+        return "ws";
+    }
+
+    private hash<DataProviderInfo> getStaticInfoImpl() {
+        return <DataProviderInfo>{"name": "ws", "type": "WsProvider"};
+    }
+
+    object getClient() {
+        return client;
+    }
+}
+
+public class ConnectionSignInTest inherits QUnit::Test {
+    constructor() : Test("ConnectionSignInTest", "1.0", \ARGV) {
+        addTestCase("a full change", \fullChangeTest());
+        addTestCase("the mark is set once", \setOnceTest());
+        addTestCase("the mark is set while a change begins", \raceTest());
+        addTestCase("calls while a client is replaced", \duringChangeTest());
+        addTestCase("RestClient: tokens", \tokenTest(), False);
+        addTestCase("RestClientIo: tokens", \tokenTest(), True);
+        addTestCase("RestClient: two providers", \twoProvidersTest(), False);
+        addTestCase("RestClientIo: two providers", \twoProvidersTest(), True);
+        addTestCase("tokens for providers of other modules", \moduleTokenTest());
+        addTestCase("providers with a method of their own", \ownMethodTest());
+        addTestCase("a copy and a deserialized provider have no mark", \copyTest());
+        addTestCase("the reason of the sign-in comes first", \reasonOrderTest());
+        addTestCase("a method with two arguments", \oldMethodTest());
+        addTestCase("the mark is not given out", \hiddenTest());
+        addTestCase("only the owner sets the mark", \ownerTest());
+        set_return_value(main());
+    }
+
+    private object newClient(bool io, string token = "token-0", *date expiry) {
+        hash<auto> opts = {} + {"url": "http://127.0.0.1:1", "token": token};
+        if (expiry) {
+            opts.oauth2_token_expiry = expiry;
+        }
+        return io ? new RestClientIo::RestClientIo(opts) : new RestClient::RestClient(opts, True);
+    }
+
+    #! Returns the reason why a change is refused, or \c "ok"
+    private string change(object provider, object client, *string mark) {
+        try {
+            provider.updateConnectionObjects(client, client, mark);
+        } catch (hash<ExceptionInfo> ex) {
+            if (ex.err != "UPDATE-CONNECTION-UNSUPPORTED") {
+                return ex.err;
+            }
+            assertEq(("reason",), keys ex.arg);
+            foreach string text in ((Mark, Other)) {
+                assertEq(-1, sprintf("%y", ex).find(text), "no mark in the exception");
+            }
+            return ex.arg.reason;
+        }
+        return "ok";
+    }
+
+    private bool give(object provider, string token, *string mark, *date expiry) {
+        return provider.updateConnectionToken(<ConnectionTokenInfo>{
+            "token": token,
+            "sign_in": mark,
+            "token_expiry": expiry,
+        });
+    }
+
+    fullChangeTest() {
+        object first = newClient(True);
+        object second = newClient(True);
+        foreach hash<auto> i in ((
+                {"provider": Mark, "client": Mark, "result": "ok"},
+                {"provider": Mark, "client": Other, "result": "sign-in"},
+                {"provider": Mark, "client": NOTHING, "result": "sign-in"},
+                {"provider": Mark, "client": "", "result": "sign-in"},
+                {"provider": Mark, "client": Mark.upr(), "result": "sign-in"},
+                {"provider": Mark, "client": Mark + " ", "result": "sign-in"},
+                {"provider": NOTHING, "client": NOTHING, "result": "ok"},
+                {"provider": NOTHING, "client": Mark, "result": "sign-in"},
+                {"provider": NOTHING, "client": "", "result": "sign-in"},
+            )) {
+            string label = sprintf("%y", i);
+            SwapProvider provider(first);
+            if (i.provider) {
+                provider.setConnectionSignIn(i.provider);
+            }
+            assertEq(i.result, change(provider, second, i.client), label);
+            assertTrue(provider.client === (i.result == "ok" ? second : first), label);
+            # the mark is the same afterwards
+            assertEq("ok", change(provider, second, i.provider), label);
+        }
+        # the sign-in is compared before the other reasons
+        foreach string reason in ((UCUR_WEBHOOK, UCUR_POSITION, UCUR_CLIENT)) {
+            SwapProvider provider(first, reason);
+            provider.setConnectionSignIn(Mark);
+            assertEq("sign-in", change(provider, second, Other), reason);
+            assertEq(reason, change(provider, second, Mark), reason);
+        }
+        # also with a client of another type
+        SwapProvider provider(first);
+        provider.setConnectionSignIn(Mark);
+        assertEq("sign-in", change(provider, new Mutex(), Other));
+        assertTrue(provider.client === first);
+    }
+
+    setOnceTest() {
+        object client = newClient(True);
+        {
+            SwapProvider provider(client);
+            assertThrows("CONNECTION-SIGN-IN-ERROR", \provider.setConnectionSignIn(), "");
+            provider.setConnectionSignIn(Mark);
+            foreach string mark in ((Mark, Other, "")) {
+                assertThrows("CONNECTION-SIGN-IN-ERROR", \provider.setConnectionSignIn(), mark);
+            }
+            assertEq("sign-in", change(provider, client, Other));
+            assertEq("ok", change(provider, client, Mark));
+            assertThrows("CONNECTION-SIGN-IN-ERROR", \provider.setConnectionSignIn(), Mark);
+        }
+        # not after a change was begun: one that is made, refused for each reason, or fails
+        hash<string, SwapProvider> providers = {
+            "ok": new SwapProvider(client),
+            "sign-in": new SwapProvider(client),
+            "webhook": new SwapProvider(client, UCUR_WEBHOOK),
+            "TEST-ERROR": new SwapProvider(client),
+        };
+        providers."TEST-ERROR".replacing = sub () { throw "TEST-ERROR"; };
+        foreach hash<auto> i in (providers.pairIterator()) {
+            assertEq(i.key, change(i.value, client, i.key == "sign-in" ? Mark : NOTHING), i.key);
+            assertThrows("CONNECTION-SIGN-IN-ERROR", \i.value.setConnectionSignIn(), Mark, i.key);
+            assertFalse(give(i.value, "token-1", Mark), i.key);
+        }
+        assertEq("token-0", client.getToken());
+    }
+
+    #! Either the mark is set first and the change without a mark is refused, or it is the other way round
+    raceTest() {
+        object first = newClient(True);
+        object second = newClient(True);
+        hash<string, int> results = {"marked": 0, "changed": 0};
+        for (int i = 0; i < 200; ++i) {
+            SwapProvider provider(first);
+            Counter ready(2);
+            Queue changed();
+            Queue marked();
+            background sub () {
+                ready.dec();
+                ready.waitForZero(HangGuard);
+                changed.push(change(provider, second));
+            }();
+            background sub () {
+                ready.dec();
+                ready.waitForZero(HangGuard);
+                try {
+                    provider.setConnectionSignIn(Mark);
+                    marked.push("ok");
+                } catch (hash<ExceptionInfo> ex) {
+                    marked.push(ex.err);
+                }
+            }();
+            string c = changed.get(HangGuard);
+            string m = marked.get(HangGuard);
+            if (m == "ok") {
+                ++results.marked;
+            } else {
+                ++results.changed;
+            }
+            if (m == "ok" ? (c != "sign-in" || provider.client !== first)
+                    : (c != "ok" || m != "CONNECTION-SIGN-IN-ERROR" || provider.client !== second)) {
+                fail(sprintf("change: %y mark: %y", c, m));
+            }
+        }
+        assertEq(200, results.marked + results.changed);
+        # two changes at the same time: the one of the other sign-in is refused
+        for (int i = 0; i < 50; ++i) {
+            SwapProvider provider(first);
+            provider.setConnectionSignIn(Mark);
+            Counter ready(2);
+            Queue same();
+            Queue other();
+            background sub () {
+                ready.dec();
+                ready.waitForZero(HangGuard);
+                same.push(change(provider, second, Mark));
+            }();
+            background sub () {
+                ready.dec();
+                ready.waitForZero(HangGuard);
+                other.push(change(provider, first, Other));
+            }();
+            hash<auto> rv = {"same": same.get(HangGuard), "other": other.get(HangGuard)};
+            if (rv.same != "ok" || rv.other != "sign-in" || provider.client !== second) {
+                fail(sprintf("%y", rv));
+            }
+        }
+    }
+
+    #! The marks are compared without a lock that another call holds while it replaces the client
+    duringChangeTest() {
+        object first = newClient(True);
+        object second = newClient(True, "token-second");
+        SwapProvider provider(first);
+        provider.setConnectionSignIn(Mark);
+        Queue results();
+        provider.replacing = sub () {
+            remove provider.replacing;
+            background sub () {
+                results.push(give(provider, "of-other", Other));
+                results.push(give(provider, "of-none"));
+                results.push(give(provider, "of-same", Mark));
+                results.push(change(provider, second, Other));
+                SwapProvider another(first);
+                another.setConnectionSignIn(Other);
+                results.push("another");
+            }();
+            # the change goes on only when the other thread has all its answers
+            assertEq((False, False, True, "sign-in", "another"),
+                (map results.get(HangGuard), xrange(5)));
+        };
+        assertEq("ok", change(provider, second, Mark));
+        assertEq("of-same", first.getToken());
+        assertEq("token-second", second.getToken());
+        assertTrue(provider.client === second);
+    }
+
+    tokenTest(bool io) {
+        date now = now_us();
+        foreach hash<auto> i in ((
+                {"provider": Mark, "token": Mark, "expiry": 2h, "taken": True, "result": True},
+                # a late renewal of the same sign-in
+                {"provider": Mark, "token": Mark, "expiry": 30m, "taken": False, "result": True},
+                {"provider": Mark, "token": Mark, "expiry": NOTHING, "taken": True, "result": True},
+                {"provider": Mark, "token": Other, "expiry": 2h},
+                {"provider": Mark, "token": Other, "expiry": 30m},
+                {"provider": Mark, "token": Other, "expiry": NOTHING},
+                {"provider": Mark, "token": NOTHING, "expiry": 2h},
+                {"provider": Mark, "token": NOTHING, "expiry": 30m},
+                {"provider": Mark, "token": "", "expiry": 2h},
+                {"provider": NOTHING, "token": Mark, "expiry": 2h},
+                {"provider": NOTHING, "token": NOTHING, "expiry": 2h},
+                {"provider": NOTHING, "token": NOTHING, "expiry": 30m},
+                {"provider": NOTHING, "token": "", "expiry": 2h},
+            )) {
+            string label = sprintf("%y", i);
+            object client = newClient(io, "token-0", now + 1h);
+            RestSchemaDataProvider::RestSchemaDataProviderCommon provider = new RestProvider(client);
+            if (i.provider) {
+                provider.setConnectionSignIn(i.provider);
+            }
+            *date expiry = i.expiry ? now + i.expiry : NOTHING;
+            assertEq(i.result ?? False, give(provider, "token-1", i.token, expiry), label);
+            assertEq(i.taken ? "token-1" : "token-0", client.getToken(), label);
+            assertEq(i.taken ? expiry : now + 1h, client.getOAuth2Options().oauth2_token_expiry, label);
+        }
+        # after a full change with the same mark, the new client gets the token
+        object client = newClient(io, "token-0", now + 1h);
+        object new_client = newClient(io, "token-new", now + 1h);
+        SwapProvider provider(client);
+        provider.setConnectionSignIn(Mark);
+        assertEq("ok", change(provider, new_client, Mark));
+        assertFalse(give(provider, "token-1", Other, now + 2h));
+        assertTrue(give(provider, "token-1", Mark, now + 2h));
+        assertEq(("token-0", "token-1"), (client.getToken(), new_client.getToken()));
+        # after a refused one, the old client goes on
+        assertEq("sign-in", change(provider, client, Other));
+        assertTrue(give(provider, "token-2", Mark, now + 3h));
+        assertEq(("token-0", "token-2"), (client.getToken(), new_client.getToken()));
+        # a client that gets a token directly takes it, whenever it expires, unless the caller asks to keep a newer one
+        assertTrue(client.updateToken("Bearer", "direct", NOTHING, now + 30m));
+        assertEq("direct", client.getToken());
+        assertTrue(client.updateToken("Bearer", "late", NOTHING, now + 10m, True));
+        assertEq("direct", client.getToken());
+        assertTrue(client.updateToken("Bearer", "late", NOTHING, now + 10m, False));
+        assertEq("late", client.getToken());
+    }
+
+    twoProvidersTest(bool io) {
+        # with a client each
+        list<object> clients = (newClient(io), newClient(io));
+        list<object> providers = map new RestProvider($1), clients;
+        providers[0].setConnectionSignIn(Mark);
+        providers[1].setConnectionSignIn(Other);
+        assertEq((True, False), (map give($1, "token-1", Mark), providers));
+        assertEq(("token-1", "token-0"), (map $1.getToken(), clients));
+        assertEq((False, True), (map give($1, "token-2", Other), providers));
+        assertEq(("token-1", "token-2"), (map $1.getToken(), clients));
+
+        # with the same client, and so with the same mark
+        object client = newClient(io);
+        providers = (new RestProvider(client), new RestProvider(client));
+        map $1.setConnectionSignIn(Mark), providers;
+        assertEq((True, True), (map give($1, "token-1", Mark), providers));
+        assertEq("token-1", client.getToken());
+        assertEq((False, False), (map give($1, "token-2", Other), providers));
+        assertEq("token-1", client.getToken());
+    }
+
+    #! One provider of each kind: with a webhook, a position, a time, and one that has no REST client
+    moduleTokenTest() {
+        date now = now_us();
+        hash<auto> opts = {"url": "http://127.0.0.1:1", "token": "token-0", "oauth2_token_expiry": now + 1h};
+        hash<string, code> calls = {
+            "webhook": list<object> sub () {
+                GitHubRestClient::GitHubRestClientIo client(opts);
+                return (new GitHubDataProvider::GitHubNewIssueDataProvider(client, {"owner": "o", "repo": "r"}),
+                    client);
+            },
+            "position": list<object> sub () {
+                OneDriveRestClient::OneDriveRestClientIo client(opts);
+                return (new OneDriveDataProvider::OneDriveWatchChangesDataProvider(client), client);
+            },
+            "time": list<object> sub () {
+                ApolloRestClient::ApolloRestClientIo client(opts + {
+                    "oauth2_client_id": "id",
+                    "oauth2_client_secret": "secret",
+                });
+                return (new ApolloDataProvider::ApolloWatchContactsCreatedDataProvider(client), client);
+            },
+            "IMAP": list<object> sub () {
+                ImapClient::ImapClient client("imaps://127.0.0.1:1", {"username": "user1", "token": "token-0"});
+                return (new ImapClientDataProvider::ImapMessageWatchDataProvider(client), client);
+            },
+        };
+        foreach hash<auto> call in (calls.pairIterator()) {
+            list<object> l = call.value();
+            object provider = l[0];
+            object client = l[1];
+            assertFalse(give(provider, "token-1", NOTHING, now + 2h), call.key);
+            assertFalse(give(provider, "token-1", Mark, now + 2h), call.key);
+            provider.setConnectionSignIn(Mark);
+            foreach *string mark in ((NOTHING, Other)) {
+                foreach date expiry in ((now + 30m, now + 2h)) {
+                    assertFalse(give(provider, "token-1", mark, expiry), call.key);
+                }
+            }
+            assertEq("token-0", client.getToken(), call.key);
+            # the IMAP provider knows the time of a token only if it got it with this call
+            assertTrue(give(provider, "token-0", Mark, now + 1h), call.key);
+            assertTrue(give(provider, "late", Mark, now + 30m), call.key);
+            assertEq("token-0", client.getToken(), call.key);
+            assertTrue(give(provider, "token-1", Mark, now + 2h), call.key);
+            assertEq("token-1", client.getToken(), call.key);
+            assertEq("sign-in", change(provider, client, Other), call.key);
+        }
+    }
+
+    private auto getMemberValue(object obj, string cls, string member) {
+        return cast<Reflection::NormalMember>(Reflection::Class::forName(cls).getMember(member)).getValue(obj);
+    }
+
+    ownMethodTest() {
+        Program tenant = newTenant();
+        TmpDir one();
+        TmpDir two();
+        code dir = Dir sub (string path) {
+            Dir d();
+            d.chdir(path);
+            return d;
+        };
+        OfflineWsClient ws_first();
+        OfflineWsClient ws_second();
+        hash<auto> mg_opts = {"apikey": "test-api-key", "api_domain": "mg.example.com", "url": "http://127.0.0.1:1"};
+        MailgunRestClient::MailgunRestClientIo mg_first(mg_opts);
+        MailgunRestClient::MailgunRestClientIo mg_second(mg_opts);
+        FtpServer ftp_server(0, 0, "127.0.0.1");
+        on_exit {
+            ftp_server.shutdown();
+        }
+        string ftp_url = "ftp://user:pass@127.0.0.1:" + ftp_server.getPort();
+        FtpClient ftp_second(ftp_url);
+        # each entry: a call that makes the provider, the other client, and a call that returns what the provider uses
+        hash<auto> rows = {
+            "FilePoller": {
+                "make": object sub () { return new FilePoller::FileDelayedPollerDataProvider({"path": one.path}); },
+                "client": dir(two.path),
+                "refusal": "PERMISSION-DENIED",
+                "value": auto sub (object p) {
+                    return getMemberValue(getMemberValue(p, "FilePoller::FilePollerDataProviderBase", "poller"),
+                        "FilePoller::FilePoller", "path");
+                },
+            },
+            "FtpPoller": {
+                "make": object sub () { return new FtpPoller::FtpPollerDataProvider({"url": ftp_url}); },
+                "client": ftp_second,
+                "value": auto sub (object p) {
+                    object poller = getMemberValue(p, "FtpPoller::FtpPollerDataProviderBase", "poller");
+                    # the polling thread takes over the new client with its next poll
+                    return get_object_unique_hash(getMemberValue(poller, "FtpPoller::FtpPoller", "new_ftp")
+                        ?? getMemberValue(poller, "FtpPoller::FtpPoller", "ftp"));
+                },
+            },
+            "WebSocketClient": {
+                "make": object sub () { return new WsProvider(ws_first); },
+                "client": ws_second,
+                "value": auto sub (object p) { return get_object_unique_hash(p.getClient()); },
+            },
+            "Mailgun": {
+                "make": object sub () { return new MailgunDataProvider::MailgunDataProvider(mg_first); },
+                "client": mg_second,
+                "value": auto sub (object p) { return get_object_unique_hash(p.getRestClient()); },
+            },
+        };
+        foreach hash<auto> row in (rows.pairIterator()) {
+            hash<auto> r = row.value;
+            object provider = r.make();
+            auto before = r.value(provider);
+            # the call of a sandbox that does not own the provider is no begin of a change
+            assertEq(r.refusal ?? "SANDBOX-OBJECT-ACCESS-ERROR", tenant.callFunction("change", provider, r.client),
+                row.key);
+            assertEq(before, r.value(provider), row.key);
+            provider.setConnectionSignIn(Mark);
+            assertEq("sign-in", change(provider, r.client, Other), row.key);
+            assertEq("sign-in", change(provider, r.client), row.key);
+            # compared before the type of the client
+            assertEq("sign-in", change(provider, new Mutex(), Other), row.key);
+            assertEq(before, r.value(provider), row.key);
+            assertEq("ok", change(provider, r.client, Mark), row.key);
+            assertNeq(before, r.value(provider), row.key);
+
+            # a provider without a mark
+            provider = r.make();
+            before = r.value(provider);
+            assertEq("sign-in", change(provider, r.client, Mark), row.key);
+            assertEq(before, r.value(provider), row.key);
+            assertThrows("CONNECTION-SIGN-IN-ERROR", \provider.setConnectionSignIn(), Mark, row.key);
+            assertEq("ok", change(provider, r.client), row.key);
+            assertNeq(before, r.value(provider), row.key);
+        }
+    }
+
+    reasonOrderTest() {
+        list<string> reasons = (UCUR_CLIENT, UCUR_POSITION, UCUR_WEBHOOK, UCUR_SIGN_IN);
+        assertEq(UCUR_SIGN_IN, AbstractDataProvider::selectUpdateConnectionUnsupportedReason(reasons));
+        assertEq(UCUR_SIGN_IN, AbstractDataProvider::selectUpdateConnectionUnsupportedReason(reverse(reasons)));
+    }
+
+    #! A caller that gives a text for the sign-in reaches the comparison also if the class has the older method
+    oldMethodTest() {
+        object first = newClient(True);
+        object second = newClient(True);
+        foreach bool event_source in ((False, True)) {
+            OldProvider provider(first, event_source);
+            assertEq(event_source, provider.supportsObservable());
+            provider.setConnectionSignIn(Mark);
+            assertEq("sign-in", change(provider, second, Other));
+            assertEq("sign-in", change(provider, second, ""));
+            assertEq(get_object_unique_hash(first), get_object_unique_hash(provider.client));
+            # an event source is refused, and so made anew, until its class implements the new method
+            assertEq(event_source ? "client" : "ok", change(provider, second, Mark));
+            assertEq(get_object_unique_hash(first), get_object_unique_hash(provider.client));
+        }
+        # an empty text stands for a sign-in that is not known
+        SwapProvider provider(first);
+        assertEq("sign-in", change(provider, second, ""));
+        provider = new SwapProvider(first);
+        provider.setConnectionSignIn(Mark);
+        assertEq("sign-in", change(provider, second, ""));
+        assertFalse(give(provider, "token-1", ""));
+        provider = new SwapProvider(first);
+        assertFalse(give(provider, "token-1", ""));
+    }
+
+    copyTest() {
+        object client = newClient(True);
+        SwapProvider provider(client);
+        provider.setConnectionSignIn(Mark);
+        SwapProvider changed(client);
+        assertEq("ok", change(changed, client));
+        hash<string, object> copies = {
+            "copy": provider.copy(),
+            "deserialized": cast<object>(Serializable::deserialize(provider.serialize())),
+            "copy after a change": changed.copy(),
+        };
+        foreach hash<auto> i in (copies.pairIterator()) {
+            object copy = i.value;
+            copy.client = client;
+            assertFalse(give(copy, "token-1", Mark), i.key);
+            # it gets one of its own, and that of the original is still the same
+            copy.setConnectionSignIn(Other);
+            assertEq("sign-in", change(copy, client, Mark), i.key);
+            assertEq("ok", change(copy, client, Other), i.key);
+            assertFalse(give(provider, "token-1", Other), i.key);
+        }
+        assertEq("token-0", client.getToken());
+        assertTrue(give(provider, "token-1", Mark));
+        assertEq("token-1", client.getToken());
+    }
+
+    hiddenTest() {
+        object client = newClient(True);
+        SwapProvider provider(client);
+        provider.setConnectionSignIn(Mark);
+        TestAppender appender();
+        Logger logger("sign-in", LoggerLevel::getLevelAll());
+        logger.addAppender(appender);
+        provider.setLogger(logger);
+        client.setLogger(logger);
+        assertTrue(give(provider, "token-1", Mark));
+        assertFalse(give(provider, "token-2", Other));
+        assertEq("sign-in", change(provider, client, Other));
+        assertEq("ok", change(provider, client, Mark));
+        *hash<ExceptionInfo> error;
+        try {
+            provider.setConnectionSignIn(Mark);
+        } catch (hash<ExceptionInfo> ex) {
+            error = ex;
+        }
+        assertEq("CONNECTION-SIGN-IN-ERROR", error.err);
+        logger.info("the logger works");
+        assertNeq(-1, appender.text.find("the logger works"));
+        hash<string, string> texts = {
+            "info": sprintf("%y", provider.getInfo()),
+            "info as a hash": sprintf("%y", provider.getInfoAsData()),
+            "serialized": provider.serialize().toHex(),
+            "object": sprintf("%y %n %N", provider, provider, provider),
+            "members": sprintf("%y", map {$1.key: $1.value}, provider.pairIterator()),
+            "exception": sprintf("%y %y", error.desc, error.arg),
+            "log": appender.text,
+        };
+        foreach hash<auto> i in (texts.pairIterator()) {
+            foreach string mark in ((Mark, Other)) {
+                assertEq(-1, i.value.find(mark), i.key);
+                assertEq(-1, i.value.find(binary(mark).toHex()), i.key);
+            }
+        }
+    }
+
+    #! Returns a sandboxed Program that calls methods of the providers it is given
+    private Program newTenant() {
+        Program tenant(PO_NEW_STYLE | PO_NO_CHILD_PO_RESTRICTIONS);
+        tenant.parse("
+string sub call(object p, string method, auto arg) {
+    try {
+        call_object_method(p, method, arg);
+        return 'ok';
+    } catch (hash<ExceptionInfo> ex) {
+        return ex.err;
+    }
+}
+string sub change(object p, object c) {
+    try {
+        p.updateConnectionObjects(c, c);
+        return 'ok';
+    } catch (hash<ExceptionInfo> ex) {
+        return ex.err;
+    }
+}", "tenant");
+        SandboxManager sm();
+        sm.setIsolationDomain("tenant-1");
+        tenant.setSandboxManager(sm);
+        return tenant;
+    }
+
+    ownerTest() {
+        Program tenant = newTenant();
+        object client = newClient(True);
+        SwapProvider provider(client);
+        assertEq("SANDBOX-OBJECT-ACCESS-ERROR",
+            tenant.callFunction("call", provider, "setConnectionSignIn", Other));
+        # a refused call does not count as the begin of a change; ownMethodTest() has the classes with their own method
+        assertEq("SANDBOX-OBJECT-ACCESS-ERROR", tenant.callFunction("change", provider, client));
+        provider.setConnectionSignIn(Mark);
+        assertTrue(give(provider, "token-1", Mark));
+        assertEq("token-1", client.getToken());
+    }
+}
+
+#! A provider with a REST client, with the method of the module RestSchemaDataProvider
+class RestProvider inherits RestSchemaDataProvider::RestSchemaDataProviderCommon {
+    constructor(RestClient::AbstractRestClient rest) : RestSchemaDataProviderCommon(rest) {
+    }
+
+    string getName() {
+        return "rest";
+    }
+
+    private hash<DataProviderInfo> getStaticInfoImpl() {
+        return <DataProviderInfo>{"name": "rest", "type": "RestProvider"};
+    }
+}
+
+class TestAppender inherits Logger::LoggerAppenderWithLayout {
+    public {
+        string text = "";
+    }
+
+    constructor() : LoggerAppenderWithLayout("test", new Logger::LoggerLayoutPattern("%m%n")) {
+        open();
+    }
+
+    processEventImpl(int type, auto params) {
+        if (type == EVENT_LOG) {
+            text += string(params);
+        }
+    }
+}

@@ -257,7 +257,9 @@ public class BlindIndex {
     }
 
     #! Parses a blind index token
-    /** @param token the token to parse
+    /** A token has one spelling only, the one that index() returns; any other is malformed.
+
+        @param token the token to parse
 
         @return the parsed token
 
@@ -265,7 +267,8 @@ public class BlindIndex {
         unsupported version
     */
     static hash<BlindIndexToken> parseToken(string token) {
-        list<auto> parts = split(BLIND_INDEX_SEPARATOR, token);
+        # a separator at the end gives an empty field, so that such a token has too many fields
+        list<string> parts = split(BLIND_INDEX_SEPARATOR, token, False, True);
         if (parts.size() != 3) {
             throw "QORE-CRYPTO-BLIND-INDEX-ERROR",
                 sprintf("blind index token %y is malformed; expecting "
@@ -273,21 +276,22 @@ public class BlindIndex {
         }
 
         string version_str = parts[0];
-        if (!(version_str =~ /^[0-9]+$/)) {
+        if (!(version_str =~ /\A[0-9]+\z/)) {
             throw "QORE-CRYPTO-BLIND-INDEX-ERROR",
                 sprintf("blind index token %y has a non-numeric version", token);
         }
         int version = version_str.toInt();
-        if (version != BLIND_INDEX_VERSION) {
+        # the text is compared as well: "01" is no other spelling of the version
+        if (version != BLIND_INDEX_VERSION || version_str != version.toString()) {
             throw "QORE-CRYPTO-BLIND-INDEX-ERROR",
-                sprintf("unsupported blind index token version %d in token %y", version, token);
+                sprintf("unsupported blind index token version %s in token %y", version_str, token);
         }
 
         string key_id = parts[1];
         BlindIndex::validateKeyId(key_id);
 
         string index_hex = parts[2];
-        if (!(index_hex =~ /^[0-9a-f]+$/)) {
+        if (!(index_hex =~ /\A[0-9a-f]+\z/)) {
             throw "QORE-CRYPTO-BLIND-INDEX-ERROR",
                 sprintf("blind index token %y does not carry a lowercase hex index", token);
         }
