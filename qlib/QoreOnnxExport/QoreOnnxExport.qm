@@ -58,18 +58,19 @@ module QoreOnnxExport {
     |@ref Qore::ML::StandardScaler "StandardScaler"|<code>Sub</code> → <code>Div</code>|Feature normalization
     |@ref Qore::ML::MinMaxScaler "MinMaxScaler"|<code>Sub</code> → <code>Div</code> → <code>Mul</code> → <code>Add</code>|Range scaling
     |@ref Qore::ML::Imputer "Imputer"|<code>IsNaN</code> → <code>Where</code>|Missing value replacement
-    |@ref Qore::ML::LinearRegression "LinearRegression"|<code>MatMul</code> → <code>Add</code>|Linear prediction
+    |@ref Qore::ML::LinearRegression "LinearRegression"|[<code>Sub</code> → <code>Div</code> →] <code>MatMul</code> → <code>Add</code>|Linear prediction (with optional normalization)
     |@ref Qore::ML::LogisticRegression "LogisticRegression"|<code>MatMul</code> → <code>Add</code> → <code>Sigmoid</code>/<code>Softmax</code>|Classification
     |@ref Qore::ML::PCA "PCA"|<code>Sub</code> [→ <code>Div</code>] → <code>MatMul</code>|Dimensionality reduction
     |@ref Qore::ML::KMeans "KMeans"|Distance computation → <code>ArgMin</code>|Cluster assignment
     |@ref Qore::ML::DecisionTree "DecisionTree"|<code>TreeEnsembleClassifier</code> or <code>TreeEnsembleRegressor</code>|Classification and regression
-    |@ref Qore::ML::RandomForest "RandomForest"|<code>TreeEnsembleClassifier</code> or <code>TreeEnsembleRegressor</code>|Ensemble with averaging
-    |@ref Qore::ML::GradientBoostedTrees "GradientBoostedTrees"|<code>TreeEnsembleRegressor</code> → <code>Sigmoid</code>/<code>Softmax</code>|Boosted ensemble with post-processing
+    |@ref Qore::ML::RandomForest "RandomForest"|<code>TreeEnsembleClassifier</code> or <code>TreeEnsembleRegressor</code>|Ensemble (averaging for regression)
+    |@ref Qore::ML::GradientBoostedTrees "GradientBoostedTrees"|<code>TreeEnsembleRegressor</code> [→ <code>Sigmoid</code>/<code>Softmax</code>]|Boosted ensemble (with post-processing for classification)
     |@ref Qore::ML::IsolationForest "IsolationForest"|<code>TreeEnsembleRegressor</code> → score|Anomaly detection
 
-    @note All tensor data is exported as \c float (32-bit). Qore ML models use
-    \c double (64-bit) internally, so there is a minor precision reduction in the
-    exported model. This is standard practice for ML model interchange.
+    @note All floating-point tensor data (model weights and numeric inputs/outputs)
+    is exported as \c float (32-bit), while integer label/index tensors use \c int64.
+    Qore ML models use \c double (64-bit) internally, so there is a minor precision
+    reduction in the exported model. This is standard practice for ML model interchange.
 
     @par Example: Export to binary
     @code{.py}
@@ -91,13 +92,14 @@ QoreOnnxExport::OnnxExporter::exportToFile(lr, "model.onnx");
 
     @par Example: Export and reload with OnnxModel
     @code{.py}
+%requires QoreOnnxExport
 %requires ml
 # Export
 QoreOnnxExport::OnnxExporter::exportToFile(lr, "/tmp/model.onnx");
 
 # Load with ONNX Runtime (if available)
 ML::OnnxModel onnx_model("/tmp/model.onnx");
-list<auto> predictions = onnx_model.predict(test_X);
+hash<auto> result = onnx_model.run({"X": test_X});
     @endcode
 
     @section qoreonnxexportrelnotes QoreOnnxExport Module Release Notes
