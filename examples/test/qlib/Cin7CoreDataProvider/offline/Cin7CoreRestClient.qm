@@ -1,7 +1,6 @@
 # -*- mode: qore; indent-tabs-mode: nil -*-
 # Test-only offline transport module for Cin7CoreDataProvider unit tests. No service is contacted.
 
-
 %requires RestClient
 %requires RestClientIo
 
