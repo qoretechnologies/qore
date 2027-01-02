@@ -1,7 +1,6 @@
 #!/usr/bin/env qore
 # SPDX-License-Identifier: MIT
 # test-exec-mode: children - the example tests each run in AST and IR child interpreters
-# test-platform: macos - build, stage and load an external binary module with the platform linker
 
 %requires FsUtil
 %requires ../ExecModeHarness.qm
