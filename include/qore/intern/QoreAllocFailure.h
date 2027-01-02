@@ -205,20 +205,28 @@ DLLLOCAL inline void qore_dbg_closure_creation_fail_point() {
     }
 }
 
-//! Makes the \a n th step that can fail of the creation of a reference or of a typed container by a JIT/AOT runtime
+//! Makes the \a n th step that can fail of the creation of a value by a JIT/AOT runtime
 //! helper that follows in the current thread fail with std::bad_alloc (debug builds only; qore#8958): the creation of
 //! a parse, local or member hash reference, with each of the nodes that it makes before the reference exists; the
-//! construction of a hashdecl, complex hash, complex list or complex buffer; 0 disarms it
+//! construction of a hashdecl, complex hash, complex list or complex buffer; fixed integer formatting, type names and
+//! conversion to a number, date constants, exact string append and hash reservation; 0 disarms it
 DLLLOCAL void qore_dbg_fail_rt_helper_creation(int64 n);
 //! true if the debug hook armed with qore_dbg_fail_rt_helper_creation() makes this step fail
 DLLLOCAL bool qore_dbg_rt_helper_creation_fails();
-//! a step of the creation of a reference or of a typed container by a runtime helper that can fail: throws
+//! a step of the creation of a value by a runtime helper that can fail: throws
 //! std::bad_alloc if the debug hook armed with qore_dbg_fail_rt_helper_creation() makes it fail (qore#8958)
 DLLLOCAL inline void qore_dbg_rt_helper_creation_fail_point() {
     if (qore_dbg_rt_helper_creation_fails()) {
         throw std::bad_alloc();
     }
 }
+
+//! Makes the \a n th push of a value on a list by the runtime helper of native code that follows in the current thread
+//! throw std::bad_alloc (debug builds only; qore#7466): the helper has no handler, as its own operations raise the
+//! exception without one, so that the process ends at the boundary of the native code; 0 disarms it
+DLLLOCAL void qore_dbg_fail_rt_helper_unhandled(int64 n);
+//! true if the debug hook armed with qore_dbg_fail_rt_helper_unhandled() makes this step fail
+DLLLOCAL bool qore_dbg_rt_helper_unhandled_fails();
 
 //! Makes the \a n th DGC allocation in customDeref()/RSet/RSetHelper/RSetDerefHelper/deleteOrDefer() that follows in
 //! the current thread fail with std::bad_alloc (debug builds only; qore#9057); 0 disarms it

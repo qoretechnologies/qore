@@ -268,11 +268,8 @@ int64_t qore_rt_has_exception(ExceptionSink* xsink);
 //! Native IR/JIT/AOT lowering must not execute arbitrary AST expressions.
 uint64_t qore_rt_invoke_expr(uint64_t expr_bits, ExceptionSink* xsink);
 
-//! Create a QoreStringNode from a C string and return as NaN-boxed QoreValue.
-uint64_t qore_rt_make_string(const char* str);
-
-//! Create a QoreStringNode from string bytes and return as NaN-boxed QoreValue.
-uint64_t qore_rt_make_string_len(const char* str, uint64_t len);
+//! Creates a literal, returning NOTHING with an exception on allocation failure (qore#8958)
+uint64_t qore_rt_make_string_len_v2(const char* str, uint64_t len, ExceptionSink* xsink);
 
 //! A constant hash key of AOT code that is not ASCII text, which the image converts to the process encoding (qore#6840)
 /** qcc compiles in UTF-8, while a compiled program runs in the default encoding of its process, in which the keys of
@@ -303,8 +300,9 @@ struct QoreAotKeySlot {
     @return the key; never nullptr
 */
 const char* qore_rt_aot_key(QoreAotKeySlot* slot, ExceptionSink* xsink);
-//! As qore_rt_make_string_len() for ASCII text: the string has its ASCII prefix known (qore#6625)
-uint64_t qore_rt_make_ascii_string_len(const char* str, uint64_t len);
+
+//! Creates an ASCII literal, returning NOTHING with an exception on allocation failure (qore#8958)
+uint64_t qore_rt_make_ascii_string_len_v2(const char* str, uint64_t len, ExceptionSink* xsink);
 
 //! Execute a backquote command and return stdout as a NaN-boxed string.
 uint64_t qore_rt_backquote(const char* cmd, ExceptionSink* xsink);
@@ -523,6 +521,17 @@ struct QoreValueLayout {
     uint32_t object_status_offset;
     //! the status of a deleted object
     int32_t deleted_status;
+    //! the byte offset of qore_list_private::length (a size_t), which the inline size of a list reads
+    /** AOT code of format v67 (QORE_AOT_LIST_LENGTH_OFFSET_VERSION) and later reads this field; the format number
+        covers it, as a libqore of an earlier format has no such field
+    */
+    uint32_t list_length_offset;
+    //! the byte offset of qore_list_private::entry (the address of the values), which the inline element read of a
+    //! list reads
+    /** AOT code of format v67 (QORE_AOT_LIST_LENGTH_OFFSET_VERSION) and later reads this field, as it does
+        list_length_offset
+    */
+    uint32_t list_entry_offset;
 };
 
 //! The layout read by AOT code (see QoreValueLayout); filled by qore_init_value_layout()
@@ -698,13 +707,14 @@ void qore_rt_sync_local(LocalVar* var, uint64_t value);
 //! Returns an owned value: a new weak-reference node for supported weak types,
 //! or an extra reference to unsupported node values.  \a source is the operand of the assignment, which the statement
 //! holds: if it is a weak reference that code that a sandbox governs made, the new one is recorded as such (qore#9599).
-uint64_t qore_rt_make_weak_value_from(uint64_t value, uint64_t source, ExceptionSink* xsink);
+//! \a container gets the value that the weak reference designates, owned by the caller: for a list or a hash, the
+//! container that qore_weak_source_container() gives (qore#7318); decided on and designated in one call (qore#9670).
+uint64_t qore_rt_make_designated_weak_value(uint64_t value, uint64_t source, uint64_t* container, ExceptionSink* xsink);
 
 //! Convert an object/hash/list value to the opaque representation for opaque assignment.
 //! Returns an owned value: an opaque reference (which owns its target) for supported types,
 //! or an extra reference to unsupported node values.
 uint64_t qore_rt_make_opaque_value(uint64_t value, ExceptionSink* xsink);
-uint64_t qore_rt_weak_source_container(uint64_t value, ExceptionSink* xsink);
 uint64_t qore_rt_weak_share_copy(uint64_t value, ExceptionSink* xsink);
 uint64_t qore_rt_weak_share_copy_store(uint64_t value, uint64_t held, ExceptionSink* xsink);
 uint64_t qore_rt_take_store_value(uint64_t value, uint64_t* slot_a, uint64_t* slot_b);
@@ -832,6 +842,12 @@ uint64_t qore_rt_strip_plain_container_param(uint64_t value, int32_t is_list, Ex
 //! it): returns NOTHING if the argument is bound as it is, otherwise the copy with a reference that the entry owns
 //! (qore#8015)
 uint64_t qore_rt_strip_plain_borrowed_param(uint64_t value, int32_t is_list, ExceptionSink* xsink);
+
+#ifdef DEBUG
+//! Asserts that a list or a hash given to a parameter with a declared element type by a call that does not check its
+//! arguments has this type
+void qore_rt_dbg_check_fast_entry_param(const QoreTypeInfo* ti, uint64_t value);
+#endif
 
 //! As qore_rt_load_local(), except that a reference held by the variable is returned itself
 uint64_t qore_rt_load_local_raw(LocalVar* var, ExceptionSink* xsink);
@@ -1025,7 +1041,12 @@ uint64_t qore_rt_make_hash_const_keys_3_unique_auto_throwing(const char* key0,
     uint64_t val2, ExceptionSink* xsink);
 
 //! Convert an assigned native integer to a referenced string without boxing it first.
-uint64_t qore_rt_int_to_string(int64_t value);
+/** @return NOTHING with an exception raised on allocation failure (qore#8958)
+*/
+uint64_t qore_rt_int_to_string_v2(int64_t value, ExceptionSink* xsink);
+
+//! Converts a boxed value to a string, returning NOTHING with an exception on allocation failure (qore#8958)
+uint64_t qore_rt_to_string_v2(uint64_t val_bits, ExceptionSink* xsink);
 
 //! Return the byte and character length of an integer's decimal string form.
 int64_t qore_rt_int_to_string_measure(int64_t value);
@@ -1139,17 +1160,25 @@ uint64_t qore_rt_list_push_in_place_throwing(uint64_t list_bits, uint64_t val_bi
 
 //! Push an exact native scalar to a fresh assigned list without repeated type validation.
 //! The compiler must prove that the list is valid, exclusively owned, and has the matching element type.
-uint64_t qore_rt_list_push_float_in_place_unchecked(uint64_t list_bits, double value);
-uint64_t qore_rt_list_push_bool_in_place_unchecked(uint64_t list_bits, int64_t value);
+/** @return the unchanged borrowed list bits, or NOTHING with an exception raised on allocation failure (qore#8958)
+*/
+uint64_t qore_rt_list_push_float_in_place_unchecked_v2(uint64_t list_bits,
+        double value, ExceptionSink* xsink);
+
+//! Pushes a native bool into a fresh list, returning NOTHING on allocation failure (qore#8958)
+uint64_t qore_rt_list_push_bool_in_place_unchecked_v2(uint64_t list_bits,
+        int64_t value, ExceptionSink* xsink);
 
 //! Append an exact native integer to a proven fresh, assigned list<int>.
 /** @param list_bits borrowed list; the compiler proves exclusive ownership and exact element type
     @param value full-width signed integer, not NaN-boxed bits
-    @return the unchanged borrowed list bits; the list owns the appended value
+    @return the unchanged borrowed list bits; the list owns the appended value; NOTHING with an exception raised on
+    allocation failure (qore#8958)
     @note This does not replace copy-on-write or type checks for unproven lists.  AOT native code references it weakly
     (see design/module-api-version.md).
 */
-uint64_t qore_rt_list_push_int_in_place_unchecked_v1(uint64_t list_bits, int64_t value);
+uint64_t qore_rt_list_push_int_in_place_unchecked_v2(uint64_t list_bits,
+        int64_t value, ExceptionSink* xsink);
 
 // --- Statement execution helpers ---
 
@@ -1738,8 +1767,10 @@ uint64_t qore_rt_vrn_construct(const VarRefNewObjectNode* vrn, ExceptionSink* xs
 //! Set a key-value pair in a hash (for hash map loops)
 void qore_rt_hash_set_key_value(uint64_t hash_bits, uint64_t key_bits, uint64_t value_bits,
     ExceptionSink* xsink);
-//! Reserves storage in a newly constructed hash for a nonnegative capacity hint.
-void qore_rt_hash_reserve(uint64_t hash_bits, int64_t capacity);
+//! Reserves storage in a newly constructed hash for a nonnegative capacity hint
+/** Raises an exception on allocation failure (qore#8958)
+*/
+void qore_rt_hash_reserve_v2(uint64_t hash_bits, int64_t capacity, ExceptionSink* xsink);
 
 // --- Reverse iterator creation helper ---
 
@@ -2058,6 +2089,9 @@ uint64_t qore_rt_list_int_sprintf_join(uint64_t separator, uint64_t list, uint64
 //! Format one boxed integer according to compiler-validated fixed %d metadata.
 uint64_t qore_rt_sprintf_int_fixed(uint64_t literal, uint64_t value, int64_t metadata);
 
+//! Formats an integer, returning NOTHING with an exception on allocation failure (qore#8958)
+uint64_t qore_rt_sprintf_int_fixed_v2(uint64_t literal, uint64_t value, int64_t metadata, ExceptionSink* xsink);
+
 //! Append a string value in place when the left string has one owner, or copy it otherwise.
 uint64_t qore_rt_string_append_cow(uint64_t left, uint64_t right, ExceptionSink* xsink);
 
@@ -2267,10 +2301,12 @@ uint64_t qore_rt_list_get_value_noref_held(uint64_t list_val, int64_t index, uin
         ExceptionSink* xsink);
 
 //! Append a value of a list declared as \c list<string>; the type of the list follows a value of another type
-void qore_rt_list_append_exact(uint64_t list_bits, uint64_t value_bits);
+/** @return 0, or -1 if memory cannot be allocated, with the exception raised (qore#8958)
+*/
+int32_t qore_rt_list_append_exact_v2(uint64_t list_bits, uint64_t value_bits,
+        ExceptionSink* xsink);
 
 //! Create a list with pre-allocated capacity; returns NaN-boxed QoreListNode*.
-uint64_t qore_rt_create_sized_list(int64_t capacity, ExceptionSink* xsink);
 uint64_t qore_rt_create_sized_list_typed(int64_t capacity, const QoreTypeInfo* element_type, ExceptionSink* xsink);
 uint64_t qore_rt_create_sized_list_by_type_path(int64_t capacity, const char* element_type_path,
         ExceptionSink* xsink);
@@ -3233,8 +3269,14 @@ uint64_t qore_rt_pseudo_string_to_int_noguard(uint64_t val_bits, ExceptionSink* 
 //! Fast pseudo-method helper: type()/typename() returns the runtime type name.
 uint64_t qore_rt_pseudo_type(uint64_t val_bits);
 
+//! Returns the name of the type, returning NOTHING with an exception on allocation failure (qore#8958)
+uint64_t qore_rt_pseudo_type_v2(uint64_t val_bits, ExceptionSink* xsink);
+
 //! Fast pseudo-method helper: <value>::toNumber().
 uint64_t qore_rt_pseudo_toNumber(uint64_t val_bits);
+
+//! Converts the value to a number, returning NOTHING with an exception on allocation failure (qore#8958)
+uint64_t qore_rt_pseudo_toNumber_v2(uint64_t val_bits, ExceptionSink* xsink);
 
 //! Name-based dot-eval method call that consumes caller-owned temporary argument cleanup slots.
 uint64_t qore_rt_dot_eval_method_by_name_consume_args(uint64_t base_bits, const char* method_name,

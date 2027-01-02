@@ -277,7 +277,9 @@ public class WeakContainerLoopsTest inherits QUnit::Test {
     }
 
     #! no weak reference exists when the loop starts, and its code makes one from the value of a method
-    /** A container that had a weak reference before is designated again as it is, also if the loop holds it
+    /** The loop's code first makes a weak reference from the member, which gets a list or hash of its own then, as the
+        loop holds the one that it had; the value of the method is the member's, and is designated as it is.  The loop
+        walks what it was given
     */
     designatedAgainTest() {
         list<auto> all = map "e" + $1, xrange(1, Count + 1);
@@ -389,12 +391,14 @@ public class WeakContainerLoopsTest inherits QUnit::Test {
     }
 
     private int removeFirstOfValue() {
+        auto w0 := m.l;
         auto w := getValue("l");
         splice w, 0, 1;
         return 0;
     }
 
     private removeKeyOfValue(string k) {
+        auto w0 := m.h;
         auto w := getValue("h");
         remove w{k};
     }

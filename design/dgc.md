@@ -1648,6 +1648,50 @@ the tag is still in hand where the decision is made. **A new traversal site must
 or it will follow opaque edges and silently undo the feature** — silently, because following the edge
 is not incorrect, merely slow, so nothing fails.
 
+### Weak references to what lies behind an opaque reference
+
+The scan count of a list or a hash counts what a scan follows, so it does not cover what the container holds through
+an opaque reference. For the collector this is the point of the operator. The walks that look for the lists and hashes
+that weak references designate, so that code that reads a value without a lock gets a copy of them
+(`qore_weak_graph_designated()` and `qore_weak_detach_value()` in `lib/AbstractQoreNode.cpp`), leave out a container
+with a scan count of zero, and would miss a target behind an opaque reference.
+
+`qore_weak_behind_opaque` (`include/qore/intern/QoreLibIntern.h`) is therefore set, once for the process, before a list
+or a hash that is or was the target of a weak reference comes to lie behind an opaque reference; from then on these
+walks leave nothing out. There are three ways to it:
+
+- an opaque reference is made to a value that is or holds such a container (`QoreValue::makeOpaqueHash()`,
+  `QoreValue::makeOpaqueList()`, also for a copy that keeps the kind of the reference)
+- a weak reference is made from an lvalue whose path crosses or ends at an opaque reference
+  (`LValueHelper::pinWeakSource()`, `qore_ir_unique_container()`)
+- an operation on such an lvalue stores a value that holds one (`LValueHelper::noteBehindOpaque()`, and the push in
+  native code)
+
+The value is searched only if a weak reference to a list or a hash was made in the process and the flag is not set, and
+with the scan counts, as nothing behind an opaque reference can be such a target before the flag is set. An operation
+on an lvalue looks at no more than 1000 entries (`LValueHelper::BehindOpaqueEntries`) and sets the flag if there are
+more, so that filling a large registry of objects entry by entry takes no quadratic time; the flag is then set without
+need, which costs time in the walks but is always safe. This makes a push to a list behind an opaque reference about
+3 % slower, and up to 10 % if the process has a weak reference to a list or a hash; no shorter search was found that
+sees every stored value.
+
+A variable does not hold an opaque reference to its value: `QoreLValue` stores the target as an ordinary value, also
+when `@=` assigns the variable, so the stores to an element of a local variable in the IR interpreter and in native
+code need no note. Only a local that the IR interpreter keeps in its own storage can hold a value that it read through
+an opaque reference as it was held; a push is then the one operation that changes it there
+(`qore_rt_list_push_impl()`), and it notes the value.
+
+Once the flag is set, the walks also enter parts of a value that they left out before, so a value that holds a target
+and a part nested so deeply that the stack limit is reached raises the exception for the stack limit.
+
+The flag is not set by the first opaque reference to a list or a hash. `HttpServerAsyncIo` holds the information on
+each connection (`connections{uh} @= ...`) in a hash behind an opaque reference, so every process with an HTTP server
+would lose the short walks, although none of these hashes is the target of a weak reference.
+
+`examples/test/qore/misc/weak-behind-opaque/weak-behind-opaque.qtest` covers each way in every execution mode and in a
+qcc executable. **New code that stores into a list or a hash without `LValueHelper` must call
+`qore_weak_note_behind_opaque()` if the container can be held through an opaque reference.**
+
 ### Ownership and Program tracking
 
 `QoreValue`'s reference-counting paths treat an opaque reference exactly like a pointer value, which
@@ -1734,7 +1778,8 @@ which objects, how much of the graph they walk and whom they wait for.
 
 **Scan accounting** (`QORE_SCAN_STATS=<path>`, read once at startup, so it is enabled for the whole process or not
 at all; when off, a scan costs one branch on a constant and a node one more). Each scan is accounted by the name of
-its root — an object's class name or a closure-bound variable's name — in a fixed table of 1,024 rows claimed
+its root — an object's class name, or `<closure-variable>` for all closure-bound variables, as the collector does
+not keep the names of variables — in a fixed table of 1,024 rows claimed
 without a lock (the last row, `<other>`, collects every root that does not fit). A scan accumulates its counts
 locally and adds them with relaxed atomic operations when it ends, so accounting adds no lock and no shared write
 per node. The columns: scans that ran; scans deferred because the root had real references; scans skipped because

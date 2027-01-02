@@ -1,0 +1,182 @@
+# -*- mode: qore; indent-tabs-mode: nil -*-
+
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+# minimum required Qore version
+%requires qore >= 3.0
+
+%modern
+
+module CallerState {
+    version = "1.0";
+    desc = "library code whose results depend on the state of its caller, for callref-creator-questions.qtest";
+    author = "Qore Technologies, s.r.o.";
+    url = "https://qore.org";
+    license = "MIT";
+    init = sub () { CallerState::Dispatcher::start(); };
+}
+
+public namespace CallerState {
+    #! calls code in a thread that the initialization of the library started, which has no caller
+    public class Dispatcher {
+        public {
+            static Queue q();
+        }
+
+        private:internal {
+            static Counter running();
+        }
+
+        static start() {
+            running.inc();
+            background Dispatcher::run();
+        }
+
+        #! the process does not end before
+        static stop() {
+            q.push(NOTHING);
+            running.waitForZero();
+        }
+
+        private:internal static run() {
+            on_exit running.dec();
+            while (*code c = q.get()) {
+                c();
+            }
+        }
+    }
+
+    #! an object of library code that uses the state that belongs to the calling code
+    public class Stateful {
+        public {
+            #! has the answers of the calls that return nothing
+            Queue answers();
+            #! the timer started last
+            int timer_id = 0;
+            #! called by callBack()
+            *code callback;
+        }
+
+        private:internal {
+            #! the call that is continued
+            CallContext captured;
+        }
+
+        #! starts a timer for the caller
+        string startTimer() {
+            timer_id = AsyncIoController::addTimerDelay(1h, "timer");
+            return "started";
+        }
+
+        #! starts a timer for the caller in a thread
+        string startLaterTimer() {
+            Counter running(1);
+            background sub () { on_exit running.dec(); startTimer(); }();
+            running.waitForZero();
+            return "started";
+        }
+
+        #! starts a timer for the caller in submitted work
+        string startSubmittedTimer() {
+            Counter running(1);
+            AsyncIoController::submitTask(sub () { on_exit running.dec(); startTimer(); });
+            running.waitForZero();
+            return "started";
+        }
+
+        #! keeps the call to be continued
+        nothing capture() {
+            captured = get_call_context();
+        }
+
+        #! returns the ID of the calling Program
+        string getCaller() {
+            return (SandboxManager::getCallerProgramId() ?? "none").toString();
+        }
+
+        #! calls the callback
+        nothing callBack() {
+            callback();
+        }
+
+        #! returns the caller of the call that it continues
+        string getCapturedCaller() {
+            return with_call_context(captured, string sub () { return getCaller(); });
+        }
+
+        #! cancels the timer for the caller
+        string cancelTimer() {
+            return AsyncIoController::cancelTimer(timer_id) ? "cancelled" : "refused";
+        }
+
+        #! writes to the terminal for the caller
+        string useTerminal() {
+            string rv = SandboxManager::isTerminalIoAllowed() ? "allowed" : "not allowed";
+            try {
+                stdout.print("");
+                return rv + ", written";
+            } catch (hash<ExceptionInfo> ex) {
+                return rv + ", " + ex.err;
+            }
+        }
+
+        #! writes to the terminal for the caller in a thread
+        string useTerminalLater() {
+            Queue q();
+            background sub () { q.push(useTerminal()); }();
+            return q.get();
+        }
+
+        #! writes to the terminal for the caller in submitted work
+        string useTerminalSubmitted() {
+            Queue q();
+            AsyncIoController::submitTask(sub () { q.push(useTerminal()); });
+            return q.get();
+        }
+
+        #! stores a value for the calling Program
+        string setValue(string value) {
+            SandboxManager::setProgramCacheValue(self, "key", value);
+            return "stored";
+        }
+
+        #! returns the value stored for the calling Program
+        string getValue() {
+            return SandboxManager::getProgramCacheValue(self, "key") ?? "none";
+        }
+
+        #! returns the numbers of threads that the caller sees
+        string countThreads() {
+            return sprintf("%d listed, %d with stacks", thread_list().size(), get_all_thread_call_stacks().size());
+        }
+
+        #! returns the caller's directory for temporary files
+        string getTempDir() {
+            return basename(SandboxManager::callerTempDir() ?? "none");
+        }
+
+        #! returns the isolation domain of the calling Program and if the caller is sandboxed
+        string getDomain() {
+            return sprintf("%s, %s", SandboxManager::getCallerProgramIsolationDomain() ?? "none",
+                SandboxManager::isCallingCodeSandboxed() ? "sandboxed" : "not sandboxed");
+        }
+
+        #! gives the caller to the queue
+        nothing pushCaller() {
+            answers.push({
+                "id": SandboxManager::getCallerProgramId(),
+                "sandboxed": SandboxManager::isCallingCodeSandboxed(),
+            });
+        }
+
+        #! gives the caller of work that is submitted for the call to the queue
+        nothing pushLaterCaller() {
+            AsyncIoController::submitTask(sub () { pushCaller(); });
+        }
+
+        #! returns the argument
+        auto same(auto value) {
+            return value;
+        }
+    }
+}

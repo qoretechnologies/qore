@@ -126,6 +126,7 @@ host.
 .TP
 .BR \-l ", " \-\-load =\fImodule\fP
 Load a Qore module before parsing sources.
+\fImodule\fP is a name or a path; a source module outside of the module directories is compiled into the executable.
 May be repeated.
 .TP
 .B \-\-stub =\fIfile\fP
@@ -234,6 +235,8 @@ Treat Qore parser warnings as fatal compile errors.
 Inspect embedded Qore AOT metadata in object files, \fB.qmod\fP modules,
 \fB.qo\fP fragments, \fB.qoa\fP archives, or linked AOT executables without
 executing them.
+For an executable, the list "contained modules" names the modules that were compiled into it; it is "(none)" if there
+are none.
 .TP
 .B \-\-dump\-symbols
 With \fB\-\-dump\-info\fP, include an nm-like symbol table view.

@@ -1285,15 +1285,6 @@ bool qore_type_needs_decl_pin(const QoreTypeInfo* ti) {
     return qore_type_names_user_decl(ti, 0);
 }
 
-bool qore_match_common_type_pinned(const QoreTypeInfo*& ctype, const QoreTypeInfo* ntype, QoreTypeDeclPin& pin) {
-    const QoreTypeInfo* old = ctype;
-    bool rv = QoreTypeInfo::matchCommonType(ctype, ntype);
-    if (ctype != old) {
-        pin.set(ctype);
-    }
-    return rv;
-}
-
 void qore_type_owner_make_tombstone(QoreTypeOwner* owner) {
     const QoreTypeInfo* ti = owner->getTypeOwnerType();
     if (!ti) {

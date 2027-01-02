@@ -17,6 +17,12 @@
 /** The script uses folds as arguments, behind other operators and in a foreach statement, over one element of the type
     that the fold expression gives and of another type; with $1, which holds the result so far from the second step on;
     and averages over one element.
+
+    An operator on the result of a fold takes the type of the fold expression when the fold has a declared type.  When
+    the type is only inferred (the elements of a list<auto>, the return type of a typed code reference), the value
+    decides, as for an auto variable that holds the result of the fold: an int element gives an integer division, and no
+    value gives a float, which an int variable refuses.  The expected output names the results of both groups: see
+    average_untyped(), half_code() and int_code().
 */
 class FoldOneElementTypesTest inherits QUnit::Test {
     private {
@@ -110,6 +116,7 @@ string sub str(auto x) { return x.type() + sprintf(" %y", x); }
 string sub average_float() { list<int> l = (7,); return str((foldl float($1) + float($2), l) / 2); }
 string sub average_converted() { list<*int> l = (7,); return str(float(foldl $1 * 1.0 + $2, l) / 2); }
 string sub average_optional() { list<*int> l = (7,); return str((foldl $1 * 1.0 + $2, l) / 2); }
+# the elements have no declared type, so that the value decides: the fold gives the int 7 as it is, and 7 / 2 is 3
 string sub average_untyped() { list<auto> l = (7,); return str((foldl $1 * 1.0 + $2, l) / 2); }
 string sub average_optional_two() { list<*int> l = (7, 8); return str((foldl $1 * 1.0 + $2, l) / 2); }
 string sub average_optional_half() { list<*int> l = (7,); return str((foldl $1 + $2 * 0.5, l) / 2); }
@@ -185,7 +192,8 @@ string sub show_joined(int n) {
     return r;
 }
 
-# a variable, a constant or a call in the fold expression gives the fold the same type as a literal does
+# a variable, a constant or a call in the fold expression gives the fold the same type as a literal does; a call of a
+# typed code reference does not (see half_code() and int_code())
 const HALF = 0.5;
 const TWO = 2;
 class Values {
@@ -214,8 +222,12 @@ auto sub half_cast(int n) { float f = 0.5; softfloat s = 0.5; Values o();
     return (foldl $1 + $2 * float(f), numbers(n)) / 2; }
 auto sub half_reference(int n) { float f = 0.5; reference<float> r = \f; return (foldl $1 + $2 * r, numbers(n)) / 2; }
 auto sub half_fold(int n) { return (foldl $1 + $2 * (foldl $1 * $2, (0.25, 2.0)), numbers(n)) / 2; }
+# the declared return type of a typed code reference does not decide the operation, the value does: one element gives
+# the int 7 as it is, and 7 / 2 is 3, where the forms above divide a float
 auto sub half_code(int n) { code<float (int)> c = float sub (int x) { return x * 0.5; };
     return (foldl $1 + c($2), numbers(n)) / 2; }
+# likewise: no element gives no value, and no value / 2 is the float 0.0, which an int variable refuses, where the forms
+# below divide an int
 int sub int_code(int n) { code<int (int)> c = int sub (int x) { return x * 2; };
     int v = (foldl $1 + c($2), numbers(n)) / 2; return v; }
 int sub int_reference(int n) { int i = 2; reference<int> r = \i; int v = (foldl $1 + $2 * r, numbers(n)) / 2;
@@ -428,7 +440,7 @@ steps_int: integer, string
 average_float: float 3.5
 average_converted: float 3.5
 average_optional: float 3.5
-average_untyped: float 3.5
+average_untyped: integer 3
 average_optional_two: float 7.5
 average_optional_half: float 3.5
 average_number_hash: integer 3
@@ -496,9 +508,9 @@ show_joined 2: string string
 a joined list<string> as a list: PARSE-TYPE-ERROR
 a joined list<string> as a string: accepted
 half, 0 elements: float 0.0
-half, 1 elements: float 3.5
+half, 1 elements: float 3.5, code: integer 3
 half, 3 elements: float 6.75
-int, 0 elements: integer 0
+int, 0 elements: integer 0, code: RUNTIME-TYPE-ERROR
 int, 1 elements: integer 3
 int, 3 elements: integer 16
 nested, 0 elements: list [0.0, 0.0]

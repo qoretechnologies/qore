@@ -1,0 +1,1046 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# test-exec-mode: parent - every case but that of the IR, which a child process dumps, runs in the test's own process
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+%modern
+
+%prepend-module-path "${SCRIPT_DIR}/../../../qlib"
+%requires QUnit
+%requires ../TestInterpreter.qm
+%requires FsUtil
+%requires ../ExecModeHarness.qm
+
+%exec-class CompoundAssignmentLifetimeAndErrorsTest
+
+our string Trace;
+our int GV;
+our int GPlusInt;
+our float GPlusFloat;
+thread_local float TPlusFloat;
+our auto GA;
+our auto GR;
+
+class Track {
+    public {
+        int id;
+    }
+
+    constructor(int i = 1) {
+        id = i;
+    }
+
+    destructor() {
+        Trace += sprintf("D%d;", id);
+    }
+
+    int getId() {
+        return id;
+    }
+}
+
+class SideEffect {
+    public {
+        int val;
+    }
+
+    constructor(int v = 99) {
+        val = v;
+    }
+
+    destructor() {
+        GV = val;
+    }
+}
+
+class Bomb {
+    public {
+        int id;
+    }
+
+    constructor(int i = 1) {
+        id = i;
+    }
+
+    destructor() {
+        throw "BOOM", sprintf("d%d", id);
+    }
+}
+
+Track sub mkt(int i = 1) {
+    return new Track(i);
+}
+
+#! declared with no return type, so that a code<float()> accepts it
+auto sub mkAny() {
+    return new Track(1);
+}
+
+SideEffect sub mk(int v = 99) {
+    return new SideEffect(v);
+}
+
+Bomb sub mkBomb(int i = 1) {
+    return new Bomb(i);
+}
+
+list<Track> sub mktl() {
+    return (new Track(1),);
+}
+
+hash<auto> sub mkth() {
+    return {"a": new Track(1)};
+}
+
+nothing sub sink(auto v) {}
+
+int sub mark(string m = "M") {
+    Trace += m + ";";
+    return 0;
+}
+
+float sub raiseStop() {
+    Trace += "F;";
+    throw "STOP";
+}
+
+class FloatHolder {
+    public {
+        float f;
+        static float S;
+    }
+}
+
+enum Color : string {
+    Red = "red",
+    Blue = "blue",
+}
+
+class RelHolder {
+    public {
+        date<relative> m;
+    }
+}
+
+#! Tests compound-assignment operand temporary lifetime and error-path lvalue preservation across
+#! ast, ir, jit, tiered, and qcc (qore#10035)
+class CompoundAssignmentLifetimeAndErrorsTest inherits QUnit::Test {
+    constructor() : QUnit::Test("CompoundAssignmentLifetimeAndErrorsTest", "1.0", \ARGV) {
+        addTestCase("case (b): non-ref typed variable holds operand temp to end of statement",
+            \testNonRefTypedVarHoldsToStatementEnd());
+        addTestCase("case (b): += on every kind of int and float variable",
+            \testPlusEqualsOnNumericVariables());
+        addTestCase("+= on every kind of left side, with and without an exception",
+            \testPlusEqualsLeftSides());
+        addTestCase("case (a): ref-capable variable and container path release operand temp at operator end",
+            \testOwnScopeReleasesAtOperatorEnd());
+        addTestCase("variable read operands (global) follow case (a) vs case (b)",
+            \testGlobalVarReadOperands());
+        addTestCase("plus-equals transferring operand into container or unassigned auto keeps operand alive",
+            \testPlusEqualsTransferKeepsAlive());
+        addTestCase("uninitialized typed lvalues remain NOTHING when compound assignment fails",
+            \testFailedCompoundLeavesNothing());
+        addTestCase("functional operators (map/select/foldl) with compound assignments",
+            \testFunctionalOperatorsWithCompoundAssign());
+        addTestCase("destructor exception timing in try for case (a) vs case (b)",
+            \testDestructorExceptionInTry());
+        addTestCase("a call reference operand that holds its value is released at operator end",
+            \testCallReferenceOperands());
+        addTestCase("only an operand that can hold an object has a release of its own in the IR",
+            \testOperandReleaseInstructions());
+        set_return_value(main());
+    }
+
+    #! a reference to a pseudo-method holds its value, a reference to a method of an object only a weak reference
+    /** The object of the latter is destroyed when the reference has been made, before the operator; both give the same
+        order
+    */
+    testCallReferenceOperands() {
+        for (int i = 0; i < 3; ++i) {
+            Trace = "";
+            auto v = 2;
+            sink((v *= \mktl().size()) + mark());
+            assertEq("D1;M;", Trace, "list, auto local *=");
+
+            Trace = "";
+            v = 2;
+            sink((v -= \mkth().size()) + mark());
+            assertEq("D1;M;", Trace, "hash, auto local -=");
+
+            Trace = "";
+            hash<auto> h = {"k": 2};
+            sink((h.k *= \mktl().size()) + mark());
+            assertEq("D1;M;", Trace, "list, hash element *=");
+
+            Trace = "";
+            sink((h.k -= \mkt().getId()) + mark());
+            assertEq("D1;M;", Trace, "object, hash element -=");
+        }
+    }
+
+    #! returns the number of release.owned.temp instructions in the IR of a script with the given code
+    private int countReleases(string code) {
+        TmpDir tmp("compound-assignment-operand-release-");
+        string path = tmp.path + "/script.q";
+        {
+            File f();
+            f.open2(path, O_CREAT | O_WRONLY | O_TRUNC);
+            f.write("%modern\n" + code + "\n");
+        }
+        string qore_bin = TestInterpreter::qore_interpreter();
+        string libdir = ENV.QORE_LIBDIR ?? dirname(qore_bin);
+        string dump = ExecModeHarness::run_any(sprintf("LD_LIBRARY_PATH=%s DYLD_LIBRARY_PATH=%s QORE_LIBDIR=%s %s -b "
+            "--exec-mode=ir --ir-dump %s", libdir, libdir, libdir, qore_bin, path));
+        assertRegex("^func ", dump, code + ": the IR is dumped");
+        return (select dump.split("\n"), $1 =~ /^ *release\.owned\.temp /).size();
+    }
+
+    #! the operand of a compound assignment is released with an instruction only if that can run a destructor
+    /** An instruction for each string that is appended to another one added blocks and exception edges, which made
+        AOT code compile a function with some 60 such statements without optimization
+        (ir/CleanupFrameTableBudget.qtest)
+    */
+    testOperandReleaseInstructions() {
+        string cls = "class T { private { int i = 1; } } T sub mk() { return new T(); } auto sub any() { return 1; } ";
+        # negative: operands that cannot hold an object
+        foreach string code in (
+            "int i = 3; string s = \"a\"; s += i.toString(); s += (i + 1).toString();",
+            "int i = 3; *string s; s += i.toString();",
+            "int i = 3; hash<auto> h = {\"k\": \"a\"}; h.k += i.toString();",
+            "string t = \"a,b\"; list<auto> l = (); l += t.split(\",\");",
+        ) {
+            assertEq(0, countReleases(cls + code), code);
+        }
+        # operands that can hold one, and one of an unknown type
+        foreach string code in (
+            "auto v = 2; v *= mk();",
+            "hash<auto> h = {\"k\": 2}; h.k *= mk();",
+            "auto v = 2; v *= any();",
+            "auto v = 2; v *= \\any().size();",
+        ) {
+            assertEq(1, countReleases(cls + code), code);
+        }
+    }
+
+    #! += does not take the operand over from the statement when the variable's type has no references: with a direct
+    #! call, a call reference with and without a return type (which a float addition made natively takes), and a
+    #! construction, for local, captured, global and thread-local variables
+    testPlusEqualsOnNumericVariables() {
+        code<float()> typed = \mkAny();
+        code<auto()> untyped = \mkAny();
+        for (int i = 0; i < 3; ++i) {
+            Trace = "";
+            float fv = 1.5;
+            float result = (fv += mkt()) + mark();
+            assertEq("M;D1;", Trace, "direct call");
+            assertEq(1.5, result);
+
+            Trace = "";
+            result = (fv += typed()) + mark();
+            assertEq("M;D1;", Trace, "code<float()>");
+            assertEq(1.5, result);
+
+            Trace = "";
+            result = (fv += untyped()) + mark();
+            assertEq("M;D1;", Trace, "code<auto()>");
+
+            Trace = "";
+            result = (fv += new Track(2)) + mark();
+            assertEq("M;D2;", Trace, "construction");
+
+            # two operands in one statement: both are held
+            Trace = "";
+            result = (fv += mkt(1)) + (fv += mkt(2)) + mark();
+            assertTrue(Trace.startsWith("M;") && Trace.contains("D1;") && Trace.contains("D2;"), Trace);
+            assertEq(1.5, fv);
+
+            Trace = "";
+            int iv = 5;
+            sink((iv += untyped()) + mark());
+            assertEq("M;D1;", Trace, "int local");
+
+            float cf = 1.5;
+            int ci = 1;
+            code<nothing()> captured = nothing sub () {
+                Trace = "";
+                sink((cf += mkt()) + mark());
+                assertEq("M;D1;", Trace, "captured float");
+                Trace = "";
+                sink((ci += mkt()) + mark());
+                assertEq("M;D1;", Trace, "captured int");
+            };
+            captured();
+            assertEq(1.5, cf);
+            assertEq(1, ci);
+
+            GPlusInt = 1;
+            Trace = "";
+            sink((GPlusInt += mkt()) + mark());
+            assertEq("M;D1;", Trace, "global int");
+            assertEq(1, GPlusInt);
+
+            GPlusFloat = 1.5;
+            Trace = "";
+            sink((GPlusFloat += mkt()) + mark());
+            assertEq("M;D1;", Trace, "global float");
+            assertEq(1.5, GPlusFloat);
+
+            TPlusFloat = 1.5;
+            Trace = "";
+            sink((TPlusFloat += mkt()) + mark());
+            assertEq("M;D1;", Trace, "thread-local float");
+            assertEq(1.5, TPlusFloat);
+
+            # the statement is over before the next one runs
+            Trace = "";
+            fv += mkt();
+            mark();
+            assertEq("D1;M;", Trace, "statement of its own");
+
+            # the destructor's exception comes after the result was assigned
+            result = -1.0;
+            string err = "none";
+            try {
+                result = (fv += mkBomb()) + 100.0;
+            } catch (hash<ExceptionInfo> ex) {
+                err = ex.err;
+            }
+            assertEq("BOOM", err);
+            assertEq(101.5, result);
+            assertEq(1.5, fv);
+        }
+    }
+
+    #! the same operands for every kind of left side: a variable of a type without references holds the operand until
+    #! the end of the statement, any other left side until += ends; an exception raised later in the statement releases a
+    #! held operand before the handler runs
+    testPlusEqualsLeftSides() {
+        code<float()> typed = \mkAny();
+        code<auto()> untyped = \mkAny();
+        float result;
+        float fv;
+        float target;
+        reference<float> r = \target;
+        FloatHolder o();
+        hash<string, float> h;
+        for (int i = 0; i < 2; ++i) {
+            fv = 1.5;
+            Trace = "";
+            result = (fv += mkt()) + mark();
+            assertEq("M;D1;", Trace, "float local, direct call");
+            assertEq(1.5, result);
+            Trace = "";
+            try {
+                result = (fv += mkt()) + raiseStop();
+            } catch (hash<ExceptionInfo> ex) {
+                Trace += ex.err;
+            }
+            assertEq("F;D1;STOP", Trace, "float local, direct call, exception");
+            assertEq(1.5, fv);
+
+            fv = 1.5;
+            Trace = "";
+            result = (fv += untyped()) + mark();
+            assertEq("M;D1;", Trace, "float local, code<auto()>");
+            assertEq(1.5, result);
+            Trace = "";
+            try {
+                result = (fv += untyped()) + raiseStop();
+            } catch (hash<ExceptionInfo> ex) {
+                Trace += ex.err;
+            }
+            assertEq("F;D1;STOP", Trace, "float local, code<auto()>, exception");
+            assertEq(1.5, fv);
+
+            fv = 1.5;
+            Trace = "";
+            result = (fv += typed()) + mark();
+            assertEq("M;D1;", Trace, "float local, code<float()>");
+            assertEq(1.5, result);
+            Trace = "";
+            try {
+                result = (fv += typed()) + raiseStop();
+            } catch (hash<ExceptionInfo> ex) {
+                Trace += ex.err;
+            }
+            assertEq("F;D1;STOP", Trace, "float local, code<float()>, exception");
+            assertEq(1.5, fv);
+
+            fv = 1.5;
+            Trace = "";
+            result = (fv += new Track(2)) + mark();
+            assertEq("M;D2;", Trace, "float local, construction");
+            assertEq(1.5, result);
+            Trace = "";
+            try {
+                result = (fv += new Track(2)) + raiseStop();
+            } catch (hash<ExceptionInfo> ex) {
+                Trace += ex.err;
+            }
+            assertEq("F;D2;STOP", Trace, "float local, construction, exception");
+            assertEq(1.5, fv);
+
+            o.f = 1.5;
+            Trace = "";
+            result = (o.f += mkt()) + mark();
+            assertEq("D1;M;", Trace, "member, direct call");
+            assertEq(1.5, result);
+            Trace = "";
+            try {
+                result = (o.f += mkt()) + raiseStop();
+            } catch (hash<ExceptionInfo> ex) {
+                Trace += ex.err;
+            }
+            assertEq("D1;F;STOP", Trace, "member, direct call, exception");
+            assertEq(1.5, o.f);
+
+            o.f = 1.5;
+            Trace = "";
+            result = (o.f += untyped()) + mark();
+            assertEq("D1;M;", Trace, "member, code<auto()>");
+            assertEq(1.5, result);
+            Trace = "";
+            try {
+                result = (o.f += untyped()) + raiseStop();
+            } catch (hash<ExceptionInfo> ex) {
+                Trace += ex.err;
+            }
+            assertEq("D1;F;STOP", Trace, "member, code<auto()>, exception");
+            assertEq(1.5, o.f);
+
+            o.f = 1.5;
+            Trace = "";
+            result = (o.f += typed()) + mark();
+            assertEq("D1;M;", Trace, "member, code<float()>");
+            assertEq(1.5, result);
+            Trace = "";
+            try {
+                result = (o.f += typed()) + raiseStop();
+            } catch (hash<ExceptionInfo> ex) {
+                Trace += ex.err;
+            }
+            assertEq("D1;F;STOP", Trace, "member, code<float()>, exception");
+            assertEq(1.5, o.f);
+
+            o.f = 1.5;
+            Trace = "";
+            result = (o.f += new Track(2)) + mark();
+            assertEq("D2;M;", Trace, "member, construction");
+            assertEq(1.5, result);
+            Trace = "";
+            try {
+                result = (o.f += new Track(2)) + raiseStop();
+            } catch (hash<ExceptionInfo> ex) {
+                Trace += ex.err;
+            }
+            assertEq("D2;F;STOP", Trace, "member, construction, exception");
+            assertEq(1.5, o.f);
+
+            h.f = 1.5;
+            Trace = "";
+            result = (h.f += mkt()) + mark();
+            assertEq("D1;M;", Trace, "hash element, direct call");
+            assertEq(1.5, result);
+            Trace = "";
+            try {
+                result = (h.f += mkt()) + raiseStop();
+            } catch (hash<ExceptionInfo> ex) {
+                Trace += ex.err;
+            }
+            assertEq("D1;F;STOP", Trace, "hash element, direct call, exception");
+            assertEq(1.5, h.f);
+
+            h.f = 1.5;
+            Trace = "";
+            result = (h.f += untyped()) + mark();
+            assertEq("D1;M;", Trace, "hash element, code<auto()>");
+            assertEq(1.5, result);
+            Trace = "";
+            try {
+                result = (h.f += untyped()) + raiseStop();
+            } catch (hash<ExceptionInfo> ex) {
+                Trace += ex.err;
+            }
+            assertEq("D1;F;STOP", Trace, "hash element, code<auto()>, exception");
+            assertEq(1.5, h.f);
+
+            h.f = 1.5;
+            Trace = "";
+            result = (h.f += typed()) + mark();
+            assertEq("D1;M;", Trace, "hash element, code<float()>");
+            assertEq(1.5, result);
+            Trace = "";
+            try {
+                result = (h.f += typed()) + raiseStop();
+            } catch (hash<ExceptionInfo> ex) {
+                Trace += ex.err;
+            }
+            assertEq("D1;F;STOP", Trace, "hash element, code<float()>, exception");
+            assertEq(1.5, h.f);
+
+            h.f = 1.5;
+            Trace = "";
+            result = (h.f += new Track(2)) + mark();
+            assertEq("D2;M;", Trace, "hash element, construction");
+            assertEq(1.5, result);
+            Trace = "";
+            try {
+                result = (h.f += new Track(2)) + raiseStop();
+            } catch (hash<ExceptionInfo> ex) {
+                Trace += ex.err;
+            }
+            assertEq("D2;F;STOP", Trace, "hash element, construction, exception");
+            assertEq(1.5, h.f);
+
+            r = 1.5;
+            Trace = "";
+            result = (r += mkt()) + mark();
+            assertEq("D1;M;", Trace, "reference, direct call");
+            assertEq(1.5, result);
+            Trace = "";
+            try {
+                result = (r += mkt()) + raiseStop();
+            } catch (hash<ExceptionInfo> ex) {
+                Trace += ex.err;
+            }
+            assertEq("D1;F;STOP", Trace, "reference, direct call, exception");
+            assertEq(1.5, r);
+
+            r = 1.5;
+            Trace = "";
+            result = (r += untyped()) + mark();
+            assertEq("D1;M;", Trace, "reference, code<auto()>");
+            assertEq(1.5, result);
+            Trace = "";
+            try {
+                result = (r += untyped()) + raiseStop();
+            } catch (hash<ExceptionInfo> ex) {
+                Trace += ex.err;
+            }
+            assertEq("D1;F;STOP", Trace, "reference, code<auto()>, exception");
+            assertEq(1.5, r);
+
+            r = 1.5;
+            Trace = "";
+            result = (r += typed()) + mark();
+            assertEq("D1;M;", Trace, "reference, code<float()>");
+            assertEq(1.5, result);
+            Trace = "";
+            try {
+                result = (r += typed()) + raiseStop();
+            } catch (hash<ExceptionInfo> ex) {
+                Trace += ex.err;
+            }
+            assertEq("D1;F;STOP", Trace, "reference, code<float()>, exception");
+            assertEq(1.5, r);
+
+            r = 1.5;
+            Trace = "";
+            result = (r += new Track(2)) + mark();
+            assertEq("D2;M;", Trace, "reference, construction");
+            assertEq(1.5, result);
+            Trace = "";
+            try {
+                result = (r += new Track(2)) + raiseStop();
+            } catch (hash<ExceptionInfo> ex) {
+                Trace += ex.err;
+            }
+            assertEq("D2;F;STOP", Trace, "reference, construction, exception");
+            assertEq(1.5, r);
+
+            FloatHolder::S = 1.5;
+            Trace = "";
+            result = (FloatHolder::S += mkt()) + mark();
+            assertEq("D1;M;", Trace, "static variable, direct call");
+            assertEq(1.5, result);
+            Trace = "";
+            try {
+                result = (FloatHolder::S += mkt()) + raiseStop();
+            } catch (hash<ExceptionInfo> ex) {
+                Trace += ex.err;
+            }
+            assertEq("D1;F;STOP", Trace, "static variable, direct call, exception");
+            assertEq(1.5, FloatHolder::S);
+
+            FloatHolder::S = 1.5;
+            Trace = "";
+            result = (FloatHolder::S += untyped()) + mark();
+            assertEq("D1;M;", Trace, "static variable, code<auto()>");
+            assertEq(1.5, result);
+            Trace = "";
+            try {
+                result = (FloatHolder::S += untyped()) + raiseStop();
+            } catch (hash<ExceptionInfo> ex) {
+                Trace += ex.err;
+            }
+            assertEq("D1;F;STOP", Trace, "static variable, code<auto()>, exception");
+            assertEq(1.5, FloatHolder::S);
+
+            FloatHolder::S = 1.5;
+            Trace = "";
+            result = (FloatHolder::S += typed()) + mark();
+            assertEq("D1;M;", Trace, "static variable, code<float()>");
+            assertEq(1.5, result);
+            Trace = "";
+            try {
+                result = (FloatHolder::S += typed()) + raiseStop();
+            } catch (hash<ExceptionInfo> ex) {
+                Trace += ex.err;
+            }
+            assertEq("D1;F;STOP", Trace, "static variable, code<float()>, exception");
+            assertEq(1.5, FloatHolder::S);
+
+            FloatHolder::S = 1.5;
+            Trace = "";
+            result = (FloatHolder::S += new Track(2)) + mark();
+            assertEq("D2;M;", Trace, "static variable, construction");
+            assertEq(1.5, result);
+            Trace = "";
+            try {
+                result = (FloatHolder::S += new Track(2)) + raiseStop();
+            } catch (hash<ExceptionInfo> ex) {
+                Trace += ex.err;
+            }
+            assertEq("D2;F;STOP", Trace, "static variable, construction, exception");
+            assertEq(1.5, FloatHolder::S);
+        }
+    }
+
+    testNonRefTypedVarHoldsToStatementEnd() {
+        # int v *= mkt() first (ir/jit/tiered previously consumed rhs in LValuePathCompound; ast released early)
+        for (int i = 0; i < 3; ++i) {
+            Trace = "";
+            int v = 2;
+            sink((v *= mkt()) + mark());
+            assertEq("M;D1;", Trace);
+            assertEq(0, v);
+
+            Trace = "";
+            float fv = 2.5;
+            sink((fv *= mkt()) + mark());
+            assertEq("M;D1;", Trace);
+
+            Trace = "";
+            int iv = 5;
+            sink((iv += mkt()) + mark());
+            assertEq("M;D1;", Trace);
+            assertEq(5, iv);
+
+            Trace = "";
+            iv = 5;
+            sink((iv -= mkt()) + mark());
+            assertEq("M;D1;", Trace);
+            assertEq(5, iv);
+
+            Trace = "";
+            iv = 5;
+            sink((iv &= mkt()) + mark());
+            assertEq("M;D1;", Trace);
+
+            Trace = "";
+            iv = 5;
+            sink((iv |= mkt()) + mark());
+            assertEq("M;D1;", Trace);
+
+            Trace = "";
+            iv = 5;
+            sink((iv ^= mkt()) + mark());
+            assertEq("M;D1;", Trace);
+
+            Trace = "";
+            iv = 5;
+            sink((iv <<= mkt()) + mark());
+            assertEq("M;D1;", Trace);
+
+            Trace = "";
+            iv = 5;
+            sink((iv >>= mkt()) + mark());
+            assertEq("M;D1;", Trace);
+
+            Trace = "";
+            softbool bv = True;
+            sink((bv += mkt()) + mark());
+            assertEq("M;D1;", Trace);
+
+            # Global int variable: destructor runs after statement completes, not before assignment to z
+            GV = 10;
+            int z = (GV += mk());
+            assertEq(10, z);
+            assertEq(99, GV);
+
+            GV = 10;
+            z = (GV *= mk());
+            assertEq(0, z);
+            assertEq(99, GV);
+        }
+    }
+
+    testOwnScopeReleasesAtOperatorEnd() {
+        for (int i = 0; i < 3; ++i) {
+            # auto local variable
+            Trace = "";
+            auto v = 2;
+            sink((v *= mkt()) + mark());
+            assertEq("D1;M;", Trace);
+
+            Trace = "";
+            v = 5;
+            sink((v += mkt()) + mark());
+            assertEq("D1;M;", Trace);
+
+            Trace = "";
+            v = 5;
+            sink((v -= mkt()) + mark());
+            assertEq("D1;M;", Trace);
+
+            Trace = "";
+            v = 5;
+            sink((v &= mkt()) + mark());
+            assertEq("D1;M;", Trace);
+
+            Trace = "";
+            v = 5;
+            sink((v |= mkt()) + mark());
+            assertEq("D1;M;", Trace);
+
+            Trace = "";
+            v = 5;
+            sink((v ^= mkt()) + mark());
+            assertEq("D1;M;", Trace);
+
+            Trace = "";
+            v = 5;
+            sink((v <<= mkt()) + mark());
+            assertEq("D1;M;", Trace);
+
+            Trace = "";
+            v = 5;
+            sink((v >>= mkt()) + mark());
+            assertEq("D1;M;", Trace);
+
+            # our auto global variable
+            Trace = "";
+            GA = 2;
+            sink((GA *= mkt()) + mark());
+            assertEq("D1;M;", Trace);
+
+            Trace = "";
+            GA = 2;
+            sink((GA += mkt()) + mark());
+            assertEq("D1;M;", Trace);
+
+            # hash member
+            Trace = "";
+            hash<auto> h = {"k": 2};
+            sink((h.k *= mkt()) + mark());
+            assertEq("D1;M;", Trace);
+
+            Trace = "";
+            h = {"k": 2};
+            sink((h.k += mkt()) + mark());
+            assertEq("D1;M;", Trace);
+
+            Trace = "";
+            h = {"k": 2};
+            sink((h.k -= mkt()) + mark());
+            assertEq("D1;M;", Trace);
+
+            # list element
+            Trace = "";
+            list<auto> l = (2,);
+            sink((l[0] *= mkt()) + mark());
+            assertEq("D1;M;", Trace);
+
+            Trace = "";
+            l = (2,);
+            sink((l[0] += mkt()) + mark());
+            assertEq("D1;M;", Trace);
+
+            Trace = "";
+            l = (2,);
+            sink((l[0] -= mkt()) + mark());
+            assertEq("D1;M;", Trace);
+        }
+    }
+
+    testGlobalVarReadOperands() {
+        for (int i = 0; i < 3; ++i) {
+            # Case (a): global read released at operator end, so GR = NOTHING destroys it before mark()
+            Trace = "";
+            GR = new Track(1);
+            auto av = 2;
+            sink((av *= GR) + (GR = NOTHING) + mark());
+            assertEq("D1;M;", Trace);
+
+            # Case (b): global read held until end of statement, so mark() runs before D1
+            Trace = "";
+            GR = new Track(1);
+            int iv = 2;
+            sink((iv *= GR) + (GR = NOTHING) + mark());
+            assertEq("M;D1;", Trace);
+        }
+    }
+
+    testPlusEqualsTransferKeepsAlive() {
+        for (int i = 0; i < 3; ++i) {
+            # Appending to a list moves/retains the operand inside the list
+            Trace = "";
+            auto l = ();
+            sink((l += mkt()) + mark());
+            assertEq("M;", Trace);
+            assertEq(1, l.size());
+            l = NOTHING;
+            assertEq("M;D1;", Trace);
+
+            # Unassigned auto variable takes the operand itself
+            Trace = "";
+            auto v;
+            auto z = (v += mkt());
+            mark();
+            assertEq("M;", Trace);
+            v = NOTHING;
+            assertEq("M;", Trace);
+            z = NOTHING;
+            assertEq("M;D1;", Trace);
+        }
+    }
+
+    testFailedCompoundLeavesNothing() {
+        for (int i = 0; i < 3; ++i) {
+            # int u; u -= date -> RUNTIME-TYPE-ERROR, u must remain NOTHING
+            {
+                int u;
+                auto d = 2026-01-01Z;
+                assertThrows("RUNTIME-TYPE-ERROR", sub () { u -= d; });
+                assertFalse(exists u);
+            }
+            {
+                int u;
+                auto d = P1D;
+                assertThrows("RUNTIME-TYPE-ERROR", sub () { u -= d; });
+                assertFalse(exists u);
+            }
+            # int u; u *= float -> RUNTIME-TYPE-ERROR, u must remain NOTHING
+            {
+                int u;
+                auto f = 1.5;
+                assertThrows("RUNTIME-TYPE-ERROR", sub () { u *= f; });
+                assertFalse(exists u);
+            }
+            # int u; u /= 0 and u %= 0 -> DIVISION-BY-ZERO, u must remain NOTHING
+            {
+                int u;
+                assertThrows("DIVISION-BY-ZERO", sub () { u /= 0; });
+                assertFalse(exists u);
+            }
+            {
+                int u;
+                assertThrows("DIVISION-BY-ZERO", sub () { u %= 0; });
+                assertFalse(exists u);
+            }
+            # float and number division by zero -> u must remain NOTHING
+            {
+                float u;
+                assertThrows("DIVISION-BY-ZERO", sub () { u /= 0.0; });
+                assertFalse(exists u);
+            }
+            {
+                number u;
+                assertThrows("DIVISION-BY-ZERO", sub () { u /= 0n; });
+                assertFalse(exists u);
+            }
+            # date u; u -= huge relative date -> INVALID-DATE, u must remain NOTHING
+            {
+                date u;
+                auto bad = 9223372036854775807;
+                assertThrows("INVALID-DATE", sub () { u -= bad; });
+                assertFalse(exists u);
+            }
+            # date<relative> / *date<relative> / date<absolute> -= default handling (qore#10035)
+            {
+                date<relative> r;
+                r -= 1D;
+                assertEq(-1D, r);
+            }
+            {
+                *date<relative> r;
+                r -= 1D;
+                assertEq(-1D, r);
+            }
+            {
+                date<relative> r;
+                r -= 5;
+                assertEq(-5s, r);
+            }
+            {
+                RelHolder obj();
+                obj.m -= 1D;
+                assertEq(-1D, obj.m);
+            }
+            {
+                hash<string, date<relative>> h;
+                h.k -= 1D;
+                assertEq(-1D, h.k);
+            }
+            {
+                date<absolute> a;
+                a -= 1D;
+                assertEq(1969-12-31Z, a);
+            }
+            {
+                date<relative> r;
+                auto bad = 9223372036854775807;
+                assertThrows("INVALID-DATE", sub () { r -= bad; });
+                assertFalse(exists r);
+            }
+            # += on unassigned date / date<relative> / string leaves NOTHING on error
+            {
+                date u;
+                auto bad = 9223372036854775807;
+                assertThrows("INVALID-DATE", sub () { u += bad; });
+                assertFalse(exists u);
+            }
+            {
+                date<relative> r;
+                auto bad = 9223372036854775807;
+                assertThrows("INVALID-DATE", sub () { r += bad; });
+                assertFalse(exists r);
+            }
+            # Failed += on unassigned string lvalues keeps "" consistently in all modes (append-in-place)
+            {
+                string bad = binary_to_string(<d800>, "UTF-16BE");
+                {
+                    string s;
+                    bool threw = False;
+                    try { s += bad; } catch (hash<ExceptionInfo> ex) { threw = (ex.err == "ENCODING-CONVERSION-ERROR"); }
+                    assertTrue(threw);
+                    assertEq("", s);
+                }
+                {
+                    *string s;
+                    bool threw = False;
+                    try { s += bad; } catch (hash<ExceptionInfo> ex) { threw = (ex.err == "ENCODING-CONVERSION-ERROR"); }
+                    assertTrue(threw);
+                    assertEq("", s);
+                }
+                {
+                    string s;
+                    assertThrows("ENCODING-CONVERSION-ERROR", sub () { s += bad; });
+                    assertEq("", s);
+                }
+                {
+                    hash<string, string> h;
+                    assertThrows("ENCODING-CONVERSION-ERROR", sub () { h.k += bad; });
+                    assertEq("", h.k);
+                }
+            }
+            # Inline short string in a container element followed by += (must not deref null QoreStringNode*)
+            {
+                hash<auto> h = {"k": typename(1), "b": typename(True), "s": "abc"};
+                h.k += "!";
+                h.b += "!";
+                h.s += "d";
+                assertEq("integer!", h.k);
+                assertEq("bool!", h.b);
+                assertEq("abcd", h.s);
+            }
+            # String enum lvalue += refuses plain string result and stays unchanged
+            {
+                enum<Color> c = Color::Red;
+                assertThrows("RUNTIME-TYPE-ERROR", sub () { c += "x"; });
+                assertEq(Color::Red, c);
+            }
+            # Non-captured plain locals (Phi path directly, no closure)
+            {
+                int u;
+                auto d = 2026-01-01Z;
+                bool threw = False;
+                try { u -= d; } catch (hash<ExceptionInfo> ex) { threw = (ex.err == "RUNTIME-TYPE-ERROR"); }
+                assertTrue(threw);
+                assertFalse(exists u);
+            }
+            {
+                date u;
+                auto bad = 9223372036854775807;
+                bool threw = False;
+                try { u -= bad; } catch (hash<ExceptionInfo> ex) { threw = (ex.err == "INVALID-DATE"); }
+                assertTrue(threw);
+                assertFalse(exists u);
+            }
+            {
+                date<relative> r;
+                auto bad = 9223372036854775807;
+                bool threw = False;
+                try { r -= bad; } catch (hash<ExceptionInfo> ex) { threw = (ex.err == "INVALID-DATE"); }
+                assertTrue(threw);
+                assertFalse(exists r);
+            }
+            {
+                number u;
+                bool threw = False;
+                try { u /= 0n; } catch (hash<ExceptionInfo> ex) { threw = (ex.err == "DIVISION-BY-ZERO"); }
+                assertTrue(threw);
+                assertFalse(exists u);
+            }
+        }
+    }
+
+    testFunctionalOperatorsWithCompoundAssign() {
+        for (int i = 0; i < 3; ++i) {
+            # Case (b) inside map: per-element scope holds mkt() until element expression finishes (after mark)
+            Trace = "";
+            int iv = 1;
+            list<auto> r1 = (map ((iv += mkt($1)) + mark("M" + $1)), (1, 2));
+            assertEq((1, 1), r1);
+            assertEq("M1;D1;M2;D2;", Trace);
+
+            # Case (a) inside map: mkt() released at operator end (before mark)
+            Trace = "";
+            auto av = 1;
+            list<auto> r2 = (map ((av *= mkt($1)) + mark("M" + $1)), (1, 2));
+            assertEq((0, 0), r2);
+            assertEq("D1;M1;D2;M2;", Trace);
+
+            # Case (a) inside select and foldl
+            Trace = "";
+            av = 1;
+            list<auto> r3 = (select (1, 2), ((av *= mkt($1)) + mark("M" + $1)) == 0);
+            assertEq((1, 2), r3);
+            assertEq("D1;M1;D2;M2;", Trace);
+
+            Trace = "";
+            av = 1;
+            auto r4 = (foldl ($1 + (av *= mkt($2)) + mark("M" + $2)), (1, 2));
+            assertEq(1, r4);
+            assertEq("D2;M2;", Trace);
+        }
+    }
+
+    testDestructorExceptionInTry() {
+        for (int i = 0; i < 3; ++i) {
+            # Case (a): destructor throws at operator end, BEFORE mark() runs
+            Trace = "";
+            string caught_a = "";
+            try {
+                auto v = 2;
+                sink((v *= mkBomb(1)) + mark());
+            } catch (hash<ExceptionInfo> ex) {
+                caught_a = ex.err + ":" + ex.desc;
+            }
+            assertEq("BOOM:d1", caught_a);
+            assertEq("", Trace);
+
+            # Case (b): destructor throws at end of statement, AFTER mark() runs
+            Trace = "";
+            string caught_b = "";
+            try {
+                int v = 2;
+                sink((v *= mkBomb(2)) + mark());
+            } catch (hash<ExceptionInfo> ex) {
+                caught_b = ex.err + ":" + ex.desc;
+            }
+            assertEq("BOOM:d2", caught_b);
+            assertEq("M;", Trace);
+        }
+    }
+}

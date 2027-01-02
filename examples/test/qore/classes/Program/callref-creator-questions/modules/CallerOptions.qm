@@ -1,0 +1,48 @@
+# -*- mode: qore; indent-tabs-mode: nil -*-
+
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+# minimum required Qore version
+%requires qore >= 3.0
+
+%modern
+
+module CallerOptions {
+    version = "1.0";
+    desc = "library code that calls the code of others, for callref-creator-questions.qtest";
+    author = "Qore Technologies, s.r.o.";
+    url = "https://qore.org";
+    license = "MIT";
+}
+
+public namespace CallerOptions {
+    #! calls the code of others
+    public class Runner {
+        private:internal {
+            #! runs a call as a build of the library that trusts no caller
+            static code build = Runner::initBuild();
+        }
+
+        private:internal static code initBuild() {
+            return call_static_method("SandboxManager", "createTrustedBuildCall", \Runner::callCode());
+        }
+
+        #! calls the given code, and returns what it gives and if the options of this code are as before
+        private:internal static hash<auto> callCode(code c, *softlist<auto> args) {
+            bool before = Program::hasParseOption("no-thread-control");
+            hash<auto> rv;
+            try {
+                rv.value = call_function_args(c, args);
+            } catch (hash<ExceptionInfo> ex) {
+                rv.value = ex.err;
+            }
+            rv.restored = before == Program::hasParseOption("no-thread-control");
+            return rv;
+        }
+
+        #! calls the given code for the code that calls this method, in a trusted build if \a trusted is true
+        static hash<auto> run(bool trusted, code c, *softlist<auto> args) {
+            return trusted ? call_function(build, c, args) : Runner::callCode(c, args);
+        }
+    }
+}

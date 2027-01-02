@@ -132,6 +132,7 @@ int QoreDivisionOperatorNode::parseInitIntern(const char* name, QoreValue& val, 
     // it (qore#5663): a float or a number on one side gave a float or a number whatever values the other side could
     // have (ex: float for *int / int, which is an int); the float and int shortcuts are taken only when every
     // combination gives that type, when they compute what doDivision() computes
+    // an inferred type (ParseNode::hasInferredType()) is no fact about the values: the values decide
     const QoreTypeInfo* returnTypeInfo = nullptr;
     {
         const QoreTypeInfo* arith_ti;
@@ -139,7 +140,9 @@ int QoreDivisionOperatorNode::parseInitIntern(const char* name, QoreValue& val, 
         if (qore_arith_parse_result_type(QoreArithParseOp::Divide, lti, rti, arith_ti, single)
                 == QoreArithParseResult::Scalar) {
             returnTypeInfo = arith_ti;
-            if (arith_ti == floatTypeInfo) {
+            if (valueHasInferredType(left) || valueHasInferredType(right)) {
+                // no shortcut
+            } else if (arith_ti == floatTypeInfo) {
                 pfunc = &QoreDivisionOperatorNode::floatDivision;
             } else if (arith_ti == bigIntTypeInfo) {
                 pfunc = &QoreDivisionOperatorNode::bigIntDivision;

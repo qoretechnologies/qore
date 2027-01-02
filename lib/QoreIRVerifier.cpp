@@ -5571,7 +5571,8 @@ struct QoreIRUnrecordedWrites {
 /** As qore_ir_type_may_hold_object() in QoreIRLowering.cpp, whose code this unit does not compile
 */
 static bool qore_ir_take_over_type_may_hold_object(const QoreTypeInfo* ti, int depth = 0) {
-    if (!QoreTypeInfo::needsScan(ti)) {
+    // a call reference needs no scan, but one to a pseudo-method holds its value, such as the list in \f().size()
+    if (!QoreTypeInfo::needsScan(ti) && QoreTypeInfo::parseReturns(ti, NT_FUNCREF) == QTI_NOT_EQUAL) {
         return false;
     }
     if (depth >= 8) {

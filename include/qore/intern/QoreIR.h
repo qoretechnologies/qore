@@ -1322,7 +1322,20 @@ enum class QoreIROpcode : uint16_t {
     //! Drop a variable receiver after the lookup only if its runtime value has no observable lifetime (#9234).
     ReleaseIndexReceiver = 455,
 
-    // NOTE: When adding new opcodes, assign the next sequential ID (456, 457, ...)
+    /** == and != in the int, float or bool form that the target type of a reference gives (a reference<int>, for
+        example), as the AST operator evaluates them: a buffer on either side gives the elementwise comparison and a
+        value of a plugin operation's type is dispatched to the operation, as for EqPlugin and NePlugin; any other
+        values are converted to the type of the form and compared.  The lvalue can hold a value of any type, so the
+        result need not be a boolean.
+    */
+    EqReferenceInt = 456,
+    EqReferenceFloat = 457,
+    EqReferenceBool = 458,
+    NeReferenceInt = 459,
+    NeReferenceFloat = 460,
+    NeReferenceBool = 461,
+
+    // NOTE: When adding new opcodes, assign the next sequential ID (462, 463, ...)
     // QORE_IR_MAX_OPCODE is derived automatically from the last enum value below.
 };
 
@@ -1331,8 +1344,8 @@ enum class QoreIROpcode : uint16_t {
 //! static_assert guards that will break when this value changes, forcing
 //! review of their dispatch switches.
 constexpr uint16_t QORE_IR_MAX_OPCODE
-    = static_cast<uint16_t>(QoreIROpcode::ReleaseIndexReceiver);
-static_assert(QORE_IR_MAX_OPCODE == 455, "QORE_IR_MAX_OPCODE changed — update this assertion and "
+    = static_cast<uint16_t>(QoreIROpcode::NeReferenceBool);
+static_assert(QORE_IR_MAX_OPCODE == 461, "QORE_IR_MAX_OPCODE changed — update this assertion and "
     "verify binary format compatibility");
 
 //! Returns the Any comparison of a plugin comparison opcode (QoreIROpcode::EqPlugin...GePlugin), or \a op itself
@@ -1361,9 +1374,16 @@ inline QoreIROpcode qore_ir_plugin_comparison_opcode(QoreIROpcode op) {
     }
 }
 
-//! Returns true for a plugin comparison opcode (QoreIROpcode::EqPlugin...GePlugin)
+//! Returns true for == or != in the form of a reference's target type (QoreIROpcode::EqReferenceInt...NeReferenceBool)
+inline bool qore_ir_is_reference_comparison_opcode(QoreIROpcode op) {
+    return op >= QoreIROpcode::EqReferenceInt && op <= QoreIROpcode::NeReferenceBool;
+}
+
+//! Returns true for a comparison that may dispatch to a plugin operation, whose result need not be a boolean
+/** QoreIROpcode::EqPlugin...GePlugin and QoreIROpcode::EqReferenceInt...NeReferenceBool
+*/
 inline bool qore_ir_is_plugin_comparison_opcode(QoreIROpcode op) {
-    return qore_ir_plugin_comparison_base_opcode(op) != op;
+    return qore_ir_plugin_comparison_base_opcode(op) != op || qore_ir_is_reference_comparison_opcode(op);
 }
 
 //! Returns true for a comparison that a try block lowers as its plain instruction with an exception target
@@ -1987,6 +2007,12 @@ public:
     QoreIRBasicBlock* exception_target = nullptr;
     // For list/hash creation instructions; for CheckReturnValue, the declared return type
     const QoreTypeInfo* element_type = nullptr;
+    // Transient proof for literal elimination only. A surviving instruction still needs its handler.
+    bool literal_allocation_only = false;
+    bool hasNonAllocationHandler() const {
+        return exception_target && !literal_allocation_only
+            && opcode != QoreIROpcode::ConstString && opcode != QoreIROpcode::ConstDate;
+    }
     bool list_push_in_place = false;  // Transient: assigned local list can be mutated without a store-back
     bool list_push_local_cow = false;  // Transient: paired local push can run CoW after compiler refs are cleared
     bool string_append_in_place = false;  // Transient: uniquely owned local string can be mutated without store-back
@@ -3030,7 +3056,13 @@ enum class LVCompoundOp : uint8_t {
     AndAssign, OrAssign, XorAssign, ShlAssign, ShrAssign,
     // The right operand is a timeout. Only a date lvalue interprets its integer value as milliseconds.
     AddAssignTimeout, SubAssignTimeout,
+    //! integer arithmetic whatever value the lvalue holds, as QoreIntPlusEqualsOperatorNode and
+    //! QoreIntMinusEqualsOperatorNode make it: for an lvalue whose int type is only that of a reference
+    AddAssignInt, SubAssignInt,
 };
+
+//! The last value of LVCompoundOp
+constexpr LVCompoundOp LVCompoundOpLast = LVCompoundOp::SubAssignInt;
 
 //! Sub-operation type for LValuePathUnary
 enum class LVUnaryOp : uint8_t {
@@ -3040,6 +3072,9 @@ enum class LVUnaryOp : uint8_t {
     //! before the weak assignment of a variable, so that the weak reference designates the owner's own container
     //! (qore#5756); appended last so that the values of the other operations do not change
     EnsureUnique,
+    //! integer arithmetic whatever value the lvalue holds, as the int forms of the operators in the AST interpreter
+    //! make it (ex: QoreIntPreIncrementOperatorNode); in the order of PreInc to PostDec
+    PreIncInt, PreDecInt, PostIncInt, PostDecInt,
 };
 
 //! Sub-operation type for LValuePathBinaryMut
@@ -3101,6 +3136,10 @@ static inline QoreValue qore_ir_unique_container(const QoreValue& value, bool& c
 #ifdef DEBUG
         qore_dbg_weak_source_unique_point(node);
 #endif
+        // known before it is pinned; see qore_weak_behind_opaque
+        if (value.isOpaque()) [[unlikely]] {
+            qore_weak_set_behind_opaque();
+        }
         // the weak reference designates it: it is pinned (qore#7318), before it is marked; the variable is its only
         // holder
         qore_weak_target_pin(value);
@@ -3226,6 +3265,32 @@ public:
         read-only-local rejection, and the interpreter/JIT pass it through to tryGetLValue() (qore#9952).
     */
     bool initial_assignment = false;
+
+    //! For LValuePathCompound: true if the operand's value stays a temporary of the statement
+    /** Set for a change to a variable of a type without references (qore_mutation_operand_has_own_scope()): += does
+        not take its operand over then, so the value is released when the statement ends, as in the AST interpreter
+        and as with the other compound assignments (qore#10035).
+    */
+    bool operand_held = false;
+
+    //! Returns true if the operation is a += that can take the value of its operand over
+    DLLLOCAL bool takesOperandOver() const {
+        return compound_op == LVCompoundOp::AddAssign && !operand_held;
+    }
+
+    //! The bits of ref_rv and operand_held in the byte of ref_rv in AOT modules
+    static constexpr uint8_t RefRvUsed = 1, OperandHeld = 2;
+
+    //! Returns ref_rv and operand_held as one byte, as they are stored in AOT modules
+    DLLLOCAL uint8_t getValueUseByte() const {
+        return (ref_rv ? RefRvUsed : 0) | (operand_held ? OperandHeld : 0);
+    }
+
+    //! Sets ref_rv and operand_held from the byte that getValueUseByte() returned
+    DLLLOCAL void setValueUseByte(uint8_t code) {
+        ref_rv = code & RefRvUsed;
+        operand_held = code & OperandHeld;
+    }
 
     //! Slot ID of the root local variable (for targeted cache invalidation after the operation).
     //! Set by the IR verifier. UINT32_MAX if root is not a local variable.
@@ -3876,8 +3941,11 @@ enum class QoreIRBackgroundKind : uint8_t {
 /** Defined where LocalVar is complete, so that QoreIR.h does not need its definition.
 */
 struct QoreIROwnedLocalVarDeleter {
-    DLLLOCAL void operator()(LocalVar* lv) const;
+    void operator()(LocalVar* lv) const;
 };
+
+//! Creates a compiler-owned local without requiring the definition of LocalVar at the call site
+std::unique_ptr<LocalVar, QoreIROwnedLocalVarDeleter> qore_ir_make_local(const char* name, const QoreTypeInfo* ti);
 
 //! Native background-call instruction metadata.
 /** With QoreIRBackgroundKind::Helper, the expression given to \c background is evaluated in the new thread by

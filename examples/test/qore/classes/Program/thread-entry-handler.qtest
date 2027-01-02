@@ -18,6 +18,13 @@ string sub host_ctx() {
     return ctx ?? "-";
 }
 
+#! code of the embedding Program that a child Program calls to be called again, so that each level is an entry
+public class Recursion {
+    static int again(code c, int n) {
+        return c(c, n + 1) + 1;
+    }
+}
+
 #! A value whose destructor records when the handlers that hold it are released
 class Marker {
     private {
@@ -161,6 +168,7 @@ code sub make_exit() {
 
         addTestCase("single entry", \testSingleEntry());
         addTestCase("calls within the entered Program", \testNoReentry());
+        addTestCase("closures that only compute a value", \testComputingClosures());
         addTestCase("A, B, A on one callback worker", \testWorkerLeakShape());
         addTestCase("A, B, A on one timer worker", \testTimerWorker());
         addTestCase("nested entries", \testNested());
@@ -172,6 +180,8 @@ code sub make_exit() {
         addTestCase("entry handler exception in a started thread", \testEnterExceptionThread());
         addTestCase("exit handler exceptions", \testExitException());
         addTestCase("exit handler during unwinding", \testUnwinding());
+        addTestCase("exit handler at the stack limit", \testStackLimit());
+        addTestCase("exit handler after many failures of exit blocks", \testManyFailures());
         addTestCase("handlers of a deleted Program", \testDeletedHandlerProgram());
         addTestCase("Program deleted while a thread is inside", \testDeleteWhileInside());
         addTestCase("handlers released", \testHandlersReleased());
@@ -295,6 +305,93 @@ code sub make_exit() {
         assertEq("A:A:A", a.callFunction("get_ctx_nested"));
         assertEq(("enter A", "exit A"), takeEvents());
         assertEq(NOTHING, ctx);
+    }
+
+    #! a closure whose body the runtime can evaluate without a call enters its Program at every call as any other
+    testComputingClosures() {
+        Program a(PO_MODERN);
+        a.parse("%modern
+hash<string, code> sub get_closures() {
+    int n = 10;
+    return {
+        \"add\": int sub (int i) { return i + 1; },
+        \"multiply\": int sub (int i) { return i * 3; },
+        \"argument\": int sub (int i) { return i; },
+        \"constant\": int sub (int i) { return 5; },
+        \"captured\": int sub (int i) { return n; },
+        \"add captured\": int sub (int i) { return i + n; },
+    };
+}
+
+code sub get_sum() {
+    return int sub (int i, int j) { return i + j; };
+}
+
+code sub get_counter() {
+    int n = 0;
+    return int sub () { return ++n; };
+}
+", "A");
+        hash<string, code> closures = a.callFunction("get_closures");
+        code sum = a.callFunction("get_sum");
+        code counter = a.callFunction("get_counter");
+        hash<string, int> expected = {
+            "add": 15,
+            "multiply": 30,
+            "argument": 10,
+            "constant": 25,
+            "captured": 50,
+            "add captured": 60,
+        };
+        setHandlers(a, "A");
+        takeEvents();
+        # the first calls can be made in another way than the later ones, so each closure is called several times
+        list<string> entries = ();
+        for (int i = 0; i < 5; ++i) {
+            push entries, "enter A";
+            push entries, "exit A";
+        }
+
+        foreach hash<auto> i in (closures.pairIterator()) {
+            code c = i.value;
+            int total = 0;
+            for (int j = 0; j < 5; ++j) {
+                total += c(j);
+            }
+            assertEq(expected{i.key}, total, i.key);
+            assertEq(entries, takeEvents(), i.key + " events");
+        }
+        int total = 0;
+        for (int j = 0; j < 5; ++j) {
+            total += sum(j, 1);
+        }
+        assertEq(15, total);
+        assertEq(entries, takeEvents());
+        total = 0;
+        for (int j = 0; j < 5; ++j) {
+            total += counter();
+        }
+        assertEq(15, total);
+        assertEq(entries, takeEvents());
+
+        # an entry handler that raises an exception refuses the call
+        fail_enter = True;
+        on_exit fail_enter = False;
+        int refused = 0;
+        for (int j = 0; j < 5; ++j) {
+            try {
+                counter();
+            } catch (hash<ExceptionInfo> ex) {
+                assertEq("ENTER-ERROR", ex.err);
+                ++refused;
+            }
+        }
+        assertEq(5, refused);
+        takeEvents();
+        # no refused call ran the closure
+        fail_enter = False;
+        assertEq(6, counter());
+        takeEvents();
     }
 
     #! the shape of the defect the handlers fix: a shared worker runs callbacks of A, then B, then A again
@@ -559,6 +656,87 @@ code sub make_exit() {
         assertEq("A", q.get());
         assertEq(NOTHING, ctx);
         assertEq(("enter A", "exit A"), takeEvents());
+    }
+
+    #! each entry that the stack limit ends has its exit, also if the exit handler needs more of the stack
+    testStackLimit() {
+        # with the stack of the thread, and with that of a sandbox
+        foreach int max_stack in (0, 2 * 1024 * 1024) {
+            Program p(PO_NEW_STYLE);
+            p.parse("%modern
+code sub get() {
+    return int sub (code c, int n) { return Recursion::again(c, n); };
+}
+", "recursion");
+            if (max_stack) {
+                SandboxManager sm();
+                sm.setMaxStackSize(max_stack);
+                p.setSandboxManager(sm);
+            }
+            code c = p.callFunction("get");
+            int entered = 0;
+            int exited = 0;
+            p.setThreadEntryHandler(
+                int sub () { return ++entered; },
+                sub (auto token) { exited += deeper(1); }
+            );
+            string label = sprintf("max stack %d", max_stack);
+            list<int> unbalanced = ();
+            # the depth at the first call moves the place where the limit is reached
+            for (int depth = 0; depth < 20; ++depth) {
+                entered = exited = 0;
+                *string err;
+                try {
+                    start(depth, c);
+                } catch (hash<ExceptionInfo> ex) {
+                    err = ex.err;
+                }
+                assertEq("STACK-LIMIT-EXCEEDED", err, label);
+                if (entered < 2 || entered != exited) {
+                    push unbalanced, depth;
+                }
+            }
+            assertEq((), unbalanced, label);
+        }
+    }
+
+    #! failures of the exit blocks of the Program's code take no stack from the exit handler
+    testManyFailures() {
+        Program p(PO_NEW_STYLE);
+        p.parse("%modern
+int sub endless() {
+    return endless() + 1;
+}
+int sub fail(int n) {
+" + strmul("    on_exit endless();\n", 8) + "    return fail(n + 1) + 1;
+}
+", "failures");
+        SandboxManager sm();
+        sm.setMaxStackSize(1024 * 1024);
+        p.setSandboxManager(sm);
+
+        # an exit block with the same calls at the same place has too little stack after these failures
+        int done = 0;
+        code run = sub () {
+            on_exit done += deeper(100);
+            p.callFunction("fail", 0);
+        };
+        assertThrows("STACK-LIMIT-EXCEEDED", run);
+        assertEq(0, done);
+
+        # the exit handler has all of the stack that is left
+        p.setThreadEntryHandler(NOTHING, sub (auto token) { done += deeper(100); });
+        assertThrows("STACK-LIMIT-EXCEEDED", \p.callFunction(), ("fail", 0));
+        assertEq(1, done);
+    }
+
+    #! returns 1 after the given number of nested calls
+    private int deeper(int calls) {
+        return calls ? deeper(calls - 1) : 1;
+    }
+
+    private int start(int depth, code c) {
+        return depth ? start(depth - 1, c) + 1 : c(c, 0);
     }
 
     #! handlers whose Program has been deleted fail, and the Program's code does not run

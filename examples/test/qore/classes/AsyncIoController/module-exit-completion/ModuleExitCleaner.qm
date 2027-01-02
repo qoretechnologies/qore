@@ -53,7 +53,7 @@ public class Completer {
         call_function("dbg_async_io_release_held_step_results");
         # the I/O thread processes the result and queues the operation's onComplete(), which a worker then processes:
         # it must skip it, as the Program of the operation's module is closed to the worker
-        bool queued = call_function("dbg_async_io_wait_on_complete_queued", 3, 20s);
+        bool queued = call_function("dbg_async_io_wait_on_complete_queued", 7, 20s);
         AsyncIoController::flushCallbacks();
         printf("completed while the modules were deleted: %y\n", queued);
         # the timer's callback is dispatched to a callback worker, which must skip it; the release returns once it has

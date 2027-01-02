@@ -340,6 +340,8 @@ QoreValue QoreValue::makeOpaqueObject(QoreObject* o) {
 QoreValue QoreValue::makeOpaqueHash(QoreHashNode* h) {
     assert(h);
     QoreValue rv = qore_value_ops::makeOpaqueIntern(h, TAG_OPAQUE_HASH);
+    // after the reference is taken; see qore_weak_behind_opaque
+    qore_weak_note_behind_opaque(rv);
     qore_register_new_opaque(rv);
     return rv;
 }
@@ -347,6 +349,8 @@ QoreValue QoreValue::makeOpaqueHash(QoreHashNode* h) {
 QoreValue QoreValue::makeOpaqueList(QoreListNode* l) {
     assert(l);
     QoreValue rv = qore_value_ops::makeOpaqueIntern(l, TAG_OPAQUE_LIST);
+    // after the reference is taken; see qore_weak_behind_opaque
+    qore_weak_note_behind_opaque(rv);
     qore_register_new_opaque(rv);
     return rv;
 }

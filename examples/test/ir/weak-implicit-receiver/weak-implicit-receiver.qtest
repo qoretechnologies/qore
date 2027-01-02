@@ -107,7 +107,8 @@ class WeakImplicitReceiverTest inherits QUnit::Test {
 
     #! compares an output with the expected one, and shows only the rows that differ
     private compare(string out, string label, *string open) {
-        assertEq((), RowCompare::getDiffs(expected, out, open), label);
+        assertEq((), RowCompare::getDiffs(expected, out, open, open.val() ? \RowCompare::swapFirstLines() : NOTHING),
+            label);
         if (open.val()) {
             assertEq((), RowCompare::getClosed(expected, out, open), label
                 + ": rows that differ no more, to remove from the list");

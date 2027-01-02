@@ -85,9 +85,19 @@ compiled with qcc -g that runs while a debugger is attached.  The native code de
 entries above, so that an image reaches the AOT runtime identity check on a runtime without it; the declaration is a
 runtime-identity source, so such images require the matching runtime identity.
 
-`qore_rt_list_push_int_in_place_unchecked_v1()` adds an exported function under API 2.4 (#5578): the push of an exact
-int to a fresh list<int> in place.  The native code declares it weakly in the same way (strongly in an executable
-linked statically, qcc -S), and pushes with the generic in-place helper if it is not defined.
+`qore_rt_make_string_len_v2()`, `qore_rt_make_ascii_string_len_v2()`, `qore_rt_int_to_string_v2()` and
+`qore_rt_to_string_v2()` add an exception sink for allocation failures under API 2.4 (#8958). Dynamically linked
+AOT images reference them weakly so that an older runtime reaches the runtime identity check even with eager
+binding. The declarations contribute to the runtime identity. Static links use strong references.
+
+`qore_rt_pseudo_type_v2()`, `qore_rt_pseudo_toNumber_v2()` and `qore_rt_sprintf_int_fixed_v2()` take an exception
+sink under API 2.4 (#8958), with the same linkage and runtime identity requirements as the string helpers above.
+
+`qore_rt_list_push_int_in_place_unchecked_v2()`, `qore_rt_list_push_float_in_place_unchecked_v2()`,
+`qore_rt_list_push_bool_in_place_unchecked_v2()`, `qore_rt_list_append_exact_v2()` and `qore_rt_hash_reserve_v2()`
+take an exception sink for storage growth under API 2.4 (#8958). They use the same linkage and runtime identity
+requirements as the string helpers above. No helper without a sink is kept beside them: the reader refuses the images
+that called one (format 66 and older).
 
 `qore_get_startup_environment()` and `qore_get_startup_environment_value()`, with their feature macro
 `_QORE_HAS_STARTUP_ENVIRONMENT` (qore/SystemEnvironment.h), add exported functions under API 2.4 (#8215); no

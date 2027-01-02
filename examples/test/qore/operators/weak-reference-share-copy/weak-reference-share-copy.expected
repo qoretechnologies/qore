@@ -46,4 +46,24 @@ self assignment: [1, 2], []
 self assignment +=: [1, 2, 3], []
 self assignment of the sole holder: [1, 2], []
 self assignment of the sole holder +=: [1, 2, 3], []
++= into a member: {}, {a: 1, b: 2}
++= into a member with a value: {}, {a: 1, b: 2}
++= into a hash key: {}, {k: {a: 1, b: 2}}
++= into an evaluated hash key: {}, {k: {a: 1, b: 2}, d: {a: 1, b: 3}}
++= into a list element: {}, [{a: 1, b: 2}]
++= of a list to a list: [], [{a: 1, b: 2}, 1]
++= into a global: {}, {a: 1, b: 2}
++= into a closure variable: {}, {a: 1, b: 2}
++= into a local with a value: {}, {z: 0, a: 1}
++= into an empty local, value used: {a: 1, b: 2}, 1
++= into a hash key in a try block: {}, {a: 1, b: 4}
++= into a member in a try block: {}, {a: 1}
++= of a list to a list in a try block: [], [{a: 1, b: 2}, 1, 1]
++= of a conditional value, round 0: {a: 1, i: 0}, {a: 1, i: 0}
++= into one hash key, round 0: {}, {a: 1}
++= of a conditional value, round 1: {a: 1, i: 1}, {a: 1, i: 1}
++= into one hash key, round 1: {}, {a: 1}
++= of a conditional value, round 2: {a: 1, i: 2}, {a: 1, i: 2}
++= into one hash key, round 2: {}, {a: 1}
++= with a key that raises NO-KEY: {}, {a: 1}
 done

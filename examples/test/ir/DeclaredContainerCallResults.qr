@@ -1,0 +1,194 @@
+# Copyright (c) 2026 Qore Technologies, s.r.o. -- SPDX-License-Identifier: MIT
+%modern
+
+# The int and bool results of builtin methods of variables declared as a list or a hash, whose type the parser narrows
+# to that of the value assigned last (see DeclaredContainerCallResults.qtest).  Each row prints its name, its value and
+# the type of the value.
+
+# gives the variable another value of its declared type, and returns 10
+int sub assign_list(reference<auto> r) {
+    r = ("a", "b", "c", "d", "e");
+    return 10;
+}
+
+int sub assign_hash(reference<auto> r) {
+    r = {"x": "a", "y": "b", "z": "c"};
+    return 10;
+}
+
+# gives a variable declared as auto a value of any type, and returns 10
+int sub assign_any(reference<auto> r, auto v) {
+    r = v;
+    return 10;
+}
+
+# leaves the variable without a value, and returns 10
+int sub clear(reference<auto> r) {
+    remove r;
+    return 10;
+}
+
+class Sized {
+    string size() { return "own"; }
+}
+
+class Rows {
+    # the addition
+    static auto listSum() {
+        list<auto> l = (1, 2, 3);
+        int s = 0;
+        for (int i = 0; i < 4; ++i) {
+            s = l.size() + i;
+        }
+        return s;
+    }
+
+    static auto hashSum() {
+        hash<auto> h = {"a": 1, "b": 2};
+        int s = 0;
+        for (int i = 0; i < 4; ++i) {
+            s = h.size() + i;
+        }
+        return s;
+    }
+
+    # the condition of a loop
+    static auto listLoop() {
+        list<auto> l = (1, 2, 3);
+        int s = 0;
+        for (int i = 0; i < l.size(); ++i) {
+            s += i + 1;
+        }
+        return s;
+    }
+
+    # the loop changes the list, whose elements have another type then
+    static auto listGrows() {
+        list<auto> l = (1,);
+        int s = 0;
+        while (l.size() < 5) {
+            s = s + l.size();
+            l = l + "x";
+        }
+        return s;
+    }
+
+    static auto listCompare() {
+        list<auto> l = (1, 2, 3);
+        return (l.size() == 3, l.size() != 3, l.size() > 2, 3 <= l.size(), l.size() == 3.0);
+    }
+
+    static auto listBools() {
+        list<auto> l = (1, 2, 3);
+        return (l.empty(), l.val(), l.contains(2), !l.sizep());
+    }
+
+    static auto hashBools() {
+        hash<auto> h = {"a": 1, "b": 2};
+        return (h.empty(), h.val(), h.hasKey("a"), h.hasKey("c"));
+    }
+
+    # the variable is assigned through a reference between the call and the operator
+    static auto listAssigned() {
+        list<auto> l = (1, 2, 3);
+        return l.size() + assign_list(\l) + l.size();
+    }
+
+    static auto hashAssigned() {
+        hash<auto> h = {"a": 1, "b": 2};
+        return h.size() + assign_hash(\h) + h.size();
+    }
+
+    static auto listAssignedLoop() {
+        list<auto> l = (1, 2, 3);
+        int s = 0;
+        for (int i = 0; i < 3; ++i) {
+            s = s + l.size() * assign_list(\l);
+        }
+        return s;
+    }
+
+    # a variable that has no value has no elements
+    static auto listCleared() {
+        list<auto> l = (1, 2, 3);
+        return l.size() + clear(\l) + l.size();
+    }
+
+    static auto hashCleared() {
+        hash<auto> h = {"a": 1, "b": 2};
+        return (h.size() + clear(\h) + h.size(), h.empty(), h.hasKey("a"));
+    }
+
+    # the builtin method is called, not the code that the hash holds under its name
+    static auto hashCodeKey() {
+        hash<auto> h = {"size": string sub () { return "own"; }, "b": 2};
+        return h.size() + 1;
+    }
+
+    # the type of the elements stays unknown: the values decide
+    static auto listElements() {
+        list<auto> l = (1, 2, 3);
+        int n = l.size() + assign_list(\l);
+        return l[0] + n;
+    }
+
+    # controls: a declaration that also takes no value, a soft list, and a variable of any type, for which the value
+    # decides which method is called
+    static auto optionalSum() {
+        *list<auto> l = (1, 2, 3);
+        return l.size() + clear(\l) + l.size();
+    }
+
+    static auto softSum() {
+        softlist<auto> l = 1;
+        int n = l.size();
+        l = (1, 2);
+        return n * 10 + l.size();
+    }
+
+    static auto anySum() {
+        auto l = (1, 2, 3);
+        int s = 0;
+        for (int i = 0; i < 4; ++i) {
+            s = l.size() + i;
+        }
+        return s;
+    }
+
+    static auto anyString() {
+        auto l = (1, 2, 3);
+        return l.size() + assign_any(\l, "abcd") + l.size();
+    }
+
+    static auto anyObject() {
+        auto l = (1, 2, 3);
+        return l.size() + assign_any(\l, new Sized()) + l.size();
+    }
+}
+
+sub show(string name, auto v) {
+    printf("%s: %y %s\n", name, v, v.type());
+}
+
+# each row twice: compiled code runs in the second call
+for (int i = 0; i < 2; ++i) {
+    show("listSum", Rows::listSum());
+    show("hashSum", Rows::hashSum());
+    show("listLoop", Rows::listLoop());
+    show("listGrows", Rows::listGrows());
+    show("listCompare", Rows::listCompare());
+    show("listBools", Rows::listBools());
+    show("hashBools", Rows::hashBools());
+    show("listAssigned", Rows::listAssigned());
+    show("hashAssigned", Rows::hashAssigned());
+    show("listAssignedLoop", Rows::listAssignedLoop());
+    show("listCleared", Rows::listCleared());
+    show("hashCleared", Rows::hashCleared());
+    show("hashCodeKey", Rows::hashCodeKey());
+    show("listElements", Rows::listElements());
+    show("optionalSum", Rows::optionalSum());
+    show("softSum", Rows::softSum());
+    show("anySum", Rows::anySum());
+    show("anyString", Rows::anyString());
+    show("anyObject", Rows::anyObject());
+}

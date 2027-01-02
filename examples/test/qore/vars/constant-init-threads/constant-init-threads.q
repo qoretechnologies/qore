@@ -16,6 +16,7 @@ our Counter Both();
 our Queue Seen();
 our bool Watching = False;
 our *CancellationScope ReaderScope;
+our Queue Never();
 
 int sub note() {
     ++Calls;
@@ -104,13 +105,55 @@ string sub read_error(code f, *Program c) {
     }
 }
 
-# returns a Program with the constants of a later parse, which have not been read
+# the thread whose initializers are cancelled when they call check_thread(), or 0; the request stays set, and a thread
+# that has one before it parses does not parse at all
+our int CancelledTid = 0;
+# gets a value when such an initializer waits
+our Queue Waiting();
+
+# called first by the initializers of the constants that parse_unread() parses: waits for the cancellation of the
+# thread that parses them
+nothing sub check_thread() {
+    if (gettid() == CancelledTid) {
+        Waiting.push(True);
+        Never.get();
+    }
+}
+
+# parses the code in a thread that is cancelled in the first initializer: the initializer of each constant ends with the
+# error of the thread, which is not that of the constant, so the constants have no values, and their first read runs the
+# initializers
+nothing sub parse_unread(Program p, string source) {
+    Queue result();
+    code parser = sub () {
+        CancelledTid = gettid();
+        try {
+            p.parse(source, "later");
+            result.push("parsed");
+        } catch (hash<ExceptionInfo> ex) {
+            result.push(ex.err);
+        }
+    };
+    int tid = background parser();
+    Waiting.get(60s);
+    cancel_thread(tid, "constant initializer test");
+    string err = result.get(60s);
+    # not in the thread: it would be after its result, when the next call can have set the ID of its own thread
+    CancelledTid = 0;
+    Waiting.clear();
+    if (err != "THREAD-CANCELLED") {
+        throw "TEST-ERROR", err;
+    }
+}
+
+# returns a Program with constants of a later parse that have no values yet
 Program sub later_program(string source) {
     Calls = 0;
     Program p(PO_NEW_STYLE | PO_ALLOW_REPARSE);
-    map p.importFunction($1), ("next_call", "meet_once", "started", "wait_release", "end_scope");
+    map p.importFunction($1), ("next_call", "meet_once", "started", "wait_release", "end_scope",
+        "check_thread");
     p.parse("int sub first() { return 1; }", "first");
-    p.parse(source, "later");
+    parse_unread(p, source);
     return p;
 }
 
@@ -123,14 +166,14 @@ nothing sub seen(auto v) {
     Seen.push(v);
 }
 
-# two threads read a constant for the first time that a later parse of the Program added; returns what each one got, in
+# two threads read a constant for the first time that has no value after the parse; returns what each one got, in
 # the order in which they finished, and what a later read gets
 list<auto> sub check_later(string source) {
     Calls = 0;
     Program p(PO_NEW_STYLE | PO_ALLOW_REPARSE);
-    map p.importFunction($1), ("next_call", "meet", "wait_release", "watching", "seen");
+    map p.importFunction($1), ("next_call", "meet", "wait_release", "watching", "seen", "check_thread");
     p.parse("int sub first() { return 1; }", "first");
-    p.parse(source, "later");
+    parse_unread(p, source);
     Counter ready(2);
     code reader = sub () {
         ready.dec();
@@ -234,7 +277,7 @@ sub main() {
         "int sub second() { note(); started(); wait_release(); return 2; } "
         "nothing sub reader() { try { finished(B); } catch (hash<ExceptionInfo> ex) { finished(ex.err); } } "
         "auto sub get() { return (A, B); }", True));
-    # the constant of a class that a later parse added is initialized by its first read, outside of the class
+    # the constant of a class that a later parse adds is initialized with the access of the class
     {
         Program p(PO_NEW_STYLE | PO_ALLOW_REPARSE);
         p.parse("int sub first() { return 1; }", "first");
@@ -246,7 +289,7 @@ sub main() {
     {
         Both.inc();
         Both.inc();
-        list<auto> l = check_later("const A = f(); hash<auto> sub f() { int i = next_call(); meet(); "
+        list<auto> l = check_later("const A = f(); hash<auto> sub f() { check_thread(); int i = next_call(); meet(); "
             "return {\"v\": i}; } auto sub get() { return A; }");
         printf("later parse, two threads: %y, %d\n", l[0].v == l[1].v && l[1].v == l[2].v && l[0].v > 0, Calls);
     }
@@ -254,7 +297,7 @@ sub main() {
     {
         Both.inc();
         Both.inc();
-        list<auto> l = check_later("const A = f(); int sub f() { int i = next_call(); meet(); "
+        list<auto> l = check_later("const A = f(); int sub f() { check_thread(); int i = next_call(); meet(); "
             "if (i == 1) { throw \"FIRST\"; } wait_release(); return i; } auto sub get() { return A; }");
         printf("later parse, one fails: %y, %d\n", l, Calls);
     }
@@ -266,7 +309,8 @@ sub main() {
         list<auto> l = check_later("class X { public { int i; } constructor(int n) { i = n; } "
             "destructor() { if (watching()) { "
             "try { seen(A.i); } catch (hash<ExceptionInfo> ex) { seen(ex.err); } } } } "
-            "const A = f(); X sub f() { int i = next_call(); meet(); return new X(i); } "
+            "const A = f(); X sub f() { check_thread(); int i = next_call(); meet(); "
+            "return new X(i); } "
             "auto sub get() { return A.i; }");
         printf("later parse, destructor: %y, %d, %d\n", l[0] == l[1] && l[1] == l[2] && Seen.get(30s) == l[0], Calls,
             Seen.size());
@@ -276,8 +320,9 @@ sub main() {
     {
         Both.inc();
         Both.inc();
-        Program p = later_program("const A = f(); const B = g(); auto sub f() { meet_once(); return B; } "
-            "auto sub g() { meet_once(); return A; } auto sub get() { return next_call() == 1 ? A : B; }");
+        Program p = later_program("const A = f(); const B = g(); auto sub f() { check_thread(); meet_once(); "
+            "return B; } auto sub g() { check_thread(); meet_once(); return A; } "
+            "auto sub get() { return next_call() == 1 ? A : B; }");
         code reader = sub () { Done.push(read(p)); };
         background reader();
         background reader();
@@ -285,13 +330,14 @@ sub main() {
     }
     # an initializer that raises an exception runs once
     {
-        Program p = later_program("const A = f(); int sub f() { next_call(); throw \"FIRST\"; } "
+        Program p = later_program("const A = f(); int sub f() { check_thread(); next_call(); throw \"FIRST\"; } "
             "auto sub get() { return A; }");
         printf("later parse, fails: %y, %d\n", (read(p), read(p)), Calls);
     }
     # each read raises the same error at the same place, also in other threads
     {
-        Program p = later_program("const A = f();\nint sub f() {\n    next_call();\n    throw \"FIRST\", \"text\";\n}\n"
+        Program p = later_program("const A = f();\nint sub f() {\n    check_thread(); next_call();\n"
+            "    throw \"FIRST\", \"text\";\n}\n"
             "auto sub get() { return A; }");
         list<hash<auto>> l;
         code reader = sub () {
@@ -319,7 +365,7 @@ sub main() {
     # the thread that runs the initializer is cancelled: this is an error of the thread and not of the constant, and the
     # next read runs the initializer again
     {
-        Program p = later_program("const A = f(); int sub f() { int i = next_call(); "
+        Program p = later_program("const A = f(); int sub f() { check_thread(); int i = next_call(); "
             "if (i == 1) { started(); wait_release(); } return i; } auto sub get() { return A; }");
         code reader = sub () { Done.push(read(p)); };
         int tid = background reader();
@@ -330,7 +376,8 @@ sub main() {
     # the first read comes from the code of a restricted Program that calls a function of the declaring one: the
     # initializer runs with the parse options of its declaration
     {
-        Program p = later_program("const A = f(); bool sub f() { next_call(); return is_dir(\"/\"); } "
+        Program p = later_program("const A = f(); bool sub f() { check_thread(); next_call(); "
+            "return is_dir(\"/\"); } "
             "auto sub get_a() { return A; } auto sub get() { Program r(PO_NEW_STYLE | PO_NO_FILESYSTEM); "
             "r.importFunction(\"get_a\"); r.parse(\"auto sub go() { return get_a(); }\", \"restricted\"); "
             "return (r.callFunction(\"go\"), A); }");
@@ -339,7 +386,7 @@ sub main() {
     # a child Program that inherited the constant reads it first: names are looked up in the declaring Program
     {
         Program p = later_program("public const A = call_function(\"origin\") + next_call(); "
-            "string sub origin() { return \"declaring\"; } auto sub get() { return A; } "
+            "string sub origin() { check_thread(); return \"declaring\"; } auto sub get() { return A; } "
             "Program sub child() { Program c(PO_NEW_STYLE); c.parse(\"string sub origin() { return \\\"reader\\\"; } "
             "auto sub go() { return A; }\", \"child\"); return c; }");
         Program c = p.callFunction("child");
@@ -351,7 +398,8 @@ sub main() {
     # Program is deleted before the declaring one
     {
         string open = "auto sub open_file() { File f(); f.open2(\"/etc/hosts\"); return True; } ";
-        string source = "public const A = open_file(); " + open + "auto sub get() { return A; } "
+        string source = "public const A = f(); bool sub f() { check_thread(); return open_file(); } " + open
+            + "auto sub get() { return A; } "
             "Program sub child(string code, int po = 0) { Program c(PO_NEW_STYLE | po); c.parse(code, \"child\"); "
             "return c; }";
         string child = "auto sub go() { return A; } ";
@@ -378,14 +426,15 @@ sub main() {
         printf("restricted, same Program: %y\n", read(p));
 
         # the failure of its own initializer is the failure of the constant
-        p = later_program("const A = f(); int sub f() { next_call(); throw \"FIRST\"; } "
+        p = later_program("const A = f(); int sub f() { check_thread(); next_call(); throw \"FIRST\"; } "
             "auto sub get() { return A; }");
         p.setSandboxManager(no_files());
         printf("restricted, same Program, fails: %y, %d\n", (read(p), read(p)), Calls);
 
         auto first;
         # restricted code of another Program is not given the error of the initializer
-        p = later_program("public const A = f(); int sub f() { next_call(); throw \"FIRST\", \"text\"; } "
+        p = later_program("public const A = f(); int sub f() { check_thread(); next_call(); "
+            "throw \"FIRST\", \"text\"; } "
             "auto sub get() { return A; } "
             "Program sub child(string code, int po = 0) { Program c(PO_NEW_STYLE | po); c.parse(code, \"child\"); "
             "return c; }");
@@ -427,8 +476,9 @@ sub main() {
         printf("restricted caller of the declaring Program: %y\n", (first, read(p)));
 
         # nor does it get the error of the initializer, which runs again until other code has read the constant
-        string failing = "const A = f();\nint sub f() { next_call(); on_exit throw \"SECOND\", \"text\", 43; "
-            "throw \"%s\", \"text\", 42; }\nauto sub get() { return A; }\ncode sub getter() { return \\get(); }";
+        string failing = "const A = f();\nint sub f() { check_thread(); next_call(); "
+            "on_exit throw \"SECOND\", \"text\", 43; throw \"%s\", \"text\", 42; }\n"
+            "auto sub get() { return A; }\ncode sub getter() { return \\get(); }";
         p = later_program(sprintf(failing, "FIRST"));
         f = p.callFunction("getter");
         printf("restricted caller, fails:\n");
@@ -443,7 +493,7 @@ sub main() {
         printf("  %d\n", Calls);
 
         # the thread is cancelled while it runs the initializer for restricted code
-        p = later_program("const A = f();\nint sub f() { int i = next_call(); "
+        p = later_program("const A = f();\nint sub f() { check_thread(); int i = next_call(); "
             "if (i == 1) { started(); wait_release(); } return i; }\n"
             "auto sub get() { return A; }\ncode sub getter() { return \\get(); }");
         f = p.callFunction("getter");
@@ -455,7 +505,8 @@ sub main() {
 
         # the same with the request of a cancellation scope around the read, which its owner still recognizes; the
         # argument says nothing else, and another scope does not take the request for its own
-        p = later_program("const A = f();\nint sub f() { if (next_call() == 1) { end_scope(); } return 2; }\n"
+        p = later_program("const A = f();\nint sub f() { check_thread(); "
+            "if (next_call() == 1) { end_scope(); } return 2; }\n"
             "auto sub get() { return A; }\ncode sub getter() { return \\get(); }");
         f = p.callFunction("getter");
         ReaderScope = new CancellationScope();
@@ -476,7 +527,7 @@ sub main() {
         }
 
         # the initializer ends the thread and raises an exception as well: the thread ends
-        p = later_program("const A = f();\nint sub f() { if (next_call() == 1) { on_exit thread_exit; "
+        p = later_program("const A = f();\nint sub f() { check_thread(); if (next_call() == 1) { on_exit thread_exit; "
             "throw \"FIRST\"; } return 2; }\nauto sub get() { return A; }\ncode sub getter() { return \\get(); }");
         f = p.callFunction("getter");
         reader = sub () {
@@ -501,7 +552,8 @@ sub main() {
         printf("restricted call reference: %y\n", (first, read(p)));
 
         # a call reference of the restricted declaring Program: whose restriction it records is not known for certain
-        string once = "const A = f(); int sub f() { int i = next_call(); if (i == 1) { throw \"FIRST\"; } return i; } "
+        string once = "const A = f(); int sub f() { check_thread(); int i = next_call(); "
+            "if (i == 1) { throw \"FIRST\"; } return i; } "
             "auto sub get() { return A; } code sub ref() { return \\get(); }";
         p = later_program(once);
         p.setSandboxManager(no_files());
@@ -513,12 +565,18 @@ sub main() {
         }
         printf("call reference of a restricted Program, fails once: %y, %d\n", (first, read(p)), Calls);
 
-        # constants of a restricted child whose initializers read the constant are not initialized either, until it is
+        # constants of a restricted child whose initializers read the constant are not initialized either, until it is:
+        # the parse reports that, and the reads run the initializers again
         p = later_program(source);
         c = p.callFunction("child", child, PO_NO_FILESYSTEM | PO_ALLOW_REPARSE);
-        c.parse("const B = own_b(); const D = own_d(); auto sub own_b() { return A; } auto sub own_d() { return B; } "
-            "auto sub go_d() { return (D, B); }", "later");
-        printf("nested in a restricted child: %y\n", (call(c, "go_d"), read(p), call(c, "go_d")));
+        try {
+            c.parse("const B = own_b(); const D = own_d(); auto sub own_b() { return A; } "
+                "auto sub own_d() { return B; } auto sub go_d() { return (D, B); }", "later");
+            first = "parsed";
+        } catch (hash<ExceptionInfo> ex) {
+            first = ex.err;
+        }
+        printf("nested in a restricted child: %y\n", (first, call(c, "go_d"), read(p), call(c, "go_d")));
         delete c;
     }
     # while the declaring Program is parsed in another thread, a child Program gets the values that are complete, and an
@@ -545,7 +603,8 @@ sub main() {
     {
         int same = 0;
         for (int i = 0; i < 200; ++i) {
-            list<auto> l = check_later("const A = f(); hash<auto> sub f() { return {\"v\": next_call()}; } "
+            list<auto> l = check_later("const A = f(); hash<auto> sub f() { check_thread(); "
+                "return {\"v\": next_call()}; } "
                 "auto sub get() { return A; }");
             if (l[0].v > 0 && l[0].v == l[1].v && l[1].v == l[2].v && Calls <= 2) {
                 ++same;

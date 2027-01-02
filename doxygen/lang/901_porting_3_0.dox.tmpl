@@ -55,9 +55,10 @@
     use the @ref no-typedef "%no-typedef" and @ref no-enum "%no-enum" parse directives for such code.
 
     @par Namespace Resolution Changes
-    Unqualified symbol resolution prefers symbols in the @ref Qore "Qore" namespace over user-defined namespaces; use
-    @ref broken-namespace-resolution "%broken-namespace-resolution" to restore the old resolution; see
-    @ref unqualified_symbol_resolution "Unqualified Symbol Resolution".
+    Unqualified symbol resolution prefers symbols in the @ref Qore "Qore" namespace over user-defined namespaces, except
+    that a constant declared directly in the namespace of the code is still found first, as in 2.x; use
+    @ref broken-namespace-resolution "%broken-namespace-resolution" to restore the old resolution (see
+    @ref unqualified_symbol_resolution "Unqualified Symbol Resolution").
 
     @par Code with a Return Type Whose End Can Be Reached Is a Parse Error
     A function, method or closure whose declared return type does not accept @ref nothing "NOTHING" and whose end can be
@@ -332,6 +333,11 @@
     else holds is taken over by the parameter and released when the call returns, or earlier, when the callee
     overwrites or removes the parameter; see @ref temporary_lifetime "the lifetime of temporary values".
 
+    @par The Operand of a Compound Assignment to an int or float Variable Lives Until the End of the Statement
+    In <tt>r = (sum += f()) + g()</tt> with an \c int, \c float or \c bool variable \c sum, an object returned by
+    \c f() is now destroyed after \c g() has run, and if its destructor raises an exception, \c r has been assigned
+    already; before, it was destroyed when \c += ended; see @ref temporary_lifetime "the lifetime of temporary values".
+
     @anchor porting_3_0_parse_depth
     @par Parse Depth Limit
     Code nested more than 1000 syntax elements deep, such as an expression adding more than about 1000 terms with
@@ -501,9 +507,9 @@
 
     @par A Weak Reference Made From an Expression Designates a Copy of Its Own
     A @ref weak_assignment_operator "weak assignment" from a call or another expression that gives a hash or a list
-    designates a copy of it, which lives until the end of the statement, so that a change through the weak reference no
-    longer changes another holder of the value; one from a path whose steps have no type designates the path's own
-    container (<a href="https://github.com/qoretechnologies/qore/issues/7318">issue 7318</a>).
+    designates a copy of it, which lives until the end of the statement, unless another weak reference designates the
+    value then, so that a change through it no longer changes another holder; one from a path whose steps have no type
+    designates the path's own container (<a href="https://github.com/qoretechnologies/qore/issues/7318">issue 7318</a>).
 
     @par A Weak Assignment From a Member, a Hash Key or a List Element Designates Its Own Container
     A @ref weak_assignment_operator "weak assignment" from a member, a hash key or a list element first gives a shared
@@ -574,6 +580,17 @@
     a <tt>hash&lt;string, *int&gt;</tt> parameter before one with a <tt>hash&lt;string, int&gt;</tt> parameter (see
     @ref hash_complex_types_literals "the types of hash literals").  This applies also if the fold is an operand of
     <tt>? :</tt>, <tt>+</tt>, <tt>-</tt> or <tt>*</tt> and the result of that operator can be no value.
+
+    @par An Operator on a Fold over an Untyped List Uses the Value of the Fold
+    @parblock
+    <tt>(foldl $1 * 1.0 + $2, l) / 2</tt> gives the integer \c 3, without an error, for a <tt>list&lt;auto&gt;</tt> with
+    the single int \c 7, which @ref foldl "foldl" returns as it is: the value decides, not the type of the fold
+    expression (here \c float).  Convert the fold for a float: <tt>float(foldl $1 * 1.0 + $2, l) / 2</tt>.
+
+    This applies also if the expression calls a typed code reference, whose declared return type does not decide the
+    operation.  With a <tt>code&lt;int (int)&gt;</tt> and no element, the division gives the float \c 0.0, which an
+    \c int variable refuses with \c RUNTIME-TYPE-ERROR; convert the fold with <tt>int()</tt> there.
+    @endparblock
 
     @par An Iterator Stored as a List Is Read Before the Store
     A store that makes a list of an iterator, such as an assignment to a <tt>list&lt;int&gt;</tt>, reads it with no lock

@@ -420,7 +420,7 @@ void HashDeclList::resolveExternalParentHashDecls(qore_root_ns_private* root) {
             if (needs_resolution) {
                 // Look up the parent by full path in our namespace tree
                 const qore_ns_private* found_ns = nullptr;
-                const TypedHashDecl* new_parent = qore_root_ns_private::runtimeFindHashDecl(
+                const TypedHashDecl* new_parent = qore_root_ns_private::runtimeFindHashDeclByPath(
                     *root->rns, parent_path, found_ns);
                 if (new_parent) {
                     hdp->setParentHashDecl(new_parent);

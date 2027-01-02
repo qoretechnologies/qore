@@ -14,8 +14,9 @@
 
 %exec-class ConstantInitTypeStackTest
 
-#! Tests that a constant is initialized by a later read if there was not enough stack for a type at the first one
-/** The scripts print what the first three reads of a constant give, and how often its initializer ran.
+#! Tests that a constant is initialized by a later read if there was not enough stack for a type at the first time
+/** The script prints what the parse that initializes a constant and two reads after it give, and how often the initializer
+    ran; the compiled one, whose constant is initialized by its first read, prints what three reads give.
 */
 class ConstantInitTypeStackTest inherits QUnit::Test {
     private {
@@ -27,7 +28,7 @@ class ConstantInitTypeStackTest inherits QUnit::Test {
 
         const ExpectedOutput = "refused: [\"TYPE-LIMIT-ERROR\", 5, 5], 2
 refused in another constant: [\"TYPE-LIMIT-ERROR\", 6, 6], 2
-handled: [3, 3, 3], 1
+handled: [\"parsed\", 3, 3], 1
 handled, fails: [\"FIRST\", 5, 5], 2
 refused in serialized data: [\"DESERIALIZATION-ERROR\", 5, 5], 2
 fails: [\"FIRST\", \"FIRST\", \"FIRST\"], 2

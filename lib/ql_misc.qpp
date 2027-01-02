@@ -82,13 +82,14 @@ static QoreListNode* qore_take_call_function_args(const QoreListNode* args, size
         return args->copyListFrom(offset);
     }
     qore_list_private* lp = qore_list_private::get(*const_cast<QoreListNode*>(args));
-    QoreListNode* rv = lp->getCopy();
-    qore_list_private* rp = qore_list_private::get(*rv);
+    // held until all values are in the list, as an allocation can fail
+    ReferenceHolder<QoreListNode> rv(lp->getCopy(), xsink);
+    qore_list_private* rp = qore_list_private::get(**rv);
     rp->reserve(n - offset);
     for (size_t i = offset; i < n; ++i) {
         rp->pushIntern(lp->takeExists(i));
     }
-    return rv;
+    return rv.release();
 }
 
 // returns the list of arguments of call_function_args() if the call can take it over, else nullptr
@@ -5536,8 +5537,6 @@ try {
     \c endline or \c offset is not a 32-bit integer; a \c "System" exception has no \c err or \c desc that is a
     string that is not empty; or the function is called by the code of a @ref Qore::Program "Program" other than the
     one whose catch block or on_error handler handles the exception (see the notes)
-    @throw LOCK-ERROR an exception hash of the chain, a call stack list, or an entry of a call stack that a
-    @ref weak_assignment_operator "weak reference" designates, or did before, cannot be locked to copy it
 
     @note
     - The chain is built completely before it replaces the chain of the exception: when the function raises an
@@ -5605,8 +5604,6 @@ on_error {
     integer, a \c next that is not a hash), a \c "System" exception has no \c err or \c desc that is a string that is
     not empty, the chain has more than 20 exceptions, or the function is called by the code of a
     @ref Qore::Program "Program" other than the one whose catch block or on_error handler handles the exception
-    @throw LOCK-ERROR an exception hash of the chain, a call stack list, or an entry of a call stack that a
-    @ref weak_assignment_operator "weak reference" designates, or did before, cannot be locked to copy it
 
     @see @ref exception_chain
 
@@ -6215,16 +6212,19 @@ if (stats_before && stats_after) {
 template <bool ByReference, bool ListArguments, bool BuiltinOnly = false>
 static QoreValue q_call_function_lexical(const QoreListNode* args, RuntimeConfig& rc, ExceptionSink* xsink) {
     LexicalSemanticPolicy policy = qore_get_native_semantic_policy();
-    ReferenceHolder<QoreListNode> copied_args(xsink);
+    ReferenceHolder<QoreListNode> taken_args(xsink);
     const QoreListNode* forwarded_args;
     if constexpr (ListArguments) {
-        forwarded_args = get_param_value(args, 1).get<const QoreListNode>();
+        const QoreListNode* arguments = get_param_value(args, 1).get<const QoreListNode>();
+        taken_args = qore_take_call_function_args_list(args, arguments);
+        forwarded_args = taken_args ? *taken_args : arguments;
     } else {
-        if (num_args(args) > 1) {
-            copied_args = args->copyListFrom(1);
-        }
-        forwarded_args = *copied_args;
+        taken_args = qore_take_call_function_args(args, 1, xsink);
+        forwarded_args = *taken_args;
     }
+    // the call takes the values over, as call_function() and call_function_args() called with native semantics give
+    // them to it (qore#6052); a builtin function takes nothing over
+    QoreCallArgsOffer offer(*taken_args);
     if constexpr (ByReference) {
         // the value of an enum member cannot run user code (qore#9207); a call reference or a closure cannot be made
         // in the value, but one could be given by other code

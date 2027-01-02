@@ -32,12 +32,11 @@ class NamedArgAllocFailureTest inherits QUnit::Test {
         };
 
         #! the modes in which the child makes the calls
-        /** In the JIT mode, the first failure point of the sweep is an allocation of the native code that makes the
-            call, which ends the process by design (see alloc-failure.qtest's unhandledTest()), so the sweep cannot
-            run there; in the tiered mode, the calls run in the IR interpreter after their first calls in the AST
-            interpreter and are never compiled to native code (see interpreter())
+        /** In the tiered mode, the calls run in the IR interpreter after their first calls in the AST interpreter and
+            are never compiled to native code; in the JIT mode, they are native code from the first call (see
+            interpreter())
         */
-        const Modes = ("ast", "ir", "tiered");
+        const Modes = ("ast", "ir", "jit", "tiered");
     }
 
     private {
@@ -73,7 +72,8 @@ class NamedArgAllocFailureTest inherits QUnit::Test {
         string opts = mode == "tiered"
             ? "--exec-mode=tiered --jit-ir-threshold=3 --jit-jit-threshold=1000000000"
             : "--exec-mode=" + mode;
-        return sprintf("%s %s %s", quote(TestInterpreter::qore_interpreter()), opts, quote(child));
+        string env = mode == "jit" ? "QORE_JIT_SYNC_COMPILE=1 QORE_IR_THRESHOLD=1 QORE_JIT_THRESHOLD=1 " : "";
+        return sprintf("%s%s %s %s", env, quote(TestInterpreter::qore_interpreter()), opts, quote(child));
     }
 
     private static string quote(string s) {

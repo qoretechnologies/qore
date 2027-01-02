@@ -1,0 +1,24 @@
+%modern
+
+%ifdef QoreDebug
+int sub measure_parts(int n, string left, int value, string right) {
+    dbg_fail_allocation(n, 1);
+    return format_parts(left, value, right).size();
+}
+
+int sub main() {
+    foreach int n in ((0, 1, 2, 3, 0)) {
+        string left = "left";
+        string right = "right";
+        try {
+            int result = measure_parts(n, left, 42, right);
+            dbg_fail_allocation(0, 1);
+            printf("%d\n", result);
+        } catch (hash<ExceptionInfo> ex) {
+            dbg_fail_allocation(0, 1);
+            printf("%s\n", ex.err);
+        }
+    }
+    return 0;
+}
+%endif

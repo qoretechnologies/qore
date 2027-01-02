@@ -607,6 +607,13 @@ std::string qore_aot_get_deferred_source_symbol_path(const QoreProgramLocation* 
     return rv;
 }
 
+std::string qore_aot_get_deferred_source_function_name(const char* written, const std::string& deferred_path) {
+    if (written[0] == ':' && written[1] == ':' && deferred_path.find("::") == std::string::npos) {
+        return "::" + deferred_path;
+    }
+    return deferred_path;
+}
+
 static std::string qore_aot_get_unique_source_symbol_provider(const char* qore_path,
         QoreAOTSourceSymbolKind kind) {
     if (!aot_source_parse_active || !aot_source_symbol_manifest
@@ -854,6 +861,18 @@ void qore_aot_set_unavailable_modules(const std::vector<std::string>& names) {
 
 bool qore_aot_module_unavailable(const char* name) {
     return !aot_unavailable_modules.empty() && name && aot_unavailable_modules.count(name);
+}
+
+// the modules compiled into the executable: set before any module is loaded and only read afterwards, as above
+static QoreNeverDestroyed<std::set<std::string>> aot_contained_modules_storage;
+static std::set<std::string>& aot_contained_modules = aot_contained_modules_storage.value;
+
+void qore_aot_set_contained_modules(const std::vector<std::string>& names) {
+    aot_contained_modules = std::set<std::string>(names.begin(), names.end());
+}
+
+bool qore_aot_module_contained(const char* name) {
+    return !aot_contained_modules.empty() && name && aot_contained_modules.count(name);
 }
 
 //! Appends the real path of a module's file to \a files (none for a builtin module), and the files its %include
@@ -1648,6 +1667,8 @@ static void filterLoadableLocalModules(std::unordered_set<std::string>& local_mo
 static void collectEmbeddedUserModules(std::unordered_set<std::string>& local_module_names,
     std::unordered_map<std::string, std::string>& local_module_paths,
     const qore_program_private* pp);
+static bool aotCheckContainedModules(const std::unordered_set<std::string>& contained, const qore_program_private* pp,
+        std::string& error);
 
 // `.qoa` archives are written by LLVM's archive writer (see createStaticArchive())
 #include <llvm/Object/ArchiveWriter.h>
@@ -7937,22 +7958,22 @@ static const type_vec_t* qore_aot_get_call_parsed_arg_types(const QoreValue& exp
     if (const auto* call = qore_get_function_call_node(node)) {
         parse_args = call->getParseArgs();
         args = call->getArgs();
-        return &call->getParsedArgTypeInfo();
+        return &call->parseGetArgTypeInfo();
     }
     if (const auto* call = qore_get_static_method_call_node(node)) {
         parse_args = call->getParseArgs();
         args = call->getArgs();
-        return &call->getParsedArgTypeInfo();
+        return &call->parseGetArgTypeInfo();
     }
     if (const auto* call = qore_get_self_function_call_node(node)) {
         parse_args = call->getParseArgs();
         args = call->getArgs();
-        return &call->getParsedArgTypeInfo();
+        return &call->parseGetArgTypeInfo();
     }
     if (const auto* call = dynamic_cast<const MethodCallNode*>(node)) {
         parse_args = call->getParseArgs();
         args = call->getArgs();
-        return &call->getParsedArgTypeInfo();
+        return &call->parseGetArgTypeInfo();
     }
     if (const auto* call = dynamic_cast<const CallReferenceCallNode*>(node)) {
         parse_args = call->getParseArgs();
@@ -7968,6 +7989,9 @@ static const QoreTypeInfo* qore_aot_get_call_receiver_type_info(const QoreValue&
     }
     const AbstractQoreNode* node = expr.getInternalNode();
     if (const auto* dot = dynamic_cast<const QoreDotEvalOperatorNode*>(node)) {
+        if (qore_call_receiver_has_narrowed_type(expr)) {
+            return nullptr;
+        }
         node = dot->getMethodCall();
     }
     if (const auto* call = qore_get_static_method_call_node(node)) {
@@ -7989,6 +8013,9 @@ static const QoreTypeParamInstantiation* qore_aot_get_call_type_instantiation(
     }
     const AbstractQoreNode* node = expr.getInternalNode();
     if (const auto* dot = dynamic_cast<const QoreDotEvalOperatorNode*>(node)) {
+        if (qore_call_receiver_has_narrowed_type(expr)) {
+            return nullptr;
+        }
         node = dot->getMethodCall();
     }
     if (const auto* call = qore_get_function_call_node(node)) {
@@ -8255,7 +8282,7 @@ static bool qore_aot_fast_entry_args_need_no_binding(
             if (!QoreTypeInfo::hasType(param_ti) || param_ti == autoTypeInfo) {
                 continue;
             }
-            const QoreTypeInfo* arg_ti = (*arg_types)[arg_start + i];
+            const QoreTypeInfo* arg_ti = qore_get_call_arg_value_type(*arg_types, parse_args, args, arg_start + i);
             if (QORE_ENV_IS_SET("QORE_AOT_DEBUG")
                     && sig->needsTypeParameterSubstitution()) {
                 fprintf(stderr,
@@ -20504,7 +20531,7 @@ static bool loadAOTFastEntryInfo(const QoreAOTSymbolIndexRecord& rec,
                 || info.object_compound_get_param
                     >= static_cast<int>(info.num_params)
                 || info.object_compound_get_op
-                    > static_cast<uint8_t>(LVCompoundOp::SubAssignTimeout))) {
+                    > static_cast<uint8_t>(LVCompoundOpLast))) {
         return false;
     }
     if (!info.object_set_get_member.empty()
@@ -28589,6 +28616,9 @@ bool QoreAOT::compile(QoreProgram* pgm,
     collectLocalModuleRequests(local_module_names, local_module_paths, pp, label);
     filterLoadableLocalModules(local_module_names, local_module_paths, pp);
     collectEmbeddedUserModules(local_module_names, local_module_paths, pp);
+    if (!aotCheckContainedModules(local_module_names, pp, error)) {
+        return false;
+    }
     std::vector<std::pair<std::string, qore_ns_private*>> local_module_roots;
     collectLocalModuleRoots(local_module_roots, local_module_names, root_ns);
 
@@ -29067,6 +29097,7 @@ bool QoreAOT::compile(QoreProgram* pgm,
                 if (!user_mod) {
                     continue;
                 }
+                writer.contained_modules.insert(module_name);
                 qore_program_private* mpp = qore_program_private::get(*user_mod->getProgram());
                 add_versions(mpp);
                 for (const auto& feat : mpp->featureList) {
@@ -29408,6 +29439,20 @@ static void filterLoadableLocalModules(std::unordered_set<std::string>& local_mo
     }
 }
 
+//! Returns true if the module directory has the given file or module directory under the module's name, ex: as a link
+static bool aotModuleDirHasFile(const std::string& dir, const std::string& module_name,
+        const std::string& canonical_path) {
+    std::string base = dir + "/" + module_name;
+    std::string split_base = base + "/" + module_name;
+    for (const std::string& path : {base + ".qmod", base + ".qm", split_base + ".qmod", split_base + ".qm"}) {
+        if (aotFileExists(path) && aotCanonicalPath(path) == canonical_path) {
+            return true;
+        }
+    }
+    // a separated module is known by its directory or by its main file
+    return aotModuleExistsInDir(dir, module_name) && aotCanonicalPath(base) == canonical_path;
+}
+
 static bool aotUserModuleNeedsEmbedding(const QoreAbstractModule* mod,
         const qore_program_private* pp) {
     if (!mod || !mod->isUser()) {
@@ -29420,6 +29465,15 @@ static bool aotUserModuleNeedsEmbedding(const QoreAbstractModule* mod,
     for (const std::string& dir : module_dirs) {
         if (aotPathIsUnderDir(module_path, dir)) {
             return false;
+        }
+    }
+
+    // the module's file is outside of the module directories, but the first directory that has a module with its name can
+    // have a link to this file: the module is loaded by name then, as the interpreter loads it
+    std::string name = mod->getName();
+    for (const std::string& dir : module_dirs) {
+        if (aotModuleExistsInDir(dir, name)) {
+            return !aotModuleDirHasFile(dir, name, module_path);
         }
     }
 
@@ -29473,6 +29527,96 @@ static void collectEmbeddedUserModules(std::unordered_set<std::string>& local_mo
             add_module_program(feature);
         }
     }
+}
+
+//! Checks that no module that the executable loads when it starts requires a module that is compiled into it
+/** The executable refuses to load a second copy of a contained module (see qore_aot_module_contained()), so it could
+    not load the module that requires it, and would not start
+
+    @param contained the names of the modules that are compiled into the executable
+    @param pp the Program that is compiled
+    @param error set to the error, if there is one
+
+    @return true if there is no such module
+*/
+static bool aotCheckContainedModules(const std::unordered_set<std::string>& contained, const qore_program_private* pp,
+        std::string& error) {
+    if (contained.empty()) {
+        return true;
+    }
+
+    // the names are sorted, so that the error is always the same one
+    typedef std::set<std::string> names_t;
+    auto add_features = [](names_t& names, QoreProgram* pgm) {
+        const qore_program_private* p = qore_program_private::get(*pgm);
+        names.insert(p->featureList.begin(), p->featureList.end());
+        names.insert(p->userFeatureList.begin(), p->userFeatureList.end());
+    };
+
+    // the modules that the executable loads when it starts: those of the program and of the contained modules, then
+    // those that they require
+    std::vector<std::string> pending;
+    std::unordered_set<std::string> seen;
+    auto add_pending = [&contained, &pending, &seen](const names_t& names) {
+        for (const std::string& name : names) {
+            if (!contained.count(name) && seen.insert(name).second) {
+                pending.push_back(name);
+            }
+        }
+    };
+    names_t names;
+    add_features(names, pp->pgm);
+    for (const std::string& name : contained) {
+        if (QoreProgram* pgm = MM.findUserModuleProgram(name.c_str())) {
+            add_features(names, pgm);
+        }
+    }
+    add_pending(names);
+
+    // returns true if a request of the module that is not mandatory gives a contained module, or a module that requires
+    // one: it fails in the executable, where the module's other directives can then differ from those parsed now
+    auto optional_reaches_contained = [&contained](const QoreAbstractModule& m) {
+        std::vector<std::string> reached;
+        for (const std::string& name : m.reqmod) {
+            if (!m.mandatory_reqmod.count(name)) {
+                reached.push_back(name);
+            }
+        }
+        std::unordered_set<std::string> checked;
+        for (size_t i = 0; i < reached.size(); ++i) {
+            if (contained.count(reached[i])) {
+                return true;
+            }
+            if (!checked.insert(reached[i]).second) {
+                continue;
+            }
+            if (const QoreAbstractModule* r = QMM.findModule(reached[i].c_str())) {
+                reached.insert(reached.end(), r->reqmod.begin(), r->reqmod.end());
+            }
+        }
+        return false;
+    };
+
+    for (size_t i = 0; i < pending.size(); ++i) {
+        const std::string name = pending[i];
+        // a feature of the library has no module; a module that is requested only by a %try-module directive, or loaded
+        // by code, is not one that the executable cannot start without
+        const QoreAbstractModule* mod = QMM.findModule(name.c_str());
+        if (!mod || optional_reaches_contained(*mod)) {
+            continue;
+        }
+        for (const std::string& required : mod->mandatory_reqmod) {
+            if (contained.count(required)) {
+                error = "module '" + name + "', which the executable loads when it starts, requires module '" + required
+                    + "', which would be compiled into the executable, as it is outside of the module directories: the "
+                    "process would have two copies of it; put module '" + required + "' in a module directory and "
+                    "require it by its name";
+                return false;
+            }
+        }
+        add_pending(mod->mandatory_reqmod);
+    }
+    return true;
 }
 
 //! Collects the modules that the parse requested by a relative path (ex: \c "%requires ./Other.qm")
@@ -39760,7 +39904,7 @@ class ExprTreeSerializer {
             }
             if (vtype == VT_GLOBAL || vtype == VT_THREAD_LOCAL) {
                 writeU8(static_cast<uint8_t>(AOTExprNodeKind::EN_GLOBAL_VAR));
-                writeStr(vr->getName());
+                writeStr(qore_aot_get_global_var_path(vr->ref.var).c_str());
                 writeU16(0);
                 return true;
             }
@@ -40932,7 +41076,7 @@ static AOTExprSlotId classifyExpression(uint64_t bits, const AOTSlotMap& slots,
         }
         const AbstractQoreFunctionVariant* call_variant = call->getVariant();
         id.ref2 = qore_aot_encode_static_method_ref(call->getName(), call_variant,
-            call_variant ? nullptr : &call->getParsedArgTypeInfo(),
+            call_variant ? nullptr : &call->parseGetArgTypeInfo(),
             call->getExplicitTypeParamInstantiation());
         // a named call resolved at run time by parameter name: the names of its arguments in source order, first (read
         // by resolveExprSlot())
@@ -42043,17 +42187,23 @@ static bool findGlobalVarQualifiedName(qore_ns_private* ns, const Var* target, s
     return false;
 }
 
-static std::string getGlobalSlotQualifiedName(QoreProgram* pgm, const Var* var) {
+std::string qore_aot_get_global_var_path(const Var* var, QoreProgram* pgm) {
+    if (!var) {
+        return std::string();
+    }
+    if (!pgm) {
+        pgm = getProgram();
+    }
     if (pgm) {
         qore_program_private* pp = qore_program_private::get(*pgm);
         if (pp && pp->RootNS) {
-            std::string qualified_name;
-            if (findGlobalVarQualifiedName(qore_ns_private::get(*pp->RootNS), var, qualified_name)) {
-                return qualified_name;
+            std::string path;
+            if (findGlobalVarQualifiedName(qore_ns_private::get(*pp->RootNS), var, path)) {
+                return path;
             }
         }
     }
-    return var ? var->getName() : std::string();
+    return var->getName();
 }
 
 //! Records a static class variable \a func reaches by name, once per class and variable
@@ -42456,7 +42606,7 @@ void extractAOTSlotIdentities(const QoreIRFunction& func, const AOTSlotMap& slot
     for (auto& [ptr, slot] : slots.global_slots) {
         const Var* var = reinterpret_cast<const Var*>(ptr);
         AOTGlobalSlotId& gid = out.globals[slot];
-        gid.name = getGlobalSlotQualifiedName(pgm, var);
+        gid.name = qore_aot_get_global_var_path(var, pgm);
         gid.type_path = getSlotTypePath(var->getTypeInfo());
         gid.is_thread_local = var->isThreadLocal();
         gid.is_aot_import = var->isAOTImport();
@@ -42566,7 +42716,10 @@ void extractAOTSlotIdentities(const QoreIRFunction& func, const AOTSlotMap& slot
             AOTLVPathStepId sid;
             sid.kind = static_cast<uint8_t>(step.kind);
             sid.slot_id = step.slot_id;
-            sid.name = step.name;
+            sid.name = step.ref_ptr && (step.kind == LVPathStepKind::GlobalVar
+                    || step.kind == LVPathStepKind::ThreadLocalVar)
+                ? qore_aot_get_global_var_path(reinterpret_cast<const Var*>(step.ref_ptr), pgm)
+                : step.name;
             sid.operand_idx = step.operand_idx;
             if (step.kind == LVPathStepKind::HashKeySlice
                     || step.kind == LVPathStepKind::ListIndexSlice

@@ -161,9 +161,9 @@ DLLLOCAL inline bool qore_try_ref_unique_container(QoreValue value, QoreValue& r
 }
 
 //! Reads a uniquely owned list or hash from a simple thread-local lvalue path (qore#7301).
-/** Only a container that is already pinned (qore#7318) is read; \a result is then a weak hold of it, as the lvalue
-    helper gives the source of a weak assignment (qore#7405); true is also returned without a value when the release
-    of the container read raises an exception in \a xsink
+/** Only a container that a weak reference designates already (qore#7318, qore#9670) is read; \a result is then a weak
+    hold of it, as the lvalue helper gives the source of a weak assignment (qore#7405); true is also
+    returned without a value when the release of the container read raises an exception in \a xsink
 */
 DLLLOCAL bool qore_try_read_unique_weak_path(const struct LVPathStep* steps, size_t size,
         QoreValue& result, ExceptionSink* xsink);
@@ -1630,6 +1630,8 @@ private:
         assignment thus costs its helper nothing.  Next to the flags above, in their padding (see rdt).
     */
     bool assignment_only : 1 = false;
+    //! true if the path crossed an opaque reference to a list or a hash, or ends at one (see noteBehindOpaque())
+    bool path_has_opaque_step : 1 = false;
 #ifdef DEBUG
     //! true if the path is resolved for delete or remove (startRemovalPath())
     bool removal_path : 1 = false;
@@ -2895,6 +2897,24 @@ public:
     */
     DLLLOCAL void rollbackVivification();
 
+    //! sets qore_weak_behind_opaque if the operation left a pinned list or hash in an lvalue behind an opaque reference
+    /** Called when the helper ends, for every operation (an assignment, push, unshift, splice, +=), before the
+        lvalue's locks are released and before the write of a registered graph is committed.  It looks at the whole
+        value of the lvalue, as it does not know what the operation stored, and at no more than BehindOpaqueEntries
+        entries, so that adding many values to a container one by one does not take time quadratic in their number.
+    */
+    DLLLOCAL void noteBehindOpaque() noexcept {
+        if (path_has_opaque_step && (val || qv) && !unchanged_lvalue) [[unlikely]] {
+            noteBehindOpaqueIntern();
+        }
+    }
+
+    //! noteBehindOpaque() for an lvalue behind an opaque reference
+    DLLLOCAL QORE_INTERN_NOINLINE void noteBehindOpaqueIntern() noexcept;
+
+    //! the most entries of containers that noteBehindOpaque() looks at
+    static constexpr size_t BehindOpaqueEntries = 1000;
+
     //! adds a list or a hash of the path to ocvec, with whether it was reached through a weak reference (\a shared,
     //! qore#7321); for delete or remove (\a for_remove), with the declared type of the lvalue holding it, the type of a
     //! reference naming it and whether its members have declared types; see prepareTypedListElementRemoval()
@@ -2965,6 +2985,8 @@ public:
     DLLLOCAL void clearPathContainers() {
         ocvec.clear();
         path_has_weak_step = false;
+        // the walks that qore_weak_behind_opaque is for do not enter an object
+        path_has_opaque_step = false;
         ref_list_type = nullptr;
         ref_decl_type = nullptr;
     }
@@ -4296,20 +4318,22 @@ struct lvinfo {
 };
 
 
-//! replaces a value with the weak or opaque representation the given assignment mode calls for
+//! replaces a value with its opaque representation, for an opaque assignment (@=)
 /** Applied by the execution tiers that build the stored representation themselves instead of
     delegating to LValueHelper::assign().  Objects, hashes and lists are converted; every other
     value, including a value that is already a weak reference, is left unchanged.  A converted
     value holds its own reference, so the caller must release the reference it held before the
     call once the store has taken its own.
 
+    A weak representation is made with qore_rt_make_designated_weak_value() or LValueHelper::assign(), which decide
+    first whether the container itself or a copy is designated (qore#9670).
+
     @param val the value to convert in place
-    @param mode the assignment mode; must be AssignmentMode::Weak or AssignmentMode::Opaque
 
     @return true if the value was converted, so that the caller must release the converted value once the store has
     taken its own reference
 */
-DLLLOCAL bool qore_apply_assignment_mode(QoreValue& val, AssignmentMode mode);
+DLLLOCAL bool qore_make_opaque_value(QoreValue& val);
 
 //! Checks that the lvalue's type kept the list or hash \a source of a weak or opaque assignment as it is
 /** Every conversion to a copy, also one that only strips the container's type, is an error, as the weak or opaque

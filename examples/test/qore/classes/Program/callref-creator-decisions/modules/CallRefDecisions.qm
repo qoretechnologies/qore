@@ -1,0 +1,105 @@
+# -*- mode: qore; indent-tabs-mode: nil -*-
+
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+# minimum required Qore version
+%requires qore >= 3.0
+
+%modern
+
+module CallRefDecisions {
+    version = "1.0";
+    desc = "library code that calls references, for callref-creator-decisions.qtest";
+    author = "Qore Technologies, s.r.o.";
+    url = "https://qore.org";
+    license = "MIT";
+}
+
+%ifdef QoreDebug
+public namespace CallRefDecisions {
+    #! calls the reference
+    public hash<auto> sub lib_call(code c) {
+        return c();
+    }
+
+    #! calls the reference in a thread of a pool: work that the caller hands on
+    public hash<auto> sub lib_call_in_pool(code c) {
+        ThreadPool pool(1);
+        on_exit {
+            pool.stopWait();
+        }
+        Queue q();
+        pool.submit(sub () {
+            try {
+                q.push(c());
+            } catch (hash<ExceptionInfo> ex) {
+                q.push({"error": ex.err});
+            }
+        });
+        return q.get(1m);
+    }
+
+    #! an object of library code that the host lends to other Programs
+    public class LentCaller {
+        private {
+            #! called before the builtin
+            *code first;
+        }
+
+        constructor(*code first) {
+            self.first = first;
+        }
+
+        #! calls the reference in a method of the lent object
+        hash<auto> call(code c) {
+            return c();
+        }
+
+        #! calls the reference in a thread of a pool: work that the caller of the method hands on
+        hash<auto> callInPool(code c) {
+            return lib_call_in_pool(c);
+        }
+
+        #! calls the builtin
+        hash<auto> dbgCallerDecisions() {
+            if (first) {
+                first();
+            }
+            return dbg_caller_decisions();
+        }
+    }
+
+    #! calls the builtin in the initializer of a member: code without a function of its own
+    public class InitializedByDecisions {
+        public {
+            hash<auto> answers = dbg_caller_decisions();
+        }
+    }
+
+    #! library code that calls the builtin
+    public hash<auto> sub lib_decide() {
+        return dbg_caller_decisions();
+    }
+
+    #! library code that calls the builtin in a thread of a pool: work that the caller hands on
+    public hash<auto> sub lib_decide_in_pool() {
+        return lib_call_in_pool(hash<auto> sub () { return dbg_caller_decisions(); });
+    }
+
+    #! library code that calls the builtin in a call context of its own
+    public hash<auto> sub lib_decide_in_context() {
+        CallContext ctx = get_call_context();
+        return with_call_context(ctx, hash<auto> sub () { return dbg_caller_decisions(); });
+    }
+
+    #! a reference of the library to the builtin
+    public code sub lib_reference() {
+        return \dbg_caller_decisions();
+    }
+
+    #! the ID of the module's Program
+    public int sub lib_program_id() {
+        return get_thread_call_stack()[0].programid;
+    }
+}
+%endif

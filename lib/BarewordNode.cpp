@@ -120,6 +120,13 @@ int BarewordNode::parseInitImpl(QoreValue& val, QoreParseContext& parse_context)
     // unserialized object constants in AOT modules).
     if (constantTypeInfo) {
         parse_context.typeInfo = constantTypeInfo;
+        // a class member declared as a reference is read as the value that the reference names, of whatever type it is
+        // (see VarRefNode::parseNoteNarrowedType()); only the type found for the name here is the declared one, which
+        // the enclosing operator chooses its form by: the member's own node has no type for a reference (see
+        // QoreMemberInfoBase::parseGetTypeInfo())
+        if (QoreTypeInfo::isReference(constantTypeInfo)) {
+            ParseNarrowedTypeScope::note(false);
+        }
     }
     val = n;
     deref(nullptr);

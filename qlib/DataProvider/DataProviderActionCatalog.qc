@@ -1559,8 +1559,9 @@ AbstractDataProviderType output_type = action.output_type;
     when it serves a caller of the module), not to the code of a caller, of another module or of a tenant, also when
     the module's code calls that code back.  The check identifies the code that makes the call of getLazyValue(): a
     call that the module's code makes for a caller, with a callable and arguments that the caller gives it (a call
-    reference to getLazyValue() itself, for example), is the module's call, so a module does not call a callable of a
-    caller with the caller's arguments if they can include the ID of one of its values (issue #7601).
+    reference to getLazyValue() itself, for example), is the module's call unless a sandboxed %Program created the
+    callable (then it is a call of that %Program), so a module does not call a callable of a caller with the caller's
+    arguments if they can include the ID of one of its values (issue #7601).
 
     The deferred initialization of an application, pending or lazy, runs on one thread at a time: a thread that
     uses the application while another thread initializes it waits until the initialization has ended.  A thread
@@ -4116,8 +4117,8 @@ on_exit DataProviderActionCatalog::removeCatalogChangeListener(id);
     /** Producers call this only when an exact app/action identity is added or removed. It invalidates inventory
         snapshots and qualified publication tokens without adding work to provider action execution.
 
-        A call that a module makes with a reference or in a closure that belongs to the code of a sandboxed Program has
-        no effect.
+        A call that a module makes with a reference or a closure that the code of a sandboxed Program created is a call
+        of this code.  A call in a closure that a module created on the thread of such code changes nothing.
 
         @param name stable technical name passed to @ref registerDiscoveryInventoryProvider()
 

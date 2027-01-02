@@ -960,6 +960,11 @@ map printf("%s\n", $1), hash.keyIterator();
     has the element type of the map expression, also when it is empty (ex: a \c map of a key of an empty
     <tt>list&lt;hash&lt;string, int&gt;&gt;</tt> returns an empty <tt>list&lt;*int&gt;</tt>).  Each value is converted
     to that element type as it is stored.
+    If the type of the map expression is only inferred (ex: it reads an element of a variable declared
+    <tt>list&lt;auto&gt;</tt>, or is the call of a typed code reference), the values are stored as they are, and an
+    empty list returned has the element type \c auto (ex: a \c map over a <tt>list&lt;int&gt;</tt> that calls a
+    <tt>code&lt;int(int)&gt;</tt> whose code returns a string for each element returns a
+    <tt>list&lt;string&gt;</tt>).  The type of a @ref cast "cast" is the one that it names, for any operand.
     The @ref hmap "hash map" and @ref select "select" operators type their results in the same way.
 
     This operator does not throw any exceptions (however note that exceptions could be thrown by expressions executed by this operator).
@@ -2718,10 +2723,11 @@ if (x || y)
     or through accessors, an index of a string, a binary or a buffer) and the steps after it are read as the operators
     read them, with their keys and indexes evaluated once.\n<br>
     Any other rvalue, such as the value of a call, of another expression or of a path read as above, is a value of its
-    own: a hash or a list that no weak reference designates yet is copied, and the weak reference designates the copy,
-    which is a temporary value (see below), so that a change made through the weak reference never changes another
-    holder of the value (ex: <tt>w := obj.getHash()</tt> does not designate the member that the method returns), and a
-    change through it after the statement raises \c HASH-ERROR or \c LIST-ERROR.  A hash or a list that a weak
+    own: a hash or a list that no weak reference designates at that time is copied, and the weak reference designates
+    the copy, which is a temporary value (see below), so that a change made through the weak reference does not change
+    another holder of the value (ex: <tt>w := obj.getHash()</tt> does not designate the member that the method
+    returns), and a change through it after the statement raises \c HASH-ERROR or \c LIST-ERROR; while another weak
+    reference designates the hash or list, the new one designates it, too.  A hash or a list that a weak
     reference designates needs a scan by the garbage collector whatever it holds, so that a change made through a weak
     reference keeps the object counts of the containers and objects that hold it, and a recursive reference made
     through it is collected if it runs through an object or a captured variable (see @ref garbage_collection).\n<br>
@@ -2828,6 +2834,13 @@ if (x || y)
     @note A value read back through an opaque reference is indistinguishable from the target itself: it
     reports the target's type, compares equal to it, and can be used in every way the target can.  Only
     the garbage collector treats it differently.
+
+    @note A @ref weak_assignment_operator "weak reference" to a list or a hash that is held, directly or in another
+    container, through an opaque reference makes each later call of a builtin function in the process search all lists
+    and hashes in its arguments, also those that hold only simple values; keep such targets out of values that are
+    held through opaque references where large values are passed to builtin functions.  The same can happen once a
+    weak reference to any list or hash was made and a list or a hash with more than 1000 entries that holds objects is
+    changed through an opaque reference.
 
     @since %Qore 3.0
 

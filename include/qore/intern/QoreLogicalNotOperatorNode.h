@@ -67,6 +67,11 @@ protected:
     DLLLOCAL virtual const QoreTypeInfo* getTypeInfo() const {
         return boolTypeInfo;
     }
+
+    //! The value is a bool for operands of any type
+    DLLLOCAL virtual bool parseTypeDependsOnOperands(const QoreTypeInfo* ti) const {
+        return false;
+    }
 };
 
 #endif

@@ -492,7 +492,22 @@ stage composes must be one that the first one lowered without binding.  That sta
 function runs without a context of its own (`BatchCalleeInfo::context_independent_fast_entry`): each of its calls must
 then be proven, as no check at run time can take the binding path in such a function.
 
-An argument that is not proven takes the fast entry all the same if its value has the type of the parameter:
+A list or hash literal with elements that are evaluated is not proven either: its value is always a list or a hash, but
+the type of the value follows from the elements when the literal is evaluated (a literal of the parse-time type
+`list<auto>` gives a `list<int>` if both elements are ints).  The three rules above for containers (unused, plain,
+insensitive read) take any container of the parameter's kind, so they admit such a literal all the same
+(`qore_ir_fast_entry_arg_is_container_literal()`), if the callee writes no parameter that could take a temporary over
+(`qore_ir_fast_entry_refuses_given_args()`).  The parse-time type of the literal is never compared with that of the
+parameter, so the call of a function that copies, returns or passes on a `list<auto>` or `hash<auto>` parameter is bound
+as well.  The value of such a literal is never NOTHING, so the call needs no check for it
+(`QoreIRToLLVM::fastEntryArgumentKnownNotNothing()`): the value facts of a list literal say so, and a hash literal is
+known by the instruction that makes it.
+
+Known limit: the guard for an optional int, float or bool parameter and the guarded calls of a call reference ask for a
+proven argument themselves: such a call with a list or hash literal is bound, which is correct but not faster (a literal
+beside an optional int argument, for example).
+
+An argument that is not proven also takes the fast entry if its value has the type of the parameter:
 
 - a value that the code holds as a native int, float or bool has that type, whatever its expression
   (`QoreIRToLLVM::getLoweredNativeOperandFacts()`); it needs no check
@@ -508,9 +523,12 @@ An argument that is not proven takes the fast entry all the same if its value ha
   the first assignment of `a`), has the same check, which gives the fast entry its native value
 
 An unproven list, hash or object is always bound, as its complete type (that of the elements, or the class) would have
-to be compared; so is an argument whose parse-time type is `auto` or a union.  Calls that are merged with the use of
-their result, calls of closures and code references, and calls of functions with reference parameters have no check.  A
-local variable with the declared type keeps a value for the fast entry (`list<int> l = get_list();`).
+to be compared; so is an argument whose parse-time type is `auto` or a union.  The parse-time type of an expression
+that reads through a variable of a reference type, or a variable with a narrowed type, is no fact about the value
+(`qore_get_call_arg_value_type()` gives `auto` for it): it only selects the check of an `int`, `float`, `bool` or
+`string` parameter, and a value of another type is bound.  Calls that are merged with the use of their result, calls of
+closures and code references, and calls of functions with reference parameters have no check.  A local variable with the
+declared type keeps a value for the fast entry (`list<int> l = get_list();`).
 
 `qore_ir_classify_local_stores()` decides after the lowering of a function which of its local variables are given only
 checked values (`LocalVar::storesChecked()`).  `qore_ir_get_local_store_kind()` lists the instructions whose stores
@@ -552,9 +570,10 @@ they take; a loop over any other source assigns each element as an assignment do
 
 The type of a list or hash must not say more than its values have, as an assignment or the binding of a parameter
 compares the types of containers and not their values.  So code that makes a container gives it a value type only from
-values that it has checked, or lets the type follow the values, as `qore_rt_list_append_exact()` does for the values
-that `select` adds to a `list<string>`.  `qore_rt_list_set_common_type()` and `qore_rt_list_set_scanned_type()` check
-and convert the values, as a push does, before they give a list the element type of a `map` or `select` expression, as
+values that it has checked, or lets the type follow the values, as `qore_rt_list_append_exact_v2()` does for the
+values that `select` adds to a `list<string>`.  `qore_rt_list_set_common_type()` and
+`qore_rt_list_set_scanned_type()` check and convert the values, as a push does, before they give a list the element
+type of a `map` or `select` expression, as
 `qore_rt_list_set_scanned_type_from_source()` does with the values of an iterator, whose declared element type proves
 nothing.  The elements that `select` takes from a list or a buffer are stored as they are: the result gets their common
 type, or else the element type of the source, for which each of them is then checked in the same way (with "or nothing"
@@ -628,10 +647,20 @@ raises it (`instantiateFastCallParams()`): the conversion helpers (`qore_rt_stri
 the sink, and the first instruction of the function checks the sink once (`entry_bind_check_pending`) and takes the
 exit of an exception, which releases every parameter; the body does not run.  The conversions
 (`map_get_plain_hash()`, `map_get_plain_list()`) release the argument only once the copy is made, so that a failed copy
-leaves the argument with its reference.  The same holds on the runtime stack: `UserVariantBase::setupCall()`, `instantiateFastCallParams()`,
-`instantiateInterpreterFastCallParams()` and the direct-parameter binding of the interpreter catch the `std::bad_alloc` of
-the conversion, raise MEMORY-ALLOCATION-ERROR and release the argument and the parameters bound before it, so that a
-failed copy raises the same exception on every path.  `AOTParamBindingAllocFailure.qtest` checks this in every mode.
+leaves the argument with its reference.  The same holds on the runtime stack: `UserVariantBase::setupCall()`,
+`instantiateFastCallParams()`, `instantiateInterpreterFastCallParams()` and the direct-parameter binding of the
+interpreter catch the `std::bad_alloc` of the conversion, raise MEMORY-ALLOCATION-ERROR and release the argument and the
+parameters bound before it, so that a failed copy raises the same exception on every path.  The list of the arguments
+beyond the parameters (`argv`) follows the same rule.  `AOTParamBindingAllocFailure.qtest` and
+`NativeCallAllocFailure.qtest` check this in every mode.
+
+A call helper that makes a list of its arguments makes it with `qore_rt_new_call_arg_list()`, or with
+`qore_rt_try_new_call_arg_list()` if it has bound parameters to release before it raises the exception; both are out of
+line, so that a call that needs no list has no handler.  `buildArgListFromNanBoxed()` (calls of methods) and
+`bgBuildArgList()` (`background`) make the list in the same way and return no list for a call without arguments as
+well, so their callers check the sink before the call, after the owners of the given arguments are released.  A direct
+call of a function takes one of the lists that the thread keeps, and has a handler of its own.  A `std::bad_alloc` that
+leaves a helper of native code ends the process, as no handler above it can release what the code holds.
 
 An object parameter marks its object with a real reference for the call, as the binding on the runtime stack marks the
 object of a variable (`check_lvalue_object_in_out()`, qore#8327), and the exit releases the mark with the value

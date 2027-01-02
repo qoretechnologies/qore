@@ -599,7 +599,8 @@ calls it.
   can run a variant inherited from another class, as the variant and its Program are chosen only when the call is
   dispatched (qore#8025: such a variant runs as code of the Program that compiled it in the Program of the subclass,
   which the API reports, and the records judge that report as well); the calling code's for a builtin, as the own
-  frame of a builtin method or static method that a reference calls records the calling code's Program.  A builtin
+  frame of a builtin method or static method that a reference calls records the calling code's Program, which is the
+  Program that created the reference if that is sandboxed, as the call then enters it first (qore#9709).  A builtin
   call that reports the calling code's Program, of a call that enters another Program, is an argument expression of
   the call (which the calling code evaluates inside the call or before it, depending on the mode and path; the called
   code and its default argument values run in the Program that it enters) and is not judged by the record.  Every
@@ -1391,8 +1392,8 @@ Further rules of the generic path:
   walk does not look for other registered values that hold the target.  Each weak reference to a list or a
   hash records whether it was made for code that a sandbox governs (`qore_weak_reference_by_sandbox()`), its copies keep
   the record, and one that is made from it takes it over (`LValueHelper::lockWeakAssignmentSource()`,
-  `qore_rt_make_weak_value_from()`): the walk of host code refuses it, whatever holds the target.  C++ code that makes
-  such a weak reference from another one must pass the record on (qore#9599).  This includes a hash or a
+  `qore_rt_make_designated_weak_value()`): the walk of host code refuses it, whatever holds the target.  C++ code that
+  makes such a weak reference from another one must pass the record on (qore#9599).  This includes a hash or a
   list that governed code supplied and host code keeps in a context of its own (a member of a host object, a global
   variable): if the governed code still holds a reference to it, or to an lvalue that holds it, storing a weak reference to
   that context in a registered graph exposes what the reference designates to changes that no registration check

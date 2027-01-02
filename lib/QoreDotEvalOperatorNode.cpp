@@ -42,6 +42,13 @@
 #include "qore/intern/FunctionCallNode.h"
 #include "qore/intern/typed_hash_decl_private.h"
 
+bool qore_object_call_variant_may_change(const QoreValue& expr, const QoreMethod* method, bool pseudo) {
+    if (expr.hasNode() || !method || pseudo) {
+        return qore_call_variant_may_change(expr);
+    }
+    return !qore_method_private::get(*method)->getFunction()->hasSingleCallVariant();
+}
+
 void QoreHashCallRefHelper::findDesignated(const AbstractQoreNode* op, const char* name) {
     QoreWeakReadGuard guard(qore_hash_private::get(*reinterpret_cast<const QoreHashNode*>(op))->weak_holders);
     ref = check_call_ref(op, name);
@@ -493,6 +500,28 @@ void QoreDotEvalOperatorNode::parseFoldPureCall(QoreValue& val, QoreParseContext
     }
     // an exception of the call, or of the release of a value that is not folded
     xsink.clear();
+}
+
+bool QoreDotEvalOperatorNode::parseReceiverGivesDeclaredResult(const QoreTypeInfo* ti) const {
+    if ((ti != bigIntTypeInfo && ti != boolTypeInfo) || left.getType() != NT_VARREF || !m->isPseudo()) {
+        return false;
+    }
+    const VarRefNode* var = left.get<const VarRefNode>();
+    const qore_var_t var_type = var->getType();
+    if ((var_type != VT_LOCAL && var_type != VT_CLOSURE && var_type != VT_LOCAL_TS) || !var->ref.id) {
+        return false;
+    }
+    // the declared type, not the narrowed one; a type that also takes no value is not that of a list or a hash only,
+    // and a reference is read as the value that it names, which can have any type
+    const QoreTypeInfo* declared = var->ref.id->getTypeInfo();
+    if (QoreTypeInfo::isReference(declared)) {
+        return false;
+    }
+    const char* class_name = QoreTypeInfo::isType(declared, NT_LIST) ? "<list>"
+        : (QoreTypeInfo::isType(declared, NT_HASH) ? "<hash>" : nullptr);
+    const QoreMethod* method = m->getMethod();
+    const AbstractQoreFunctionVariant* variant = m->getVariant();
+    return class_name && method && variant && !variant->isUser() && !strcmp(method->getClass()->getName(), class_name);
 }
 
 //! returns true if every value of the type is a hash

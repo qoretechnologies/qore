@@ -1,0 +1,4 @@
+list, designated before False: LIST-ERROR: [1, 2, 3] [1, 2, 3] [1, 2, 3]
+list, designated before True: LIST-ERROR: [1, 2, 3] [1, 2, 3] [1, 2, 3]
+hash, designated before False: HASH-ERROR: {a: 1, b: 2} {a: 1, b: 2} {a: 1, b: 2}
+hash, designated before True: HASH-ERROR: {a: 1, b: 2} {a: 1, b: 2} {a: 1, b: 2}

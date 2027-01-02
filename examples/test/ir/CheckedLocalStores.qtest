@@ -45,12 +45,19 @@ class CheckedLocalStoresTest inherits QUnit::Test {
             "float-every_map": ("string", "bool", "date", "mixed", "second", "last"),
             "float-argument_map": ("string", "bool", "date", "mixed", "second", "last"),
         };
+
+        #! those of NarrowedLocalValues.qr, for the first reason
+        const KnownNarrowedDifferences = {
+            "element_int": ("other",),
+            "element_float": ("other",),
+        };
     }
 
     private {
         string qore = realpath(TestInterpreter::qore_interpreter());
         string libdir = realpath(ENV.QORE_LIBDIR ?? dirname(qore));
         string source = get_script_dir() + "/CheckedLocalStores.qr";
+        string narrowed_source = get_script_dir() + "/NarrowedLocalValues.qr";
         string native_source = get_script_dir() + "/NativeStoredValues.qr";
         string background_source = get_script_dir() + "/BackgroundStartValues.qr";
         hash<string, string> expected;
@@ -60,6 +67,7 @@ class CheckedLocalStoresTest inherits QUnit::Test {
         addTestCase("results in the interpreter", \interpreterTest());
         addTestCase("results in every mode", \modesTest());
         addTestCase("results of the compiled program", \compiledTest());
+        addTestCase("values of variables with a narrowed type", \narrowedTest());
         addTestCase("values stored in their native form", \nativeTest());
         addTestCase("values that a background expression takes", \backgroundTest());
         set_return_value(main());
@@ -131,6 +139,11 @@ class CheckedLocalStoresTest inherits QUnit::Test {
 
     #! checks that the result is a list and that each of its values has the type that the list declares
     private checkKnownDifference(string label, string row, string result) {
+        if (row =~ /^element_/) {
+            # each value has the type that the list declares, as the values of such a list have
+            assertEq(expected{replace(row, "other", "declared")}, result, label);
+            return;
+        }
         *list<*string> parts = result =~ x/^list<(\w+)> (.*)$/;
         assertTrue(exists parts, label + ": " + result);
         list<string> types = (parts[1] ?? "").split(" ");
@@ -177,6 +190,35 @@ class CheckedLocalStoresTest inherits QUnit::Test {
         checkCompiled(source, KnownDifferences);
     }
 
+    #! the type that the compiler gives a read of a list<auto> or hash<auto> variable is not that of its value
+    private narrowedTest() {
+        expected = run("", (qore, "--exec-mode=ast", narrowed_source));
+        assertEq(184, expected.size());
+        assertEq("list<int> integer integer", expected."list_store declared");
+        assertEq("RUNTIME-TYPE-ERROR", expected."list_constructor other");
+        assertEq("RUNTIME-TYPE-ERROR", expected."hash_literal other");
+        assertEq("list<int> integer 2", expected."list_member_read declared");
+        assertEq("RUNTIME-TYPE-ERROR", expected."list_member_read other");
+        assertEq("RUNTIME-TYPE-ERROR", expected."list_pushed_return other");
+        assertEq("list<int> integer integer integer", expected."list_push_body_return declared");
+        assertEq("RUNTIME-TYPE-ERROR", expected."list_push_body_return other");
+        assertEq("list<auto> integer string", expected."select_weak_list other");
+        assertEq("RUNTIME-TYPE-ERROR", expected."select_iterator other");
+        assertEq("FIRST list<int> integer integer", expected."handler_loop declared");
+        assertEq("FIRST list<int> integer integer", expected."handler_loop other");
+        assertEq("integer 2", expected."made_size_int declared");
+        assertEq("RUNTIME-OVERLOAD-ERROR", expected."made_size_int other");
+        assertEq("refused: RUNTIME-OVERLOAD-ERROR", expected."made_size_mixed declared");
+        assertEq("integer", expected."made_key_int declared");
+        assertEq("RUNTIME-OVERLOAD-ERROR", expected."made_key_int other");
+        assertEq("RUNTIME-OVERLOAD-ERROR", expected."made_key_not_read other");
+        foreach string mode in (("ir", "jit", "tiered")) {
+            check("--exec-mode=" + mode, run(Env, (qore, "--exec-mode=" + mode, narrowed_source),
+                mode != "ir" ? 92 : 0), KnownNarrowedDifferences);
+        }
+        checkCompiled(narrowed_source, KnownNarrowedDifferences);
+    }
+
     #! an int, float or bool that native code computed is stored as it is: a check would read its bits as another value
     private nativeTest() {
         expected = run("", (qore, "--exec-mode=ast", native_source));
@@ -192,8 +234,8 @@ class CheckedLocalStoresTest inherits QUnit::Test {
     #! the new thread takes the values of the variables without a check, so it does not rely on their declared types
     private backgroundTest() {
         expected = run("", (qore, "--exec-mode=ast", background_source), NOTHING, True);
-        # 83 cases with eight values, and the errors
-        assertEq(83 * 8 + 1, expected.size());
+        # 92 cases with eight values, and the errors
+        assertEq(92 * 8 + 1, expected.size());
         assertEq("string", expected."string_foreach declared");
         assertEq("integer", expected."int_top_read same");
         assertEq("refused", expected."string_removed nothing");
@@ -202,7 +244,7 @@ class CheckedLocalStoresTest inherits QUnit::Test {
         assertEq((), (select keys expected, expected{$1} == ""), "every call in a thread gives a result");
         foreach string mode in (("ir", "jit", "tiered")) {
             check("--exec-mode=" + mode, run(Env, (qore, "--exec-mode=" + mode, background_source),
-                mode != "ir" ? 83 : 0, True), {});
+                mode != "ir" ? 92 : 0, True), {});
         }
         checkCompiled(background_source, {}, True);
     }

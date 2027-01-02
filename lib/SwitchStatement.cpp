@@ -685,7 +685,8 @@ int SwitchStatement::parseInitImpl(QoreParseContext& parse_context) {
         // a case with an operator compares the value of the switch statement with the case value as the operator
         // does in the condition of an if statement, with the type of the switch expression (qore#6252)
         if (auto* op_case = dynamic_cast<CaseNodeWithOperator*>(w)) {
-            if (op_case->parseInitComparison(switch_type_info, parse_context) && !err) {
+            if (op_case->parseInitComparison(switch_type_info, ParseNode::valueHasNarrowedType(sexp),
+                    ParseNode::valueHasInferredType(sexp), parse_context) && !err) {
                 err = -1;
             }
         }
@@ -1040,10 +1041,14 @@ bool CaseNodeWithOperator::isCaseNodeImpl() const {
     return false;
 }
 
-int CaseNodeWithOperator::parseInitComparison(const QoreTypeInfo* switch_type_info, QoreParseContext& parse_context) {
+int CaseNodeWithOperator::parseInitComparison(const QoreTypeInfo* switch_type_info, bool narrowed_switch_type,
+        bool inferred_switch_type, QoreParseContext& parse_context) {
     assert(!cmp);
     QoreValue left(new QoreSwitchValueOperatorNode(loc, switch_type_info));
     ParseNode::bindSemanticPolicy(left, policy);
+    if (narrowed_switch_type) {
+        ParseNode::markNarrowedType(left, inferred_switch_type);
+    }
     QoreValue right = val.refSelf();
     QoreOperatorNode* node = nullptr;
     switch (op) {

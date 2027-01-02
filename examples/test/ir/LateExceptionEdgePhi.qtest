@@ -40,7 +40,7 @@ class LateExceptionEdgePhiTest inherits QUnit::Test {
         int rc;
         string output = backquote(prefix + shellQuote(native) + " 2>&1", \rc);
         assertEq(0, rc, output);
-        assertEq("PASS: 2 late exception-edge phi checks\n", output);
+        assertEq("PASS: 5 late exception-edge phi checks\n", output);
     }
 
     private static string shellQuote(string value) {

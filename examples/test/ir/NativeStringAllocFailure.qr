@@ -1,0 +1,68 @@
+%modern
+%ifdef QoreDebug
+string sub literal(int n, int i) {
+    dbg_fail_allocation(n, 1);
+    return "a literal long enough to need storage";
+}
+string sub unicode_literal(int n, int i) {
+    dbg_fail_allocation(n, 1);
+    return "žluťoučký kůň úpěl ďábelské ódy";
+}
+string sub decimal(int n, int i) {
+    dbg_fail_allocation(n, 1);
+    return string(i);
+}
+string sub boolean_text(int n, int i) {
+    dbg_fail_allocation(n, 1);
+    return string(i > 0);
+}
+string sub checked_text(int n, auto value) {
+    dbg_fail_allocation(n, 1);
+    return string(value);
+}
+
+string sub local_catch(int n) {
+    try {
+        dbg_fail_allocation(n, 1);
+        string s = "a local literal long enough to need storage";
+        dbg_fail_allocation(0, 1);
+        return s;
+    } catch (hash<ExceptionInfo> ex) {
+        dbg_fail_allocation(0, 1);
+        return ex.err;
+    }
+}
+
+sub probe(string name, code body, int n) {
+    try {
+        string result = body(n, 123456789);
+        dbg_fail_allocation(0, 1);
+        printf("%s=%s\n", name, result);
+    } catch (hash<ExceptionInfo> ex) {
+        dbg_fail_allocation(0, 1);
+        printf("%s=%s\n", name, ex.err);
+    }
+}
+# A list takes the checked conversion through the builtin rather than a scalar fast path.
+try {
+    checked_text(1, (1, 2));
+    dbg_fail_allocation(0, 1);
+    printf("fallback=unexpected success\n");
+} catch (hash<ExceptionInfo> ex) {
+    dbg_fail_allocation(0, 1);
+    printf("fallback=%s\n", ex.err);
+}
+foreach int n in ((0, 1, 0)) {
+    try {
+        printf("local=%s\n", local_catch(n));
+    } catch (hash<ExceptionInfo> ex) {
+        dbg_fail_allocation(0, 1);
+        printf("caller=%s\n", ex.err);
+    }
+    probe("literal", \literal(), n);
+    probe("unicode", \unicode_literal(), n);
+    probe("decimal", \decimal(), n);
+    probe("checked_text", \checked_text(), n);
+    probe("boolean_text", \boolean_text(), n);
+}
+%endif

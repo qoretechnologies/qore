@@ -909,7 +909,13 @@ DLLLOCAL int qore_sandbox_check_post_expiry_for_deleted_program(const QoreProgra
 DLLLOCAL bool qore_sandbox_check_post_expiry_thread(ExceptionSink* xsink);
 
 //! Returns true if the closure or call reference runs the code of a sandboxed Program, or if such code made it
-/** @return false for any other value
+/** A call reference to a function or a method, also a builtin one, counts by the Program that created it if that
+    Program is sandboxed (a call enters it), and a bound callback or a capability also by the code that it holds.  A
+    closure counts only by the Program of its code: no creator is asked for it, as it is not a
+    ResolvedCallReferenceNodeIntern.  qore_call_reference_runs_sandboxed_code() answers a related question, and can
+    answer it differently.
+
+    @return false for any other value
 */
 DLLLOCAL bool qore_callable_is_sandboxed(const QoreValue v);
 
@@ -3853,6 +3859,11 @@ struct QoreLimitCallState {
     */
     std::shared_ptr<HostRest> unswitched_rest;
     //! the calls of a thread of sandboxed code that the starting thread took from what is left to this code
+    /** If the first call of the thread is of a call reference whose creating Program has thread entry handlers, the
+        call paid at the start goes to the entry of those handlers (QoreCallReferenceCreatorEntry::enterHandlers()),
+        also with only an exit handler; the target's own switch then pays again, and can be refused if the rest is used
+        up
+    */
     int paid_calls = 0;
     //! true in a continuation for whose caller a limit was pending: what is found in it gives that code no new calls
     /** \c outer_ctx does not say so if the caller has no context
@@ -7371,9 +7382,13 @@ DLLLOCAL bool qore_module_program_closed(const QoreProgram* pgm);
 */
 DLLLOCAL uint64_t qore_module_entry_refusals();
 
-//! Returns true if every exception in \a xsink is the refusal of an entry into the Program of a module once the
-//! module cleanup has closed them (see qore_module_entry_refusals()), and there is at least one
-/** A failure with any other exception is reported: it can be one that a callback raised after it caught the refusal,
+//! Returns true if \a xsink has the refusal of an entry into the Program of a module once the module cleanup has
+//! closed them (see qore_module_entry_refusals()), and nothing but such refusals and uses of deleted objects
+/** Code that is running when the modules are deleted can meet both: a call that is refused, and code that it runs on
+    exit that uses an object deleted with the modules.  \c OBJECT-ALREADY-DELETED is accepted only if the runtime
+    raised it, and only beside a refusal.
+
+    A failure with any other exception is reported: it can be one that a callback raised after it caught the refusal,
     or one of its own before code that it ran on exit was refused
 */
 DLLLOCAL bool qore_module_entry_refusals_only(ExceptionSink* xsink);
@@ -8259,23 +8274,45 @@ private:
 class ParseImplicitArgTypeHelper {
 public:
    //! \a sets_implicit_args is false for a block whose code runs with the implicit arguments of the enclosing code
+   /** The types come from the operands that the operator has parse-initialized before: they depend on a narrowed type
+       if the type of one of these operands does (see ParseNode::hasNarrowedType())
+   */
    DLLLOCAL ParseImplicitArgTypeHelper(const QoreTypeInfo* ti, const QoreTypeInfo* ti2 = nullptr,
          bool sets_implicit_args = true)
          : ati(parse_set_implicit_arg_type_info(ti)), ati2(parse_set_implicit_arg2_type_info(ti2)),
-           depth(parse_set_implicit_arg_ctx_depth(0)) {
+           depth(parse_set_implicit_arg_ctx_depth(0)), old_narrowed(narrowed), old_inferred(inferred) {
+      narrowed = ParseNarrowedTypeScope::isNarrowed();
+      inferred = ParseNarrowedTypeScope::isInferred();
       parse_set_implicit_arg_ctx_depth(depth + (sets_implicit_args ? 1 : 0));
    }
 
+   //! Returns true if the types of the implicit arguments of the code being parsed depend on a narrowed type
+   DLLLOCAL static bool isNarrowed() {
+      return narrowed;
+   }
+
+   //! Returns true if they depend on an inferred type (see ParseNode::hasInferredType())
+   DLLLOCAL static bool isInferred() {
+      return inferred;
+   }
+
    DLLLOCAL ~ParseImplicitArgTypeHelper() {
+      narrowed = old_narrowed;
+      inferred = old_inferred;
       parse_set_implicit_arg2_type_info(ati2);
       parse_set_implicit_arg_type_info(ati);
       parse_set_implicit_arg_ctx_depth(depth);
    }
 
 private:
+   static thread_local constinit bool narrowed;
+   static thread_local constinit bool inferred;
+
    const QoreTypeInfo* ati;
    const QoreTypeInfo* ati2;
    unsigned depth;
+   bool old_narrowed;
+   bool old_inferred;
 };
 
 // parse of the body of a function or a closure: the implicit arguments are those of its own call, so neither $1 nor
@@ -8635,12 +8672,14 @@ DLLLOCAL void thread_implicit_loop_end(QoreImplicitLoopContext& ctx);
     thread_release_call_args() when the call has returned.
 
     @param nargs the number of arguments of the call
+    @param xsink if given, a list that cannot be allocated raises MEMORY-ALLOCATION-ERROR here, and nullptr is returned;
+    if not, it fails with std::bad_alloc
 */
-DLLLOCAL QoreListNode* thread_take_call_args(size_t nargs);
+DLLLOCAL QoreListNode* thread_take_call_args(size_t nargs, ExceptionSink* xsink = nullptr);
 
 //! thread_take_call_args() for a call of 1 to LIST_PAD arguments, whose code knows that it has so many (the JIT's
 //! direct calls, qore#8056): one of the thread's spare implicit argument lists, or a new list of that storage
-DLLLOCAL QoreListNode* thread_take_call_args_small();
+DLLLOCAL QoreListNode* thread_take_call_args_small(ExceptionSink* xsink = nullptr);
 
 //! Releases the argument list of a call taken with thread_take_call_args() when the call has returned
 /** The values are released in their order, as the release of the list releases them.  A list that the thread holds
@@ -9117,10 +9156,16 @@ public:
     //! exits the frame on the given thread, which is the current thread; see exit(ExceptionSink*)
     DLLLOCAL void exit(ThreadData* td, ExceptionSink* xsink);
 
+    //! exits the frame on the given thread without running the exit handler, which cannot be run (qore#9709)
+    DLLLOCAL void abandon(ThreadData* td, ExceptionSink* xsink) noexcept;
+
     //! returns true if the frame is entered
     DLLLOCAL bool isActive() const {
         return active;
     }
+
+    //! returns true if the frame is entered for a Program with an exit handler and no entry handler
+    DLLLOCAL bool hasExitHandlerOnly() const;
 
     //! returns true if the last entry failed with a C++ exception during or after the entry handler
     DLLLOCAL bool handlerFailedWithCppException() const {
@@ -9148,6 +9193,17 @@ private:
     bool handler_cpp_exception = false;
 };
 
+#ifdef DEBUG
+//! the ID of the Program whose code runs, as cancellation scopes see it (for dbg_caller_decisions())
+DLLLOCAL qore_program_id_t qore_dbg_cancel_scope_code_program_id();
+//! true if the thread is in a method of an object with lent state (for dbg_caller_decisions())
+DLLLOCAL bool qore_dbg_in_lent_state_method();
+//! true if work that the calling code hands on keeps restrictions of the code that an object was lent to
+DLLLOCAL bool qore_dbg_work_has_lent_to_restrictions();
+//! true if work that the calling code hands on runs for code that does not hold the DEBUGGER domain
+DLLLOCAL bool qore_dbg_work_lacks_debugger();
+#endif
+
 //! returns true if a call into the given Program must enter it although it is the thread's current Program
 /** This is the case when the Program has thread entry handlers and is not the thread's entered Program: the current
     Program can be set without entering it, for example while a Program is parsed or committed, or while metadata
@@ -9156,6 +9212,15 @@ private:
     exported qore_program_thread_entry_pending().
 */
 DLLLOCAL bool thread_entry_pending(const QoreProgram* pgm);
+
+//! returns true if \a pgm is the current Program of the thread with the data \a td, which has entered it (qore#9709)
+/** Both are compared: code of another Program can run without an entry of that Program, as the current Program can be
+    set alone (see thread_entry_pending()).  A comparison of the entered Program only would leave out an entry of \a pgm
+    there; the called code sets its Program itself, so nothing but the number of entries would show it.
+
+    For code outside thread.cpp, where ThreadData is not a complete type if each source file is compiled separately
+*/
+DLLLOCAL bool qore_thread_entered_program(const ThreadData* td, const QoreProgram* pgm);
 
 //! A thread that runs Qore code since an epoch of type retirement (see qore_type_retire_epoch)
 struct QoreTypeRetirementThread {
@@ -9673,6 +9738,9 @@ public:
     */
     DLLLOCAL void noteSandboxApplied();
 
+    //! Returns true if the context has switched the Program and is the innermost one of the thread, \a td
+    DLLLOCAL bool isCurrentSwitch(const ThreadData* td) const;
+
 private:
     //! decided when set() switches the Program, as what was pending for the calling code can be out of sight later: a
     //! limit can be found first in a Program that this code calls, where another interrupt is known already
@@ -9742,6 +9810,73 @@ private:
 
     //! see noteDestructorEntry()
     DLLLOCAL void noteDestructorEntryIntern();
+};
+
+//! The part that the Program that created a call reference takes in a call of the reference (qore#9709)
+/** - A sandboxed Program makes the call, whoever calls the reference: for the length of the call, the thread enters the
+      Program as it does for the Program's own code, a closure for example, and has its parse options: a builtin that
+      the reference names runs no statement, which would set them.  Every decision about the calling code is then about
+      this Program, and everything that the entry brings with it (thread entry handlers, sandbox budgets, no deferral
+      of cancellation for restricted code) is that of a call of the Program's code.  A Program that was deleted is not
+      entered: the call is refused, as that of its closure is.
+    - Any other Program with thread entry handlers is counted as entered, and its handlers run before and after the
+      target, each in a complete entry into the Program of its own; the target runs for the code that calls the
+      reference.
+    - No other Program takes part.
+
+    The object is inactive until enter() is called.
+*/
+class QoreCallReferenceCreatorEntry {
+public:
+    DLLLOCAL QoreCallReferenceCreatorEntry() = default;
+
+    DLLLOCAL ~QoreCallReferenceCreatorEntry() {
+        if (td) {
+            leave();
+        }
+    }
+
+    QoreCallReferenceCreatorEntry(const QoreCallReferenceCreatorEntry&) = delete;
+    QoreCallReferenceCreatorEntry& operator=(const QoreCallReferenceCreatorEntry&) = delete;
+
+    //! starts the creating Program's part in the call
+    /** @param td the data of the current thread
+        @param pgm the Program that created the reference, which takes part in the call; the reference keeps it
+        allocated
+        @param xsink receives the exceptions of the entry, and of the exit when the object is destroyed
+
+        @return 0 for OK, -1 if an exception was raised: the target must not be called
+
+        @throw std::bad_alloc if the entry fails for lack of memory; the object's destructor undoes what was done
+    */
+    DLLLOCAL QORE_INTERN_NOINLINE int enter(ThreadData* td, QoreProgram* pgm, ExceptionSink* xsink);
+
+private:
+    //! enters a sandboxed creating Program for the call; returns -1 for an exception
+    DLLLOCAL int enterProgram();
+    //! enters the handler frame, which runs the entry handler in the creating Program; returns -1 for an exception
+    // not inlined: its frame gives the entry handler less of the stack than the exit handler
+    DLLLOCAL QORE_INTERN_NOINLINE int enterHandlers(ExceptionSink* xsink);
+    //! runs the exit handler in the creating Program and exits the handler frame
+    DLLLOCAL void exitHandlers() noexcept;
+    //! undoes the entry in the reverse order
+    DLLLOCAL QORE_INTERN_NOINLINE void leave() noexcept;
+
+    ThreadData* td = nullptr;
+    QoreProgram* pgm = nullptr;
+    ExceptionSink* xsink = nullptr;
+    //! for a Program that is not sandboxed and has thread entry handlers
+    ThreadEntryHandlerFrame frame;
+    //! for a sandboxed Program; restored after the Program is left
+    RuntimeParseOptionsOverrideHelper po_override;
+    //! for a sandboxed Program
+    std::optional<ProgramThreadCountContextHelper> context;
+    //! the run-time parse options of the thread and of its RuntimeConfig, with \c call_context_set
+    QoreParseOptions old_po;
+    QoreParseOptions old_rc_po;
+    QoreProgram* old_call_context = nullptr;
+    bool call_context_set = false;
+    bool counted = false;
 };
 
 // the helper is in the frame of every call that enters a Program, and of each level of the IR interpreter's recursion
@@ -10996,7 +11131,10 @@ class QoreExitBlockStackHelper {
 public:
     /** @param pending the sink with the exception that leaves the block, or nullptr
         @param code identifies the exit block: its source block, the same for each run of it by the AST, the IR
-        interpreter and the JIT, or its function in a precompiled module or executable; never read
+        interpreter and the JIT, or its function in a precompiled module or executable; never read.  nullptr for code
+        of the runtime that must run when a call ends and is no exit block (a Program's exit handler): it gets the
+        step too, but earlier failures do not limit it if no exit block is running around it, as it does not call
+        itself through its own runs
     */
     DLLLOCAL QoreExitBlockStackHelper(const ExceptionSink* pending, const void* code) {
         running.start();

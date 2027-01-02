@@ -29,7 +29,15 @@ NAMED = (
     "lib/TypedHashDecl.cpp",
     "include/qore/intern/qore_enum_decl_private.h",
     "lib/QoreEnumDecl.cpp",
+    # found by their content
+    "lib/BarewordNode.cpp",
+    "include/qore/intern/NewComplexTypeNode.h",
 )
+
+# the files of _qcc_format_excluded_sources in CMakeLists.txt, as an argument of the drivers
+EXCLUDED = ";".join(f"{ROOT}/{name}" for name in re.findall(
+    r"\$\{CMAKE_SOURCE_DIR\}/(\S+)", re.search(r"set\(_qcc_format_excluded_sources\n(.*?)\n\)",
+                                                (ROOT / "CMakeLists.txt").read_text(), re.S).group(1)))
 
 
 def fingerprinted_sources():
@@ -61,6 +69,7 @@ set(_sources)
 foreach(_s IN LISTS FINGERPRINTED)
     list(APPEND _sources "{ROOT}/${{_s}}")
 endforeach()
+set(QORE_PARSE_DECISION_EXCLUDED_SOURCES "{EXCLUDED}")
 qore_check_parse_decision_sources(_missing "{ROOT}" ${{_sources}})
 foreach(_m IN LISTS _missing)
     file(RELATIVE_PATH _r "{ROOT}" "${{_m}}")
@@ -76,7 +85,8 @@ endforeach()
     def parse_decision_sources(self):
         driver = self.root / "list.cmake"
         driver.write_text(f'''{PRELUDE}include("{MODULE}")
-qore_parse_decision_sources(_s "{ROOT}")
+set(_excluded "{EXCLUDED}")
+qore_parse_decision_sources(_s "{ROOT}" ${{_excluded}})
 foreach(_x IN LISTS _s)
     file(RELATIVE_PATH _r "{ROOT}" "${{_x}}")
     message(STATUS "SRC ${{_r}}")
@@ -96,6 +106,41 @@ endforeach()
         for source in sources:
             self.assertTrue((ROOT / source).is_file(), source)
 
+    def test_a_new_source_is_found_by_its_content(self):
+        """A file that makes a parse decision is checked without being listed; one that only reads it is not."""
+        files = {
+            "lib/QoreTypeInfo.cpp": "",
+            "lib/NewNode.cpp": "int NewNode::parseInitImpl(QoreValue& val, QoreParseContext& parse_context) {\n}\n",
+            "lib/NewLiteral.cpp":
+                "int NewLiteral::parseInit(QoreValue& val, QoreParseContext& parse_context) {\n}\n",
+            "lib/NewNote.cpp": "void f() {\n    ParseNarrowedTypeScope::note(false);\n}\n",
+            "lib/NewType.cpp": "void f() {\n    lvar->parseSetNarrowedType(ti);\n}\n",
+            "include/qore/intern/NewNode.h":
+                "    int parseInitImpl(QoreValue& val, QoreParseContext& parse_context) override {\n",
+            "include/qore/intern/FixedTypeNode.h": "        return boolTypeInfo;\n",
+            "include/qore/intern/StoredTypeNode.h": "        return returnTypeInfo;\n",
+            "lib/Excluded.cpp": "int X::parseInitImpl(QoreValue& val, QoreParseContext& parse_context) {\n}\n",
+            "lib/Caller.cpp": "void f() {\n    exp->parseInitImpl(val, parse_context);\n}\n",
+            "include/qore/intern/Declaration.h":
+                "    int parseInitImpl(QoreValue& val, QoreParseContext& parse_context) override;\n",
+        }
+        for name, text in files.items():
+            path = self.root / name
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_text(text)
+        driver = self.root / "content.cmake"
+        driver.write_text(f'''{PRELUDE}include("{MODULE}")
+qore_parse_decision_sources(_s "{self.root}" "{self.root}/lib/Excluded.cpp")
+message(STATUS "SRC ${{_s}}")
+''')
+        result = subprocess.run([CMAKE, "-P", str(driver)], text=True, capture_output=True, timeout=60)
+        self.assertEqual(0, result.returncode, result.stdout + result.stderr)
+        others = ("include/qore/intern/StoredTypeNode.h", "include/qore/intern/Declaration.h", "lib/Caller.cpp",
+                  "lib/Excluded.cpp")
+        for name in files:
+            found = f"{self.root}/{name}" in result.stdout + result.stderr
+            self.assertEqual(name not in others, found, name)
+
     def test_every_parse_decision_source_is_fingerprinted(self):
         fingerprinted = fingerprinted_sources()
         for source in self.parse_decision_sources():
@@ -113,6 +158,23 @@ endforeach()
             rc, output, missing = self.check(reduced)
             self.assertEqual(0, rc, output)
             self.assertEqual([named], missing, output)
+
+    def test_a_source_in_both_lists_is_found(self):
+        driver = self.root / "both.cmake"
+        driver.write_text(f'''{PRELUDE}include("{MODULE}")
+set(_fingerprinted a.cpp b.cpp c.cpp)
+set(_excluded d.cpp b.cpp)
+set(_others d.cpp e.cpp)
+qore_find_common_sources(_both _fingerprinted _excluded)
+qore_find_common_sources(_none _fingerprinted _others)
+message(STATUS "BOTH <${{_both}}> <${{_none}}>")
+''')
+        result = subprocess.run([CMAKE, "-P", str(driver)], text=True, capture_output=True, timeout=60)
+        self.assertEqual(0, result.returncode, result.stdout + result.stderr)
+        self.assertIn("BOTH <b.cpp> <>", result.stdout + result.stderr)
+        excluded = [name[len(f"{ROOT}/"):] for name in EXCLUDED.split(";")]
+        self.assertIn("lib/QoreIRInterpreter.cpp", excluded)
+        self.assertEqual([], [name for name in fingerprinted_sources() if name in excluded])
 
     def test_an_empty_fingerprint_reports_every_source(self):
         rc, output, missing = self.check(["lib/unrelated.cpp"])
@@ -139,6 +201,7 @@ set(_sources)
 foreach(_s IN LISTS FINGERPRINTED)
     list(APPEND _sources "{ROOT}/${{_s}}")
 endforeach()
+set(QORE_PARSE_DECISION_EXCLUDED_SOURCES "{EXCLUDED}")
 qore_check_parse_decision_sources(_missing "{ROOT}" ${{_sources}})
 foreach(_m IN LISTS _missing)
     file(RELATIVE_PATH _r "{ROOT}" "${{_m}}")

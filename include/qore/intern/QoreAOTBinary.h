@@ -47,6 +47,7 @@
 #include <memory>
 #include <mutex>
 #include <optional>
+#include <set>
 #include <unordered_map>
 #include <unordered_set>
 #include <utility>
@@ -404,9 +405,10 @@ const TypedHashDecl* qore_aot_resolve_hashdecl_path(QoreProgram* pgm, const char
 
 //! Returns the path written for the hashdecl of a construction or a cast in an expression tree, an expression slot or
 //! a default value
-/** The namespace path of the hashdecl, or for a hashdecl with type parameters (HD<U> in generic code), whose
-    namespace path names no hashdecl that can be found, its serializable type path (hash<NS::HD<typeparam<, 0, U>>>),
-    whose type parameters the reader resolves with the signature or the receiver that owns them (qore#6173)
+/** The namespace path of the hashdecl, or for a hashdecl with type arguments, whose name has only the names of its
+    arguments, its serializable type path with the paths of all arguments (hash<::NS::HD<hash<::NS::Arg>>>, qore#10145).
+    So is one with type parameters (HD<U> in generic code: hash<NS::HD<typeparam<, 0, U>>>), whose type parameters the
+    reader resolves with the signature or the receiver that owns them (qore#6173)
 */
 DLLLOCAL std::string qore_aot_encode_expr_hashdecl_path(const TypedHashDecl* hd);
 
@@ -981,9 +983,41 @@ constexpr uint16_t QORE_AOT_LOOP_LIST_SOURCE_VERSION = 64;
 constexpr uint16_t QORE_AOT_BODY_PARSE_OPTIONS_VERSION = 65;
 //! v66 (release of unobservable index receivers, qore#9234):
 //!      - adds opcode ReleaseIndexReceiver (455) at the end of QoreIROpcode / aot_opcode_layouts
-//!        (a v65 reader refuses a v66 image by its version first; v65 images use only opcodes 0..454 and read cleanly,
-//!        so QORE_AOT_BINARY_MIN_VERSION stays at v65)
+//!        (a v65 reader refuses a v66 image by its version first; v65 images use only opcodes 0..454, so this change
+//!        by itself left QORE_AOT_BINARY_MIN_VERSION at v65)
 constexpr uint16_t QORE_AOT_RELEASE_INDEX_RECEIVER_VERSION = 66;
+//! v67 (comparisons in the form of a reference's target type; allocation checks of native code, qore#8958; the inline
+//! size and element read of a list; the reader refuses v66 and older images, also those that a qcc executable embeds):
+//!      - adds the opcodes EqReferenceInt, EqReferenceFloat, EqReferenceBool, NeReferenceInt, NeReferenceFloat and
+//!        NeReferenceBool (456-461) at the end of QoreIROpcode / aot_opcode_layouts
+//!      - native code calls helpers that report a failed allocation (qore_rt_make_string_len_v2() and the other
+//!        helpers with this suffix), which a libqore of an earlier format does not have
+//!      - helpers that keep their name, such as qore_rt_make_list() and qore_rt_create_sized_list_typed(), report a failed
+//!        allocation as a Qore exception and return no value, and native code checks for it after the call; the native
+//!        code of an earlier image was not made for this
+//!      - native code reads the size and the elements of a list itself, at the offsets that the list_length_offset
+//!        and list_entry_offset fields of qore_rt_value_layout give; a libqore of an earlier format has no such
+//!        fields
+//!      - every image has a CONTAINED_MODULES section with the sorted names of the modules that were compiled into
+//!        an executable; it is empty if there are none and for the other artifacts.  The executable's compiled code
+//!        takes the declarations of these modules from the executable's own Program only.  An image without the section
+//!        or with one that cannot be read is refused (qore#10145)
+//!      - a reference to a global variable has the variable's path from the root namespace instead of its name, and a
+//!        hashdecl with type arguments in an expression has the full paths of its arguments instead of their names, so
+//!        that own and builtin declarations with one name stay apart; a function outside of a namespace that is called
+//!        with a leading "::" is recorded with it (qore#10145)
+//!      - native code makes a weak reference with qore_rt_make_designated_weak_value(), which also gives back the
+//!        container that the reference designates; the helpers qore_rt_make_weak_value_from() and
+//!        qore_rt_weak_source_container() of earlier images are gone (qore#9670)
+//!      - bit 1 of the byte of a serialized LValuePath instruction that tells in bit 0 if its value is used is set for a
+//!        compound assignment that holds its operand until the end of the statement
+//!        (QoreIRLValuePathInstruction::operand_held, qore#10035); it is clear in earlier images
+//!        (a v66 reader refuses a v67 image by its version first)
+constexpr uint16_t QORE_AOT_REFERENCE_COMPARISONS_VERSION = 67;
+//! First format version whose images name the modules that were compiled into an executable (see v67 above, qore#10145)
+constexpr uint16_t QORE_AOT_CONTAINED_MODULES_VERSION = QORE_AOT_REFERENCE_COMPARISONS_VERSION;
+//! First format version whose native code reads the size and the elements of a list itself (see v67 above)
+constexpr uint16_t QORE_AOT_LIST_LENGTH_OFFSET_VERSION = QORE_AOT_REFERENCE_COMPARISONS_VERSION;
 //! First format version whose IR and native code check the limits of sandboxed code between the elements of an operator
 //! (see v60 above, qore#10192)
 constexpr uint16_t QORE_AOT_ELEMENT_LIMITS_VERSION = QORE_AOT_BATCH_AOT9_VERSION;
@@ -1123,7 +1157,10 @@ constexpr uint16_t QORE_AOT_TYPED_RELEASE_OWNED_TEMP_VERSION = QORE_AOT_BATCH_AO
 //! Old compiled artifacts must be rebuilt (see v65 above): the reader refuses v64 and older images the same way; the
 //! closure records of a v65 image have the parse options of the closure's code, and its closures and variants are
 //! marked when these options change inside them
-constexpr uint16_t QORE_AOT_BINARY_MIN_VERSION = QORE_AOT_BODY_PARSE_OPTIONS_VERSION;
+//! Old compiled artifacts must be rebuilt (see v67 above): the reader refuses v66 and older images the same way; the
+//! native code of a v67 image checks for a failed allocation after the calls of helpers that report it as an exception,
+//! and makes weak references with another helper, and every v67 image has the CONTAINED_MODULES section
+constexpr uint16_t QORE_AOT_BINARY_MIN_VERSION = QORE_AOT_REFERENCE_COMPARISONS_VERSION;
 //! Member-flags bit of an instance member of a CLASSES record: the member's initialization expression needs an object
 //! (it refers to self, a member or a method of the object, or starts a background expression in its context; see
 //! QoreParseObjectUseRecorder, qore#8987)
@@ -1357,7 +1394,7 @@ static_assert(QORE_AOT_TEMP_SCOPES_VERSION == QORE_AOT_BATCH_AN_VERSION,
 constexpr uint16_t QORE_AOT_LOCAL_UNWIND_LOCATIONS_VERSION = 51;
 static_assert(QORE_AOT_LOCAL_UNWIND_LOCATIONS_VERSION == QORE_AOT_BATCH_AO_VERSION,
     "the format changes of batch AO share one format version (v51)");
-constexpr uint16_t QORE_AOT_BINARY_VERSION = QORE_AOT_RELEASE_INDEX_RECEIVER_VERSION;
+constexpr uint16_t QORE_AOT_BINARY_VERSION = QORE_AOT_REFERENCE_COMPARISONS_VERSION;
 static_assert(QORE_AOT_EXIT_RESTORE_VERSION == QORE_AOT_BATCH_AOT_IDENTITY2_VERSION
     && QORE_AOT_TYPED_RELEASE_OWNED_TEMP_VERSION == QORE_AOT_BATCH_AOT_IDENTITY2_VERSION,
     "the format changes of the second AOT-identity batch share one format version (v53)");
@@ -1389,9 +1426,11 @@ static_assert(QORE_AOT_CLASS_CONSTANT_SIGNATURE_VERSION < QORE_AOT_DECLARED_TYPE
     && QORE_AOT_WEAK_CONTAINER_READ_VERSION < QORE_AOT_LOOP_LIST_SOURCE_VERSION
     && QORE_AOT_LOOP_LIST_SOURCE_VERSION < QORE_AOT_BODY_PARSE_OPTIONS_VERSION
     && QORE_AOT_BODY_PARSE_OPTIONS_VERSION < QORE_AOT_RELEASE_INDEX_RECEIVER_VERSION
-    && QORE_AOT_BINARY_MIN_VERSION == QORE_AOT_BODY_PARSE_OPTIONS_VERSION
-    && QORE_AOT_BINARY_VERSION == QORE_AOT_RELEASE_INDEX_RECEIVER_VERSION,
-    "rebuild images whose closures have no parse options of their own (v65), those whose loops read a list through "
+    && QORE_AOT_RELEASE_INDEX_RECEIVER_VERSION < QORE_AOT_REFERENCE_COMPARISONS_VERSION
+    && QORE_AOT_BINARY_MIN_VERSION == QORE_AOT_CONTAINED_MODULES_VERSION
+    && QORE_AOT_BINARY_VERSION == QORE_AOT_REFERENCE_COMPARISONS_VERSION,
+    "rebuild images whose native code was not made for helpers that report a failed allocation as an exception "
+    "(v67), those whose closures have no parse options of their own (v65), those whose loops read a list through "
     "the address of its values without their source (v64), those "
     "whose native code calls the helpers of member reads with their earlier arguments (v63), whose code takes the "
     "declared type of a value as proven (v62), and those whose class hashes depend on constant "
@@ -1621,6 +1660,8 @@ enum class QoreAOTSectionType : uint16_t {
                                 //!< directive follows the header of a module, 2 if it applies only to a load of the
                                 //!< module as library code); absent if none (qore#6270, qore#6352)
     MODULE_VERSIONS      = 35,  //!< Versioned provider requirements. Older files have no constraints (qore#9750).
+    CONTAINED_MODULES    = 36,  //!< The names of the modules that were compiled into an executable, sorted (u32 count,
+                                //!< then a StringRef for each); always present, empty if there are none
 };
 
 //! Symbol kinds written to the optional SYMBOL_INDEX section.
@@ -2186,6 +2227,10 @@ public:
     //! needs one sets its bit here; finalize() writes them with those of the header it is given (qore#8615)
     uint64_t feature_flags2 = 0;
 
+    //! The names of the modules that are compiled into an executable; finalize() writes the CONTAINED_MODULES section of
+    //! every image from them
+    std::set<std::string> contained_modules;
+
     //! Writes the byte of the operation of an lvalue path (QoreIRLValuePathInstruction::getTernaryByte())
     void writeLVPathTernaryByte(uint8_t code);
 
@@ -2661,7 +2706,15 @@ class QoreAOTBinaryReader {
     // Physical section sizes of QORE_AOT_COMPRESSION_SECTIONED_ZSTD metadata.
     std::vector<uint32_t> section_stored_sizes;
 
+    //! The names in the CONTAINED_MODULES section
+    std::vector<std::string> contained_modules;
+
 public:
+    //! Returns the names of the modules that were compiled into the executable, sorted; empty for other artifacts
+    DLLLOCAL const std::vector<std::string>& getContainedModules() const {
+        return contained_modules;
+    }
+
     //! Releases this reader's reference to the decompressed metadata pool and invalidates the reader
     /** Whole-body compressed metadata is inflated into @ref decoded at
         open() time. Sectioned metadata uses the string pool and the
@@ -6691,6 +6744,14 @@ bool classifyAndWriteExpr(QoreAOTBinaryWriter& writer, const QoreValue& expr,
         const std::vector<AOTLocalSlotId>& parent_locals,
         const std::vector<AOTGlobalSlotId>& parent_globals,
         const AOTConstantReverseMap* const_reverse_map = nullptr);
+
+//! Returns the path of a global or thread-local variable from the root namespace of the Program that declares it
+/** A variable of the root namespace has only its name, and the variable of a namespace has the namespaces in it, so
+    that the loader finds the variable at exactly the path (qore#10145)
+    @param pgm the Program that has the variable, or nullptr for the current Program
+    @return the path, or the name of the variable if the Program does not have it
+*/
+std::string qore_aot_get_global_var_path(const Var* var, QoreProgram* pgm = nullptr);
 
 //! Write a GLOBAL_VARREF expression for \a global_var, matching parent_globals by exact Var* pointer identity first,
 //! then falling back to a name-only slot entry or a "name:<name>" reference (qore#8291)

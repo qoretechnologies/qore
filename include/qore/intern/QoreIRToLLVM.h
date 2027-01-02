@@ -2162,6 +2162,8 @@ private:
     // register's last use is reached, enabling early release of DotEval base
     // cleanup allocas.
     std::unordered_map<uint32_t, int> operand_remaining_uses;
+    //! the operands that += takes over although their release follows it (qore_ir_find_released_add_operands())
+    std::unordered_set<uint32_t> released_add_operands;
     //! the values that are the results of weak or opaque stores (qore_ir_weak_store_result()): a store does not take
     //! their references, which the statement holds until its end (qore#7342)
     std::unordered_set<uint32_t> weak_store_results;
@@ -3386,7 +3388,8 @@ private:
 
     // Lower a single instruction; returns false on unsupported opcode
     bool lowerInstruction(const QoreIRInstruction* inst, llvm::Function* llvm_func,
-            llvm::Module& module, std::string& error, const QoreIRInstruction* next = nullptr);
+            llvm::Module& module, std::string& error, const QoreIRInstruction* next = nullptr,
+            const QoreIRInstruction* after_next = nullptr);
 
     //! Lowers IteratorNextSelectors for the selector-segment loop of \a seg (qore#5711)
     /** Gives the value at the next index of the cursor, read from the list, or branches to the done target when the
@@ -3508,6 +3511,17 @@ private:
     //! test of qore_rt_value_is_live(), qore#7760), made inline with the layout of the libqore that runs the code
     //! (qore#7850; see emitWithValueLayout())
     llvm::Value* emitValueIsLiveTest(llvm::Module& module, llvm::Function* func, llvm::Value* value);
+    //! returns the size of the list \a value as an i64, as qore_rt_list_size() gives it: a value that is a node of type
+    //! NT_LIST has its length read inline with the layout of the libqore that runs the code (see
+    //! emitWithValueLayout()); any other value, also a weak reference to a list, calls qore_rt_list_size()
+    llvm::Value* emitListSizeInline(llvm::Module& module, llvm::Function* func, llvm::Value* value);
+    //! returns element \a index (an i64) of the list \a list as a NaN-boxed i64, as \a helper gives it: the element is
+    //! read inline with the layout of the libqore that runs the code (see emitWithValueLayout()) only if \a list is a
+    //! node of type NT_LIST that no weak reference designates, \a index is in its range and the element is an inline
+    //! int, which needs no reference; any other case gives the result of \a helper, which reads the element as the
+    //! runtime does
+    llvm::Value* emitListIntElementInline(llvm::Module& module, llvm::Function* func, llvm::Value* list,
+        llvm::Value* index, const std::function<llvm::Value*()>& helper);
     //! emits a test that reads fields of nodes inline (QoreValueLayout): \a inline_test emits it with the offsets of
     //! valueLayoutField(), \a helper with the runtime helper that makes the same test; returns its result of type
     //! \a type
@@ -3584,6 +3598,8 @@ private:
     bool irValueMayBeNothing(uint32_t value_id) const;
     //! Returns true if the IR value can be a list or a hash at runtime: it is boxed, and its type does not exclude both
     bool irValueMayBeContainer(uint32_t value_id) const;
+    //! Returns true if the store or += being lowered is the last use of its operand, apart from its release after a +=
+    bool isLastOperandUse(uint32_t value_id) const;
     //! Emits the release of the reference of the operand's temporary after += on an lvalue without a value gave it
     /** The result is then the operand itself, with a reference of its own; when the operand is an owned temporary
         whose last use is the operation and that can be a list or a hash, qore_rt_add_assign_release_operand()
@@ -4303,9 +4319,11 @@ private:
             llvm::Module& module, llvm::Function* llvm_func);
 
     //! emits the call that makes the weak or opaque form of \a value for a store in the given mode; \a operand is the
-    //! operand of the assignment, from which a weak form takes over the record of its maker (qore#9599)
+    //! operand of the assignment, from which a weak form takes over the record of its maker (qore#9599); for a weak
+    //! form, \a container is set to the value that it designates, which the caller releases
+    //! (qore_rt_make_designated_weak_value())
     llvm::Value* emitAssignmentModeValue(AssignmentMode mode, llvm::Value* value, llvm::Value* operand,
-        llvm::Module& module);
+        llvm::Value*& container, llvm::Module& module);
 
     // Track a runtime helper result for cleanup at function exit.
     // Creates an alloca initialized to NOTHING in the entry block, stores the result,

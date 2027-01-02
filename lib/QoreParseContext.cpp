@@ -99,7 +99,7 @@ bool QoreParseContext::needsGuardForLocal(LocalVar* local) const {
 }
 
 const QoreTypeInfo* QoreParseContext::guaranteedType(LocalVar* local) const {
-    return local ? local->parseGetTypeInfo() : nullptr;
+    return local ? local->getTypeInfo() : nullptr;
 }
 
 void QoreParseContext::markLocalAssignment(LocalVar* local, bool assigned, const QoreTypeInfo* type) {

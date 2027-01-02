@@ -561,31 +561,6 @@ static int q_exception_info_int(const QoreHashNode& info, const char* path, cons
     return 0;
 }
 
-//! Holds a list or a hash of an exception chain being set, as one that nothing changes while it is read
-/** The value is held with a reference of its own; one that a weak reference designates, or did before, is copied with
-    the lock of the changes through such references.  The copy is flat: the values in it are held in turn when they
-    are read.
-
-    @param v a list or a hash in a value that the caller holds until this function returns
-    @param held set to the value to read
-    @param xsink for the error of the copy
-
-    @return 0 for OK, -1 if an exception was raised
-*/
-template <typename T>
-static int q_exception_info_hold(const T* v, ReferenceHolder<T>& held, ExceptionSink* xsink) {
-    ReferenceHolder<T> ref(static_cast<T*>(v->refSelf()), xsink);
-    if (qore_stable_view_needs_copy(**ref)) {
-        ValueHolder copy(qore_weak_designated_snapshot(*ref, false, xsink), xsink);
-        if (*xsink) {
-            return -1;
-        }
-        ref = copy.release().get<T>();
-    }
-    held = ref.release();
-    return 0;
-}
-
 QoreException* QoreException::makeFromInfo(const QoreHashNode& info, const char* path, bool no_external_info,
         ExceptionSink* xsink) {
 #ifdef DEBUG
@@ -654,9 +629,11 @@ QoreException* QoreException::makeFromInfo(const QoreHashNode& info, const char*
     }
 
     // the call stack is a list of the exception's own, as it is not given to the code that gave the hash; its
-    // entries are CallStackInfo hashes, as in an exception of the runtime: a CallStackInfo hash is shared, or copied if
-    // a weak reference can change it, and any other hash, such as the untyped hash that a function that rewrites the
-    // values of any hash returns, is checked and made a CallStackInfo hash, so that typed code can read the chain
+    // entries are CallStackInfo hashes, as in an exception of the runtime, so that typed code can read the chain: a
+    // hash of the library's own declaration, as the runtime makes them, is shared, or copied by the store if a weak
+    // reference in the value given designates it.  Any other hash is checked and made one: the untyped hash that a
+    // function that rewrites the values of any hash returns, and the CallStackInfo hash that a program makes, whose
+    // declaration is the copy that its Program has of it
     ReferenceHolder<QoreListNode> call_stack(new QoreListNode(hashdeclCallStackInfo->getTypeInfo()), xsink);
     // the locations of the hash are those that the code that gives it has: they are seen by the code that sees the
     // locations of that code (qore#9255)
@@ -669,11 +646,7 @@ QoreException* QoreException::makeFromInfo(const QoreHashNode& info, const char*
                 q_exception_info_error(xsink, path, "callstack", "a list of CallStackInfo hashes", v);
                 return nullptr;
             }
-            ReferenceHolder<QoreListNode> entries(xsink);
-            if (q_exception_info_hold(v.get<const QoreListNode>(), entries, xsink)) {
-                return nullptr;
-            }
-            ConstListIterator i(*entries);
+            ConstListIterator i(v.get<const QoreListNode>());
             while (i.next()) {
                 QoreValue e = i.getValue();
                 if (e.getType() != NT_HASH) {
@@ -681,12 +654,7 @@ QoreException* QoreException::makeFromInfo(const QoreHashNode& info, const char*
                         "%s; expecting a CallStackInfo hash", path, i.index(), e.getTypeName());
                     return nullptr;
                 }
-                // the entry is read, and kept, only as one that nothing changes
-                ReferenceHolder<QoreHashNode> entry(xsink);
-                if (q_exception_info_hold(e.get<const QoreHashNode>(), entry, xsink)) {
-                    return nullptr;
-                }
-                const QoreHashNode* eh = *entry;
+                const QoreHashNode* eh = e.get<const QoreHashNode>();
                 ReferenceHolder<QoreHashNode> h(xsink);
                 if (eh->getHashDecl() == hashdeclCallStackInfo) {
                     h = no_external_info ? eh->copy() : eh->hashRefSelf();
@@ -707,7 +675,8 @@ QoreException* QoreException::makeFromInfo(const QoreHashNode& info, const char*
                     qore_restrict_location_paths(**h);
                 }
                 frame_pids.push_back(giver_pids);
-                // the list owns the hash whatever the outcome of the push (also when memory cannot be allocated)
+                // the list owns the hash whatever the outcome of the push (also when memory cannot be allocated), and
+                // takes a copy of one that a weak reference designates (qore_store_needs_scan())
                 call_stack->push(h.release(), xsink);
             }
         }
@@ -799,13 +768,11 @@ void qore_set_exception_chain(const QoreHashNode* next, ExceptionSink* xsink) {
     QoreExceptionChainHolder chain(xsink);
     std::string path = "next";
     int level = 1;
-    // each level is held once, and read for its exception and for the next level as the same hash
-    ReferenceHolder<QoreHashNode> info(xsink);
-    if (next && q_exception_info_hold(next, info, xsink)) {
-        return;
-    }
+    // the arguments of the call hold every level, and no other thread can change one: what a weak reference designated,
+    // or did before, was copied before the call (QoreBuiltinArgs, qore#9670)
+    const QoreHashNode* info = next;
     while (info) {
-        QoreException* e = QoreException::makeFromInfo(**info, path.c_str(), no_external_info, xsink);
+        QoreException* e = QoreException::makeFromInfo(*info, path.c_str(), no_external_info, xsink);
         if (!e) {
             assert(*xsink);
             return;
@@ -824,16 +791,13 @@ void qore_set_exception_chain(const QoreHashNode* next, ExceptionSink* xsink) {
             return;
         }
         // the chain of an exception hash has at most QORE_MAX_EXCEPTIONS exceptions (makeExceptionObjectImpl()); a
-        // level above the limit is not held
+        // level above the limit is not read
         if (++level > QORE_MAX_EXCEPTIONS) {
             xsink->raiseException("SET-EXCEPTION-CHAIN-ERROR", "set_exception_chain(): the chain has more than %d "
                 "exceptions", QORE_MAX_EXCEPTIONS);
             return;
         }
-        // the hash of this level holds that of the next one until it is held itself
-        if (q_exception_info_hold(v.get<const QoreHashNode>(), info, xsink)) {
-            return;
-        }
+        info = v.get<const QoreHashNode>();
         path += ".next";
     }
 
@@ -1128,7 +1092,7 @@ static void qore_dbg_host_path_scrub_hold_point() {
     that are read, each way is scrubbed and counted instead.
 
     A list or hash that a weak reference designates is changed in place for all its holders, also while it is read
-    here, and one that a weak reference designated before can be designated again: a copy of it is scrubbed, and the
+    here, and one that a weak reference designated before is treated as one: a copy of it is scrubbed, and the
     receiving code gets a copy in any case, made with the lock of these changes, so that no later change through a
     weak reference reaches it.  A weak reference to a list or hash itself gives no value: it can lead back to a value
     that it is in.
@@ -1354,8 +1318,7 @@ private:
     DLLLOCAL QoreValue scrubValueIntern(const QoreValue v, unsigned depth, bool& changed) {
         const qore_type_t t = v.getType();
         if (t == NT_LIST || t == NT_HASH) {
-            // also one that is not designated now, but was before: another thread can designate it again while it is
-            // read here
+            // also one that is not designated now, but was before (see there)
             if (qore_stable_view_needs_copy(v)) {
                 const AbstractQoreNode* n = t == NT_LIST
                     ? static_cast<const AbstractQoreNode*>(v.get<const QoreListNode>()) : v.get<const QoreHashNode>();

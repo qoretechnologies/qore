@@ -160,10 +160,9 @@ class LazyValueOwnerTest inherits QUnit::Test {
             "closure": "OK \"owned\"",
             # no ID is found
             "enumeration": (),
-            # a call reference of the tenant to the tenant's code that the module's code calls is the tenant's call;
-            # a call reference to getLazyValue() itself that the module's code calls with the tenant's argument is the
-            # module's call, as documented (qore#7601)
-            "callref-direct": "OK \"owned\"",
+            # the call of a call reference that the tenant created is the tenant's call, also if the module's code calls
+            # it, and also for a reference to getLazyValue() itself (qore#7601, qore#9709)
+            "callref-direct": "DATA-PROVIDER-LAZY-VALUE-ERROR",
             "callref-function": "DATA-PROVIDER-LAZY-VALUE-ERROR",
             "callref-static-method": "DATA-PROVIDER-LAZY-VALUE-ERROR",
             "callref-method": "DATA-PROVIDER-LAZY-VALUE-ERROR",

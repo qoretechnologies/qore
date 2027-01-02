@@ -1,0 +1,167 @@
+#!/usr/bin/env qore
+# test-exec-mode: children - its checks run qcc, the program it compiles and qore in child processes
+# test-platform: macos - AOT code generation and linking of the fixture with qcc, and the call helpers of the JIT
+# Copyright (c) 2026 Qore Technologies, s.r.o. -- SPDX-License-Identifier: MIT
+%modern
+%prepend-module-path "${SCRIPT_DIR}/../../../qlib"
+%requires QUnit
+%requires FsUtil
+%requires ../TestInterpreter.qm
+%requires ../ExecModeHarness.qm
+%exec-class NativeCallAllocFailureTest
+
+#! A failed allocation for the arguments or the result of a call raises an exception and leaves nothing behind
+#! (qore#8958)
+class NativeCallAllocFailureTest inherits QUnit::Test {
+    private {
+        string qore = realpath(TestInterpreter::qore_interpreter());
+        string libdir = realpath(ENV.QORE_LIBDIR ?? dirname(qore));
+        string fixture = get_script_dir() + "/NativeCallAllocFailure.qr";
+
+        #! the value of each shape of the fixture
+        const Values = {
+            "call_plain": "15",
+            "call_extra": "6",
+            "call_recursive": "3",
+            "call_closure": "15",
+            "call_closure_one": "1",
+            "call_closure_extra": "6",
+            "call_reference": "6",
+            "call_by_name": "6",
+            "call_virtual": "15",
+            "call_method": "6",
+            "call_self": "6",
+            "call_static": "6",
+            "call_builtin_method": "4",
+            "call_builtin_static": "3",
+            "call_with_reference": "4",
+            "bind_plain": "6",
+            "bind_any": "6",
+            "bind_extra": "6",
+            "bind_weak": "6",
+            "bind_soft": "4",
+            "bind_method": "6",
+            "bind_closure": "6",
+            "map_scale": "[3, 6, 9, 12, 15, 18]",
+            "map_offset": "[4, 5, 6, 7, 8, 9]",
+            "map_square": "[1, 4, 9, 16, 25, 36]",
+            "map_hash": "[{k: 1}, {k: 2}, {k: 3}, {k: 4}, {k: 5}, {k: 6}]",
+            "map_string": "[\"1\", \"2\", \"3\", \"4\", \"5\", \"6\"]",
+            "map_bool": "[False, False, True, True, True, True]",
+            "map_call": "[15, 16, 17, 18, 19, 20]",
+            "map_iterator": "[3, 6, 9, 12, 15, 18]",
+            "map_select_scale": "[3, 6, 9, 12, 15, 18]",
+            "map_select_offset": "[4, 5, 6, 7, 8, 9]",
+            "map_select_square": "[1, 4, 9, 16, 25, 36]",
+            "select_positive": "[1, 2, 3, 4, 5, 6]",
+            "select_nonzero": "[1, 2, 3, 4, 5, 6]",
+            "map_scale_float": "[2.25, 3.75, 5.25, 6.75, 8.25, 9.75]",
+            "map_offset_float": "[3.0, 4.0, 5.0, 6.0, 7.0, 8.0]",
+            "map_square_float": "[2.25, 6.25, 12.25, 20.25, 30.25, 42.25]",
+            "map_select_scale_float": "[2.25, 3.75, 5.25, 6.75, 8.25, 9.75]",
+            "map_select_offset_float": "[3.0, 4.0, 5.0, 6.0, 7.0, 8.0]",
+            "map_select_square_float": "[2.25, 6.25, 12.25, 20.25, 30.25, 42.25]",
+            "select_positive_float": "[1.5, 2.5, 3.5, 4.5, 5.5, 6.5]",
+            "select_nonzero_float": "[1.5, 2.5, 3.5, 4.5, 5.5, 6.5]",
+            "map_key": "[1, 2, 3, 4, 5, 6]",
+            "map_key_offset": "[2, 3, 4, 5, 6, 7]",
+            "select_key": "[{k: 1, o: \"x\"}, {k: 2, o: \"x\"}, {k: 3, o: \"x\"}, "
+                "{k: 4, o: \"x\"}, {k: 5, o: \"x\"}, {k: 6, o: \"x\"}]",
+            "map_int_key": "[1, 2, 3, 4, 5, 6]",
+            "map_int_key_scale": "[2, 4, 6, 8, 10, 12]",
+            "push_shared": "[1, 2, 3, 4, 5, 6, 7]",
+            "push_no_value": "[1]",
+            "push_member": "{l: [12, 1, 2, 3, 4, 5, 6, 11], other: 1}",
+            "foreach_reference": "[2, 3, 4, 5, 6, 7]",
+            "foreach_reference_break": "[2, 3, 4, 4, 5, 6]",
+            "foreach_reference_return": "[2, 3, 4, 4, 5, 6]",
+            "foreach_reference_handler": "[2, 3, 4, 5, 6, 7]",
+            "foreach_reference_weak": "[[1, 2, 3], [1, 2, 3], 6]",
+            "find_several": "[3, 4, 5, 6]",
+            "select_weak": "[{k: 5, t: \"a text that is too long to be kept in the value\"}, "
+                "{k: 5, t: \"a text that is too long to be kept in the value\"}, 5]",
+            "push_member_text": "{l: [\"a text that is too long to be kept in the value; first\", "
+                "1, \"b\", 3, 4, 5, 6, 7, \"a text that is too long to be kept in the value; last\"], other: 1}",
+            "append_shared": "\"a text that is too long to be kept in the value and more\"",
+            "append_converted": "\"a text that is too long to be kept in the value1000000007\"",
+            "append_encoded": "\"a text that is too long to be kept in the value:"
+                "a text that is too long to be kept in the value\"",
+            "append_short": "\"a text that is too long to be kept in the valuex\"",
+            "append_to_short": "\"aba text that is too long to be kept in the value\"",
+            "append_self": "\"a text that is too long to be kept in the value; "
+                "a text that is too long to be kept in the value; \"",
+            "add_strings": "\"a text that is too long to be kept in the value and a text that needs storage\"",
+            "literal_list": "[7, \"a text that is too long to be kept in the value\", 8, [7, 9], {k: \"7000000049\"}]",
+            "switch_text": "\"the result of the first case needs storage\"",
+            "call_pseudo_method": "\"2027-01-01, 2027-01-01, 2027-01-01\"",
+            "background_self": "15",
+            "background_function": "15",
+            "background_static": "15",
+            "background_method": "15",
+            "background_closure": "15",
+            "background_expression": "15",
+        };
+
+        #! shapes whose arguments fit in a list that the thread keeps, or go to the callee without one: they need no
+        #! storage in some modes
+        const MayNeedNone = ("call_plain", "call_closure", "call_closure_one", "call_virtual",
+            "call_builtin_method", "background_expression");
+    }
+
+    constructor() : Test("Native call allocation failure", "1.0", \ARGV) {
+        addTestCase("interpreted", \modeResults(), ("ast", "ir"));
+        addTestCase("native", \modeResults(), ("jit", "tiered"));
+        addTestCase("compiled", \compiledResults());
+        set_return_value(main());
+    }
+
+    private static string quote(string value) {
+        return "'" + replace(value, "'", "'\"'\"'") + "'";
+    }
+
+    private string loaderEnv() {
+        return (PlatformOS == "Darwin" ? "DYLD_LIBRARY_PATH=" : "LD_LIBRARY_PATH=") + quote(libdir) + " ";
+    }
+
+    private check(string label, string command) {
+        hash<ExecModeHarness::ModeRunResult> r = ExecModeHarness::run_command(loaderEnv()
+            + "QORE_JIT_SYNC_COMPILE=1 QORE_IR_THRESHOLD=1 QORE_JIT_THRESHOLD=1 " + command, NOTHING,
+            "QORE_JIT_TIMING=1");
+        assertEq(0, r.rc, label + ": " + r.out);
+        assertEq("", r.stderr, label + ": stderr");
+        hash<string, string> lines = map {$1[0]: $1[1]}, (map $1 =~ x/^([^:]+): (.*)$/, trim(r.stdout).split("\n"));
+        assertEq(Values.keys(), lines.keys(), label + ": shapes");
+        foreach hash<auto> i in (Values.pairIterator()) {
+            string line = lines{i.key} ?? "nothing";
+            if (inlist(i.key, MayNeedNone) && line.startsWith("no allocation ")) {
+                line = "raised " + line.substr(14);
+            }
+            assertEq("raised " + i.value, line, label + ": " + i.key);
+        }
+    }
+
+    private modeResults(string mode0, string mode1) {
+        if (!Option::HAVE_LIBRARY_DEBUGGING) {
+            testSkip("dbg_fail_allocation() is in the debug library only");
+        }
+        foreach string mode in ((mode0, mode1)) {
+            check(mode, sprintf("%s --exec-mode=%s %s", quote(qore), mode, quote(fixture)));
+        }
+    }
+
+    private compiledResults() {
+        if (!Option::HAVE_LIBRARY_DEBUGGING) {
+            testSkip("dbg_fail_allocation() is in the debug library only");
+        }
+        TmpDir dir("qore-native-call-");
+        string qcc = TestInterpreter::require_qcc_compiler();
+        foreach string level in (("-O0", "-O3")) {
+            string executable = dir.path + "/fixture" + level;
+            hash<ExecModeHarness::ModeRunResult> c = ExecModeHarness::run_command(loaderEnv()
+                + sprintf("%s %s --strip-source -o %s %s", quote(qcc), level, quote(executable), quote(fixture)),
+                NOTHING, "QORE_JIT_TIMING=1");
+            assertEq(0, c.rc, c.out);
+            check("qcc " + level, quote(executable));
+        }
+    }
+}

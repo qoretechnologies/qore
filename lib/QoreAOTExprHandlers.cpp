@@ -888,7 +888,7 @@ static bool write_expr_static_method_call(AOTExprWriteCtx& ctx) {
         }
         const AbstractQoreFunctionVariant* variant = call->getVariant();
         std::string method_ref = qore_aot_encode_static_method_ref(call->getName(), variant,
-            variant ? nullptr : &call->getParsedArgTypeInfo(), call->getExplicitTypeParamInstantiation());
+            variant ? nullptr : &call->parseGetArgTypeInfo(), call->getExplicitTypeParamInstantiation());
         // the binding of the arguments of a named call is written first (see read_expr_method_call_named())
         method_ref.insert(0, qore_aot_named_call_arg_prefix(call));
         ctx.writer.writeStringRef(method_ref.c_str());
@@ -1715,7 +1715,7 @@ static Var* resolve_global_varref_payload(const char* ref, QoreProgram* pgm,
 
     qore_program_private* pp = qore_program_private::get(*pgm);
     const qore_ns_private* vns = nullptr;
-    return qore_root_ns_private::runtimeFindGlobalVar(*pp->RootNS, name, vns, LexicalSemanticPolicy{});
+    return qore_root_ns_private::runtimeFindGlobalVarByPath(*pp->RootNS, name, vns);
 }
 
 static bool write_expr_global_varref(AOTExprWriteCtx& ctx) {

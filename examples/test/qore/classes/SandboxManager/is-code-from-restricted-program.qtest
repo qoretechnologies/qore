@@ -10,6 +10,13 @@
 
 %exec-class IsCodeFromRestrictedProgramTest
 
+#! code of the test, to which the Programs make references
+class HostCode {
+    string m() {
+        return "m";
+    }
+}
+
 #! Verifies SandboxManager::isCodeFromRestrictedProgram() (qore#7303)
 /** The method tells whether a sandbox that does not trust its code governs the code of a closure or call reference:
     the Program whose code a call runs (the closure's, the class's of the method that a method reference calls, the
@@ -40,6 +47,15 @@ code sub function_ref() {
 code sub builtin_ref() {
     return \\strlen();
 }
+code sub builtin_method_ref() {
+    return \\SandboxManager::isRestricted();
+}
+code sub host_ref(object o) {
+    return \\o.m();
+}
+code sub host_closure(object o) {
+    return string sub () { return o.m(); };
+}
 code sub pass(code c) {
     return c;
 }
@@ -51,8 +67,64 @@ code sub pass(code c) {
         addTestCase("a sandbox that allows everything", \permissiveTest());
         addTestCase("a sandbox that does not trust its code", \restrictedTest());
         addTestCase("a policy changed at run time", \laterTest());
+        addTestCase("code created before its Program gets a sandbox", \createdBeforeTest());
+        addTestCase("capabilities for code created before its Program gets a sandbox", \createdBeforeCapabilityTest());
         addTestCase("lists of code", \listTest());
         set_return_value(main());
+    }
+
+    #! a call enters the Program that created the code, with the sandbox that it has then (qore#9709)
+    private createdBeforeTest() {
+        foreach hash<auto> i in ({"no": False, "yes": True}.pairIterator()) {
+            Program p = getProgram();
+            hash<string, code> refs = map {$1: p.callFunction($1)},
+                ("closure", "method_ref", "function_ref", "builtin_ref", "builtin_method_ref");
+            map assertFalse(SandboxManager::isCodeFromRestrictedProgram($1.value), $1.key + ": no sandbox"),
+                refs.pairIterator();
+            assertFalse(refs.builtin_method_ref());
+            p.setSandboxManager(i.value ? new SandboxManager() : permissive());
+            map assertEq(i.value, SandboxManager::isCodeFromRestrictedProgram($1.value), $1.key + ": " + i.key),
+                refs.pairIterator();
+            # the answer is that of the call
+            assertEq(i.value, refs.builtin_method_ref());
+        }
+    }
+
+    #! a capability is refused for such code, also if it is a reference to code of the host
+    private createdBeforeCapabilityTest() {
+        foreach hash<auto> i in ({"no": False, "yes": True}.pairIterator()) {
+            Program p = getProgram();
+            hash<string, code> refs = {
+                "host_ref": p.callFunction("host_ref", new HostCode()),
+                "host_closure": p.callFunction("host_closure", new HostCode()),
+                "builtin_method_ref": p.callFunction("builtin_method_ref"),
+            };
+            p.setSandboxManager(i.value ? new SandboxManager() : permissive());
+            foreach hash<auto> r in (refs.pairIterator()) {
+                code c = r.value;
+                string what = r.key + ": " + i.key;
+                assertEq(i.value, SandboxManager::isCodeFromRestrictedProgram(c), what);
+                assertEq(i.value ? "SANDBOX-CAPABILITY-ERROR" : "none",
+                    getError(sub () { code call = SandboxManager::createTrustedBuildCall(c); }), what + ": trusted build");
+                assertEq(i.value ? "SANDBOX-CAPABILITY-ERROR" : "none",
+                    getError(sub () { code call = SandboxManager::createExceptionOriginCall(c); }), what + ": exception origin");
+                # a scope takes no reference to builtin code at all
+                assertEq(i.value || r.key == "builtin_method_ref" ? "THREAD-CAPABILITY-ERROR" : "none",
+                    getError(sub () { ThreadCapabilityScope s({"cap": c}); }), what + ": thread capability");
+                LazySharedValue l(c);
+                assertEq(!i.value, l.isProcessShared(), what + ": shared value");
+            }
+        }
+    }
+
+    #! returns the error of a call, or "none"
+    private string getError(code c) {
+        try {
+            c();
+        } catch (hash<ExceptionInfo> ex) {
+            return ex.err;
+        }
+        return "none";
     }
 
     #! returns a Program with the test's source and the given sandbox

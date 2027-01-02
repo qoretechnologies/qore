@@ -501,8 +501,7 @@ public:
     bool root = false,   // is this the root namespace?
         pub = false,      // is this namespace public (inherited by child programs or programs importing user modules)
         builtin = false,  // is this namespace builtin?
-        imported = false, // was this namespace imported?
-        parseCommitRuntimeInitDone = false; // has parseCommitRuntimeInit() been called?
+        imported = false; // was this namespace imported?
 
     // pointer to parent namespace (nullptr if this is the root namespace or an unattached namespace)
     const qore_ns_private* parent = nullptr;
@@ -1298,6 +1297,9 @@ public:
     //! Deletes everything in a namespace that is deleted afterwards (QoreNamespaceList::parseRemove())
     DLLLOCAL void parseReset(ExceptionSink* xsink);
     DLLLOCAL void parseCommit();
+    //! Initializes the constants and static variables of the namespace that no commit has initialized yet
+    /** Called for the root namespace only by qore_root_ns_private::parseCommitRuntimeInit()
+    */
     DLLLOCAL void parseCommitRuntimeInit(ExceptionSink* xsink);
 
     DLLLOCAL Var* runtimeMatchGlobalVar(const NamedScope& nscope, const qore_ns_private*& rns) const;
@@ -2356,6 +2358,11 @@ protected:
     //! failed) is completed by the next event or run-time variant, with a full upgrade and refresh
     bool runtime_refresh_pending = false;
 
+    //! true while the commit of a parse initializes constants and static variables (parseCommitRuntimeInit())
+    bool commit_init_running = false;
+    //! true if an initializer that the commit runs has parsed and committed other code in this Program
+    bool commit_init_again = false;
+
     //! Protects committed namespace containers during cold runtime module merges; reference-counted, see
     //! QoreRuntimeNamespaceLock
     QoreRuntimeNamespaceLock* const runtime_ns_lock = new QoreRuntimeNamespaceLock;
@@ -2936,6 +2943,13 @@ protected:
         return f;
     }
 
+    //! Initializes the constants and static variables of the code that is committed, with the parse lock held
+    /** An initializer can parse and commit other code in the Program (with PO_ALLOW_REPARSE).  Its constants and static
+        variables are initialized when those of the outer commit are, by that commit, which reports their errors: the
+        inner one would otherwise run the initializers that are left of the outer one.
+    */
+    DLLLOCAL void parseCommitRuntimeInit(ExceptionSink* xsink);
+
     // called during parsing (plock already grabbed)
     DLLLOCAL AbstractCallReferenceNode* parseResolveCallReferenceIntern(UnresolvedProgramCallReferenceNode* fr);
 
@@ -2954,7 +2968,7 @@ protected:
             qore_ns_private::parseCommit();
         }
         // exceptions can be thrown when performing runtime initialization
-        qore_ns_private::parseCommitRuntimeInit(qore_program_ops(getProgram()).getParseExceptionSink());
+        parseCommitRuntimeInit(qore_program_ops(getProgram()).getParseExceptionSink());
     }
 
     DLLLOCAL ConstantEntry* parseFindOnlyConstantEntryIntern(const char* cname, qore_ns_private*& ns) {
@@ -3017,7 +3031,15 @@ protected:
             }
         }
 
-        QoreValue rv = parseFindOnlyConstantValueIntern(loc, cname, typeInfo, found);
+        // then the namespace of the code, which is the root namespace for a top-level statement, as for a bareword (see
+        // parseResolveBarewordIntern())
+        qore_ns_private* nscx = parse_get_ns();
+        QoreValue rv = (nscx ? nscx : this)->getConstantValue(cname, typeInfo, found, loc);
+        if (found) {
+            return rv;
+        }
+
+        rv = parseFindOnlyConstantValueIntern(loc, cname, typeInfo, found);
         if (found) {
             return rv;
         }
@@ -4635,6 +4657,41 @@ public:
             rns.rpriv->rebuildIndexes(qpni.get());
     }
     */
+
+    // Lookups by the path that compiled code has of a declaration.  The compiler writes all namespaces of the path: a
+    // declaration of the root namespace has only its name, and a builtin one has the "Qore" namespace in it.  The
+    // declaration at exactly that path is therefore taken first; the lookups above, which find a builtin declaration
+    // before one of the root namespace with the same name, and a path without all of its namespaces, only if there is
+    // none (qore#10145)
+
+    //! Finds a global or thread-local variable by the path that compiled code has of it
+    DLLLOCAL static Var* runtimeFindGlobalVarByPath(RootQoreNamespace& rns, const char* path,
+            const qore_ns_private*& ns);
+
+    //! Finds the variable or the namespace constant that a scoped name names whose kind was not known to the compiler
+    /** The order is: the variable at exactly the path, the constant at exactly the path, and then a variable that is
+        found as in runtimeFindGlobalVar()
+
+        @param rns the root namespace
+        @param path the path
+        @param ce set to the constant if it is found, otherwise to nullptr
+
+        @return the variable, or nullptr if a constant was found or if there is no variable
+    */
+    DLLLOCAL static Var* runtimeFindGlobalVarOrConstant(RootQoreNamespace& rns, const char* path,
+            const ConstantEntry*& ce);
+
+    //! Finds a class by the path that compiled code has of it
+    DLLLOCAL static const QoreClass* runtimeFindClassByPath(RootQoreNamespace& rns, const char* path,
+            const qore_ns_private*& ns);
+
+    //! Finds a hashdecl by the path that compiled code has of it
+    DLLLOCAL static const TypedHashDecl* runtimeFindHashDeclByPath(RootQoreNamespace& rns, const char* path,
+            const qore_ns_private*& ns);
+
+    //! Finds an enum by the path that compiled code has of it
+    DLLLOCAL static const QoreEnumDecl* runtimeFindEnumByPath(RootQoreNamespace& rns, const char* path,
+            const qore_ns_private*& ns);
 
     DLLLOCAL static const QoreClass* runtimeFindClass(RootQoreNamespace& rns, const char* name) {
         return rns.rpriv->runtimeFindClass(name);

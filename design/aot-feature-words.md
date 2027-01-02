@@ -20,9 +20,12 @@ required features, `feature_flags2` (`QORE_AOT_FEAT2_*`, bits 0-63), little-endi
 The section directory, string pool and data follow the 68-byte header as they followed the 60-byte one; nothing else
 moves.  The format version is v58, the version of the AOT7 batch, which this change shares with the batch's other
 format changes (the closure flag of #8613): `QORE_AOT_FEATURE_WORD2_VERSION = QORE_AOT_BATCH_AOT7_VERSION` (58), and
-`QORE_AOT_BINARY_MIN_VERSION` was v58 with it.  The current format is v66 (adds opcode `ReleaseIndexReceiver`,
-qore#9234), with minimum v65 (the parse options of the code of closures and variants); its header, as those of v59
-to v65, is that of v58.
+`QORE_AOT_BINARY_MIN_VERSION` was v58 with it.  The current format is v67 (adds the opcodes of the comparisons in
+the form of a reference's target type, and native code reads the size and the elements of a list at the offsets that
+`qore_rt_value_layout` gives; v66 added opcode `ReleaseIndexReceiver`, qore#9234), with minimum v67 (native code checks
+for a failed allocation after the calls of runtime helpers that report it as an exception, qore#8958, every image
+names the contained modules, qore#10145, and native code makes weak references with
+`qore_rt_make_designated_weak_value()`, qore#9670); its header, as those of v59 to v66, is that of v58.
 
 ## Reader compatibility
 

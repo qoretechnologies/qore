@@ -3070,8 +3070,8 @@ static ConstantEntry* aot_resolve_constant_by_fqn(QoreProgram* pgm, const char* 
     std::string class_path = path.substr(0, sep);
     std::string const_name = path.substr(sep + 2);
     const qore_ns_private* found_ns = nullptr;
-    const QoreClass* qc = qore_root_ns_private::runtimeFindClass(
-        *pp->RootNS, class_path.c_str(), found_ns, LexicalSemanticPolicy{});
+    const QoreClass* qc = qore_root_ns_private::runtimeFindClassByPath(
+        *pp->RootNS, class_path.c_str(), found_ns);
     if (!qc) {
         const char* pending_class_path = class_path.c_str();
         if (pending_class_path[0] == ':' && pending_class_path[1] == ':') {
@@ -3690,7 +3690,7 @@ std::string qore_aot_encode_self_method_ref(const SelfFunctionCallNode* call, bo
     }
     const AbstractQoreFunctionVariant* variant = call->getVariant();
     return qore_aot_encode_static_method_ref(call->getName(), variant,
-        arg_types && !variant ? &call->getParsedArgTypeInfo() : nullptr, call->getExplicitTypeParamInstantiation());
+        arg_types && !variant ? &call->parseGetArgTypeInfo() : nullptr, call->getExplicitTypeParamInstantiation());
 }
 
 std::string qore_aot_encode_static_method_ref(const char* method_name,
@@ -4003,7 +4003,7 @@ const TypedHashDecl* qore_aot_resolve_hashdecl_path(QoreProgram* pgm, const char
 
     qore_program_private* pp = qore_program_private::get(*pgm);
     const qore_ns_private* found_ns = nullptr;
-    if (const TypedHashDecl* hd = qore_root_ns_private::runtimeFindHashDecl(*pp->RootNS, path, found_ns, LexicalSemanticPolicy{})) {
+    if (const TypedHashDecl* hd = qore_root_ns_private::runtimeFindHashDeclByPath(*pp->RootNS, path, found_ns)) {
         return hd;
     }
 
@@ -4027,6 +4027,19 @@ const TypedHashDecl* qore_aot_resolve_hashdecl_path(QoreProgram* pgm, const char
         type_path += ">";
     }
 
+    // a hashdecl with type arguments: the resolver of the types of compiled code finds it at its path, as above; the
+    // type parser searches by name (qore#10145)
+    {
+        std::string error;
+        QoreAOTTypeResolver resolver(pgm);
+        const QoreTypeInfo* ti = resolver.resolve(type_path.c_str(), error);
+        if (ti && !qore_type_info_contains_aot_deferred(ti)) {
+            if (const TypedHashDecl* hd = QoreTypeInfo::getTypedHash(ti)) {
+                return hd;
+            }
+        }
+    }
+
     ExceptionSink xsink;
     ProgramRuntimeParseAccessHelper pah(&xsink, pgm);
     if (xsink) {
@@ -4043,7 +4056,10 @@ const TypedHashDecl* qore_aot_resolve_hashdecl_path(QoreProgram* pgm, const char
 }
 
 std::string qore_aot_encode_expr_hashdecl_path(const TypedHashDecl* hd) {
-    return qore_type_contains_type_parameter(hd->getTypeInfo())
+    // the name of a hashdecl with type arguments has only their names; the type path has their full paths, so that own
+    // and builtin declarations with one name stay apart (qore#10145)
+    return typed_hash_decl_private::get(*hd)->isParameterizedHashDecl()
+            || qore_type_contains_type_parameter(hd->getTypeInfo())
         ? qore_get_aot_serializable_type_path(hd->getTypeInfo())
         : hd->getNamespacePath();
 }
@@ -4067,6 +4083,14 @@ static std::string qoreAOTHashDeclDefaultDynamicName(const std::string& path, bo
     return rv;
 }
 
+//! Returns a construction of the hashdecl at the given path, which is found when the hash is made
+static QoreValue qoreAOTMakeDeferredHashDeclNode(const std::string& path, QoreParseListNode* parse_args) {
+    bool or_nothing = false;
+    std::string dynamic_name = qoreAOTHashDeclDefaultDynamicName(path, or_nothing);
+    const QoreTypeInfo* ti = qore_get_aot_deferred_type_info(&loc_builtin, dynamic_name.c_str(), or_nothing, true);
+    return QoreValue(new NewHashDeclNode(&loc_builtin, dynamic_name.c_str(), ti, parse_args));
+}
+
 static QoreValue qoreAOTMakeHashDeclDefaultNode(QoreProgram* pgm, const std::string& path,
         QoreParseListNode* parse_args) {
     // a hashdecl with type parameters is resolved with the class that owns them, which gives the hashdecl whose type
@@ -4080,10 +4104,7 @@ static QoreValue qoreAOTMakeHashDeclDefaultNode(QoreProgram* pgm, const std::str
         return QoreValue(new NewHashDeclNode(&loc_builtin, path.c_str(), hashTypeInfo, parse_args));
     }
 
-    bool or_nothing = false;
-    std::string dynamic_name = qoreAOTHashDeclDefaultDynamicName(path, or_nothing);
-    const QoreTypeInfo* ti = qore_get_aot_deferred_type_info(&loc_builtin, dynamic_name.c_str(), or_nothing, true);
-    return QoreValue(new NewHashDeclNode(&loc_builtin, dynamic_name.c_str(), ti, parse_args));
+    return qoreAOTMakeDeferredHashDeclNode(path, parse_args);
 }
 
 static QoreParseListNode* qoreAOTTakeParseArgs(std::vector<QoreValue>& args) {
@@ -4174,6 +4195,15 @@ static void qoreAOTWriteContainerValueType(QoreAOTBinaryWriter& writer,
     writer.writeStringRef(type_path ? type_path : "", len);
 }
 
+//! Returns the hashdecl of a typed container value from its path, or nullptr
+/** @param path as written by qore_aot_encode_expr_hashdecl_path(): with the type arguments of the hashdecl, if any
+*/
+static const TypedHashDecl* qoreAOTFindValueHashDecl(QoreProgram* pgm, const char* path) {
+    const QoreNamespace* pns = nullptr;
+    const TypedHashDecl* hd = qore_program_private::get(*pgm)->findHashDeclCanonical(path, pns);
+    return hd || !strchr(path, '<') ? hd : qore_aot_resolve_hashdecl_path(pgm, path);
+}
+
 //! Returns true if the reader can resolve the type of a typed container value in the Program that is serialized
 /** The reader resolves it in the Program that loads the image (qoreAOTApplyContainerValueType()); a type that the
     Program does not have, as a hashdecl of a module that failed to load in a %try-module, whose error hash has values
@@ -4193,8 +4223,7 @@ static bool qoreAOTContainerValueTypeResolvable(const QoreAOTBinaryWriter& write
     // has is another type, and a type that the Program does not have resolves to a deferred type that is not the
     // value's
     if (kind == QoreAOTContainerValueType::HashDecl) {
-        const QoreNamespace* pns = nullptr;
-        return qore_program_private::get(*pgm)->findHashDeclCanonical(type_path, pns) == hd;
+        return qoreAOTFindValueHashDecl(pgm, type_path) == hd;
     }
     QoreAOTTypeResolver resolver(pgm);
     std::string type_error;
@@ -4294,7 +4323,8 @@ static void qoreAOTWriteHashValueType(QoreAOTBinaryWriter& writer,
     }
     if (hash) {
         if (const TypedHashDecl* hd = hash->getHashDecl()) {
-            std::string path = hd->getNamespacePath();
+            // the type arguments of a hashdecl are part of its path
+            std::string path = qore_aot_encode_expr_hashdecl_path(hd);
             if (qoreAOTContainerValueTypeResolvable(writer, QoreAOTContainerValueType::HashDecl, path.c_str(), hd,
                     nullptr)) {
                 qoreAOTWriteContainerValueType(writer, QoreAOTContainerValueType::HashDecl,
@@ -4365,8 +4395,7 @@ static bool qoreAOTApplyContainerValueType(QoreValue& v,
 
     const QoreTypeInfo* ti = nullptr;
     if (kind == QoreAOTContainerValueType::HashDecl) {
-        const QoreNamespace* pns = nullptr;
-        const TypedHashDecl* hd = pgm ? qore_program_private::get(*pgm)->findHashDeclCanonical(type_path, pns) : nullptr;
+        const TypedHashDecl* hd = pgm ? qoreAOTFindValueHashDecl(pgm, type_path) : nullptr;
         if (!hd) {
             error = "cannot resolve hashdecl '" + std::string(type_path)
                 + "' while reading typed AOT container value";
@@ -5070,7 +5099,25 @@ void QoreAOTBinaryWriter::writeLVPathTernaryByte(uint8_t code) {
     writeU8(code);
 }
 
+static void serializeDependencySection(QoreAOTBinaryWriter& writer, QoreAOTSectionType type,
+        const std::vector<std::string>& dependencies);
+static bool readDependencySection(const QoreAOTBinaryReader& reader, QoreAOTSectionType type,
+        const char* label, std::vector<std::string>& dependencies, bool& present, std::string& error);
+
 bool QoreAOTBinaryWriter::finalize(const QoreAOTBinaryHeader& in_header, std::vector<uint8_t>& output) {
+    // every image has the section, so that a reader can tell an empty list from a missing one
+    bool has_contained_modules = false;
+    for (const auto& sec : sections) {
+        if (sec.type == static_cast<uint16_t>(QoreAOTSectionType::CONTAINED_MODULES)) {
+            has_contained_modules = true;
+            break;
+        }
+    }
+    if (!has_contained_modules) {
+        serializeDependencySection(*this, QoreAOTSectionType::CONTAINED_MODULES,
+            std::vector<std::string>(contained_modules.begin(), contained_modules.end()));
+    }
+
     // Make a mutable copy so we can fill in section count
     QoreAOTBinaryHeader header = in_header;
     header.section_count = static_cast<uint32_t>(sections.size());
@@ -5229,6 +5276,7 @@ static void qore_aot_trace_metadata_decompress(const uint8_t* input, const char*
 bool QoreAOTBinaryReader::open(const uint8_t* in_data, uint32_t in_size, std::string& error, bool verify_checksum) {
     ambient_literal_zone.reset();
     section_stored_sizes.clear();
+    contained_modules.clear();
     // the metadata of an earlier open stays with the other readers that share it (qore#6702)
     decoded.reset();
     checksum_mismatch = false;
@@ -5519,6 +5567,16 @@ bool QoreAOTBinaryReader::open(const uint8_t* in_data, uint32_t in_size, std::st
         }
     }
 
+    // a missing or invalid list must never be taken for an empty one
+    bool present = false;
+    if (!readDependencySection(*this, QoreAOTSectionType::CONTAINED_MODULES, "CONTAINED_MODULES", contained_modules,
+            present, error)) {
+        return false;
+    }
+    if (!present) {
+        error = "the AOT metadata has no CONTAINED_MODULES section";
+        return false;
+    }
     return true;
 }
 
@@ -6391,25 +6449,15 @@ QoreValue QoreAOTBinaryReader::readValueIntern(const uint8_t*& ptr, const uint8_
                 args.clear();
             }
             if (kind == 2) {
-                // Hashdecl: a namespace path, or the type path of a hashdecl with type parameters (qore#6241)
-                QoreProgram* pgm = getProgram();
-                const QoreNamespace* pns = nullptr;
-                const TypedHashDecl* hd = pgm ? qore_program_private::get(*pgm)->findHashDeclCanonical(type_path, pns) : nullptr;
-                if (!hd && pgm && strstr(type_path, "typeparam<")) {
+                // Hashdecl: a namespace path, or the type path of a hashdecl with type arguments or parameters
+                if (strstr(type_path, "typeparam<")) {
                     // a hashdecl with type parameters (qore#6241): see qoreAOTMakeHashDeclDefaultNode()
-                    return qoreAOTMakeHashDeclDefaultNode(pgm, type_path, parse_args);
+                    return qoreAOTMakeHashDeclDefaultNode(getProgram(), type_path, parse_args);
                 }
-                if (!hd) {
-                    printd(0, "AOT readValue VT_NEW_COMPLEX_DEFAULT: cannot resolve hashdecl '%s'\n",
-                        type_path);
-                    if (parse_args) {
-                        parse_args->deref(nullptr);
-                    }
-                    return QoreValue();
-                }
-                // the parse's key check is not serialized, so the keys are always checked when the hash is made
-                NewHashDeclNode* nhd = new NewHashDeclNode(&loc_builtin, hd, parse_args, true);
-                return QoreValue(nhd);
+                // this value can be an argument in the default value of a member, which is read before the program's own
+                // hashdecls: a search now would miss the hashdecl, or find a builtin one with its name.  It is found at
+                // its path when the hash is made, which raises an error if there is none (qore#10145)
+                return qoreAOTMakeDeferredHashDeclNode(type_path, parse_args);
             }
             // kind 0, 1, or 3: resolve complex list/hash/buffer type. Use the AOT
             // resolver so nested sibling class/hashdecl refs can remain
@@ -14187,24 +14235,25 @@ bool qore_aot_write_global_varref(QoreAOTBinaryWriter& writer, const Var* global
             return true;
         }
     }
-    // Second pass: fall back to a name-only slot entry when no exact pointer match exists.
-    const char* var_name = global_var->getName();
-    if (var_name && *var_name) {
-        for (size_t i = 0; i < parent_globals.size(); ++i) {
-            if (!parent_globals[i].global_var && parent_globals[i].name == var_name) {
-                writer.writeU8(static_cast<uint8_t>(AOTExprKind::GLOBAL_VARREF));
-                writer.writeStringRef(std::to_string(i).c_str());
-                return true;
-            }
+    // Second pass: fall back to a name-only slot entry when no exact pointer match exists; the slots have the paths of
+    // their variables.
+    std::string gname = qore_aot_get_global_var_path(global_var, writer.serialization_program);
+    if (gname.empty() && fallback_name) {
+        gname = fallback_name;
+    }
+    if (gname.empty()) {
+        return false;
+    }
+    for (size_t i = 0; i < parent_globals.size(); ++i) {
+        if (!parent_globals[i].global_var && parent_globals[i].name == gname) {
+            writer.writeU8(static_cast<uint8_t>(AOTExprKind::GLOBAL_VARREF));
+            writer.writeStringRef(std::to_string(i).c_str());
+            return true;
         }
     }
     // Member defaults and other non-function payloads do not have a SLOT_MAP global table.
-    // Preserve the global variable identity by name so the loader can resolve it in the target
+    // Preserve the global variable identity by path so the loader can resolve it in the target
     // program namespace instead of falling back to EXPR_TREE.
-    const char* gname = (fallback_name && *fallback_name) ? fallback_name : var_name;
-    if (!gname || !*gname) {
-        return false;
-    }
     std::string ref = "name:";
     ref += gname;
     writer.writeU8(static_cast<uint8_t>(AOTExprKind::GLOBAL_VARREF));
@@ -14585,7 +14634,7 @@ static bool classifyAndWriteExprIntern(QoreAOTBinaryWriter& writer, const QoreVa
         }
         const AbstractQoreFunctionVariant* variant = call->getVariant();
         std::string method_ref = qore_aot_encode_static_method_ref(call->getName(), variant,
-            variant ? nullptr : &call->getParsedArgTypeInfo(), call->getExplicitTypeParamInstantiation());
+            variant ? nullptr : &call->parseGetArgTypeInfo(), call->getExplicitTypeParamInstantiation());
         // the arguments are written in source order (the order of their evaluation): a named call keeps the
         // positions of their parameters (bound at parse time) or their names (resolved at run time by parameter
         // name) first (read by read_expr_static_method_call())

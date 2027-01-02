@@ -40,9 +40,12 @@
 //! returns true if a holder of the list \a l that needs a view of it that does not change must take a copy of it
 /** A reference is enough for such a view only as long as every change of the container makes a copy of it first, as a
     change of a container with more than one holder does.  This is not so for a container that a weak reference
-    designates, or that one can designate as it is later: true is returned if the container
+    designates: true is returned if the container
     - is designated by a weak reference now (weakShared()), or
-    - was ever pinned (isPinned()), also when no weak reference to it exists any more, as the mark is never cleared.
+    - was ever pinned (isPinned()), also when no weak reference to it exists any more, as the mark is never cleared.  A
+      weak assignment does not designate such a container as it is while something else holds it
+      (qore_weak_source_container(), LValueHelper::pinWeakSource()); the copy keeps the view right without relying on
+      that at each place that makes a weak reference.
 
     The caller takes a reference to the container before the call and keeps it for as long as it uses the view: when
     false is returned, a weak assignment made later in any thread finds the container shared and designates another
@@ -55,7 +58,7 @@
     pinned, or through a weak reference, which is made after the pin.
 
     That no weak reference to any container exists in the process (qore_weak_container_holders) is not sufficient to
-    leave out the tests, as a pinned container can be designated again.
+    leave out the tests, as the second one does not depend on it.
 */
 DLLLOCAL inline bool qore_stable_view_needs_copy(const QoreListNode& l) {
     return qore_list_private::weakShared(l) || qore_list_private::isPinned(l);

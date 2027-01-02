@@ -1,0 +1,223 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# test-exec-mode: children - its checks run in child processes that set their own execution modes or are AOT executables
+
+# Copyright 2026 Qore Technologies, s.r.o.
+
+%no-child-restrictions
+
+%prepend-module-path "${SCRIPT_DIR}/../../../qlib"
+%requires QUnit
+%requires FsUtil
+%requires ../TestInterpreter.qm
+%requires ../ExecModeHarness.qm
+
+%exec-class CallReferencePinInTryTest
+
+#! Calls through a closure or a call reference in a try block compile to native code
+/** A call through a closure or a call reference in a variable takes the code to call before its arguments are evaluated
+    (qore#8409), and keeps it in memory when enough other calls are checked before its own.  In a try block the step
+    that takes the code ends its LLVM block with the branch of its exception check, and the store was put after the
+    branch: qcc failed with "missing terminator in LLVM block 'check.call.target.cont'", and the JIT left the function
+    in the IR tier without a word (qore#10490).
+
+    Each function of the script below is compiled by the JIT, which its trace must show by name, and by qcc at -O0 and
+    -O3, and the results must be those of the AST interpreter.
+*/
+class CallReferencePinInTryTest inherits QUnit::Test {
+    public {
+        #! the functions that must be compiled to native code
+        const Functions = ("five_cases", "two_calls", "nested", "nested_no_try", "function_reference", "code_changes",
+            "argument_raises", "no_code");
+
+        const Script = "
+string sub fail(string what) {
+    throw \"ARGUMENT-ERROR\", what;
+}
+# returns its second argument: the first is an assignment that runs with the arguments
+string sub second(auto ignored, string what) {
+    return what;
+}
+string sub shout(string what) {
+    return what + \"!\";
+}
+# five cases, each with a call whose argument is the result of a call (qore#10490)
+string sub five_cases(int e, string what) {
+    string rv = \"none\";
+    try {
+        code w = sub (string s) { rv = s; };
+        switch (e) {
+            case 1: w(sprintf(\"one %s\", what)); break;
+            case 2: w(sprintf(\"two %s\", what)); break;
+            case 3: w(sprintf(\"three %s\", what)); break;
+            case 4: w(sprintf(\"four %s\", what)); break;
+            case 5: w(sprintf(\"five %s\", what)); break;
+        }
+    } catch (hash<ExceptionInfo> ex) {
+        rv = ex.err;
+    }
+    return rv;
+}
+# the same with a choice in each case, and with more cases
+string sub two_calls(int e, bool flag) {
+    string rv = \"none\";
+    try {
+        code w = string sub (string s) { return \"<\" + s + \">\"; };
+        switch (e) {
+            case 1: if (flag) { rv = w(sprintf(\"a%d\", e)); } else { rv = w(sprintf(\"b%d\", e)); } break;
+            case 2: if (flag) { rv = w(sprintf(\"c%d\", e)); } else { rv = w(sprintf(\"d%d\", e)); } break;
+            case 3: if (flag) { rv = w(sprintf(\"e%d\", e)); } else { rv = w(sprintf(\"f%d\", e)); } break;
+            default: rv = w(sprintf(\"g%d\", e));
+        }
+    } catch (hash<ExceptionInfo> ex) {
+        rv = ex.err;
+    }
+    return rv;
+}
+# calls in the arguments of calls: each keeps its code while the calls in its argument are made
+string sub nested(string what) {
+    try {
+        code w = string sub (string s) { return \"(\" + s + \")\"; };
+        return w(w(w(w(w(w(w(sprintf(\"%s\", what))))))));
+    } catch (hash<ExceptionInfo> ex) {
+        return ex.err;
+    }
+}
+string sub nested_no_try(string what) {
+    code w = string sub (string s) { return \"[\" + s + \"]\"; };
+    return w(w(w(w(w(w(w(sprintf(\"%s\", what))))))));
+}
+# a call reference to a function
+string sub function_reference(string what) {
+    try {
+        code w = \\shout();
+        return w(w(w(w(w(w(sprintf(\"%s\", what)))))));
+    } catch (hash<ExceptionInfo> ex) {
+        return ex.err;
+    }
+}
+# the innermost argument assigns other code to the variable: each call uses the code that it took before
+string sub code_changes(string what) {
+    try {
+        code other = string sub (string s) { return \"other \" + s; };
+        code w = string sub (string s) { return \"first \" + s; };
+        string rv = w(w(w(w(w(w(second(w = other, what)))))));
+        return rv + \" / \" + w(what);
+    } catch (hash<ExceptionInfo> ex) {
+        return ex.err;
+    }
+}
+# the innermost argument raises an exception, which the catch block gets
+string sub argument_raises(string what) {
+    try {
+        code w = string sub (string s) { return \"(\" + s + \")\"; };
+        return w(w(w(w(w(w(fail(what)))))));
+    } catch (hash<ExceptionInfo> ex) {
+        return ex.err + \": \" + ex.desc;
+    }
+}
+# the variable holds no code
+string sub no_code(auto w, string what) {
+    try {
+        return w(w(w(w(w(w(sprintf(\"%s\", what)))))));
+    } catch (hash<ExceptionInfo> ex) {
+        return ex.err;
+    }
+}
+for (int i = 0; i < 7; ++i) {
+    printf(\"five_cases %d: %s\\n\", i, five_cases(i, \"x\"));
+    printf(\"two_calls %d: %s %s\\n\", i, two_calls(i, True), two_calls(i, False));
+}
+for (int i = 0; i < 2; ++i) {
+    printf(\"nested: %s\\n\", nested(\"x\"));
+    printf(\"nested_no_try: %s\\n\", nested_no_try(\"x\"));
+    printf(\"function_reference: %s\\n\", function_reference(\"x\"));
+    printf(\"code_changes: %s\\n\", code_changes(\"x\"));
+    printf(\"argument_raises: %s\\n\", argument_raises(\"x\"));
+    printf(\"no_code: %s\\n\", no_code(1, \"x\"));
+}
+";
+    }
+
+    private {
+        string qore_bin = TestInterpreter::qore_interpreter();
+        string libdir = ENV.QORE_LIBDIR ?? dirname(qore_bin);
+        string prefix;
+        TmpDir tmp("qore-call-reference-pin-");
+        string src = tmp.path + DirSep + "probe.qr";
+        *string ast;
+    }
+
+    constructor() : QUnit::Test("CallReferencePinInTry", "1.0", \ARGV) {
+        prefix = "LD_LIBRARY_PATH=" + quote(libdir) + " DYLD_LIBRARY_PATH=" + quote(libdir)
+            + " QORE_LIBDIR=" + quote(libdir) + " ";
+        File f();
+        f.open2(src, O_CREAT | O_WRONLY | O_TRUNC);
+        f.write(Script);
+        f.close();
+        addTestCase("the AST interpreter's results", \astTest());
+        addTestCase("the results of the IR interpreter", \irTest());
+        addTestCase("the JIT compiles every function", \nativeTest(), ("jit",));
+        addTestCase("tiered execution compiles every function", \nativeTest(), ("tiered",));
+        addTestCase("qcc -O0", \aotTest(), ("-O0",));
+        addTestCase("qcc -O3", \aotTest(), ("-O3",));
+        set_return_value(main());
+    }
+
+    private static string quote(string value) {
+        return "'" + replace(value, "'", "'\"'\"'") + "'";
+    }
+
+    private string getCommand(string mode) {
+        return prefix + quote(qore_bin) + " -b --exec-mode=" + mode + " " + quote(src);
+    }
+
+    private string getAst() {
+        return ast ?? (ast = ExecModeHarness::run(getCommand("ast")));
+    }
+
+    astTest() {
+        list<string> lines = getAst().split("\n");
+        map assertTrue(inlist($1, lines), $1 + " in " + getAst()), (
+            "five_cases 0: none",
+            "five_cases 1: one x",
+            "five_cases 5: five x",
+            "two_calls 1: <a1> <b1>",
+            "two_calls 3: <e3> <f3>",
+            "two_calls 6: <g6> <g6>",
+            "nested: (((((((x)))))))",
+            "nested_no_try: [[[[[[[x]]]]]]]",
+            "function_reference: x!!!!!!",
+            "code_changes: first first first first first first x / other x",
+            "argument_raises: ARGUMENT-ERROR: x",
+        );
+        assertEq(2, (select lines, $1 =~ /^no_code: [A-Z-]+$/).size(), "a variable without code raises");
+    }
+
+    irTest() {
+        assertEq(getAst(), ExecModeHarness::run(getCommand("ir")));
+    }
+
+    nativeTest(string mode) {
+        hash<ExecModeHarness::ModeRunResult> r = ExecModeHarness::run_command(getCommand(mode));
+        ExecModeHarness::check_loader_warnings(r);
+        assertEq(getAst(), r.out, mode);
+        assertEq(NOTHING, (select r.trace, $1 =~ /failed to compile/)[0], "nothing failed to compile");
+        foreach string name in (Functions) {
+            assertTrue(exists (select r.trace, ExecModeHarness::is_native_compilation($1)
+                && $1.find("'" + name + "@") > 0)[0], name + " is compiled to native code");
+        }
+    }
+
+    aotTest(string opt) {
+        string qcc_bin = TestInterpreter::require_qcc_compiler();
+        string exe = tmp.path + DirSep + "probe" + opt;
+        int rc;
+        string out = backquote(prefix + quote(qcc_bin) + " " + opt + " -o " + quote(exe) + " " + quote(src) + " 2>&1",
+            \rc);
+        assertEq(0, rc, "qcc compiles the script: " + out);
+        hash<ExecModeHarness::ModeRunResult> r = ExecModeHarness::run_command(prefix + quote(exe) + " -b");
+        assertEq(0, r.rc, "exit status: " + r.out);
+        assertEq(getAst(), r.out, opt);
+    }
+}

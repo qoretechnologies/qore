@@ -19,7 +19,9 @@
     offsets from \c qore_rt_value_layout, which libqore fills when it is initialized, and takes the runtime helper of
     the test when that libqore does not know the layout (a debug build leaves it unknown with
     \c QORE_DEBUG_VALUE_LAYOUT_UNKNOWN).  The inline live-value check of a guarded call (qore#7850) and the weak share
-    test of a store (qore#7342) are checked: their code, and their results with the layout known and unknown.
+    test of a store (qore#7342) are checked: their code, and their results with the layout known and unknown.  The
+    inline size of a list and the inline read of an int element of a list declared with int elements are checked as
+    well.
 */
 class AOTValueLayoutTest inherits QUnit::Test {
     public {
@@ -102,6 +104,45 @@ sub main() {
 }
 main();
 ";
+
+        #! the size of lists: a list, an empty list, a variable without a value, a list that a weak reference designates
+        #! (a plain read) and a list that grows in the loop whose condition reads its size
+        const SizeSource = "%modern
+%allow-weak-references
+int sub plain(list<int> l) { return l.size(); }
+int sub empty() { list<int> l = (); return l.size(); }
+int sub unset() { *list<int> l; return l.size(); }
+int sub weak() { list<int> l = (1, 2, 3); list<int> w; w := l; return w.size(); }
+int sub grows(int n) {
+    list<int> l = (1,);
+    int t = 0;
+    for (int i = 0; i < l.size() && i < n; ++i) {
+        l += i;
+        ++t;
+    }
+    return t * 100 + l.size();
+}
+printf(\"%d %d %d %d %d\\n\", plain((1, 2, 3, 4)), empty(), unset(), weak(), grows(5));
+";
+
+        #! the output of SizeSource (as the AST interpreter gives it)
+        const SizeResult = "4 0 0 3 506";
+
+        #! elements of lists: in range, out of range, a negative index, an int beyond 48 bits (a node), an element
+        #! without a value in a list<*int>, a list<float> (no inline read) and a list that a weak reference designates
+        #! (a plain read in the function that holds the weak reference)
+        const ElemSource = "%modern
+%allow-weak-references
+int sub at(list<int> l, int i) { return l[i] * 3; }
+int sub atn(list<*int> l, int i) { *int v = l[i]; return v ?? -1; }
+float sub atf(list<float> l, int i) { return l[i] * 3.0; }
+int sub weak() { list<int> l = (4, 5); list<int> w; w := l; return w[0] * 3; }
+printf(\"%d %d %d %d %d %y %d\\n\", at((1, 2, 3), 1), at((1, 2, 3), 5), at((1, 2, 3), -1),
+    at((1, 1152921504606846976, 3), 1), atn((1, NOTHING, 3), 1), atf((1.5, 2.5), 1), weak());
+";
+
+        #! the output of ElemSource (as the AST interpreter gives it)
+        const ElemResult = "6 0 9 3458764513820540928 -1 7.5 12";
     }
 
     private {
@@ -114,6 +155,8 @@ main();
         addTestCase("the live-value check of a guarded call is inline", \liveCheck());
         addTestCase("a deleted object raises the error of the parameter", \liveModes());
         addTestCase("the weak share test of a store reads the layout of the running libqore", \weakShare());
+        addTestCase("the inline size of a list reads the layout of the running libqore", \listSize());
+        addTestCase("the inline element read of a list<int> reads the layout of the running libqore", \listElement());
         set_return_value(main());
     }
 
@@ -246,6 +289,103 @@ main();
         checkRuns(exe, "[1, 2] [9, 2]");
     }
 
+    #! the size of a list is read inline at the offsets of the running libqore, anew at each use; any other value, and
+    #! an unknown layout, take the helper
+    listSize() {
+        string dump;
+        string exe = compile("size", SizeSource, 0, "QORE_DUMP_LLVM_IR=1", \dump);
+        foreach string name in (("plain", "grows")) {
+            # the definitions of the function that read the size inline (a fast entry can be a wrapper without it)
+            list<string> fns = select getFunctions(dump, name), hasBlock($1, "^lsz_list");
+            assertGt(0, fns.size(), name + ": a definition reads the size inline: " + dump);
+            foreach string fn in (fns) {
+                list<string> blocks = getBlocks(fn);
+                hash<string, bool> fields = getLayoutFields(fn);
+                hash<string, string> defs = getDefinitions(fn);
+                int inline_reads;
+                foreach string block in (select blocks, getLabel($1) =~ /^lsz_list/) {
+                    *list<*string> m = (block =~ x/%"?list_size_inline[0-9]*"? = load i64, ptr %"?([-A-Za-z0-9_.$]+)/);
+                    if (!m) {
+                        continue;
+                    }
+                    ++inline_reads;
+                    # the offset of the length is a field of the layout, and another one than that of the private data
+                    *string len_field = getOffsetField(defs, m[0], fields);
+                    *list<*string> p = (block =~ x/= load ptr, ptr %"?([-A-Za-z0-9_.$]+)/);
+                    *string priv_field = p ? getOffsetField(defs, p[0], fields) : NOTHING;
+                    assertTrue(len_field.val(), name + ": the offset of the length is read from the layout: " + block);
+                    assertTrue(priv_field.val(), name + ": the offset of the private data is read from the layout: "
+                        + block);
+                    assertNeq(priv_field, len_field, name + ": the length has an offset of its own: " + block);
+                }
+                assertGt(0, inline_reads, name + ": the size is read inline: " + fn);
+                assertFalse(fn =~ /@qore_rt_value_layout\b/, name + ": the table is read only through the pointer");
+                # the helper is called only for another value and for an unknown layout, and both calls are there
+                int calls_other;
+                int calls_unknown;
+                foreach string block in (blocks) {
+                    if (block !~ /call i64 @qore_rt_list_size\(/) {
+                        continue;
+                    }
+                    string label = getLabel(block);
+                    if (label =~ /^lsz_call/) {
+                        ++calls_other;
+                    } else if (label =~ /^layout_unknown/) {
+                        ++calls_unknown;
+                    } else {
+                        assertTrue(False, name + ": the helper is called only by the inline test: " + block);
+                    }
+                }
+                assertGt(0, calls_other, name + ": another value takes the helper: " + fn);
+                assertGt(0, calls_unknown, name + ": an unknown layout takes the helper: " + fn);
+                if (name == "grows") {
+                    # the size is read in the loop, at each test of the condition: the list grows in it
+                    list<string> loop = getLoopBlocks(blocks);
+                    assertGt(0, (select loop, getLabel($1) =~ /^lsz_list/ && $1 =~ /list_size_inline/).size(),
+                        "grows: the size is read anew at each step: " + fn);
+                }
+            }
+        }
+        checkRuns(exe, SizeResult);
+    }
+
+    #! an inline int element of a list declared with int elements is read inline at the offsets of the running libqore;
+    #! any other element, a list that a weak reference designates, an index out of range and an unknown layout take the
+    #! helper, and a list of other elements has no inline read
+    listElement() {
+        string dump;
+        string exe = compile("elem", ElemSource, 0, "QORE_DUMP_LLVM_IR=1", \dump);
+        list<string> fns = select getFunctions(dump, "at"), hasBlock($1, "^lel_element");
+        assertGt(0, fns.size(), "at(): a definition reads the element inline: " + dump);
+        foreach string fn in (fns) {
+            list<string> blocks = getBlocks(fn);
+            assertGt(0, (select blocks, getLabel($1) =~ /^lel_element/ && $1 =~ /list_element_inline/).size(),
+                "at(): the element is loaded inline: " + fn);
+            int calls_other;
+            int calls_unknown;
+            foreach string block in (blocks) {
+                if (block !~ /call i64 @qore_rt_list_index_access_compat\(/) {
+                    continue;
+                }
+                string label = getLabel(block);
+                if (label =~ /^lel_call/) {
+                    ++calls_other;
+                } else if (label =~ /^layout_unknown/) {
+                    ++calls_unknown;
+                } else {
+                    assertTrue(False, "at(): the helper is called only by the inline read: " + block);
+                }
+            }
+            assertGt(0, calls_other, "at(): another element takes the helper: " + fn);
+            assertGt(0, calls_unknown, "at(): an unknown layout takes the helper: " + fn);
+        }
+        # the declared element type chooses the form: a list<float> has no inline read
+        foreach string fn in (getFunctions(dump, "atf")) {
+            assertEq(0, (select getBlocks(fn), getLabel($1) =~ /^lel_/).size(), "atf(): no inline read: " + fn);
+        }
+        checkRuns(exe, ElemResult);
+    }
+
     #! compiles \a src with qcc -O\a opt and the dump option \a dump_env, and returns the executable; \a dump gets stderr
     private string compile(string name, string src, int opt, string dump_env, reference<string> dump) {
         string path = tmp.path + DirSep + name + ".q";
@@ -284,6 +424,57 @@ main();
         return m[0] ?? "";
     }
 
+    #! returns every definition of the function of \a name in the LLVM IR dump \a dump (its entries: the name is
+    #! followed by its signature hash and, for a fast entry, more)
+    private list<string> getFunctions(string dump, string name) {
+        list<string> rv = ();
+        foreach *string def in (regex_extract(dump, sprintf("(define [^\\n]*@\"?%s_[^\\n]*\\n(?:[^\\n]*\\n)*?\\}\\n)",
+                name), Qore::RE_Global) ?? ()) {
+            if (def) {
+                push rv, def;
+            }
+        }
+        assertGt(0, rv.size(), sprintf("the function %y is dumped: %s", name, dump));
+        return rv;
+    }
+
+    #! returns True if the function definition \a fn has a basic block whose label matches \a pattern
+    private static bool hasBlock(string fn, string pattern) {
+        foreach string block in (getBlocks(fn)) {
+            if (regex(getLabel(block), pattern)) {
+                return True;
+            }
+        }
+        return False;
+    }
+
+    #! returns the defining line of each value of the function definition \a fn
+    private static hash<string, string> getDefinitions(string fn) {
+        hash<string, string> rv;
+        foreach string line in (fn.split("\n")) {
+            *list<*string> def = (line =~ x/^\s+%"?([-A-Za-z0-9_.$]+)"? = /);
+            if (def) {
+                rv{def[0]} = line;
+            }
+        }
+        return rv;
+    }
+
+    #! returns the field of the layout (one of \a fields) that gives the offset of the address \a addr: \a addr is a
+    #! getelementptr whose last index is the field, directly or extended
+    private static *string getOffsetField(hash<string, string> defs, string addr, hash<string, bool> fields) {
+        *string gep = defs{addr};
+        if (!gep || gep !~ /= getelementptr /) {
+            return;
+        }
+        *list<*string> ops = regex_extract(gep, "%\"?([-A-Za-z0-9_.$]+)", Qore::RE_Global);
+        *string off = ops ? ops.last() : NOTHING;
+        if (off && !fields{off}) {
+            *list<*string> z = (defs{off} =~ x/= (?:zext|sext) i32 %"?([-A-Za-z0-9_.$]+)/);
+            off = z ? z[0] : NOTHING;
+        }
+        return off && fields{off} ? off : NOTHING;
+    }
     #! returns the definition of the function \a symbol (its exact name) in the LLVM IR dump \a dump
     private string getDefinition(string dump, string symbol) {
         *list<*string> m = regex_extract(dump, sprintf("(define [^\\n]*@%s\\([^\\n]*\\n(?:[^\\n]*\\n)*?\\}\\n)",

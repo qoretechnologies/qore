@@ -316,6 +316,11 @@ public:
     //! destructor run by their release that reads the constant gets no value, and no initializer runs (qore#8590)
     std::atomic<bool> released{false};
 
+    //! true if the commit of a parse has run the initializer, or has reported its error: a later commit does not again
+    /** Read and written only by a commit of the Program that declares the constant, with its parse lock
+    */
+    bool commit_init_done = false;
+
     //! deferred AOT initializer for an unpopulated shell, or nullptr; owned by the AOT runtime
     /** Copied with the entry so that every Program importing the same AOT module can run the initializer from
         its own copy; cleared once the value has been stored.
@@ -535,8 +540,8 @@ public:
         exception \c CONSTANT-INITIALIZATION-IN-PROGRESS.  The thread that runs the initializer gets
         \c RECURSIVE-CONSTANT-REFERENCE.
 
-        An initializer that has not run when the commit has ended (of a constant that a later parse of the Program
-        added, for example) is run by the first read.  Threads that read the constant for the first time at the same
+        An initializer that has not completed when the commit has ended (its thread was cancelled, for example) is run
+        by the first read.  Threads that read the constant for the first time at the same
         time are independent of each other: each one runs the initializer, and all of them get the value that is
         complete first.
 
@@ -1024,7 +1029,10 @@ private:
 
     DLLLOCAL void clearIntern(ExceptionSink* xsink);
 
-    size_t runtime_init_hwm = 0;  // high water mark for initialized constants
+    //! The commit of a parse initializes the constants from this index on (parseCommitRuntimeInit())
+    /** Those before it were there when the list was copied, or an earlier commit has initialized them
+    */
+    size_t runtime_init_hwm = 0;
 
     //! The names of the public constants that the Program inherited or imported and that its own source declares too
     /** The Program exports them as its own declarations (qore#8948).  The entries themselves are not changed: the
@@ -1165,7 +1173,8 @@ public:
     DLLLOCAL int parseInit();
     //! Runs the initializers of the constants that the Program whose parse is committed declares
     /** A constant that another Program declares is left to its first read: that of a class of the parent, which a child
-        Program shares with it, or a copied one that has not been initialized yet.
+        Program shares with it, or a copied one that has not been initialized yet.  A constant of code that is not
+        committed yet, which an initializer has parsed, is left to the commit of that code.
 
         @return 0 for OK, -1 if an initializer failed; the error is added to the parse
     */

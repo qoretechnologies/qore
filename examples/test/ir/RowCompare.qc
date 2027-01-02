@@ -34,8 +34,15 @@ class RowCompare {
         return rows;
     }
 
-    #! returns a description of each row that differs, without the rows whose names match \a open
-    static list<string> getDiffs(string expected, string actual, *string open) {
+    #! returns a description of each row that differs
+    /** @param expected the output of the AST interpreter
+        @param actual the output to compare
+        @param open the names of the rows that are known to differ: each has the expected text or the one that \a other
+        gives, and no third one
+        @param other returns the known other text of a row for its expected one; required with \a open
+    */
+    static list<string> getDiffs(string expected, string actual, *string open, *code<string(string)> other) {
+        @assert(!open.val() || other);
         list<hash<string, string>> exp = RowCompare::getRows(expected);
         list<hash<string, string>> act = RowCompare::getRows(actual);
         list<string> diffs = ();
@@ -47,11 +54,36 @@ class RowCompare {
                 diffs += sprintf("row %d: expected %y, got %y", i + 1, exp[i].name, act[i].name);
                 break;
             }
-            if (exp[i].text !== act[i].text && !(exp[i].name.val() && open.val() && exp[i].name.regex(open))) {
-                diffs += sprintf("row %d (%s): expected %y, got %y", i + 1, exp[i].name, exp[i].text, act[i].text);
+            if (exp[i].text === act[i].text) {
+                continue;
             }
+            if (exp[i].name.val() && open.val() && exp[i].name.regex(open)) {
+                string known = other(exp[i].text);
+                if (known !== act[i].text) {
+                    diffs += sprintf("row %d (%s): expected %y or %y, got %y", i + 1, exp[i].name, exp[i].text, known,
+                        act[i].text);
+                }
+                continue;
+            }
+            diffs += sprintf("row %d (%s): expected %y, got %y", i + 1, exp[i].name, exp[i].text, act[i].text);
         }
         return diffs;
+    }
+
+    #! returns the text of a row with its first two lines in the other order
+    static string swapFirstLines(string text) {
+        int second = text.find("\n") + 1;
+        int third = text.find("\n", second) + 1;
+        @assert(second > 0 && third > second);
+        return text.substr(second, third - second) + text.substr(0, second) + text.substr(third);
+    }
+
+    #! returns the text of a row of one line with an empty list or hash as its last field
+    static string emptyLastField(string text) {
+        int pos = text.rfind(" | ") + 3;
+        string start = text.substr(pos, 1);
+        @assert(pos > 2 && (start == "(" || start == "{"));
+        return text.substr(0, pos) + (start == "(" ? "()" : "{}");
     }
 
     #! returns the names of the rows that match \a open and never differ, which need no exception any more

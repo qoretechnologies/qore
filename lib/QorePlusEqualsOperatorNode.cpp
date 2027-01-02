@@ -57,26 +57,24 @@ enum class plus_equals_lvalue_e {
     GENERIC,
 };
 
-// returns how the += operator treats the given lvalue type and its dereferenced type
-plus_equals_lvalue_e get_plus_equals_lvalue_kind(const QoreTypeInfo* ti, const QoreTypeInfo* check_ti) {
+// returns how the += operator treats the given lvalue type; for a reference the type that it refers to, as the
+// operation is made on the referenced lvalue
+plus_equals_lvalue_e get_plus_equals_lvalue_kind(const QoreTypeInfo* ti) {
     // a value of a type parameter has its bound, or a type known only at run time (qore#5774)
     if (const QoreTypeInfo* src = QoreTypeInfo::getTypeParameterSourceType(ti)) {
         ti = src;
     }
-    if (const QoreTypeInfo* src = QoreTypeInfo::getTypeParameterSourceType(check_ti)) {
-        check_ti = src;
-    }
-    if (QoreTypeInfo::isType(check_ti, NT_LIST)
-        || QoreTypeInfo::isType(check_ti, NT_HASH)
-        || QoreTypeInfo::isType(check_ti, NT_OBJECT)
-        || QoreTypeInfo::isType(check_ti, NT_STRING)
-        || QoreTypeInfo::isType(check_ti, NT_FLOAT)
-        || QoreTypeInfo::isType(check_ti, NT_NUMBER)
-        || QoreTypeInfo::isType(check_ti, NT_DATE)
-        || QoreTypeInfo::isType(check_ti, NT_BINARY)) {
+    if (QoreTypeInfo::isType(ti, NT_LIST)
+        || QoreTypeInfo::isType(ti, NT_HASH)
+        || QoreTypeInfo::isType(ti, NT_OBJECT)
+        || QoreTypeInfo::isType(ti, NT_STRING)
+        || QoreTypeInfo::isType(ti, NT_FLOAT)
+        || QoreTypeInfo::isType(ti, NT_NUMBER)
+        || QoreTypeInfo::isType(ti, NT_DATE)
+        || QoreTypeInfo::isType(ti, NT_BINARY)) {
         return plus_equals_lvalue_e::KEEP;
     }
-    if (QoreTypeInfo::isType(check_ti, NT_CHAR)) {
+    if (QoreTypeInfo::isType(ti, NT_CHAR)) {
         return plus_equals_lvalue_e::STRING;
     }
     // if the lhs type is not one of the above types, there are 2 possibilities: the lvalue has no value, in which
@@ -160,12 +158,11 @@ int QorePlusEqualsOperatorNode::parseInitImpl(QoreValue& val, QoreParseContext& 
         // the parse-time checks are made on the plain type T of an or-nothing lvalue (*T): an operation that T
         // refuses can never succeed on *T; the error names the declared type, and the result type and the runtime
         // operation follow the declared type
-        const QoreTypeInfo* plain_ti = get_or_nothing_base_type(ti);
         const QoreTypeInfo* plain_check_ti = get_or_nothing_base_type(check_ti);
-        plus_equals_lvalue_e kind = get_plus_equals_lvalue_kind(ti, check_ti);
-        plus_equals_lvalue_e check_kind = (plain_ti == ti && plain_check_ti == check_ti)
+        plus_equals_lvalue_e kind = get_plus_equals_lvalue_kind(check_ti);
+        plus_equals_lvalue_e check_kind = plain_check_ti == check_ti
             ? kind
-            : get_plus_equals_lvalue_kind(plain_ti, plain_check_ti);
+            : get_plus_equals_lvalue_kind(plain_check_ti);
 
         if (check_kind == plus_equals_lvalue_e::INT && check_lvalue_int(loc, ti, "+=") && !err) {
             err = -1;
@@ -185,8 +182,12 @@ int QorePlusEqualsOperatorNode::parseInitImpl(QoreValue& val, QoreParseContext& 
 
         // an lvalue that converts the integer (ex: softbool) is assigned the converted sum and gives the value it
         // holds afterwards: the generic operator, with the lvalue's type as the result type (qore#6304)
-        if (kind == plus_equals_lvalue_e::INT && qore_lvalue_converts_result(ti, NT_INT)) {
+        if (kind == plus_equals_lvalue_e::INT && qore_lvalue_converts_result(check_ti, NT_INT)) {
             kind = plus_equals_lvalue_e::KEEP;
+        }
+        // an inferred type (ParseNode::hasInferredType()) is no fact about the lvalue's value, which decides at runtime
+        if (kind == plus_equals_lvalue_e::INT && valueHasInferredType(left)) {
+            kind = plus_equals_lvalue_e::GENERIC;
         }
         if (kind == plus_equals_lvalue_e::INT) {
             parse_context.typeInfo = ti = bigIntTypeInfo;

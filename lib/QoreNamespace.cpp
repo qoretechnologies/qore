@@ -3450,6 +3450,11 @@ QoreValue qore_root_ns_private::parseResolveBarewordIntern(const QoreProgramLoca
     QoreValue rv{};
 
     qore_ns_private* nscx = parse_get_ns();
+    // a top-level statement has no namespace context: it is code of the root namespace, as a function declared outside
+    // of a namespace is
+    if (!nscx) {
+        nscx = this;
+    }
     //printd(5, "qore_root_ns_private::parseResolveBarewordIntern() bword: %s nscx: %p ('%s' root: %d)\n", bword,
     //  nscx, nscx ? nscx->name.c_str() : "n/a", nscx ? nscx->root : false);
     if (!defer_source_global && nscx) {
@@ -4351,6 +4356,99 @@ const QoreClass* qore_root_ns_private::runtimeFindClassIntern(const NamedScope& 
     return nullptr;
 }
 
+//! Returns the declaration that \a find finds in the namespace of exactly the given path, or nullptr if there is none
+/** The path of a type with type arguments is not the path of a declaration
+*/
+template <typename Find>
+static auto find_declaration_by_path(RootQoreNamespace& rns, const char* path, const qore_ns_private*& ns, Find find)
+        -> decltype(find(*qore_ns_private::get(rns), path)) {
+    if (path[0] == ':' && path[1] == ':') {
+        path += 2;
+    }
+    if (!*path || strchr(path, '<')) {
+        return nullptr;
+    }
+    qore_ns_private* current = qore_ns_private::get(rns);
+    qore_root_ns_private::RuntimeNamespaceReadLocker rnl(qore_root_ns_private::get(rns));
+    unsigned count = 0;
+    while (const char* sep = strstr(path, "::")) {
+        if (++count % 100 == 0 && qore_check_cancel(nullptr, "namespace path lookup")) {
+            return nullptr;
+        }
+        QoreNamespace* child = current->nsl.find(std::string(path, sep - path));
+        if (!child) {
+            return nullptr;
+        }
+        current = qore_ns_private::get(*child);
+        path = sep + 2;
+    }
+    auto rv = find(*current, path);
+    if (rv) {
+        ns = current;
+    }
+    return rv;
+}
+
+static Var* find_global_var_by_path(RootQoreNamespace& rns, const char* path, const qore_ns_private*& ns) {
+    return find_declaration_by_path(rns, path, ns, [](qore_ns_private& n, const char* name) -> Var* {
+        return n.var_list.runtimeFindVar(name);
+    });
+}
+
+Var* qore_root_ns_private::runtimeFindGlobalVarOrConstant(RootQoreNamespace& rns, const char* path,
+        const ConstantEntry*& ce) {
+    ce = nullptr;
+    const qore_ns_private* ns = nullptr;
+    if (Var* var = find_global_var_by_path(rns, path, ns)) {
+        return var;
+    }
+    ce = find_declaration_by_path(rns, path, ns, [](qore_ns_private& n, const char* name) -> const ConstantEntry* {
+        return n.constant.findEntry(name);
+    });
+    return ce ? nullptr : runtimeFindGlobalVar(rns, path, ns, LexicalSemanticPolicy{});
+}
+
+Var* qore_root_ns_private::runtimeFindGlobalVarByPath(RootQoreNamespace& rns, const char* path,
+        const qore_ns_private*& ns) {
+    if (Var* var = find_global_var_by_path(rns, path, ns)) {
+        return var;
+    }
+    return runtimeFindGlobalVar(rns, path, ns, LexicalSemanticPolicy{});
+}
+
+const QoreClass* qore_root_ns_private::runtimeFindClassByPath(RootQoreNamespace& rns, const char* path,
+        const qore_ns_private*& ns) {
+    if (const QoreClass* qc = find_declaration_by_path(rns, path, ns,
+            [](qore_ns_private& n, const char* name) -> const QoreClass* {
+                return n.classList.find(name);
+            })) {
+        return qc;
+    }
+    return runtimeFindClass(rns, path, ns, LexicalSemanticPolicy{});
+}
+
+const TypedHashDecl* qore_root_ns_private::runtimeFindHashDeclByPath(RootQoreNamespace& rns, const char* path,
+        const qore_ns_private*& ns) {
+    if (const TypedHashDecl* hd = find_declaration_by_path(rns, path, ns,
+            [](qore_ns_private& n, const char* name) -> const TypedHashDecl* {
+                return n.hashDeclList.find(name);
+            })) {
+        return hd;
+    }
+    return runtimeFindHashDecl(rns, path, ns, LexicalSemanticPolicy{});
+}
+
+const QoreEnumDecl* qore_root_ns_private::runtimeFindEnumByPath(RootQoreNamespace& rns, const char* path,
+        const qore_ns_private*& ns) {
+    if (const QoreEnumDecl* ed = find_declaration_by_path(rns, path, ns,
+            [](qore_ns_private& n, const char* name) -> const QoreEnumDecl* {
+                return n.enumList.find(name);
+            })) {
+        return ed;
+    }
+    return runtimeFindEnum(rns, path, ns, LexicalSemanticPolicy{});
+}
+
 class_vec_t qore_root_ns_private::runtimeFindAllClassesRegex(const QoreString& pattern, int re_opts, ExceptionSink* xsink) const {
     RuntimeNamespaceReadLocker rnl(*this);
     class_vec_t class_vec;
@@ -4670,6 +4768,8 @@ void qore_root_ns_private::parseWarnShadowedByQoreSymbol(const QoreProgramLocati
     assert(declaring_ns);
 
     const bool is_function = !strcmp(kind, "function");
+    // a constant is found first in the namespace of the code that uses it (see parseResolveBarewordIntern())
+    const bool is_constant = !strcmp(kind, "constant");
     const char* suffix = is_function ? "()" : "";
 
     std::string declared_path;
@@ -4684,9 +4784,11 @@ void qore_root_ns_private::parseWarnShadowedByQoreSymbol(const QoreProgramLocati
     std::string declared_name = (declared_path.empty() ? std::string("::") : declared_path) + name + suffix;
     std::string qore_name = qore_path + name + suffix;
 
-    QoreDiagnosticMetadata metadata("USER-SYMBOL-SHADOWED-BY-QORE",
-        "unqualified resolution of a name selects the symbol of the Qore namespace first, so the symbol that the "
-        "program declares with the same name is reached only through a namespace path");
+    QoreDiagnosticMetadata metadata("USER-SYMBOL-SHADOWED-BY-QORE", is_constant
+        ? "unqualified resolution of a constant's name selects the constant of the Qore namespace first in "
+            "the code of other namespaces than the one that declares a constant with the same name"
+        : "unqualified resolution of a name selects the symbol of the Qore namespace first, so the symbol that the "
+            "program declares with the same name is reached only through a namespace path");
     metadata.addFact("kind", kind);
     metadata.addFact("name", name);
     metadata.addFact("declared", declared_name.c_str());
@@ -4694,10 +4796,15 @@ void qore_root_ns_private::parseWarnShadowedByQoreSymbol(const QoreProgramLocati
     metadata.addSuggestion(declared_name.c_str());
     metadata.addFix("use the symbol with its namespace path, or rename it", "review-required");
 
-    QoreStringNode* desc = new QoreStringNodeMaker("%s '%s' declared in namespace '%s' is not reachable by an "
-        "unqualified %s: unqualified resolution selects '%s' first; %s '%s' or rename it", kind, name,
-        declared_path.empty() ? "::" : declared_path.c_str(), is_function ? "call" : "reference", qore_name.c_str(),
-        is_function ? "call it as" : "use", declared_name.c_str());
+    QoreStringNode* desc = is_constant
+        ? new QoreStringNodeMaker("constant '%s' declared in namespace '%s' is not reachable by an unqualified "
+            "reference in the code of other namespaces: unqualified resolution selects '%s' first there; "
+            "use '%s' or rename it", name,
+            declared_path.empty() ? "::" : declared_path.c_str(), qore_name.c_str(), declared_name.c_str())
+        : new QoreStringNodeMaker("%s '%s' declared in namespace '%s' is not reachable by an unqualified %s: "
+            "unqualified resolution selects '%s' first; %s '%s' or rename it", kind, name,
+            declared_path.empty() ? "::" : declared_path.c_str(), is_function ? "call" : "reference",
+            qore_name.c_str(), is_function ? "call it as" : "use", declared_name.c_str());
     qore_program_private::makeParseWarning(getProgram(), *loc, QP_WARN_LANGUAGE_TRAPS, "LANGUAGE-TRAP", desc,
         metadata);
 }
@@ -5952,15 +6059,35 @@ void qore_ns_private::parseCommit() {
 }
 
 void qore_ns_private::parseCommitRuntimeInit(ExceptionSink* xsink) {
-    if (parseCommitRuntimeInitDone) {
-        return;
-    }
-    parseCommitRuntimeInitDone = true;
     ParseCommitRuntimeInitFlagHelper pcrih(getProgram());
 
     classList.parseCommitRuntimeInit(xsink);
     constant.parseCommitRuntimeInit();
     nsl.parseCommitRuntimeInit(xsink);
+}
+
+void qore_root_ns_private::parseCommitRuntimeInit(ExceptionSink* xsink) {
+    if (commit_init_running) {
+        commit_init_again = true;
+        return;
+    }
+    // reset also if a C++ exception leaves this function
+    struct RunningHelper {
+        qore_root_ns_private& rns;
+
+        RunningHelper(qore_root_ns_private& rns) : rns(rns) {
+            rns.commit_init_running = true;
+        }
+
+        ~RunningHelper() {
+            rns.commit_init_running = false;
+            rns.commit_init_again = false;
+        }
+    } running(*this);
+    do {
+        commit_init_again = false;
+        qore_ns_private::parseCommitRuntimeInit(xsink);
+    } while (commit_init_again);
 }
 
 void QoreRollbackRemoval::releaseValues() {

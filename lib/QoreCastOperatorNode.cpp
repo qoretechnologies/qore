@@ -289,6 +289,10 @@ static bool qore_cast_is_castable_type(const QoreTypeInfo* ti, bool or_nothing) 
     return or_nothing ? QoreTypeInfo::getReturnEnum(ti) : QoreTypeInfo::getUniqueReturnEnum(ti);
 }
 
+bool QoreCastOperatorNode::parseTypeDependsOnOperands(const QoreTypeInfo* ti) const {
+    return isOrNothing() && QoreTypeInfo::parseReturns(ti, NT_NOTHING) == QTI_NOT_EQUAL;
+}
+
 int QoreParseCastOperatorNode::parseInitImpl(QoreValue& val, QoreParseContext& parse_context) {
     assert(!parse_context.typeInfo);
 

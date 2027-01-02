@@ -733,6 +733,32 @@ bool qore_has_thread_stack_error(const ExceptionSink& xsink) {
 thread_local constinit const AbstractQoreNode* qore_parse_init_entry = nullptr;
 #endif
 
+thread_local constinit ParseNarrowedTypeScope* ParseNarrowedTypeScope::current = nullptr;
+thread_local constinit bool ParseImplicitArgTypeHelper::narrowed = false;
+thread_local constinit bool ParseImplicitArgTypeHelper::inferred = false;
+
+void ParseNode::markNarrowedType(QoreValue val, bool inferred) {
+    // a value has a type of its own, and only a parse node is evaluated
+    if (val.hasNode()) {
+        if (auto* node = dynamic_cast<ParseNode*>(val.getInternalNode())) {
+            node->parse_analysis.setFlag(QoreParseAnalysis::NarrowedType);
+            if (inferred) {
+                node->parse_analysis.setFlag(QoreParseAnalysis::InferredType);
+            }
+        }
+    }
+}
+
+bool ParseNode::valueHasNarrowedType(const QoreValue& val) {
+    const auto* node = val.hasNode() ? dynamic_cast<const ParseNode*>(val.getInternalNode()) : nullptr;
+    return node && node->hasNarrowedType();
+}
+
+bool ParseNode::valueHasInferredType(const QoreValue& val) {
+    const auto* node = val.hasNode() ? dynamic_cast<const ParseNode*>(val.getInternalNode()) : nullptr;
+    return node && node->hasInferredType();
+}
+
 namespace {
 //! The nesting depth of the expressions being parse-initialized in this thread; see QORE_EVAL_STACK_CHECK_INTERVAL
 thread_local unsigned parse_init_depth = 0;
@@ -5483,6 +5509,22 @@ QoreValue qore_weak_assignment_source(QoreValue v, ExceptionSink* xsink) {
     }
 }
 
+QoreValue qore_weak_assignment_source_read(QoreValue v, ExceptionSink* xsink) {
+    qore_type_t t = v.getType();
+    if ((t != NT_HASH && t != NT_LIST) || v.getInternalNode()->is_unique()) {
+        return v;
+    }
+    ValueHolder strong(v, xsink);
+    {
+        // held until the weak reference is made; released before the value is
+        QoreWeakSourceHold hold;
+        if (hold.takeCounted(v.getInternalNode())) {
+            return qore_weak_assignment_source_borrowed(v, xsink);
+        }
+    }
+    return qore_weak_share_copy(strong.release(), xsink);
+}
+
 QoreValue qore_value_copy_on_write(QoreValue& v) {
     // an enum value does not own its base value's node: its callers replace it with an owned copy instead
     assert(!v.isEnum());
@@ -7493,6 +7535,16 @@ void qore_dbg_fail_rt_helper_creation(int64 n) {
 
 bool qore_dbg_rt_helper_creation_fails() {
     return qore_dbg_rt_helper_creation_fail_countdown && !--qore_dbg_rt_helper_creation_fail_countdown;
+}
+
+static thread_local int64 qore_dbg_rt_helper_unhandled_countdown = 0;
+
+void qore_dbg_fail_rt_helper_unhandled(int64 n) {
+    qore_dbg_rt_helper_unhandled_countdown = n > 0 ? n : 0;
+}
+
+bool qore_dbg_rt_helper_unhandled_fails() {
+    return qore_dbg_rt_helper_unhandled_countdown && !--qore_dbg_rt_helper_unhandled_countdown;
 }
 
 static thread_local int64 qore_dbg_dgc_alloc_fail_countdown = 0;

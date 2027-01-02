@@ -78,7 +78,7 @@ class AOTLinkUnresolvedReferenceTest inherits QUnit::Test {
     }
 
     testPrivateInternalMember() {
-        TmpDir tmp("qore-aot-link-unresolved-");
+        TmpDir tmp("qore-aot-link+unresolved-");
         string exe = tmp.path + "/prog";
         hash<auto> r = compileAndLink(tmp.path, (
             {"name": "base", "code": "%modern
@@ -107,14 +107,14 @@ main();
 "},
         ), exe);
         assertNeq(0, r.rc, "the link fails");
-        assertRegex("error: unresolved reference to global variable or constant 'v' in " + tmp.path + "/sub.q "
-            "\\(object " + tmp.path + "/o/sub.qo\\): no linked object defines it", r.out,
+        assertRegex("error: unresolved reference to global variable or constant 'v' in " + regex_escape(tmp.path)
+            + "/sub.q \\(object " + regex_escape(tmp.path) + "/o/sub.qo\\): no linked object defines it", r.out,
             "the error names the reference, its source and its object");
         assertFalse(is_file(exe), "no executable is written");
     }
 
     testUnresolvedReferences() {
-        TmpDir tmp("qore-aot-link-unresolved-");
+        TmpDir tmp("qore-aot-link+unresolved-");
         string exe = tmp.path + "/prog";
         hash<auto> r = compileAndLink(tmp.path, (
             {"name": "base", "code": "%modern
@@ -131,16 +131,16 @@ main();
         ), exe);
         assertNeq(0, r.rc, "the link fails");
         assertRegex("unresolved reference to static class variable or scoped constant 'B::nosuch' in "
-            + tmp.path + "/uses.q", r.out, "B::nosuch is reported");
+            + regex_escape(tmp.path) + "/uses.q", r.out, "B::nosuch is reported");
         assertRegex("unresolved reference to static class variable or scoped constant 'N::NONE' in "
-            + tmp.path + "/uses.q", r.out, "N::NONE is reported");
-        assertRegex("unresolved reference to global variable or constant 'nosuchglobal' in " + tmp.path
-            + "/uses.q", r.out, "nosuchglobal is reported");
+            + regex_escape(tmp.path) + "/uses.q", r.out, "N::NONE is reported");
+        assertRegex("unresolved reference to global variable or constant 'nosuchglobal' in "
+            + regex_escape(tmp.path) + "/uses.q", r.out, "nosuchglobal is reported");
         assertFalse(is_file(exe), "no executable is written");
     }
 
     testResolvedReferences() {
-        TmpDir tmp("qore-aot-link-unresolved-");
+        TmpDir tmp("qore-aot-link+unresolved-");
         string exe = tmp.path + "/prog";
         hash<auto> r = compileAndLink(tmp.path, (
             {"name": "base", "code": "%modern

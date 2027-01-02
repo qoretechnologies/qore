@@ -704,30 +704,31 @@ run_case("bound method, thread entry handler", "method", string sub () { return 
 # path; a sandboxed Program's calls take the generic call path
 const ModuleCallerSource = "%modern
 int sub run_typed(int n) {
-    code r = \\CallRefAdmissionModule::f();
+    code r = \\CallRefAdmissionProgramModule::f();
     int t = 0;
     for (int i = 0; i < n; ++i) { t += r(i); }
     return t;
 }
 int sub run_untyped(int n) {
-    code r = \\CallRefAdmissionModule::fu();
+    code r = \\CallRefAdmissionProgramModule::fu();
     int t = 0;
     for (int i = 0; i < n; ++i) { t += r(i); }
     return t;
 }
 int sub direct(int n) {
     int t = 0;
-    for (int i = 0; i < n; ++i) { t += CallRefAdmissionModule::fu(i); }
+    for (int i = 0; i < n; ++i) { t += CallRefAdmissionProgramModule::fu(i); }
     return t;
 }
 ";
 foreach bool sandboxed in ((False, True)) {
-    # the functions of the module that this Program compiled in (qcc) are not inherited: the Program loads the module
+    # a module of its own: the one that this program requires is compiled into its executable (qcc), which cannot load
+    # it a second time
     Program mp(PO_NEW_STYLE | PO_NO_INHERIT_USER_FUNC_VARIANTS);
     if (sandboxed) {
         mp.setSandboxManager(new SandboxManager());
     }
-    mp.loadModule(get_script_dir() + "/CallRefAdmissionModule.qm");
+    mp.loadModule(get_script_dir() + "/CallRefAdmissionProgramModule.qm");
     mp.parse(ModuleCallerSource, sandboxed ? "sandboxed" : "caller");
     string who = sandboxed ? "sandboxed caller" : "other Program";
     run_case(who + ", module function, typed", "function",

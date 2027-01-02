@@ -155,6 +155,38 @@ class TopLevelLoopValueTest inherits QUnit::Test {
                     inc();
                 }
                 printf('%d %d %d', c, i, n);", "104 3 10"),
+            "cleared scalar": (
+                "int n = 7;
+                remove n;
+                printf('%y ', n);
+                n = 8;
+                printf('%d', n);", "null 8"),
+            "captured scalar": (
+                "int n = 1;
+                code inc = sub () { ++n; };
+                for (int i = 0; i < 3; ++i) { inc(); }
+                printf('%d', n);", "4"),
+            "scalar changed by a worker": (
+                "int n = 2;
+                Counter done(1);
+                background sub () { on_exit done.dec(); n = 9; }();
+                done.waitForZero();
+                printf('%d', n);", "9"),
+            "last completed store before throw": (
+                "int n = 0;
+                try {
+                    for (int i = 0; i < 6; ++i) {
+                        if (i == 4) { throw 'LOOP-STOP'; }
+                        n += i;
+                    }
+                } catch (hash<ExceptionInfo> ex) { printf('%s ', ex.err); }
+                printf('%d', n);", "LOOP-STOP 6"),
+            "inline and boxed integer": (
+                "int n = 140737488355327;
+                n += 1;
+                printf('%d ', n);
+                n -= 1;
+                printf('%d', n);", "140737488355328 140737488355327"),
             "no call": (
                 "int i = 0;
                 int c = 0;

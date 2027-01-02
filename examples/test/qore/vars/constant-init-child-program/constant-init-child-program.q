@@ -22,11 +22,28 @@ nothing sub fail(string name) {
     throw "FAILS", name;
 }
 
+# the thread whose initializers are cancelled when they call check_thread(), or 0; the request stays set, and a thread
+# that has one before it parses does not parse at all
+our int CancelledTid = 0;
+# gets a value when such an initializer waits
+our Queue Waiting();
+our Queue Never();
+
+# called first by the initializers of the constants that parse_unread() parses: waits for the cancellation of the
+# thread that parses them
+nothing sub check_thread() {
+    if (gettid() == CancelledTid) {
+        Waiting.push(True);
+        Never.get();
+    }
+}
+
 # returns a parent Program with the given constants and a function that creates a child
 Program sub get_parent(string constants, int po = 0) {
     Program p(PO_NEW_STYLE | po);
     p.importFunction("note");
     p.importFunction("fail");
+    p.importFunction("check_thread");
     p.parse(constants + " Program sub child(int po = 0) { return new Program(PO_NEW_STYLE | po); }", "parent");
     return p;
 }
@@ -36,6 +53,32 @@ Program sub get_child(Program parent, int po = 0) {
     c.importFunction("note");
     c.importFunction("fail");
     return c;
+}
+
+# parses the code in a thread that is cancelled in the first initializer: the initializer of each constant ends with the
+# error of the thread, which is not that of the constant, so the constants have no values, and their first read runs the
+# initializers
+nothing sub parse_unread(Program p, string source) {
+    Queue result();
+    code parser = sub () {
+        CancelledTid = gettid();
+        try {
+            p.parse(source, "later");
+            result.push("parsed");
+        } catch (hash<ExceptionInfo> ex) {
+            result.push(ex.err);
+        }
+    };
+    int tid = background parser();
+    Waiting.get(60s);
+    cancel_thread(tid, "constant initializer test");
+    string err = result.get(60s);
+    # not in the thread: it would be after its result, when the next call can have set the ID of its own thread
+    CancelledTid = 0;
+    Waiting.clear();
+    if (err != "THREAD-CANCELLED") {
+        throw "TEST-ERROR", err;
+    }
 }
 
 # parses the code and returns the result and the initializers that the parse ran
@@ -154,7 +197,7 @@ sub main() {
         printf("changed parent, error: %s\n", do_parse(c1, "const A = fail(\"A\");"));
     }
 
-    # the commit of a later parse leaves its constants to their first read today, as in any other Program
+    # the commit of a later parse initializes its constants, as in any other Program
     {
         Program c = get_child(get_parent("const P1 = 1; const P2 = 2;"), PO_ALLOW_REPARSE);
         printf("first parse: %s\n", check(c, three));
@@ -164,11 +207,12 @@ sub main() {
         printf("later parse, fails, read: %s\n", do_read(c, "get_e"));
     }
 
-    # a public constant of a later parse of the parent, which no code has read: the parse of the child does not run its
-    # initializer, and the first read does, once
+    # a public constant of the parent that has no value yet: the parse of the child does not run its initializer, and
+    # the first read does, once
     foreach string constants in ("", "const P1 = 1;", "const P1 = 1; const P2 = 2;") {
         Program p = get_parent(constants, PO_ALLOW_REPARSE);
-        p.parse("public const U = note(\"U\"); public class X { public { const V = note(\"V\"); } }", "later");
+        parse_unread(p, "public const U = mk(\"U\"); public class X { public { const V = mk(\"V\"); } } "
+            "string sub mk(string n) { check_thread(); return note(n); }");
         Program c = get_child(p);
         printf("not initialized in the parent: %s\n", check(c, "const A = note(\"A\"); auto sub get() { return A; } "
             "auto sub get_u() { return (U, X::V); }"));
@@ -179,7 +223,7 @@ sub main() {
     # the same with an initializer that fails: its error is that of the read, not of the parse of the child
     foreach string constants in ("", "const P1 = 1;", "const P1 = 1; const P2 = 2;") {
         Program p = get_parent(constants, PO_ALLOW_REPARSE);
-        p.parse("public const U = fail(\"U\");", "later");
+        parse_unread(p, "public const U = mk(\"U\"); nothing sub mk(string n) { check_thread(); fail(n); }");
         Program c = get_child(p);
         printf("fails in the parent: %s\n", check(c, "const A = note(\"A\"); auto sub get() { return A; } "
             "auto sub get_u() { return U; }"));
@@ -192,7 +236,8 @@ sub main() {
     # the same with a constant of a public class, which the child shares with its parent
     {
         Program p = get_parent("const P1 = 1;", PO_ALLOW_REPARSE);
-        p.parse("public class X { public { const V = fail(\"V\"); } } auto sub get_v() { return X::V; }", "later");
+        parse_unread(p, "public class X { public { const V = mk(\"V\"); } } auto sub get_v() { return X::V; } "
+            "nothing sub mk(string n) { check_thread(); fail(n); }");
         Program c = get_child(p);
         printf("class fails in the parent: %s\n", check(c, "const A = note(\"A\"); auto sub get() { return A; } "
             "auto sub get_x() { return X::V; }"));

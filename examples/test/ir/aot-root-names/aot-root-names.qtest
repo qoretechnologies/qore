@@ -1,0 +1,328 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# test-exec-mode: children - its checks run in child processes that set their own execution modes
+
+# Copyright 2026 Qore Technologies, s.r.o.
+
+%modern
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+%requires FsUtil
+%requires ../../ExecModeHarness.qm
+%requires ../../TestInterpreter.qm
+
+%exec-class AotRootNamesTest
+
+#! Tests global variables, classes, hashdecls and enums that have the names of builtin ones (qore#10145)
+/** Compiled code finds a declaration by its path when it is loaded: the path of a declaration outside of a namespace is
+    only its name, which must not find a builtin declaration, and the path of the variable of a namespace has the
+    namespace in it.
+*/
+class AotRootNamesTest inherits QUnit::Test {
+    private {
+        string qore_bin;
+        *string qcc_bin;
+        string dir = get_script_dir();
+        TmpDir tmp("qore-aot-root-names-");
+
+        const ExpectedOutput = 'globals: "own ENV", 5, {a: 1}, "N ENV"
+assigned: "changed", "N ENV", True
+changed: "changed+", 8, {b: 2}, "N ENV!", "own static+"
+by reference: "changed+&", "N ENV!&"
+in a closure: "changed+&N ENV!&"
+builtin: True, True
+class: "own Queue", "own static method", "own const", "own Queue+"
+class in a namespace: "N Queue"
+builtin class: 1
+instanceof: True, False
+method references: "own Queue", "own static method"
+declared types: "own Queue", "own Queue", "nothing"
+hashdecl: "own StatInfo", "x"
+in a list: "own StatInfo"
+parent hashdecl: "own StatInfo", 1
+enum: 77, True
+members: "changed+&", "own Queue", "own StatInfo", "changed+&"
+method references in initializers: "own static method", "own static method"
+functions: "own function", "own function", True
+module: "module Mutex", "module static method", "module static", "module DirStatInfo"
+in the module: ["module Mutex", "module static method", "module static", "module const", "module DirStatInfo"]
+';
+
+        # sources that are compiled into objects of their own
+        const DeclaringSource = '%modern
+our string ENV = "own ENV";
+const M_PI = 3;
+# has the name of a builtin variable
+const QORE_ARGV = 7;
+const Limit = 3;
+class Queue {
+    public { static string text = "own static"; }
+    string name() { return "own Queue"; }
+}
+hashdecl StatInfo { string own = "own StatInfo"; }
+class SubQueue inherits ::Queue {}
+hashdecl SubStatInfo inherits ::StatInfo { int more = 1; }
+enum DateUnit { Own = 77 }
+';
+        const ValueReaderSource = '%modern
+sub read_values() {
+    printf("%y, %y, %y\n", ::ENV, ::M_PI, Qore::ENV.typeCode() == NT_HASH);
+    ::ENV = "changed";
+    printf("%y, %y\n", ::ENV, Qore::ENV.typeCode() == NT_HASH);
+}
+';
+        const TypeReaderSource = '%modern
+sub read_types() {
+    ::Queue q();
+    hash<::StatInfo> h();
+    printf("%y, %y, %y\n", q.name(), ::Queue::text, h.own);
+    SubQueue sq();
+    hash<SubStatInfo> sh();
+    ::DateUnit unit = ::DateUnit::Own;
+    printf("%y, %y, %y\n", sq instanceof ::Queue, sh.own, int(unit));
+}
+';
+        # the parser refuses these changes if it knows the constant (see testConstantChanges()); QORE_ARGV is also the
+        # name of a builtin variable, and Limit is not
+        const ConstantWriterSource = '%modern
+sub assign() { ::QORE_ARGV = 8; }
+sub add() { ::QORE_ARGV += 1; }
+sub increment() { ::QORE_ARGV++; }
+sub drop() { remove ::QORE_ARGV; }
+sub by_reference() { reference<auto> r = \::QORE_ARGV; r = 8; }
+sub assign_limit() { ::Limit = 4; }
+sub add_limit() { ::Limit += 1; }
+sub increment_limit() { ::Limit++; }
+sub drop_limit() { remove ::Limit; }
+sub limit_by_reference() { reference<auto> r = \::Limit; r = 4; }
+
+string sub change(code f) {
+    try {
+        f();
+        return "changed";
+    } catch (hash<ExceptionInfo> ex) {
+        return ex.err + ": " + ex.desc;
+    }
+}
+
+sub write_constant() {
+    printf("%y\n", ::QORE_ARGV);
+    hash<string, code> changes = {
+        "=": \assign(),
+        "+=": \add(),
+        "++": \increment(),
+        "remove": \drop(),
+        "reference": \by_reference(),
+        # the code of a closure is read separately
+        "closure": sub () { ::QORE_ARGV += 1; },
+        "Limit =": \assign_limit(),
+        "Limit +=": \add_limit(),
+        "Limit ++": \increment_limit(),
+        "Limit remove": \drop_limit(),
+        "Limit reference": \limit_by_reference(),
+        "Limit closure": sub () { ::Limit += 1; },
+    };
+    map printf("%s: %s\n", $1.key, change($1.value)), changes.pairIterator();
+    printf("%y, %y, %y\n", ::QORE_ARGV, Qore::QORE_ARGV.typeCode() == NT_LIST, ::Limit);
+}
+';
+        const FunctionSource = '%modern
+string sub chr(int code) { return "own chr " + code; }
+';
+        const FunctionReaderSource = '%modern
+sub read_functions() {
+    printf("%y, %y, %y\n", ::chr(65), chr(65), Qore::chr(65));
+    code own = \::chr();
+    code builtin = \chr();
+    printf("%y, %y\n", own(66), builtin(66));
+    list<auto> l = (::chr(67), \::chr());
+    printf("%y, %y\n", l[0], call_function(l[1], 68));
+}
+';
+        # main() starts a program of several sources: no other top-level statement runs; "%s" takes one more call
+        const MainSource = '%%modern
+sub main() {
+    %sread_values();
+    read_types();
+}
+main();
+';
+        const ExpectedObjectsOutput = '"own ENV", 3, True
+"changed", True
+"own Queue", "own static", "own StatInfo"
+True, "own StatInfo", 77
+';
+        const ExpectedFunctionOutput = '"own chr 65", "A", "A"
+"own chr 66", "B"
+"own chr 67", "own chr 68"
+';
+        const ExpectedConstantOutput = "7
+=: CONSTANT-ERROR: cannot assign to constant 'QORE_ARGV'
++=: CONSTANT-ERROR: cannot assign to constant 'QORE_ARGV'
+++: CONSTANT-ERROR: cannot assign to constant 'QORE_ARGV'
+remove: CONSTANT-ERROR: cannot remove constant 'QORE_ARGV'
+reference: CONSTANT-ERROR: cannot assign to constant 'QORE_ARGV'
+closure: CONSTANT-ERROR: cannot assign to constant 'QORE_ARGV'
+Limit =: CONSTANT-ERROR: cannot assign to constant 'Limit'
+Limit +=: CONSTANT-ERROR: cannot assign to constant 'Limit'
+Limit ++: CONSTANT-ERROR: cannot assign to constant 'Limit'
+Limit remove: CONSTANT-ERROR: cannot remove constant 'Limit'
+Limit reference: CONSTANT-ERROR: cannot assign to constant 'Limit'
+Limit closure: CONSTANT-ERROR: cannot assign to constant 'Limit'
+7, True, 3
+";
+    }
+
+    constructor() : QUnit::Test("declarations with the names of builtin ones", "1.0", \ARGV) {
+        qore_bin = TestInterpreter::qore_interpreter();
+        qcc_bin = TestInterpreter::qcc_compiler();
+
+        foreach string mode in (ExecModeHarness::ExecModes) {
+            string execution_mode = mode;
+            addTestCase(mode, sub () {
+                check(execution_mode, sprintf("%s -b --exec-mode=%s %s/aot-root-names.q", qore_bin, execution_mode,
+                    dir), ExpectedOutput);
+            });
+        }
+        addTestCase("changes of a constant are refused", \testConstantChanges());
+        addTestCase("compiled", \testCompiled());
+        addTestCase("objects, the declarations are compiled first", \testDeclaredFirst());
+        addTestCase("objects, the declarations are compiled last", \testDeclaredLast());
+        addTestCase("objects, a function that the source symbol manifest names", \testManifestFunction());
+
+        set_return_value(main());
+    }
+
+    private check(string label, string command, string expected) {
+        hash<ExecModeHarness::ModeRunResult> r = ExecModeHarness::run_command(command);
+        assertEq(0, r.rc, sprintf("%s: exit code: %s", label, r.stderr));
+        assertEq(expected, r.stdout, label);
+    }
+
+    #! a constant with the name of a builtin variable is no lvalue: the variable is not changed in its place
+    testConstantChanges() {
+        foreach hash<string, string> i in ((
+            {"code": "::QORE_ARGV = 8;", "op": "assignment"},
+            {"code": "remove ::QORE_ARGV;", "op": "remove"},
+        )) {
+            string path = sprintf("%s/%s.q", tmp.path, i.op);
+            File f();
+            f.open2(path, O_CREAT | O_WRONLY | O_TRUNC);
+            f.write(sprintf("%%modern\nconst QORE_ARGV = 7;\n%s\n", i.code));
+            f.close();
+            hash<ExecModeHarness::ModeRunResult> r = ExecModeHarness::run_command(sprintf("%s -b %s", qore_bin, path));
+            assertNeq(0, r.rc, i.op);
+            assertRegex("expecting lvalue for " + i.op, r.stderr, i.op);
+        }
+    }
+
+    testCompiled() {
+        if (!qcc_bin) {
+            testSkip("qcc is not available");
+        }
+        foreach string level in ("-O0", "-O3") {
+            string bin = tmp.path + "/compiled" + level;
+            hash<ExecModeHarness::ModeRunResult> r = ExecModeHarness::run_command(sprintf("%s %s -o %s %s/%s", qcc_bin,
+                level, bin, dir, "aot-root-names.q"));
+            assertEq(0, r.rc, sprintf("%s: compiled: %s", level, r.out));
+            check("compiled " + level, bin + " -b", ExpectedOutput);
+        }
+    }
+
+    #! compiles the sources in the given order, each with the objects that were compiled before it, and links them
+    /** The first one has the option for these objects, too, although there are none yet: it leaves the names that no
+        object declares to the link
+    */
+    private string compileObjects(string name, list<string> order, bool declaring_last = False) {
+        hash<string, string> sources = {
+            "declaring": DeclaringSource,
+            "values": ValueReaderSource,
+            "types": TypeReaderSource,
+            "constant": ConstantWriterSource,
+            "main": sprintf(MainSource, inlist("constant", order) ? "write_constant();\n    " : ""),
+        };
+        string src_dir = tmp.path + "/" + name;
+        string obj_dir = src_dir + "/o";
+        mkdir_ex(obj_dir, 0700, True);
+        foreach string src in (order) {
+            string path = sprintf("%s/%s.q", src_dir, src);
+            File f();
+            f.open2(path, O_CREAT | O_WRONLY | O_TRUNC);
+            f.write(sources{src});
+            f.close();
+            hash<ExecModeHarness::ModeRunResult> r = ExecModeHarness::run_command(sprintf("%s -c -L %s -o %s/%s.qo %s",
+                qcc_bin, obj_dir, obj_dir, src, path));
+            assertEq(0, r.rc, sprintf("%s: %s is compiled: %s", name, src, r.out));
+        }
+        # the main source is linked after the others that are compiled without the declarations
+        list<string> objects = (select order, $1 != "declaring" && $1 != "main") + ("main",);
+        objects = declaring_last ? objects + ("declaring",) : ("declaring",) + objects;
+        hash<ExecModeHarness::ModeRunResult> r = ExecModeHarness::run_command(sprintf("%s -o %s/prog %s", qcc_bin,
+            src_dir, foldl $1 + " " + $2, (map sprintf("%s/%s.qo", obj_dir, $1), objects)));
+        assertEq(0, r.rc, sprintf("%s: linked: %s", name, r.out));
+        return src_dir + "/prog";
+    }
+
+    testDeclaredFirst() {
+        if (!qcc_bin) {
+            testSkip("qcc is not available");
+        }
+        check("declared first", compileObjects("first", ("declaring", "values", "types", "main")),
+            ExpectedObjectsOutput);
+    }
+
+    #! the sources that use the variable and the constants are compiled without knowing their declarations
+    /** Types must be known when a source is compiled, so the source that uses the class and the hashdecl comes after
+        the declarations
+    */
+    testDeclaredLast() {
+        if (!qcc_bin) {
+            testSkip("qcc is not available");
+        }
+        list<string> order = ("values", "constant", "declaring", "types", "main");
+        check("declared last", compileObjects("last", order), ExpectedConstantOutput + ExpectedObjectsOutput);
+        # the declarations are also linked after the sources that use them
+        check("declared and linked last", compileObjects("linked", order, True),
+            ExpectedConstantOutput + ExpectedObjectsOutput);
+    }
+
+    #! a source is compiled with a manifest that names the source of a function, and without its declaration
+    testManifestFunction() {
+        if (!qcc_bin) {
+            testSkip("qcc is not available");
+        }
+        string src_dir = tmp.path + "/manifest";
+        mkdir(src_dir, 0700);
+        hash<string, string> files = {
+            "function.q": FunctionSource,
+            "reader.q": FunctionReaderSource,
+            # the function that starts a program of several sources
+            "main.q": "%modern\nsub main() {\n    read_functions();\n}\n",
+            "symbols": sprintf("format=1\nfunction\tchr\t%s/function.q\n", src_dir),
+        };
+        foreach hash<auto> i in (files.pairIterator()) {
+            File f();
+            f.open2(src_dir + "/" + i.key, O_CREAT | O_WRONLY | O_TRUNC);
+            f.write(i.value);
+            f.close();
+        }
+        foreach string level in ("-O0", "-O3") {
+            foreach string src in ("reader", "main", "function") {
+                hash<ExecModeHarness::ModeRunResult> r = ExecModeHarness::run_command(sprintf("%s -c %s "
+                    "--source-symbol-manifest=%s/symbols -o %s/%s.qo %s/%s.q", qcc_bin, level, src_dir, src_dir, src,
+                    src_dir, src));
+                assertEq(0, r.rc, sprintf("%s: %s is compiled: %s", level, src, r.out));
+            }
+            # the source with the calls is linked after and before the one with the function
+            foreach string order in ("function reader", "reader function") {
+                string label = level + ", " + order;
+                string bin = src_dir + "/prog";
+                hash<ExecModeHarness::ModeRunResult> r = ExecModeHarness::run_command(sprintf("%s -o %s %s", qcc_bin,
+                    bin, foldl $1 + " " + $2, (map sprintf("%s/%s.qo", src_dir, $1), (order + " main").split(" "))));
+                assertEq(0, r.rc, sprintf("%s: linked: %s", label, r.out));
+                check("manifest " + label, bin, ExpectedFunctionOutput);
+            }
+        }
+    }
+}

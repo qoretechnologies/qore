@@ -572,6 +572,13 @@ constexpr AOTOpcodeLayout aot_opcode_layouts[] = {
     {O::PinMemberCallTarget, {G::Base, G::Expr}, true},
     {O::IteratorElementType, {G::Base}},
     {O::ReleaseIndexReceiver, {G::Base}},
+    // == and != in the form of a reference's target type
+    {O::EqReferenceInt, {G::Base, G::Expr}, true},
+    {O::EqReferenceFloat, {G::Base, G::Expr}, true},
+    {O::EqReferenceBool, {G::Base, G::Expr}, true},
+    {O::NeReferenceInt, {G::Base, G::Expr}, true},
+    {O::NeReferenceFloat, {G::Base, G::Expr}, true},
+    {O::NeReferenceBool, {G::Base, G::Expr}, true},
 };
 
 constexpr bool aotOpcodeLayoutsIndexed() {
@@ -770,7 +777,7 @@ static bool instRegistryWriteCallTargetExpr(AOTInstWriteCtx& ctx, const QoreValu
         ctx.writer.writeStringRef(class_path.c_str());
         const AbstractQoreFunctionVariant* variant = call->getVariant();
         std::string method_ref = qore_aot_encode_static_method_ref(call->getName(), variant,
-            variant ? nullptr : &call->getParsedArgTypeInfo(), call->getExplicitTypeParamInstantiation());
+            variant ? nullptr : &call->parseGetArgTypeInfo(), call->getExplicitTypeParamInstantiation());
         ctx.writer.writeStringRef(method_ref.c_str());
         if ((ctx.writer.feature_flags & QORE_AOT_FEAT_STATIC_CALL_RECEIVER_TYPE) != 0) {
             ctx.writer.writeStringRef(qore_get_aot_serializable_type_path(call->getReceiverTypeInfo()).c_str());
@@ -840,8 +847,16 @@ static bool instRegistryResolveGlobalLValueRoot(AOTInstReadCtx& ctx, LVPathStep&
     }
 
     qore_program_private* pp = qore_program_private::get(*ctx.pgm);
-    const qore_ns_private* vns = nullptr;
-    Var* var = qore_root_ns_private::runtimeFindGlobalVar(*pp->RootNS, name.c_str(), vns, LexicalSemanticPolicy{});
+    // a name that the parse left to the link can be that of a constant: no variable is bound then, also not a builtin
+    // one with the name, and LValueHelper::navigatePath() refuses the change
+    const ConstantEntry* ce = nullptr;
+    Var* var = qore_root_ns_private::runtimeFindGlobalVarOrConstant(*pp->RootNS, name.c_str(), ce);
+    if (ce) {
+        step.kind = LVPathStepKind::GlobalVar;
+        step.name = name;
+        step.ref_ptr = nullptr;
+        return true;
+    }
     if (!var) {
         ctx.error = "cannot resolve global lvalue path root '" + name + "'";
         return false;
@@ -1438,7 +1453,7 @@ static std::unique_ptr<QoreIRInstruction> readOnBlockExit(
 
 static bool writeVar(AOTInstWriteCtx& ctx) {
     auto* vi = static_cast<const QoreIRVarInstruction*>(ctx.inst);
-    ctx.writer.writeStringRef(vi->var ? vi->var->getName() : "");
+    ctx.writer.writeStringRef(qore_aot_get_global_var_path(vi->var, ctx.writer.serialization_program).c_str());
     ctx.writer.writeU8(static_cast<uint8_t>(vi->mode));
     return true;
 }
@@ -1453,7 +1468,7 @@ static std::unique_ptr<QoreIRInstruction> readVar(
     if (vname && *vname) {
         qore_program_private* pp = qore_program_private::get(*ctx.pgm);
         const qore_ns_private* vns = nullptr;
-        var = qore_root_ns_private::runtimeFindGlobalVar(*pp->RootNS, vname, vns, LexicalSemanticPolicy{});
+        var = qore_root_ns_private::runtimeFindGlobalVarByPath(*pp->RootNS, vname, vns);
     }
     auto* vi = new QoreIRVarInstruction(static_cast<QoreIROpcode>(opcode_raw), var);
     vi->mode = mode;
@@ -4261,8 +4276,8 @@ static bool writeLValuePath(AOTInstWriteCtx& ctx) {
     ctx.writer.writeU8(static_cast<uint8_t>(pi->unary_op));
     ctx.writer.writeU8(static_cast<uint8_t>(pi->binary_mut_op));
     ctx.writer.writeLVPathTernaryByte(pi->getTernaryByte());
-    // whether the value of the operation is used (QORE_AOT_LVPATH_REF_RV_VERSION)
-    ctx.writer.writeU8(pi->ref_rv ? 1 : 0);
+    // whether the value of the operation is used (QORE_AOT_LVPATH_REF_RV_VERSION) and its operand is held
+    ctx.writer.writeU8(pi->getValueUseByte());
     // the defining write of a read-only local (QORE_AOT_LVPATH_INITIAL_ASSIGNMENT_VERSION, qore#9952)
     ctx.writer.writeU8(pi->initial_assignment ? 1 : 0);
     if ((ctx.writer.feature_flags & QORE_AOT_FEAT_LVPATH_DELETE_EXPR) != 0) {
@@ -4278,7 +4293,12 @@ static bool writeLValuePath(AOTInstWriteCtx& ctx) {
     for (const auto& step : pi->path) {
         ctx.writer.writeU8(static_cast<uint8_t>(step.kind));
         ctx.writer.writeU32(step.slot_id);
-        ctx.writer.writeStringRef(step.name.c_str());
+        if (step.ref_ptr && (step.kind == LVPathStepKind::GlobalVar || step.kind == LVPathStepKind::ThreadLocalVar)) {
+            ctx.writer.writeStringRef(qore_aot_get_global_var_path(reinterpret_cast<const Var*>(step.ref_ptr),
+                ctx.writer.serialization_program).c_str());
+        } else {
+            ctx.writer.writeStringRef(step.name.c_str());
+        }
         ctx.writer.writeU32(step.operand_idx);
         // Slice steps: serialize the SSA id vector so the reader can
         // reconstruct slice_operand_ids.  Gated behind the LVPATH_SLICE
@@ -4323,7 +4343,7 @@ static std::unique_ptr<QoreIRInstruction> readLValuePath(
     // whether the value of the operation is used; an instruction of an earlier format uses it (see
     // QORE_AOT_LVPATH_REF_RV_VERSION, qore#6328)
     if (ctx.reader.getHeader().version >= QORE_AOT_LVPATH_REF_RV_VERSION) {
-        pi->ref_rv = QoreAOTBinaryReader::readU8(ctx.ptr) != 0;
+        pi->setValueUseByte(QoreAOTBinaryReader::readU8(ctx.ptr));
     }
     // the defining write of a read-only local (a typed local const); an older image has no such write
     // (QORE_AOT_LVPATH_INITIAL_ASSIGNMENT_VERSION, qore#9952)

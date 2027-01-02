@@ -142,6 +142,13 @@ public:
         ResolvedCallReferenceNode(n_needs_eval), CallReferenceNodeLocation(loc) {
     }
 
+    DLLLOCAL virtual ~ResolvedCallReferenceNodeIntern() override;
+
+    //! returns the Program that created this call reference, or nullptr if none (qore#9709)
+    DLLLOCAL QoreProgram* getCreatorProgram() const {
+        return creator_pgm;
+    }
+
     //! calls the code with a temporary argument list that the caller owns
     /** A reference whose call can take the values of the list over for its parameters, as the AST interpreter's call
         moves its evaluated arguments into the parameters (issue #5882), does so; the others call execValue()
@@ -239,8 +246,11 @@ public:
     }
 
 protected:
-    //! records the effective parse options of the context creating the reference value
-    DLLLOCAL void captureCreatorParseOptions();
+    //! records the effective parse options and creating Program of the context creating the reference value
+    /** @param caller_holds_creator_pgm true if the subclass already keeps the creating Program alive (via depRef()
+        or an object's tRef()) for the full lifetime of this node, avoiding a duplicate depRef()/depDeref() (qore#9709)
+    */
+    DLLLOCAL void captureCreatorParseOptions(bool caller_holds_creator_pgm = false);
 
     //! records what a builtin method that a call of the reference runs creates the objects that it returns for
     //! (QoreCallRefCreatorOptions::creator_pgm, \c creator_self), as a closure holds it (qore#9565)
@@ -277,7 +287,11 @@ private:
     };
 
     QoreCallRefCreatorOptions creator;
+    //! the Program whose code created this reference, or nullptr for parse-tree / C++ references (qore#9709)
+    QoreProgram* creator_pgm = nullptr;
     bool has_creator_po = false;
+    //! true if this base class owns a depRef() on creator_pgm (qore#9709)
+    bool owns_creator_pgm_depref = false;
     //! true if the code that created the reference is the code of a Program that is not a module's, whose options
     //! are \c creator (see qore_callable_origin_restrictions_po(), qore#7056)
     bool creator_non_module = false;
@@ -820,7 +834,9 @@ public:
             QoreProgram* n_pgm) : LocalFunctionCallReferenceNode(loc, n_uf, false), pgm(n_pgm) {
         assert(pgm);
         assert(uf);
-        captureCreatorParseOptions();
+        // pgm is held with depRef() below; reuse that hold if pgm == runtime_get_program() (qore#9709)
+        const bool same_pgm = (pgm == ::getProgram());
+        captureCreatorParseOptions(same_pgm);
         const_cast<QoreFunction*>(uf)->ref();
         // make a weak reference to the Program - a strong reference (QoreProgram::ref()) could cause a recursive
         // reference
@@ -1325,6 +1341,8 @@ public:
     DLLLOCAL RunTimePseudoMethodReferenceNode(const QoreProgramLocation* loc, QoreValue n_val, const char* n_method);
 
     DLLLOCAL virtual QoreValue dispatchValue(const QoreListNode* args, ExceptionSink* xsink) const override;
+    //! as dispatchValue(); a code member of a hash takes the values of the argument list over
+    DLLLOCAL virtual QoreValue execValueTmpArgs(QoreListNode* args, ExceptionSink* xsink) const override;
     DLLLOCAL QoreValue dispatchLexicalValue(const QoreListNode* args, ExceptionSink* xsink,
         const LexicalSemanticPolicy& policy) const override;
     //! a call with named arguments, bound to the parameters of the pseudo-method as a direct call does
@@ -1606,8 +1624,9 @@ DLLLOCAL int qore_call_reference_check_target(const ResolvedCallReferenceNode* r
     imported the function still holds it: it is taken with a reference while its options are read.  Such a Program
     is deleted once another thread has deleted it or is deleting it, also while threads still hold references to it.
 
-    @param restricted if not nullptr, set to true if the same Program is restricted (see qore_program_is_restricted():
-    a Program that a trusted (governed) sandbox governs is not; qore#7737)
+    @param restricted if not nullptr, set to true if the same Program or the one that created the reference, which a
+    call enters if it is sandboxed (qore#9709), is restricted (see qore_program_is_restricted(): a Program that a trusted
+    (governed) sandbox governs is not; qore#7737); also valid if 0 is returned as the code has no Program
     @param library_module if not nullptr, set to true if the same Program is a library module's (see
     qore_program_is_library_module(); qore#9492)
 
@@ -1689,6 +1708,13 @@ DLLLOCAL const ResolvedCallReferenceNode* qore_get_call_reference_held_callback(
 //! The Program a capability enters for the call or its thread, held alive by the capability (qore#9037)
 /** Returns nullptr for a reference that enters no separate Program. The held callback has its own code Program. */
 DLLLOCAL const QoreProgram* qore_call_reference_entered_program(const ResolvedCallReferenceNode* ref);
+
+//! Returns the Program that created the call reference or closure, or nullptr if none (qore#9709)
+DLLLOCAL QoreProgram* qore_call_reference_creator_program(const ResolvedCallReferenceNode* ref);
+
+//! Returns true if a call of the reference runs code of a sandboxed Program: the Program of the code that it names, or
+//! its creating Program, which the call enters (qore#9709)
+DLLLOCAL bool qore_call_reference_runs_sandboxed_code(const ResolvedCallReferenceNode* ref);
 
 //! Returns the node as a ResolvedCallReferenceNodeIntern if its class is one of the final classes of the call
 //! reference values that the library creates, otherwise nullptr (also for a closure)

@@ -1,0 +1,105 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# test-exec-mode: children - its checks run in child processes that set their own execution modes
+
+# Copyright 2026 Qore Technologies, s.r.o.
+
+%modern
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../../../qlib"
+%requires QUnit
+%requires FsUtil
+%requires ../../../../ExecModeHarness.qm
+%requires ../../../../TestInterpreter.qm
+
+%exec-class ConstantsOfLaterParseTest
+
+#! Tests that the commit of a later parse of a Program initializes the constants that it adds
+/** The script prints for each parse its result and the initializers that ran, and the values with the initializers that
+    their reads ran, which must be none unless an initializer was interrupted.
+*/
+class ConstantsOfLaterParseTest inherits QUnit::Test {
+    private {
+        string qore_bin;
+        *string qcc_bin;
+        string script;
+
+        TmpDir tmp("qore-const-later-parse-");
+
+        const ExpectedOutput = "later parse: parsed, [\"A\", \"B\"]
+values: [\"First\", \"A\", \"B\"], []
+third parse: parsed, [\"C\"]
+values: [\"B\", \"C\"], []
+class: parsed, [\"D\", \"s\"]
+values: [\"D\", \"s\"], []
+fails: FAILS: A (while initializing constant 'A'), [\"A\", \"B\"]
+reads: \"FAILS\", \"B\", []
+after the failure: parsed, [\"C\"]
+inner parse: parsed, [\"more: parsed\", \"B\", \"V\", \"s\", \"X\"]
+values: [\"X\", \"V\", \"s\"], []
+inner parse, fails: FAILS: X (while initializing constant 'X'), [\"more: parsed\", \"B\", \"X\"]
+reads: \"FAILS\", []
+after the failure: parsed, [\"C\"]
+inner parse, read: parsed, [\"more: parsed\", \"X\", \"call: X\", \"B\"]
+values: \"X\", []
+inner parse, failed read: FAILS: X (while initializing constant 'X'), [\"more: parsed\", \"X\", \"call: FAILS\", \"B\"]
+reads: \"FAILS\", []
+inner static variable, fails: FAILS: s, [\"more: parsed\", \"B\", \"s\"]
+after the failure: parsed, [\"C\"]
+parse in a static variable: parsed, [\"D\", \"more: parsed\", \"X\"]
+values: \"X\", []
+dropped code: parsed, [\"dropped\", \"B\"]
+values: [\"dropped\", \"B\"], []
+parse_more: parsed, [\"more: parsed\", \"B\", \"X\"]
+parse_restricted: FILESYSTEM-ACCESS-DENIED, [\"restricted: parsed\", \"B\"]
+parse_more, handled: \"read\"
+parse_restricted, handled: \"FILESYSTEM-ACCESS-DENIED\"
+pending: parsed, [\"A\", \"B\"]
+committed: [\"V\", \"X\"]
+values: [\"X\", \"V\"], []
+pending in namespaces: parsed, [\"A\", \"B\"]
+committed: [\"V\", \"W\", \"s\"]
+values: [\"V\", \"s\", \"W\"], []
+cancelled: True, []
+next parse: parsed, [\"C\"]
+read: \"A\", [\"A\"]
+child: parsed, [\"A\"]
+parent: parsed, [\"W\"]
+child, later parse: parsed, [\"B\"]
+values: [\"U\", \"A\", \"B\"], []
+";
+    }
+
+    constructor() : QUnit::Test("constants of a later parse", "1.0", \ARGV) {
+        qore_bin = TestInterpreter::qore_interpreter();
+        qcc_bin = TestInterpreter::qcc_compiler();
+        script = get_script_dir() + "/constants-of-later-parse.q";
+
+        foreach string mode in (ExecModeHarness::ExecModes) {
+            string execution_mode = mode;
+            addTestCase(mode, sub () {
+                check(execution_mode, sprintf("%s -b --exec-mode=%s %s", qore_bin, execution_mode, script));
+            });
+        }
+        addTestCase("compiled", \testAot());
+
+        set_return_value(main());
+    }
+
+    private check(string label, string command) {
+        hash<ExecModeHarness::ModeRunResult> r = ExecModeHarness::run_command(command);
+        assertEq(0, r.rc, sprintf("%s: exit code: %s", label, r.stderr));
+        assertEq(ExpectedOutput, r.stdout, label);
+    }
+
+    testAot() {
+        if (!qcc_bin) {
+            testSkip("qcc is not available");
+        }
+        string bin = tmp.path + "/compiled";
+        hash<ExecModeHarness::ModeRunResult> r = ExecModeHarness::run_command(sprintf("%s -o %s %s", qcc_bin, bin,
+            script));
+        assertEq(0, r.rc, sprintf("compiled: %s", r.out));
+        check("compiled", bin + " -b");
+    }
+}

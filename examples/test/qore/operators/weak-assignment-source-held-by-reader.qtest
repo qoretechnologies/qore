@@ -797,8 +797,8 @@ class WeakAssignmentSourceHeldByReaderTest inherits QUnit::Test {
     }
 
     listReleasedCallValue() {
-        # a weak reference to the value of a call designates the list while no weak reference made from a variable
-        # does: the variable that shares it is given a copy of its own by the weak assignment from the global variable
+        # no weak reference designates the list when the value of a call is assigned weakly: the weak reference
+        # designates a copy, which ends with the statement
         g_gated = (1, 2) + (3,);
         {
             list<auto> t := g_gated;
@@ -810,7 +810,7 @@ class WeakAssignmentSourceHeldByReaderTest inherits QUnit::Test {
         w[0] = 10;
         assertEq(10, g_gated[0]);
         assertEq(1, other[0], "a variable that shared the list");
-        assertEq((1, 2, 3), w0, "the weak reference to the call value");
+        assertEq((), w0, "the weak reference to the call value");
     }
 
     hashReleasedCallValue() {
@@ -825,7 +825,7 @@ class WeakAssignmentSourceHeldByReaderTest inherits QUnit::Test {
         w.a = 10;
         assertEq(10, g_gated_hash.a);
         assertEq(1, other.a, "a variable that shared the hash");
-        assertEq({"a": 1, "b": 2}, w0, "the weak reference to the call value");
+        assertEq({}, w0, "the weak reference to the call value");
     }
 
     listReleasedGateValue() {
@@ -843,7 +843,7 @@ class WeakAssignmentSourceHeldByReaderTest inherits QUnit::Test {
         w[0] = 10;
         assertEq(10, g_gated[0]);
         assertEq(1, other[0], "a variable that shared the list");
-        assertEq(1, h.k[0], "the weak reference to the gate value");
+        assertEq(NOTHING, h.k[0], "the weak reference to the gate value");
     }
 
     hashReleasedGateValue() {
@@ -860,7 +860,7 @@ class WeakAssignmentSourceHeldByReaderTest inherits QUnit::Test {
         w.a = 10;
         assertEq(10, g_gated_hash.a);
         assertEq(1, other.a, "a variable that shared the hash");
-        assertEq(1, h.k.a, "the weak reference to the gate value");
+        assertEq(NOTHING, h.k.a, "the weak reference to the gate value");
     }
 
     listReleasedGateInProgress() {
@@ -898,7 +898,7 @@ class WeakAssignmentSourceHeldByReaderTest inherits QUnit::Test {
         w[0] = 10;
         assertEq(10, l[0]);
         assertEq(1, other[0], "a variable that shared the list");
-        assertEq((1, 2, 3), w0, "the weak reference to the call value");
+        assertEq((), w0, "the weak reference to the call value");
     }
 
     untypedReleasedHash() {
@@ -913,7 +913,7 @@ class WeakAssignmentSourceHeldByReaderTest inherits QUnit::Test {
         w.a = 10;
         assertEq(10, h.a);
         assertEq(1, other.a, "a variable that shared the hash");
-        assertEq({"a": 1, "b": 2}, w0, "the weak reference to the call value");
+        assertEq({}, w0, "the weak reference to the call value");
     }
 
     #! a list or hash that weak references made from a variable designate gains another owner when a container that

@@ -228,12 +228,12 @@ gets `<builtin>:-1` as well.  Trusted code that must know where an exception was
   (`QoreBuiltinArgs`, `qore_weak_read_args()`, qore#9670).  The copies are made in one hold of the lock of the changes
   through such references, so the function reads the whole chain as it was at one time.  They include the levels above
   the limit, which the function refuses only then, and the lists and hashes in `arg`, which do not change after the
-  call.  `qore_set_exception_chain()` holds each level with a reference of its own and reads the exception and the next
-  level from that one hash; `makeFromInfo()` holds the list of the call stack and each entry in the same way
-  (`q_exception_info_hold()`).  That function would make a flat copy of one that a weak reference can still change
-  (`qore_stable_view_needs_copy()`); it finds none after the copies of the call, so each costs one reference.  At most
-  `QORE_MAX_EXCEPTIONS` levels are read, and the function does not hold a level above the limit.  `err`, `desc` and
-  `arg` only get a reference, as with `throw`.
+  call.  So `qore_set_exception_chain()` and `makeFromInfo()` read the value as it is and take no references or copies
+  for that; the arguments of the call hold it.  A weak reference in the value to a hash or a list of the same value
+  designates the copy after the call's copies.  No other thread has that reference before the function returns, and the
+  exception keeps none of these hashes and lists but the entries of the call stacks: the store of an entry in the
+  exception's own list copies one that is designated (`qore_store_needs_scan()`), and any other costs one reference.
+  At most `QORE_MAX_EXCEPTIONS` levels are read.  `err`, `desc` and `arg` only get a reference, as with `throw`.
 - **The error that a constant keeps** (`ConstantInitFailure`) has the location of the constant if the error has none.
   That location is a real one, also if the error was made from a hash.  This view shows it only if the Program that
   declares the constant is seen as well (`entered_pid`), and never if the error was raised in code of another Program

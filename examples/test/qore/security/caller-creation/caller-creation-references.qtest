@@ -357,12 +357,10 @@ object sub call_runner(Runner r, code c, string how) {
     }
 
     #! the Program that created the reference is deleted before the call
-    /** A closure cannot be called then, nor a reference to a method of a builtin class; a reference to a method of a
-        class with an overload runs in the Program of the class: no code owns the object, not the code that calls the
-        reference either, and a sandbox governs it if one governed the creator or governs the caller.  The object of a
-        creator that a sandbox governed has an owner that is not known, so that it cannot be transferred; none is
-        recorded if the reference was created before the sandbox was set and trusted code calls it, as the object has
-        no provenance then.
+    /** A closure cannot be called then, nor a reference to a method of a builtin class, nor any reference that a
+        sandboxed Program created (qore#9709); a reference of a Program without a sandbox to a method of a class with an
+        overload runs in the Program of the class: no code owns the object, not the code that calls the reference
+        either, and a sandbox governs it if one governs the caller.
     */
     deletedCreatorTest(string kind) {
         hash<string, string> expected;
@@ -390,10 +388,8 @@ object sub call_runner(Runner r, code c, string how) {
                         } catch (hash<ExceptionInfo> ex) {
                             actual{label} = ex.err;
                         }
-                        if (cls =~ /^Overload/ && how =~ /reference/) {
-                            bool sandboxed = creator != "trusted";
-                            expected{label} = stateText(sandboxed || Callers{caller})
-                                + (creator == "tenant" || (sandboxed && Callers{caller}) ? ", owner recorded" : "");
+                        if (cls =~ /^Overload/ && how =~ /reference/ && creator == "trusted") {
+                            expected{label} = stateText(Callers{caller});
                         } else {
                             expected{label} = "PROGRAM-ERROR";
                         }
@@ -426,7 +422,7 @@ object sub call_runner(Runner r, code c, string how) {
 
     #! another thread deletes the Program that created the reference
     /** Until its deletion refuses new calls, its code owns the object.  Then no code does, although the Program still
-        exists, as a thread runs in it.
+        exists, as a thread runs in it; if it is sandboxed, the reference is refused then (qore#9709).
     */
     teardownTest(string kind) {
         if (!Option::HAVE_LIBRARY_DEBUGGING) {
@@ -490,7 +486,11 @@ object sub call_runner(Runner r, code c, string how) {
             foreach string how in (hows) {
                 foreach string caller in ("other trusted", "A", "B") {
                     string label = sprintf("%s: called by %s, creator sandboxed: %y", how, caller, sandboxed);
-                    assertEq(stateText(sandboxed || Callers{caller}), state(callCode(caller, codes{how}, how)), label);
+                    if (sandboxed) {
+                        assertThrows("PROGRAM-ERROR", \callCode(), (caller, codes{how}, how), label);
+                    } else {
+                        assertEq(stateText(Callers{caller}), state(callCode(caller, codes{how}, how)), label);
+                    }
                 }
             }
             assertEq(2, threads.getCount(), "the Program is still being deleted");
@@ -510,12 +510,19 @@ object sub call_runner(Runner r, code c, string how) {
         Queue created();
         Counter threads();
         Counter deleted();
-        # resets the count of the waits
-        call_function("dbg_hold_batch_collection", "");
+        call_function("dbg_hold_program_teardown", p);
         call_function("dbg_hold_program_entry", p);
         on_exit {
             # also if a check fails: a hold that no thread has reached is disarmed, and a held thread goes on
             call_function("dbg_continue_program_entry", TeardownTimeout);
+            try {
+                call_function("dbg_continue_program_teardown", TeardownTimeout);
+            } catch (hash<ExceptionInfo> ex) {
+                # the deletion was not held (any more)
+                if (ex.err != "DBG-ARGUMENT-ERROR") {
+                    rethrow;
+                }
+            }
             threads.waitForZero();
         }
         threads.inc();
@@ -541,11 +548,14 @@ object sub call_runner(Runner r, code c, string how) {
                 delete p;
             }();
         }
-        # this returns as soon as the deletion waits; only a deletion that does not wait takes the whole time
-        bool waits = call_function("dbg_wait_teardown_compile_hold", TeardownTimeout);
+        # the call has entered the Program, as a call of its closure does: the deletion waits until it has left it; this
+        # returns as soon as the deletion waits
+        bool waits = call_function("dbg_wait_program_teardown_waiting", TeardownTimeout);
         int pending = deleted.getCount();
         assertTrue(call_function("dbg_continue_program_entry", TeardownTimeout), "the creation goes on");
         auto o = created.get();
+        assertTrue(call_function("dbg_wait_program_teardown_held", TeardownTimeout), "the deletion goes on");
+        assertTrue(call_function("dbg_continue_program_teardown", TeardownTimeout), "the deletion ends");
         deleted.waitForZero();
         assertTrue(waits, "the deletion waits for the creation");
         assertEq(1, pending, "the Program is not deleted while the object is created");

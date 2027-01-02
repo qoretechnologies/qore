@@ -1,0 +1,98 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# test-exec-mode: children - its checks run in child processes that set their own execution modes
+
+# Copyright 2026 Qore Technologies, s.r.o.
+
+%modern
+%no-child-restrictions
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+%requires ../../TestInterpreter.qm
+%requires FsUtil
+%requires ../../ExecModeHarness.qm
+
+%exec-class ReferenceOperatorsTest
+
+#! operators through a reference with a target type, when the value that the reference names has another type
+/** Other code can give the lvalue that a reference names a value of another type after the reference was made, if the
+    lvalue has a wider type.  The operators += -= ++ and -- through a \c reference<int>, and / == != < <= > and >=
+    through a \c reference<int> or a \c reference<float>, convert the value and make the operation of the declared
+    type; == and != do so through a \c reference<bool>, too.  Beside a row is its twin, the same code with the type
+    \c reference<auto>, where the value decides.  Each program has the same output in every mode.
+
+    - \c assignments.q: += -= ++ and --, with their own value and as statements, and *= and /=, which take the value as
+      it is
+    - \c members.q: the same on the member of a hashdecl behind a reference, and through a class member that is declared
+      as a reference
+    - \c member-names.q: the operators on a class member that is declared as a reference and read by its bare name, also
+      if it is inherited or read in a closure, and on the other ways to name such a reference
+    - \c member-assignments.q: += and -= on members that are declared as a reference to auto, to an or-nothing type, to
+      a union or without a target type, where the value decides
+    - \c comparisons.q: division and the comparisons
+    - \c buffers.q: == and != with a buffer behind the reference, whose elements are compared
+
+    The programs are in \c reference-operators/.
+*/
+class ReferenceOperatorsTest inherits QUnit::Test {
+    private {
+        string qore_bin = TestInterpreter::qore_interpreter();
+        string dir = get_script_dir() + "/reference-operators";
+
+        #! the programs; the output of each is in its .expected file
+        const Programs = ("assignments", "members", "member-names", "member-assignments", "comparisons",
+            "buffers");
+    }
+
+    constructor() : QUnit::Test("ReferenceOperatorsTest", "1.0", \ARGV) {
+        foreach string name in (Programs) {
+            addTestCase(name + " in the AST interpreter", \testAst(), (name,));
+            addTestCase(name + " in the ir, jit and tiered modes", \testModes(), (name,));
+        }
+        addTestCase("qcc executables", \testCompiled());
+        set_return_value(main());
+    }
+
+    private string expected(string name) {
+        return ReadOnlyFile::readTextFile(sprintf("%s/%s.expected", dir, name));
+    }
+
+    private string getCommand(string name, string mode) {
+        return sprintf("%s -b --enable-debug --exec-mode=%s %s/%s.q", qore_bin, mode, dir, name);
+    }
+
+    testAst(string name) {
+        assertEq(expected(name), ExecModeHarness::run_stdout(getCommand(name, "ast")), name + " ast");
+    }
+
+    testModes(string name) {
+        foreach string mode in (("ir", "jit", "tiered")) {
+            assertEq(expected(name), ExecModeHarness::run_stdout(getCommand(name, mode)), name + " " + mode);
+        }
+        assertEq(expected(name), ExecModeHarness::run_ir_tier_stdout(getCommand(name, "tiered")),
+            name + " IR tier");
+    }
+
+    testCompiled() {
+        string qcc_bin = TestInterpreter::require_qcc_compiler();
+        TmpDir tmp("qore-reference-operators-");
+        foreach string name in (Programs) {
+            foreach string opt in (("0", "3")) {
+                string exe = sprintf("%s/%s-O%s", tmp.path, name, opt);
+                hash<ExecModeHarness::ModeRunResult> res = ExecModeHarness::run_command(sprintf("%s -O%s -o %s "
+                    "%s/%s.q", qcc_bin, opt, exe, dir, name));
+                assertEq(0, res.rc, sprintf("%s -O%s: qcc compiles the program: %s", name, opt, res.out));
+                if (res.rc || !is_file(exe)) {
+                    continue;
+                }
+                # -b must be the first argument of a compiled program
+                res = ExecModeHarness::run_command(exe + " -b --enable-debug");
+                assertEq(0, res.rc, sprintf("%s -O%s: exit status (output: %y)", name, opt, res.out));
+                assertEq(expected(name), res.stdout, sprintf("%s -O%s", name, opt));
+                # the native compilation trace and the module loader's warnings are not output of the program
+                assertEq("", res.stderr, sprintf("%s -O%s: stderr", name, opt));
+            }
+        }
+    }
+}

@@ -1,0 +1,26 @@
+# -*- mode: qore; indent-tabs-mode: nil -*-
+
+# Copyright 2026 Qore Technologies, s.r.o.
+
+%modern
+
+module AotGenericHashValueModule {
+    version = "1.0";
+    desc = "constant hash values of hashdecls with type arguments; see aot-generic-hash-value.qtest";
+    author = "Qore Technologies, s.r.o.";
+    url = "https://qore.org";
+    license = "MIT";
+}
+
+public hashdecl ModuleBox<T> {
+    T v;
+}
+
+const Values = {
+    "first": new hash<ModuleBox<int>>({"v": 5}),
+    "second": new hash<ModuleBox<StatInfo>>({"v": <StatInfo>{"size": 6}}),
+};
+
+public hash<auto> sub aot_generic_values() {
+    return Values;
+}

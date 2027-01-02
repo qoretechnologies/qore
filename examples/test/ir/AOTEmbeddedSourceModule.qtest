@@ -60,6 +60,13 @@ class AOTEmbeddedSourceModuleTest inherits QUnit::Test {
         addTestCase("a module that an embedded module loads by a relative path is embedded too",
             \testNestedRelativeModule());
 
+        addTestCase("qcc --dump-info names the contained modules", \testContainedList());
+        addTestCase("a module that a module directory links to is loaded by its name", \testLinkedModule());
+        addTestCase("a contained module is not loaded a second time", \testOneCopy());
+        addTestCase("a module required by its name is loaded once", \testNamedModule());
+        addTestCase("a module loaded by its name requires a contained module", \testRequiredByNamedModule());
+        addTestCase("a declaration that the contained module does not have is not found", \testNotFound());
+
         set_return_value(main());
     }
 
@@ -255,5 +262,410 @@ printf(\"%%d %%d\\n\", c.run(10), AesmCalc::twice(3));
 
         assertEq("31 6\n", compileRunAndCompare(tmp.path, script, "class methods"),
             "static and instance methods of an embedded module's class both run");
+    }
+
+    #! returns the source of a module with a function that returns its name and what the module that it requires returns
+    private string chainModule(string name, *string next) {
+        return sprintf("%%modern
+%s
+module %s {
+    version = \"1.0\";
+    desc = \"embedded source module regression: a module of a chain\";
+    author = \"Qore\";
+    license = \"MIT\";
+}
+
+public namespace %s {
+    public string sub %s_name() {
+        return \"%s\"%s;
+    }
+}
+", next ? sprintf("%%requires ./%s.qm", next) : "", name, name, name.lwr(), name,
+            next ? sprintf(" + \" \" + %s_name()", next.lwr()) : "");
+    }
+
+    #! returns the source of a module as chainModule() does that requires another module by its name
+    private string requiringModule(string name, string required) {
+        return replace(chainModule(name), "%modern\n", "%modern\n%requires " + required + "\n");
+    }
+
+    #! returns the source of a module as chainModule() does that uses another module if it is available
+    private string optionalModule(string name, string used) {
+        return replace(replace(chainModule(name), "%modern\n", "%modern\n%try-module " + used
+            + "\n%define NO_USED_MODULE\n%endtry\n"), "        return \"" + name + "\";", "%ifdef NO_USED_MODULE
+        return \"" + name + "\";
+%else
+        return \"" + name + " with \" + " + used.lwr() + "_name();
+%endif");
+    }
+
+    #! checks the names of the contained modules, sorted, and the output of the executable without the module files
+    private checkContained(string dir, string script, list<string> names, string expected, string qcc_opts = "") {
+        string exe = dir + "/aot-exe";
+        string out = run(sprintf("%s %s -O0 %s -o %s %s", env, TestInterpreter::require_qcc_compiler(), qcc_opts, exe,
+            script));
+        assertTrue(is_file(exe), "qcc produced an executable: " + out);
+        out = run(sprintf("%s %s --dump-info %s", env, TestInterpreter::require_qcc_compiler(), exe));
+        string list_text = names
+            ? "    contained modules:\n" + (foldl $1 + $2, (map "      " + $1 + "\n", names))
+            : "    contained modules: (none)\n";
+        assertTrue(out.find(list_text) >= 0, sprintf("contained modules %y: %s", names, out));
+        # the next line is not another name
+        assertTrue(out.find(list_text + "      ") < 0, sprintf("only %y: %s", names, out));
+        if (is_dir(dir + "/lib")) {
+            rename(dir + "/lib", dir + "/away");
+        }
+        assertEq(expected, run(sprintf("%s %s", env, exe)), sprintf("output with %y", names));
+    }
+
+    testContainedList() {
+        {
+            TmpDir tmp("qore-aot-contained-none-");
+            string script = writeFile(tmp.path + "/run.q", "%modern
+printf(\"no module\\n\");
+");
+            checkContained(tmp.path, script, (), "no module\n");
+        }
+        {
+            TmpDir tmp("qore-aot-contained-path-");
+            mkdir(tmp.path + "/lib");
+            string qm = writeFile(tmp.path + "/lib/AesmOne.qm", chainModule("AesmOne"));
+            string script = writeFile(tmp.path + "/run.q", "%modern
+printf(\"%s\\n\", aesmone_name());
+");
+            checkContained(tmp.path, script, ("AesmOne",), "AesmOne\n", "-l " + qm);
+        }
+        {
+            # the modules that a contained module requires in the same way are contained, too, over two levels
+            TmpDir tmp("qore-aot-contained-chain-");
+            mkdir(tmp.path + "/lib");
+            string qm = writeFile(tmp.path + "/lib/AesmTop.qm", chainModule("AesmTop", "AesmMid"));
+            writeFile(tmp.path + "/lib/AesmMid.qm", chainModule("AesmMid", "AesmLow"));
+            writeFile(tmp.path + "/lib/AesmLow.qm", chainModule("AesmLow"));
+            string script = writeFile(tmp.path + "/run.q", sprintf("%%modern
+%%requires %s
+printf(\"%%s\\n\", aesmtop_name());
+", qm));
+            checkContained(tmp.path, script, ("AesmLow", "AesmMid", "AesmTop"), "AesmTop AesmMid AesmLow\n");
+        }
+    }
+
+    #! a module directory can have a link to the file or to the directory of a module (ex: in a source tree)
+    testLinkedModule() {
+        foreach bool separated in ((False, True)) {
+            TmpDir tmp("qore-aot-contained-link-");
+            mkdir(tmp.path + "/real");
+            mkdir(tmp.path + "/mods");
+            if (separated) {
+                mkdir(tmp.path + "/real/AesmLink");
+                writeFile(tmp.path + "/real/AesmLink/AesmLink.qm", chainModule("AesmLink"));
+                symlink(tmp.path + "/real/AesmLink", tmp.path + "/mods/AesmLink");
+            } else {
+                writeFile(tmp.path + "/real/AesmLink.qm", chainModule("AesmLink"));
+                symlink(tmp.path + "/real/AesmLink.qm", tmp.path + "/mods/AesmLink.qm");
+            }
+            string script = writeFile(tmp.path + "/run.q", "%modern
+%requires AesmLink
+printf(\"%s\\n\", aesmlink_name());
+");
+            string label = separated ? "separated" : "file";
+            string menv = env + " QORE_MODULE_DIR=" + tmp.path + "/mods";
+            string exe = tmp.path + "/aot-exe";
+            string out = run(sprintf("%s %s -O0 -o %s %s", menv, TestInterpreter::require_qcc_compiler(), exe, script));
+            assertTrue(is_file(exe), label + ": qcc produced an executable: " + out);
+            out = run(sprintf("%s %s --dump-info %s", menv, TestInterpreter::require_qcc_compiler(), exe));
+            assertTrue(out.find("    contained modules: (none)\n") >= 0, label + ": " + out);
+            assertRegex("    dependencies:\n(      [^\n]+\n)*      AesmLink\n", out, label);
+            assertEq("AesmLink\n", run(sprintf("%s %s", menv, exe)), label + ": loaded by its name");
+            rename(tmp.path + "/mods", tmp.path + "/away");
+            hash<ModeRunResult> r = ExecModeHarness::run_command(sprintf("%s %s", menv, exe));
+            assertEq("", r.stdout, label + ": the module is not in the executable");
+            assertTrue(r.stderr.find("requires module 'AesmLink', which could not be loaded") >= 0,
+                label + ": " + r.stderr);
+        }
+    }
+
+    #! The executable refuses to load a module that was compiled into it, and goes on with its declarations
+    /** The file of the contained module is loaded directly, by a module that requires it, and by the code of another
+        Program, also of one that is restricted from external information, whose error names no directory, and with
+        Program::loadModule(), after which the Program stays usable; the
+        interpreter loads the module once in each case.  Nothing is registered by a load that is refused: another module
+        can be loaded after it.
+    */
+    testOneCopy() {
+        TmpDir tmp("qore-aot-embedded-source-copy-");
+        string qm = writeFile(tmp.path + "/AesmCopy.qm", "%modern
+module AesmCopy {
+    version = \"1.0\";
+    desc = \"embedded source module regression: a module with state\";
+    author = \"Qore\";
+    license = \"MIT\";
+}
+
+public namespace AesmCopy {
+    public class AesmState {
+        public {
+            static int count = 0;
+        }
+        static int get() {
+            return count;
+        }
+        static nothing add(int n) {
+            count += n;
+        }
+        int read() {
+            return count;
+        }
+    }
+    public int sub aesm_count() {
+        return AesmState::count;
+    }
+}
+");
+        string user = writeFile(tmp.path + "/AesmCopyUser.qm", "%modern
+%requires ./AesmCopy.qm
+module AesmCopyUser {
+    version = \"1.0\";
+    desc = \"embedded source module regression: a module loaded at run time\";
+    author = \"Qore\";
+    license = \"MIT\";
+}
+
+public namespace AesmCopyUser {
+    public string sub aesm_user() {
+        return AesmState::get().typeCode() == NT_INT ? \"loaded\" : \"not loaded\";
+    }
+}
+");
+        string other = writeFile(tmp.path + "/AesmOther.qm", chainModule("AesmOther"));
+        string script = writeFile(tmp.path + "/run.q", sprintf("%%modern
+%%requires %s
+const Dir = \"%s\";
+nothing sub check() {
+    AesmState::count = 5;
+    AesmState::add(2);
+    AesmState o();
+    code get = \\AesmState::get();
+    auto any = o;
+    printf(\"%%y\\n\", (AesmState::count, AesmState::get(), o.read(), get(), aesm_count()));
+    printf(\"%%y\\n\", (any instanceof AesmState, cast<AesmState>(any).read(), o.className()));
+}
+sub load(string label, code c) {
+    try {
+        c();
+        printf(\"%%s: loaded\\n\", label);
+    } catch (hash<ExceptionInfo> ex) {
+        bool refused = False;
+        bool dir = False;
+        *hash<ExceptionInfo> e = ex;
+        while (e) {
+            if (e.desc.find(Dir) >= 0) {
+                dir = True;
+            }
+            if (e.desc =~ /module 'AesmCopy' cannot be loaded: it was compiled into the executable/) {
+                refused = True;
+            }
+            e = e.next;
+        }
+        printf(\"%%s: %%s%%s\\n\", label, refused ? \"refused\" : ex.err + \": \" + ex.desc,
+            label == \"restricted\" && dir ? \", with a directory\" : \"\");
+    }
+}
+load(\"file\", sub () { load_module(\"%s\"); });
+load(\"user\", sub () { load_module(\"%s\"); call_function(\"aesm_user\"); });
+load(\"other\", sub () { load_module(\"%s\"); call_function(\"aesmother_name\"); });
+foreach hash<auto> i in ((
+    {\"label\": \"Program\", \"po\": 0},
+    {\"label\": \"restricted\", \"po\": PO_NO_EXTERNAL_INFO},
+)) {
+    load(i.label, sub () {
+        Program p(PO_NEW_STYLE | i.po);
+        p.parse(\"%%requires %s\\nint sub get() { return AesmState::get(); }\", \"child\");
+        p.callFunction(\"get\");
+    });
+}
+# the Program whose load is refused stays usable
+Program child(PO_NEW_STYLE);
+load(\"child\", sub () { child.loadModule(\"%s\"); });
+child.parse(\"string sub get() { return \\\"usable\\\"; }\", \"child\");
+printf(\"%%s\\n\", child.callFunction(\"get\"));
+load(\"user again\", sub () { load_module(\"%s\"); call_function(\"aesm_user\"); });
+check();
+", qm, tmp.path, qm, user, other, qm, qm, user));
+
+        string values = "[7, 7, 7, 7, 7]\n[True, 7, \"AesmState\"]\n";
+        string expected = "file: loaded\nuser: loaded\nother: loaded\nProgram: loaded\nrestricted: loaded\n"
+            "child: loaded\nusable\nuser again: loaded\n" + values;
+        string expected_compiled = "file: refused\nuser: refused\nother: loaded\nProgram: refused\n"
+            "restricted: refused\nchild: refused\nusable\nuser again: refused\n" + values;
+        foreach string mode in (("ast", "ir", "jit", "tiered")) {
+            assertEq(expected, run(sprintf("%s %s -b --enable-debug --exec-mode=%s %s", env, qore_bin, mode, script)),
+                mode);
+        }
+        string qcc_bin = TestInterpreter::require_qcc_compiler();
+        foreach string opt in (("-O0", "-O3")) {
+            string exe = tmp.path + "/aot-exe" + opt;
+            string out = run(sprintf("%s %s %s -o %s %s", env, qcc_bin, opt, exe, script));
+            assertTrue(is_file(exe), opt + ": qcc produced an executable: " + out);
+            assertEq(expected_compiled, run(sprintf("%s %s -b --enable-debug", env, exe)), "qcc " + opt);
+        }
+    }
+
+    #! A module that the executable requires by its name is loaded once, also if other code requires it later
+    testNamedModule() {
+        TmpDir tmp("qore-aot-named-module-");
+        mkdir(tmp.path + "/mods");
+        writeFile(tmp.path + "/mods/AesmNamed.qm", "%modern
+module AesmNamed {
+    version = \"1.0\";
+    desc = \"embedded source module regression: a module in a module directory\";
+    author = \"Qore\";
+    license = \"MIT\";
+}
+
+public class AesmNamedState {
+    public {
+        static int count = 0;
+    }
+}
+");
+        writeFile(tmp.path + "/mods/AesmNamedUser.qm", "%modern
+%requires AesmNamed
+module AesmNamedUser {
+    version = \"1.0\";
+    desc = \"embedded source module regression: a module loaded at run time\";
+    author = \"Qore\";
+    license = \"MIT\";
+}
+
+public int sub aesm_named_add() {
+    return ++AesmNamedState::count;
+}
+");
+        string script = writeFile(tmp.path + "/run.q", "%modern
+%requires AesmNamed
+AesmNamedState::count = 5;
+load_module(\"AesmNamedUser\");
+printf(\"%y %y\\n\", call_function(\"aesm_named_add\"), AesmNamedState::count);
+Program p(PO_NEW_STYLE);
+p.parse(\"%requires AesmNamed\\nint sub add() { return ++AesmNamedState::count; }\", \"child\");
+printf(\"%y %y\\n\", p.callFunction(\"add\"), AesmNamedState::count);
+");
+        string menv = env + " QORE_MODULE_DIR=" + tmp.path + "/mods";
+        string expected = "6 6\n7 7\n";
+        assertEq(expected, run(sprintf("%s %s -b --enable-debug --exec-mode=ast %s", menv, qore_bin, script)), "ast");
+        foreach string opt in (("-O0", "-O3")) {
+            string exe = tmp.path + "/aot-exe" + opt;
+            string out = run(sprintf("%s %s %s -o %s %s", menv, TestInterpreter::require_qcc_compiler(), opt, exe,
+                script));
+            assertTrue(is_file(exe), opt + ": qcc produced an executable: " + out);
+            assertEq(expected, run(sprintf("%s %s -b --enable-debug", menv, exe)), "qcc " + opt);
+        }
+    }
+
+    #! A module that the executable loads by its name requires a module that would be compiled into the executable
+    /** The interpreter loads the second module once; the executable would have two copies of it, so qcc refuses the
+        program, also if the requirement is an indirect one; an executable that finds another version of the first
+        module when it starts, which requires the second, fails with an error that names both
+    */
+    testRequiredByNamedModule() {
+        TmpDir tmp("qore-aot-embedded-source-named-");
+        mkdir(tmp.path + "/mods");
+        writeFile(tmp.path + "/AesmInner.qm", chainModule("AesmInner"));
+        string script = writeFile(tmp.path + "/run.q", "%modern
+%requires ./AesmInner.qm
+%requires AesmOuter
+printf(\"%s %s\\n\", AesmInner::aesminner_name(), AesmOuter::aesmouter_name());
+");
+        string menv = env + " QORE_MODULE_DIR=" + tmp.path + "/mods";
+        string qcc = sprintf("%s %s -O0 -o %s/", menv, TestInterpreter::require_qcc_compiler(), tmp.path);
+        string outer = tmp.path + "/mods/AesmOuter.qm";
+
+        # without the requirement
+        writeFile(outer, chainModule("AesmOuter"));
+        string out = run(sprintf("%sexe %s", qcc, script));
+        string exe = tmp.path + "/exe";
+        assertTrue(is_file(exe), "qcc produced an executable: " + out);
+        assertEq("AesmInner AesmOuter\n", run(sprintf("%s %s -b --enable-debug", menv, exe)), "without it");
+
+        # with it: directly, and through another module
+        writeFile(tmp.path + "/mods/AesmMiddle.qm", requiringModule("AesmMiddle", "AesmInner"));
+        foreach hash<auto> i in ((
+            {"label": "indirect", "name": "AesmMiddle", "src": requiringModule("AesmOuter", "AesmMiddle")},
+            {"label": "direct", "name": "AesmOuter", "src": requiringModule("AesmOuter", "AesmInner")},
+        )) {
+            writeFile(outer, i.src);
+            assertEq("AesmInner AesmOuter\n", run(sprintf("%s %s -b --enable-debug --exec-mode=ast %s", menv, qore_bin,
+                script)), i.label + ": ast");
+            out = run(sprintf("%s%s %s", qcc, i.label, script));
+            assertFalse(is_file(tmp.path + "/" + i.label), i.label + ": qcc produced no executable");
+            assertTrue(out.find("module '" + i.name + "', which the executable loads when it starts, requires module "
+                "'AesmInner'") >= 0, i.label + ": qcc names both modules: " + out);
+        }
+
+        # the module that is loaded by its name is a compiled one
+        string qmod = tmp.path + "/mods/AesmOuter.qmod";
+        string compile_qmod = sprintf("%s QORE_MODULE_DIR=%s %s -O0 -m -o %s %s", env, tmp.path,
+            TestInterpreter::require_qcc_compiler(), qmod, outer);
+        out = run(compile_qmod);
+        assertTrue(is_file(qmod), "qcc produced a module: " + out);
+        out = run(sprintf("%sbinary %s", qcc, script));
+        assertFalse(is_file(tmp.path + "/binary"), "compiled module: qcc produced no executable");
+        assertTrue(out.find("module 'AesmOuter', which the executable loads when it starts, requires module "
+            "'AesmInner'") >= 0, "compiled module: qcc names both modules: " + out);
+        unlink(qmod);
+
+        # a requirement that is optional does not stop qcc: the program runs with the fallback code of the module, also
+        # if the module was compiled with the other one, as it is loaded from its source then
+        writeFile(outer, optionalModule("AesmOuter", "AesmInner"));
+        assertEq("AesmInner AesmOuter with AesmInner\n", run(sprintf("%s %s -b --enable-debug --exec-mode=ast %s", menv,
+            qore_bin, script)), "optional: ast");
+        foreach string label in (("source", "binary")) {
+            if (label == "binary") {
+                out = run(compile_qmod);
+                assertTrue(is_file(qmod), "qcc produced a module: " + out);
+            }
+            out = run(sprintf("%soptional-%s %s", qcc, label, script));
+            assertTrue(is_file(tmp.path + "/optional-" + label), label + ": qcc produced an executable: " + out);
+            hash<ExecModeHarness::ModeRunResult> r = ExecModeHarness::run_command(sprintf(
+                "%s %s/optional-%s -b --enable-debug", menv, tmp.path, label));
+            assertEq("AesmInner AesmOuter\n", r.stdout, label + ": the fallback code: " + r.stderr);
+        }
+        unlink(qmod);
+
+        # nor does a requirement that the module makes only if the optional one is available
+        string dependent = replace(optionalModule("AesmOuter", "AesmInner"), "%endtry\n",
+            "%endtry\n%ifndef NO_USED_MODULE\n%requires AesmMiddle\n%endif\n");
+        writeFile(outer, dependent);
+        assertEq("AesmInner AesmOuter with AesmInner\n", run(sprintf("%s %s -b --enable-debug --exec-mode=ast %s", menv,
+            qore_bin, script)), "dependent: ast");
+        out = run(sprintf("%sdependent %s", qcc, script));
+        assertTrue(is_file(tmp.path + "/dependent"), "dependent: qcc produced an executable: " + out);
+        assertEq("AesmInner AesmOuter\n", run(sprintf("%s %s/dependent -b --enable-debug", menv, tmp.path)),
+            "dependent: the fallback code");
+        writeFile(outer, requiringModule("AesmOuter", "AesmInner"));
+
+        # the executable compiled without the requirement does not start, and names both modules
+        out = run(sprintf("%s %s -b --enable-debug", menv, exe));
+        assertFalse(out.find("AesmInner AesmOuter\n") >= 0, "the program did not run: " + out);
+        assertTrue(out.find("requires module 'AesmOuter'") >= 0, "the module that is required: " + out);
+        assertTrue(out.find("module 'AesmInner' cannot be loaded: it was compiled into the executable") >= 0,
+            "the module that is contained: " + out);
+        assertTrue(out.find("replace or remove the module that requires it") >= 0, "what the user can do: " + out);
+    }
+
+    testNotFound() {
+        if (!HAVE_LIBRARY_DEBUGGING) {
+            testSkip("dbg_aot_contained_module_lookup() is only available in debug builds");
+        }
+        Program p(PO_NEW_STYLE);
+        p.parse("namespace AesmOwn { class AesmValue {} int sub aesm_f() { return 1; } }", "own");
+        code lookup = auto sub (string path, *string function) {
+            return call_function("dbg_aot_contained_module_lookup", p, "AesmOwn", path, function);
+        };
+        assertEq("::AesmOwn::AesmValue", lookup("AesmOwn::AesmValue"), "a class of the contained module");
+        assertEq("function", lookup("AesmOwn", "aesm_f"), "a function of the contained module");
+        assertNothing(lookup("AesmOwn::AesmOther"), "a class that it does not have");
+        assertNothing(lookup("AesmOwn", "aesm_other"), "a function that it does not have");
     }
 }
