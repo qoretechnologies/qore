@@ -392,7 +392,7 @@ class ChannelForkTest inherits QUnit::Test {
         @param ended set to True if one of them is the end of the stream
     */
     private static string getBody(list<auto> values, *reference<bool> ended) {
-        string rv;
+        string rv = "";
         foreach auto v in (values) {
             if (v.error || v.err) {
                 throw "STREAM-ERROR", sprintf("%y", v);

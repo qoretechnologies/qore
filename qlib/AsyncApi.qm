@@ -152,7 +152,7 @@ module AsyncApi {
       accepts every value and \c false none; before, only \c additionalProperties and \c not could have them
     - the headers of a message are checked as one object: before, each value was checked with the schema of all
       headers, so that a schema with the type \c object refused every message with a header, and missing headers were
-      not found, also if the message has no headers at all (see @ref asyncapi_headers)
+      not found; those of an operation also if there are no headers at all (see @ref asyncapi_headers)
     - getChannelNames() and getOperationIds() return empty lists when a document has no channels or operations
     - percent-encoded text in a \c "$ref" is decoded; a \c "%" in a name is written \c "%25"
     - the references in a generated document name a message also if its name has a \c "/", \c "~" or \c "%"
@@ -501,8 +501,9 @@ wsc.setAsyncApiValidator(asyncapi, "myChannel");
 
     @section asyncapi_headers Message Headers
     The headers given with a message are checked together with the \c headers schema of the message, including
-    \c required and \c additionalProperties.  A caller that gives no headers, such as the WebSocket classes, is not
-    checked.
+    \c required and \c additionalProperties.  The methods of @ref AsyncApi::AsyncApi3Schema "AsyncApi3Schema" do not
+    check missing headers, as the WebSocket classes have none to give; those of
+    @ref AsyncApi::OperationObject "OperationObject" do, unless \a check_missing_headers is @ref False.
     - names: a header given as \c "x-request-id" is checked as the \c "X-Request-ID" of the schema, and errors name it
       as the schema does.  For protocols whose header names depend on case (such as Kafka, AMQP, MQTT and NATS), only
       the exact name matches; the protocol is that of the message's bindings or, without them, of the document's
@@ -1942,6 +1943,8 @@ public class OperationObject inherits ObjectBase {
         @param raw_text_frame @ref True if the message is the text of a frame that was not parsed
         @param received if the message was received: it is checked as it is on the wire and not changed (since
         AsyncApi 1.13)
+        @param check_missing_headers if @ref False, a message without any headers is not checked with the schema of
+        its headers, for callers that cannot give headers (since AsyncApi 1.15)
 
         @throw SCHEMA-VALIDATION-ERROR if the message matches no schema or more than one schema
 
@@ -1949,8 +1952,8 @@ public class OperationObject inherits ObjectBase {
         @see validateMessageAndGetSchema()
     */
     validateMessage(reference<auto> msg, reference<hash<auto>> headers, bool raw_text_frame = False,
-            bool received = False) {
-        validateMessageAndGetSchema(\msg, \headers, raw_text_frame, received);
+            bool received = False, bool check_missing_headers = True) {
+        validateMessageAndGetSchema(\msg, \headers, raw_text_frame, received, check_missing_headers);
     }
 
     #! Validates a message and returns its unique matching message schema
@@ -1961,6 +1964,8 @@ public class OperationObject inherits ObjectBase {
         candidate message's \c contentType and payload schema without replacing the wire text
         @param received if the message was received: it is checked as it is on the wire and not changed (since
         AsyncApi 1.13)
+        @param check_missing_headers if @ref False, a message without any headers is not checked with the schema of
+        its headers, for callers that cannot give headers (since AsyncApi 1.15)
 
         @return the matching message schema, or NOTHING if the operation has no messages
 
@@ -1977,7 +1982,7 @@ hash<auto> headers = {};
         @endcode
     */
     *MessageObject validateMessageAndGetSchema(reference<auto> msg, reference<hash<auto>> headers,
-            bool raw_text_frame = False, bool received = False) {
+            bool raw_text_frame = False, bool received = False, bool check_missing_headers = True) {
         if (!messages) {
             return;
         }
@@ -2007,7 +2012,7 @@ hash<auto> headers = {};
                     }
                     payloadEx = ex;
                 }
-                if (msgSchema.headers) {
+                if (msgSchema.headers && (candidateHeaders || check_missing_headers)) {
                     hash<auto> check_headers = candidateHeaders ?? {};
                     msgSchema.validateHeaders(channelName ?? "", operationId ?? "", \check_headers, received);
                     if (exists candidateHeaders) {
@@ -3853,7 +3858,8 @@ public class AsyncApi3Schema inherits ObjectBase, Logger::LoggerWrapper, Qore::S
         foreach hash<auto> op in (operations.pairIterator()) {
             if (op.value.channelName == channel && op.value.action == action) {
                 try {
-                    op.value.validateMessage(\msg, \headers, raw_text_frame, received);
+                    # a WebSocket message has no headers
+                    op.value.validateMessage(\msg, \headers, raw_text_frame, received, False);
                     return;
                 } catch (hash<ExceptionInfo> ex) {
                     # a check that was ended or that failed says nothing about the message

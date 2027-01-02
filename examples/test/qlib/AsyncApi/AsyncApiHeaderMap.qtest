@@ -85,6 +85,14 @@ class AsyncApiHeaderMapTest inherits QUnit::Test {
         *hash<auto> headers;
         assertThrows(Invalid, sub () { api.getOperation("publish").validateMessage(\body, \headers); });
         assertNothing(headers);
+        # a caller that cannot give headers
+        api.getOperation("publish").validateMessage(\body, \headers, False, False, False);
+        assertNothing(headers);
+        # given headers are always checked
+        headers = {"region": 3};
+        assertThrows(Invalid, sub () {
+            api.getOperation("publish").validateMessage(\body, \headers, False, False, False);
+        });
     }
 
     implicitTest() {
