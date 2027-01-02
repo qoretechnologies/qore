@@ -1,0 +1,278 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+
+/*  SharedTokenBudget.qtest Copyright 2026 Qore Technologies, s.r.o.
+
+    Permission is hereby granted, free of charge, to any person obtaining a
+    copy of this software and associated documentation files (the "Software"),
+    to deal in the Software without restriction, including without limitation
+    the rights to use, copy, modify, merge, publish, distribute, sublicense,
+    and/or sell copies of the Software, and to permit persons to whom the
+    Software is furnished to do so, subject to the following conditions:
+
+    The above copyright notice and this permission notice shall be included in
+    all copies or substantial portions of the Software.
+
+    THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+    IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+    FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+    AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+    LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING
+    FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
+    DEALINGS IN THE SOFTWARE.
+*/
+
+%modern
+%enable-all-warnings
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+%requires json
+%requires QoreLlmUtils
+%requires QoreAgentStrategies
+
+%exec-class SharedTokenBudgetTest
+
+class ScriptedLlm inherits QoreLlmUtils::LlmBackend {
+    public {
+        int complete_calls = 0;
+        int chat_calls = 0;
+    }
+
+    private {
+        list<hash<auto>> complete_queue;
+        list<hash<auto>> chat_queue;
+    }
+
+    constructor(list<hash<auto>> completes, list<hash<auto>> chats)
+            : LlmBackend(<QoreLlmUtils::LlmBackendConfig>{
+                "mode": "callback",
+                "api_callback": hash<auto> sub (string m, string p, hash<auto> b) {
+                    return {};
+                },
+            }) {
+        complete_queue = completes;
+        chat_queue = chats;
+    }
+
+    hash<QoreLlmUtils::LlmCompletionResult> complete(string system_prompt, string user_prompt,
+            *hash<auto> output_schema, *hash<QoreLlmUtils::LlmRequestOptions> opts) {
+        hash<auto> item = complete_calls < complete_queue.size()
+            ? complete_queue[complete_calls]
+            : {"content": "{}", "tokens": 10};
+        ++complete_calls;
+        return <QoreLlmUtils::LlmCompletionResult>{
+            "content": item.content,
+            "usage": {"total_tokens": item.tokens ?? 10},
+        };
+    }
+
+    hash<QoreLlmUtils::ChatResponse> chat(list<hash<QoreLlmUtils::ChatMessage>> messages,
+            *list<hash<QoreLlmUtils::ToolDefinition>> tools, *hash<QoreLlmUtils::LlmRequestOptions> opts) {
+        hash<auto> item = chat_calls < chat_queue.size()
+            ? chat_queue[chat_calls]
+            : {"stop_reason": "end_turn", "content": "done", "tokens": 10};
+        ++chat_calls;
+        return <QoreLlmUtils::ChatResponse>{
+            "stop_reason": item.stop_reason ?? "end_turn",
+            "content": item.content ?? "",
+            "tool_calls": item.tool_calls,
+            "usage": {"total_tokens": item.tokens ?? 10},
+        };
+    }
+}
+
+class SharedTokenBudgetTest inherits QUnit::Test {
+    constructor() : Test("SharedTokenBudgetTest", "1.0") {
+        addTestCase("PlanningAgentStrategy enforces shared budget in first subtask and exact-zero remainder",
+            \planningFirstSubtaskBudgetTest());
+        addTestCase("PlanningAgentStrategy enforces shared budget in last subtask",
+            \planningLastSubtaskBudgetTest());
+        addTestCase("ReflexionAgentStrategy enforces shared budget before and during correction",
+            \reflexionCorrectionBudgetTest());
+        addTestCase("Planning and Reflexion with token_budget 0 run with no limit",
+            \noBudgetTest());
+        set_return_value(main());
+    }
+
+    private list<hash<QoreLlmUtils::ToolDefinition>> sampleTools() {
+        return (
+            <QoreLlmUtils::ToolDefinition>{
+                "name": "ok_tool",
+                "description": "Returns ok",
+                "parameters": {"type": "object", "properties": {}},
+            },
+            <QoreLlmUtils::ToolDefinition>{
+                "name": "bad_tool",
+                "description": "Fails",
+                "parameters": {"type": "object", "properties": {}},
+            },
+        );
+    }
+
+    private planningFirstSubtaskBudgetTest() {
+        string plan_two = make_json({"subtasks": (
+            {"description": "subtask 1", "tool": "ok_tool", "args": {}},
+            {"description": "subtask 2", "tool": "ok_tool", "args": {}},
+        )});
+
+        # 1a. Exact remainder == 0 after subtask 1: must throw BEFORE starting subtask 2 (never pass 0 as unlimited)
+        {
+            ScriptedLlm llm(
+                ({"content": plan_two, "tokens": 40}, {"content": "final", "tokens": 10}),
+                (
+                    {"stop_reason": "end_turn", "content": "sub1 done", "tokens": 60},
+                    {"stop_reason": "end_turn", "content": "sub2 should not run", "tokens": 10},
+                ),
+            );
+            QoreAgentStrategies::PlanningAgentStrategy strat(llm, {"token_budget": 100});
+            assertThrows("AGENT-BUDGET-EXCEEDED", \strat.execute(), (<QoreAgentStrategies::AgentContext>{
+                "message": "do two steps",
+                "tools": sampleTools(),
+                "tool_dispatch": auto sub (string name, hash<auto> args) { return "ok"; },
+            },));
+            assertEq(1, llm.complete_calls, "only planning call should have run");
+            assertEq(1, llm.chat_calls, "subtask 2 must not be started when remainder is 0");
+        }
+
+        # 1b. Budget used up inside first subtask (mid tool loop): stops before subtask 1's second LLM call
+        {
+            ScriptedLlm llm(
+                ({"content": plan_two, "tokens": 40},),
+                (
+                    {
+                        "stop_reason": "tool_use",
+                        "tool_calls": (<QoreLlmUtils::ChatToolCall>{"id": "t1", "name": "ok_tool", "arguments": {}},),
+                        "tokens": 60,
+                    },
+                    {"stop_reason": "end_turn", "content": "should not run", "tokens": 10},
+                ),
+            );
+            QoreAgentStrategies::PlanningAgentStrategy strat(llm, {"token_budget": 100});
+            assertThrows("AGENT-BUDGET-EXCEEDED", \strat.execute(), (<QoreAgentStrategies::AgentContext>{
+                "message": "do two steps",
+                "tools": sampleTools(),
+                "tool_dispatch": auto sub (string name, hash<auto> args) { return "ok"; },
+            },));
+            assertEq(1, llm.chat_calls, "inner subtask 1 must stop once shared budget is exhausted");
+        }
+    }
+
+    private planningLastSubtaskBudgetTest() {
+        string plan_two = make_json({"subtasks": (
+            {"description": "subtask 1", "tool": "ok_tool", "args": {}},
+            {"description": "subtask 2 (last)", "tool": "ok_tool", "args": {}},
+        )});
+
+        # Plan (30) + subtask 1 (30) = 60 consumed, 40 left for last subtask.
+        # Last subtask turn 1 uses 40 tokens (exhausting shared budget) and asks for a tool call;
+        # turn 2 inside last subtask must raise AGENT-BUDGET-EXCEEDED.
+        ScriptedLlm llm(
+            ({"content": plan_two, "tokens": 30}, {"content": "synth", "tokens": 10}),
+            (
+                {"stop_reason": "end_turn", "content": "sub1", "tokens": 30},
+                {
+                    "stop_reason": "tool_use",
+                    "tool_calls": (<QoreLlmUtils::ChatToolCall>{"id": "t2", "name": "ok_tool", "arguments": {}},),
+                    "tokens": 40,
+                },
+                {"stop_reason": "end_turn", "content": "should not run", "tokens": 10},
+            ),
+        );
+        QoreAgentStrategies::PlanningAgentStrategy strat(llm, {"token_budget": 100});
+        assertThrows("AGENT-BUDGET-EXCEEDED", \strat.execute(), (<QoreAgentStrategies::AgentContext>{
+            "message": "finish last subtask",
+            "tools": sampleTools(),
+            "tool_dispatch": auto sub (string name, hash<auto> args) { return "ok"; },
+        },));
+        assertEq(1, llm.complete_calls, "synthesis must not run");
+        assertEq(2, llm.chat_calls, "last subtask must enforce remaining shared budget");
+    }
+
+    private reflexionCorrectionBudgetTest() {
+        string incomplete = make_json({"complete": False, "missing": "details", "corrections": "add details"});
+
+        # 3a. Exact remainder == 0 after reflection evaluation: must throw BEFORE starting corrector
+        {
+            ScriptedLlm llm(
+                ({"content": incomplete, "tokens": 40},),
+                (
+                    {"stop_reason": "end_turn", "content": "initial", "tokens": 60},
+                    {"stop_reason": "end_turn", "content": "corrector should not run", "tokens": 10},
+                ),
+            );
+            QoreAgentStrategies::ReflexionAgentStrategy strat(llm, {"token_budget": 100, "max_reflections": 2});
+            assertThrows("AGENT-BUDGET-EXCEEDED", \strat.execute(), (<QoreAgentStrategies::AgentContext>{
+                "message": "check budget before correction",
+                "tools": sampleTools(),
+                "tool_dispatch": auto sub (string name, hash<auto> args) { return "ok"; },
+            },));
+            assertEq(1, llm.complete_calls);
+            assertEq(1, llm.chat_calls, "corrector must not start when remaining budget is 0");
+        }
+
+        # 3b. Budget used up inside correction tool loop: stops before corrector's second LLM call
+        {
+            ScriptedLlm llm(
+                ({"content": incomplete, "tokens": 30},),
+                (
+                    {"stop_reason": "end_turn", "content": "initial", "tokens": 40},
+                    {
+                        "stop_reason": "tool_use",
+                        "tool_calls": (<QoreLlmUtils::ChatToolCall>{"id": "tc", "name": "ok_tool", "arguments": {}},),
+                        "tokens": 50,
+                    },
+                    {"stop_reason": "end_turn", "content": "should not run", "tokens": 10},
+                ),
+            );
+            QoreAgentStrategies::ReflexionAgentStrategy strat(llm, {"token_budget": 120, "max_reflections": 2});
+            assertThrows("AGENT-BUDGET-EXCEEDED", \strat.execute(), (<QoreAgentStrategies::AgentContext>{
+                "message": "check budget inside correction",
+                "tools": sampleTools(),
+                "tool_dispatch": auto sub (string name, hash<auto> args) { return "ok"; },
+            },));
+            assertEq(1, llm.complete_calls);
+            assertEq(2, llm.chat_calls, "corrector must stop once remaining shared budget is exhausted");
+        }
+    }
+
+    private noBudgetTest() {
+        # PlanningAgentStrategy with token_budget == 0 (unlimited) completes even with large token usage
+        {
+            string plan_one = make_json({"subtasks": ({"description": "sub 1", "tool": "ok_tool", "args": {}},)});
+            ScriptedLlm llm(
+                ({"content": plan_one, "tokens": 60000}, {"content": "final answer", "tokens": 60000}),
+                ({"stop_reason": "end_turn", "content": "sub done", "tokens": 60000},),
+            );
+            QoreAgentStrategies::PlanningAgentStrategy strat(llm, {"token_budget": 0});
+            hash<QoreAgentStrategies::AgentResult> res = strat.execute(<QoreAgentStrategies::AgentContext>{
+                "message": "unlimited planning",
+                "tools": sampleTools(),
+                "tool_dispatch": auto sub (string name, hash<auto> args) { return "ok"; },
+            });
+            assertEq("final answer", res.response);
+            assertEq(180000, res.total_tokens);
+        }
+
+        # ReflexionAgentStrategy with token_budget == 0 (unlimited) completes across reflection + correction
+        {
+            string incomplete = make_json({"complete": False, "missing": "more", "corrections": "add more"});
+            string done = make_json({"complete": True, "missing": "", "corrections": ""});
+            ScriptedLlm llm(
+                ({"content": incomplete, "tokens": 60000}, {"content": done, "tokens": 60000}),
+                (
+                    {"stop_reason": "end_turn", "content": "draft", "tokens": 60000},
+                    {"stop_reason": "end_turn", "content": "improved", "tokens": 60000},
+                ),
+            );
+            QoreAgentStrategies::ReflexionAgentStrategy strat(llm, {"token_budget": 0, "max_reflections": 2});
+            hash<QoreAgentStrategies::AgentResult> res = strat.execute(<QoreAgentStrategies::AgentContext>{
+                "message": "unlimited reflexion",
+                "tools": sampleTools(),
+                "tool_dispatch": auto sub (string name, hash<auto> args) { return "ok"; },
+            });
+            assertEq("improved", res.response);
+            assertEq(240000, res.total_tokens);
+        }
+    }
+}

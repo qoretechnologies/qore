@@ -300,6 +300,24 @@ if (resp.stop_reason == "tool_use") {
         }
     }
 
+    #! Returns the remaining shared token budget for an inner strategy (0 when unlimited)
+    /** @return 0 when no token budget is configured; otherwise the positive remaining token count
+
+        @throw AGENT-BUDGET-EXCEEDED if a positive token budget is configured and already exhausted
+    */
+    private int remainingTokenBudget() {
+        if (token_budget <= 0) {
+            return 0;
+        }
+        int remaining = token_budget - tokens_consumed;
+        if (remaining <= 0) {
+            throw "AGENT-BUDGET-EXCEEDED",
+                sprintf("token budget exhausted: %d/%d tokens consumed",
+                    tokens_consumed, token_budget);
+        }
+        return remaining;
+    }
+
     #! Builds initial messages from an AgentContext
     /** If \c ctx.history is non-empty, appends \c ctx.message as a \c "user"
         message to \c ctx.history without adding \c ctx.system_prompt.
