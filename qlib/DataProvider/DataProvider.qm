@@ -61,7 +61,7 @@ module DataProvider {
     # of lazy registrations and the restore of a pending one, the second copy of a failure that a stop ended, the
     # removal of a thread's frame of a lazy value or an app, and the wait for the static initializers
     domains = "DATABASE,PROCESS_CONTROL,THREAD_CONTROL,EMBEDDED_LOGIC";
-    version = "3.80";
+    version = "3.81";
     desc = "user module for data integration patterns and data and API introspection";
     author = "David Nichols <david@qore.org>";
     url = "http://qore.org";
@@ -2782,6 +2782,13 @@ auto v = limit.acceptsValue(NOTHING);  # NOTHING, not 20
 */
 /** @page dataprovider_relnotes Release Notes
 
+    @section dataprovider_v3_81 DataProvider v3.81
+    - an event source takes a renewed token or a new client only for the sign-in that it was made for, which
+      @ref DataProvider::AbstractDataProvider::setConnectionSignIn() "AbstractDataProvider::setConnectionSignIn()"
+      marks; @ref DataProvider::AbstractDataProvider::updateConnectionToken() "updateConnectionToken()" and
+      @ref DataProvider::AbstractDataProvider::updateConnectionObjects() "updateConnectionObjects()", which has the new
+      argument \a sign_in, compare the marks before they change anything
+
     @section dataprovider_v3_80 DataProvider v3.80
     - an action can give its options with the callback
       @ref DataProvider::DataProviderActionInfo::get_options "get_options", which the catalog calls when the options are
@@ -3000,9 +3007,6 @@ auto v = limit.acceptsValue(NOTHING);  # NOTHING, not 20
       ownership, and support same-sign-in credential renewal via
       @ref DataProvider::AbstractDataProvider::updateConnectionToken() "AbstractDataProvider::updateConnectionToken()"
       and @ref DataProvider::ConnectionTokenInfo "ConnectionTokenInfo"
-    - a renewed token is taken over, and a client replaced, only for the sign-in that the provider was made for, which
-      @ref DataProvider::AbstractDataProvider::setConnectionSignIn() "AbstractDataProvider::setConnectionSignIn()"
-      marks; both methods compare the marks before they change anything
     - added @ref DataProvider::DP_HAS_WATCH_ACCOUNT_CHECKPOINT "DP_HAS_WATCH_ACCOUNT_CHECKPOINT",
       @ref DataProvider::WatchRestartReason "WatchRestartReason",
       @ref DataProvider::WatchRestartInfo "WatchRestartInfo", and

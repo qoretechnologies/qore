@@ -29,7 +29,7 @@
 %requires Logger >= 1.12
 %requires Util >= 3.19
 %requires DataProvider >= 3.14
-%requires(reexport) RestClient >= 2.61
+%requires(reexport) RestClient >= 2.62
 %requires HttpServerUtil >= 1.6
 %requires(reexport) HttpClientIo >= 1.57
 %requires(reexport) HttpClientStreamingIo >= 1.3
@@ -49,7 +49,7 @@
 %requires json
 
 module RestClientIo {
-    version = "1.48";
+    version = "1.49";
     desc = "REST client over HTTP/1.1, HTTP/2, and HTTP/3 connections";
     author = "Qore Technologies, s.r.o.";
     url = "https://qore.org";
@@ -350,6 +350,10 @@ try {
 
     @section restclientio_relnotes Release Notes
 
+    @subsection restclientio_v1_49 Version 1.49
+    - @ref RestClientIo::RestClientIo::updateToken() "RestClientIo::updateToken()" keeps a token of the client that
+      expires later only with the new argument \a keep_newer, as a token of another sign-in can expire earlier, too
+
     @subsection restclientio_v1_48 Version 1.48
     - a blocking token request that a token signer signs (see
       @ref RestClientIo::RestClientIo::setAltTokenSigner() "RestClientIo::setAltTokenSigner()") ends with the
@@ -453,7 +457,7 @@ try {
     - added @ref RestClientIo::RestClientIo::getCredentialProxyOptions() "getCredentialProxyOptions()", which returns the
       proxy for a credential exchange of the client: the one of its connection manager, also of a shared one
     - added @ref RestClientIo::RestClientIo::updateToken() "RestClientIo::updateToken()", which gives a client a renewed
-      token unless it has this token already, or on request also if it has a newer one
+      token unless it has this token or a newer one already
     - @ref RestClientIo::RestClientIo::setToken() "RestClientIo::setToken()" sends the token in the header of the option
       \c token_api_key_header, and keeps an \c Authorization header of another scheme than \c Bearer that was given
       in the \c headers option until the client gets a login from its token server

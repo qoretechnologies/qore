@@ -57,7 +57,7 @@
 %requires json
 
 module RestClient {
-    version = "2.61";
+    version = "2.62";
     desc = "user module for calling REST services";
     author = "David Nichols <david@qore.org>";
     url = "http://qore.org";
@@ -518,6 +518,10 @@ auto status = rest.get("/status", NOTHING, \info, {"Authorization": NOTHING}).bo
 */
 /** @page restclientrelnotes Release Notes
 
+    @section restclientv2_62 RestClient v2.62
+    - @ref RestClient::RestClient::updateToken() "RestClient::updateToken()" keeps a token of the client that
+      expires later only with the new argument \a keep_newer, as a token of another sign-in can expire earlier, too
+
     @section restclientv2_61 RestClient v2.61
     - @ref RestClient::SealedOAuth2Credentials::requestToken() "SealedOAuth2Credentials::requestToken()" accepts a
       limit for the whole request
@@ -581,7 +585,7 @@ auto status = rest.get("/status", NOTHING, \info, {"Authorization": NOTHING}).bo
       client, so that the destructor of an object that they hold can use the client
     - a client logs with its URL path mask also if the mask and the logger are changed at the same time
     - added @ref RestClient::RestClient::updateToken() "RestClient::updateToken()", which gives a client a renewed token
-      unless it has this token already, or on request also if it has a newer one
+      unless it has this token or a newer one already
     - @ref RestClient::RestClient::setToken() "RestClient::setToken()" sends the token in the header of the option
       \c token_api_key_header, and keeps an \c Authorization header of another scheme than \c Bearer that was given
       in the \c headers option until the client gets a login from its token server; a refused request is repeated with

@@ -2738,7 +2738,7 @@ public class AbstractDataProvider inherits Logger::LoggerWrapper, Qore::Serializ
         #! The sign-in of the connection; see setConnectionSignIn()
         /** To be read and changed with \c connection_sign_in_lock held
 
-            @since %DataProvider 3.76
+            @since %DataProvider 3.81
         */
         transient *hash<ConnectionSignInState> connection_sign_in;
 
@@ -6829,7 +6829,7 @@ if (provider.supportsRequestObservation()) {
           client that is given to the provider with another method, such as \c setRestClient(): the caller gives it only
           one of the same sign-in.
 
-        @since %DataProvider 3.76
+        @since %DataProvider 3.81
     */
     final setConnectionSignIn(string sign_in) {
         SandboxManager::checkObjectOwnedByCaller(self, "set the sign-in of the connection of");
@@ -6872,7 +6872,7 @@ if (provider.supportsRequestObservation()) {
         @throw UPDATE-CONNECTION-UNSUPPORTED the marks differ, or only one of them is given; the exception argument is
         \c {"reason": UCUR_SIGN_IN}
 
-        @since %DataProvider 3.76
+        @since %DataProvider 3.81
     */
     final private checkConnectionSignIn(*string sign_in) {
         string owner = get_object_unique_hash(self);

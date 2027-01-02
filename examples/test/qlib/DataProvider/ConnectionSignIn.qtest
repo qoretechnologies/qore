@@ -419,7 +419,8 @@ public class ConnectionSignInTest inherits QUnit::Test {
         hash<string, code> calls = {
             "webhook": list<object> sub () {
                 GitHubRestClient::GitHubRestClientIo client(opts);
-                return (new GitHubDataProvider::GitHubNewIssueDataProvider(client, {"owner": "o", "repo": "r"}), client);
+                return (new GitHubDataProvider::GitHubNewIssueDataProvider(client, {"owner": "o", "repo": "r"}),
+                    client);
             },
             "position": list<object> sub () {
                 OneDriveRestClient::OneDriveRestClientIo client(opts);
