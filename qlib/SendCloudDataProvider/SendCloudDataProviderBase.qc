@@ -234,9 +234,10 @@ public class SendCloudDataProviderBase inherits DataProvider::AbstractDataProvid
     #! Makes a GET request to the SendCloud API
     /** @param path the API path (no leading slash)
         @param params optional query parameters
-        @return the response body hash
+        @return the response body hash, or an empty hash if the response has no body
 
-        @throw SENDCLOUD-API-ERROR if the response indicates an error
+        @note Errors from the underlying REST client are rethrown with their original exception code and an enriched
+        error description from @ref getApiErrorDesc().
     */
     hash<auto> doGet(string path, *hash<auto> params) {
         string url = path;
@@ -568,9 +569,10 @@ public class SendCloudDataProviderBase inherits DataProvider::AbstractDataProvid
     #! Fetches raw bytes from an endpoint (for PDF/binary downloads)
     /** @param path the API path
         @param params optional query parameters
-        @param accept optional Accept header value
+        @param accept optional Accept header value (currently unused)
 
-        @return a hash with keys: body (binary), content_type (string)
+        @return a hash with keys: \c body (binary), \c content_type (string; defaults to \c "application/pdf" if not
+        present in the response)
     */
     hash<auto> doGetBytes(string path, *hash<auto> params, *string accept) {
         string url = path;
@@ -949,7 +951,7 @@ public class SendCloudDataProviderBase inherits DataProvider::AbstractDataProvid
         return rv;
     }
 
-    #! Formats a date as an ISO-8601 UTC datetime string for SendCloud query parameters
+    #! Formats a date as an ISO-8601 datetime string with its UTC offset (e.g. \c "2026-05-10T14:25:36+00:00") for SendCloud query parameters
     static string formatDateTime(date dt) {
         return dt.format("YYYY-MM-DDTHH:mm:SSZ");
     }
