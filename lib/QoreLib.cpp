@@ -4308,8 +4308,9 @@ int check_readonly_receiver_method_call(const QoreProgramLocation* loc, const ch
             }
             parseException(*loc, "READONLY-RECEIVER-ERROR",
                 "cannot call non-const method '%s(%s)' on read-only receiver: it is called instead of '%s(%s)' if an "
-                "argument has no value or is a deleted object",
-                name, mv->getSignature()->getSignatureText(), name, variant->getSignature()->getSignatureText());
+                "argument has no value or is a deleted object; declare '%s(%s)' const too",
+                name, mv->getSignature()->getSignatureText(), name, variant->getSignature()->getSignatureText(),
+                name, mv->getSignature()->getSignatureText());
             return -1;
         }
 

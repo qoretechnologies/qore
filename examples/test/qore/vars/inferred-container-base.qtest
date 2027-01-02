@@ -678,11 +678,13 @@ public class InferredContainerBaseTest inherits QUnit::Test {
         }
 
         # Parser refusal 1: named arguments on constructor with disagreeing possible variants
-        # Verify diagnostic names declared type, possible variants, AND BOTH ways out (declare exact type and positional)
+        # Verify diagnostic names declared type, possible variants, AND ALL ways out (positional arguments, arguments
+        # that always have a value, and the exact type of a hash<auto> variable)
         {
             Program p(PO_NEW_STYLE | PO_REQUIRE_TYPES | PO_STRICT_ARGS);
             assertThrows("NAMED-CALL-NOT-SUPPORTED",
-                "(?s)hash<auto>.*constructor\\(hash<(::)?HD>.*constructor\\(hash<auto>.*(?=.*declare)(?=.*position)",
+                "(?s)hash<auto>.*constructor\\(hash<(::)?HD>.*constructor\\(hash<auto>"
+                ".*use positional arguments, or arguments that always have a value.*hash<auto>, declare its exact type",
                 \p.parse(), ("
 hashdecl HD { int a = 1; }
 class C {
@@ -784,9 +786,10 @@ string sub call_r2() {
     }
 
     # Parses the class R with the given methods, and f() const with the given body
-    private assertReadOnlyRefused(string methods, string body, string label) {
+    private assertReadOnlyRefused(string methods, string body, string label,
+            string desc = "cannot call non-const method 'op\\(") {
         Program p(PO_NEW_STYLE | PO_REQUIRE_TYPES | PO_STRICT_ARGS);
-        assertThrows("READONLY-RECEIVER-ERROR", "cannot call non-const method 'op\\(", \p.parse(),
+        assertThrows("READONLY-RECEIVER-ERROR", desc, \p.parse(),
             (getReadOnlySource(methods, body), label), label);
     }
 
@@ -864,7 +867,9 @@ string sub call_r2() {
     testReadOnlyReceiverRetry() {
         # an extra argument
         string extra = "    string op(string s, int i) const { return 'c'; }\n    string op(string s) { return 'm'; }";
-        assertReadOnlyRefused(extra, "int i; return self.op('x', i);", "extra argument, unassigned");
+        # the message says what to do: declare the variant that is called without a value const too
+        assertReadOnlyRefused(extra, "int i; return self.op('x', i);", "extra argument, unassigned",
+            "instead of 'op\\(string s, int i\\)'.*; declare 'op\\(string s\\)' const too");
         assertReadOnlyAllowed(extra, "int i = 1; return self.op('x', i);", "extra argument, assigned");
         assertReadOnlyAllowed(extra, "return self.op('x', 1);", "extra argument, constant");
         # the other variant is const too
@@ -873,7 +878,8 @@ string sub call_r2() {
 
         # an object can be deleted before the call
         string obj = "    string op(O o) const { return 'c'; }\n    string op(*string s) { return 'm'; }";
-        assertReadOnlyRefused(obj, "O o(); return self.op(o);", "object");
+        assertReadOnlyRefused(obj, "O o(); return self.op(o);", "object",
+            "deleted object; declare 'op\\(\\*string s\\)' const too");
         assertReadOnlyAllowed("    string op(O o) const { return 'c'; }\n    string op(string s) { return 'm'; }",
             "O o(); return self.op(o);", "object, no variant for no value");
 

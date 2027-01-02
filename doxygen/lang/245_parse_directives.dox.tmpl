@@ -758,12 +758,14 @@
     argument with such a declared type, also to parameters, members and global variables. Two calls that cannot be
     left to the run time are errors when the code is parsed:
     - \c NAMED-CALL-NOT-SUPPORTED: a constructor or pseudo-method call with named arguments that the possible variants
-      have at different positions; pass the arguments by position, or declare the variable with its exact type, such as
-      \c hash<MyHash>, if this selects one variant
+      have at different positions; pass the arguments by position, or use arguments that always have a value of a type
+      that only one of the variants accepts. For a variable declared \c hash<auto> or \c list<auto>, declare its exact
+      type, such as \c hash<MyHash>, if only one variant accepts it
     - \c READONLY-RECEIVER-ERROR: a call on a read-only object with a possible variant that is not \c const, also if
-      that variant is only called for an argument without a value or for a deleted object; declare all possible variants
-      \c const, or use arguments whose types only a \c const variant accepts. An exact type of the variable alone is not
-      enough if a value can still select another variant
+      that variant is only called for an argument without a value or for a deleted object. In that case, declare that
+      variant \c const too: arguments of another type do not help. If several variants are possible because of the types
+      of the arguments, declare all of them \c const, or use arguments whose types only a \c const variant accepts. An
+      exact type of the variable alone is not enough if a value can still select another variant
 
     Element writes to such local variables use the inferred element type in straight-line code and defer to run-time
     checks inside delayed or repeated constructs (loops, \c on_exit / \c on_success / \c on_error, \c catch,

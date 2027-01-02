@@ -8186,8 +8186,9 @@ const AbstractQoreFunctionVariant* QoreFunction::parseFindVariantNamed(const Qor
         do_named_call_str(*desc, this, runtime_arg_types, argNames, explicit_type_args, receiver_type_info);
         desc->sprintf("' binds its arguments to the parameters of %s(%s), but %s(%s), which has other parameter "
             "names at their positions, can be selected when the variant is resolved at run time, which passes the "
-            "arguments by position; declare the variable with an exact type that only one of the variants accepts, "
-            "or use positional arguments", getName(), bind_variant->getSignature()->getSignatureText(),
+            "arguments by position; use positional arguments, or arguments that always have a value of a type that "
+            "only one of the variants accepts; for a variable declared with a type such as hash<auto>, declare its "
+            "exact type", getName(), bind_variant->getSignature()->getSignatureText(),
             getName(), conflict->getSignature()->getSignatureText());
         qore_program_private::makeParseException(pgm, *loc, "NAMED-CALL-NOT-SUPPORTED", desc);
         if (!err) {
