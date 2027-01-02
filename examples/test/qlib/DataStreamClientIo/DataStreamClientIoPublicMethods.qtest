@@ -1,0 +1,90 @@
+#!/usr/bin/env qore
+%modern
+%requires QUnit
+%requires DataStreamClientIo
+%requires HttpClientIo
+%exec-class CancelStreamsTest
+
+class OfflineConnection inherits HttpClientIo::HttpClientConnection {
+    constructor() : HttpClientConnection({}, 0, NOTHING, 1, NOTHING) {}
+    string getProtocol() { return "http"; }
+    nothing closeImpl(*timeout close_timeout) {}
+    nothing cancelRequestImpl(int stream_id) {}
+    Socket getSocket() { throw "TEST-NETWORK", "unexpected socket"; }
+    HttpClientPollOperation getPollOperation() { throw "TEST-NETWORK", "unexpected poll"; }
+    int submitRequestImpl(string method, string path, *hash<auto> headers, *data body,
+            Qore::Thread::Promise promise, *reference<bool> sent) {
+        throw "TEST-NETWORK", "unexpected submission";
+    }
+    int submitRequestWithNotifierImpl(string method, string path, *hash<auto> headers, *data body,
+            Qore::Thread::Promise promise, EventNotifier notifier, *reference<bool> sent) {
+        throw "TEST-NETWORK", "unexpected submission";
+    }
+}
+
+class RecordingStream inherits HttpClientIo::HttpClientStreamHandle {
+    public {
+        int calls = 0;
+        bool complete = False;
+    }
+
+    constructor() : HttpClientStreamHandle(new OfflineConnection()) {}
+
+    hash<auto> submitAsyncImpl(string method, string path, *hash<auto> headers, *data body) {
+        throw "TEST-NETWORK", "unexpected submission";
+    }
+
+    hash<auto> submitAsyncWithNotifierImpl(string method, string path, *hash<auto> headers, *data body,
+            EventNotifier notifier) {
+        throw "TEST-NETWORK", "unexpected submission";
+    }
+
+    cancel() {
+        ++calls;
+        if (complete) {
+            throw "TEST-COMPLETE", "stream already completed";
+        }
+    }
+}
+
+class OfflineClient inherits DataStreamClient::DataStreamClientIo {
+    constructor() : DataStreamClientIo({"url":"http://127.0.0.1:0"}) {}
+
+    string attach(RecordingStream stream) { return registerActiveStream(stream); }
+    detach(string id) { deregisterActiveStream(id); }
+}
+
+class CancelStreamsTest inherits QUnit::Test {
+    constructor() : Test("Active stream cancellation", "1.0") {
+        addTestCase("cancel the snapshot and concurrent arrivals until the last removal", \testCancel());
+        set_return_value(main());
+    }
+
+    testCancel() {
+        OfflineClient client();
+        client.cancelActiveStreams();
+        RecordingStream closed();
+        closed.complete = True;
+        string first = client.attach(closed);
+        RecordingStream active();
+        string second = client.attach(active);
+        assertEq(0, active.calls);
+        assertEq(0, closed.calls);
+        client.cancelActiveStreams();
+        assertEq(1, closed.calls);
+        assertEq(1, active.calls);
+        client.detach(first);
+        RecordingStream arriving();
+        string third = client.attach(arriving);
+        assertEq(1, arriving.calls);
+        client.detach(second);
+        client.detach(third);
+        RecordingStream later();
+        string last = client.attach(later);
+        assertEq(0, later.calls);
+        client.cancelActiveStreams();
+        assertEq(1, later.calls);
+        assertEq(1, active.calls);
+        client.detach(last);
+    }
+}
