@@ -38,12 +38,12 @@
 
     %Qore supports character encodings that are backwards compatible with 7-bit \c ASCII. This includes all \c ISO-8859-* character encodings, \c UTF-8, \c KOIR-8, \c KOIU-8, and \c KOI7, among others (see the table below: @ref known_encodings "Known Character Encodings").
 
-    Multi-byte character encodings are supported for \c UTF-8 and for the \c UTF-16 encodings (see
-    @ref utf16_in_qore).  With these encodings, length(), index(), rindex(), substr(), reverse(), the
-    @ref splice "splice operator", and regular expression operators and functions all work with character
-    offsets, which may be different than byte offsets. For all other character encodings, a 1 byte=1 character
-    relationship is assumed.  Field lengths in @ref string_formatting "print formatting" are given in bytes with
-    the \c "%s" conversion and in display positions with the \c "%w" conversion.
+    String operations such as length(), index(), rindex(), substr(), reverse() and the
+    @ref splice "splice operator" work in characters. A character can span multiple bytes in
+    encodings such as UTF-8, UTF-16, Shift_JIS and GB18030. Regular expression match offsets
+    and lengths count bytes in the UTF-8 text used for matching. Field widths in
+    @ref string_formatting "print formatting" count bytes with \c "%s" and display positions
+    with \c "%w".
 
     @anchor utf8_validity
     A \c UTF-8 string is valid as RFC 3629 defines \c UTF-8: a continuation byte on its own, an overlong form (a
@@ -270,10 +270,9 @@ while (i.next()) {
 
     @subsection utf16_in_qore UTF-16 Support in Qore
 
-    UTF-16 is not backwards-compatible with ASCII, due to the minimum 2-byte character width and the resulting
-    embedded null bytes, so operations that are defined in terms of ASCII bytes are not supported with UTF-16
-    strings (see @ref utf16_unsupported "below").  For all other operations, %Qore decodes UTF-16 strings
-    character by character; it's still recommended to convert UTF-16 data to \c UTF-8 for processing in %Qore,
+    UTF-16 uses two or four bytes per character and can contain embedded null bytes.
+    Some operations require ASCII-compatible input (see @ref utf16_unsupported "below").
+    We recommend converting UTF-16 data to \c UTF-8 for processing in %Qore,
     and %Qore's @ref default_encoding "default character encoding" must not be set to a UTF-16 encoding.
 
     @subsubsection utf16_byte_order UTF-16 Byte Order and Byte Order Marks
@@ -372,24 +371,25 @@ while (i.next()) {
     upgrading an existing connection to TLS (@ref Qore::Socket::upgradeClientToSSL() "Socket::upgradeClientToSSL()"
     or @ref Qore::Socket::upgradeServerToSSL() "Socket::upgradeServerToSSL()") does not reset it.
 
-    @subsubsection utf16_unsupported Operations Not Supported with UTF-16
+    @subsubsection utf16_unsupported UTF-16 in Text Operations
 
-    Operations that are defined in terms of ASCII bytes throw an \c UNSUPPORTED-ENCODING exception with UTF-16
-    strings; these include entity encoding and decoding (@ref Qore::html_encode() "html_encode()" and
-    @ref Qore::html_decode() "html_decode()"), URI encoding and decoding
-    (@ref Qore::encode_uri_request() "encode_uri_request()" and
-    @ref Qore::decode_uri_request() "decode_uri_request()"), and path matching with
-    @ref <string>::equalPartialPath() "<string>::equalPartialPath()".
+    @ref Qore::html_encode() "html_encode()" and @ref Qore::html_decode() "html_decode()" accept
+    UTF-16 strings, as do @ref Qore::encode_uri_request() "encode_uri_request()" and
+    @ref Qore::decode_uri_request() "decode_uri_request()". For example, encoding the UTF-16
+    string \c "a b" with \c encode_uri_request() gives \c "a%20b".
 
-    Field widths in @ref string_formatting "print formatting" are given in bytes with the \c "%s" conversion,
-    so a UTF-16 argument occupies twice as many positions in the field as it has characters; use the \c "%w"
-    conversion instead, which uses the display width of the argument.
+    For @ref <string>::equalPartialPath() "<string>::equalPartialPath()", the encoding of
+    the path prefix matters. Comparing a UTF-16 path \c "/a/b" with the UTF-8 prefix \c "/a"
+    returns \c True. The same comparison with both strings in UTF-16 throws
+    \c UNSUPPORTED-ENCODING.
+
+    The \c "%s" conversion in @ref string_formatting "print formatting" counts two bytes for
+    a single UTF-16 code unit and four for a surrogate pair. Use \c "%w" for display width.
 
     @ref qore_regex "Regular expression" operators and functions convert UTF-16 strings to \c UTF-8 before
     matching. Captures, split pieces and substitution results use the subject's encoding (for a subject in the
     byte-order-neutral \c "UTF-16" or \c "UTF-32" encoding, as @ref generic_unicode_string_parts "above"). Match
-    offsets and
-    lengths count bytes in the UTF-8 representation used for matching.
+    offsets and lengths count bytes in the UTF-8 representation used for matching.
 
     Conversions of UTF-16 strings to numbers, booleans and dates (ex: \c int(), \c float(), \c number(),
     \c boolean(), @ref Qore::parse_boolean() "parse_boolean()", \c date(), the \c softint, \c softfloat,

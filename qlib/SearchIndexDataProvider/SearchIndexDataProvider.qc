@@ -257,7 +257,7 @@ public class SearchIndexBulkUtil {
 
             writer.write({action: action_meta});
 
-            if (action != "delete" && op.doc) {
+            if (action != "delete" && (op.doc || (action == "update" && op.script))) {
                 if (action == "update") {
                     hash<auto> update_body = {};
                     if (op.doc) {

@@ -2,7 +2,7 @@
 
     @tableofcontents
 
-    There are two types of code data types in Qore (see also @ref basic_data_types and @ref container_data_types):
+    %Qore has two kinds of code values (see also @ref basic_data_types and @ref container_data_types):
     - @ref closure_type
     - @ref callref_type
 
@@ -32,11 +32,11 @@ string sub (int c) { return sprintf("temp=%d", c); }
     @section callref_type Call Reference Type
 
     @par Description:
-    Call references are a value type that can be used like a @ref closure_type "closures"; see @ref call_reference for more information.
+    A @ref call_reference "call reference" names a function or method. You can call it like a @ref closure_type "closure".
 
     @par Immediate Value Example:
     @code{.py}
-\function()
+\printf()
     @endcode
 
     @par Pseudo Class for Type Call Reference:

@@ -4,7 +4,18 @@
 
     Warnings give the programmer information about possible errors in %Qore code.
 
-    Warnings can be enabled using the \c -W command-line option (see @ref command_line_processing for more information) or by using the @ref enable-all-warnings "%enable-all-warnings" or @ref enable-warning "%enable-warning" parse directives.
+    The command-line option <tt>-W</tt> and the @ref enable-all-warnings "%enable-all-warnings" directive
+    enable the non-strict warnings. Use <tt>-w</tt> or @ref enable-warning "%enable-warning" for an
+    individual warning. See @ref command_line_processing.
+
+    The order of the directives matters. @ref enable-all-warnings "%enable-all-warnings" replaces the
+    warning mask, clearing any strict warnings enabled earlier. To enable both sets, add
+    @ref strict-warnings "%strict-warnings" afterwards.
+
+    @code{.py}
+%enable-all-warnings
+%strict-warnings
+    @endcode
 
     @par Command Line Example
     @verbatim prompt$ qore -wdeprecated -wduplicate-hash-key script.qr@endverbatim
@@ -126,7 +137,9 @@ AMBIGUOUS-CALL-RESOLUTION: call to function 'f()' is ambiguous; matches: 'A::f()
 
     <hr>
     @section excess-args excess-args
-    Raised when a function or method call is made with more arguments than are used by the function or method
+    Raised when a call supplies extra arguments that the function or method ignores.
+    With @ref require-types "%require-types" or @ref strict-args "%strict-args", a call with excess
+    arguments is a parse error. Both options are set by @ref modern "%modern".
     @since %Qore 0.8.0
 
     <hr>

@@ -136,13 +136,13 @@ public class AsyncJobPoller {
     /** @param fetcher closure invoked per iteration with the job id;
             must return a non-NOTHING hash representing the job's current
             status (typically the parsed REST response body)
-        @param terminal closure invoked with each status hash;
+        @param terminal closure invoked for a nonempty status hash fetched before the deadline. The closure
             returns @c True when the status represents a terminal state
             (success or failure) at which point @ref poll() returns
         @param lbl human-readable identifier for the job kind
             (used in timeout error messages); defaults to "async job"
-        @param exception_class exception class raised when the overall
-            timeout expires before a terminal status is observed;
+        @param exception_class exception class raised for invalid polling durations or when the
+            deadline is reached before or immediately after a fetch. The class
             defaults to "ASYNC-JOB-TIMEOUT"
     */
     constructor(code<hash<auto>(string)> fetcher, code<bool(hash<auto>)> terminal,
@@ -166,8 +166,8 @@ public class AsyncJobPoller {
         wall-clock time.  Pass a no-op closure to skip sleeps entirely
         or increment a counter to verify call counts.
 
-        @param s closure invoked on each poll iteration with the wait
-            duration that would otherwise be passed to \c usleep()
+        @param s closure called between polls with the shorter of the poll interval and the remaining
+            time, as a \c timeout in milliseconds. Only the default sleeper converts this to microseconds.
     */
     setSleeper(code<nothing(timeout)> s) {
         sleeper = s;
@@ -196,10 +196,10 @@ public class AsyncJobPoller {
     }
 
     #! Polls the job until it reaches a terminal state or the timeout fires
-    /** Calls @c status_fetcher repeatedly, checking @c terminal_predicate
-        on each fetched status; sleeps between iterations using the
-        installed sleeper.  Returns the first status hash for which the
-        terminal predicate returns @c True.
+    /** Calls @c status_fetcher repeatedly, checking the deadline before and after each fetch.
+        A fetch that finishes at or after the deadline times out even if its status is terminal.
+        For a nonempty status received in time, @c terminal_predicate decides whether to return the status.
+        Otherwise the poller waits before fetching again.
 
         @param job_id the job identifier passed to the status fetcher
         @param overall_to overall timeout for the polling loop;
@@ -209,12 +209,10 @@ public class AsyncJobPoller {
 
         @return the terminal status hash
 
-        @throw <error_class> the overall timeout was exceeded before any
-            terminal status was observed; \c error_class is whichever
-            class was passed to the constructor (defaults to
-            \c "ASYNC-JOB-TIMEOUT").  The exception's @c arg member
-            carries the last observed status hash (or @c NOTHING if no
-            successful fetch was made).
+        @throw ASYNC-JOB-TIMEOUT (or the exception class supplied to the constructor) the timeout or
+            interval is nonpositive, or the deadline was reached. On expiry, @c arg is a hash containing
+            @c job_id and @c last_status. The latter holds the most recent status, including a late result,
+            or @c NOTHING if no fetch completed. Invalid durations fail before polling without that hash.
     */
     hash<auto> poll(string job_id, *timeout overall_to, *timeout interval) {
         timeout overall = overall_to ?? DefaultTimeout;

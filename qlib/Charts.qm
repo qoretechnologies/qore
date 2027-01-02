@@ -96,7 +96,7 @@ public namespace Charts {
         hash<ChartField> x;
         #! Vertical axis
         hash<ChartField> y;
-        #! One color for each value
+        #! Optional category field. Each category gets a color.
         *hash<ChartField> series;
     }
 
@@ -165,7 +165,8 @@ public namespace Charts {
     }
 
     #! Returns a plain text table from the retained data, including any sample notice
-    /** The table preserves round-trip float precision. In text cells, titles and notes each control
+    /** The table uses tabs between columns and an em dash for a missing y value.
+        The table preserves round-trip float precision. In text cells, titles and notes each control
         character or Unicode line or paragraph separator becomes a space. The specification stays unchanged.
     */
     public string sub make_chart_text(hash<ChartResult> result) {

@@ -47,9 +47,8 @@ string sub example(string str) {
     method is selected each time the reference is called, with the arguments of that call.
 
     @section overloading_no_value Arguments With No Value And Overloading
-    An argument with no value is an argument: it counts toward the number of arguments of the call, whether it is a
-    literal @ref nothing "NOTHING" or a variable or expression holding no value, so the call selects the same variant
-    at parse time and at run time.  For example, with <tt>f(int)</tt> and <tt>f(int, *string)</tt>, the calls
+    A variable or expression holding no value counts as an argument. A literal @ref nothing "NOTHING" also
+    counts when the call has more than one argument. For example, with <tt>f(int)</tt> and <tt>f(int, *string)</tt>, the calls
     <tt>f(1, NOTHING)</tt> and <tt>f(1, v)</tt>, with \c v holding no value, call <tt>f(int, *string)</tt>, while
     <tt>f(1)</tt> calls <tt>f(int)</tt>.  When several variants accept no value equally well, the first one declared
     is called; for example, with <tt>f(*string)</tt> declared before <tt>f(*softlist&lt;string&gt;)</tt>,
@@ -62,7 +61,7 @@ string sub example(string str) {
     arguments, and <tt>v(x)</tt> calls <tt>v(*string)</tt>.
 
     @section overloading_extra_args Extra Arguments And Overloading
-    Without @ref strict-args "%strict-args" (which is part of @ref modern "%modern"), a variant with fewer parameters
+    When neither @ref strict-args "%strict-args" nor @ref require-types "%require-types" is set, a variant with fewer parameters
     than a call has arguments matches the call and ignores the arguments after its parameters, unless it takes
     variable arguments (<tt>...</tt>).  Such a variant ranks below every variant that takes all the arguments, also
     one declared in a parent class, whatever its score: it is selected only when no other variant matches.  An extra
@@ -72,7 +71,8 @@ string sub example(string str) {
     <tt>s.m("x", "y")</tt>, which <tt>B::m()</tt> does not take, call <tt>S::m(auto s)</tt>.  When an extra argument
     can have a value or not, as a variable of type <tt>*string</tt>, and another variant could take all the arguments,
     the variant is selected at run time with the value of the argument, and the call has a type at parse time only if
-    one type covers the values that the variants return (the same type, or a type and no value).  With @ref strict-args "%strict-args", a variant is not a match for a call that would leave
+    one type covers the values that the variants return (the same type, or a type and no value). With either
+    @ref strict-args "%strict-args" or @ref require-types "%require-types", a variant does not match a call that would leave
     an argument with a value unused.
 
     @section overloading_deleted_objects Deleted Objects And Overloading

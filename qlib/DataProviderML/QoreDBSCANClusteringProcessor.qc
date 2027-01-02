@@ -26,7 +26,8 @@
 public namespace DataProviderML {
 #! Pipeline processor that discovers data clusters using DBSCAN
 /** Accumulates records in windows and uses the ML::DBSCAN algorithm to
-    cluster records when the window is full or on flush.
+    cluster records when the window is full.
+    Flushing processes a partial window with at least two records and discards a lone record.
 
 */
 public class QoreDBSCANClusteringProcessor inherits AbstractDataProviderMLProcessor {

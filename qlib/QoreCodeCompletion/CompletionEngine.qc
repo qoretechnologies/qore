@@ -183,7 +183,8 @@ public class CompletionEngine {
 
     #! Extracts completion context from the current input line
     /** @param input The current input line
-        @return A hash with keys: kind (int), prefix (string), target (*string), line_before (string)
+        @return A hash containing the context kind, the identifier prefix and the text before that prefix
+            (\c line_before). Only dot and scope completions include \c target.
     */
     static hash<auto> extractCompletionContext(string input) {
         # Scan backward from end collecting identifier chars
@@ -341,7 +342,8 @@ public class CompletionEngine {
 
     #! Computes the word start position using the same break characters as linenoise
     /** @param input The full input line
-        @return The position of the first character of the current word
+        @return The zero-based position after the last break character, or zero if none occurs.
+            A trailing break character gives the length of the input.
 
         @note Break characters must match linenoise's breakChars in linenoise.cpp
     */

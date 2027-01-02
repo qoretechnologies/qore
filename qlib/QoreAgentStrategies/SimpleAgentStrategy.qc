@@ -210,16 +210,17 @@ public class SimpleAgentStrategy inherits AbstractAgentStrategy {
     #! Streaming variant of @ref execute() that surfaces per-chunk events
     /** Mirrors the @ref execute() loop but uses
         @ref AbstractAgentStrategy::callChatStream() so each LLM iteration
-        emits its content deltas, tool-call deltas, and per-iteration
-        terminal event to @a on_event in real time.  Terminal \c done
-        events from intermediate iterations are SUPPRESSED so the
-        caller's wire-level SSE stream sees a continuous conversation
+        emits its content deltas and tool-call deltas to @a on_event in real
+        time.  Terminal \c done events from upstream iterations are SUPPRESSED
+        so the caller's wire-level SSE stream sees a continuous conversation
         across tool dispatches — a single terminal \c done is emitted
         after the loop exits.
 
-        Tool-dispatch progress is surfaced via the @ref AgentEvent
-        callback (\c tool_dispatched / \c tool_completed) so clients
-        can render dispatch indicators between LLM bursts.
+        During sequential tool dispatch, tool-dispatch progress is surfaced
+        via the @ref AgentEvent callback (\c tool_dispatched / \c tool_completed
+        / \c error) so clients can render dispatch indicators between LLM
+        bursts (not emitted when \c parallel_dispatch runs multiple tools
+        concurrently).
 
         @param ctx the agent context
         @param on_event called once per @ref QoreLlmUtils::ChatStreamEvent reaching the

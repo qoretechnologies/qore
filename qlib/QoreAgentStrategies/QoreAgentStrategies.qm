@@ -53,17 +53,22 @@ module QoreAgentStrategies {
     tool calls are dispatched
     and how the agent's reasoning loop operates.
 
-    Strategies:
+    Strategies (subclasses of @ref QoreAgentStrategies::AbstractAgentStrategy "AbstractAgentStrategy"):
+    - @ref QoreAgentStrategies::SimpleAgentStrategy "SimpleAgentStrategy" —
+      core tool-calling loop with optional parallel tool dispatch and streaming
     - @ref QoreAgentStrategies::PlanningAgentStrategy "PlanningAgentStrategy" —
       decompose a query into sub-tasks, execute each, then synthesize
     - @ref QoreAgentStrategies::ReflexionAgentStrategy "ReflexionAgentStrategy" —
       execute, evaluate completeness, and correct if needed
-    - @ref QoreAgentStrategies::ParallelToolDispatcher "ParallelToolDispatcher" —
-      dispatch multiple tool calls concurrently
 
-    All strategies accept a @ref QoreAgentStrategies::AgentContext "AgentContext"
-    hash and a tool dispatch callable, making them independent of any specific
-    runtime.
+    Tool-dispatch helper:
+    - @ref QoreAgentStrategies::ParallelToolDispatcher "ParallelToolDispatcher" —
+      dispatch multiple tool calls concurrently via @ref QoreAgentStrategies::ParallelToolDispatcher::dispatchToolsParallel() "dispatchToolsParallel()"
+
+    All @ref QoreAgentStrategies::AbstractAgentStrategy "AbstractAgentStrategy"
+    subclasses accept a @ref QoreAgentStrategies::AgentContext "AgentContext"
+    hash (which carries the optional \c tool_dispatch callable), making them
+    independent of any specific runtime.
 
     @par Example: Planning strategy
     @code{.py}

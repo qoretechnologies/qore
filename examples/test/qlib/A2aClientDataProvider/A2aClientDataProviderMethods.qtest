@@ -1,0 +1,185 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+%modern
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+%requires DataProvider
+%requires A2aClient
+%requires A2aClientDataProvider
+%exec-class A2aClientDataProviderMethodsTest
+
+#! Records every event delivered to it
+class RecordingObserver inherits DataProvider::Observer {
+    public {
+        list<hash<auto>> received = ();
+    }
+
+    update(string event_id, hash<auto> data_) {
+        received += {
+            "event_id": event_id,
+            "data": data_,
+        };
+    }
+}
+
+class A2aClientDataProviderMethodsTest inherits QUnit::Test {
+    constructor() : QUnit::Test("A2aClientDataProviderMethods test", "1.0") {
+        addTestCase("getA2aClientFromConnection tests", \testGetA2aClientFromConnection());
+        addTestCase("A2aClientDataProviderFactory getInfoAsDataImpl and getDescImpl", \testFactoryMethods());
+        addTestCase("A2aEventDataProvider emit methods", \testEventEmitMethods());
+
+        set_return_value(main());
+    }
+
+    testGetA2aClientFromConnection() {
+        # NOTHING and empty options return NOTHING
+        assertNothing(A2aClientDataProviderBase::getA2aClientFromConnection(NOTHING));
+        assertNothing(A2aClientDataProviderBase::getA2aClientFromConnection({}));
+
+        # Options without a2aconnection (even with url) return NOTHING
+        assertNothing(A2aClientDataProviderBase::getA2aClientFromConnection({
+            "url": "http://127.0.0.1:1",
+        }));
+
+        # Empty or NOTHING a2aconnection returns NOTHING
+        assertNothing(A2aClientDataProviderBase::getA2aClientFromConnection({
+            "a2aconnection": NOTHING,
+        }));
+        assertNothing(A2aClientDataProviderBase::getA2aClientFromConnection({
+            "a2aconnection": "",
+        }));
+
+        # Unknown connection name throws CONNECTION-ERROR
+        assertThrows("CONNECTION-ERROR", sub () {
+            A2aClientDataProviderBase::getA2aClientFromConnection({
+                "a2aconnection": "nonexistent-a2a-test-connection",
+            });
+        });
+    }
+
+    testFactoryMethods() {
+        A2aClientDataProviderFactory factory();
+
+        # getDescImpl returns FactoryInfo.desc and matches getInfo().desc
+        string desc = factory.getDescImpl();
+        assertEq(A2aClientDataProviderFactory::FactoryInfo.desc, desc);
+        assertTrue(desc.val());
+        assertEq(desc, factory.getInfo().desc);
+
+        # getInfoAsDataImpl returns static provider info without requiring a live connection
+        *hash<auto> info_default = factory.getInfoAsDataImpl({});
+        assertEq(A2aClientDataProvider::ProviderInfo, info_default);
+        assertEq("A2aClientDataProvider", info_default.type);
+        assertTrue(info_default.supports_children);
+        assertTrue(info_default.children_can_support_apis);
+
+        *hash<auto> info_with_types = factory.getInfoAsDataImpl({"url": "http://127.0.0.1:1"}, True);
+        assertEq(A2aClientDataProvider::ProviderInfo, info_with_types);
+
+        *hash<auto> info_no_types = factory.getInfoAsDataImpl({"url": "http://127.0.0.1:1"}, False);
+        assertEq(A2aClientDataProvider::ProviderInfo, info_no_types);
+
+        # Public wrapper getInfoAsData includes provider info matching getInfoAsDataImpl
+        hash<auto> factory_data = factory.getInfoAsData();
+        assertEq("A2aClientDataProvider", factory_data.provider_info.type);
+    }
+
+    testEventEmitMethods() {
+        A2aClient client("http://127.0.0.1:1");
+        A2aEventDataProvider ev(client);
+
+        # Emitting with no observers registered succeeds cleanly
+        ev.emitTaskStatusUpdate("task-0", {"state": "submitted"});
+        ev.emitTaskArtifactUpdate("task-0", {"name": "none"});
+        ev.emitTaskMessageUpdate("task-0", {"role": "agent", "parts": ()});
+
+        RecordingObserver all_obs();
+        RecordingObserver status_obs();
+        RecordingObserver artifact_obs();
+        RecordingObserver message_obs();
+
+        ev.registerObserver(all_obs);
+        ev.registerObserver(status_obs, EVENT_A2A_TASK_STATUS_UPDATE);
+        ev.registerObserver(artifact_obs, EVENT_A2A_TASK_ARTIFACT_UPDATE);
+        ev.registerObserver(message_obs, EVENT_A2A_TASK_MESSAGE_UPDATE);
+
+        # 1. emitTaskStatusUpdate
+        hash<auto> status_payload = {
+            "state": "working",
+            "message": {"role": "agent", "parts": ({"type": "text", "text": "processing"},)},
+        };
+        ev.emitTaskStatusUpdate("task-101", status_payload);
+
+        assertEq(1, status_obs.received.size());
+        assertEq(0, artifact_obs.received.size());
+        assertEq(0, message_obs.received.size());
+        assertEq(1, all_obs.received.size());
+
+        assertEq(EVENT_A2A_TASK_STATUS_UPDATE, status_obs.received[0].event_id);
+        assertEq({
+            "event": EVENT_A2A_TASK_STATUS_UPDATE,
+            "task_id": "task-101",
+            "data": status_payload,
+        }, status_obs.received[0].data);
+
+        # 2. emitTaskArtifactUpdate
+        hash<auto> artifact_payload = {
+            "artifactId": "art-1",
+            "name": "summary.txt",
+            "parts": ({"type": "text", "text": "result body"},),
+        };
+        ev.emitTaskArtifactUpdate("task-102", artifact_payload);
+
+        assertEq(1, status_obs.received.size());
+        assertEq(1, artifact_obs.received.size());
+        assertEq(0, message_obs.received.size());
+        assertEq(2, all_obs.received.size());
+
+        assertEq(EVENT_A2A_TASK_ARTIFACT_UPDATE, artifact_obs.received[0].event_id);
+        assertEq({
+            "event": EVENT_A2A_TASK_ARTIFACT_UPDATE,
+            "task_id": "task-102",
+            "data": artifact_payload,
+        }, artifact_obs.received[0].data);
+
+        # 3. emitTaskMessageUpdate
+        hash<auto> message_payload = {
+            "role": "agent",
+            "parts": ({"type": "text", "text": "token-chunk"},),
+            "final": False,
+        };
+        ev.emitTaskMessageUpdate("task-103", message_payload);
+
+        assertEq(1, status_obs.received.size());
+        assertEq(1, artifact_obs.received.size());
+        assertEq(1, message_obs.received.size());
+        assertEq(3, all_obs.received.size());
+
+        assertEq(EVENT_A2A_TASK_MESSAGE_UPDATE, message_obs.received[0].event_id);
+        assertEq({
+            "event": EVENT_A2A_TASK_MESSAGE_UPDATE,
+            "task_id": "task-103",
+            "data": message_payload,
+        }, message_obs.received[0].data);
+
+        # Edge cases: empty task_id and empty data hashes
+        ev.emitTaskStatusUpdate("", {});
+        ev.emitTaskArtifactUpdate("", {});
+        ev.emitTaskMessageUpdate("", {});
+
+        assertEq(2, status_obs.received.size());
+        assertEq({"event": EVENT_A2A_TASK_STATUS_UPDATE, "task_id": "", "data": {}},
+            status_obs.received[1].data);
+        assertEq(2, artifact_obs.received.size());
+        assertEq({"event": EVENT_A2A_TASK_ARTIFACT_UPDATE, "task_id": "", "data": {}},
+            artifact_obs.received[1].data);
+        assertEq(2, message_obs.received.size());
+        assertEq({"event": EVENT_A2A_TASK_MESSAGE_UPDATE, "task_id": "", "data": {}},
+            message_obs.received[1].data);
+        assertEq(6, all_obs.received.size());
+    }
+}

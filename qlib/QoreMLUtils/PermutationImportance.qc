@@ -88,7 +88,10 @@ public class PermutationImportance {
         - \c importances (hash): maps feature names to hashes with
           \c importance_mean and \c importance_std (mean and std of score drops)
 
-        @throw PERMUTATION-IMPORTANCE-ERROR if data is empty or dimensions mismatch
+        @throw PERMUTATION-IMPORTANCE-ERROR if \a X has no rows or the feature name count
+            after defaulting differs from the width of the first row
+
+        The caller supplies one target per row. The scorer receives \a y directly.
     */
     hash<auto> compute(code<list<float> (list<list<float>>)> predictor, list<list<float>> X, list<float> y,
             code<float (list<float>, list<float>)> scorer, *list<string> feature_names) {

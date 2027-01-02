@@ -366,6 +366,8 @@ public class ServerSentEventHandler inherits HttpServer::AbstractHttpSocketHandl
     /** The HttpServer no longer uses synchronous dedicated handlers. SSE connections
         are managed by the async I/O controller via @ref setupAsyncSseConnection().
 
+        @throw SSE-SYNC-NOT-SUPPORTED on every call
+
         @since ServerSentEventHandler 1.1 (throws; was synchronous in earlier versions)
     */
     bool startImpl(softstring lid, hash<auto> cx, hash<auto> hdr, Qore::Socket sock) {

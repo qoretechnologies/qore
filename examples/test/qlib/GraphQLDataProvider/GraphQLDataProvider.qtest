@@ -99,7 +99,7 @@ class MemProvider inherits DataProvider::AbstractDataProvider {
 
     # reuses the generic expression matcher (via DefaultRecordIterator) to find matching ids
     private hash<string, bool> matchedIds(*hash<auto> where_cond, *hash<auto> opts) {
-        hash<string, bool> ids;
+        hash<string, bool> ids();
         DefaultRecordIterator it(data.iterator(), where_cond, opts, getRecordTypeImpl());
         map ids{$1.id.toString()} = True, it;
         return ids;
@@ -671,6 +671,14 @@ class GraphQLDataProviderTest inherits QUnit::Test {
         addTestCase("bridge bulk update and delete", \bulkUpdateDeleteTest());
         addTestCase("a provider without a record type", \noRecordTypeTest());
 
+        addTestCase("resolver calls", \resolverCallsTest());
+        addTestCase("resolver selectors", \resolverSelectorsTest());
+        addTestCase("resolver input", \resolverInputTest());
+        addTestCase("resolver writes", \resolverWritesTest());
+        addTestCase("resolver batches", \resolverBatchesTest());
+        addTestCase("resolver missing child spec", \missingChildSpecTest());
+        addTestCase("resolver missing child search", \missingChildSearchTest());
+        addTestCase("resolver transactions", \resolverTransactionsTest());
         set_return_value(main());
     }
 
@@ -678,6 +686,191 @@ class GraphQLDataProviderTest inherits QUnit::Test {
     noRecordTypeTest() {
         assertThrows("GRAPHQL-SCHEMA-ERROR", "does not expose a record type",
             \DataProviderGraphQLSchema::createExecutor(), new JsonFileWriteDataProvider({"path": "/nodir/x.json"}));
+    }
+
+    private hash<auto> resolverSpec(AbstractDataProvider p) {
+        return {
+            "provider": p,
+            "record_type": p.getRecordType(),
+            "name_map": {"id": "id", "displayName": "name"},
+            "expressions": DataProviderGenericExpressions,
+        };
+    }
+
+    resolverCallsTest() {
+        MemProvider p(({"id": 1, "name": "Ada"}, {"id": 2, "name": "Bo"}));
+        DataProviderGraphQLSchema bridge(p);
+        hash<auto> resolvers = bridge.getResolvers();
+        code search = resolvers.Query.search;
+        assertEq("Bo", search(NOTHING, {"where": "@id == 2"}, NOTHING)[0].name);
+        GraphQLExecutor ex = DataProviderGraphQLSchema::createExecutor(p);
+        assertEq((1, 2), (map $1.id, ex.execute("{ search { id } }").data.search));
+        assertRegex("Unknown field", ex.execute("{ search(where: \"@unknown == 1\") { id } }").errors[0].message);
+
+        hash<auto> spec = resolverSpec(p);
+        assertEq((p.data[0],), DataProviderGraphQLSchema::execSearch(spec,
+            {"filter": {"displayName": {"eq": "Ada"}}}));
+        assertEq((), DataProviderGraphQLSchema::execSearch(spec, {"where": "@id > 2"}));
+        assertEq((p.data[1],), DataProviderGraphQLSchema::collectMatching(p, "@id > 1"));
+        assertEq((), DataProviderGraphQLSchema::collectMatching(p, "@id == 0"));
+        assertThrows("GRAPHQL-EXECUTION-ERROR", "invalid filter expression",
+            \DataProviderGraphQLSchema::execSearch(), (spec, {"where": "@id =="}));
+
+        ParentChildProvider parent();
+        hash<auto> child = DataProviderGraphQLSchema::makeChildSpec(parent, "orders", False, True);
+        assertEq(parent.child, child.provider);
+        assertTrue(child.return_records);
+        assertTrue(child.record_type.hasKey("oid"));
+        assertEq(parent.child.rows, DataProviderGraphQLSchema::searchChild(parent, "orders", {}));
+        parent.child.rows = ();
+        assertEq((), DataProviderGraphQLSchema::searchChild(parent, "orders", {}));
+    }
+
+    missingChildSpecTest() {
+        ParentChildProvider parent();
+        assertThrows("INVALID-CHILD-PROVIDER", "missing",
+            \DataProviderGraphQLSchema::makeChildSpec(), (parent, "missing", False, False));
+    }
+
+    missingChildSearchTest() {
+        ParentChildProvider parent();
+        assertThrows("INVALID-CHILD-PROVIDER", "missing",
+            \DataProviderGraphQLSchema::searchChild(), (parent, "missing", {}));
+    }
+
+    resolverTransactionsTest() {
+        TxBatchProvider p();
+        hash<auto> spec = resolverSpec(p);
+        spec.requires_tx = True;
+        spec.return_records = True;
+        hash<auto> edit = {"where": "@id == 1", "set": {"name": "updated"}};
+        assertEq(({"id": 1, "name": "updated"},), DataProviderGraphQLSchema::execUpdate(spec, edit));
+        assertEq(NOTHING, p.snapshot);
+        list<hash<auto>> before = p.data;
+        assertThrows("GRAPHQL-EXECUTION-ERROR", "delete requires",
+            \DataProviderGraphQLSchema::execDeleteMany(), (spec, {"ops": ({"where": "@id == 1"}, {})}));
+        assertTrue(p.rolled_back);
+        assertEq(before, p.data);
+        p.rolled_back = False;
+        edit.set.name = "temporary";
+        assertThrows("GRAPHQL-EXECUTION-ERROR", "ops\\[1\\]\\.set",
+            \DataProviderGraphQLSchema::execUpdateMany(), (spec, {"ops": (
+                edit, {"where": "@id == 2", "set": {"unknown": "invalid"}},
+            )}));
+        assertTrue(p.rolled_back);
+        assertEq(before, p.data);
+        assertEq(({"id": 2, "name": "B"},), DataProviderGraphQLSchema::execDelete(spec, {"where": "@id == 2"}));
+        assertEq(NOTHING, p.snapshot);
+        assertEq((1,), (map $1.id, p.data));
+    }
+
+    resolverSelectorsTest() {
+        MemProvider p(({"id": 1, "name": "Ada"}, {"id": 2, "name": "Bo"}));
+        hash<auto> spec = resolverSpec(p);
+        assertEq(NOTHING, DataProviderGraphQLSchema::buildEffectiveDpql(spec, {}));
+        assertEq("", DataProviderGraphQLSchema::whereInputToDpql(spec, {"_not": {}}));
+        assertEq("@id == 1", DataProviderGraphQLSchema::requireSelector(spec, {"where": "@id == 1"}, "update"));
+        assertThrows("GRAPHQL-EXECUTION-ERROR", "delete requires",
+            \DataProviderGraphQLSchema::requireSelector(), (spec, {"filter": {"_and": ({},)}}, "delete"));
+        assertThrows("GRAPHQL-EXECUTION-ERROR", "unknown filter field",
+            \DataProviderGraphQLSchema::whereInputToDpql(), (spec, {"bogus": {"eq": 2}}));
+        hash<auto> args = {
+            "filter": {"_or": ({"id": {"eq": 1}}, {"displayName": {"eq": "Bo"}})},
+            "where": "@id != 1",
+        };
+        string condition = DataProviderGraphQLSchema::buildEffectiveDpql(spec, args);
+        DataProviderGraphQLSchema::validateWhere(spec, condition);
+        assertEq((p.data[1],), DataProviderGraphQLSchema::collectMatching(p, condition));
+        assertThrows("GRAPHQL-EXECUTION-ERROR", "Unknown field",
+            \DataProviderGraphQLSchema::validateWhere(), (spec, "@bogus == 1"));
+        assertEq("null", DataProviderGraphQLSchema::renderDpqlValue(NULL));
+        assertEq("null", DataProviderGraphQLSchema::renderDpqlValue(NOTHING));
+        assertEq("(true, false, 3)", DataProviderGraphQLSchema::renderDpqlValue((True, False, 3)));
+        assertEq('"a\"b"', DataProviderGraphQLSchema::renderDpqlValue('a"b'));
+        assertTrue(DataProviderGraphQLSchema::containsTemplateRef({
+            "nested": (1, {"value": {"tmpl_context": "row"}}),
+        }));
+        assertFalse(DataProviderGraphQLSchema::containsTemplateRef(({"value": "tmpl_context"}, {})));
+    }
+
+    resolverInputTest() {
+        NestedProvider p();
+        hash<auto> spec = resolverSpec(p);
+        hash<auto> input = {"address": {"postal_code": "123"}, "contacts": ({"contact_type": "mail"},)};
+        hash<auto> expected = {"address": {"postal-code": "123"}, "contacts": ({"contact-type": "mail"},)};
+        assertEq(expected, DataProviderGraphQLSchema::toProviderRec(spec, input));
+        assertEq(expected, DataProviderGraphQLSchema::toProviderRecFields(p.getRecordType(), expected));
+        assertEq(input, DataProviderGraphQLSchema::toProviderRecFields(NOTHING, input));
+        auto t = p.getRecordType().contacts.getType();
+        assertEq(expected.contacts, DataProviderGraphQLSchema::convertInputValue(t, input.contacts, "contacts"));
+        assertEq((), DataProviderGraphQLSchema::convertInputValue(t, (), "contacts"));
+        assertEq(NOTHING, DataProviderGraphQLSchema::convertInputValue(t, NOTHING));
+        assertThrows("GRAPHQL-EXECUTION-ERROR", "stand for the same field",
+            \DataProviderGraphQLSchema::toProviderRec(), (spec,
+                {"address": {"postal-code": "1", "postal_code": "2"}}));
+        code reader = DataProviderGraphQLSchema::makeFieldReader("postal-code");
+        assertEq("123", reader(expected.address, {}, NOTHING));
+        assertEq(NOTHING, reader(input.address, {}, NOTHING));
+        assertEq(NOTHING, reader(1, {}, NOTHING));
+    }
+
+    resolverWritesTest() {
+        MemProvider p(());
+        hash<auto> spec = resolverSpec(p);
+        hash<auto> one = {"id": 1, "name": "Ada"};
+        assertEq(one, DataProviderGraphQLSchema::execCreate(spec, one));
+        assertEq("2", DataProviderGraphQLSchema::execUpsert(spec, {"id": 2, "name": "Bo"}));
+        assertEq((1, 2), (map $1.id, p.data));
+        assertThrows("GRAPHQL-EXECUTION-ERROR", "unknown field",
+            \DataProviderGraphQLSchema::execCreate(), (spec, {"bad": 1}));
+        assertThrows("GRAPHQL-EXECUTION-ERROR", "unknown field",
+            \DataProviderGraphQLSchema::execUpsert(), (spec, {"bad": 1}));
+        assertEq(2, p.data.size());
+        hash<auto> edit = {"where": "@id == 1", "set": {"name": "Ann"}};
+        assertEq(1, DataProviderGraphQLSchema::updateRecordsCore(spec, edit));
+        assertEq("Ann", p.data[0].name);
+        assertEq("Bo", p.data[1].name);
+        assertEq(0, DataProviderGraphQLSchema::deleteRecordsCore(spec, {"where": "@id == 3"}));
+        assertThrows("GRAPHQL-EXECUTION-ERROR", "update requires",
+            \DataProviderGraphQLSchema::execUpdate(), (spec, {"set": {"name": "all"}}));
+        assertThrows("GRAPHQL-EXECUTION-ERROR", "delete requires",
+            \DataProviderGraphQLSchema::execDelete(), (spec, {}));
+        assertEq(("Ann", "Bo"), (map $1.name, p.data));
+
+        spec.return_records = True;
+        edit.set.name = "Alice";
+        assertEq(({"id": 1, "name": "Alice"},), DataProviderGraphQLSchema::execUpdate(spec, edit));
+        assertEq(({"id": 2, "name": "Bo"},), DataProviderGraphQLSchema::execDelete(spec, {"where": "@id == 2"}));
+        assertEq(({"id": 1, "name": "Alice"},), p.data);
+        assertEq((), DataProviderGraphQLSchema::execDelete(spec, {"where": "@id == 2"}));
+    }
+
+    resolverBatchesTest() {
+        MemProvider p(());
+        hash<auto> spec = resolverSpec(p);
+        assertEq(2, DataProviderGraphQLSchema::execCreateMany(spec,
+            {"records": ({"id": 1, "name": "Ada"}, {"id": 2, "name": "Bo"})}));
+        assertEq(("4", "3"), DataProviderGraphQLSchema::execUpsertMany(spec,
+            {"records": ({"id": 4, "name": "Dee"}, {"id": 3, "name": "Cy"})}));
+        assertEq((1, 2, 4, 3), (map $1.id, p.data));
+        assertEq((2, 0), DataProviderGraphQLSchema::execUpdateMany(spec, {"ops": (
+            {"where": "@id > 2", "set": {"name": "group"}},
+            {"where": "@id == 5", "set": {"name": "missing"}},
+        )}));
+        assertEq(("Ada", "Bo", "group", "group"), (map $1.name, p.data));
+        assertEq((1, 0, 2), DataProviderGraphQLSchema::execDeleteMany(spec, {"ops": (
+            {"where": "@id == 1"}, {"where": "@id == 1"}, {"filter": {"id": {"gt": 2}}},
+        )}));
+        assertThrows("GRAPHQL-EXECUTION-ERROR", "delete requires",
+            \DataProviderGraphQLSchema::execDeleteMany(), (spec, {"ops": ({},)}));
+        assertThrows("GRAPHQL-EXECUTION-ERROR", "update requires",
+            \DataProviderGraphQLSchema::execUpdateMany(), (spec, {"ops": ({"set": {"name": "all"}},)}));
+        hash<auto> invalid = {"records": ({"id": 6}, {"bad": 1})};
+        assertThrows("GRAPHQL-EXECUTION-ERROR", "records\\[1\\]",
+            \DataProviderGraphQLSchema::execCreateMany(), (spec, invalid));
+        assertThrows("GRAPHQL-EXECUTION-ERROR", "records\\[1\\]",
+            \DataProviderGraphQLSchema::execUpsertMany(), (spec, invalid));
+        assertEq(({"id": 2, "name": "Bo"},), p.data);
     }
 
     bulkUpdateDeleteTest() {

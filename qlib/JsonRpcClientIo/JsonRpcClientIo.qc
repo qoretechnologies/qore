@@ -301,8 +301,8 @@ JsonRpcClientIo client({"url": "http://localhost:8080/JSON", "timeout": 30000});
 
         @throw JSON-SERIALIZATION-ERROR cannot serialize value passed
         @throw JSON-PARSE-ERROR syntax error parsing JSON response
-        @throw JSONRPCCLIENTIO-HTTP-ERROR HTTP error from server
-        @throw JSONRPCCLIENTIO-RESPONSE-ERROR empty or invalid response
+        @throw JSONRPCCLIENTIO-HTTP-ERROR the HTTP response status is outside the range 200 to 299
+        @throw JSONRPCCLIENTIO-RESPONSE-ERROR empty response body
 
         @par Example:
         @code{.py}
@@ -323,8 +323,8 @@ hash<auto> result = client.call("method.name", arg1, arg2);
 
         @throw JSON-SERIALIZATION-ERROR cannot serialize value passed
         @throw JSON-PARSE-ERROR syntax error parsing JSON response
-        @throw JSONRPCCLIENTIO-HTTP-ERROR HTTP error from server
-        @throw JSONRPCCLIENTIO-RESPONSE-ERROR empty or invalid response
+        @throw JSONRPCCLIENTIO-HTTP-ERROR the HTTP response status is outside the range 200 to 299
+        @throw JSONRPCCLIENTIO-RESPONSE-ERROR empty response body
 
         @par Example:
         @code{.py}
@@ -346,8 +346,8 @@ hash<auto> result = client.callArgs("method.name", arg_list);
 
         @throw JSON-SERIALIZATION-ERROR cannot serialize value passed
         @throw JSON-PARSE-ERROR syntax error parsing JSON response
-        @throw JSONRPCCLIENTIO-HTTP-ERROR HTTP error from server
-        @throw JSONRPCCLIENTIO-RESPONSE-ERROR empty or invalid response
+        @throw JSONRPCCLIENTIO-HTTP-ERROR the HTTP response status is outside the range 200 to 299
+        @throw JSONRPCCLIENTIO-RESPONSE-ERROR empty response body
 
         @par Example:
         @code{.py}
@@ -375,8 +375,8 @@ hash<auto> result = client.callId(42, "method.name", arg1, arg2);
 
         @throw JSON-SERIALIZATION-ERROR cannot serialize value passed
         @throw JSON-PARSE-ERROR syntax error parsing JSON response
-        @throw JSONRPCCLIENTIO-HTTP-ERROR HTTP error from server
-        @throw JSONRPCCLIENTIO-RESPONSE-ERROR empty or invalid response
+        @throw JSONRPCCLIENTIO-HTTP-ERROR the HTTP response status is outside the range 200 to 299
+        @throw JSONRPCCLIENTIO-RESPONSE-ERROR empty response body
 
         @par Example:
         @code{.py}
@@ -404,8 +404,8 @@ hash<auto> result = client.callWithInfo(\info, "method.name", arg1, arg2);
 
         @throw JSON-SERIALIZATION-ERROR cannot serialize value passed
         @throw JSON-PARSE-ERROR syntax error parsing JSON response
-        @throw JSONRPCCLIENTIO-HTTP-ERROR HTTP error from server
-        @throw JSONRPCCLIENTIO-RESPONSE-ERROR empty or invalid response
+        @throw JSONRPCCLIENTIO-HTTP-ERROR the HTTP response status is outside the range 200 to 299
+        @throw JSONRPCCLIENTIO-RESPONSE-ERROR empty response body
 
         @par Example:
         @code{.py}
@@ -434,8 +434,8 @@ hash<auto> result = client.callArgsWithInfo(\info, "method.name", arg_list);
 
         @throw JSON-SERIALIZATION-ERROR cannot serialize value passed
         @throw JSON-PARSE-ERROR syntax error parsing JSON response
-        @throw JSONRPCCLIENTIO-HTTP-ERROR HTTP error from server
-        @throw JSONRPCCLIENTIO-RESPONSE-ERROR empty or invalid response
+        @throw JSONRPCCLIENTIO-HTTP-ERROR the HTTP response status is outside the range 200 to 299
+        @throw JSONRPCCLIENTIO-RESPONSE-ERROR empty response body
 
         @par Example:
         @code{.py}
@@ -465,8 +465,8 @@ hash<auto> result = client.callIdWithInfo(\info, 42, "method.name", arg1, arg2);
 
         @throw JSON-SERIALIZATION-ERROR cannot serialize value passed
         @throw JSON-PARSE-ERROR syntax error parsing JSON response
-        @throw JSONRPCCLIENTIO-HTTP-ERROR HTTP error from server
-        @throw JSONRPCCLIENTIO-RESPONSE-ERROR empty or invalid response
+        @throw JSONRPCCLIENTIO-HTTP-ERROR the HTTP response status is outside the range 200 to 299
+        @throw JSONRPCCLIENTIO-RESPONSE-ERROR empty response body
 
         @par Example:
         @code{.py}
@@ -643,8 +643,9 @@ client.limitMaxResponseBodySize(10 * 1024 * 1024);
 
         @return the parsed JSON-RPC response hash
 
-        @throw JSONRPCCLIENTIO-HTTP-ERROR HTTP error from server
+        @throw JSONRPCCLIENTIO-HTTP-ERROR the HTTP response status is outside the range 200 to 299
         @throw JSONRPCCLIENTIO-RESPONSE-ERROR empty response body
+        @throw JSON-PARSE-ERROR syntax error parsing the response body
     */
     private hash<auto> doRequest(string body) {
         hash<auto> resp = mgr.request(url, "POST", url_path, default_headers, body, io_timeout);
@@ -667,8 +668,9 @@ client.limitMaxResponseBodySize(10 * 1024 * 1024);
 
         @return the parsed JSON-RPC response hash
 
-        @throw JSONRPCCLIENTIO-HTTP-ERROR HTTP error from server
+        @throw JSONRPCCLIENTIO-HTTP-ERROR the HTTP response status is outside the range 200 to 299
         @throw JSONRPCCLIENTIO-RESPONSE-ERROR empty response body
+        @throw JSON-PARSE-ERROR syntax error parsing the response body
     */
     private hash<auto> doRequestWithInfo(string body, reference<hash<auto>> info) {
         info.request = body;

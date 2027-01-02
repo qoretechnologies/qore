@@ -1,0 +1,134 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+
+%modern
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%prepend-module-path "${SCRIPT_DIR}/../../../../modules/ocr/test"
+%requires OcrTestImages
+%try-module ocr
+%define NoOcr
+%endtry
+%try-module pdf
+%define NoPdf
+%endtry
+%requires QoreOcrUtils
+%requires QUnit
+
+%exec-class DocumentAndPdfTest
+
+public class DocumentAndPdfTest inherits QUnit::Test {
+    constructor() : Test("DocumentAndPdfTest", "1.0") {
+        addTestCase("MIME hints take precedence over signatures", \formats());
+        addTestCase("A white PNG yields a single unreadable page", \raster());
+        addTestCase("PDF page results preserve positions and separators", \pdfPages());
+        addTestCase("Reader failures and page failures stay distinct", \pdfErrors());
+        set_return_value(main());
+    }
+
+    private DocumentOcrEngine documentEngine() {
+%ifdef NoOcr
+        testSkip("ocr module unavailable");
+%endif
+        try {
+            return new DocumentOcrEngine(<DocumentOcrConfig>{"page_separator": "|", "scanned_threshold": 1});
+        } catch (hash<ExceptionInfo> ex) {
+            if (ex.err == "OCR-INIT-ERROR") {
+                testSkip("Native OCR language data unavailable");
+            }
+            rethrow;
+        }
+    }
+
+    formats() {
+        DocumentOcrEngine engine = documentEngine();
+        assertEq("PDF", engine.detectFormat(<25504446>));
+        assertEq("PNG", engine.detectFormat(<25504446>, "image/png"));
+        assertEq("PDF", engine.detectFormat(<89504E47>, "application/pdf"));
+        assertEq("SVG", engine.detectFormat(<00>, "image/svg+xml"));
+        assertEq("JPEG", engine.detectFormat(<FFD8FF00>, "application/octet-stream"));
+        assertEq("TIFF", engine.detectFormat(<49492B00>));
+        assertEq("TIFF", engine.detectFormat(<4D4D002A>));
+        assertEq("WEBP", engine.detectFormat(<524946460000000057454250>));
+        assertEq("SVG", engine.detectFormat(binary("<?xml version='1.0'?><SVG/>")));
+        assertThrows("OCR-FORMAT-ERROR", sub () { engine.detectFormat(binary("not an image")); });
+        assertThrows("OCR-FORMAT-ERROR", sub () { engine.processDocument(binary("not an image")); });
+    }
+
+    raster() {
+        DocumentOcrEngine engine = documentEngine();
+        hash<DocumentOcrResult> result = engine.processDocument(TestImage::png(160, 80));
+        assertEq("PNG", result.detected_format);
+        assertEq(1, result.page_count);
+        assertEq(1, result.ocr_page_count);
+        assertEq(1, result.pages.size());
+        assertEq(0, result.pages[0].page_index);
+        assertTrue(result.pages[0].ocr_used);
+        assertEq("unreadable", result.pages[0].status);
+        assertEq("OCR-NO-TEXT", result.pages[0].error);
+        assertEq("", trim(result.text));
+        assertEq(result.pages[0].confidence, result.avg_confidence);
+    }
+
+%ifndef NoPdf
+    private binary twoPages() {
+        Pdf::PdfWriter writer();
+        writer.addTextPage("First shipment");
+        writer.addTextPage("Second shipment");
+        return writer.saveToMemory();
+    }
+%endif
+
+    pdfPages() {
+%ifdef NoPdf
+        testSkip("pdf module unavailable");
+%else
+        DocumentOcrEngine engine = documentEngine();
+        PdfOcrEngine pdf(<PdfOcrConfig>{"page_separator": "|", "scanned_threshold": 1});
+        binary data = twoPages();
+        hash<PdfPageOcrResult> page = pdf.processPage(data, 1);
+        assertEq(1, page.page_index);
+        assertFalse(page.ocr_used);
+        hash<PdfOcrResult> result = pdf.processPdf(data);
+        assertEq(2, result.total_pages);
+        assertEq(2, result.pages.size());
+        assertEq(0, result.pages[0].page_index);
+        assertEq(page, result.pages[1]);
+        assertEq(0, result.ocr_page_count);
+        assertEq(result.pages[0].text + "|" + page.text, result.text);
+        hash<DocumentOcrResult> doc = engine.processDocument(data);
+        assertEq("PDF", doc.detected_format);
+        assertEq(2, doc.page_count);
+        assertEq(0, doc.ocr_page_count);
+        assertEq(result.pages, doc.pages);
+        assertEq(result.text, doc.text);
+        if (Pdf::PdfRenderer::isAvailable()) {
+            assertEq("digital", page.status);
+            assertEq("First shipment", trim(result.pages[0].text));
+            assertEq("Second shipment", trim(page.text));
+            assertEq(1.0, doc.avg_confidence);
+        } else {
+            assertEq("unreadable", page.status);
+            assertEq("OCR-RENDERER-UNAVAILABLE", page.error);
+            assertEq("|", doc.text);
+            assertEq(0.0, doc.avg_confidence);
+        }
+%endif
+    }
+
+    pdfErrors() {
+%ifdef NoPdf
+        testSkip("pdf module unavailable");
+%else
+        DocumentOcrEngine engine = documentEngine();
+        PdfOcrEngine pdf();
+        binary malformed = binary("%PDF-invalid");
+        assertThrows("PDF-ERROR", sub () { pdf.processPdf(malformed); });
+        assertThrows("PDF-ERROR", sub () { engine.processDocument(malformed); });
+        hash<PdfPageOcrResult> page = pdf.processPage(twoPages(), 2);
+        assertEq(2, page.page_index);
+        assertEq("unreadable", page.status);
+        assertFalse(page.ocr_used);
+        assertEq(Pdf::PdfRenderer::isAvailable() ? "PDF-ERROR" : "OCR-RENDERER-UNAVAILABLE", page.error);
+%endif
+    }
+}

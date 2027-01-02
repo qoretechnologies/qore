@@ -1023,7 +1023,8 @@ nothing sub runAdapter(VscDebugAdapter vda) {
     #! Returns the exception codes of the condition of the \c "code" exception filter
     /** @param args the arguments of a \c setExceptionBreakpoints request
 
-        @return the codes of the condition, separated by commas, if the filter is selected
+        @return a list of exception codes from all \c "code" filter options, in request order.
+        The adapter splits each condition at commas, trims each code and drops empty entries.
     */
     static list<string> getExceptionCodes(hash<auto> args) {
         list<string> rv = ();
@@ -1050,7 +1051,7 @@ nothing sub runAdapter(VscDebugAdapter vda) {
         return ex.err == "DEBUG-COMMAND" ? ex.desc : sprintf("%s: %s", ex.err, ex.desc);
     }
 
-    #! Evaluates an expression with the top frame of a stopped thread
+    #! Evaluates an expression in the requested frame of a stopped thread, defaulting to frame 0
     /** @return the result of the \c thread/evaluate command: a description of the value with the \c id, \c bool
         and \c text keys
     */

@@ -63,7 +63,7 @@ public hashdecl RerankerConfig {
     #! Maximum sequence length for query+passage pairs; default 512
     int max_length = 512;
     #! Activation function for ONNX logits: "sigmoid" (default, binary relevance),
-    #! "softmax" (multi-class ranking), or "none" (raw logits)
+    #! "softmax" (currently applies sigmoid to the first logit, same as "sigmoid"), or "none" (raw logits)
     string activation = "sigmoid";
     #! HTTP connect timeout in milliseconds; default 10000
     int connect_timeout_ms = 10000;
@@ -101,7 +101,7 @@ public hashdecl RerankerConfig {
 
     @par Example: Re-rank retrieval candidates
     @code{.py}
-CrossEncoderReranker reranker(<RerankerConfig>{"mode": "http", "url": "http://localhost:8080/rerank"});
+CrossEncoderReranker reranker(<RerankerConfig>{"mode": "http", "url": "http://localhost:8080"});
 
 string query = "What is machine learning?";
 list<string> passages = (
@@ -159,8 +159,8 @@ public class CrossEncoderReranker inherits HttpClientIo::AbstractOwnedObjects {
     #! Creates a CrossEncoderReranker with the given configuration
     /** @param config a @ref RerankerConfig hash specifying the backend
 
-        @throw RERANKER-CONFIG-ERROR if the mode is invalid or required parameters missing
-        @throw RERANKER-DEPENDENCY-ERROR if required modules are not available
+        @throw RERANKER-CONFIG-ERROR if the mode is invalid, required parameters are missing,
+        \c batch_size < 1, or \c output_names is empty
     */
     constructor(hash<RerankerConfig> config) {
         mode = config.mode;
@@ -228,6 +228,8 @@ public class CrossEncoderReranker inherits HttpClientIo::AbstractOwnedObjects {
     /** @param query the search query
         @param passages list of candidate passages to score
         @return list of float relevance scores in the same order as passages
+        @throw RERANKER-ERROR if scoring fails, the ONNX model lacks \c input_ids, or
+        the HTTP/SGLang response format or index is invalid
     */
     list<float> score(string query, list<string> passages) {
         if (!passages) {
@@ -308,11 +310,12 @@ public class CrossEncoderReranker inherits HttpClientIo::AbstractOwnedObjects {
 
     #! Scores via local ONNX cross-encoder model
     /** Tokenizes each query-passage pair, pads to uniform length, runs ONNX
-        inference in sub-batches, and applies sigmoid to the logits.
+        inference in sub-batches, and applies the configured activation function
+        (\c sigmoid by default, or raw logits when \c activation is \c "none").
 
         @param query the search query
         @param passages candidate passages to score
-        @return list of float relevance scores (0.0 to 1.0)
+        @return list of float relevance scores (0.0 to 1.0 with sigmoid, or raw logits with \c "none")
     */
     private list<float> scoreOnnx(string query, list<string> passages) {
         int pad_token_id = onnx_tokenizer.getPadTokenId();
