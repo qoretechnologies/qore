@@ -90,7 +90,7 @@ class KlaviyoOfflineTest inherits QUnit::Test {
         assertEq({"marketing": no}, KlaviyoWriteUtil::getSmsConsent("marketing", "UNSUBSCRIBED"));
         assertEq({"transactional": yes}, KlaviyoWriteUtil::getSmsConsent("transactional", "SUBSCRIBED"));
         assertEq({"marketing": no, "transactional": no}, KlaviyoWriteUtil::getSmsConsent("both", "UNSUBSCRIBED"));
-        assertEq({}, KlaviyoWriteUtil::getSmsConsent("unknown", "SUBSCRIBED"));
+        assertThrows("KLAVIYO-ACTION-ERROR", \KlaviyoWriteUtil::getSmsConsent(), ("unknown", "SUBSCRIBED"));
         auto field = KlaviyoWriteUtil::getSmsTypeField("Select a channel");
         assertEq("smsSubscriptionType", field.name);
         assertEq("Select a channel", field.desc);
