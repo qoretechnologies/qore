@@ -163,6 +163,11 @@ public class OpenApi3DataProvider inherits OpenApi3DataProviderCommon {
     }
 
     #! Creates the object from constructor options
+    /** @param options constructor options; must include \c schema or \c schema_location
+
+        @throw CONSTRUCTOR-ERROR neither \c schema nor \c schema_location was given, \c schema has an unsupported type,
+        or an option is invalid
+    */
     constructor(*hash<auto> options) {
         *hash<auto> copts = checkOptions("CONSTRUCTOR-ERROR", ConstructorOptions, options);
         if (copts.lax_parsing) {

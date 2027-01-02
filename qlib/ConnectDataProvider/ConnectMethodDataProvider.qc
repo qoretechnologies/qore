@@ -176,6 +176,8 @@ public class ConnectMethodDataProvider inherits DataProvider::AbstractDataProvid
         @return the response data
 
         @throw CONNECT-ERROR if the call fails
+        @throw CONNECT-PROVIDER-ERROR if the method uses bidirectional datagrams (use the \c datagram-events child
+        provider instead)
     */
     private auto doRequestImpl(auto req, *hash<auto> request_options) {
         Connect::ConnectClient client = getClient();

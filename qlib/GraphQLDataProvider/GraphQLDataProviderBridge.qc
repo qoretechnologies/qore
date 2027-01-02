@@ -62,7 +62,7 @@ public hashdecl GraphQLSkippedChildInfo {
 
     @par DPQL filters
     The \c where arguments accept a <a href="https://qoretechnologies.com">DPQL</a> (Data
-    Provider Query Language) expression string, for example \c "@status == \"active\" && @age >= 18".
+    Provider Query Language) expression string, for example <tt>@status == "active" && @age >= 18</tt>.
     Filters are validated against the record's field schema and the provider's supported operators
     before execution. For safety, the \c where argument on \c update and \c delete is non-null, so
     the GraphQL schema itself forbids an unconditional (whole-table) mutation; use a tautology such
