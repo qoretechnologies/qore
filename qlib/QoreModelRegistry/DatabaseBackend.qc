@@ -100,6 +100,20 @@ public class DatabaseBackend inherits AbstractModelRegistryBackend {
             },
         });
 
+        if (model_row && versions_table.selectRow({
+            "columns": ("versionid",),
+            "where": {
+                "tenant_id": eff_tenant,
+                "modelid": model_row.modelid,
+                "version_id": version_id,
+            },
+        })) {
+            throw "ML-REGISTRY-ERROR", sprintf("version '%s' of model '%s' exists already", version_id, name);
+        }
+
+        # a failed registration leaves no open transaction
+        on_error ds.rollback();
+
         int modelid;
         if (!model_row) {
             # Insert new model record

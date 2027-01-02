@@ -387,6 +387,8 @@ reg.loadExecutable("torch-source", vid);
       \c ".meta" and whose format is \c "json"
     - @ref QoreModelRegistry::FilesystemBackend loads and prunes the artifact of a version in any valid
       format
+    - @b Behaviour @b change: @ref QoreModelRegistry::FilesystemBackend refuses to register a version ID that the model
+      has already, and @ref QoreModelRegistry::DatabaseBackend does so with \c ML-REGISTRY-ERROR, too
 
     @section qoremodelregistry_1_4 QoreModelRegistry Module Version 1.4
     - @ref QoreModelRegistry::ModelVersionsDataProvider::deleteRecordsImpl() now refuses any
