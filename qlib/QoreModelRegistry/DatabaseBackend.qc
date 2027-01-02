@@ -44,6 +44,10 @@ public namespace QoreModelRegistry {
     auto reg = new ModelRegistry({"backend": backend});
     @endcode
 
+    @note A change of the registry commits the transaction of the datasource, and a change that fails at the
+    database rolls it back. Both include work of the caller on the same datasource that is not committed yet;
+    use a datasource of its own for the registry if that work must stay separate.
+
     @since QoreModelRegistry 1.0.0
 */
 public class DatabaseBackend inherits AbstractModelRegistryBackend {
