@@ -11762,6 +11762,8 @@ DLLLOCAL QoreDiagnosticMetadata qore_make_lvalue_type_diagnostic(const QoreValue
 
 //! Returns true only when the root variable of @a left is an auto container with a proven narrowed type
 DLLLOCAL bool qore_is_narrowed_lvalue(const QoreValue& left);
+//! Returns the root LocalVar of a non-varref lvalue if it currently uses a narrowed auto-container lvalue type
+DLLLOCAL LocalVar* qore_get_narrowed_lvalue_root_local(const QoreValue& left);
 
 class RuntimeConfig;
 //! Returns the QoreProgram a builtin call should operate on: the thread-current Program is

@@ -204,47 +204,53 @@ int TryStatement::parseInitImpl(QoreParseContext& parse_context) {
         ash.recordSavedAsImplicitBranch();
     }
 
-    // prepare catch block and params
-    if (param) {
-        // initialize/check catch exception variable type (if any)
-        if (parseTypeInfo) {
-            typeInfo = QoreParseTypeInfo::resolveAndDelete(parseTypeInfo, loc, err);
-            parseTypeInfo = nullptr;
+    {
+        // outer auto-container locals drop left-side narrowing inside catch (qore#10455)
+        ParseCatchScopeHelper catch_scope;
+
+        // prepare catch block and params
+        if (param) {
+            // initialize/check catch exception variable type (if any)
+            if (parseTypeInfo) {
+                typeInfo = QoreParseTypeInfo::resolveAndDelete(parseTypeInfo, loc, err);
+                parseTypeInfo = nullptr;
+            }
+
+            if (!QoreTypeInfo::parseAccepts(typeInfo, hashdeclExceptionInfo->getTypeInfo())) {
+                parse_error(*loc, "catch block exception variable is not compatible with exception hashdecl type '%s'",
+                    QoreTypeInfo::getName(typeInfo));
+                if (!err) {
+                    err = -1;
+                }
+            }
+
+            // push as if the variable is already referenced so no warning will be emitted
+            // in case the variable is not actually referenced in the catch block
+            id = push_local_var(param, loc, typeInfo, err, true, 1);
+            printd(3, "TryStatement::parseInitImpl() reg. local var %s (id=%p)\n", param, id);
+        } else {
+            id = nullptr;
+            assert(!parseTypeInfo);
+            assert(!typeInfo);
         }
 
-        if (!QoreTypeInfo::parseAccepts(typeInfo, hashdeclExceptionInfo->getTypeInfo())) {
-            parse_error(*loc, "catch block exception variable is not compatible with exception hashdecl type '%s'",
-                QoreTypeInfo::getName(typeInfo));
-            if (!err) {
+        // initialize code block
+        if (catch_block) {
+            // turn off top-level flag for statement vars
+            QoreParseContextFlagHelper fh0(parse_context);
+            fh0.setFlags(PF_RETHROW_OK);
+
+            if (catch_block->parseInitImpl(parse_context) && !err) {
                 err = -1;
             }
+            ash.recordBranchAndRestore();
+        } else {
+            ash.recordSavedAsImplicitBranch();
         }
-
-        // push as if the variable is already referenced so no warning will be emitted
-        // in case the variable is not actually referenced in the catch block
-        id = push_local_var(param, loc, typeInfo, err, true, 1);
-        printd(3, "TryStatement::parseInitImpl() reg. local var %s (id=%p)\n", param, id);
-    } else {
-        id = nullptr;
-        assert(!parseTypeInfo);
-        assert(!typeInfo);
-    }
-
-    // initialize code block
-    if (catch_block) {
-        // turn off top-level flag for statement vars
-        QoreParseContextFlagHelper fh0(parse_context);
-        fh0.setFlags(PF_RETHROW_OK);
-
-        if (catch_block->parseInitImpl(parse_context) && !err) {
-            err = -1;
-        }
-        ash.recordBranchAndRestore();
-    } else {
-        ash.recordSavedAsImplicitBranch();
     }
 
     ash.mergeAndApply();
+    ash.dropNarrowedLValuesSinceSave();
 
     // pop local param from stack
     if (param) {

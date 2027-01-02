@@ -234,6 +234,7 @@ int ForStatement::parseInitImpl(QoreParseContext& parse_context) {
         // enable optimizations when return value is ignored for operator expressions
         ignore_return_value(assignment);
     }
+    const uint64_t loop_seq = parse_get_assignment_seq();
     if (cond) {
         parse_context.typeInfo = nullptr;
         if (parse_init_value(cond, parse_context) && !err) {
@@ -305,6 +306,7 @@ int ForStatement::parseInitImpl(QoreParseContext& parse_context) {
         // in the body may have run (qore#5937)
         ash.applyChangesSinceSave();
     }
+    parse_drop_narrowed_lvalues_since(loop_seq);
 
     return err;
 }

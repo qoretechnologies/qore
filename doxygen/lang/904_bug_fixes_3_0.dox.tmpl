@@ -664,6 +664,9 @@
       a @ref weak_assignment_operator "weak reference" held by the lvalue designates; they raised an error or replaced
       the lvalue (<a href="https://github.com/qoretechnologies/qore/issues/7297">issue 7297</a>,
       <a href="https://github.com/qoretechnologies/qore/issues/7312">issue 7312</a>)
+    - @ref plus_equals_operator "+=" on a typed list or hash variable without a value, or on a missing hash key, leaves
+      it without a value if the operand is refused; an empty list or hash stayed there
+      (<a href="https://github.com/qoretechnologies/qore/issues/10455">issue 10455</a>)
     - the \c splice and \c extract operators and the merge of a list, a hash or an object's members (\c +=) raise
       \c LIST-ERROR or \c HASH-ERROR for a list or hash freed under a @ref weak_assignment_operator "weak reference", as
       the other changes do (<a href="https://github.com/qoretechnologies/qore/issues/7199">issue 7199</a>)

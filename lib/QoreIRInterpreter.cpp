@@ -30630,6 +30630,203 @@ QORE_INTERN_ALWAYS_INLINE QoreValue doPlusEqualsOnLValueImpl(LValueHelper& v, Va
             }
             vtype = enum_base;
         } else {
+            // Build a new container and apply the operand before assigning it to an empty/missing container lvalue,
+            // so that a rejected operand (e.g. RUNTIME-TYPE-ERROR or HASHDECL-KEY-ERROR) does not leave an empty
+            // container in the lvalue or keep a vivified missing hash key (qore#10455).
+            auto detach_operand_if_needed = [&]() -> bool {
+                if (v.needsRegisteredDetach() && right.hasNode()) [[unlikely]] {
+                    QoreValue operand = right_holder.release();
+                    const bool failed = v.detachRegisteredStore(operand);
+                    right_holder = operand;
+                    if (failed) {
+                        v.markWriteRejected();
+                        return true;
+                    }
+                    right = *right_holder;
+                }
+                return false;
+            };
+            auto plus_equals_new_list = [&](const QoreTypeInfo* list_ti) -> QoreValue {
+                if (detach_operand_if_needed()) {
+                    return QoreValue();
+                }
+                v.reserveTemp();
+                const QoreTypeInfo* elem_ti = QoreTypeInfo::getReturnComplexListOrNothing(list_ti);
+                if (!elem_ti) {
+                    elem_ti = QoreTypeInfo::getReturnComplexSoftListOrNothing(list_ti);
+                }
+                QoreListNode* nl = new QoreListNode(elem_ti);
+                struct TempListGuard {
+                    LValueHelper& lvh;
+                    QoreListNode* ptr;
+                    ~TempListGuard() noexcept {
+                        if (ptr) {
+                            try {
+                                lvh.saveTemp(ptr);
+                            } catch (const std::bad_alloc&) {
+                                // saveTemp() already moved ptr into pending_release before rethrowing
+                            }
+                        }
+                    }
+                    QoreListNode* release() noexcept {
+                        QoreListNode* p = ptr;
+                        ptr = nullptr;
+                        return p;
+                    }
+                } guard{v, nl};
+                const AbstractQoreNode* right_node = right.isPointer()
+                    ? right.get<const AbstractQoreNode>() : nullptr;
+                if (right_node && right_node->getType() == NT_LIST) {
+                    const QoreListNode* rl = right.get<const QoreListNode>();
+                    if (qore_weak_shared(right)) [[unlikely]] {
+                        v.reserveTemp(2);
+                        rl = rl->copy();
+                        v.saveTemp(const_cast<QoreListNode*>(rl));
+                    }
+                    if constexpr (Lexical) {
+                        qore_list_private::get(*nl)->merge(rl, xsink, policy);
+                    } else {
+                        qore_list_private::mergeCanonical(*nl, rl, xsink);
+                    }
+                } else {
+                    if (right.isChar()) {
+                        qore_plus_equals_replace_char(right_holder);
+                    }
+                    qore_list_private* lp = qore_list_private::get(*nl);
+                    if (!lp->checkValid(xsink)) {
+                        int rc;
+                        if constexpr (Lexical) {
+                            rc = lp->checkVal(right_holder, nullptr, xsink, policy);
+                        } else {
+                            rc = lp->checkVal(right_holder, xsink);
+                        }
+                        if (!rc) {
+                            lp->pushHeld(right_holder, xsink);
+                        }
+                    }
+                }
+                if (*xsink) {
+                    v.markWriteRejected();
+                    return QoreValue();
+                }
+                if (assign(guard.release(), "<lvalue for += operator>")) {
+                    return QoreValue();
+                }
+                return v.getReferencedValue();
+            };
+            auto make_new_hash = [](const QoreTypeInfo* hash_ti) -> QoreHashNode* {
+                if (const TypedHashDecl* hd = QoreTypeInfo::getTypedHash(hash_ti)) {
+                    return qore_hash_private::newHashDecl(hd);
+                }
+                return new QoreHashNode(QoreTypeInfo::getReturnComplexHashOrNothing(hash_ti));
+            };
+            auto plus_equals_new_hash = [&](const QoreTypeInfo* hash_ti) -> QoreValue {
+                if (detach_operand_if_needed()) {
+                    return QoreValue();
+                }
+                v.reserveTemp();
+                QoreHashNode* nh = make_new_hash(hash_ti);
+                assert(nh->is_unique());
+                struct TempHashGuard {
+                    LValueHelper& lvh;
+                    QoreHashNode* ptr;
+                    ~TempHashGuard() noexcept {
+                        if (ptr) {
+                            try {
+                                lvh.saveTemp(ptr);
+                            } catch (const std::bad_alloc&) {
+                                // saveTemp() already moved ptr into pending_release before rethrowing
+                            }
+                        }
+                    }
+                    QoreHashNode* release() noexcept {
+                        QoreHashNode* p = ptr;
+                        ptr = nullptr;
+                        return p;
+                    }
+                } guard{v, nh};
+                {
+                    LValueMergeDerefHelper sdh(v, xsink);
+                    auto detach_members = [&](TempHashGuard& members) -> int {
+                        if (!v.needsRegisteredDetach()) {
+                            return 0;
+                        }
+                        QoreValue mv(members.release());
+                        const int rc = v.detachRegisteredStore(mv);
+                        if (rc) {
+                            v.saveTemp(mv);
+                        } else {
+                            members.ptr = mv.get<QoreHashNode>();
+                        }
+                        return rc;
+                    };
+                    if (right.getType() == NT_HASH) {
+                        auto* hp = qore_hash_private::get(*nh);
+                        if constexpr (Lexical) {
+                            hp->merge(*qore_hash_private::get(*right.get<const QoreHashNode>()), sdh, xsink, policy);
+                        } else {
+                            hp->merge(*qore_hash_private::get(*right.get<const QoreHashNode>()), sdh, xsink);
+                        }
+                    } else if (right.getType() == NT_OBJECT) {
+                        auto* op = qore_object_private::get(*right.get<QoreObject>());
+                        if (qore_auto_vlock_ops(&v.getAutoVLock()).getRWL() == &op->rml) {
+                            v.reserveTemp(2);
+                            TempHashGuard members{v, new QoreHashNode(autoTypeInfo)};
+                            if constexpr (Lexical) {
+                                op->mergeDataToHashHeld(members.ptr, sdh, xsink, policy);
+                            } else {
+                                op->mergeDataToHashHeld(members.ptr, sdh, xsink);
+                            }
+                            if (*xsink || detach_members(members)) {
+                                v.markWriteRejected();
+                                return QoreValue();
+                            }
+                            auto* hp = qore_hash_private::get(*nh);
+                            if constexpr (Lexical) {
+                                hp->merge(*qore_hash_private::get(*members.ptr), sdh, xsink, policy);
+                            } else {
+                                hp->merge(*qore_hash_private::get(*members.ptr), sdh, xsink);
+                            }
+                        } else if (v.holdsAnyLock()) [[unlikely]] {
+                            v.deferOperandCopy(right.get<QoreObject>());
+                            return QoreValue();
+                        } else if (v.needsRegisteredDetach()) [[unlikely]] {
+                            v.reserveTemp(2);
+                            TempHashGuard members{v, new QoreHashNode(autoTypeInfo)};
+                            if constexpr (Lexical) {
+                                op->mergeDataToHash(members.ptr, sdh, xsink, policy);
+                            } else {
+                                op->mergeDataToHash(members.ptr, sdh, xsink);
+                            }
+                            if (*xsink || detach_members(members)) {
+                                v.markWriteRejected();
+                                return QoreValue();
+                            }
+                            auto* hp = qore_hash_private::get(*nh);
+                            if constexpr (Lexical) {
+                                hp->merge(*qore_hash_private::get(*members.ptr), sdh, xsink, policy);
+                            } else {
+                                hp->merge(*qore_hash_private::get(*members.ptr), sdh, xsink);
+                            }
+                        } else {
+                            if constexpr (Lexical) {
+                                op->mergeDataToHash(nh, sdh, xsink, policy);
+                            } else {
+                                op->mergeDataToHash(nh, sdh, xsink);
+                            }
+                        }
+                    }
+                }
+                if (*xsink) {
+                    v.markWriteRejected();
+                    return QoreValue();
+                }
+                if (assign(guard.release(), "<lvalue for += operator>")) {
+                    return QoreValue();
+                }
+                return v.getReferencedValue();
+            };
+
             // an or-nothing lvalue (*T) with no value takes the default value of T for an operand with a value
             const QoreTypeInfo* plain_default_ti = get_compound_default_type(typeInfo);
             auto defer_default_base = [](const QoreTypeInfo* dti) -> qore_type_t {
@@ -30641,7 +30838,12 @@ QORE_INTERN_ALWAYS_INLINE QoreValue doPlusEqualsOnLValueImpl(LValueHelper& v, Va
                 }
                 return NT_NOTHING;
             };
-            if (has_compound_default_value(typeInfo)) {
+            if (is_compound_container_type(typeInfo, NT_LIST)) {
+                return plus_equals_new_list(typeInfo);
+            } else if (has_compound_default_value(typeInfo)) {
+                if (is_compound_container_type(typeInfo, NT_HASH)) {
+                    return plus_equals_new_hash(typeInfo);
+                }
                 qore_type_t bt = defer_default_base(typeInfo);
                 if (bt != NT_NOTHING) {
                     // defer assigning the default until the operation succeeds so a failing += (ex: INVALID-DATE)
@@ -30653,17 +30855,14 @@ QORE_INTERN_ALWAYS_INLINE QoreValue doPlusEqualsOnLValueImpl(LValueHelper& v, Va
                     }
                     vtype = v.getType();
                 }
-            } else if (is_compound_container_type(typeInfo, NT_LIST)) {
-                if (assign(new QoreListNode(QoreTypeInfo::getReturnComplexListOrNothing(typeInfo)),
-                        "<lvalue for += operator>")) {
-                    return QoreValue();
-                }
-                vtype = v.getType();
             } else if (qore_value_is_nothing(right)) {
                 // the lvalue is left as it is, and its value is that of the operation, as for any other lvalue: NULL
                 // or no value (qore#9670)
                 return v.getReferencedValue();
             } else if (plain_default_ti != typeInfo) {
+                if (is_compound_container_type(plain_default_ti, NT_HASH)) {
+                    return plus_equals_new_hash(plain_default_ti);
+                }
                 qore_type_t bt = defer_default_base(plain_default_ti);
                 if (bt != NT_NOTHING) {
                     vtype = bt;
@@ -30674,11 +30873,7 @@ QORE_INTERN_ALWAYS_INLINE QoreValue doPlusEqualsOnLValueImpl(LValueHelper& v, Va
                     vtype = v.getType();
                 }
             } else if (is_compound_container_type(typeInfo, NT_HASH)) {
-                if (assign(new QoreHashNode(QoreTypeInfo::getReturnComplexHashOrNothing(typeInfo)),
-                        "<lvalue for += operator>")) {
-                    return QoreValue();
-                }
-                vtype = v.getType();
+                return plus_equals_new_hash(typeInfo);
             } else {
                 // assign rhs to lhs
                 // the reference held for the value is handed over to the lvalue, as the AST interpreter does

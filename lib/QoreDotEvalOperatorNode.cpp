@@ -727,10 +727,7 @@ int QoreDotEvalOperatorNode::parseInitIntern(QoreValue& val, QoreParseContext& p
                 if (m->parseArgs(parse_context, func, nullptr) && !err) {
                     err = -1;
                 }
-                if (readonly_receiver
-                    && check_readonly_receiver_method_call(loc, mname,
-                        static_cast<const MethodVariantBase*>(m->getParseCheckVariant()), func)
-                    && !err) {
+                if (readonly_receiver && m->parseCheckReadonlyReceiver(loc, mname, func) && !err) {
                     err = -1;
                 }
                 returnTypeInfo = parse_context.typeInfo;
@@ -939,10 +936,7 @@ int QoreDotEvalOperatorNode::parseBindOrNothingNamedCall(QoreParseContext& parse
     if (m->getRuntimeArgNames() && !m->getMethod()) {
         m->parseSetClassAndMethod(nqc, meth);
     }
-    if (readonly_receiver
-        && check_readonly_receiver_method_call(loc, mname,
-            static_cast<const MethodVariantBase*>(m->getParseCheckVariant()), func)
-        && !err) {
+    if (readonly_receiver && m->parseCheckReadonlyReceiver(loc, mname, func) && !err) {
         err = -1;
     }
     // the return type is not known, because a receiver with no value is not dispatched to the method
@@ -982,7 +976,8 @@ int QoreDotEvalOperatorNode::parseReceiverDispatch(QoreParseContext& parse_conte
     if (readonly_receiver) {
         for (const QoreMethod* candidate : {&lexical, declared}) {
             if (candidate && check_readonly_receiver_method_call(loc, m->getName(), nullptr,
-                    qore_method_private::get(*candidate)->getFunction())) {
+                    qore_method_private::get(*candidate)->getFunction(), &args.arg_type_info,
+                    args.named_args ? &args.arg_names : nullptr, &args.args_with_value, parse_get_class_priv())) {
                 return -1;
             }
         }
@@ -1076,10 +1071,7 @@ int QoreDotEvalOperatorNode::parseBindMethod(QoreParseContext& parse_context, co
     if (m->getRuntimeArgNames() && !m->getMethod() && !mixed_abstract) {
         m->parseSetClassAndMethod(qc, meth);
     }
-    if (readonly_receiver
-        && check_readonly_receiver_method_call(loc, mname, static_cast<const MethodVariantBase*>(m->getParseCheckVariant()),
-            func)
-        && !err) {
+    if (readonly_receiver && m->parseCheckReadonlyReceiver(loc, mname, func) && !err) {
         err = -1;
     }
     returnTypeInfo = parse_context.typeInfo;

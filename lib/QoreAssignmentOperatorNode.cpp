@@ -114,9 +114,28 @@ bool qore_is_narrowed_lvalue(const QoreValue& left) {
     if (variable_type == VT_LOCAL || variable_type == VT_CLOSURE || variable_type == VT_LOCAL_TS) {
         const LocalVar* variable = root->ref.id;
         return variable && variable->isAutoType() && !variable->isNoNarrowing()
-            && variable->parseGetNarrowedType();
+            && variable->parseGetLValueTypeInfo() != variable->getTypeInfo();
     }
     return false;
+}
+
+LocalVar* qore_get_narrowed_lvalue_root_local(const QoreValue& left) {
+    if (left.getType() == NT_VARREF) {
+        return nullptr;
+    }
+    const VarRefNode* root = get_lvalue_root_var_ref(left);
+    if (!root) {
+        return nullptr;
+    }
+    qore_var_t variable_type = root->getType();
+    if (variable_type == VT_LOCAL || variable_type == VT_CLOSURE || variable_type == VT_LOCAL_TS) {
+        LocalVar* variable = root->ref.id;
+        if (variable && variable->isAutoType() && !variable->isNoNarrowing()
+                && variable->parseGetLValueTypeInfo() != variable->getTypeInfo()) {
+            return variable;
+        }
+    }
+    return nullptr;
 }
 
 QoreDiagnosticMetadata qore_make_lvalue_type_diagnostic(const QoreValue& left,
@@ -448,6 +467,13 @@ int QoreAssignmentOperatorNode::parseInitIntern(QoreParseContext& parse_context,
         err = -1;
     }
 
+    // Track whether the RHS assigns, clears, or takes a reference to the root auto-container local of an element
+    // lvalue (e.g. h.k = change(\h) or h.k = (h = {"k": 1}).k): captured after checkLValue(left) so left itself
+    // does not trigger it (qore#10455)
+    LocalVar* lhs_narrowed_lvar = qore_get_narrowed_lvalue_root_local(left);
+    const uint64_t rhs_start_seq = lhs_narrowed_lvar ? parse_get_assignment_seq() : 0;
+    const bool rhs_start_closure_use = lhs_narrowed_lvar ? lhs_narrowed_lvar->closureUse() : false;
+
     // if "broken-int-assignments" is set, then set flag if applicable
     if ((ti == bigIntTypeInfo || ti == softBigIntTypeInfo)
         && (parse_context.pgm->getParseOptions() & PO_BROKEN_INT_ASSIGNMENTS)) {
@@ -510,6 +536,17 @@ int QoreAssignmentOperatorNode::parseInitIntern(QoreParseContext& parse_context,
     };
     parse_context.expected_type_info = prev_expected;
     right_analysis = parse_context.analysis;
+    // If parsing the RHS mutated or took a reference to the root auto-container local of an element lvalue, drop
+    // the narrowed left-side type for this write so it is checked at run time (qore#10455)
+    if (lhs_narrowed_lvar
+            && (lhs_narrowed_lvar->parseAssignedSince(rhs_start_seq)
+                || lhs_narrowed_lvar->parseClearedSince(rhs_start_seq)
+                || (!rhs_start_closure_use && lhs_narrowed_lvar->closureUse()))) {
+        ti = nullptr;
+        broken_int = false;
+        lhs_narrowed_lvar->parseDropNarrowedLValue();
+        ParseNarrowedTypeScope::note();
+    }
     // a local variable that a weak reference is taken of must be changed in place (qore#5846)
     if (mode == AssignmentMode::Weak) {
         qore_mark_weak_assignment_sources(right);
@@ -679,6 +716,23 @@ int QoreAssignmentOperatorNode::parseInitIntern(QoreParseContext& parse_context,
         // Additional check for typed callable signature compatibility
         if (res && !QoreTypeInfo::checkComplexCodeCompatibility(check_ti, check_rhs_ti)) {
             res = QTI_NOT_EQUAL;
+        }
+
+        // Read compatibility rule (qore#10455): if the target refuses the RHS's declared auto-container type
+        // (e.g. hash<auto> -> hash<HD>), check the variable's effective inferred type at this place; if accepted,
+        // emit no parse error and leave ident = false so the runtime checks the actual value
+        if (!res) {
+            if (const QoreTypeInfo* inferred_rhs_ti = qore_get_read_inferred_type(right)) {
+                bool compat_mnm = false;
+                bool compat_mnf = false;
+                qore_type_result_e compat_max = QTI_NOT_EQUAL;
+                qore_type_result_e compat_res = QoreTypeInfo::parseAccepts(check_ti, inferred_rhs_ti, compat_mnm,
+                    compat_mnf, compat_max, initial_assignment);
+                if (compat_res && QoreTypeInfo::checkComplexCodeCompatibility(check_ti, inferred_rhs_ti)) {
+                    res = QTI_AMBIGUOUS;
+                    ParseNarrowedTypeScope::note();
+                }
+            }
         }
     } else {
         res = QTI_AMBIGUOUS;
