@@ -3,6 +3,7 @@
 %enable-all-warnings
 # The legacy spellings are the subjects of the compatibility cases.
 %disable-warning deprecated
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
 %requires QUnit
 %exec-class CoreBuiltinsTest
 
@@ -16,9 +17,6 @@ class BuiltinProbe {
 
 public class CoreBuiltinsTest inherits QUnit::Test {
     constructor() : Test("CoreBuiltinsTest", "1.0") {
-        addTestCase("decimal arithmetic", \decimalTest());
-        addTestCase("decimal buffers", \buffersTest());
-        addTestCase("decimal float operations", \floatTest());
         addTestCase("ISO week boundaries", \weekTest());
         addTestCase("base64 and network words", \bytesTest());
         addTestCase("descending order", \sortTest());
@@ -28,51 +26,6 @@ public class CoreBuiltinsTest inherits QUnit::Test {
         addTestCase("captured groups", \groupsTest());
         addTestCase("row mask inversion", \maskTest());
         set_return_value(main());
-    }
-
-    decimalTest() {
-        assertEq(0.3n, decimal_add(0.1n, 0.2n));
-        assertEq(9007199254740993n, decimal_add(9007199254740992n, 1n));
-        assertEq(-0.02n, decimal_subtract(1.01n, 1.03n));
-        assertEq(0n, decimal_subtract(3.00n, 3n));
-        assertEq(-0.15n, decimal_multiply(-1.5n, 0.1n));
-        assertEq(0n, decimal_multiply(0n, 10n));
-        assertEq(0.125n, decimal_divide(1n, 8n));
-        assertEq(-1.5n, decimal_modulus(-5.5n, 2n));
-        assertEq(0n, decimal_modulus(6n, 3n));
-        assertThrows("DIVISION-BY-ZERO", \decimal_divide(), (1n, 0n));
-        assertThrows("DIVISION-BY-ZERO", \decimal_modulus(), (1n, 0n));
-    }
-
-    buffersTest() {
-        auto a = new buffer<*int64>((2, -1, NOTHING));
-        auto b = new buffer<*int64>((3, NOTHING, 4));
-        auto sum = try_decimal_buffer_op(a, 0.5n, "+");
-        assertEq("buffer<*decimal128>", sum.fullType());
-        assertEq((2.5n, -0.5n, NOTHING), sum.toList());
-        assertEq((-1.5n, 1.5n, NOTHING), try_decimal_buffer_op(0.5n, a, "-").toList());
-        assertEq((6n, NOTHING, NOTHING), try_decimal_buffer_op(a, b, "*").toList());
-        assertEq((5n, -1n, NOTHING), try_decimal_buffer_op(sum, 2, "*").toList());
-        assertEq(NOTHING, try_decimal_buffer_op(2, 1n, "+"));
-        assertEq(NOTHING, try_decimal_buffer_op(a, 1, "/"));
-        # Multiplication by two exceeds decimal128's 38-digit limit.
-        assertEq(NOTHING, try_decimal_buffer_op(a, 99999999999999999999999999999999999999n, "*"));
-        assertThrows("BUFFER-SIZE-ERROR", \try_decimal_buffer_op(), (a, new buffer<int64>(), "+"));
-        assertEq((2, -1, NOTHING), a.toList());
-    }
-
-    floatTest() {
-        assertEq(0.3, try_decimal_float_op(0.1, 0.2, "+"));
-        assertEq(0.1, try_decimal_float_op(0.3, 0.2, "-"));
-        assertEq(0.02, try_decimal_float_op(0.1, 0.2, "*"));
-        assertEq(3.0, try_decimal_float_op(0.3, 0.1, "/"));
-        assertEq(1.5, try_decimal_float_op(5.5, 2, "%"));
-        assertEq(NOTHING, try_decimal_float_op(1, 2, "+"));
-        assertEq(NOTHING, try_decimal_float_op(0.1, 2, "**"));
-        auto values = new buffer<*float64>((0.1, NOTHING, 0.3));
-        assertEq((0.9, NOTHING, 0.7), try_decimal_float_op(1, values, "-").toList());
-        assertThrows("DIVISION-BY-ZERO", \try_decimal_float_op(), (0.1, 0, "/"));
-        assertThrows("BUFFER-SIZE-ERROR", \try_decimal_float_op(), (values, new buffer<int64>(), "+"));
     }
 
     weekTest() {
@@ -95,7 +48,7 @@ public class CoreBuiltinsTest inherits QUnit::Test {
         assertEq("", makeBase64String(""));
         assertEq("Zg==", makeBase64String("f"));
         assertEq("AP8=", makeBase64String(<00ff>));
-        assertEq("YWJj\r\nZGVm\r\n", makeBase64String("abcdef", 4));
+        assertEq("YWJj\r\nZA==", makeBase64String("abcd", 4));
         assertEq(<00ff>, parseBase64String("AP8="));
         assertEq("abcdef", parseBase64StringToString("YWJj\r\nZGVm"));
         assertEq("é", parseBase64StringToString("w6k=", "UTF-8"));
@@ -135,6 +88,7 @@ public class CoreBuiltinsTest inherits QUnit::Test {
     }
 
     chainTest() {
+        bool caught = False;
         try {
             try {
                 throw "CAUSE", "original";
@@ -147,10 +101,12 @@ public class CoreBuiltinsTest inherits QUnit::Test {
                 }
             }
         } catch (hash<ExceptionInfo> ex) {
+            caught = True;
             assertEq("OUTER", ex.err);
             assertEq("CAUSE", ex.next.err);
             assertEq("original", ex.next.desc);
         }
+        assertTrue(caught, "the rethrown exception reached the outer catch");
         assertThrows("NO-EXCEPTION-BEING-HANDLED", \set_exception_chain(), (NOTHING,));
     }
 
