@@ -894,7 +894,7 @@ printf("package diagnostics: %y\n", package.diagnostics);
 
     private static nothing validatePackageArtifactName(string artifact_name) {
         if (!artifact_name.val() || artifact_name == "." || artifact_name == ".."
-                || artifact_name =~ /[\\\/]/) {
+                || artifact_name =~ /[\\\/\x00]/) {
             throw "QORE-ONNX-TOOLS-ERROR",
                 sprintf("invalid package artifact name '%s'", artifact_name);
         }
