@@ -35,7 +35,7 @@
 %requires(reexport) DataProvider >= 3.76
 %requires Logger >= 1.7
 %requires RestSchemaValidator >= 2.14
-%requires(reexport) AsyncApi >= 1.15
+%requires(reexport) AsyncApi >= 1.16
 %requires WebSocketClient >= 2.6
 
 # optional module for JSON serialization
@@ -44,7 +44,7 @@
 module AsyncApiDataProvider {
     # the module registers process-wide functionality (data provider factories, types, apps or callbacks)
     domains = "PROCESS_CONTROL";
-    version = "1.10";
+    version = "1.11";
     desc = "user module providing a data provider API for AsyncAPI schemas";
     author = "David Nichols <david@qore.org>";
     url = "http://qore.org";
@@ -156,6 +156,16 @@ AsyncApiDataProvider provider({
     - @ref AsyncApiDataProvider::AsyncApiOperationDataProvider "AsyncApiOperationDataProvider" - Operation provider
 
     @section asyncapidataprovider_relnotes Release Notes
+
+    @subsection asyncapidataprovider_v1_11 AsyncApiDataProvider v1.11
+    - @ref DataProvider::AbstractDataProvider::sendMessage() "sendMessage()" can send a message whose \c headers schema
+      allows no other headers: the message ID and options such as \c reply_topic, which the transport gets as headers,
+      are checked only if the schema names them
+    - a header \c message_id given by the caller of \c sendMessage() is sent; before, the message ID replaced it
+    - \c sendMessage() accepts headers whose values all have one type, such as numbers only; it ended with
+      \c RUNTIME-TYPE-ERROR
+    - \c sendMessage() checks the message with the schemas of the message that the caller names only: another message of
+      the operation that accepts the same data no longer makes it ambiguous
 
     @subsection asyncapidataprovider_v1_10 AsyncApiDataProvider v1.10
     - a received message is checked as it was received and is not changed (see @ref asyncapi_received)
