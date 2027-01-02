@@ -12,7 +12,7 @@
 
 public class GeminiModelPathsTest inherits QUnit::Test {
     constructor() : Test("GeminiModelPathsTest", "1.0") {
-        addTestCase("Build relative model paths without rewriting model or action", \paths());
+        addTestCase("Normalize model names and reject invalid resource IDs", \paths());
         set_return_value(main());
     }
 
@@ -21,8 +21,11 @@ public class GeminiModelPathsTest inherits QUnit::Test {
             GeminiDataProviderBase::buildModelPath("gemini-2.5-flash", "generateContent"));
         assertEq("models/embedding-001:embedContent",
             GeminiDataProviderBase::buildModelPath("embedding-001", "embedContent"));
-        # This builder only composes the path. It leaves even empty segments visible.
-        assertEq("models/:generateContent", GeminiDataProviderBase::buildModelPath("", "generateContent"));
+        assertEq("models/gemini-2.5-flash:generateContent",
+            GeminiDataProviderBase::buildModelPath("models/gemini-2.5-flash", "generateContent"));
+        foreach string model in ("", ".", "..", "a/b", "tunedModels/x") {
+            assertThrows("INVALID-REQUEST", \GeminiDataProviderBase::buildModelPath(), (model, "generateContent"));
+        }
         assertEq("models/preview:", GeminiDataProviderBase::buildModelPath("preview", ""));
     }
 }
