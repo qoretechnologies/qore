@@ -1,4 +1,5 @@
 #!/usr/bin/env qore
+# Copyright (C) 2026 Qore Technologies, s.r.o.
 # -*- mode: qore; indent-tabs-mode: nil -*-
 
 %modern
@@ -331,8 +332,11 @@ object sub test3() { return create_object_args(\"PrivTest\", 1);}
         et(t);
         assertEq("123", t.a, "variable changed in method");
 
-        # test fails on OSX, method return order is not guaranteed across platforms
-        #unit.cmp(getMethodList(t), Methods, 'got method list');
+        # The order of the methods is platform dependent.
+%disable-warning deprecated
+        assertEq("Test", getClassName(t));
+        assertEq(sort(Methods), sort(getMethodList(t)));
+%enable-warning deprecated
 
         # test each method separately
         list ml = get_method_list(t);

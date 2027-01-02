@@ -1,0 +1,24 @@
+#!/usr/bin/env qore
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+%modern
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+
+%exec-class BufferDeviceInfoTest
+
+class BufferDeviceInfoTest inherits QUnit::Test {
+    constructor() : QUnit::Test("Host buffer device metadata", "1.0", \ARGV) {
+        addTestCase("host buffers have no device metadata", \hostTest());
+        set_return_value(main());
+    }
+
+    private hostTest() {
+        buffer<int64> empty = new buffer<int64>(());
+        buffer<*int64> values = new buffer<*int64>((-1, NOTHING, 3));
+        assertNothing(empty.deviceInfo());
+        assertNothing(values.deviceInfo());
+        assertNothing(values.materialize().deviceInfo());
+        assertEq((-1, NOTHING, 3), values.toList());
+    }
+}
