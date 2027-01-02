@@ -160,7 +160,7 @@ public class InstantlyDataProviderBase inherits DataProvider::AbstractDataProvid
 
     #! Makes a POST request to the Instantly API
     /** @param path the API path
-        @param body the request body
+        @param body optional request body
         @return the response data
 
         @throw INSTANTLY-API-ERROR if the response indicates an error
@@ -175,7 +175,7 @@ public class InstantlyDataProviderBase inherits DataProvider::AbstractDataProvid
 
     #! Makes a PATCH request to the Instantly API
     /** @param path the API path
-        @param body the request body
+        @param body optional request body
         @return the response data
 
         @throw INSTANTLY-API-ERROR if the response indicates an error
@@ -203,11 +203,15 @@ public class InstantlyDataProviderBase inherits DataProvider::AbstractDataProvid
         }
     }
 
-    #! Makes a paginated GET request and returns all items
+    #! Collects items from successive GET requests
     /** @param path the API path
         @param params optional query parameters
         @param data_key the key in the response containing the items list (default: "items")
-        @return a list of all items across all pages
+        @param where_cond optional condition used to count matching records during pagination
+        @param search_options optional search settings used to determine when to stop fetching pages
+
+        @return the items collected before pagination stops, including any nonmatching items on those pages.
+        If a later request fails after items have been collected, the method returns those items.
     */
     list<auto> doPaginatedGet(string path, *hash<auto> params, string data_key = "items",
             *hash<auto> where_cond, *hash<auto> search_options) {
@@ -268,11 +272,15 @@ public class InstantlyDataProviderBase inherits DataProvider::AbstractDataProvid
         return all_items;
     }
 
-    #! Makes a paginated POST request and returns all items
+    #! Collects items from successive POST requests
     /** @param path the API path
-        @param body the request body
+        @param body optional request body
         @param data_key the key in the response containing the items list (default: "items")
-        @return a list of all items across all pages
+        @param where_cond optional condition used to count matching records during pagination
+        @param search_options optional search settings used to determine when to stop fetching pages
+
+        @return the items collected before pagination stops, including any nonmatching items on those pages.
+        If a later request fails after items have been collected, the method returns those items.
     */
     list<auto> doPaginatedPost(string path, *hash<auto> body, string data_key = "items",
             *hash<auto> where_cond, *hash<auto> search_options) {
@@ -336,7 +344,7 @@ public class InstantlyDataProviderBase inherits DataProvider::AbstractDataProvid
     #! Returns supported reference data types
     /** @return a hash of supported reference data types
 
-        @see @ref getReferenceData()
+        @see @ref DataProvider::AbstractDataProvider::getReferenceData() "getReferenceData()"
     */
     *hash<string, bool> getSupportedReferenceData() {
         return {
@@ -350,7 +358,7 @@ public class InstantlyDataProviderBase inherits DataProvider::AbstractDataProvid
     /** @param type the unique type name of the reference data
         @param action_opts an optional hash of action options when called when working with an app action
 
-        @return a list of allowed values for this data
+        @return a list of allowed values, or @ref NOTHING for an unsupported reference data type
     */
     private *list<hash<AllowedValueInfo>> getReferenceDataImpl(string type, *hash<auto> action_opts) {
         switch (type) {
