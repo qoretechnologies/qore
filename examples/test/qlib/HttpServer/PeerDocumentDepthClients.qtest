@@ -170,8 +170,8 @@ const OtherReaders = {
             "index = parse_json(json_str);",
         ),
         "QoreModelRegistry/ModelArtifactInspector.qc": (
-            "hash<auto> json = parse_json(ReadOnlyFile::readTextFile(path));",
-            "hash<auto> parsed = parse_json(header);",
+            "parsed = parse_json(text);",
+            "raw_parsed = parse_json(header);",
         ),
         "QoreModelRegistry/ModelRegistry.qc": (
             "return parse_json(data.toString());",

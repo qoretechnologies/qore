@@ -21,11 +21,13 @@
 #! a hang guard only, never a timing assertion
 const HangGuard = 20s;
 
-#! matches "lim/ok"; the engine gives up on "lim/ababcab"
-const LimitedPath = "(*LIMIT_MATCH=2)^lim/(?:ok$|(a|b|c)+c$)";
+#! matches "lim/ok"; the engine gives up on FailingPath
+/** versions of PCRE2 count differently: the limit has room for the short paths, and the long one is far above it
+*/
+const LimitedPath = "(*LIMIT_MATCH=50)^lim/(?:ok$|(a|b|c)+c$)";
 
 #! a path on which the engine gives up
-const FailingPath = "lim/ababcab";
+const FailingPath = "lim/" + strmul("ab", 100);
 
 #! accepts the password of one handler only
 class OneAuthenticator inherits AbstractAuthenticator {
@@ -217,7 +219,7 @@ class HttpServerPathLimitTest inherits QUnit::Test {
         list<string> log = lines.get("the regular expression of its path gave no result");
         assertEq(1, log.size());
         assertRegex("ERROR: .*handler \"limited\": ", log[0]);
-        assertNRegex("ababcab|LIMIT_MATCH|PCRE|REGEX-ERROR", log[0]);
+        assertNRegex("ababab|LIMIT_MATCH|PCRE|REGEX-ERROR", log[0]);
         assertEq((), lines.get("REGEX-ERROR"));
     }
 
