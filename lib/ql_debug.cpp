@@ -15651,6 +15651,9 @@ public:
     //! The number of interrupted calls (EINTR) of the silent target helpers that were restarted (qore#7732)
     static inline std::atomic<int> silent_target_restarts{0};
 
+    //! The number of calls of the silent target helpers that a signal interrupted, without those made by the test
+    static inline std::atomic<int> silent_target_real_eintr{0};
+
     //! The number of signals that the handler of runSilentTargetInterrupted() received
     static inline std::atomic<int> silent_target_signals{0};
 
@@ -15696,6 +15699,7 @@ public:
             constexpr int polls = 6;
             constexpr int connects = 4;
             const int before = silent_target_restarts.load();
+            const int real_before = silent_target_real_eintr.load();
             silent_target_poll_eintr.store(polls);
             silent_target_connect_eintr.store(connects);
             int made = 0;
@@ -15722,9 +15726,11 @@ public:
             UT_ASSERT(c, !polls_left && !connects_left, ("the helpers made the calls that were interrupted" + when
                 + " (" + std::to_string(polls_left) + " polls and " + std::to_string(connects_left)
                 + " connects left)").c_str());
-            UT_ASSERT(c, silent_target_restarts.load() - before == polls + connects, ("every interrupted call of the "
+            // a signal of the process can interrupt further calls, which are restarted as well
+            const int interrupted = polls + connects + silent_target_real_eintr.load() - real_before;
+            UT_ASSERT(c, silent_target_restarts.load() - before == interrupted, ("every interrupted call of the "
                 "helpers was restarted once" + when + " (" + std::to_string(silent_target_restarts.load() - before)
-                + " restarts of " + std::to_string(polls + connects) + ")").c_str());
+                + " restarts of " + std::to_string(interrupted) + ")").c_str());
         }
 
         const std::string when = " (interrupted by signals)";
@@ -15799,6 +15805,9 @@ public:
                 errno = EINTR;
             } else {
                 rc = ::poll(&pfd, 1, left_ms);
+                if (rc < 0 && errno == EINTR) {
+                    silent_target_real_eintr.fetch_add(1, std::memory_order_relaxed);
+                }
             }
             if (rc >= 0 || errno != EINTR) {
                 return rc;
@@ -15831,6 +15840,8 @@ public:
             }
             // reported as interrupted: the handshake is done, as it would be in the background (qore#7959)
             errno = EINTR;
+        } else if (errno == EINTR) {
+            silent_target_real_eintr.fetch_add(1, std::memory_order_relaxed);
         }
         if (errno != EINTR) {
             if (errno == EINPROGRESS) {
