@@ -423,7 +423,7 @@ class DebugWrapper {
             "starts it and talks to it through the standard input and output.  It debugs scripts in its own process,\n"
             "or the programs of a debug server, such as qdbg-server, with -a.\n"
             "\n"
-            "  -h                           show this help\n"
+            "  -h, --help                   show this help\n"
             "  -v, --verbose                write a log of what the adapter does\n"
             "  -f, --full-exception         show exceptions with all their details, such as their call stacks\n"
             "  -l, --logger-filename=<file> write the log to the file; without -v, it has the main steps only; the\n"

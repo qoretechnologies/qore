@@ -311,12 +311,12 @@ class SapRestClient {
     }
 
     usage() {
-        printf("usage: %s [options] [get|patch|post|delete] path|URL ['qore msg body']
+        printf("usage: %s [options] [get|put|patch|post|delete|options] path|URL ['qore msg body']
 ** Required Options (can be set with environment variables as well)
  -c,--connection=ARG           the SAP S/4HANA connection name to use
  -k,--apikey=ARG               the API key (or from $SAP_APIKEY)
  -i,--client-id=ARG            the SAP OAuth2 client ID (or from $SAP_CLIENT_ID)
- -s,--client-secret=ARG        the API OAuth2 client secret (or from $SAP_CLIENT_SECRET)
+ -s,--client_secret=ARG        the API OAuth2 client secret (or from $SAP_CLIENT_SECRET)
 
 ** Other Options
  -e,--send-encoding[=ARG]      set compression in outgoing request
@@ -327,7 +327,8 @@ class SapRestClient {
  -l,--literal                  show literal API calls (more l's, more info)
  -R,--reformat                 reformat data with -l+ for better readability
  -S,--serialization=ARG        set REST data serialization type:
-                               auto, json, yaml, xml, rawxml, url
+                               auto, json, yaml, url, text, bin
+                               (plus xml, rawxml, cbor when supported)
  -t,--timeout=ARG              set HTTP timeout in seconds
  -v,--verbose                  show more information
  -W,--show-url                 show default REST API URL and exit

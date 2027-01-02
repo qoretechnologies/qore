@@ -2786,13 +2786,17 @@ class QdpCmd {
         printf("\n");
 
         printf("%s\n", color.bold("DISCOVERY COMMANDS"));
-        printHelpLine(color.key("list") + ", " + color.key("l"),
+        printHelpLine(color.key("list"),
             "List child providers (default)", key_width);
         printHelpLine(color.key("list-details") + ", " + color.key("ldetails"),
             "List children with details", key_width);
         printHelpLine(color.key("info"), "Show provider information", key_width);
         printHelpLine(color.key("record") + ", " + color.key("rec"),
             "Show record type schema", key_width);
+        printHelpLine(color.key("create-record") + ", " + color.key("crecord"),
+            "Show create record type schema", key_width);
+        printHelpLine(color.key("update-record") + ", " + color.key("urecord"),
+            "Show update record type schema", key_width);
         printHelpLine(color.key("request"), "Show request type (API providers)", key_width);
         printHelpLine(color.key("response") + ", " + color.key("reply"),
             "Show response type (API providers)", key_width);
@@ -2823,7 +2827,7 @@ class QdpCmd {
             "Interactive mode (send/receive)", key_width);
         printHelpLine(color.key("list-events") + ", " + color.key("levents"),
             "List event types", key_width);
-        printHelpLine(color.key("list-messages") + ", " + color.key("lmsgs"),
+        printHelpLine(color.key("lmessages") + ", " + color.key("lmsgs"),
             "List message types", key_width);
         printHelpLine(color.key("event <name>"), "Show event type details", key_width);
         printHelpLine(color.key("message <name>"), "Show message type details", key_width);
@@ -2835,12 +2839,13 @@ class QdpCmd {
         printHelpLine(color.key("example-response"), "Show example response data", key_width);
         printHelpLine(color.key("example-record"), "Show example record data", key_width);
         printHelpLine(color.key("example-event [name]"), "Show example event data", key_width);
-        printHelpLine(color.key("example-error [code]"), "Show example error response", key_width);
+        printHelpLine(color.key("example-error <code>"), "Show example error response", key_width);
         printf("\n");
 
         printf("%s\n", color.bold("SCHEMA MANAGEMENT"));
         printHelpLine(color.key("field-add <name> <desc>"), "Add a field to the schema", key_width);
-        printHelpLine(color.key("field-delete <name>"), "Delete a field from schema", key_width);
+        printHelpLine(color.key("field-del") + ", " + color.key("fdelete") + " <name>",
+            "Delete a field from schema", key_width);
         printHelpLine(color.key("field-update <old> <new>"), "Rename/update a field", key_width);
         printHelpLine(color.key("provider-create <name> <desc>"), "Create child provider", key_width);
         printHelpLine(color.key("provider-delete <name>"), "Delete child provider", key_width);
@@ -2857,7 +2862,7 @@ class QdpCmd {
 
         printf("%s\n", color.bold("SEARCH OPTIONS"));
         printHelpLine(color.key("--dpql-query"), "Use a DPQL query with search (put limit and offset in the query)", key_width);
-        printHelpLine(color.key("--query-options"), "Execution options for --dpql-query, e.g. allow_local and max_scan_records", key_width);
+        printHelpLine(color.key("--query-options=X"), "Execution options for --dpql-query, e.g. allow_local and max_scan_records", key_width);
         printHelpLine(color.key("-q, --dpql"), "Use DPQL search expressions", key_width);
         printHelpLine(color.key("-x, --expressions"), "Use legacy search expressions", key_width);
         printHelpLine(color.key("-Q, --dpql-help"), "Show DPQL syntax help and examples", key_width);
