@@ -11664,6 +11664,8 @@ public class WebSocketClientDataProviderBase inherits DataProvider::AbstractData
     #! Update any connection used by the data provider
     /** @param conn the new AbstractConnection object
         @param connobj the new connection object itself
+        @param sign_in the mark of the sign-in of the new connection; see
+        @ref DataProvider::AbstractDataProvider::updateConnectionObjects()
 
         This is useful for event-driven providers that require a connection object to generate events
 
@@ -11689,6 +11691,10 @@ public class WebSocketClientDataProviderBase inherits DataProvider::AbstractData
         @throw SANDBOX-OBJECT-ACCESS-ERROR the caller is sandboxed and its sandbox did not create the provider, its
         client and the new client, or the class of the provider is a class of sandboxed code, or its creator was
         restricted as above, and the sandbox of the provider did not create both clients; nothing was changed
+        @throw SHARED-OBJECT-ERROR the provider is shared (see @ref Qore::SandboxManager::shareObject()
+        "SandboxManager::shareObject()"), and the caller may not change it
+        @throw UPDATE-CONNECTION-UNSUPPORTED the new connection does not have the mark of the provider's sign-in;
+        nothing was changed
         @throw WEBSOCKET-ACTION-TIMEOUT the old client could not be disconnected; the provider keeps it with its
         observers; those that the new client had itself are lost if the provider had observers
 
@@ -11704,8 +11710,9 @@ public class WebSocketClientDataProviderBase inherits DataProvider::AbstractData
         - A copy never disconnects the client that it shares, also if its @ref observersReady() connects the client
           after the original has got another one.
     */
-    updateConnectionObjects(object conn, object connobj) {
+    updateConnectionObjects(object conn, object connobj, *string sign_in) {
         SandboxManager::checkObjectOwnedByCaller(self, "change the connection of");
+        checkConnectionSignIn(sign_in);
         if (!(connobj instanceof WebSocketClientWithSerialization)) {
             throw "UPDATE-CONNECTION-ERROR", sprintf("Data provider %y requires a "
                 "\"WebSocketClientWithSerialization\" object; got %y instead", self.className(), connobj.className());

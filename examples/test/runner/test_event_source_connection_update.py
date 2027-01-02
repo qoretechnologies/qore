@@ -14,6 +14,14 @@ in qlib/ is listed in event-source-connection-update.txt with one of:
 Any new event-source class added to qlib/ fails this test until it is explicitly classified and its code matches
 that classification.
 
+Also enforces the comparison of sign-ins (see AbstractDataProvider::setConnectionSignIn()) in all of qlib/:
+
+  - every updateConnectionObjects() takes the mark of the sign-in, and calls checkConnectionSignIn() with it before it
+    assigns anything or looks at the type of the new client
+  - only AbstractDataProvider implements updateConnectionToken(), which compares the marks
+  - only implementations of updateConnectionTokenImpl(), which that method calls, give a client a token with
+    updateToken(), and they ask it to keep a newer one
+
 Copyright (C) 2026 Qore Technologies, s.r.o.
 """
 
@@ -35,6 +43,13 @@ UCUR_RE = re.compile(
     re.S,
 )
 ENTRY_RE = re.compile(r"^(swap|webhook|position|client|no-client)\s+([A-Za-z0-9_]+)::([A-Za-z0-9_]+)$")
+UPDATE_OBJECTS_RE = re.compile(r"(?<![\w.:&])updateConnectionObjects\s*\(([^()]*)\)\s*\{")
+UPDATE_TOKEN_RE = re.compile(r"(?<![\w.:])updateConnectionToken\s*\([^()]*\)\s*\{")
+UPDATE_TOKEN_IMPL_RE = re.compile(r"\bupdateConnectionTokenImpl\s*\([^()]*\)\s*\{")
+CLIENT_UPDATE_RE = re.compile(r"\.\s*updateToken\s*\(")
+OWNER_CHECK_RE = re.compile(r"\b(?:SandboxManager::checkObjectOwnedByCaller|check_caller_file_access)\s*\(")
+# the clients, whose methods call each other
+CLIENT_MODULES = ("RestClient.qm", "RestClientIo.qm")
 
 
 def _skip_regex_after_match_op(src: str, i: int) -> int:
@@ -384,7 +399,145 @@ def check_classification(qlib_dir: Path, class_file: Path):
     return errors
 
 
+def get_block(src: str, start: int):
+    """Returns the text from the brace at start to its closing brace; comments and strings must be stripped."""
+    depth = 0
+    for i in range(start, len(src)):
+        if src[i] == "{":
+            depth += 1
+        elif src[i] == "}":
+            depth -= 1
+            if not depth:
+                return src[start:i + 1]
+    return src[start:]
+
+
+def get_args(src: str, start: int):
+    """Returns the arguments of the call whose opening parenthesis is at start; strings must be stripped."""
+    args = [""]
+    depth = 0
+    for c in src[start:]:
+        if c in "([{":
+            depth += 1
+            if depth == 1:
+                continue
+        elif c in ")]}":
+            depth -= 1
+            if not depth:
+                break
+        if c == "," and depth == 1:
+            args.append("")
+        else:
+            args[-1] += c
+    return [a.strip() for a in args]
+
+
+def check_sign_in(qlib_dir: Path):
+    """Returns (error strings, number of updateConnectionObjects() methods, number of client updates) for qlib_dir."""
+    errors = []
+    methods = 0
+    updates = 0
+    for path in sorted(qlib_dir.rglob("*")):
+        if path.suffix not in (".qc", ".qm") or not path.is_file():
+            continue
+        raw = path.read_text(encoding="utf-8", errors="replace")
+        if "updateConnection" not in raw and "updateToken" not in raw:
+            continue
+        rel = path.relative_to(qlib_dir)
+        src = strip_comments_and_strings(raw)
+        for m in UPDATE_OBJECTS_RE.finditer(src):
+            methods += 1
+            where = f"{rel}:{src.count(chr(10), 0, m.start()) + 1}: updateConnectionObjects()"
+            params = [p.strip() for p in m.group(1).split(",")]
+            if len(params) != 3 or params[2] != "*string sign_in":
+                errors.append(f"{where} does not take \"*string sign_in\" as its third argument")
+                continue
+            before, call, _ = get_block(src, m.end() - 1).partition("checkConnectionSignIn(sign_in);")
+            if not call:
+                errors.append(f"{where} does not call checkConnectionSignIn(sign_in)")
+            elif before.count("{") - before.count("}") != 1:
+                errors.append(f"{where} calls checkConnectionSignIn(sign_in) only under a condition")
+            elif not before.rstrip().endswith((";", "}")):
+                errors.append(f"{where} calls checkConnectionSignIn(sign_in) only under a condition")
+            elif not any(before[:c.start()].count("{") - before[:c.start()].count("}") == 1
+                         and before[:c.start()].rstrip().endswith(("{", ";", "}"))
+                         for c in OWNER_CHECK_RE.finditer(before)):
+                errors.append(f"{where} does not always check its caller before checkConnectionSignIn(sign_in)")
+            elif re.search(r"\b(?:return|remove|delete)\b", before):
+                errors.append(f"{where} can end or change something before checkConnectionSignIn(sign_in)")
+            elif re.search(r"\.\s*\w+\s*\(|(?:^|[;{}])\s*(?!if\b|check_caller_file_access\b)\w+\s*\(", before):
+                errors.append(f"{where} calls a method before checkConnectionSignIn(sign_in)")
+            elif re.search(r"[^=!<>]=[^=]|\binstanceof\b", before):
+                errors.append(f"{where} assigns something or checks a type before checkConnectionSignIn(sign_in)")
+        if path.name != "AbstractDataProvider.qc":
+            for m in UPDATE_TOKEN_RE.finditer(src):
+                errors.append(f"{rel}:{src.count(chr(10), 0, m.start()) + 1}: updateConnectionToken() is implemented "
+                    "outside of AbstractDataProvider; implement updateConnectionTokenImpl()")
+        if path.name in CLIENT_MODULES:
+            continue
+        impl = [(m.start(), m.end() + len(get_block(src, m.end() - 1))) for m in UPDATE_TOKEN_IMPL_RE.finditer(src)]
+        for m in CLIENT_UPDATE_RE.finditer(src):
+            updates += 1
+            where = f"{rel}:{src.count(chr(10), 0, m.start()) + 1}: updateToken()"
+            if not any(a <= m.start() < b for a, b in impl):
+                errors.append(f"{where} is called outside of updateConnectionTokenImpl()")
+            args = get_args(src, m.end() - 1)
+            if len(args) != 5 or args[4] != "True":
+                errors.append(f"{where} is called without the fifth argument True")
+    return errors, methods, updates
+
+
 class EventSourceConnectionUpdateTest(unittest.TestCase):
+    def test_sign_in_is_compared(self):
+        errors, methods, updates = check_sign_in(QLIB)
+        self.assertEqual([], errors, "\n".join(errors))
+        # the base class and the four modules with a method of their own
+        self.assertGreaterEqual(methods, 5)
+        self.assertGreater(updates, 60)
+
+    def test_planted_faults_sign_in(self):
+        good = ("updateConnectionObjects(object conn, object connobj, *string sign_in) {\n"
+                "    SandboxManager::checkObjectOwnedByCaller(self, \"x = y\"); # a = b\n"
+                "    if (a == b) { throw \"X\"; }\n"
+                "    checkConnectionSignIn(sign_in);\n    client = connobj;\n}\n"
+                "private bool updateConnectionTokenImpl(hash<auto> info) {\n"
+                "    return rest.updateToken(info.token_type, info.token, info.refresh_token,\n"
+                "        info.token_expiry, True);\n}\n")
+        call = "    checkConnectionSignIn(sign_in);\n"
+        owner = "    SandboxManager::checkObjectOwnedByCaller(self, \"x = y\"); # a = b\n"
+        cases = (
+            (None, None, None),
+            (", *string sign_in)", ")", "third argument"),
+            (call, "", "does not call"),
+            (call + "    client = connobj;\n", "    client = connobj;\n" + call, "assigns something"),
+            (call, "    if (!(connobj instanceof X)) { throw \"X\"; }\n" + call, "assigns something"),
+            (call, "    if (sign_in) {\n    " + call + "    }\n", "only under a condition"),
+            (call, "    if (sign_in)\n    " + call, "only under a condition"),
+            (call, "    if (!exists sign_in) {\n        return;\n    }\n" + call, "can end or change something"),
+            (call, "    remove client;\n" + call, "can end or change something"),
+            (call, "    poller.setPath(x);\n" + call, "calls a method"),
+            (call, "    setPath(x);\n" + call, "calls a method"),
+            (owner, "    if (exists sign_in) {\n    " + owner + "    }\n", "does not always check its caller"),
+            (owner, "", "does not always check its caller"),
+            (", True)", ")", "without the fifth argument"),
+            ("info.token_expiry, True)", "now())", "without the fifth argument"),
+            (", True)", ", False)", "without the fifth argument"),
+            ("bool updateConnectionTokenImpl(", "bool other(", "outside of updateConnectionTokenImpl()"),
+            ("bool updateConnectionTokenImpl(", "bool updateConnectionToken(", "outside of AbstractDataProvider"),
+        )
+        for old, new, error in cases:
+            with self.subTest(error=error, new=new), tempfile.TemporaryDirectory() as td:
+                src = good
+                if old:
+                    self.assertEqual(1, good.count(old))
+                    src = good.replace(old, new)
+                (Path(td) / "Mod.qm").write_text("class X {\n" + src + "}\n", encoding="utf-8")
+                errors = check_sign_in(Path(td))[0]
+                if error:
+                    self.assertTrue(any(error in e for e in errors), errors)
+                else:
+                    self.assertEqual([], errors)
+
     def test_qlib_matches_classification_file(self):
         errors = check_classification(QLIB, CLASSIFICATION_FILE)
         self.assertEqual([], errors, "\n".join(errors))

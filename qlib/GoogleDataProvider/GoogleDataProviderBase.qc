@@ -152,7 +152,7 @@ public class GoogleDataProviderBase inherits DataProvider::AbstractDataProvider 
         if (!r) {
             return False;
         }
-        return r.updateToken(info.token_type, info.token, info.refresh_token, info.token_expiry);
+        return r.updateToken(info.token_type, info.token, info.refresh_token, info.token_expiry, True);
     }
 
     #! Snapshots the current REST client and swap generation under @ref rest_lock
@@ -171,6 +171,11 @@ public class GoogleDataProviderBase inherits DataProvider::AbstractDataProvider 
         @param rest the new client
 
         @throw SANDBOX-OBJECT-ACCESS-ERROR the caller is sandboxed and its sandbox did not create the provider
+        @throw SHARED-OBJECT-ERROR the provider is shared (see @ref Qore::SandboxManager::shareObject()
+        "SandboxManager::shareObject()"), and the caller may not change it
+
+        @note The client is not compared with the mark of a sign-in: a provider that has one gets only a client of the
+        same sign-in (see @ref DataProvider::AbstractDataProvider::setConnectionSignIn()).
     */
     setRestClient(RestClientIo::RestClientIo rest) {
         SandboxManager::checkObjectOwnedByCaller(self, "change the REST client of");

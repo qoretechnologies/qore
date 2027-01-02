@@ -581,7 +581,7 @@ auto status = rest.get("/status", NOTHING, \info, {"Authorization": NOTHING}).bo
       client, so that the destructor of an object that they hold can use the client
     - a client logs with its URL path mask also if the mask and the logger are changed at the same time
     - added @ref RestClient::RestClient::updateToken() "RestClient::updateToken()", which gives a client a renewed token
-      unless it has this token or a newer one already
+      unless it has this token already, or on request also if it has a newer one
     - @ref RestClient::RestClient::setToken() "RestClient::setToken()" sends the token in the header of the option
       \c token_api_key_header, and keeps an \c Authorization header of another scheme than \c Bearer that was given
       in the \c headers option until the client gets a login from its token server; a refused request is repeated with
@@ -8596,21 +8596,24 @@ public class AbstractRestClient inherits Serializable, Qore::Thread::AbstractPoo
     #! Sets a token for authentication
     abstract setToken(string token_type, string token, *string refresh_token, *date token_expiry);
 
-    #! Gives the client a renewed token, unless it has this token or a newer one already
-    /** The clients of this module and of RestClientIo leave a token that they have already, or that expires later than
-        the one that is given here, as it is; see @ref RestClient::RestClient::updateToken().  The implementation of
-        this class calls @ref setToken() in any case.
+    #! Gives the client a renewed token, unless it has this token already
+    /** The clients of this module and of RestClientIo leave a token that they have already as it is, and with
+        \a keep_newer also one that expires later than the one that is given here; see
+        @ref RestClient::RestClient::updateToken().  The implementation of this class calls @ref setToken() in any case.
 
         @param token_type the token type (e.g. \c "Bearer")
         @param token the access token
         @param refresh_token an optional refresh token
         @param token_expiry an optional token expiry timestamp
+        @param keep_newer keep the token of the client if it expires later; see
+        @ref RestClient::RestClient::updateToken()
 
         @return @ref True if the client holds this token or a newer one
 
         @since %RestClient 2.57
     */
-    bool updateToken(string token_type, string token, *string refresh_token, *date token_expiry) {
+    bool updateToken(string token_type, string token, *string refresh_token, *date token_expiry,
+            softbool keep_newer = False) {
         setToken(token_type, token, refresh_token, token_expiry);
         return True;
     }
@@ -13305,7 +13308,8 @@ date refresh = RestClient::RestClient::getTokenRefreshTime(now_us(), now_us() + 
                         remove refresh_token;
                     }
                 } else if (updating && (rest_client_token_updates{id}.repair
-                    || keepHeldToken(token_type, token, refresh_token, token_expiry))) {
+                    || keepHeldToken(token_type, token, refresh_token, token_expiry,
+                        rest_client_token_updates{id}.keep_newer))) {
                     if (!self.token.val()) {
                         # a login failed meanwhile
                         rest_client_token_updates{id}.gone = True;
@@ -13408,13 +13412,13 @@ date refresh = RestClient::RestClient::getTokenRefreshTime(now_us(), now_us() + 
         }
     }
 
-    #! Gives the client a renewed token, unless it has this token or a newer one already
+    #! Gives the client a renewed token, unless it has this token already
     /** Unlike @ref setToken(), this method changes nothing if the client has this token already: a client that shares
-        its login goes on sharing it (see @ref restclient_shared_login), and only a later expiry is taken over.  Nothing
-        is changed either if both tokens have an expiry and that of the client is later, so a late renewal does not
-        replace a newer token.  A token that comes with another refresh token is not the same one.  In all other cases
-        the method works as @ref setToken(): a client that shared its login leaves the others, and has no refresh token
-        if none is given here.
+        its login goes on sharing it (see @ref restclient_shared_login), and only a later expiry is taken over.  With
+        \a keep_newer nothing is changed either if both tokens have an expiry and that of the client is later, so a late
+        renewal does not replace a newer token.  A token that comes with another refresh token is not the same one.  In
+        all other cases the method works as @ref setToken(): a client that shared its login leaves the others, and has
+        no refresh token if none is given here.
 
         A login that sandboxed code gives a client that it was lent is not reported to the \c update_options callback
         of the client's owner, also if that code gives it through a data provider.  For a client that a provider of
@@ -13425,21 +13429,25 @@ date refresh = RestClient::RestClient::getTokenRefreshTime(now_us(), now_us() + 
         @param token the access token
         @param refresh_token an optional refresh token
         @param token_expiry an optional token expiry timestamp
+        @param keep_newer keep the token of the client if both have an expiry and that of the client is later; only for
+        a token that is known to belong to the same sign-in as the one of the client, as a token of another sign-in can
+        expire earlier, too
 
         @return @ref True if the client holds this token or a newer one
 
         @since %RestClient 2.57
     */
-    bool updateToken(string token_type, string token, *string refresh_token, *date token_expiry) {
+    bool updateToken(string token_type, string token, *string refresh_token, *date token_expiry,
+            softbool keep_newer = False) {
         # asked here, as setToken() sees this module as its caller; a library module that calls this method, such as
         # that of a data provider, passes on a token that other code gave it, so the code that it acts for counts
         bool drop = isLoginLent() && !AbstractRestClient::isCalledByTrustedCode();
         # True if the change of the token that the client holds is only completed
         bool repair = False;
-        list<auto> args = (token_type, token, refresh_token, token_expiry);
+        list<auto> args = (token_type, token, refresh_token, token_expiry, keep_newer);
         {
             AutoLock al(login_report_lock);
-            if (keepHeldToken(token_type, token, refresh_token, token_expiry)) {
+            if (keepHeldToken(token_type, token, refresh_token, token_expiry, keep_newer)) {
                 if (token_changes_done == token_changes) {
                     return True;
                 }
@@ -13454,7 +13462,8 @@ date refresh = RestClient::RestClient::getTokenRefreshTime(now_us(), now_us() + 
         }
         string id = get_object_unique_hash(self);
         *hash<auto> outer = rest_client_token_updates{id};
-        rest_client_token_updates{id} = {} + {"active": True, "drop": drop, "repair": repair};
+        rest_client_token_updates{id} = {} + {"active": True, "drop": drop, "repair": repair,
+            "keep_newer": keep_newer};
         on_exit {
             if (outer) {
                 rest_client_token_updates{id} = outer;
@@ -13465,7 +13474,7 @@ date refresh = RestClient::RestClient::getTokenRefreshTime(now_us(), now_us() + 
         setToken(token_type, token, refresh_token, token_expiry);
         if (rest_client_token_updates{id}.gone) {
             # the token that was to be completed is not there any more, so the given one is used
-            return updateToken(args[0], args[1], args[2], args[3]);
+            return updateToken(args[0], args[1], args[2], args[3], args[4]);
         }
         # only now, as a subclass can put the token in the headers in a form of its own
         if (*int change = rest_client_token_updates{id}.change) {
@@ -13481,11 +13490,13 @@ date refresh = RestClient::RestClient::getTokenRefreshTime(now_us(), now_us() + 
     }
 
     #! Returns @ref True if updateToken() leaves the token that the client has: the same one, or a newer one
-    /** The client goes on sharing its login then (see @ref restclient_shared_login).
+    /** The client goes on sharing its login then (see @ref restclient_shared_login).  A newer one is left only if
+        \a keep_newer is @ref True: the time alone does not show that both tokens belong to the same sign-in.
 
         To be called with \c login_report_lock held
     */
-    private:internal bool keepHeldToken(string token_type, string token, *string refresh_token, *date token_expiry) {
+    private:internal bool keepHeldToken(string token_type, string token, *string refresh_token, *date token_expiry,
+            *bool keep_newer) {
         if (self.token === token && (self.token_type ?? "Bearer").lwr() == token_type.lwr()
             && (!refresh_token || refresh_token === self.refresh_token)) {
             if (token_expiry && (!oauth2_token_expiry || token_expiry > oauth2_token_expiry)) {
@@ -13493,7 +13504,8 @@ date refresh = RestClient::RestClient::getTokenRefreshTime(now_us(), now_us() + 
             }
             return True;
         }
-        return self.token.val() && oauth2_token_expiry && token_expiry && token_expiry < oauth2_token_expiry;
+        return keep_newer && self.token.val() && oauth2_token_expiry && token_expiry
+            && token_expiry < oauth2_token_expiry;
     }
 
     #! Returns the token type for any token
