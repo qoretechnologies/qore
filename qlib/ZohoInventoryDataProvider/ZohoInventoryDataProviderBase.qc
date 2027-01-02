@@ -420,6 +420,7 @@ public class ZohoInventoryDataProviderBase inherits DataProvider::AbstractDataPr
         @param body optional request body
         @return the response body
 
+        @throw ZOHOINVENTORY-ERROR if an unsupported HTTP method is requested
         @throw ZOHOINVENTORY-API-ERROR if the response indicates an error
     */
     private hash<auto> doRestRequest(string method, string path, auto body = NOTHING) {

@@ -1200,7 +1200,7 @@ hashdecl Qore::UnicodeByteOrderInfo {
 
     @par Example:
     @code{.py}
-printf("%y\n", "a\tb \"c\"\n");           # "a\tb \"c\"\n"
+printf("%y\n", "a\tb " + '"c"' + "\n");   # The tab, double quotes and newline are escaped
 printf("%y\n", {"key": ("x\r", c'\e')});  # {key: ["x\r", c'\e']}
 printf("%y\n", {"a\nb": "\x01"});         # {"a\nb": "\x01"}
 printf("%n\n", "a\tb");                   # "a<tab>b", with the tab character written as it is
@@ -1226,7 +1226,7 @@ printf("%n\n", "a\tb");                   # "a<tab>b", with the tab character wr
     |\c \\<em>num</em>|an 8-bit character whose value is the 1, 2, or 3 digit octal number \a num
     |\c \\x<em>hh</em>|an 8-bit character whose value is the 1 or 2 digit hexadecimal number \a hh
     |\c \\u<em>hhhh</em>, \c \\u{<em>h...</em>}, \c \\U<em>hhhhhhhh</em>|the Unicode character with the hexadecimal code point given (4 digits, 1 to 6 digits in braces, or 8 digits)
-    |\c \\\"|a double-quote character (\c \")
+    |a backslash followed by a double quote|a double quote
     |\c \\\\|a backslash character
 
     @warning Trying to escape a 3-digit octal number in the range 400-777 will result in a \c PARSE-EXCEPTION being thrown. Trying to parse a number starting with 8 or 9 will result in that number being reproduced literally.

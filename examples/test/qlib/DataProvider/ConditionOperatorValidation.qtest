@@ -166,6 +166,10 @@ class ConditionOperatorValidationTest inherits QUnit::Test {
     constructor() : QUnit::Test("ConditionOperatorValidation", "1.0", \ARGV) {
         addTestCase("bad operators refused in memory (with and without search expressions)",
             \inMemoryBadOperatorsTest());
+        addOperatorCases("missing in argument", dp_op_not(dp_op_not({"op": "in"})), "in");
+        addOperatorCases("unknown operator", {"op": "zz", "arg": 1}, "unknown operator");
+        addOperatorCases("nested unknown operator", dp_op_not(dp_op_not({"op": "zz", "arg": 1})),
+            "unknown operator");
         addTestCase("empty regex refused in updates/deletes and unchanged in searches",
             \emptyRegexTest());
         addTestCase("valid edge cases stay working (missing arg value, data op key, typed hash, missing field)",
@@ -206,8 +210,40 @@ class ConditionOperatorValidationTest inherits QUnit::Test {
         }
     }
 
+    # A field with its own "op" member can hold literal data. With "arg" present, matchGeneric()
+    # evaluates an operator. Even if id rules out every row, validation must check that operator.
+    private addOperatorCases(string label, hash<auto> value, string op) {
+        hash<auto> cond = {"id": 99, "typed_op": value};
+        addTestCase("typed field search / " + label, sub () {
+            InMemoryTestProvider p(False);
+            assertRefusedWithFieldAndOp(sub () {
+                p.searchRecords(cond);
+            }, "typed_op", op, "search");
+        });
+        addTestCase("typed field update / " + label, sub () {
+            InMemoryTestProvider p(False);
+            list<hash<auto>> orig = p.rows;
+            assertRefusedWithFieldAndOp(sub () {
+                p.updateRecords({"s": "CHANGED"}, cond);
+            }, "typed_op", op, "update");
+            assertEq(orig, p.rows);
+        });
+        addTestCase("typed field delete / " + label, sub () {
+            InMemoryTestProvider p(False);
+            list<hash<auto>> orig = p.rows;
+            assertRefusedWithFieldAndOp(sub () {
+                p.deleteRecords(cond);
+            }, "typed_op", op, "delete");
+            assertEq(orig, p.rows);
+        });
+    }
+
     inMemoryBadOperatorsTest() {
         list<hash<auto>> bad_cases = (
+            {"label": "missing equality arg", "cond": {"s": {"op": "="}}, "op": "="},
+            {"label": "missing in arg", "cond": {"s": {"op": "in"}}, "op": "in"},
+            {"label": "nested not unknown", "cond": {"s": dp_op_not(dp_op_not({"op": "zz", "arg": 1}))},
+                "op": "unknown operator"},
             {"label": "missing arg", "cond": {"s": {"op": "=="}}, "op": "=="},
             {"label": "not around missing arg", "cond": {"s": {"op": "not", "arg": {"op": "=="}}}, "op": "=="},
             {"label": "not around unknown op", "cond": {"s": {"op": "not", "arg": {"op": "zz", "arg": "a"}}}, "op": "unknown operator"},
@@ -356,6 +392,14 @@ class ConditionOperatorValidationTest inherits QUnit::Test {
             # 1. Known operator with "arg" without a value (NOTHING)
             list<hash<auto>> null_rows = map $1, p.searchRecords({"s": {"op": "==", "arg": NOTHING}});
             assertEq((3, 4), (map $1.id, null_rows), p.getName() + ": == NOTHING matches missing/NOTHING");
+
+            hash<auto> twice = {"s": dp_op_not(dp_op_not({"op": "==", "arg": "alpha"}))};
+            assertEq((1,), (map $1.id, p.searchRecords(twice)));
+            assertEq(1, p.updateRecords({"s": "updated"}, twice));
+            assertEq(("updated", "beta"), (p.rows[0].s, p.rows[1].s));
+            assertEq(2, p.deleteRecords({"s": {"op": "==", "arg": NOTHING}}));
+            assertEq((1, 2), (map $1.id, p.rows));
+            p.resetRows();
 
             # 2. Field whose own data has a key "op" (non-operator value without "arg")
             list<hash<auto>> meta_rows = map $1, p.searchRecords({"meta": {"op": "add", "value": 1}});

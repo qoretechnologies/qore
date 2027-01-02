@@ -1,0 +1,88 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+
+/*  CompletionEngineCollectTargetBackward.qtest Copyright 2026 Qore Technologies, s.r.o.
+
+    Permission is hereby granted, free of charge, to any person obtaining a
+    copy of this software and associated documentation files (the "Software"),
+    to deal in the Software without restriction, including without limitation
+    the rights to use, copy, modify, merge, publish, distribute, sublicense,
+    and/or sell copies of the Software, and to permit persons to whom the
+    Software is furnished to do so, subject to the following conditions:
+
+    The above copyright notice and this permission notice shall be included in
+    all copies or substantial portions of the Software.
+
+    THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+    IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+    FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+    AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+    LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING
+    FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
+    DEALINGS IN THE SOFTWARE.
+*/
+
+%modern
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+%requires QoreCodeCompletion
+
+%exec-class CompletionEngineCollectTargetBackwardTest
+
+public class CompletionEngineCollectTargetBackwardTest inherits QUnit::Test {
+    constructor() : Test("CompletionEngineCollectTargetBackwardTest", "1.0", \ARGV) {
+        addTestCase("simple identifiers and trailing spaces", \testSimpleIdentifiers());
+        addTestCase("scoped :: chains and single colon boundary", \testScopedChains());
+        addTestCase("generic and nested generic type arguments", \testGenericTypeArguments());
+        addTestCase("empty, punctuation, and unbalanced angle brackets", \testNegativeAndEdgeCases());
+        set_return_value(main());
+    }
+
+    testSimpleIdentifiers() {
+        assertEq("foo", CompletionEngine::collectTargetBackward("foo"));
+        assertEq("my_var_123", CompletionEngine::collectTargetBackward("my_var_123"));
+        assertEq("obj", CompletionEngine::collectTargetBackward("obj   "));
+        assertEq("obj", CompletionEngine::collectTargetBackward("int x = obj"));
+        assertEq("rhs", CompletionEngine::collectTargetBackward("lhs + rhs  "));
+        assertEq("arg", CompletionEngine::collectTargetBackward("fn(arg"));
+    }
+
+    testScopedChains() {
+        assertEq("Qore::Thread::Queue",
+            CompletionEngine::collectTargetBackward("Qore::Thread::Queue"));
+        assertEq("::Qore::File",
+            CompletionEngine::collectTargetBackward("::Qore::File"));
+        assertEq("Foo::Bar::baz",
+            CompletionEngine::collectTargetBackward("auto v = Foo::Bar::baz"));
+        assertEq("Foo::Bar",
+            CompletionEngine::collectTargetBackward("new Foo::Bar   "));
+
+        # Single colon is not a scope separator
+        assertEq("b", CompletionEngine::collectTargetBackward("a:b"));
+        assertEq("", CompletionEngine::collectTargetBackward("foo:"));
+    }
+
+    testGenericTypeArguments() {
+        assertEq("Queue<int>",
+            CompletionEngine::collectTargetBackward("Queue<int>"));
+        assertEq("Qore::Thread::Queue<int>",
+            CompletionEngine::collectTargetBackward("Qore::Thread::Queue<int>"));
+        assertEq("hash<string, list<int>>",
+            CompletionEngine::collectTargetBackward("auto h = hash<string, list<int>>"));
+        assertEq("Qore::Thread::Queue<hash<string, auto>>",
+            CompletionEngine::collectTargetBackward("Qore::Thread::Queue<hash<string, auto>>  "));
+    }
+
+    testNegativeAndEdgeCases() {
+        assertEq("", CompletionEngine::collectTargetBackward(""));
+        assertEq("", CompletionEngine::collectTargetBackward("     "));
+        assertEq("", CompletionEngine::collectTargetBackward("()"));
+        assertEq("", CompletionEngine::collectTargetBackward("x + "));
+
+        # Unbalanced '>' stops scanning without returning broken generic fragment
+        assertEq("", CompletionEngine::collectTargetBackward("unclosed>"));
+        assertEq("", CompletionEngine::collectTargetBackward("foo<bar>>"));
+        assertEq("bar", CompletionEngine::collectTargetBackward("foo>bar"));
+    }
+}

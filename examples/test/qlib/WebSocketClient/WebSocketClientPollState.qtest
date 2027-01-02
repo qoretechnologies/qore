@@ -1,0 +1,167 @@
+#!/usr/bin/env qore
+# test-platform: macos - WebSocket frame polling and asynchronous stream cancellation
+# Copyright 2026 Qore Technologies, s.r.o.
+
+%modern
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+%requires HttpClientIo
+%requires WebSocketUtil
+%requires WebSocketClient
+
+%exec-class WebSocketClientPollStateTest
+
+# Supply a real connection view but capture writes before they reach the transport.
+class RecordingStream inherits HttpClientStreamHandle {
+    public {
+        Queue sent();
+        Queue cancelled();
+    }
+
+    constructor(HttpClientStreamHandle source) : HttpClientStreamHandle(source.getConnection()) {
+    }
+
+    *int getStreamId() {
+        return 1;
+    }
+
+    cancel() {
+        cancelled.push(True);
+    }
+
+    sendData(data bytes, bool end_stream = False) {
+        sent.push(bytes);
+    }
+
+    hash<auto> submitAsyncImpl(string method, string path, *hash<auto> headers, *data body) {
+        throw "UNEXPECTED", "no requests expected";
+    }
+
+    hash<auto> submitAsyncWithNotifierImpl(string method, string path, *hash<auto> headers, *data body,
+            EventNotifier notifier) {
+        throw "UNEXPECTED", "no requests expected";
+    }
+}
+
+class RecordingManager inherits HttpClientConnectionManager {
+    public {
+        Queue closed();
+    }
+
+    closeAll() {
+        closed.push(True);
+    }
+}
+
+class WebSocketClientPollStateTest inherits QUnit::Test {
+    constructor() : Test("WebSocketClientPollState", "1.0") {
+        addTestCase("socket raw frame and callback ownership", \socketTest());
+        addTestCase("stream drain and abnormal end", \streamTest());
+        set_return_value(main());
+    }
+
+    private int listen(Socket listener) {
+        listener.bindINET("127.0.0.1", "0");
+        listener.listen();
+        return listener.getSocketInfo().port;
+    }
+
+    private socketTest() {
+        Socket listener();
+        on_exit listener.close();
+        Socket sock();
+        on_exit sock.close();
+        sock.connectINET("127.0.0.1", string(listen(listener)), 5s);
+        Socket peer = listener.accept(5s);
+        on_exit peer.close();
+        Queue seen();
+        *WebSocketClientPollOperation op;
+        op = new WebSocketClientPollOperation(sock, "http1", 0, NOTHING, 5s, NOTHING,
+            int sub (hash<WsMsgInfo> frame) { seen.push(op.isCallbackThread()); return WSC_Continue; }, NOTHING);
+        on_exit {
+            op.abort();
+            remove op;
+        }
+        assertFalse(op.isCallbackThread());
+        op.sendRaw("first", WSOP_Text, True);
+        peer.send(ws_encode_message("reply", WSOP_Text));
+        int until = clock_get_monotonic_us() + 5000000;
+        while (seen.empty() || !peer.isDataAvailable(0)) {
+            if (clock_get_monotonic_us() >= until) {
+                throw "POLL-TIMEOUT", "missing callback or raw frame";
+            }
+            op.continuePoll();
+        }
+        hash<WsMsgInfo> frame = ws_read_message(peer, 5s);
+        assertEq(WSOP_Text, frame.op);
+        assertTrue(frame.fin);
+        assertTrue(frame.masked);
+        assertEq("first", frame.msg);
+        assertTrue(seen.get(5s));
+        assertFalse(op.isCallbackThread());
+        op.sendClose();
+        assertThrows("WEBSOCKET-CLOSING-ERROR", sub () { op.sendRaw("late", WSOP_Text, True); });
+    }
+
+    private streamTest() {
+        Socket listener();
+        on_exit listener.close();
+        HttpClientConnectionManager mgr();
+        on_exit mgr.closeAll();
+        HttpClientStreamHandle source = mgr.acquireStream("http://127.0.0.1:" + listen(listener));
+        on_exit source.cancel();
+        RecordingStream stream(source);
+        RecordingStream old(source);
+        RecordingManager current();
+        RecordingManager previous();
+        WscRunState state(new WscWake());
+        assertTrue(state.setManager(previous));
+        assertTrue(state.setStream(old));
+        state.clearStream(old);
+        state.clearManager(previous);
+        assertTrue(state.setManager(current));
+        assertTrue(state.setStream(stream));
+        # A late cleanup from the old attempt cannot unregister the new one.
+        state.clearStream(old);
+        state.clearManager(previous);
+        state.signal();
+        assertTrue(current.closed.get(5s));
+        assertTrue(stream.cancelled.get(5s));
+        assertTrue(old.cancelled.empty());
+        assertTrue(previous.closed.empty());
+        assertFalse(state.setManager(mgr));
+        assertFalse(state.setStream(stream));
+        Queue frames();
+        Queue seen();
+        *WebSocketClientHcioPollOp op;
+        op = new WebSocketClientHcioPollOp(stream, NOTHING, NOTHING,
+            int sub (hash<WsMsgInfo> frame) { seen.push(op.isCallbackThread()); return WSC_Continue; }, NOTHING, frames);
+        on_exit {
+            op.abandonStream();
+            remove op;
+        }
+        assertFalse(op.initialDrain());
+        assertFalse(op.closeEndedAbnormally());
+        op.sendRaw("abc", WSOP_Text, False);
+        binary sent = stream.sent.get(5s);
+        # Non-final text opcode followed by the mask flag and three bytes of payload.
+        assertEq(1, sent[0]);
+        assertEq(131, sent[1]);
+        frames.push({"type":"ping", "data":binary()});
+        assertTrue(op.initialDrain());
+        assertTrue(seen.get(5s));
+        assertFalse(op.isCallbackThread());
+        assertEq("ping", op.getReceivedMessage().type);
+        assertFalse(op.initialDrain());
+        frames.push(NOTHING);
+        assertTrue(op.initialDrain());
+        assertTrue(op.closeEndedAbnormally());
+        assertEq(1006, op.getCloseCode());
+        assertThrows("WEBSOCKET-CLOSING-ERROR", sub () { op.sendRaw("late", WSOP_Text, True); });
+        # The loopback connection has no multiplexed listener. Cleanup must tolerate
+        # an already missing listener and repeated resets after the stream ends.
+        op.stopListening();
+        op.abandonStream();
+        assertTrue(stream.sent.empty());
+    }
+}

@@ -1,0 +1,31 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+%modern
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires GeminiDataProvider
+%requires QUnit
+
+%exec-class GeminiModelPathsTest
+
+public class GeminiModelPathsTest inherits QUnit::Test {
+    constructor() : Test("GeminiModelPathsTest", "1.0") {
+        addTestCase("Normalize model names and reject invalid resource IDs", \paths());
+        set_return_value(main());
+    }
+
+    paths() {
+        assertEq("models/gemini-2.5-flash:generateContent",
+            GeminiDataProviderBase::buildModelPath("gemini-2.5-flash", "generateContent"));
+        assertEq("models/embedding-001:embedContent",
+            GeminiDataProviderBase::buildModelPath("embedding-001", "embedContent"));
+        assertEq("models/gemini-2.5-flash:generateContent",
+            GeminiDataProviderBase::buildModelPath("models/gemini-2.5-flash", "generateContent"));
+        foreach string model in ("", ".", "..", "a/b", "tunedModels/x") {
+            assertThrows("INVALID-REQUEST", \GeminiDataProviderBase::buildModelPath(), (model, "generateContent"));
+        }
+        assertEq("models/preview:", GeminiDataProviderBase::buildModelPath("preview", ""));
+    }
+}

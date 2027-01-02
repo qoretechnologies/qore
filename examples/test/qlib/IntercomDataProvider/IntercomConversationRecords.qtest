@@ -1,0 +1,33 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+%modern
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+%requires IntercomDataProvider
+%exec-class IntercomConversationRecordsTest
+
+class IntercomConversationRecordsTest inherits QUnit::Test {
+    constructor() : Test("IntercomConversationRecords", "1.0") {
+        addTestCase("Render dates as epoch seconds and preserve other values", \values());
+        addTestCase("Describe replies and expose one conversation from the search result", \reply());
+        set_return_value(main());
+    }
+
+    values() {
+        assertEq(0, IntercomRecordTables::renderValue(1970-01-01Z));
+        assertEq(-1, IntercomRecordTables::renderValue(1970-01-01Z - 1s));
+        assertEq("12", IntercomRecordTables::renderValue("12"));
+        assertEq(NULL, IntercomRecordTables::renderValue(NULL));
+    }
+
+    reply() {
+        RestSchemaActionSet actions = IntercomSchema::getActionSet();
+        IntercomReplyConversationDataProvider reply(actions, NOTHING);
+        assertEq("Reply to a conversation as a teammate", reply.getShortDesc());
+        AbstractDataProviderType record = IntercomReplyConversationDataProvider::getConversationRecordType(actions);
+        assertTrue(record.getFields().hasKey("id"));
+        assertFalse(record.getFields().hasKey("conversations"));
+    }
+}

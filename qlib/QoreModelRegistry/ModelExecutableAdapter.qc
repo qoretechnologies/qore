@@ -172,6 +172,8 @@ public class ModelExecutableAdapter {
             omit to return all ONNX outputs
 
         @return output hash
+
+        @throw ML-REGISTRY-ERROR if \a output_names is supplied for a native model
     */
     hash<auto> run(hash<auto> inputs, *list<string> output_names) {
         if (isOnnx()) {
@@ -224,7 +226,9 @@ public class ModelExecutableAdapter {
 
         @return output hash
 
-        @throw ML-REGISTRY-ERROR if an ONNX model has no input tensors
+        @throw ML-REGISTRY-ERROR if \a output_names is supplied for a native model,
+            the ONNX input cannot be resolved, or the matrix values are incompatible
+            with the required input type
     */
     hash<auto> runFeatureMatrix(list<list<float>> matrix, *string input_tensor,
             *list<string> output_names) {

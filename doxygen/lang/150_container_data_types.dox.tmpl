@@ -118,8 +118,10 @@ slice 2b: [4, 3]
 slice 3: [4, 3, 2, 1]
     @endverbatim \n
 
-    When making a slice of a list with a list of elements and referring to an element index that does not exist,
-    @ref nothing is returned for that list element in the resulting list as in the following example:
+    By default a range selects only elements that exist, in the direction of the range. For the list above,
+    <tt>l[2..6]</tt> gives <tt>(3, 4)</tt> and <tt>l[6..2]</tt> gives <tt>(4, 3)</tt>.
+    An explicit list of indexes keeps one position per index. An out-of-range index contributes
+    @ref NOTHING "NOTHING", printed as \c null by the format below:
     @code{.py}
 list<int> l = (1, 2, 3, 4);
 printf("%y\n", l[2,4,6]);
@@ -143,8 +145,10 @@ list<int> l(2, 3);
     @code{.py}
 list<int> l = (2, 3);
     @endcode \n
-    This type is supported at parse-time and at runtime; to convert such values to an untyped list, assign it
-    to a @ref list_type "list" lvalue, use @ref cast "cast<list>(...)" on the value, or call the @ref Qore::list() "list()" function on the value.  Each of these options can be used to convert a type-safe list to an untyped list.
+    To keep the elements and drop the element type, assign the typed list to a plain @ref list_type "list"
+    variable or use @ref cast "cast<list>(...)". The @ref Qore::list() "list()" function puts each argument
+    in a new list. For the example above, <tt>cast<list>(l)</tt> has two elements and <tt>list(l)</tt>
+    has one element, the original list.
 
     A special type argument, \c "auto", allows for the lvalue to maintain the complex list type as in the following example:
     @code{.py}
@@ -316,7 +320,8 @@ buffer<bool> before_c = names < "C";     # buffer<bool>((True, True, False))
     @endcode
 
     Applying a buffer operation to two buffers of different lengths raises a \c BUFFER-SIZE-ERROR; unsupported operand
-    combinations raise a \c BUFFER-OPERATION-ERROR; division by zero raises \c DIVISION-BY-ZERO.
+    combinations raise a \c BUFFER-OPERATION-ERROR. A zero divisor at runtime raises \c DIVISION-BY-ZERO.
+    A literal zero divisor such as <tt>ids / 0</tt> is a parse error.
 
     @par Reductions:
     Numeric and boolean buffers provide dense reductions:

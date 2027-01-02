@@ -1,0 +1,144 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+%modern
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+%requires QoreLlmUtils
+%requires AnthropicRestClient
+%exec-class AnthropicModelBehaviorTest
+
+class NoWorkExecutor inherits QoreLlmUtils::LlmAsyncExecutor {
+    execute(code<nothing()> task) {
+        throw "UNEXPECTED-TASK", "No work should be queued";
+    }
+}
+
+class LocalChat inherits AnthropicLlmProvider {
+    public {
+        *hash<auto> reply;
+        *hash<ExceptionInfo> failure;
+    }
+
+    constructor() : AnthropicLlmProvider(<QoreLlmUtils::LlmBackendConfig>{
+        "mode": "anthropic", "url": "http://example.invalid", "model": "demo",
+    }) {
+    }
+
+    private ensureRestClient() {
+        if (!reply && !failure) {
+            throw "LOCAL-SETUP-ERROR", "synthetic setup failure";
+        }
+    }
+
+    # Exercise the provider's response and error callbacks without submitting a request.
+    startRequestAsync(QoreLlmUtils::LlmAsyncOperation op, *hash<QoreLlmUtils::LlmRequestOptions> opts,
+            code<hash<QoreLlmUtils::LlmAsyncSubmission>(EventNotifier)> submit, code<nothing(auto)> success_cb,
+            code<nothing(hash<ExceptionInfo>)> error_cb) {
+        if (failure) {
+            error_cb(failure);
+        } else {
+            success_cb({"body": reply});
+        }
+    }
+}
+
+class AnthropicModelBehaviorTest inherits QUnit::Test {
+    constructor() : Test("AnthropicModelBehavior", "1.0") {
+        addTestCase("Parse exact Claude families and versions with optional dates", \versions());
+        addTestCase("Forced tools depend on both family and version", \choices());
+        addTestCase("Select disabled, between-tools or adaptive thinking as supported", \thinking());
+        addTestCase("Report setup failure once without a response, stream event or end callback", \setupErrors());
+        addTestCase("Parse replies and distinguish cancellation from transport errors", \completion());
+        set_return_value(main());
+    }
+
+    versions() {
+        hash<ClaudeModelVersion> v = AnthropicLlmProvider::parseClaudeModelId("CLAUDE-Opus-4-7-20260101");
+        assertEq("opus", v.family);
+        assertEq(4, v.major);
+        assertEq(7, v.minor);
+        v = AnthropicLlmProvider::parseClaudeModelId("claude-haiku-5-20260101");
+        assertEq(5, v.major);
+        assertEq(0, v.minor);
+        foreach string invalid in ("opus-4-7", "claude-unknown-4", "claude-sonnet-5-preview", "claude-opus-5-") {
+            assertEq(NOTHING, AnthropicLlmProvider::parseClaudeModelId(invalid));
+        }
+    }
+
+    choices() {
+        assertFalse(AnthropicLlmProvider::rejectsForcedToolChoice("claude-opus-5-4"));
+        assertTrue(AnthropicLlmProvider::rejectsForcedToolChoice("claude-opus-5-5"));
+        assertTrue(AnthropicLlmProvider::rejectsForcedToolChoice("claude-sonnet-6"));
+        assertFalse(AnthropicLlmProvider::rejectsForcedToolChoice("claude-haiku-5-5"));
+        assertFalse(AnthropicLlmProvider::rejectsForcedToolChoice("claude-fable-5"));
+        assertTrue(AnthropicLlmProvider::rejectsForcedToolChoice("claude-mythos-5-1"));
+        assertFalse(AnthropicLlmProvider::rejectsForcedToolChoice("other"));
+    }
+
+    thinking() {
+        assertEq({"thinking": {"type": "disabled"}},
+            AnthropicLlmProvider::getReasoningOffFields("claude-sonnet-4-6"));
+        assertEq({"thinking": {"type": "between_tools"}},
+            AnthropicLlmProvider::getReasoningOffFields("claude-sonnet-5-5"));
+        hash<auto> adaptive = {"thinking": {"type": "adaptive"}, "output_config": {"effort": "low"}};
+        assertEq(adaptive, AnthropicLlmProvider::getReasoningOffFields("claude-sonnet-5-6"));
+        assertEq(adaptive, AnthropicLlmProvider::getReasoningOffFields("claude-mythos-preview"));
+        assertEq(NOTHING, AnthropicLlmProvider::getReasoningOffFields("other"));
+    }
+
+    setupErrors() {
+        LocalChat provider();
+        list<hash<QoreLlmUtils::ChatMessage>> messages = (
+            <QoreLlmUtils::ChatMessage>{"role": "user", "content": "hello"},
+        );
+        hash<QoreLlmUtils::LlmRequestOptions> opts = <QoreLlmUtils::LlmRequestOptions>{};
+        list<string> seen;
+        code<nothing(hash<ExceptionInfo>)> failed = sub (hash<ExceptionInfo> ex) {
+            seen += ex.err;
+        };
+        QoreLlmUtils::LlmAsyncOperation chat(new NoWorkExecutor());
+        provider.startChatAsync(chat, messages, NOTHING, opts, sub (hash<QoreLlmUtils::ChatResponse> response) {
+            seen += "response";
+        }, failed);
+        assertEq(("LOCAL-SETUP-ERROR",), seen);
+        seen = ();
+        QoreLlmUtils::LlmAsyncOperation stream(new NoWorkExecutor());
+        provider.startChatStreamAsync(stream, messages, sub (hash<QoreLlmUtils::ChatStreamEvent> event) {
+            seen += "event";
+        }, NOTHING, opts, sub () { seen += "end"; }, failed);
+        assertEq(("LOCAL-SETUP-ERROR",), seen);
+    }
+
+    completion() {
+        LocalChat provider();
+        list<hash<QoreLlmUtils::ChatMessage>> messages = (
+            <QoreLlmUtils::ChatMessage>{"role": "user", "content": "hello"},
+        );
+        hash<QoreLlmUtils::LlmRequestOptions> opts = <QoreLlmUtils::LlmRequestOptions>{};
+        list<string> seen;
+        code<nothing(hash<ExceptionInfo>)> failed = sub (hash<ExceptionInfo> ex) {
+            seen += ex.err;
+        };
+        code<nothing(hash<QoreLlmUtils::ChatResponse>)> received = sub (hash<QoreLlmUtils::ChatResponse> r) {
+            seen += r.content;
+            seen += r.stop_reason;
+        };
+        provider.reply = {"model": "demo", "id": "reply", "stop_reason": "end_turn",
+            "content": ({"type": "text", "text": "answer"},)};
+        provider.startChatAsync(new QoreLlmUtils::LlmAsyncOperation(new NoWorkExecutor()), messages,
+            NOTHING, opts, received, failed);
+        assertEq(("answer", "end_turn"), seen);
+        seen = ();
+        provider.failure = <ExceptionInfo>{"err": "LLM-CANCELLED", "desc": "cancelled"};
+        provider.startChatAsync(new QoreLlmUtils::LlmAsyncOperation(new NoWorkExecutor()), messages,
+            NOTHING, opts, received, failed);
+        assertEq(("LLM-CANCELLED",), seen);
+        seen = ();
+        provider.failure = <ExceptionInfo>{"err": "LOCAL-ERROR", "desc": "synthetic failure"};
+        provider.startChatAsync(new QoreLlmUtils::LlmAsyncOperation(new NoWorkExecutor()), messages,
+            NOTHING, opts, received, failed);
+        assertEq(("LLM-ERROR",), seen);
+    }
+}

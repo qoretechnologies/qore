@@ -1,0 +1,96 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+%modern
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+%requires DataProvider
+%requires RestClientIo
+%requires SmartSheetDataProvider
+
+%exec-class SmartSheetOfflineHelpersTest
+
+class StubSmartSheetRestClient inherits RestClientIo::RestClientIo {
+    constructor() : RestClientIo({"url": "http://example.invalid"}) {
+    }
+}
+
+class SmartSheetOfflineHelpersTest inherits QUnit::Test {
+    constructor() : Test("SmartSheetOfflineHelpersTest", "1.0", \ARGV) {
+        addTestCase("SmartSheetDataProviderBase::mapApiRowToRecord", \testMapApiRowToRecord());
+        addTestCase("SmartSheetDataProviderBase::buildQueryString", \testBuildQueryString());
+        addTestCase("SmartSheetSheetDataProvider::mapRowToRecord", \testSheetMapRowToRecord());
+        set_return_value(main());
+    }
+
+    testMapApiRowToRecord() {
+        hash<SmartSheetRecordInfo> rinfo = <SmartSheetRecordInfo>{
+            "column_id_to_name": {
+                "10": "task",
+                "20": "done",
+                "30": "id",  # collides with fixed row field "id"
+            },
+        };
+        hash<auto> api_row = {
+            "id": 9001,
+            "rowNumber": 3,
+            "cells": (
+                {"columnId": 10, "value": "Ship package"},
+                {"columnId": 20, "value": True},
+                {"columnId": 30, "value": "must-not-overwrite-id"},
+                {"columnId": 999, "value": "ignored-unknown-column"},
+            ),
+        };
+        hash<auto> rec = SmartSheetDataProviderBase::mapApiRowToRecord(api_row, rinfo);
+        assertEq("Ship package", rec.task);
+        assertTrue(rec.done);
+        assertEq(9001, rec.id);
+        assertEq(3, rec.rowNumber);
+        assertFalse(rec.hasKey("ignored-unknown-column"));
+
+        # Row without cells still preserves fixed row fields
+        hash<auto> empty_rec = SmartSheetDataProviderBase::mapApiRowToRecord({"id": 9002, "rowNumber": 4}, rinfo);
+        assertEq(9002, empty_rec.id);
+        assertEq(4, empty_rec.rowNumber);
+    }
+
+    testBuildQueryString() {
+        assertEq("", SmartSheetDataProviderBase::buildQueryString({}));
+        assertEq("a=1&b=hello%20world", SmartSheetDataProviderBase::buildQueryString({
+            "a": 1,
+            "skip": NOTHING,
+            "b": "hello world",
+        }));
+        assertEq("q=100%25%20a%26b%3Dc%23d%2Be", SmartSheetDataProviderBase::buildQueryString({
+            "q": "100% a&b=c#d+e",
+        }));
+    }
+
+    testSheetMapRowToRecord() {
+        StubSmartSheetRestClient rest();
+        hash<auto> sheet_data = {
+            "id": 777,
+            "name": "Projects",
+            "columns": (
+                {"id": 101, "title": "Title", "type": "TEXT_NUMBER", "primary": True},
+                {"id": 102, "title": "Active", "type": "CHECKBOX"},
+            ),
+        };
+        SmartSheetSheetDataProvider sheet(rest, sheet_data);
+        hash<auto> mapped = sheet.mapRowToRecord({
+            "id": 500,
+            "rowNumber": 1,
+            "cells": (
+                {"columnId": 101, "value": "Alpha"},
+                {"columnId": 102, "value": True},
+            ),
+        });
+        assertEq(500, mapped.id);
+        assertEq(1, mapped.rowNumber);
+        assertEq("Alpha", mapped.Title);
+        assertTrue(mapped.Active);
+    }
+}

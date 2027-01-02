@@ -136,7 +136,11 @@ module DiscordDataProvider {
 
     @section discorddataprovider_factory Discord Data Provider Factory
 
-    The name of the Discord data provider factory is <b><tt>discord</tt></b>.
+    The names of the Discord data provider factories are:
+    - <b><tt>discord</tt></b> (@ref DiscordDataProvider::DiscordDataProviderFactory "DiscordDataProviderFactory"):
+      for Discord REST API access
+    - <b><tt>discordws</tt></b> (@ref DiscordDataProvider::DiscordGatewayDataProviderFactory "DiscordGatewayDataProviderFactory"):
+      for Discord WebSocket gateway events
 
     @section discorddataprovider_examples Discord Data Provider Examples
 

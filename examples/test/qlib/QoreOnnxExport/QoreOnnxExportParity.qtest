@@ -1,0 +1,412 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+
+/*  QoreOnnxExportParity.qtest Copyright 2026 Qore Technologies, s.r.o.
+
+    Permission is hereby granted, free of charge, to any person obtaining a
+    copy of this software and associated documentation files (the "Software"),
+    to deal in the Software without restriction, including without limitation
+    the rights to use, copy, modify, merge, publish, distribute, sublicense,
+    and/or sell copies of the Software, and to permit persons to whom the
+    Software is furnished to do so, subject to the following conditions:
+
+    The above copyright notice and this permission notice shall be included in
+    all copies or substantial portions of the Software.
+
+    THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+    IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+    FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+    AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+    LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING
+    FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
+    DEALINGS IN THE SOFTWARE.
+*/
+
+%modern
+%enable-all-warnings
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires Util
+%requires QUnit
+%requires QoreOnnxExport
+%requires ml
+
+%exec-class OnnxExportParityTest
+
+class OnnxExportParityTest inherits QUnit::Test {
+    constructor() : Test("OnnxExportParityTest", "1.0") {
+        addTestCase("StandardScaler with_mean/with_std combinations", \standardScalerParityTest());
+        addTestCase("MinMaxScaler including constant features", \minMaxScalerParityTest());
+        addTestCase("Imputer parity", \imputerParityTest());
+        addTestCase("LinearRegression including normalize=True", \linearRegressionParityTest());
+        addTestCase("LogisticRegression binary and multiclass", \logisticRegressionParityTest());
+        addTestCase("PCA unscaled and scaled", \pcaParityTest());
+        addTestCase("KMeans parity", \kmeansParityTest());
+        addTestCase("DecisionTree classification and regression", \decisionTreeParityTest());
+        addTestCase("RandomForest classification probabilities sum to 1 and regression", \randomForestParityTest());
+        addTestCase("GradientBoostedTrees regression, binary, and multiclass", \gbtParityTest());
+        addTestCase("IsolationForest isolated leaves, exact thresholds, >1 features, and 1 sample",
+            \isolationForestParityTest());
+        addTestCase("exportToFile reports open failure cleanly", \exportToFileErrorTest());
+        set_return_value(main());
+    }
+
+    private requireOnnx() {
+        if (!ML::ml_get_capabilities().has_onnx) {
+            testSkip("ONNX Runtime not available in ml module");
+        }
+    }
+
+    private assertClose(float expected, float actual, float tol = 1e-4, *string msg) {
+        assertFalse(actual.nanp(), (msg ?? "value") + " must not be NaN");
+        assertFalse(actual.infp(), (msg ?? "value") + " must not be Inf");
+        assertTrue(abs(expected - actual) <= tol,
+            sprintf("%s: expected %y, got %y (diff=%y > tol=%y)",
+                msg ?? "value", expected, actual, abs(expected - actual), tol));
+    }
+
+    private assertMatrixClose(list<auto> expected, list<auto> actual, float tol = 1e-4, string label = "matrix") {
+        assertEq(expected.size(), actual.size(), label + " row count");
+        for (int i = 0; i < expected.size(); ++i) {
+            list<auto> erow = expected[i];
+            list<auto> arow = actual[i];
+            assertEq(erow.size(), arow.size(), sprintf("%s row %d col count", label, i));
+            for (int j = 0; j < erow.size(); ++j) {
+                assertClose(float(erow[j]), float(arow[j]), tol, sprintf("%s[%d][%d]", label, i, j));
+            }
+        }
+    }
+
+    private standardScalerParityTest() {
+        requireOnnx();
+        list<list<float>> train = ((1.0, 5.0, -2.0), (3.0, 5.0, 4.0), (5.0, 5.0, 10.0));
+        list<list<float>> probe = ((2.0, 5.0, 1.0), (6.0, 8.0, -5.0));
+
+        foreach hash<auto> opts in (
+            {"with_mean": True, "with_std": True},
+            {"with_mean": True, "with_std": False},
+            {"with_mean": False, "with_std": True},
+            {"with_mean": False, "with_std": False},
+        ) {
+            ML::StandardScaler scaler(opts);
+            scaler.fitMatrix(train);
+            list<auto> expected = scaler.transformMatrix(probe);
+
+            ML::OnnxModel onnx(QoreOnnxExport::OnnxExporter::export(scaler));
+            list<auto> actual = onnx.run({"X": probe}).Y;
+            assertMatrixClose(expected, actual, 1e-4,
+                sprintf("StandardScaler(with_mean=%y,with_std=%y)", opts.with_mean, opts.with_std));
+        }
+    }
+
+    private minMaxScalerParityTest() {
+        requireOnnx();
+        list<list<float>> train = ((0.0, 5.0, -10.0), (5.0, 5.0, 0.0), (10.0, 5.0, 10.0));
+        list<list<float>> probe = ((2.5, 5.0, -5.0), (10.0, 9.0, 15.0));
+
+        ML::MinMaxScaler scaler({"feature_min": -1.0, "feature_max": 1.0});
+        scaler.fitMatrix(train);
+        list<auto> expected = scaler.transformMatrix(probe);
+
+        ML::OnnxModel onnx(QoreOnnxExport::OnnxExporter::export(scaler));
+        list<auto> actual = onnx.run({"X": probe}).Y;
+        assertMatrixClose(expected, actual, 1e-4, "MinMaxScaler");
+    }
+
+    private imputerParityTest() {
+        requireOnnx();
+        list<list<float>> train = ((1.0, 10.0), (3.0, 20.0), (@nan@, 30.0), (5.0, @nan@));
+        list<list<float>> probe = ((@nan@, 15.0), (2.0, @nan@), (4.0, 25.0));
+
+        ML::Imputer imp({"strategy": "mean"});
+        imp.fitMatrix(train);
+        list<auto> expected = imp.transformMatrix(probe);
+
+        ML::OnnxModel onnx(QoreOnnxExport::OnnxExporter::export(imp));
+        list<auto> actual = onnx.run({"X": probe}).Y;
+        assertMatrixClose(expected, actual, 1e-4, "Imputer");
+    }
+
+    private linearRegressionParityTest() {
+        requireOnnx();
+        list<list<float>> train_x = ((1.0, 2.0), (2.0, 3.0), (3.0, 5.0), (4.0, 7.0), (5.0, 11.0));
+        list<float> train_y = (5.0, 8.0, 13.0, 18.0, 27.0);
+        list<list<float>> probe = ((2.5, 4.0), (6.0, 9.0));
+
+        foreach hash<auto> opts in (
+            {"fit_intercept": True, "normalize": False},
+            {"fit_intercept": False, "normalize": False},
+            {"fit_intercept": True, "normalize": True},
+            {"fit_intercept": False, "normalize": True},
+        ) {
+            ML::LinearRegression lr(opts);
+            lr.fitMatrix(train_x, train_y);
+            list<float> expected = map float($1.prediction), lr.predictMatrix(probe);
+
+            ML::OnnxModel onnx(QoreOnnxExport::OnnxExporter::export(lr));
+            list<auto> actual = onnx.run({"X": probe}).Y;
+            assertEq(expected.size(), actual.size());
+            for (int i = 0; i < expected.size(); ++i) {
+                assertClose(expected[i], float(actual[i]), 1e-3,
+                    sprintf("LR(fit_intercept=%y,normalize=%y)[%d]", opts.fit_intercept, opts.normalize, i));
+            }
+        }
+    }
+
+    private logisticRegressionParityTest() {
+        requireOnnx();
+        # Binary
+        ML::LogisticRegression lr_bin({"learning_rate": 0.1, "max_iterations": 200});
+        lr_bin.fitMatrix(((0.0, 0.0), (0.1, 0.2), (3.0, 3.0), (3.2, 2.9)), (0.0, 0.0, 1.0, 1.0));
+        list<list<float>> probe_bin = ((0.05, 0.1), (3.1, 3.0));
+        list<auto> exp_bin = lr_bin.predictMatrix(probe_bin);
+        ML::OnnxModel onnx_bin(QoreOnnxExport::OnnxExporter::export(lr_bin));
+        list<auto> act_bin = onnx_bin.run({"X": probe_bin}).Y;
+        for (int i = 0; i < exp_bin.size(); ++i) {
+            assertClose(float(exp_bin[i].probabilities[1]), float(act_bin[i]), 1e-4,
+                sprintf("LogReg binary[%d]", i));
+        }
+
+        # Multiclass
+        ML::LogisticRegression lr_mc({"learning_rate": 0.1, "max_iterations": 200});
+        lr_mc.fitMatrix(((0.0, 0.0), (0.1, 0.0), (5.0, 0.0), (5.1, 0.0), (0.0, 5.0), (0.0, 5.1)),
+            (0.0, 0.0, 1.0, 1.0, 2.0, 2.0));
+        list<list<float>> probe_mc = ((0.05, 0.0), (5.0, 0.0), (0.0, 5.0));
+        list<auto> exp_mc = map $1.probabilities, lr_mc.predictMatrix(probe_mc);
+        ML::OnnxModel onnx_mc(QoreOnnxExport::OnnxExporter::export(lr_mc));
+        list<auto> act_mc = onnx_mc.run({"X": probe_mc}).Y;
+        assertMatrixClose(exp_mc, act_mc, 1e-4, "LogReg multiclass");
+    }
+
+    private pcaParityTest() {
+        requireOnnx();
+        list<list<float>> train = ((1.0, 10.0, 2.0), (2.0, 20.0, 3.0), (3.0, 30.0, 5.0), (4.0, 40.0, 8.0));
+        list<list<float>> probe = ((2.0, 20.0, 3.0), (3.5, 35.0, 6.0));
+
+        foreach bool scale in (False, True) {
+            ML::PCA pca({"n_components": 2, "scale": scale});
+            pca.fitMatrix(train);
+            list<auto> expected = map $1.components, pca.transformMatrix(probe);
+
+            ML::OnnxModel onnx(QoreOnnxExport::OnnxExporter::export(pca));
+            list<auto> actual = onnx.run({"X": probe}).Y;
+            assertMatrixClose(expected, actual, 1e-4, sprintf("PCA(scale=%y)", scale));
+        }
+    }
+
+    private kmeansParityTest() {
+        requireOnnx();
+        ML::KMeans km({"k": 2, "seed": 42});
+        km.fitMatrix(((0.0, 0.0), (0.2, 0.1), (10.0, 10.0), (10.2, 9.8)));
+        list<list<float>> probe = ((0.1, 0.0), (9.9, 10.1), (0.0, 0.3));
+        list<int> expected = map int($1.cluster), km.predictMatrix(probe);
+
+        ML::OnnxModel onnx(QoreOnnxExport::OnnxExporter::export(km));
+        list<auto> actual = onnx.run({"X": probe}).Y;
+        assertEq(expected, map int($1), actual);
+    }
+
+    private decisionTreeParityTest() {
+        requireOnnx();
+        # Classification including exact threshold boundary
+        ML::DecisionTree dt_cls({"task": "classification", "max_depth": 3});
+        dt_cls.fitMatrix(((1.0, 0.0), (2.0, 0.0), (5.0, 0.0), (6.0, 0.0)), (0.0, 0.0, 1.0, 1.0));
+        float thr = dt_cls.getTreeData()[0].threshold;
+        list<list<float>> probe_c = ((1.0, 0.0), (thr, 0.0), (6.0, 0.0));
+        list<auto> exp_c = dt_cls.predictClassificationMatrix(probe_c);
+
+        ML::OnnxModel onnx_c(QoreOnnxExport::OnnxExporter::export(dt_cls));
+        hash<auto> out_c = onnx_c.run({"X": probe_c});
+        assertEq((map int($1.predicted_class), exp_c), (map int($1), out_c.Y));
+        assertMatrixClose((map $1.probabilities, exp_c), out_c.Y_probs, 1e-4, "DT cls probs");
+
+        # Binary DecisionTree with impure leaf (e.g. [0.75, 0.25]) must predict class 0, not 1
+        ML::DecisionTree dt_impure({"task": "classification", "max_depth": 1});
+        dt_impure.fitMatrix(((1.0,), (1.0,), (1.0,), (1.0,), (5.0,)), (0.0, 0.0, 0.0, 1.0, 1.0));
+        list<list<float>> probe_imp = ((1.0,), (5.0,));
+        list<auto> exp_imp = dt_impure.predictClassificationMatrix(probe_imp);
+        ML::OnnxModel onnx_imp(QoreOnnxExport::OnnxExporter::export(dt_impure));
+        hash<auto> out_imp = onnx_imp.run({"X": probe_imp});
+        assertEq((map int($1.predicted_class), exp_imp), (map int($1), out_imp.Y), "DT impure leaf labels");
+        assertMatrixClose((map $1.probabilities, exp_imp), out_imp.Y_probs, 1e-4, "DT impure leaf probs");
+
+        # Regression including exact threshold boundary
+        ML::DecisionTree dt_reg({"task": "regression", "max_depth": 3});
+        dt_reg.fitMatrix(((1.0,), (2.0,), (5.0,), (6.0,)), (10.0, 12.0, 50.0, 52.0));
+        float rthr = dt_reg.getTreeData()[0].threshold;
+        list<list<float>> probe_r = ((1.0,), (rthr,), (6.0,));
+        list<float> exp_r = map float($1.prediction), dt_reg.predictRegressionMatrix(probe_r);
+
+        ML::OnnxModel onnx_r(QoreOnnxExport::OnnxExporter::export(dt_reg));
+        list<auto> act_r = onnx_r.run({"X": probe_r}).Y;
+        for (int i = 0; i < exp_r.size(); ++i) {
+            assertClose(exp_r[i], float(act_r[i]), 1e-4, sprintf("DT reg[%d]", i));
+        }
+    }
+
+    private randomForestParityTest() {
+        requireOnnx();
+        # Classification: probabilities must match ML::RandomForest AND sum to 1.0, and Y must match predicted_class
+        ML::RandomForest rf_cls({"task": "classification", "n_trees": 5, "max_depth": 3, "seed": 42});
+        rf_cls.fitMatrix(
+            ((1.0, 0.0), (1.5, 0.1), (2.0, 0.2), (5.0, 1.0), (5.5, 1.1), (6.0, 1.2)),
+            (0.0, 0.0, 0.0, 1.0, 1.0, 1.0),
+        );
+        list<list<float>> probe_c = ((1.2, 0.0), (3.5, 0.5), (5.8, 1.1));
+        list<auto> exp_c = rf_cls.predictClassificationMatrix(probe_c);
+
+        ML::OnnxModel onnx_c(QoreOnnxExport::OnnxExporter::export(rf_cls));
+        hash<auto> out_c = onnx_c.run({"X": probe_c});
+        assertEq((map int($1.predicted_class), exp_c), (map int($1), out_c.Y), "RF cls predicted labels");
+        assertMatrixClose((map $1.probabilities, exp_c), out_c.Y_probs, 1e-4, "RF cls probs");
+        foreach list<auto> probs in (out_c.Y_probs) {
+            float sum = 0.0;
+            foreach auto p in (probs) {
+                sum += float(p);
+            }
+            assertClose(1.0, sum, 1e-4, "RF cls prob sum");
+        }
+
+        # Multiclass RandomForest (3 classes)
+        ML::RandomForest rf_mc({"task": "classification", "n_trees": 7, "max_depth": 3, "seed": 7});
+        rf_mc.fitMatrix(
+            ((0.0, 0.0), (0.2, 0.1), (5.0, 0.0), (5.2, 0.1), (0.0, 5.0), (0.1, 5.2)),
+            (0.0, 0.0, 1.0, 1.0, 2.0, 2.0),
+        );
+        list<list<float>> probe_mc = ((0.1, 0.0), (5.1, 0.0), (0.0, 5.1), (2.5, 2.5));
+        list<auto> exp_mc = rf_mc.predictClassificationMatrix(probe_mc);
+        ML::OnnxModel onnx_mc(QoreOnnxExport::OnnxExporter::export(rf_mc));
+        hash<auto> out_mc = onnx_mc.run({"X": probe_mc});
+        assertEq((map int($1.predicted_class), exp_mc), (map int($1), out_mc.Y), "RF mc predicted labels");
+        assertMatrixClose((map $1.probabilities, exp_mc), out_mc.Y_probs, 1e-4, "RF mc probs");
+        foreach list<auto> probs in (out_mc.Y_probs) {
+            float sum = 0.0;
+            foreach auto p in (probs) {
+                sum += float(p);
+            }
+            assertClose(1.0, sum, 1e-4, "RF mc prob sum");
+        }
+
+        # Regression
+        ML::RandomForest rf_reg({"task": "regression", "n_trees": 5, "max_depth": 3, "seed": 42});
+        rf_reg.fitMatrix(((1.0,), (2.0,), (3.0,), (5.0,), (6.0,), (7.0,)),
+            (10.0, 12.0, 14.0, 50.0, 52.0, 54.0));
+        list<list<float>> probe_r = ((1.5,), (4.0,), (6.5,));
+        list<float> exp_r = map float($1.prediction), rf_reg.predictRegressionMatrix(probe_r);
+        ML::OnnxModel onnx_r(QoreOnnxExport::OnnxExporter::export(rf_reg));
+        list<auto> act_r = onnx_r.run({"X": probe_r}).Y;
+        for (int i = 0; i < exp_r.size(); ++i) {
+            assertClose(exp_r[i], float(act_r[i]), 1e-4, sprintf("RF reg[%d]", i));
+        }
+    }
+
+    private gbtParityTest() {
+        requireOnnx();
+        # Regression
+        ML::GradientBoostedTrees gbtr({"task": "regression", "n_estimators": 5, "max_depth": 2,
+            "learning_rate": 0.1, "seed": 42});
+        gbtr.fitMatrix(((1.0,), (2.0,), (5.0,), (6.0,)), (10.0, 12.0, 50.0, 52.0));
+        list<list<float>> probe_r = ((1.5,), (5.5,));
+        list<float> exp_r = map float($1.prediction), gbtr.predictRegressionMatrix(probe_r);
+        ML::OnnxModel onnx_r(QoreOnnxExport::OnnxExporter::export(gbtr));
+        list<auto> act_r = onnx_r.run({"X": probe_r}).Y;
+        for (int i = 0; i < exp_r.size(); ++i) {
+            assertClose(exp_r[i], float(act_r[i]), 1e-4, sprintf("GBT reg[%d]", i));
+        }
+
+        # Binary classification
+        ML::GradientBoostedTrees gbtb({"task": "classification", "n_estimators": 5, "max_depth": 2,
+            "learning_rate": 0.1, "seed": 42});
+        gbtb.fitMatrix(((1.0, 0.0), (2.0, 0.0), (5.0, 1.0), (6.0, 1.0)), (0.0, 0.0, 1.0, 1.0));
+        list<list<float>> probe_b = ((1.5, 0.0), (5.5, 1.0));
+        list<auto> exp_b = gbtb.predictClassificationMatrix(probe_b);
+        ML::OnnxModel onnx_b(QoreOnnxExport::OnnxExporter::export(gbtb));
+        list<auto> act_b = onnx_b.run({"X": probe_b}).Y_prob_1;
+        for (int i = 0; i < exp_b.size(); ++i) {
+            assertClose(float(exp_b[i].probabilities[1]), float(act_b[i]), 1e-4, sprintf("GBT bin[%d]", i));
+        }
+
+        # Multiclass classification
+        ML::GradientBoostedTrees gbtm({"task": "classification", "n_estimators": 5, "max_depth": 2,
+            "learning_rate": 0.1, "seed": 42});
+        gbtm.fitMatrix(((0.0, 0.0), (0.2, 0.1), (5.0, 0.0), (5.2, 0.1), (0.0, 5.0), (0.1, 5.2)),
+            (0.0, 0.0, 1.0, 1.0, 2.0, 2.0));
+        list<list<float>> probe_m = ((0.1, 0.0), (5.1, 0.0), (0.0, 5.1));
+        list<auto> exp_m = map $1.probabilities, gbtm.predictClassificationMatrix(probe_m);
+        ML::OnnxModel onnx_m(QoreOnnxExport::OnnxExporter::export(gbtm));
+        list<auto> act_m = onnx_m.run({"X": probe_m}).Y;
+        assertMatrixClose(exp_m, act_m, 1e-4, "GBT multiclass");
+    }
+
+    private isolationForestParityTest() {
+        requireOnnx();
+        # 1. Multi-feature (4 features) with isolated leaves and exact threshold probes
+        list<list<float>> train = (
+            (0.0, 0.0, 0.0, 0.0), (0.1, 0.2, 0.3, 0.1), (0.2, 0.1, 0.2, 0.4), (0.3, 0.3, 0.1, 0.2),
+            (0.1, 0.0, 0.4, 0.3), (0.2, 0.2, 0.2, 0.2), (0.0, 0.3, 0.1, 0.5), (10.0, 10.0, 10.0, 10.0),
+        );
+        ML::IsolationForest iforest({"n_trees": 20, "sample_size": 8, "seed": 42});
+        iforest.fitMatrix(train);
+
+        # Build probe rows: all training rows plus exact split_value rows from the first 3 trees
+        list<list<float>> probes = train;
+        list<auto> trees = iforest.getTrees();
+        for (int t = 0; t < min(3, trees.size()); ++t) {
+            hash<auto> root = trees[t][0];
+            if (root.left != -1 || root.right != -1) {
+                list<float> exact_row = (0.15, 0.15, 0.15, 0.15);
+                exact_row[root.feature] = float(root.split_value);
+                push probes, exact_row;
+            }
+        }
+
+        list<float> exp_scores = map float($1.anomaly_score), iforest.scoreMatrix(probes);
+        ML::OnnxModel onnx(QoreOnnxExport::OnnxExporter::export(iforest));
+        list<auto> act_scores = onnx.run({"X": probes}).Y;
+        assertEq(exp_scores.size(), act_scores.size());
+        for (int i = 0; i < exp_scores.size(); ++i) {
+            assertClose(exp_scores[i], float(act_scores[i]), 1e-4, sprintf("IF multi-feature[%d]", i));
+        }
+
+        # 2. Single-tree exact threshold test (< vs <=)
+        ML::IsolationForest if_thr({"n_trees": 1, "sample_size": 4, "seed": 42});
+        if_thr.fitMatrix(((0.0, 0.0), (1.0, 1.0), (2.0, 2.0), (10.0, 10.0)));
+        hash<auto> r = if_thr.getTrees()[0][0];
+        list<float> row_lt = (0.0, 0.0);
+        row_lt[r.feature] = float(r.split_value) - 0.01;
+        list<float> row_eq = (0.0, 0.0);
+        row_eq[r.feature] = float(r.split_value);
+        list<float> row_gt = (0.0, 0.0);
+        row_gt[r.feature] = float(r.split_value) + 0.01;
+        list<list<float>> thr_probes = (row_lt, row_eq, row_gt);
+
+        list<float> exp_thr = map float($1.anomaly_score), if_thr.scoreMatrix(thr_probes);
+        ML::OnnxModel onnx_thr(QoreOnnxExport::OnnxExporter::export(if_thr));
+        list<auto> act_thr = onnx_thr.run({"X": thr_probes}).Y;
+        for (int i = 0; i < exp_thr.size(); ++i) {
+            assertClose(exp_thr[i], float(act_thr[i]), 1e-4, sprintf("IF threshold[%d]", i));
+        }
+
+        # 3. Single-sample IsolationForest (actual_sample_size == 1 -> score 0.5, no division by zero)
+        ML::IsolationForest if_one({"n_trees": 5, "sample_size": 2, "seed": 42});
+        if_one.fitMatrix(((1.0, 2.0, 3.0),));
+        list<list<float>> one_probes = ((1.0, 2.0, 3.0), (9.0, 8.0, 7.0));
+        list<float> exp_one = map float($1.anomaly_score), if_one.scoreMatrix(one_probes);
+        ML::OnnxModel onnx_one(QoreOnnxExport::OnnxExporter::export(if_one));
+        list<auto> act_one = onnx_one.run({"X": one_probes}).Y;
+        assertEq(2, act_one.size());
+        for (int i = 0; i < exp_one.size(); ++i) {
+            assertClose(exp_one[i], float(act_one[i]), 1e-4, sprintf("IF 1-sample[%d]", i));
+        }
+    }
+
+    private exportToFileErrorTest() {
+        ML::StandardScaler scaler({"with_mean": True, "with_std": True});
+        scaler.fitMatrix(((1.0, 2.0), (3.0, 4.0)));
+
+        string bad_path = tmp_location() + DirSep + "nonexistent_dir_"
+            + get_random_bytes(8).toHex() + DirSep + "model.onnx";
+        assertThrows("FILE-OPEN2-ERROR", \QoreOnnxExport::OnnxExporter::exportToFile(),
+            (scaler, bad_path));
+    }
+}

@@ -1,0 +1,256 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+%modern
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+%requires SqlUtil
+%requires MysqlSqlUtil
+
+%exec-class MysqlSqlUtilMethodsTest
+
+#! Offline stub datasource for MysqlSqlUtil unit tests (never opens a live connection)
+class StubMysqlDatasource inherits Qore::SQL::AbstractDatasource {
+    public {
+        int server_version = 110400;
+        string server_version_str = "11.4.2-MariaDB";
+    }
+
+    *string getPassword() {}
+    *string getOSEncoding() {}
+    *string getDBName() { return "testdb"; }
+    *string getUserName() { return "testuser"; }
+    *string getHostName() {}
+    *int getPort() {}
+    *string getDBEncoding() {}
+    string getDriverName() { return "mysql"; }
+    int getCapabilities() { return 0; }
+    auto getServerVersion() { return server_version; }
+    auto getClientVersion() {}
+    string getConfigString() { return ""; }
+    hash<auto> getConfigHash() { return {"type": "sqlite3", "db": ":memory:"}; }
+    bool inTransaction() { return False; }
+    nothing beginTransaction() {}
+    nothing commit() {}
+    nothing rollback() {}
+    auto execRaw(string sql) {}
+    auto exec(string sql, ...) { return 0; }
+    auto vexec(string sql, *softlist<auto> vargs) { return 0; }
+    auto select(string sql, ...) {}
+    auto vselect(string sql, *softlist<auto> vargs) {}
+    auto selectTyped(string sql, ...) {}
+    auto vselectTyped(string sql, *softlist<auto> vargs) {}
+    auto selectRows(string sql, ...) { return (); }
+    auto vselectRows(string sql, *softlist<auto> vargs) { return (); }
+    auto selectRowsTyped(string sql, ...) { return (); }
+    auto vselectRowsTyped(string sql, *softlist<auto> vargs) { return (); }
+    auto selectRow(string sql, ...) {
+        if (sql =~ /information_schema\.tables/i) {
+            return {"table_name": "child_items"};
+        }
+        return {"server_version": server_version_str};
+    }
+    auto vselectRow(string sql, *softlist<auto> vargs) {
+        if (sql =~ /information_schema\.tables/i) {
+            return {"table_name": "child_items"};
+        }
+        return {"server_version": server_version_str};
+    }
+    AbstractSQLStatement getSQLStatement() { throw "NOT-IMPLEMENTED"; }
+}
+
+#! Offline MysqlTable with pre-populated columns
+class StubMysqlTable inherits MysqlSqlUtil::MysqlTable {
+    constructor(StubMysqlDatasource ds, string name = "items") : MysqlTable(ds, name) {
+        columns = new Columns({
+            "id": new MysqlColumn("id", "bigint", Type::Int, 0, False),
+            "name": new MysqlColumn("name", "varchar", Type::String, 50, True),
+            "created": new MysqlColumn("created", "datetime", Type::Date, 0, True),
+        });
+    }
+}
+
+#! Subclass dispatching explicitly to MysqlUniqueConstraintCommon::setIndexBase/clearIndex/getIndexSql
+class DirectMysqlUniqueConstraint inherits MysqlSqlUtil::MysqlUniqueConstraint {
+    constructor(string n, hash<auto> n_cols) : MysqlUniqueConstraint(n, n_cols) {
+    }
+
+    bool callCommonSetIndexBase(string ix) {
+        return MysqlUniqueConstraintCommon::setIndexBase(ix);
+    }
+
+    nothing callCommonClearIndex() {
+        MysqlUniqueConstraintCommon::clearIndex();
+    }
+
+    nothing callCommonGetIndexSql(reference<string> sql, string n, *hash<auto> opts) {
+        MysqlUniqueConstraintCommon::getIndexSql(\sql, n, opts);
+    }
+}
+
+class MysqlSqlUtilMethodsTest inherits QUnit::Test {
+    constructor() : Test("MysqlSqlUtilMethodsTest", "1.0", \ARGV) {
+        addTestCase("MysqlColumn::getDdlName", \testColumnGetDdlName());
+        addTestCase("MysqlColumn::getModifySqlImpl", \testColumnGetModifySqlImpl());
+        addTestCase("MysqlDatabase::requiresScale & getMaximumPrecision", \testDatabaseScaleAndPrecision());
+        addTestCase("MysqlForeignConstraint::checkAction & getAddSql", \testForeignConstraint());
+        addTestCase("MysqlTable::getWhereOperatorMap & hasReturningImpl", \testTableWhereOpMapAndReturning());
+        addTestCase("MysqlTable::getDefaultLiteral", \testTableGetDefaultLiteral());
+        addTestCase("MysqlUniqueConstraint::getDisableReenableSql", \testUniqueDisableReenable());
+        addTestCase("MysqlUniqueConstraintCommon methods", \testUniqueConstraintCommon());
+        set_return_value(main());
+    }
+
+    testColumnGetDdlName() {
+        MysqlColumn col("name", "varchar", Type::String, 50, True);
+        assertEq("plain_col", col.getDdlName("plain_col"));
+        assertEq("`select`", col.getDdlName("select"));
+        assertEq("`order`", col.getDdlName("order"));
+        assertEq("`my col`", col.getDdlName("my col"));
+        assertEq("`a``b`", col.getDdlName("a`b"));
+    }
+
+    testColumnGetModifySqlImpl() {
+        StubMysqlDatasource ds();
+        StubMysqlTable tbl(ds, "items");
+
+        # Identical column -> empty list
+        MysqlColumn c1("name", "varchar", Type::String, 50, True);
+        MysqlColumn c2("name", "varchar", Type::String, 50, True);
+        assertEq((), c1.getModifySqlImpl(tbl, c2));
+
+        # Size/nullability change -> alter table ... modify ...
+        MysqlColumn c_wider("name", "varchar", Type::String, 120, False);
+        softlist<string> mod_sql = c1.getModifySqlImpl(tbl, c_wider);
+        assertEq(1, mod_sql.size());
+        assertEq("alter table testdb.items modify name varchar(120) not null", mod_sql[0]);
+
+        # Timestamp zone change (datetime -> timestamp) with explicit UTC zone
+        MysqlColumn dt("created", "datetime", Type::Date, 0, True);
+        MysqlColumn ts("created", "timestamp", Type::Date, 0, True);
+        softlist<string> tz_sql = dt.getModifySqlImpl(tbl, ts, {
+            "timestamp_source_zones": {"items": {"created": "UTC"}},
+        });
+        assertEq(1, tz_sql.size());
+        assertRegex("^set statement time_zone='\\+00:00' for alter table testdb\\.items modify created timestamp", tz_sql[0]);
+    }
+
+    testDatabaseScaleAndPrecision() {
+        StubMysqlDatasource ds();
+        MysqlDatabase db(ds);
+        assertTrue(db.requiresScale());
+        assertEq(65, db.getMaximumPrecision());
+    }
+
+    testForeignConstraint() {
+        # checkAction allows NOTHING and standard actions, rejects FK_SET_DEFAULT
+        MysqlForeignConstraint::checkAction("fk1", NOTHING, "on_delete");
+        MysqlForeignConstraint::checkAction("fk1", FK_CASCADE, "on_delete");
+        MysqlForeignConstraint::checkAction("fk1", FK_SET_NULL, "on_delete");
+        MysqlForeignConstraint::checkAction("fk1", FK_RESTRICT, "on_update");
+        MysqlForeignConstraint::checkAction("fk1", FK_NO_ACTION, "on_update");
+        assertThrows("FOREIGN-CONSTRAINT-ERROR", "SET DEFAULT",
+            \MysqlForeignConstraint::checkAction(), ("fk1", FK_SET_DEFAULT, "on_delete"));
+
+        # getAddSql: single-column FK with actions
+        Columns src_cols();
+        src_cols.add("parent_id", new MysqlColumn("parent_id", "bigint", Type::Int, 0, True));
+        Columns tgt_cols();
+        tgt_cols.add("id", new MysqlColumn("id", "bigint", Type::Int, 0, False));
+        ForeignConstraintTarget tgt("parent_tbl", tgt_cols);
+        MysqlForeignConstraint fk("fk_items_parent", src_cols, tgt, FK_CASCADE, FK_RESTRICT);
+        assertEq("add constraint fk_items_parent foreign key (parent_id) references parent_tbl (id) on delete cascade on update restrict",
+            fk.getAddSql("fk_items_parent", "items"));
+
+        # getAddSql: reserved identifiers backtick-quoted
+        Columns src_res();
+        src_res.add("order", new MysqlColumn("order", "bigint", Type::Int, 0, False));
+        Columns tgt_res();
+        tgt_res.add("select", new MysqlColumn("select", "bigint", Type::Int, 0, False));
+        ForeignConstraintTarget tgt2("table", tgt_res);
+        MysqlForeignConstraint fk2("fk_res", src_res, tgt2);
+        assertEq("add constraint `select` foreign key (`order`) references `table` (`select`)",
+            fk2.getAddSql("select", "items"));
+
+        # getAddSql: rejects FK_SET_DEFAULT
+        MysqlForeignConstraint fk_bad("fk_bad", src_cols, tgt, FK_SET_DEFAULT);
+        assertThrows("FOREIGN-CONSTRAINT-ERROR", "SET DEFAULT", \fk_bad.getAddSql(), ("fk_bad", "items"));
+    }
+
+    testTableWhereOpMapAndReturning() {
+        StubMysqlDatasource ds();
+        StubMysqlTable tbl(ds, "items");
+        hash<auto> op_map = tbl.getWhereOperatorMap();
+        assertTrue(op_map.size() > 0);
+        assertEq(MysqlTable::MysqlOpMap, op_map);
+        assertFalse(tbl.hasReturningImpl());
+    }
+
+    testTableGetDefaultLiteral() {
+        # Absent default or DEFAULT_GENERATED expression -> NOTHING
+        assertEq(NOTHING, MysqlTable::getDefaultLiteral(NOTHING, NOTHING, Type::String, 110400));
+        assertEq(NOTHING, MysqlTable::getDefaultLiteral("curdate()", "DEFAULT_GENERATED", Type::Date, 110400));
+
+        # String defaults: pre-MariaDB 10.2.7 (< 100207) returns raw catalog_default
+        assertEq("plain_val", MysqlTable::getDefaultLiteral("plain_val", "", Type::String, 80036));
+
+        # MariaDB >= 10.2.7 unquotes and unescapes catalog string literals
+        assertEq("it's ok", MysqlTable::getDefaultLiteral("'it''s ok'", "", Type::String, 100207));
+        assertEq("line1\nline2", MysqlTable::getDefaultLiteral("'line1\\nline2'", "", Type::String, 110400));
+
+        # Non-string defaults parsed by AbstractColumn::parseDefaultLiteral
+        assertEq(42, MysqlTable::getDefaultLiteral("42", "", Type::Int, 110400));
+        assertEq(True, MysqlTable::getDefaultLiteral("1", "", Type::Boolean, 110400));
+    }
+
+    testUniqueDisableReenable() {
+        StubMysqlDatasource ds();
+        hash<auto> cols = {"name": new MysqlColumn("name", "varchar", Type::String, 50, False)};
+        MysqlUniqueConstraint uc("uq_name", cols);
+
+        # No dependent foreign constraints -> empty disable and enable lists
+        assertEq({"disable": (), "enable": ()}, uc.getDisableReenableSql(ds, "items"));
+
+        # With a dependent foreign constraint referencing this unique constraint
+        Columns src_cols();
+        src_cols.add("item_name", new MysqlColumn("item_name", "varchar", Type::String, 50, True));
+        Columns tgt_cols();
+        tgt_cols.add("name", new MysqlColumn("name", "varchar", Type::String, 50, False));
+        ForeignConstraintTarget tgt("items", tgt_cols);
+        MysqlForeignConstraint fk("fk_child_item", src_cols, tgt, FK_CASCADE);
+        uc.addSourceConstraint("child_items", fk);
+
+        hash<auto> dr = uc.getDisableReenableSql(ds, "items");
+        assertEq((fk.getDisableSql("child_items"),), dr.disable);
+        assertEq((fk.getEnableSql("child_items"),), dr.enable);
+
+        # With foreign_constraint_alignment option -> empty disable/enable lists
+        assertEq({"disable": (), "enable": ()},
+            uc.getDisableReenableSql(ds, "items", {"foreign_constraint_alignment": True}));
+    }
+
+    testUniqueConstraintCommon() {
+        hash<auto> cols = {
+            "id": new MysqlColumn("id", "bigint", Type::Int, 0, False),
+            "order": new MysqlColumn("order", "varchar", Type::String, 20, False),
+        };
+        DirectMysqlUniqueConstraint uc("uq_items", cols);
+
+        # MysqlUniqueConstraintCommon::setIndexBase: first set & same name -> True, conflicting name -> False
+        assertTrue(uc.callCommonSetIndexBase("idx_uq"));
+        assertTrue(uc.callCommonSetIndexBase("idx_uq"));
+        assertFalse(uc.callCommonSetIndexBase("idx_other"));
+
+        # MysqlUniqueConstraintCommon::clearIndex resets index so a new index can be set
+        uc.callCommonClearIndex();
+        assertTrue(uc.callCommonSetIndexBase("idx_other"));
+
+        # MysqlUniqueConstraintCommon::getIndexSql appends parenthesized SQL column list
+        string sql = "unique";
+        uc.callCommonGetIndexSql(\sql, "uq_items");
+        assertEq("unique(id, `order`)", sql);
+    }
+}

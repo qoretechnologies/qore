@@ -26,8 +26,9 @@
 public namespace DataProviderML {
 #! Pipeline processor that segments data into groups using k-means clustering
 /** Accumulates records in windows and uses the ML::KMeans algorithm to
-    assign each record to a cluster centroid. Supports online learning:
-    the first window fits the model, subsequent windows update it incrementally.
+    assign each record to a cluster centroid. With \c online enabled (the default),
+    the first window fits the model and subsequent windows update it incrementally.
+    With \c online disabled, each window fits a new model.
 
     A failed run can update an existing model. For exact replay, create a new processor or reload the model.
 */

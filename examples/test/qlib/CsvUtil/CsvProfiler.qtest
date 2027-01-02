@@ -29,6 +29,7 @@ public class CsvProfilerTest inherits QUnit::Test {
         addTestCase("invalid requests", \invalidRequests());
         addTestCase("quote character", \quoteCharacter());
         addTestCase("header row the caller gives", \headerRow());
+        addTestCase("period headers and header_row_uncertain in CSV (#10482)", \periodHeadersCsv());
         set_return_value(main());
     }
 
@@ -246,6 +247,32 @@ public class CsvProfilerTest inherits QUnit::Test {
         assertEq(1, profile.sheets[0].data_region.first_row);
         assertTrue(prov.getRequestType().getFields().hasKey("header_row"));
         assertThrows("TABULAR-PROFILE-ERROR", "header_row", \prov.doRequest(), {"data": data, "header_row": -1});
+    }
+
+    #! qore#10482: CSV files with period/date headers and column-number rows above names
+    private periodHeadersCsv() {
+        CsvProfileDataProvider prov();
+        hash<auto> p_days = prov.doRequest({"data": binary("Name,1,2,3\nAnna,F,S,N\nBob,N,F,S\n")});
+        assertEq(1, p_days.sheets[0].header_row);
+        assertEq(("Name", "1", "2", "3"), (map $1.header, p_days.sheets[0].columns));
+
+        hash<auto> p_years = prov.doRequest({"data": binary("SKU,2024,2025\nA1,10,20\nA2,30,40\n")});
+        # Two years are a proposal only. Keep the first row as data unless explicitly selected.
+        assertNothing(p_years.sheets[0].header_row);
+        assertEq(1, p_years.sheets[0].data_region.first_row);
+        list<hash<auto>> years = select p_years.sheets[0].findings, $1.code == "header_row_uncertain";
+        assertEq(1, years.size());
+        assertEq({"rows": (1,), "count": 1}, years[0].detail);
+        p_years = prov.doRequest({"data": binary("SKU,2024,2025\nA1,10,20\nA2,30,40\n"), "header_row": 1});
+        assertEq(1, p_years.sheets[0].header_row);
+        assertEq(("SKU", "2024", "2025"), (map $1.header, p_years.sheets[0].columns));
+
+        hash<auto> p_unc = prov.doRequest({"data": binary("1,2,3\nName,Qty,Price\nWidget,5,9.99\n")});
+        assertEq(2, p_unc.sheets[0].header_row);
+        list<hash<auto>> unc = select p_unc.sheets[0].findings, $1.code == "header_row_uncertain";
+        assertEq(1, unc.size());
+        assertEq({"rows": (2, 1), "count": 2}, unc[0].detail);
+        TabularWorkbookProfileDataType.acceptsValue(p_unc);
     }
 
     private hash<TabularTextFormat> sniff(string data) {

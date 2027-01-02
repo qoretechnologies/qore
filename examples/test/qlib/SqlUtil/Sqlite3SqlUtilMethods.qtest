@@ -1,0 +1,284 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# test-platform: macos - SQLite3 database driver and Sqlite3SqlUtil method behavior
+
+%modern
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+%requires FsUtil
+%requires SqlUtil
+%requires Sqlite3SqlUtil
+%requires Util
+
+%try-module sqlite3
+%define NoSqlite3
+%endtry
+
+%exec-class Sqlite3SqlUtilMethodsTest
+
+#! Lightweight Datasource subclass overriding getServerVersion() to test SQLite version-gated ALTER COLUMN paths
+class FakeVersionDatasource inherits Qore::SQL::Datasource {
+    private {
+        string fake_version;
+    }
+
+    constructor(string db_file, string ver) : Datasource({"type": "sqlite3", "db": db_file}) {
+        fake_version = ver;
+    }
+
+    auto getServerVersion() {
+        return fake_version;
+    }
+}
+
+class Sqlite3SqlUtilMethodsTest inherits QUnit::Test {
+    private {
+        *TmpDir tmp_dir;
+        *string db_path;
+        *Datasource ds;
+    }
+
+    constructor() : Test("Sqlite3SqlUtilMethodsTest", "1.0", \ARGV) {
+%ifdef NoSqlite3
+        addTestCase("sqlite3 unavailable", sub () { testSkip("requires sqlite3"); });
+%else
+        addTestCase("Sqlite3Column::getDdlName", \testColumnGetDdlName());
+        addTestCase("Sqlite3Column::checkModify", \testColumnCheckModify());
+        addTestCase("Sqlite3Column::getModifySqlImpl", \testColumnGetModifySqlImpl());
+        addTestCase("Sqlite3Database::requiresScale & getMaximumPrecision", \testDatabaseScaleAndPrecision());
+        addTestCase("Sqlite3ForeignConstraint::actionFromPragma & getAddSql", \testForeignConstraint());
+        addTestCase("Sqlite3Index::getColumnCollationList", \testIndexGetColumnCollationList());
+        addTestCase("Sqlite3Table::getWhereOperatorMap & hasReturningImpl", \testTableWhereOpMapAndReturning());
+        addTestCase("Sqlite3Table::getFloatValue & getInValue", \testTableFloatAndInValue());
+        addTestCase("Sqlite3UniqueConstraint::getDisableReenableSql", \testUniqueDisableReenable());
+%endif
+        set_return_value(main());
+    }
+
+%ifndef NoSqlite3
+    globalSetUp() {
+        tmp_dir = new TmpDir();
+        db_path = tmp_dir.path + "/sqlite3_methods.db";
+        ds = new Datasource({"type": "sqlite3", "db": db_path});
+        ds.open();
+        on_error ds.rollback();
+        on_success ds.commit();
+        ds.execRaw("create table parent_tbl (id integer primary key, code text unique)");
+        ds.execRaw("create table items (id integer primary key, name text not null, note text, parent_id integer)");
+    }
+
+    globalTearDown() {
+        if (ds) {
+            if (ds.inTransaction()) {
+                ds.rollback();
+            }
+            ds.close();
+            remove ds;
+        }
+        remove tmp_dir;
+    }
+
+    testColumnGetDdlName() {
+        Sqlite3Column col("name", "text", Type::String, True);
+        assertEq("plain_col", col.getDdlName("plain_col"));
+        assertEq("\"select\"", col.getDdlName("select"));
+        assertEq("\"table\"", col.getDdlName("table"));
+        assertEq("\"order\"", col.getDdlName("order"));
+        assertEq("\"my col\"", col.getDdlName("my col"));
+        assertEq("\"a\"\"b\"", col.getDdlName("a\"b"));
+    }
+
+    testColumnCheckModify() {
+        Sqlite3Table tbl(ds, "items");
+        Sqlite3Column base("name", "text", Type::String, False, "'abc'", False, False);
+        base.comment = "initial";
+
+        # Identical column: no error
+        Sqlite3Column same("name", "text", Type::String, False, "'abc'", False, False);
+        same.comment = "initial";
+        base.checkModify(tbl, same);
+
+        # Changing only nullable is permitted by checkModify()
+        Sqlite3Column diff_null("name", "text", Type::String, True, "'abc'", False, False);
+        diff_null.comment = "initial";
+        base.checkModify(tbl, diff_null);
+
+        # Type change
+        Sqlite3Column diff_type("name", "integer", Type::Int, False, "'abc'", False, False);
+        diff_type.comment = "initial";
+        assertThrows("UNSUPPORTED", "type", \base.checkModify(), (tbl, diff_type));
+
+        # Default value change
+        Sqlite3Column diff_def("name", "text", Type::String, False, "'xyz'", False, False);
+        diff_def.comment = "initial";
+        assertThrows("UNSUPPORTED", "default value", \base.checkModify(), (tbl, diff_def));
+
+        # Comment change
+        Sqlite3Column diff_comment("name", "text", Type::String, False, "'abc'", False, False);
+        diff_comment.comment = "updated";
+        assertThrows("UNSUPPORTED", "comment", \base.checkModify(), (tbl, diff_comment));
+
+        # Auto-increment change
+        Sqlite3Column diff_ai("name", "text", Type::String, False, "'abc'", True, False);
+        diff_ai.comment = "initial";
+        assertThrows("UNSUPPORTED", "auto increment", \base.checkModify(), (tbl, diff_ai));
+
+        # Primary key change
+        Sqlite3Column diff_pk("name", "text", Type::String, False, "'abc'", False, True);
+        diff_pk.comment = "initial";
+        assertThrows("UNSUPPORTED", "primary key", \base.checkModify(), (tbl, diff_pk));
+
+        # Multiple simultaneous changes list all reasons with ", " and " or "
+        Sqlite3Column diff_multi("name", "integer", Type::Int, False, "'xyz'", True, True);
+        diff_multi.comment = "changed";
+        assertThrows("UNSUPPORTED", "type, default value, comment, auto increment or primary key",
+            \base.checkModify(), (tbl, diff_multi));
+    }
+
+    testColumnGetModifySqlImpl() {
+        Sqlite3Table tbl(ds, "items");
+        Sqlite3Column col_nn("name", "text", Type::String, False);
+        Sqlite3Column col_null("name", "text", Type::String, True);
+
+        # Same nullability -> empty list
+        assertEq((), col_nn.getModifySqlImpl(tbl, new Sqlite3Column("name", "text", Type::String, False)));
+
+        # Unsupported change -> throws UNSUPPORTED before version check
+        assertThrows("UNSUPPORTED", "type", \col_nn.getModifySqlImpl(),
+            (tbl, new Sqlite3Column("name", "integer", Type::Int, False)));
+
+        # Older SQLite (< 3.53.0) -> throws UNSUPPORTED on NOT NULL change
+        FakeVersionDatasource old_ds(db_path, "3.45.0");
+        old_ds.open();
+        on_exit old_ds.close();
+        Sqlite3Table old_tbl(old_ds, "items");
+        assertThrows("UNSUPPORTED", "drop the NOT NULL constraint.*3\\.53\\.0",
+            \col_nn.getModifySqlImpl(), (old_tbl, col_null));
+        assertThrows("UNSUPPORTED", "set the NOT NULL constraint.*3\\.53\\.0",
+            \col_null.getModifySqlImpl(), (old_tbl, col_nn));
+
+        # SQLite >= 3.53.0 -> returns ALTER TABLE ... ALTER COLUMN ... DROP/SET NOT NULL
+        FakeVersionDatasource new_ds(db_path, "3.53.0");
+        new_ds.open();
+        on_exit new_ds.close();
+        Sqlite3Table new_tbl(new_ds, "items");
+        assertEq(("alter table items alter column name drop not null",),
+            col_nn.getModifySqlImpl(new_tbl, col_null));
+        assertEq(("alter table items alter column name set not null",),
+            col_null.getModifySqlImpl(new_tbl, col_nn));
+
+        # Reserved column name is quoted in ALTER COLUMN SQL
+        Sqlite3Column reserved_col("select", "text", Type::String, False);
+        Sqlite3Column reserved_null("select", "text", Type::String, True);
+        assertEq(("alter table items alter column \"select\" drop not null",),
+            reserved_col.getModifySqlImpl(new_tbl, reserved_null));
+    }
+
+    testDatabaseScaleAndPrecision() {
+        Sqlite3Database db(ds);
+        assertFalse(db.requiresScale());
+        assertEq(0, db.getMaximumPrecision());
+    }
+
+    testForeignConstraint() {
+        # actionFromPragma: NO ACTION / NOTHING / empty -> NOTHING
+        assertEq(NOTHING, Sqlite3ForeignConstraint::actionFromPragma(NOTHING));
+        assertEq(NOTHING, Sqlite3ForeignConstraint::actionFromPragma(""));
+        assertEq(NOTHING, Sqlite3ForeignConstraint::actionFromPragma("NO ACTION"));
+        assertEq(NOTHING, Sqlite3ForeignConstraint::actionFromPragma("no action"));
+
+        # Valid referential actions
+        assertEq("CASCADE", Sqlite3ForeignConstraint::actionFromPragma("CASCADE"));
+        assertEq("CASCADE", Sqlite3ForeignConstraint::actionFromPragma("cascade"));
+        assertEq("SET NULL", Sqlite3ForeignConstraint::actionFromPragma("SET NULL"));
+        assertEq("SET DEFAULT", Sqlite3ForeignConstraint::actionFromPragma("SET DEFAULT"));
+        assertEq("RESTRICT", Sqlite3ForeignConstraint::actionFromPragma("RESTRICT"));
+
+        # Invalid action throws
+        assertThrows("FOREIGN-CONSTRAINT-ERROR", \Sqlite3ForeignConstraint::actionFromPragma(), ("BOGUS",));
+
+        # getAddSql: single-column FK
+        Columns src_cols();
+        src_cols.add("parent_id", new Sqlite3Column("parent_id", "integer", Type::Int, True));
+        Columns tgt_cols();
+        tgt_cols.add("id", new Sqlite3Column("id", "integer", Type::Int, False));
+        ForeignConstraintTarget tgt("parent_tbl", tgt_cols);
+        Sqlite3ForeignConstraint fk("fk_items_parent", src_cols, tgt);
+        assertEq("add constraint fk_items_parent foreign key (parent_id) references parent_tbl (id)",
+            fk.getAddSql("fk_items_parent", "items"));
+
+        # getAddSql: composite FK with reserved names
+        Columns src_comp();
+        src_comp.add("order", new Sqlite3Column("order", "integer", Type::Int, False));
+        src_comp.add("group", new Sqlite3Column("group", "text", Type::String, False));
+        Columns tgt_comp();
+        tgt_comp.add("id", new Sqlite3Column("id", "integer", Type::Int, False));
+        tgt_comp.add("select", new Sqlite3Column("select", "text", Type::String, False));
+        ForeignConstraintTarget tgt2("table", tgt_comp);
+        Sqlite3ForeignConstraint fk2("fk_comp", src_comp, tgt2);
+        assertEq("add constraint \"select\" foreign key (\"order\", \"group\") references \"table\" (id, \"select\")",
+            fk2.getAddSql("select", "items"));
+    }
+
+    testIndexGetColumnCollationList() {
+        hash<auto> idx_cols = {
+            "name": new Sqlite3Column("name", "text", Type::String, False),
+            "select": new Sqlite3Column("select", "text", Type::String, True),
+            "note": new Sqlite3Column("note", "text", Type::String, True),
+        };
+
+        # Without collations
+        Sqlite3Index idx_plain("idx_plain", False, idx_cols);
+        assertEq(("name", "\"select\"", "note"), idx_plain.getColumnCollationList());
+
+        # With collations (standard + reserved/custom identifier)
+        Sqlite3Index idx_coll("idx_coll", True, idx_cols, {"name": "NOCASE", "note": "my coll"});
+        assertEq(("name COLLATE NOCASE", "\"select\"", "note COLLATE \"my coll\""),
+            idx_coll.getColumnCollationList());
+    }
+
+    testTableWhereOpMapAndReturning() {
+        Sqlite3Table tbl(ds, "items");
+        hash<auto> op_map = tbl.getWhereOperatorMap();
+        assertTrue(op_map.size() > 0);
+        assertEq(Sqlite3Table::Sqlite3OpMap, op_map);
+        assertFalse(tbl.hasReturningImpl());
+    }
+
+    testTableFloatAndInValue() {
+        # getFloatValue: normal, whole float (adds .0), scientific, NaN, +/-Inf
+        assertEq("1.5", Sqlite3Table::getFloatValue(1.5));
+        assertEq("2.0", Sqlite3Table::getFloatValue(2.0));
+        assertEq("-0.0", Sqlite3Table::getFloatValue(-0.0));
+        assertEq("null", Sqlite3Table::getFloatValue(@nan@));
+        assertEq("9e999", Sqlite3Table::getFloatValue(@inf@));
+        assertEq("-9e999", Sqlite3Table::getFloatValue(-@inf@));
+        string tiny = Sqlite3Table::getFloatValue(1e-10);
+        assertRegex("e-", tiny);
+        assertTrue(tiny.find(".0") == -1);
+
+        # getInValue: int, float, number, date, string, bool, NULL/NOTHING, object
+        assertEq("42", Sqlite3Table::getInValue(42));
+        assertEq("2.0", Sqlite3Table::getInValue(2.0));
+        assertEq("null", Sqlite3Table::getInValue(@nan@));
+        assertEq("9e999", Sqlite3Table::getInValue(@inf@));
+        assertEq("'123.45'", Sqlite3Table::getInValue(123.45n));
+        date d = 2026-06-15T12:30:00Z;
+        assertEq("'" + d.format("IF") + "'", Sqlite3Table::getInValue(d));
+        assertEq("'it''s ok'", Sqlite3Table::getInValue("it's ok"));
+        assertEq("true", Sqlite3Table::getInValue(True));
+        assertEq("false", Sqlite3Table::getInValue(False));
+        assertEq("null", Sqlite3Table::getInValue(NULL));
+        assertEq("null", Sqlite3Table::getInValue(NOTHING));
+        assertEq(NOTHING, Sqlite3Table::getInValue(new Mutex()));
+    }
+
+    testUniqueDisableReenable() {
+        hash<auto> cols = {"code": new Sqlite3Column("code", "text", Type::String, False)};
+        Sqlite3UniqueConstraint uc("uq_code", cols);
+        assertEq({"disable": (), "enable": ()}, uc.getDisableReenableSql(ds, "parent_tbl"));
+        assertEq({"disable": (), "enable": ()}, uc.getDisableReenableSql(ds, "parent_tbl", {"force": True}));
+    }
+%endif
+}

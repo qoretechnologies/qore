@@ -19,10 +19,12 @@
     The exception hash is defined in the @ref Qore::ExceptionInfo "ExceptionInfo" @ref hashdecl "hashdecl".
 
     System exceptions always throw at least 2 values, populating the \c "err" and \c "desc" keys of the exception hash,
-    giving the exception string code and the exception description string, respectively, and occassionally, depending
+    giving the exception string code and the exception description string, respectively, and occasionally, depending
     on the function, the \c "arg" key may be populated with supporting information. User exceptions have no
-    restrictions, any values given in the @ref throw "throw statement" will be mapped to exception keys as per the
-    table above.
+    restrictions; any values given in the @ref throw "throw statement" are mapped to the \c "err", \c "desc", and
+    \c "arg" keys of @ref Qore::ExceptionInfo "ExceptionInfo" in order (with three arguments, the third value is stored
+    directly in \c "arg"; with four or more arguments, the third and subsequent arguments are combined into a list in
+    \c "arg").
 
     See the @ref on_exit "on_exit", @ref on_success "on_success" statement, and @ref on_error "on_error" statement for
     statements that allow for exception-safe and exception-dependent cleanup in %Qore code.
@@ -51,8 +53,8 @@
     ends anyway once twice that many exceptions have been raised.  Cleanup that must not be left out, such as ending a
     transaction, therefore does not belong only in the destructor of an object that is thrown as a part of an exception.
 
-    @note A maximum limit of 20 exceptions can be raised at any time; excess exceptions over this limit will be
-    ignored.
+    @note Up to 20 chained exceptions can be attached to an exception; excess chained exceptions over this limit will
+    be ignored.
 
     @section exception_chain Chained Exceptions
 

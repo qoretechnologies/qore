@@ -1,0 +1,66 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+%modern
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+
+%try-module linenoise
+%define MissingDependency
+%endtry
+
+%ifdef MissingDependency
+%exec-class MissingModuleTest
+
+class MissingModuleTest inherits QUnit::Test {
+    constructor() : Test("StartupSequence", "1.0") {
+        addTestCase("linenoise unavailable", sub () { testSkip("requires linenoise"); });
+        set_return_value(main());
+    }
+}
+%else
+%requires DebugLinenoiseCmdLine
+
+%exec-class StartupSequenceTest
+
+class StartupProbe inherits DebugLinenoiseCommandLine {
+    public {
+        list<string> calls = ();
+    }
+
+    bool runCommandFile(string fn) [dom=FILESYSTEM] {
+        push calls, fn;
+        if (fn == "failed") {
+            throw "DEBUG-COMMAND-FILE", "already reported";
+        }
+        return fn != "stop";
+    }
+
+    *hash<auto> doCommandImpl(hash<auto> data) {
+        throw "UNEXPECTED-COMMAND", "no debugger commands expected";
+    }
+}
+
+class StartupSequenceTest inherits QUnit::Test {
+    constructor() : Test("StartupSequence", "1.0") {
+        addTestCase("empty sequence and recoverable file error", \continueTest());
+        addTestCase("stop request ends startup", \stopTest());
+        set_return_value(main());
+    }
+
+    continueTest() {
+        StartupProbe probe();
+        assertTrue(probe.runStartupCommandFiles(()));
+        assertEq((), probe.calls);
+        assertTrue(probe.runStartupCommandFiles(("first", "failed", "last")));
+        assertEq(("first", "failed", "last"), probe.calls);
+    }
+
+    stopTest() {
+        StartupProbe probe();
+        assertFalse(probe.runStartupCommandFiles(("first", "stop", "unreachable")));
+        assertEq(("first", "stop"), probe.calls);
+    }
+}
+%endif

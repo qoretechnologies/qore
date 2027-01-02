@@ -1,0 +1,49 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+%modern
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+%requires PineconeDataProvider
+%exec-class PineconeDocumentFieldsTest
+
+class PineconeDocumentFieldsTest inherits QUnit::Test {
+    constructor() : Test("PineconeDocumentFields", "1.0") {
+        addTestCase("Separate the document identifier without changing nested fields", \documents());
+        addTestCase("Check field prefix, nesting, operator and operand types", \filters());
+        set_return_value(main());
+    }
+
+    documents() {
+        hash<auto> rec = {"_id": "p1", "meta": {"_id": "nested"}, "available": False};
+        assertEq({"_id": "p1", "fields": {"meta": {"_id": "nested"}, "available": False}},
+            PineconeRecordTables::documentRecord(rec));
+        assertEq("p1", rec._id);
+        assertEq({"_id": "p2", "fields": {}}, PineconeRecordTables::documentRecord({"_id": "p2"}));
+    }
+
+    filters() {
+        hash<DataProviderFieldReference> ref = <DataProviderFieldReference>{"field": "fields.price"};
+        hash<DataProviderExpression> exp = <DataProviderExpression>{"exp": DP_SEARCH_OP_LT, "args": (ref, 4)};
+        assertTrue(PineconeRecordTables::canRenderField(exp, "fields."));
+        assertFalse(PineconeRecordTables::canRenderField(exp, "metadata."));
+        exp.args = (ref, "4");
+        assertFalse(PineconeRecordTables::canRenderField(exp, "fields."));
+        exp.exp = DP_SEARCH_OP_EQ;
+        assertTrue(PineconeRecordTables::canRenderField(exp, "fields."));
+        exp.exp = DP_SEARCH_OP_IN;
+        exp.args = (ref, ("a", "b"));
+        assertTrue(PineconeRecordTables::canRenderField(exp, "fields."));
+        exp.args = (ref, ("a", 1));
+        assertFalse(PineconeRecordTables::canRenderField(exp, "fields."));
+        exp.exp = DP_OP_IS_NULL;
+        exp.args = (ref,);
+        assertTrue(PineconeRecordTables::canRenderField(exp, "fields."));
+        foreach string field in ("price", "fields.a.b", "fields.$op") {
+            ref.field = field;
+            exp.args = (ref,);
+            assertFalse(PineconeRecordTables::canRenderField(exp, "fields."));
+        }
+    }
+}

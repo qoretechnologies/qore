@@ -8,7 +8,12 @@
     - a call whose argument may have no value (a type such as <tt>*string</tt>) is resolved at run time: when the argument has no value, it raises \c RUNTIME-OVERLOAD-ERROR, as only such a variant would accept it
 
     @section RUNTIME_NOOP
-    Code with this flag makes no calculations, but rather returns a constant value. This flag is given to function and method variants that return a default value depending on the type of argument(s). When variants with this flag are resolved at parse time, a @ref call-with-type-errors warning is raised (assuming this warning is enabled), unless Qore::PO_REQUIRE_TYPES or Qore::PO_STRICT_ARGS is set. If either Qore::PO_REQUIRE_TYPES or Qore::PO_STRICT_ARGS is set, then these variants are inaccessible; resolving to a variant with this flag set at parse time or run time causes an exception to be thrown. These variants are included for backwards-compatibility with qore prior to version 0.8.0 for functions that would ignore type errors in arguments.
+    These variants return a constant for calls that versions before %Qore 0.8.0 accepted despite
+    argument type errors. As with @ref NOOP, selecting such a variant at parse time raises
+    @ref call-with-type-errors when enabled. With @ref Qore::PO_REQUIRE_TYPES or @ref Qore::PO_STRICT_ARGS,
+    both parse-time and run-time overload resolution exclude these variants. For example,
+    <tt>format_date()</tt> with no arguments returns @ref NOTHING in legacy code with neither option
+    set and raises a parse error in @ref modern "%modern" code.
 
     @section CONSTANT
     This legacy diagnostic flag indicates that discarding the return value is probably a mistake.

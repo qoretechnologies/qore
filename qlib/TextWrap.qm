@@ -197,10 +197,10 @@ public string sub expandtabs (string text, int tabsize = 8) {
         of wrapped output; also counts towards each line's width.
     - \c expand_tabs (default: true)\n
         Expand tabs in input text to spaces before further processing.
-        Each tab will become 0 .. 'tabsize' spaces, depending on its position
+        Each tab will become 1 .. 'tabsize' spaces, depending on its position
         in its line.  If false, each tab is treated as a single character.
     - \c tabsize (default: 8)\n
-        Expand tabs in input text to 0 .. 'tabsize' spaces, unless
+        Expand tabs in input text to 1 .. 'tabsize' spaces, unless
         'expand_tabs' is false.
     - \c replace_whitespace (default: true)\n
         Replace all whitespace characters in the input text by spaces
@@ -220,7 +220,7 @@ public string sub expandtabs (string text, int tabsize = 8) {
         compound words.
     - \c drop_whitespace (default: true)\n
         Drop leading and trailing whitespace from lines.
-    - \c max_lines (default: None)\n
+    - \c max_lines (default: NOTHING)\n
         Truncate wrapped lines.
     - \c placeholder (default: ' [...]')\n
         Append to the last line of truncated text.
@@ -561,6 +561,9 @@ public class TextWrapper {
         lines.  Tabs in 'text' are expanded with expandtabs(), and all
         other whitespace characters (including newline) are converted
         to space.
+
+        @throw VALUE-ERROR if \c self.width is <= 0, or if \c self.max_lines is set and the indent plus the
+        left-trimmed \c self.placeholder exceeds \c self.width
     */
     public list wrap (string text) {
         list chunks = self._split_chunks (text);
@@ -576,6 +579,9 @@ public class TextWrapper {
         Reformat the single paragraph in 'text' to fit in lines of no
         more than 'self.width' columns, and return a new string
         containing the entire wrapped paragraph.
+
+        @throw VALUE-ERROR if \c self.width is <= 0, or if \c self.max_lines is set and the indent plus the
+        left-trimmed \c self.placeholder exceeds \c self.width
     */
     public string fill (string text) {
         return self.wrap(text).join("\n");
@@ -592,6 +598,9 @@ public class TextWrapper {
     whitespace characters (including newline) are converted to space.
     See TextWrapper class for available keyword args to customize
     wrapping behaviour.
+
+    @throw VALUE-ERROR if \c width is <= 0, or if \c max_lines is set and the indent plus the left-trimmed
+    \c placeholder exceeds \c width
 */
 public list sub wrap (string text, int width=70, *hash opts) {
     TextWrapper w (opts + ('width': width));
@@ -605,6 +614,9 @@ public list sub wrap (string text, int width=70, *hash opts) {
     wrapped paragraph.  As with wrap(), tabs are expanded and other
     whitespace characters converted to space.  See TextWrapper class for
     available keyword args to customize wrapping behaviour.
+
+    @throw VALUE-ERROR if \c width is <= 0, or if \c max_lines is set and the indent plus the left-trimmed
+    \c placeholder exceeds \c width
 */
 public string sub fill (string text, int width=70, *hash opts) {
     TextWrapper w (opts + ('width': width));
@@ -623,6 +635,8 @@ public string sub fill (string text, int width=70, *hash opts) {
         >>> TextWrap::shorten("Hello  world!", 11)
         "Hello [...]"
     @endcode
+
+    @throw VALUE-ERROR if \c width is <= 0, or if the indent plus the left-trimmed \c placeholder exceeds \c width
 */
 public string sub shorten (string text, int width, *hash opts) {
     TextWrapper w (opts + ('width': width, 'max_lines': 1));

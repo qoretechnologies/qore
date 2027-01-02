@@ -33,9 +33,9 @@
 
 extern QoreClass* QC_HASHREVERSEITERATOR;
 
-//! This class an iterator class for hashes
+//! This class is a reverse iterator class for hashes
 /** Call HashPairReverseIterator::next() to iterate through the hash in reverse order; do not use the iterator if HashPairReverseIterator::next() returns @ref False.
-    A hash can be iterated in reverse order by calling HashPairReverseIterator::prev() instead of HashPairReverseIterator::next()
+    A hash can be iterated in forward order by calling HashPairReverseIterator::prev() instead of HashPairReverseIterator::next()
 
     @par Example: HashPairReverseIterator basic usage
     @code{.py}
@@ -118,7 +118,7 @@ HashPairReverseIterator::copy() {
     @par Example:
     @code{.py}
 hash<string, int> h = {"answer": 42};
-map printf("%s: %y\n", $1.key, $1.value), h.pairIterator();
+map printf("%s: %y\n", $1.key, $1.value), new HashPairReverseIterator<int>(h);
     @endcode
 
     @throw ITERATOR-ERROR the iterator is not pointing at a valid element

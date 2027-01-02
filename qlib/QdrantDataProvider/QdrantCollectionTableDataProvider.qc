@@ -40,13 +40,14 @@ public namespace QdrantDataProvider {
     tests reject missing arguments. Both endpoints of \c between are included. Empty logical argument lists
     raise \c WHERE-ERROR before the request.
 
-    The \c where_cond for update and delete operations must contain the \c id field to identify the point(s) to
-    modify.
+    Updates and deletes select points by \c id alone. Use an ID or a list of IDs in a hash, or an equality
+    or membership expression on \c id.
 
     @note Corresponds to: POST /collections/{name}/points/query (search),
     PUT /collections/{name}/points (create/upsert),
     POST /collections/{name}/points/payload (update payload),
     PUT /collections/{name}/points/vectors (update vectors),
+    POST /collections/{name}/points/batch (update vectors and payload together),
     POST /collections/{name}/points/delete (delete)
 */
 public class QdrantCollectionTableDataProvider inherits QdrantDataProviderBase {
@@ -224,7 +225,7 @@ public class QdrantCollectionTableDataProvider inherits QdrantDataProviderBase {
     /** @param rec the record to create; must contain <tt>id</tt> and <tt>vector</tt>, optionally <tt>payload</tt>
         @param create_options the create options after processing by validateCreateOptions()
 
-        @return the record as created
+        @return the input record after the write request succeeds
     */
     private *hash<auto> createRecordImpl(hash<auto> rec, *hash<auto> create_options) {
         validatePointFields(rec);
@@ -241,7 +242,7 @@ public class QdrantCollectionTableDataProvider inherits QdrantDataProviderBase {
     /** @param rec the record to upsert; must contain <tt>id</tt> and <tt>vector</tt>, optionally <tt>payload</tt>
         @param upsert_options the upsert options after processing by validateUpsertOptions()
 
-        @return the upsert result string
+        @return \c UpsertResultInserted for both insertion and replacement
     */
     private string upsertRecordImpl(hash<auto> rec, *hash<auto> upsert_options) {
         createRecordImpl(rec, upsert_options);
@@ -250,11 +251,13 @@ public class QdrantCollectionTableDataProvider inherits QdrantDataProviderBase {
 
     #! Updates one or more points in the collection
     /** @param set the hash of field data to set; supports <tt>payload</tt> (hash) and/or <tt>vector</tt> (list).
-        When both are present, a single batch request is used to update both atomically.
-        @param where_cond a hash identifying the point(s) to update; must contain <tt>id</tt>
+        When both are present, one batch request sends the vector update followed by the payload update.
+        @param where_cond a hash or expression selecting points by \c id alone
         @param search_options the search options after processing by validateSearchOptions()
 
-        @return the number of points updated; points that do not exist are not counted
+        @return the number of distinct IDs found before the update request
+
+        @throw QDRANT-UPDATE-ERROR the update fields or the ID selection are invalid
     */
     private int updateRecordsImpl(hash<auto> set, *hash<auto> where_cond, *hash<auto> search_options) {
         validatePointFields(set, True);
@@ -307,10 +310,12 @@ public class QdrantCollectionTableDataProvider inherits QdrantDataProviderBase {
     }
 
     #! Deletes one or more points from the collection
-    /** @param where_cond a hash identifying the point(s) to delete; must contain <tt>id</tt>
+    /** @param where_cond a hash or expression selecting points by \c id alone
         @param search_options the search options after processing by validateSearchOptions()
 
-        @return the number of points deleted; points that do not exist are not counted
+        @return the number of distinct IDs found before the delete request
+
+        @throw QDRANT-DELETE-ERROR the ID selection is invalid
     */
     private int deleteRecordsImpl(*hash<auto> where_cond, *hash<auto> search_options) {
         list<auto> id_list = getExistingPointIds(getPointIds(where_cond, "delete"));

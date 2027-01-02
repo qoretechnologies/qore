@@ -1,0 +1,100 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+
+/*  DeelPublicMethods.qtest Copyright 2026 Qore Technologies, s.r.o.
+
+    Permission is hereby granted, free of charge, to any person obtaining a
+    copy of this software and associated documentation files (the "Software"),
+    to deal in the Software without restriction, including without limitation
+    the rights to use, copy, modify, merge, publish, distribute, sublicense,
+    and/or sell copies of the Software, and to permit persons to whom the
+    Software is furnished to do so, subject to the following conditions:
+
+    The above copyright notice and this permission notice shall be included in
+    all copies or substantial portions of the Software.
+
+    THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+    IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+    FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+    AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+    LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING
+    FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
+    DEALINGS IN THE SOFTWARE.
+*/
+
+%modern
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+%requires DeelDataProvider
+
+%exec-class DeelPublicMethodsTest
+
+#! Offline subclass exercising DeelDataProviderBase::doPatch() without credentials or network
+class StubDeelProvider inherits DeelDataProvider::DeelDataProviderBase {
+    public {
+        list<hash<auto>> seen_requests = ();
+        hash<auto> next_response = {};
+        bool fail_next = False;
+    }
+
+    constructor() : DeelDataProviderBase() {
+    }
+
+    string getName() {
+        return "stub-deel";
+    }
+
+    private hash<DataProviderInfo> getStaticInfoImpl() {
+        return <DataProviderInfo>{"name": getName()};
+    }
+
+    private hash<auto> doRestRequest(string method, string path, auto body = NOTHING) {
+        push seen_requests, {"method": method, "path": path, "body": body};
+        if (fail_next) {
+            fail_next = False;
+            throw "DEEL-API-ERROR", "simulated patch failure";
+        }
+        return next_response;
+    }
+}
+
+public class DeelPublicMethodsTest inherits QUnit::Test {
+    constructor() : Test("DeelPublicMethodsTest", "1.0", \ARGV) {
+        addTestCase("DeelDataProviderBase::doPatch dispatches PATCH requests and propagates errors",
+            \testDoPatch());
+        addTestCase("DeelDataProviderBase::formatDateTime formats ISO-8601 UTC timestamps",
+            \testFormatDateTime());
+        set_return_value(main());
+    }
+
+    testDoPatch() {
+        StubDeelProvider prov();
+        prov.next_response = {"data": {"id": "c-10", "status": "active"}};
+
+        hash<auto> res = prov.doPatch("contracts/c-10", {"status": "active"});
+        assertEq({"data": {"id": "c-10", "status": "active"}}, res);
+        assertEq(1, prov.seen_requests.size());
+        assertEq("PATCH", prov.seen_requests[0].method);
+        assertEq("contracts/c-10", prov.seen_requests[0].path);
+        assertEq({"status": "active"}, prov.seen_requests[0].body);
+
+        # NOTHING body
+        prov.next_response = {"ok": True};
+        assertEq({"ok": True}, prov.doPatch("contracts/c-11", NOTHING));
+        assertEq("PATCH", prov.seen_requests[1].method);
+        assertNothing(prov.seen_requests[1].body);
+
+        # Error propagation
+        prov.fail_next = True;
+        assertThrows("DEEL-API-ERROR", "simulated patch failure",
+            \prov.doPatch(), ("contracts/bad", {"status": "x"}));
+    }
+
+    testFormatDateTime() {
+        assertEq("2026-04-12T18:05:09+00:00",
+            DeelDataProviderBase::formatDateTime(2026-04-12T18:05:09Z));
+        assertEq("2026-11-30T00:00:00-02:00",
+            DeelDataProviderBase::formatDateTime(2026-11-30T00:00:00.999-02:00));
+    }
+}

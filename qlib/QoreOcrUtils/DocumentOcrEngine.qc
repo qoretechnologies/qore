@@ -165,6 +165,8 @@ public class DocumentOcrEngine {
     /** @param data binary file data
         @param mime_type optional MIME type hint
         @return detected format string (e.g., "PDF", "PNG", "JPEG", "SVG", "TIFF")
+
+        @throw OCR-FORMAT-ERROR the file format cannot be detected from \a data or \a mime_type
     */
     string detectFormat(binary data, *string mime_type) {
         # Check MIME type hint first

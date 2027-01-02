@@ -1,0 +1,60 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+%modern
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+%requires GraphQLHandler
+
+%exec-class GraphQLHandlerCacheTest
+
+#! Observe the handler's document cache without opening a socket.
+class CacheProbe inherits GraphQLHandler {
+    constructor() : GraphQLHandler("type Query { hello: String }", {}) {
+    }
+
+    int parseAndCount(string query) {
+        getDocument(query);
+        return doc_cache.size();
+    }
+
+    int countDocuments() {
+        return doc_cache.size();
+    }
+}
+
+class GraphQLHandlerCacheTest inherits QUnit::Test {
+    constructor() : Test("GraphQLHandlerCacheTest", "1.0") {
+        addTestCase("disable clears parsed documents and bypasses insertion", \toggleTest());
+        addTestCase("invalid documents never enter the cache", \invalidTest());
+        set_return_value(main());
+    }
+
+    toggleTest() {
+        CacheProbe handler();
+        assertEq(1, handler.parseAndCount("{ hello }"));
+        assertEq(1, handler.parseAndCount("{ hello }"));
+        assertEq(2, handler.parseAndCount("{ other: hello }"));
+        handler.setCacheEnabled(False);
+        assertEq(0, handler.countDocuments());
+        assertEq(0, handler.parseAndCount("{ hello }"));
+        handler.setCacheEnabled(False);
+        assertEq(0, handler.parseAndCount("{ other: hello }"));
+        handler.setCacheEnabled();
+        assertEq(1, handler.parseAndCount("{ hello }"));
+        handler.setCacheEnabled(True);
+        assertEq(1, handler.countDocuments());
+    }
+
+    invalidTest() {
+        CacheProbe handler();
+        foreach bool enabled in ((False, True)) {
+            handler.setCacheEnabled(enabled);
+            assertThrows("GRAPHQL-SYNTAX-ERROR", \handler.parseAndCount(), "{");
+            assertEq(0, handler.countDocuments());
+            assertEq(enabled ? 1 : 0, handler.parseAndCount("{ hello }"));
+        }
+    }
+}

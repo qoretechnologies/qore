@@ -120,14 +120,14 @@ public class OnnxExporter {
         check_caller_file_access(sprintf("the output file %y", path));
         binary data = OnnxExporter::export(model, model_name);
         File f();
-        f.open(path, O_CREAT | O_WRONLY | O_TRUNC);
+        f.open2(path, O_CREAT | O_WRONLY | O_TRUNC);
         f.write(data);
     }
 
     # --- Per-algorithm exporters ---
 
     #! Exports a StandardScaler to ONNX
-    /** Graph: Sub(X, mean) -> Div(std)
+    /** Graph: [Sub(X, mean)] -> [Div(std)] (or Identity(X) when both are disabled)
     */
     private static binary exportStandardScaler(ML::StandardScaler scaler, *string model_name) {
         if (!scaler.isFitted()) {
@@ -136,20 +136,34 @@ public class OnnxExporter {
 
         hash<auto> info = scaler.getInfo();
         list<auto> mean_data = info.mean;
-        list<auto> std_data = info.std;
+        list<auto> std_data = map (float($1) == 0.0 ? 1.0 : float($1)), info.std;
+        bool with_mean = info.with_mean ?? True;
+        bool with_std = info.with_std ?? True;
         int n_features = info.n_features;
         string name = model_name ?? "standard_scaler";
 
         list<hash<auto>> nodes();
         list<hash<auto>> initializers();
 
-        # Sub(X, mean)
-        initializers += OnnxGraphBuilder::makeTensorFloat("mean", (n_features,), mean_data);
-        nodes += OnnxGraphBuilder::makeNode("Sub", ("X", "mean"), ("sub_out",));
+        if (with_mean && with_std) {
+            # Sub(X, mean) -> Div(sub_out, std)
+            initializers += OnnxGraphBuilder::makeTensorFloat("mean", (n_features,), mean_data);
+            nodes += OnnxGraphBuilder::makeNode("Sub", ("X", "mean"), ("sub_out",));
 
-        # Div(sub_out, std)
-        initializers += OnnxGraphBuilder::makeTensorFloat("std", (n_features,), std_data);
-        nodes += OnnxGraphBuilder::makeNode("Div", ("sub_out", "std"), ("Y",));
+            initializers += OnnxGraphBuilder::makeTensorFloat("std", (n_features,), std_data);
+            nodes += OnnxGraphBuilder::makeNode("Div", ("sub_out", "std"), ("Y",));
+        } else if (with_mean) {
+            # Sub(X, mean)
+            initializers += OnnxGraphBuilder::makeTensorFloat("mean", (n_features,), mean_data);
+            nodes += OnnxGraphBuilder::makeNode("Sub", ("X", "mean"), ("Y",));
+        } else if (with_std) {
+            # Div(X, std)
+            initializers += OnnxGraphBuilder::makeTensorFloat("std", (n_features,), std_data);
+            nodes += OnnxGraphBuilder::makeNode("Div", ("X", "std"), ("Y",));
+        } else {
+            # Identity(X)
+            nodes += OnnxGraphBuilder::makeNode("Identity", ("X",), ("Y",));
+        }
 
         hash<auto> model_proto = OnnxGraphBuilder::buildModel(name, nodes,
             (OnnxGraphBuilder::makeInput("X", n_features),),
@@ -195,7 +209,12 @@ public class OnnxExporter {
 
     #! Exports a LinearRegression to ONNX
     /** Graph: MatMul(X, coefficients) + Add(bias)
-        If normalize was used: Sub(X, mean) -> Div(std) -> MatMul -> Add
+
+        Note: \c ML::LinearRegression::fit() transforms normalized coefficients and intercept
+        back into the original feature scale (\c modules/ml/src/LinearRegression.cpp lines
+        96-105), \c predictInternal() evaluates \c point.dot(coefficients) + intercept directly
+        (line 218), and \c getModelInfo() returns those original-scale values (lines 295-315),
+        so no \c Sub/\c Div normalization nodes are prepended even when \c isNormalized() is True.
     */
     private static binary exportLinearRegression(ML::LinearRegression lr, *string model_name) {
         if (!lr.isFitted()) {
@@ -210,27 +229,11 @@ public class OnnxExporter {
 
         list<hash<auto>> nodes();
         list<hash<auto>> initializers();
-        string current_input = "X";
-
-        # If normalized, prepend Sub(X, mean) -> Div(std)
-        if (lr.isNormalized()) {
-            list<auto> means = lr.getFeatureMeans();
-            list<auto> stds = lr.getFeatureStds();
-            initializers += OnnxGraphBuilder::makeTensorFloat("norm_mean",
-                (n_features,), means);
-            initializers += OnnxGraphBuilder::makeTensorFloat("norm_std",
-                (n_features,), stds);
-            nodes += OnnxGraphBuilder::makeNode("Sub", (current_input, "norm_mean"),
-                ("norm_sub_out",));
-            nodes += OnnxGraphBuilder::makeNode("Div", ("norm_sub_out", "norm_std"),
-                ("norm_out",));
-            current_input = "norm_out";
-        }
 
         # MatMul(X, coefficients) — coefficients as column vector [n_features, 1]
         initializers += OnnxGraphBuilder::makeTensorFloat("coefficients",
             (n_features, 1), coeff);
-        nodes += OnnxGraphBuilder::makeNode("MatMul", (current_input, "coefficients"),
+        nodes += OnnxGraphBuilder::makeNode("MatMul", ("X", "coefficients"),
             ("matmul_out",));
 
         # Add(matmul_out, bias)
@@ -261,17 +264,22 @@ public class OnnxExporter {
         int n_features = info.n_features;
         string name = model_name ?? "min_max_scaler";
 
-        # Compute data_range = data_max - data_min (avoid division by zero)
+        # Compute per-feature data_range and feature_width. For constant features
+        # (data_max == data_min), set data_range = 1.0 and feature_width = 0.0 so
+        # (x - data_min) / 1.0 * 0.0 + feature_min == feature_min, matching ML::MinMaxScaler.
+        float width = feature_max - feature_min;
         list<auto> data_range();
+        list<auto> feature_width();
         for (int i = 0; i < n_features; ++i) {
             float range = float(data_max[i]) - float(data_min[i]);
             if (range == 0.0) {
-                range = 1.0;
+                push data_range, 1.0;
+                push feature_width, 0.0;
+            } else {
+                push data_range, range;
+                push feature_width, width;
             }
-            push data_range, range;
         }
-
-        float feature_width = feature_max - feature_min;
 
         list<hash<auto>> nodes();
         list<hash<auto>> initializers();
@@ -288,7 +296,7 @@ public class OnnxExporter {
 
         # Mul(div_out, feature_width)
         initializers += OnnxGraphBuilder::makeTensorFloat("feature_width",
-            (1,), (feature_width,));
+            (n_features,), feature_width);
         nodes += OnnxGraphBuilder::makeNode("Mul", ("div_out", "feature_width"), ("mul_out",));
 
         # Add(mul_out, feature_min)
@@ -329,8 +337,9 @@ public class OnnxExporter {
         # If PCA used scaling, divide by stddev
         *list<auto> stddev = pca.getStddev();
         if (stddev) {
+            list<auto> safe_stddev = map (float($1) == 0.0 ? 1.0 : float($1)), stddev;
             initializers += OnnxGraphBuilder::makeTensorFloat("stddev",
-                (n_features,), stddev);
+                (n_features,), safe_stddev);
             nodes += OnnxGraphBuilder::makeNode("Div", (current, "stddev"), ("scaled",));
             current = "scaled";
         }
@@ -514,6 +523,7 @@ public class OnnxExporter {
 
         for (int t = 0; t < n_trees; ++t) {
             list<auto> tree_nodes = trees[t];
+            list<int> depths = computeIsolationTreeDepths(tree_nodes);
             for (int n = 0; n < tree_nodes.size(); ++n) {
                 hash<auto> node = tree_nodes[n];
                 push nodes_treeids, t;
@@ -527,8 +537,8 @@ public class OnnxExporter {
                     push nodes_truenodeids, 0;
                     push nodes_falsenodeids, 0;
 
-                    # Leaf weight = path length adjustment c(size)
-                    float leaf_val = averagePathLength(node.size);
+                    # Leaf weight = path length: depth + c(size)
+                    float leaf_val = float(depths[n]) + averagePathLength(node.size);
                     push target_ids, 0;
                     push target_nodeids, n;
                     push target_treeids, t;
@@ -536,7 +546,7 @@ public class OnnxExporter {
                 } else {
                     push nodes_featureids, node.feature;
                     push nodes_values, float(node.split_value);
-                    push nodes_modes, "BRANCH_LEQ";
+                    push nodes_modes, "BRANCH_LT";
                     push nodes_truenodeids, node.left;
                     push nodes_falsenodeids, node.right;
                 }
@@ -546,13 +556,20 @@ public class OnnxExporter {
         list<hash<auto>> nodes();
         list<hash<auto>> initializers();
 
-        # Determine n_features from first tree's first non-leaf node
+        # Determine n_features across all trees and nodes.
+        # ML::IsolationForest does not expose getNumFeatures(); when trees have no
+        # split nodes at all (e.g. a 1-sample fit or identical samples), use a
+        # dynamic feature dimension so multi-feature inputs are accepted by ONNX Runtime.
         int n_features = 1;
-        for (int t = 0; t < n_trees && n_features == 1; ++t) {
+        bool has_splits = False;
+        for (int t = 0; t < n_trees; ++t) {
             list<auto> tree_nodes = trees[t];
             for (int n = 0; n < tree_nodes.size(); ++n) {
-                if (tree_nodes[n].feature >= n_features) {
-                    n_features = tree_nodes[n].feature + 1;
+                if (tree_nodes[n].feature >= 0) {
+                    has_splits = True;
+                    if (tree_nodes[n].feature >= n_features) {
+                        n_features = tree_nodes[n].feature + 1;
+                    }
                 }
             }
         }
@@ -580,23 +597,47 @@ public class OnnxExporter {
             "ai.onnx.ml",
         );
 
-        # Post-processing: score = 2^(-raw_score / c(n))
+        # Post-processing: score = 2^(-raw_score / c(n)), or 0.5 when c(n) <= 0
         float c_n = averagePathLength(actual_sample_size);
-        initializers += OnnxGraphBuilder::makeTensorFloat("c_n", (1,), (c_n,));
-        initializers += OnnxGraphBuilder::makeTensorFloat("neg_one", (1,), (-1.0,));
-        initializers += OnnxGraphBuilder::makeTensorFloat("two", (1,), (2.0,));
+        if (c_n <= 0.0) {
+            initializers += OnnxGraphBuilder::makeTensorFloat("zero", (1,), (0.0,));
+            initializers += OnnxGraphBuilder::makeTensorFloat("half", (1,), (0.5,));
+            nodes += OnnxGraphBuilder::makeNode("Mul", ("raw_score", "zero"), ("zero_score",));
+            nodes += OnnxGraphBuilder::makeNode("Add", ("zero_score", "half"), ("Y",));
+        } else {
+            initializers += OnnxGraphBuilder::makeTensorFloat("c_n", (1,), (c_n,));
+            initializers += OnnxGraphBuilder::makeTensorFloat("neg_one", (1,), (-1.0,));
+            initializers += OnnxGraphBuilder::makeTensorFloat("two", (1,), (2.0,));
 
-        # Negate: -raw_score
-        nodes += OnnxGraphBuilder::makeNode("Mul", ("raw_score", "neg_one"), ("neg_score",));
+            # Negate: -raw_score
+            nodes += OnnxGraphBuilder::makeNode("Mul", ("raw_score", "neg_one"), ("neg_score",));
 
-        # Divide by c(n)
-        nodes += OnnxGraphBuilder::makeNode("Div", ("neg_score", "c_n"), ("normalized",));
+            # Divide by c(n)
+            nodes += OnnxGraphBuilder::makeNode("Div", ("neg_score", "c_n"), ("normalized",));
 
-        # Pow(2, normalized) = 2^(normalized)
-        nodes += OnnxGraphBuilder::makeNode("Pow", ("two", "normalized"), ("Y",));
+            # Pow(2, normalized) = 2^(normalized)
+            nodes += OnnxGraphBuilder::makeNode("Pow", ("two", "normalized"), ("Y",));
+        }
+
+        hash<auto> input_spec = has_splits
+            ? OnnxGraphBuilder::makeInput("X", n_features)
+            : {
+                "name": "X",
+                "type": {
+                    "tensor_type": {
+                        "elem_type": ONNX_FLOAT,
+                        "shape": {
+                            "dim": (
+                                {"dim_param": "N"},
+                                {"dim_param": "n_features"},
+                            ),
+                        },
+                    },
+                },
+            };
 
         hash<auto> model_proto = OnnxGraphBuilder::buildModel(name, nodes,
-            (OnnxGraphBuilder::makeInput("X", n_features),),
+            (input_spec,),
             (OnnxGraphBuilder::makeOutput("Y", 1),),
             initializers,
             # Both default opset and ai.onnx.ml opset
@@ -819,6 +860,10 @@ public class OnnxExporter {
         list<int> class_ids();
         list<float> class_weights();
 
+        # TreeEnsembleClassifier sums class_weights across all trees; scale by 1 / n_trees
+        # so multi-tree ensembles (e.g. RandomForest) emit averaged class probabilities
+        float tree_scale = all_trees.size() > 1 ? (1.0 / float(all_trees.size())) : 1.0;
+
         for (int t = 0; t < all_trees.size(); ++t) {
             list<hash<auto>> tree_nodes = all_trees[t];
             for (int n = 0; n < tree_nodes.size(); ++n) {
@@ -834,13 +879,25 @@ public class OnnxExporter {
                     push nodes_truenodeids, 0;
                     push nodes_falsenodeids, 0;
 
-                    # Add class probabilities for this leaf
+                    # Add averaged class probabilities for this leaf.
+                    # For binary classification (n_classes == 2), ONNX TreeEnsembleClassifier
+                    # expects a single positive-class weight on class_id 0 (s = P(class 1)),
+                    # from which ONNX Runtime computes Y_probs = [1 - s, s] and predicts
+                    # class_labels[1] iff s > 0.5; emitting both class_id 0 and class_id 1
+                    # causes ONNX Runtime to predict class 1 whenever P(class 1) > 0.
                     list<auto> probs = node.class_probs ?? ();
-                    for (int c = 0; c < n_classes; ++c) {
+                    if (n_classes == 2) {
                         push class_treeids, t;
                         push class_nodeids, n;
-                        push class_ids, c;
-                        push class_weights, (c < probs.size()) ? float(probs[c]) : 0.0;
+                        push class_ids, 0;
+                        push class_weights, (probs.size() > 1) ? float(probs[1]) * tree_scale : 0.0;
+                    } else {
+                        for (int c = 0; c < n_classes; ++c) {
+                            push class_treeids, t;
+                            push class_nodeids, n;
+                            push class_ids, c;
+                            push class_weights, (c < probs.size()) ? float(probs[c]) * tree_scale : 0.0;
+                        }
                     }
                 } else {
                     push nodes_featureids, int(node.feature_index);
@@ -1077,6 +1134,52 @@ public class OnnxExporter {
             ),
         );
         return OnnxGraphBuilder::serialize(model_proto);
+    }
+
+    #! Computes the depth of every node in an IsolationForest tree from root 0
+    /** Rejects malformed trees where any child index is out of range, a node is
+        partially a leaf, or any node is visited more than once (duplicate parent
+        or cycle), preventing exponential BFS blowup or depth overwrites.
+
+        @param tree_nodes list of IsolationForest node hashes
+        @return list of node depths indexed by node id
+
+        @throw ONNX-EXPORT-ERROR if the tree structure is malformed
+    */
+    private static list<int> computeIsolationTreeDepths(list<auto> tree_nodes) {
+        int node_count = tree_nodes.size();
+        list<int> depths = map 0, range(node_count);
+        if (!node_count) {
+            return depths;
+        }
+        list<bool> visited = map False, range(node_count);
+        visited[0] = True;
+        list<int> queue = (0,);
+        int q_idx = 0;
+        while (q_idx < queue.size()) {
+            int cur = queue[q_idx++];
+            hash<auto> cn = tree_nodes[cur];
+            bool is_leaf = (cn.left == -1 && cn.right == -1);
+            if (is_leaf) {
+                continue;
+            }
+            foreach int child in ((int(cn.left), int(cn.right))) {
+                if (child < 0 || child >= node_count) {
+                    throw "ONNX-EXPORT-ERROR",
+                        sprintf("IsolationForest tree node %d references out-of-range child %d "
+                            "(node count: %d)", cur, child, node_count);
+                }
+                if (visited[child]) {
+                    throw "ONNX-EXPORT-ERROR",
+                        sprintf("IsolationForest tree node %d references already-visited child %d "
+                            "(duplicate parent or cycle)", cur, child);
+                }
+                visited[child] = True;
+                depths[child] = depths[cur] + 1;
+                push queue, child;
+            }
+        }
+        return depths;
     }
 
     #! Average path length of unsuccessful search in BST with n elements: c(n)

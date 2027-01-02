@@ -117,6 +117,10 @@ public class OpenSearchBulkDataProvider inherits OpenSearchDataProviderBase {
     #! Formats the operations list as NDJSON
     /** @param operations list of operation hashes
         @return NDJSON string for the bulk request
+        @throw OPENSEARCH-BULK-ERROR unknown action, an index or create action without a document,
+            or an update with neither a document nor a script
+
+        @note Only deletes omit the body. An update requires a document or a script.
 
         @note uses @ref NdjsonDataProvider::NdjsonStringWriter "NdjsonStringWriter" — backed
             by a @ref Qore::StringOutputStream "StringOutputStream" with geometric-growth

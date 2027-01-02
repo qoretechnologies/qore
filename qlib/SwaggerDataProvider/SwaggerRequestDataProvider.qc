@@ -146,8 +146,8 @@ public class SwaggerRequestDataProvider inherits SwaggerDataProviderBase {
 
         @return the response to the request
 
-        @throw INVALID-OPERATION the data provider does not support the request API
-        @throw INVALID-REQUEST the request argument provided do not match the expected request type
+        @throw INVALID-REQUEST the request arguments provided do not match the expected request type (unless
+        disableRequestTypeCheck() was called)
     */
     auto doRequest(auto req, *hash<auto> request_options) {
         if (!disable_request_type_check) {
@@ -234,7 +234,7 @@ public class SwaggerRequestDataProvider inherits SwaggerDataProviderBase {
     }
 
     # process-wide registry getter (qore#8245)
-    #! Returns the description of a successful request message, if any
+    #! Returns the description of a request message, if any
     private *AbstractDataProviderType getRequestTypeImpl() {
         if (request_type) {
             return request_type;
@@ -434,6 +434,10 @@ public class SwaggerRequestDataProvider inherits SwaggerDataProviderBase {
     }
 
     #! Wraps a searchable response body in a hash record iterator
+    /** @param body the response body to wrap (a hash record, a list of hash records, or @ref nothing)
+        @return an iterator over the hash records in \a body
+        @throw SWAGGER-SEARCH-ERROR \a body is not a hash, a list of hashes, or @ref nothing
+    */
     private AbstractIterator<hash<auto>> makeSearchBodyIterator(auto body) {
         switch (body.typeCode()) {
             case NT_HASH:
@@ -619,7 +623,7 @@ public class SwaggerRequestDataProvider inherits SwaggerDataProviderBase {
             case NT_BOOLEAN:
                 return v ? "true" : "false";
             case NT_LIST:
-                return foldl $1 + "," + $2, (map getUriValue($1, format), v);
+                return join(",", (map getUriValue($1, format), v));
             case NT_DATE: {
                 if (schema.getUtcDates()) {
                     TimeZone utc(0);

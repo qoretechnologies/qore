@@ -2564,11 +2564,11 @@ public class AbstractLoggerAppenderFileRotate inherits public LoggerAppenderFile
     constructor(*string name, LoggerLayout layout, *string encoding) [dom=FILESYSTEM]
             : LoggerAppenderFile(name, layout, "", encoding) {}
 
-    #! Pushes a rotate event
-    /**
-        The current log file will be closed and opened. If the file exists, then it is ovewritten
+    #! Pushes a rotate event if the appender is open
+    /** A closed appender ignores the request.
+        The appender rotates files according to its rotation policy when it processes the event.
 
-        @throw LOGGER-ERROR if rotation is disabled
+        @throw LOGGER-ERROR if the appender is open and the rotation count is zero or negative
     */
     public rotate() {
         if (isOpen()) {
@@ -2579,11 +2579,11 @@ public class AbstractLoggerAppenderFileRotate inherits public LoggerAppenderFile
         }
     }
 
-    #! Pushes a reopen event
-    /**
-        The current log file will be closed and opened. If the file exists, then it is ovewritten
+    #! Pushes a reopen event if the appender is open
+    /** A closed appender ignores the request.
+        The @ref LoggerAppenderFileRotate appender truncates the current file when it processes the event.
 
-        @throw LOGGER-ERROR if rotation is disabled
+        @throw LOGGER-ERROR if the appender is open and the rotation count is zero or negative
     */
     public reopen() {
         if (isOpen()) {
@@ -2622,7 +2622,7 @@ public class LoggerAppenderFileRotate inherits public AbstractLoggerAppenderFile
         @param name the name of the appender
         @param layout the layout for the appender
         @param filename with pattern support; see below for more information
-        @param count number of files in rotation chain, if count is <=0 then no ratation is performed
+        @param count number of files in rotation chain, if count is <=0 then no rotation is performed
         @param archive pattern to evaluate archive filename; see below for more information
         @param encoding the encoding of the output file
 
@@ -2630,8 +2630,8 @@ public class LoggerAppenderFileRotate inherits public AbstractLoggerAppenderFile
 
         |!Conversion character|!Meaning
         |\c %%s|Used to output the OS directory separator, i.e. <tt>\\</tt> or <tt>/</tt>
-        |\c %%c|Used to output the appender name
-        |\c %%C|Used to output the appender class name
+        |\c %%c|Used to output the appender class name
+        |\c %%C|Used to output the appender name
         |\c %%E|Used to output the environment variable with name given by option, e.g. \c "%E{HOME}"; empty if restricted code created the appender (see @ref sandbox_ambient_host_data)
         |\c %%|The literal percent sign. \c "%%" will print a \c "%" sign
 
@@ -2639,7 +2639,7 @@ public class LoggerAppenderFileRotate inherits public AbstractLoggerAppenderFile
 
         |!Conversion character|!Meaning
         |\c %%P|Used to output the current logging path with filename
-        |\c %%p|Used to output the current logging path
+        |\c %%p|The current log directory, including its trailing separator
         |\c %%f|Used to output the current logging filename
         |\c %%i|Used to output the current file index from 1 to count. option may specify @ref Qore::sprintf() "sprintf()"() format, e.g. \c "%.3d"
         |\c %%n|Used to output the rotation count. Option may specify @ref Qore::sprintf() "sprintf()"() format, e.g. \c "%.3d"
@@ -2828,7 +2828,7 @@ public class LoggerAppenderFileRing inherits public AbstractLoggerAppenderFileRo
         @param name the name of the appender
         @param layout the layout for the appender
         @param pattern to generate the file name; see information below
-        @param count number of files in ring, if count is <=0 then no ratation is performed
+        @param count number of files in ring, if count is <=0 then no rotation is performed
         @param encoding the encoding of the output file
 
         The following table explains the characters used in @ref Qore::Logger::LoggerPattern "LoggerPattern" and all other characters that you can use in your custom pattern:
@@ -2836,13 +2836,13 @@ public class LoggerAppenderFileRing inherits public AbstractLoggerAppenderFileRo
         |!Conversion character|!Meaning
         |i|Used to output the current file index from 0 to count-1. option may specify @ref Qore::sprintf() "sprintf()"() format, e.g. \c "%.3d"
         |n|Used to output the rotation count. Option may specify @ref Qore::sprintf() "sprintf()"() format, e.g. \c "%.3d"
-        |c|Used to output the appender name.
-        |C|Used to output the appender class name.
-        |d|Used to output the date of the logging event using @ref Qore::format_date() "format_date()". Option may specify date format, e.g. \c "%d{DD.MM.YYYY HH:mm:SS}", default value is \c "YYYYMMDDHHmmSS"
+        |c|Used to output the appender class name.
+        |C|Used to output the appender name.
+        |d|Formats the ring timestamp set at construction, open or rotation using @ref Qore::format_date() "format_date()". Option may specify date format, e.g. \c "%d{DD.MM.YYYY HH:mm:SS}", default value is \c "YYYYMMDDHHmmSS"
         |E|Used to output the environment variable with name given by option, e.g. \c "%E{HOME}"; empty if restricted code created the appender (see @ref sandbox_ambient_host_data)
         |%|The literal percent sign. \c "%%" will print a \c "%" sign
 
-        For example, the pattern \c "/var/run/log/%c.log.%i{%03d}" creates the following file names:
+        For example, the pattern \c "/var/run/log/%C.log.%i{%03d}" creates the following file names:
         \c "/var/run/log/MyLogger.log.000", \c "/var/run/log/MyLogger.log.001" etc.
 
         @note The constructor is in the @ref Qore::DOM_FILESYSTEM "FILESYSTEM" functional domain: code restricted
@@ -3036,8 +3036,8 @@ public class LoggerAppenderFileArchive inherits public LoggerAppenderFile, priva
 
         |!Conversion character|!Meaning
         |\c %%s|Used to output the OS directory separator, i.e. <tt>\\</tt> or <tt>/</tt>
-        |\c %%c|Used to output the appender name
-        |\c %%C|Used to output the appender class name
+        |\c %%c|Used to output the appender class name
+        |\c %%C|Used to output the appender name
         |\c %%E|Used to output the environment variable with name given by option, e.g. \c "%E{HOME}"; empty if restricted code created the appender (see @ref sandbox_ambient_host_data)
         |\c %%|The literal percent sign. \c "%%" will print a \c "%" sign
 
@@ -3045,12 +3045,12 @@ public class LoggerAppenderFileArchive inherits public LoggerAppenderFile, priva
 
         |!Conversion character|!Meaning
         |\c %%P|Used to output the current logging path with filename
-        |\c %%p|Used to output the current logging path
+        |\c %%p|The current log directory, including its trailing separator
         |\c %%f|Used to output the current logging filename
-        |\c %%d|Used to output the date of the logging event using @ref Qore::format_date() "format_date()". Option may specify date \
+        |\c %%d|Formats the time the archive name is computed using @ref Qore::format_date() "format_date()". Option may specify date \
             format, e.g. \c "%d{DD.MM.YYYY HH:mm:SS}", default value is \c "YYYYMMDDHHmmSS"
 
-        For example, the archive pattern \c "%p/archive/%d/%f" archives log file \c "/var/run/log/MyLogger.log" to:
+        For example, the archive pattern \c "%parchive/%d/%f" archives log file \c "/var/run/log/MyLogger.log" to:
         \c "/var/run/log/archive/20180120102030/MyLogger.log".
 
         @note The constructor is in the @ref Qore::DOM_FILESYSTEM "FILESYSTEM" functional domain: code restricted
@@ -3080,7 +3080,7 @@ public class LoggerAppenderFileArchive inherits public LoggerAppenderFile, priva
 
     #! Returns a string for a format field for a pattern-based filename or archive file name
     /**
-        @param data if @ref nothing, then this argument specifies the logging filename, otherwise is specifies the archive pattern
+        @param data @ref nothing when formatting the log filename, otherwise the archive timestamp and filename
         @param key the format character
         @param option the format option value, if any
 

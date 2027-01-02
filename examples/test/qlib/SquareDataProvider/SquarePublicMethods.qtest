@@ -1,0 +1,114 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+
+/*  SquarePublicMethods.qtest Copyright 2026 Qore Technologies, s.r.o.
+
+    Permission is hereby granted, free of charge, to any person obtaining a
+    copy of this software and associated documentation files (the "Software"),
+    to deal in the Software without restriction, including without limitation
+    the rights to use, copy, modify, merge, publish, distribute, sublicense,
+    and/or sell copies of the Software, and to permit persons to whom the
+    Software is furnished to do so, subject to the following conditions:
+
+    The above copyright notice and this permission notice shall be included in
+    all copies or substantial portions of the Software.
+
+    THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+    IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+    FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+    AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+    LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING
+    FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
+    DEALINGS IN THE SOFTWARE.
+*/
+
+%modern
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+%requires RestClient
+%requires SquareRestClient
+%requires SquareDataProvider
+
+%exec-class SquarePublicMethodsTest
+
+class StubSquareRestClientIo inherits SquareRestClient::SquareRestClientIo {
+    public {
+        list<string> seen_paths = ();
+        hash<auto> next_body = {};
+    }
+
+    constructor() : SquareRestClient::SquareRestClientIo({"url": "http://example.invalid"}) {
+    }
+
+    hash<RestClient::RestResponseInfo> restGet(string path, *hash<auto> hdr) {
+        return restDoRequest("GET", path, NOTHING, hdr);
+    }
+
+    hash<RestClient::RestResponseInfo> restDoRequest(string method, string path, auto body, *hash<auto> hdr) {
+        push seen_paths, path;
+        return <RestClient::RestResponseInfo>{
+            "status_code": 200,
+            "body": next_body,
+        };
+    }
+}
+
+class StubSquareProvider inherits SquareDataProvider::SquareDataProviderBase {
+    constructor(SquareRestClient::SquareRestClientIo rest) : SquareDataProviderBase(rest) {
+    }
+
+    string getName() {
+        return "stub-square";
+    }
+
+    private hash<DataProviderInfo> getStaticInfoImpl() {
+        return <DataProviderInfo>{"name": getName()};
+    }
+}
+
+public class SquarePublicMethodsTest inherits QUnit::Test {
+    constructor() : Test("SquarePublicMethodsTest", "1.0", \ARGV) {
+        addTestCase("getLocationIds and getFirstLocationId fetch locations and handle empty response",
+            \testLocations());
+        addTestCase("formatDateTimeSquare and formatDateSquare format RFC 3339 and date strings",
+            \testDateFormatting());
+        set_return_value(main());
+    }
+
+    testLocations() {
+        StubSquareRestClientIo rest();
+        StubSquareProvider prov(rest);
+
+        # Multiple locations
+        rest.next_body = {
+            "locations": (
+                {"id": "LOC_A", "name": "Main"},
+                {"id": "LOC_B", "name": "Annex"},
+            ),
+        };
+        assertEq(("LOC_A", "LOC_B"), prov.getLocationIds());
+        assertEq("LOC_A", prov.getFirstLocationId());
+        assertEq(("locations", "locations"), rest.seen_paths);
+
+        # Empty locations list
+        rest.next_body = {"locations": ()};
+        assertEq((), prov.getLocationIds());
+        assertThrows("SQUARE-ERROR", "no locations found", \prov.getFirstLocationId());
+
+        # Missing locations key
+        rest.next_body = {};
+        assertEq((), prov.getLocationIds());
+        assertThrows("SQUARE-ERROR", "no locations found", \prov.getFirstLocationId());
+    }
+
+    testDateFormatting() {
+        date dt = 2026-08-19T09:15:30.456Z;
+        assertEq("2026-08-19T09:15:30.456+00:00", SquareDataProviderBase::formatDateTimeSquare(dt));
+        assertEq("2026-08-19", SquareDataProviderBase::formatDateSquare(dt));
+
+        date offset_dt = 2026-01-01T00:00:00-05:00;
+        assertEq("2026-01-01T00:00:00.000-05:00", SquareDataProviderBase::formatDateTimeSquare(offset_dt));
+        assertEq("2026-01-01", SquareDataProviderBase::formatDateSquare(offset_dt));
+    }
+}

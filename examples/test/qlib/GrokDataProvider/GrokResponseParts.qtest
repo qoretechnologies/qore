@@ -1,0 +1,67 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+%modern
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+%requires GrokDataProvider
+%exec-class GrokResponsePartsTest
+
+class LocalGrok inherits GrokDataProviderCommon {
+    constructor() : GrokDataProviderCommon(new RestClientIo::RestClientIo({"url": "http://example.invalid"})) {
+    }
+
+    string getName() { return "local"; }
+
+    private hash<DataProviderInfo> getStaticInfoImpl() { return <DataProviderInfo>{}; }
+}
+
+class GrokResponsePartsTest inherits QUnit::Test {
+    constructor() : Test("GrokResponseParts", "1.0") {
+        addTestCase("Concatenate only message output text, preserving zero", \textParts());
+        addTestCase("Keep calls and results in their respective output order", \toolParts());
+        addTestCase("Expose the attached store until detached", \contextStore());
+        set_return_value(main());
+    }
+
+    textParts() {
+        hash<auto> zero = {"type": "output_text", "text": "0"};
+        hash<auto> msg = {"type": "message", "content": (zero,)};
+        assertEq("0", GrokModelCreateResponseDataProvider::getOutputText((msg,)));
+        hash<auto> other = {"type": "reasoning", "content": (zero,)};
+        hash<auto> more = {"type": "message", "content": (
+            {"type": "refusal", "text": "ignore"}, {"type": "output_text", "text": " kg"}
+        )};
+        assertEq("0 kg", GrokModelCreateResponseDataProvider::getOutputText((other, msg, more)));
+        assertEq(NOTHING, GrokModelCreateResponseDataProvider::getOutputText((other,)));
+        zero.text = "";
+        assertEq(NOTHING, GrokModelCreateResponseDataProvider::getOutputText((
+            {"type": "message", "content": (zero,)},
+        )));
+    }
+
+    toolParts() {
+        hash<auto> first = {"type": "function_call", "call_id": "a", "name": "lookup"};
+        hash<auto> second = {"type": "function_call", "call_id": "b", "name": "total"};
+        hash<auto> a = {"type": "function_call_output", "call_id": "a", "output": "11"};
+        hash<auto> b = {"type": "function_call_output", "call_id": "b", "output": "22"};
+        list<auto> parts = (first, {"type": "message"}, second, b, a);
+        assertEq((first, second), GrokModelCreateResponseDataProvider::getToolCalls(parts));
+        assertEq((b, a), GrokModelCreateResponseDataProvider::getToolResults(parts));
+        assertEq(NOTHING, GrokModelCreateResponseDataProvider::getToolCalls((a,)));
+        assertEq(NOTHING, GrokModelCreateResponseDataProvider::getToolResults((first,)));
+    }
+
+    contextStore() {
+        LocalGrok provider();
+        assertEq(NOTHING, provider.getConversationContextStore());
+        GrokConversationContextStoreCallbacks store(
+            sub (string id) { return NOTHING; },
+            sub (string id, hash<auto> data) {});
+        provider.setConversationContextStore(store);
+        assertTrue(store === provider.getConversationContextStore());
+        provider.setConversationContextStore(NOTHING);
+        assertEq(NOTHING, provider.getConversationContextStore());
+    }
+}

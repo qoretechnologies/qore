@@ -1,0 +1,251 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+
+/*  SemanticDocumentChunkerChunkTextSemantic.qtest Copyright 2026 Qore Technologies, s.r.o.
+
+    Permission is hereby granted, free of charge, to any person obtaining a
+    copy of this software and associated documentation files (the "Software"),
+    to deal in the Software without restriction, including without limitation
+    the rights to use, copy, modify, merge, publish, distribute, sublicense,
+    and/or sell copies of the Software, and to permit persons to whom the
+    Software is furnished to do so, subject to the following conditions:
+
+    The above copyright notice and this permission notice shall be included in
+    all copies or substantial portions of the Software.
+
+    THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+    IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+    FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+    AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+    LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING
+    FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
+    DEALINGS IN THE SOFTWARE.
+*/
+
+%modern
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+%requires Util
+%requires json
+%requires tokenizer
+%requires ml
+%requires QoreTokenizerUtils
+
+%exec-class SemanticDocumentChunkerChunkTextSemanticTest
+
+#! Deterministic offline EmbeddingModel returning pre-configured vectors per segment
+class ScriptedEmbeddingModel inherits QoreTokenizerUtils::EmbeddingModel {
+    public {
+        list<list<string>> seen_batches = ();
+    }
+    private {
+        list<list<float>> vectors;
+    }
+
+    constructor(list<list<float>> vecs)
+            : QoreTokenizerUtils::EmbeddingModel(<QoreTokenizerUtils::EmbeddingConfig>{
+                "mode": "http",
+                "url": "http://127.0.0.1:1",
+                "model": "scripted-mock",
+            }) {
+        vectors = vecs;
+    }
+
+    list<list<float>> embedBatch(list<string> texts) {
+        push seen_batches, texts;
+        if (vectors.size() != texts.size()) {
+            throw "MOCK-EMBED-ERROR",
+                sprintf("expected %d segments, got %d", vectors.size(), texts.size());
+        }
+        return vectors;
+    }
+}
+
+#! Subclass injecting ScriptedEmbeddingModel into SemanticDocumentChunker
+class TestableSemanticChunker inherits QoreTokenizerUtils::SemanticDocumentChunker {
+    constructor(hash<auto> tok_cfg, ScriptedEmbeddingModel mock_emb, *hash<auto> opts)
+            : QoreTokenizerUtils::SemanticDocumentChunker(
+                tok_cfg,
+                <QoreTokenizerUtils::EmbeddingConfig>{
+                    "mode": "http",
+                    "url": "http://127.0.0.1:1",
+                    "model": "scripted-mock",
+                },
+                opts) {
+        embedder = mock_emb;
+    }
+}
+
+public class SemanticDocumentChunkerChunkTextSemanticTest inherits QUnit::Test {
+    private {
+        *hash<auto> tokenizer_config;
+    }
+
+    constructor() : Test("SemanticDocumentChunkerChunkTextSemanticTest", "1.0", \ARGV) {
+        string tok_path = normalize_dir(get_script_dir()
+            + "/../../../../modules/tokenizer/test/test_data/bert-base-uncased-tokenizer.json");
+        if (is_file(tok_path)) {
+            tokenizer_config = parse_json(ReadOnlyFile::readTextFile(tok_path));
+        }
+
+        addTestCase("empty, whitespace, single-sentence, and single-segment fallbacks",
+            \testShortAndEmptyInputs());
+        addTestCase("splits at semantic breakpoints and merges coherent adjacent segments",
+            \testBreakpointsAndMerging());
+        addTestCase("splits oversized merged groups with token-bounded fallback",
+            \testOversizedGroupFallback());
+        addTestCase("rejects invalid segment_size < 1",
+            \testInvalidSegmentSize());
+        set_return_value(main());
+    }
+
+    private bool requireTokenizer() {
+        if (!tokenizer_config) {
+            testSkip("tokenizer test fixture not found");
+            return False;
+        }
+        return True;
+    }
+
+    testShortAndEmptyInputs() {
+        if (!requireTokenizer()) {
+            return;
+        }
+        ScriptedEmbeddingModel mock_emb(());
+        TestableSemanticChunker chunker(tokenizer_config, mock_emb, {
+            "chunk_size": 128,
+            "segment_size": 3,
+            "similarity_threshold": 0.5,
+        });
+
+        # Empty string -> empty list, no embedder call
+        assertEq((), chunker.chunkTextSemantic(""));
+        assertEq(0, mock_emb.seen_batches.size());
+
+        # Single sentence -> flat fallback without embedding
+        list<hash<QoreTokenizerUtils::StructuredChunkInfo>> one =
+            chunker.chunkTextSemantic("Only a single sentence here.");
+        assertEq(1, one.size());
+        assertEq("Only a single sentence here.", one[0].text);
+        assertEq(0, one[0].chunk_index);
+        assertTrue(one[0].token_count > 0);
+        assertEq(0, mock_emb.seen_batches.size());
+
+        # Multiple sentences fitting in one segment (2 <= segment_size 3) -> no embedding call
+        list<hash<QoreTokenizerUtils::StructuredChunkInfo>> one_seg =
+            chunker.chunkTextSemantic("First sentence. Second sentence.");
+        assertEq(1, one_seg.size());
+        assertEq("First sentence. Second sentence.", one_seg[0].text);
+        assertEq(0, mock_emb.seen_batches.size());
+    }
+
+    testBreakpointsAndMerging() {
+        if (!requireTokenizer()) {
+            return;
+        }
+        string doc = "Cats sleep often. Dogs run fast. Stocks rose today. Bonds fell sharply.";
+
+        # Pattern: seg 0 & 1 share vector [1,0], seg 2 & 3 share vector [0,1] -> 1 breakpoint -> 2 chunks
+        ScriptedEmbeddingModel mixed_emb((
+            (1.0, 0.0),
+            (1.0, 0.0),
+            (0.0, 1.0),
+            (0.0, 1.0),
+        ));
+        TestableSemanticChunker mixed_chunker(tokenizer_config, mixed_emb, {
+            "chunk_size": 256,
+            "segment_size": 1,
+            "similarity_threshold": 0.5,
+        });
+        list<hash<QoreTokenizerUtils::StructuredChunkInfo>> chunks =
+            mixed_chunker.chunkTextSemantic(doc);
+
+        assertEq(1, mixed_emb.seen_batches.size());
+        assertEq(4, mixed_emb.seen_batches[0].size());
+        assertEq(2, chunks.size());
+        assertEq("Cats sleep often. Dogs run fast.", chunks[0].text);
+        assertEq(0, chunks[0].chunk_index);
+        assertEq(chunks[0].input_ids.size(), chunks[0].token_count);
+        assertEq("Stocks rose today. Bonds fell sharply.", chunks[1].text);
+        assertEq(1, chunks[1].chunk_index);
+        assertEq(chunks[1].input_ids.size(), chunks[1].token_count);
+
+        # All orthogonal vectors -> every adjacent pair below threshold -> 4 separate chunks
+        ScriptedEmbeddingModel split_emb((
+            (1.0, 0.0, 0.0, 0.0),
+            (0.0, 1.0, 0.0, 0.0),
+            (0.0, 0.0, 1.0, 0.0),
+            (0.0, 0.0, 0.0, 1.0),
+        ));
+        TestableSemanticChunker split_chunker(tokenizer_config, split_emb, {
+            "chunk_size": 256,
+            "segment_size": 1,
+            "similarity_threshold": 0.5,
+        });
+        list<hash<QoreTokenizerUtils::StructuredChunkInfo>> four =
+            split_chunker.chunkTextSemantic(doc);
+        assertEq(4, four.size());
+        assertEq((0, 1, 2, 3), map $1.chunk_index, four);
+
+        # All identical vectors -> cosine similarity 1.0 >= threshold -> 1 merged chunk
+        ScriptedEmbeddingModel same_emb((
+            (1.0, 0.0),
+            (1.0, 0.0),
+            (1.0, 0.0),
+            (1.0, 0.0),
+        ));
+        TestableSemanticChunker merge_chunker(tokenizer_config, same_emb, {
+            "chunk_size": 256,
+            "segment_size": 1,
+            "similarity_threshold": 0.9,
+        });
+        list<hash<QoreTokenizerUtils::StructuredChunkInfo>> merged =
+            merge_chunker.chunkTextSemantic(doc);
+        assertEq(1, merged.size());
+        assertEq(doc, merged[0].text);
+    }
+
+    testOversizedGroupFallback() {
+        if (!requireTokenizer()) {
+            return;
+        }
+        # Two coherent sentences merged into a single group that exceeds chunk_size=12
+        string long_doc = "The quick brown fox jumps over the lazy dog near the quiet river bank. "
+            + "Another long descriptive sentence continues the exact same narrative topic for testing.";
+        ScriptedEmbeddingModel same_emb((
+            (1.0, 0.0),
+            (1.0, 0.0),
+        ));
+        TestableSemanticChunker tiny_chunker(tokenizer_config, same_emb, {
+            "chunk_size": 12,
+            "chunk_overlap": 2,
+            "segment_size": 1,
+            "similarity_threshold": 0.5,
+        });
+        list<hash<QoreTokenizerUtils::StructuredChunkInfo>> chunks =
+            tiny_chunker.chunkTextSemantic(long_doc);
+        assertTrue(chunks.size() > 1, "oversized merged group should split via token-bounded fallback");
+        for (int i = 0; i < chunks.size(); ++i) {
+            assertEq(i, chunks[i].chunk_index);
+            assertTrue(chunks[i].token_count > 0);
+            assertTrue(chunks[i].token_count <= 12,
+                sprintf("chunk %d token_count %d exceeded budget 12", i, chunks[i].token_count));
+        }
+    }
+
+    testInvalidSegmentSize() {
+        if (!requireTokenizer()) {
+            return;
+        }
+        hash<QoreTokenizerUtils::EmbeddingConfig> cfg = <QoreTokenizerUtils::EmbeddingConfig>{
+            "mode": "http",
+            "url": "http://127.0.0.1:1",
+            "model": "mock",
+        };
+        assertThrows("DOCUMENT-CHUNKER-ERROR",
+            sub () { new QoreTokenizerUtils::SemanticDocumentChunker(tokenizer_config, cfg, {"segment_size": 0}); });
+        assertThrows("DOCUMENT-CHUNKER-ERROR",
+            sub () { new QoreTokenizerUtils::SemanticDocumentChunker(tokenizer_config, cfg, {"segment_size": -2}); });
+    }
+}

@@ -24,7 +24,7 @@
 
 #! Contains all public definitions in the EmpathicBuildingDataProvider module
 public namespace EmpathicBuildingDataProvider {
-#! The EmpathicBuilding data provider class
+#! Base class for EmpathicBuilding data providers
 public class EmpathicBuildingDataProviderBase inherits DataProvider::AbstractDataProvider {
     private {
         #! Default headers of a synchronous REST client that are not copied by @ref getAsyncClient()

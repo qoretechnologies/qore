@@ -31,7 +31,7 @@
 
 #include <qore/Qore.h>
 
-//! Methods in this pseudo-class can be executed on @ref boolean "booling-point values"
+//! Methods in this pseudo-class can be executed on @ref boolean "boolean values"
 /**
  */
 qclass <bool> [arg=bool b = v.getAsBool();vparent=<value>];

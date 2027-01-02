@@ -1,0 +1,130 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+%modern
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+%requires DataProvider
+%requires EasyPostDataProvider
+%requires RestClientIo
+%exec-class EasyPostOfflineTest
+
+# Record requests before any transport can run.
+class OfflineEasyPost inherits EasyPostWatchTrackerCreatedEventDataProvider {
+    public {
+        auto reply;
+        bool fail = False;
+        list<auto> calls = ();
+    }
+
+    constructor(*RestClientIo::RestClientIo client) : EasyPostWatchTrackerCreatedEventDataProvider(client) {
+    }
+
+    private auto doRestRequest(string method, string path, auto body = NOTHING) {
+        calls += {"method": method, "path": path, "body": body};
+        if (fail) {
+            throw "FIXTURE-ERROR", "no response";
+        }
+        return reply;
+    }
+}
+
+class EasyPostOfflineTest inherits QUnit::Test {
+    constructor() : QUnit::Test("EasyPostOffline", "1.0", \ARGV) {
+        addTestCase("wrapped and direct writes", \writes());
+        addTestCase("carrier discovery and fallback", \carriers());
+        addTestCase("event names and result schemas", \events());
+        set_return_value(main());
+    }
+
+    writes() {
+        OfflineEasyPost p();
+        p.reply = {"id": "batch1"};
+        hash<auto> item = {"reference": "box", "count": 0};
+        assertEq(p.reply, p.doPostWrapped("batches", "batch", item, {"async": False}));
+        assertEq(p.reply, p.doPatchWrapped("batches/1", "batch", NOTHING, {"reference": "new"}));
+        assertEq(p.reply, p.doPatchWrapped("batches/2", "batch", item));
+        assertEq(p.reply, p.doPostWrapped("batches", "batch", NOTHING));
+        assertEq(p.reply, p.doPatch("batches/1", item));
+        assertEq(p.reply, p.doPatch("batches/2", NOTHING));
+        assertEq((
+            {"method": "POST", "path": "batches", "body": {"batch": item, "async": False}},
+            {"method": "PATCH", "path": "batches/1", "body": {"batch": {}, "reference": "new"}},
+            {"method": "PATCH", "path": "batches/2", "body": {"batch": item}},
+            {"method": "POST", "path": "batches", "body": {"batch": {}}},
+            {"method": "PATCH", "path": "batches/1", "body": item},
+            {"method": "PATCH", "path": "batches/2", "body": NOTHING},
+        ), p.calls);
+        p.fail = True;
+        assertThrows("FIXTURE-ERROR", sub () { p.doPostWrapped("batches", "batch", item); });
+        assertThrows("FIXTURE-ERROR", sub () { p.doPatchWrapped("batches/1", "batch", item); });
+        assertThrows("FIXTURE-ERROR", sub () { p.doPatch("batches/1", item); });
+    }
+
+    carriers() {
+        OfflineEasyPost absent();
+        assertEq(NOTHING, absent.fetchCarrierTypes());
+        assertEq(NOTHING, absent.fetchCarrierAccountType("ca1"));
+        assertEq((), absent.calls);
+
+        OfflineEasyPost p(new RestClientIo::RestClientIo({"url": "http://example.invalid"}));
+        p.reply = ({"type": "Parcel"}, {"type": "Freight"});
+        assertEq(p.reply, p.fetchCarrierTypes());
+        assertEq(NOTHING, p.fetchCarrierAccountType("ca1"));
+        assertEq((
+            {"method": "GET", "path": "carrier_types", "body": NOTHING},
+            {"method": "GET", "path": "carrier_accounts/ca1", "body": NOTHING},
+        ), p.calls);
+        p.reply = {"type": "Parcel"};
+        assertEq("Parcel", p.fetchCarrierAccountType("ca2"));
+        assertEq((), p.fetchCarrierTypes());
+        p.reply = {};
+        assertEq(NOTHING, p.fetchCarrierAccountType("ca3"));
+        p.fail = True;
+        assertEq(NOTHING, p.fetchCarrierTypes());
+        assertEq(NOTHING, p.fetchCarrierAccountType("ca4"));
+    }
+
+    private checkEvent(EasyPostBaseEventDataProvider p, string event, string schema, string field) {
+        assertEq(event, p.getEventType());
+        AbstractDataProviderType t = p.getEventDataType();
+        assertEq(schema, t.className(), event);
+        auto fields = t.getFields();
+        assertTrue(fields.hasKey("description"), event);
+        auto result = fields.result.getType().getFields();
+        assertTrue(result.hasKey("id") && result.hasKey(field), event);
+        assertFalse(fields.hasKey(field), event);
+    }
+
+    events() {
+        checkEvent(new EasyPostWatchBatchCreatedEventDataProvider(), "batch.created",
+            "EasyPostBatchEventType", "num_shipments");
+        checkEvent(new EasyPostWatchBatchUpdatedEventDataProvider(), "batch.updated",
+            "EasyPostBatchEventType", "num_shipments");
+        checkEvent(new EasyPostWatchInsuranceCancelledEventDataProvider(), "insurance.cancelled",
+            "EasyPostInsuranceEventType", "provider_id");
+        checkEvent(new EasyPostWatchInsurancePurchasedEventDataProvider(), "insurance.purchased",
+            "EasyPostInsuranceEventType", "provider_id");
+        checkEvent(new EasyPostWatchPaymentCompletedEventDataProvider(), "payment.completed",
+            "EasyPostPaymentEventType", "currency");
+        checkEvent(new EasyPostWatchPaymentCreatedEventDataProvider(), "payment.created",
+            "EasyPostPaymentEventType", "currency");
+        checkEvent(new EasyPostWatchPaymentFailedEventDataProvider(), "payment.failed",
+            "EasyPostPaymentEventType", "currency");
+        checkEvent(new EasyPostWatchRefundSuccessfulEventDataProvider(), "refund.successful",
+            "EasyPostRefundEventType", "confirmation_number");
+        checkEvent(new EasyPostWatchScanFormCreatedEventDataProvider(), "scan_form.created",
+            "EasyPostScanFormEventType", "tracking_codes");
+        checkEvent(new EasyPostWatchScanFormUpdatedEventDataProvider(), "scan_form.updated",
+            "EasyPostScanFormEventType", "tracking_codes");
+        checkEvent(new EasyPostWatchShipmentInvoiceCreatedEventDataProvider(), "shipment.invoice.created",
+            "EasyPostShipmentInvoiceEventType", "shipment_id");
+        checkEvent(new EasyPostWatchShipmentInvoiceUpdatedEventDataProvider(), "shipment.invoice.updated",
+            "EasyPostShipmentInvoiceEventType", "shipment_id");
+        checkEvent(new EasyPostWatchTrackerCreatedEventDataProvider(), "tracker.created",
+            "EasyPostTrackerEventType", "tracking_code");
+        checkEvent(new EasyPostWatchTrackerUpdatedEventDataProvider(), "tracker.updated",
+            "EasyPostTrackerEventType", "tracking_code");
+    }
+}

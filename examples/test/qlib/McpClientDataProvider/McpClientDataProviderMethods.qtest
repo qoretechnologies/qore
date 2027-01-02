@@ -1,0 +1,157 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+%modern
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+%requires HttpServer
+%requires Logger
+%requires json
+%requires Mime
+%requires DataProvider
+%requires McpServerHandler
+%requires McpClient
+%requires McpClientDataProvider
+%exec-class McpClientDataProviderMethodsTest
+
+class McpClientDataProviderMethodsTest inherits QUnit::Test {
+    private {
+        *HttpServer http;
+        int port;
+        string base_url;
+    }
+
+    constructor() : QUnit::Test("McpClientDataProviderMethods test", "1.0") {
+        addTestCase("getMcpClientFromConnection tests", \testGetMcpClientFromConnection());
+        addTestCase("McpClientDataProviderFactory getInfoAsDataImpl and getDescImpl", \testFactoryMethods());
+        addTestCase("McpClientDataProviderBase initializeMcpClient", \testInitializeMcpClient());
+
+        set_return_value(main());
+    }
+
+    globalSetUp() {
+        Logger logger("test", LoggerLevel::getLevelError());
+        McpServerHandler mcp_handler(logger, new PermissiveAuthenticator());
+        mcp_handler.registerTool("ping", "Returns pong", NOTHING, hash<auto> sub (*hash<auto> args) {
+            return {"pong": True};
+        });
+
+        http = new HttpServer(<HttpServerOptionInfo>{
+            "logger": logger,
+            "debug": False,
+        });
+        http.setHandler("mcp", "", MimeTypeJson, mcp_handler);
+        http.setDefaultHandler("mcp", mcp_handler);
+        hash<auto> linfo = http.addListener(<HttpListenerOptionInfo>{
+            "service": 0,
+            "node": "127.0.0.1",
+        });
+        port = linfo.port;
+        base_url = sprintf("http://127.0.0.1:%d", port);
+    }
+
+    globalTearDown() {
+        if (http) {
+            http.stop();
+            delete http;
+        }
+    }
+
+    testGetMcpClientFromConnection() {
+        # NOTHING and empty options return NOTHING
+        assertNothing(McpClientDataProviderBase::getMcpClientFromConnection(NOTHING));
+        assertNothing(McpClientDataProviderBase::getMcpClientFromConnection({}));
+
+        # Options without mcpconnection return NOTHING
+        assertNothing(McpClientDataProviderBase::getMcpClientFromConnection({
+            "url": base_url,
+        }));
+
+        # Empty or NOTHING mcpconnection returns NOTHING
+        assertNothing(McpClientDataProviderBase::getMcpClientFromConnection({
+            "mcpconnection": NOTHING,
+        }));
+        assertNothing(McpClientDataProviderBase::getMcpClientFromConnection({
+            "mcpconnection": "",
+        }));
+
+        # Unknown connection name throws CONNECTION-ERROR
+        assertThrows("CONNECTION-ERROR", sub () {
+            McpClientDataProviderBase::getMcpClientFromConnection({
+                "mcpconnection": "nonexistent-mcp-test-connection",
+            });
+        });
+    }
+
+    testFactoryMethods() {
+        McpClientDataProviderFactory factory();
+
+        # getDescImpl returns FactoryInfo.desc and matches getInfo().desc
+        string desc = factory.getDescImpl();
+        assertEq(McpClientDataProviderFactory::FactoryInfo.desc, desc);
+        assertTrue(desc.val());
+        assertEq(desc, factory.getInfo().desc);
+
+        # getInfoAsDataImpl returns static provider info without requiring a live connection
+        *hash<auto> info_default = factory.getInfoAsDataImpl({});
+        assertEq(McpClientDataProvider::ProviderInfo, info_default);
+        assertEq("McpClientDataProvider", info_default.type);
+        assertTrue(info_default.supports_children);
+        assertTrue(info_default.children_can_support_apis);
+
+        *hash<auto> info_with_types = factory.getInfoAsDataImpl({"url": "http://127.0.0.1:1"}, True);
+        assertEq(McpClientDataProvider::ProviderInfo, info_with_types);
+
+        *hash<auto> info_no_types = factory.getInfoAsDataImpl({"url": "http://127.0.0.1:1"}, False);
+        assertEq(McpClientDataProvider::ProviderInfo, info_no_types);
+
+        # Public wrapper getInfoAsData includes provider info matching getInfoAsDataImpl
+        hash<auto> factory_data = factory.getInfoAsData();
+        assertEq("McpClientDataProvider", factory_data.provider_info.type);
+    }
+
+    testInitializeMcpClient() {
+        # 1. Positive path: url-constructed provider initializes lazily via initializeMcpClient()
+        McpClientDataProvider prov({"url": base_url});
+        McpClient client = prov.getMcpClient();
+        assertFalse(client.isInitialized());
+
+        prov.initializeMcpClient();
+        assertTrue(client.isInitialized());
+
+        # Idempotent: calling initializeMcpClient() again succeeds cleanly
+        prov.initializeMcpClient();
+        assertTrue(client.isInitialized());
+
+        # Verify initialized client can actually invoke a tool
+        hash<auto> res = client.callTool("ping", {});
+        assertTrue(exists res.content);
+
+        # 2. Negative path: bound-but-not-listening loopback socket refuses connect deterministically
+        # Keep tmp_sock bound until test exit so no other listener can claim the port
+        Socket tmp_sock();
+        tmp_sock.bind("127.0.0.1:0");
+        on_exit {
+            tmp_sock.close();
+        }
+        int closed_port = tmp_sock.getSocketInfo().port;
+
+        McpClientDataProvider bad_prov({
+            "url": sprintf("http://127.0.0.1:%d", closed_port),
+        });
+        assertFalse(bad_prov.getMcpClient().isInitialized());
+        assertThrows("HTTPCLIENT-CONNECT-ERROR", sub () {
+            bad_prov.initializeMcpClient();
+        });
+        assertFalse(bad_prov.getMcpClient().isInitialized());
+
+        # Failed initialization is retried on subsequent calls
+        assertThrows("HTTPCLIENT-CONNECT-ERROR", sub () {
+            bad_prov.initializeMcpClient();
+        });
+        assertFalse(bad_prov.getMcpClient().isInitialized());
+    }
+}

@@ -29,8 +29,8 @@ public namespace DataProviderML {
     accuracy, macro F1, weighted F1, and per-class precision/recall/F1 metrics
     using the ML::ml_classification_report() function.
 
-    On flush (or when the window is full), emits a single
-    ClassificationMetricsEventInfo event summarizing the batch.
+    Each full window produces one ClassificationMetricsEventInfo event. Flushing
+    processes a partial window with at least two records and discards a lone record.
 
 */
 public class QoreClassificationMetricsProcessor inherits AbstractDataProviderMLProcessor {

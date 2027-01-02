@@ -1,0 +1,68 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+%modern
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+%requires ProducerClose
+
+%exec-class CountedSubmissionTest
+
+class CountedSubmissionTest inherits QUnit::Test {
+    constructor() : Test("CountedSubmission", "1.0") {
+        addTestCase("a saved worker runs exactly once and then closes the run", \workerTest());
+        addTestCase("starter failure abandons even a saved worker", \abandonTest());
+        addTestCase("worker failure still releases the submission", \failureTest());
+        set_return_value(main());
+    }
+
+    workerTest() {
+        ProducerCloseRun run();
+        list<string> events = ();
+        code saved;
+        assertTrue(run.threadStarted());
+        int id = run.startCountedThread(int sub (code<nothing()> fn) {
+            saved = fn;
+            return 42;
+        }, sub () { events += "work"; }, sub (bool started) { events += started ? "done" : "abandoned"; });
+        assertEq(42, id);
+        run.finish();
+        assertFalse(run.isClosed());
+        assertEq((), events);
+        saved();
+        saved();
+        assertEq(("work", "done"), events);
+        assertTrue(run.isClosed());
+    }
+
+    abandonTest() {
+        ProducerCloseRun run();
+        list<bool> outcomes = ();
+        code saved;
+        int calls = 0;
+        assertTrue(run.threadStarted());
+        assertThrows("START-FAILED", \run.startCountedThread(), (
+            int sub (code<nothing()> fn) { saved = fn; throw "START-FAILED", "no worker"; },
+            sub () { ++calls; }, sub (bool started) { push outcomes, started; },
+        ));
+        saved();
+        assertEq(0, calls);
+        assertEq((False,), outcomes);
+        run.finish();
+        assertTrue(run.isClosed());
+    }
+
+    failureTest() {
+        ProducerCloseRun run();
+        list<bool> outcomes = ();
+        assertTrue(run.threadStarted());
+        assertThrows("WORK-FAILED", \run.startCountedThread(), (
+            int sub (code<nothing()> fn) { fn(); return 1; },
+            sub () { throw "WORK-FAILED", "work"; }, sub (bool started) { push outcomes, started; },
+        ));
+        assertEq((True,), outcomes);
+        run.finish();
+        assertTrue(run.isClosed());
+    }
+}

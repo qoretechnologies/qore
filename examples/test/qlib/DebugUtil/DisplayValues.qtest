@@ -1,0 +1,44 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+%modern
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+%requires DebugUtil
+
+%exec-class DisplayValuesTest
+
+class DisplayValuesTest inherits QUnit::Test {
+    constructor() : Test("DisplayValues", "1.0") {
+        addTestCase("ordinary display strings and options", \displayTest());
+        addTestCase("option error descriptions", \descriptionTest());
+        addTestCase("header option syntax and ordering", \headerTest());
+        set_return_value(main());
+    }
+
+    displayTest() {
+        assertEq("sample/debug", get_display_url("sample/debug"));
+        assertEq("ws://sample/debug", get_display_url("ws://sample/debug"));
+        assertEq("", get_display_text(""));
+        assertEq("step 2 at ws://sample/debug", get_display_text("step 2 at ws://sample/debug"));
+        assertEq({}, get_display_options(NOTHING));
+        hash<auto> opts = {"header": ("X-Format=text", "X-Mode=short"), "verbose": True};
+        assertEq({"header": ("X-Format", "X-Mode"), "verbose": True}, get_display_options(opts));
+        assertEq("X-Format=text", opts.header[0]);
+    }
+
+    descriptionTest() {
+        assertEq("missing argument", get_display_option_error("missing argument"));
+        assertEq("unknown long option '--show-line'", get_display_option_error("unknown long option '--show-line'"));
+        assertEq("unknown long option", get_display_option_error("unknown long option '--a b'"));
+    }
+
+    headerTest() {
+        assertEq(NOTHING, parse_header_options(NOTHING));
+        assertEq({"X-Label": "a=b"}, parse_header_options("X-Label=a=b"));
+        assertEq({"X-Mode": "last", "X-Note": ""},
+            parse_header_options(("X-Mode=first", "X-Note=", "X-Mode=last")));
+        assertThrows("GETOPT-ERROR", "header 2", \parse_header_options(), (("A=ok", "bad name=value"),));
+    }
+}

@@ -76,14 +76,12 @@ code fact = int sub (int n) { return n <= 1 ? 1 : n * fact(n - 1); };
     @since %Qore 3.0 a use of a variable in its own initialization expression is a parse error; before, it read the variable with no value (ex: <tt>int a = a + 1</tt> assigned \c 1)
 
     @subsection readonly_local_variables Read-Only Local Variables
-    A local variable can be declared with \c const to make the binding read-only after its initializer has run:
+    Inside a function, \c const makes a local variable read-only after its initializer runs.
+    An explicit @ref NOTHING "NOTHING" is a valid initializer for an optional type:
     @code{.py}
-const int limit = 100;
-const auto config = get_config();
-const *string label = NOTHING;
-
 sub process(list<int> values) {
-    const int count = values.size();
+    const auto count = values.size();
+    const *string label = NOTHING;
     const list<int> snapshot = values;
     # count = 0;        # READONLY-VARIABLE-ASSIGNMENT-ERROR
     # remove snapshot;  # READONLY-VARIABLE-ASSIGNMENT-ERROR

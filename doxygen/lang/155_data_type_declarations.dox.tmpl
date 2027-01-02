@@ -6,7 +6,7 @@
 
     When types are declared in a parameter list, functions and methods can be overloaded as well.
 
-    The types in the following table can be used as well as any class name or \c '*classname' (i.e. an asterix followed by the class name), meaning either the given class or @ref nothing (no value).
+    The types in the following table can be used as well as any class name or \c '*classname' (i.e. an asterisk followed by the class name), meaning either the given class or @ref nothing (no value).
 
     Inside the angle brackets of a built-in complex type, line breaks and comments can separate the parts of
     the declaration. This also applies to a user-defined type nested inside it. When a user-defined generic
@@ -29,8 +29,8 @@ Box<list<int>> box;
     |@ref int_type "int"|@ref integer|@ref integer|Restricts values @ref integer values
     |@ref float_type "float"|@ref float or @ref integer|@ref float|Restricts values to @ref float values
     |@ref number_type "number"|@ref number, @ref float, or @ref integer|@ref number|Restricts values to @ref number values
-    |@ref bool_type "bool"|@ref boolean|@ref boolean|Restricts values to @ref boolean values
-    |@ref string_type "string"|@ref string|@ref string|Restricts values to @ref string values
+    |@ref bool_type "bool"|@ref boolean, @ref char|@ref boolean|Converts @ref char values to @ref boolean
+    |@ref string_type "string"|@ref string, @ref char|@ref string|Converts @ref char values to @ref string
     |@ref char_type "char"|@ref char|@ref char|Restricts values to @ref char values
     |@ref date_type "date"|@ref date|@ref date|Restricts values to @ref date values; values may be either @ref absolute_dates "absolute" or @ref relative_dates "relative"
     |@ref date_type "date<absolute>"|@ref date|@ref date|Restricts values to @ref absolute_dates "absolute" date/time values only
@@ -48,30 +48,28 @@ Box<list<int>> box;
     |@ref null_type "null"|@ref null|@ref null|Restricts values to %Qore's @ref null type; this type has few (if any) practical applications and has been included for completeness' sake
     |@ref nothing_type "nothing"|@ref nothing|@ref nothing|Restricts values to %Qore's @ref nothing type; this type is mostly useful for declaring that a function or method returns no value
     |@ref timeout_type "timeout"|@ref integer, @ref date|@ref integer|Accepts @ref integer, @ref date and converts dates to an integer value representing milliseconds and returns the integer; incoming integers are assumed to represent milliseconds
-    |@ref base64binary_type "base64binary"|@ref string, @ref null|@ref float|Accepts @ref string, @ref null and \
-        converts a base-64 encoded string to a binary value and returns the new value
-    |@ref hexbinary_type "hexbinary"|@ref string, @ref null|@ref float|Accepts @ref string, @ref null and converts a \
-        string of hex digits to a binary value and returns the new value
-    |@ref softbinary_type "softbinary"|@ref string, @ref null|@ref float|Accepts @ref string, @ref null and converts non-binary values to a binary value and returns the new value
-    |@ref softint_type "softint"|@ref integer, @ref float, @ref number, @ref boolean, @ref string, @ref null|@ref integer|Accepts @ref integer, @ref float, @ref boolean, @ref string, @ref null and converts non-integer values to an integer and returns the integer
-    |@ref softfloat_type "softfloat"|@ref integer, @ref float, @ref number, @ref boolean, @ref string, @ref null|@ref float|Accepts @ref integer, @ref float, @ref boolean, @ref string, @ref null and converts non-float values to a float and returns the new value
-    |@ref softnumber_type "softnumber"|@ref integer, @ref float, @ref number, @ref boolean, @ref string, @ref null|@ref float|Accepts @ref integer, @ref float, @ref boolean, @ref string, @ref null and converts non-number values to a float and returns the new value
-    |@ref softbool_type "softbool"|@ref integer, @ref float, @ref number, @ref boolean, @ref string, @ref null|@ref boolean|Accepts @ref integer, @ref float, @ref boolean, @ref string, @ref null and converts non-boolean values to a boolean and returns the new value
-    |@ref softstring_type "softstring"|@ref integer, @ref float, @ref number, @ref boolean, @ref string, @ref null|@ref string|Accepts @ref integer, @ref float, @ref boolean, @ref string, @ref null and converts non-string values to a string and returns the new value
+    |@ref base64binary_type "base64binary"|@ref string, @ref binary|@ref binary|Decodes a base64-encoded string. Binary values pass through unchanged
+    |@ref hexbinary_type "hexbinary"|@ref string, @ref binary|@ref binary|Decodes a string of hexadecimal digits. Binary values pass through unchanged
+    |@ref softbinary_type "softbinary"|@ref string, @ref binary|@ref binary|Converts a string directly to binary. Binary values pass through unchanged
+    |@ref softint_type "softint"|@ref integer, @ref float, @ref number, @ref boolean, @ref string, @ref date, @ref char|@ref integer|Converts the listed scalar values to @ref integer
+    |@ref softfloat_type "softfloat"|@ref integer, @ref float, @ref number, @ref boolean, @ref string, @ref date, @ref char|@ref float|Converts the listed scalar values to @ref float
+    |@ref softnumber_type "softnumber"|@ref integer, @ref float, @ref number, @ref boolean, @ref string, @ref date, @ref char|@ref number|Converts the listed scalar values to @ref number
+    |@ref softbool_type "softbool"|@ref integer, @ref float, @ref number, @ref boolean, @ref string, @ref date, @ref char|@ref boolean|Converts the listed scalar values to @ref boolean
+    |@ref softstring_type "softstring"|@ref integer, @ref float, @ref number, @ref boolean, @ref string, @ref date, @ref char|@ref string|Converts the listed scalar values to @ref string
     |@ref softchar_type "softchar"|@ref char, @ref integer, @ref string|@ref char|Accepts @ref char, @ref integer, and single-codepoint @ref string values and converts them to @ref char
-    |@ref softdate_type "softdate"|@ref integer, @ref float, @ref number, @ref boolean, @ref string, @ref date, @ref null|@ref date|Accepts @ref integer, @ref float, @ref boolean, @ref string, @ref date, and @ref null and converts non-date values to a date and returns the new value
-    |@ref softlist_type "softlist"|all types|@ref list|Accepts all types; @ref nothing is returned as an empty list; a list is returned unchanged, and any other type is returned as the first element of a new list
-    |@ref softlist_complex_type "softlist<...>"|all types|@ref list|Accepts all data types; @ref nothing is returned as an empty list; a list is returned with its elements processed by the subtype declaration, and any other type is returned as the first element of a new list, also processed by the subtype declaration
+    |@ref softdate_type "softdate"|@ref integer, @ref float, @ref number, @ref boolean, @ref string, @ref date|@ref date|Converts the listed scalar values to @ref date
+    |@ref softlist_type "softlist"|all types|@ref list|Returns an empty list for @ref nothing or @ref null. Keeps a list unchanged and wraps any other value in a one-element list
+    |@ref softlist_complex_type "softlist<...>"|compatible non-list values, compatible lists, @ref nothing, or @ref null for <tt>softlist&lt;auto&gt;</tt>|@ref list|Returns an empty list for @ref nothing. For @ref null, <tt>softlist&lt;auto&gt;</tt> returns an empty list and <tt>softlist&lt;int&gt;</tt> rejects the value. Checks each list element against the declared type and wraps a compatible non-list value in a one-element list
     |@ref data_type "data"|@ref string or @ref binary|same as received|Restricts input to @ref string and @ref binary and returns the same type
     |@ref code_type "code"|@ref closure, @ref call_reference|same as received|Restricts values to @ref closure "closures" and @ref call_reference "call references"
     |@ref code_complex_type "code<...>"|@ref closure, @ref call_reference with compatible signature|same as received|Restricts values to @ref closure "closures" and @ref call_reference "call references" with signature matching the type arguments
     |@ref reference_type "reference"|@ref lvalue_references|the type the reference points to|Restricts values to references to lvalues
     |@ref reference_complex_type "reference<...>"|@ref lvalue_references|the type given as an argument|Restricts values to references to lvalues compatible with the given type
     |@ref int_or_nothing_type "*int"|@ref integer, @ref null, or @ref nothing|@ref integer or @ref nothing|Restricts values to %Qore's @ref integer or @ref nothing types; if @ref null is passed then @ref nothing is returned
-    |@ref float_or_nothing_type "*float"|@ref float, @ref null, or @ref nothing|@ref float or @ref nothing|Restricts values to %Qore's @ref float or @ref nothing types; if @ref null is passed then @ref nothing is returned
-    |@ref number_or_nothing_type "*number"|@ref number, @ref null, or @ref nothing|@ref number or @ref number|Restricts values to %Qore's @ref number or @ref nothing types; if @ref null is passed then @ref nothing is returned
-    |@ref bool_or_nothing_type "*bool"|@ref boolean, @ref null, or @ref nothing|@ref boolean or @ref nothing|Restricts values to %Qore's @ref boolean or @ref nothing types; if @ref null is passed then @ref nothing is returned
-    |@ref string_or_nothing_type "*string"|@ref string, @ref null, or @ref nothing|@ref string or @ref nothing|Restricts values to %Qore's @ref string or @ref nothing types; if @ref null is passed then @ref nothing is returned
+    |@ref float_or_nothing_type "*float"|@ref float, @ref integer, @ref null, or @ref nothing|@ref float or @ref nothing|Converts @ref integer values to @ref float. Both @ref null and @ref nothing yield @ref nothing
+    |@ref number_or_nothing_type "*number"|@ref number, @ref float, @ref integer, @ref null, or @ref nothing|@ref number or @ref nothing|Converts @ref float and @ref integer values to @ref number. Both @ref null and @ref nothing yield @ref nothing
+    |@ref bool_or_nothing_type "*bool"|@ref boolean, @ref char, @ref null, or @ref nothing|@ref boolean or @ref nothing|Converts @ref char values to @ref boolean. Both @ref null and @ref nothing yield @ref nothing
+    |@ref string_or_nothing_type "*string"|@ref string, @ref char, @ref null, or @ref nothing|@ref string or @ref nothing|Converts @ref char values to @ref string. Both @ref null and @ref nothing yield @ref nothing
     |@ref char_or_nothing_type "*char"|@ref char, @ref null, or @ref nothing|@ref char or @ref nothing|Restricts values to %Qore's @ref char or @ref nothing types; if @ref null is passed then @ref nothing is returned
     |@ref date_or_nothing_type "*date"|@ref date, @ref null, or @ref nothing|@ref date or @ref nothing|Restricts values to %Qore's @ref date or @ref nothing type; values may be either absolute or relative date/time values; if @ref null is passed then @ref nothing is returned
     |@ref date_or_nothing_type "*date<absolute>"|@ref date, @ref null, or @ref nothing|@ref date or @ref nothing|Restricts values to absolute date/time values or @ref nothing; if @ref null is passed then @ref nothing is returned
@@ -92,15 +90,15 @@ Box<list<int>> box;
     |@ref timeout_or_nothing_type "*timeout"|@ref integer, @ref date, @ref null, or @ref nothing|@ref integer or @ref nothing|Accepts @ref integer, @ref date and converts dates to an integer value representing milliseconds and returns the integer; incoming integers are assumed to represent milliseconds. If no value or @ref null is passed, then @ref nothing is returned
     |@ref reference_or_nothing_type "*reference"|@ref lvalue_references, @ref null, or @ref nothing|the type the reference points to and @ref nothing|Restricts values to references to lvalues and @ref nothing; if @ref null is passed then @ref nothing is returned
     |@ref reference_complex_or_nothing_type "*reference<...>"|@ref lvalue_references, @ref null, or @ref nothing|the type given as an argument and @ref nothing|Restricts values to references to lvalues compatible with the given type and @ref nothing; if @ref null is passed then @ref nothing is returned
-    |@ref softint_or_nothing_type "*softint"|@ref integer, @ref float, @ref number, @ref boolean, @ref string, @ref null or @ref nothing|@ref integer or @ref nothing|Accepts @ref integer, @ref float, @ref number, @ref boolean, @ref string, @ref null and converts non-integer values to an integer and returns the integer. If no value or @ref null is passed, then @ref nothing is returned
-    |@ref softfloat_or_nothing_type "*softfloat"|@ref integer, @ref float, @ref number, @ref boolean, @ref string, @ref null or @ref nothing|@ref float or @ref nothing|Accepts @ref integer, @ref float, @ref number, @ref boolean, @ref string, @ref null and converts non-float values to a float and returns the new value. If no value or @ref null is passed, then @ref nothing is returned
-    |@ref softnumber_or_nothing_type "*softnumber"|@ref integer, @ref float, @ref number, @ref boolean, @ref string, @ref null or @ref nothing|@ref number or @ref nothing|Accepts @ref integer, @ref float, @ref number, @ref boolean, @ref string, @ref null and converts non-number values to a number and returns the new value. If no value or @ref null is passed, then @ref nothing is returned
-    |@ref softbool_or_nothing_type "*softbool"|@ref integer, @ref float, @ref number, @ref boolean, @ref string, @ref null or @ref nothing|@ref boolean or @ref nothing|Accepts @ref integer, @ref float, @ref number, @ref boolean, @ref string, @ref null and converts non-boolean values to a boolean and returns the new value. If no value or @ref null is passed, then @ref nothing is returned
-    |@ref softstring_or_nothing_type "*softstring"|@ref integer, @ref float, @ref number, @ref boolean, @ref string, @ref null or @ref nothing|@ref string or @ref nothing|Accepts @ref integer, @ref float, @ref number, @ref boolean, @ref string, @ref null and converts non-string values to a string and returns the new value. If no value or @ref null is passed, then @ref nothing is returned
+    |@ref softint_or_nothing_type "*softint"|@ref integer, @ref float, @ref number, @ref boolean, @ref string, @ref date, @ref char, @ref null, or @ref nothing|@ref integer or @ref nothing|Converts the listed scalar values to @ref integer. Both @ref null and @ref nothing yield @ref nothing
+    |@ref softfloat_or_nothing_type "*softfloat"|@ref integer, @ref float, @ref number, @ref boolean, @ref string, @ref date, @ref char, @ref null, or @ref nothing|@ref float or @ref nothing|Converts the listed scalar values to @ref float. Both @ref null and @ref nothing yield @ref nothing
+    |@ref softnumber_or_nothing_type "*softnumber"|@ref integer, @ref float, @ref number, @ref boolean, @ref string, @ref date, @ref char, @ref null, or @ref nothing|@ref number or @ref nothing|Converts the listed scalar values to @ref number. Both @ref null and @ref nothing yield @ref nothing
+    |@ref softbool_or_nothing_type "*softbool"|@ref integer, @ref float, @ref number, @ref boolean, @ref string, @ref date, @ref char, @ref null, or @ref nothing|@ref boolean or @ref nothing|Converts the listed scalar values to @ref boolean. Both @ref null and @ref nothing yield @ref nothing
+    |@ref softstring_or_nothing_type "*softstring"|@ref integer, @ref float, @ref number, @ref boolean, @ref string, @ref date, @ref char, @ref null, or @ref nothing|@ref string or @ref nothing|Converts the listed scalar values to @ref string. Both @ref null and @ref nothing yield @ref nothing
     |@ref softchar_or_nothing_type "*softchar"|@ref char, @ref integer, @ref string, @ref null or @ref nothing|@ref char or @ref nothing|Accepts @ref char, @ref integer, single-codepoint @ref string, @ref null, and @ref nothing values and converts non-char values to @ref char or @ref nothing
-    |@ref softdate_or_nothing_type "*softdate"|@ref integer, @ref float, @ref number, @ref boolean, @ref string, @ref date, @ref null or @ref nothing|@ref date or @ref nothing|Accepts @ref integer, @ref float, @ref number, @ref boolean, @ref string, @ref date, and @ref null and converts non-date values to a date and returns the new value. If no value or @ref null is passed, then @ref nothing is returned
+    |@ref softdate_or_nothing_type "*softdate"|@ref integer, @ref float, @ref number, @ref boolean, @ref string, @ref date, @ref null, or @ref nothing|@ref date or @ref nothing|Converts the listed scalar values to @ref date. Both @ref null and @ref nothing yield @ref nothing
     |@ref softlist_or_nothing_type "*softlist"|all types|@ref list or @ref nothing|Accepts all types; @ref nothing and list values are returned as the same value; @ref null is returned as @ref nothing, any other type is returned as the first element of a new list
-    |@ref softlist_complex_or_nothing_type "*softlist<...>"|all types|@ref list or @ref nothing|Accepts all data types; @ref nothing and @ref null are returned as @ref nothing; a list is returned with its elements processed by the declared subtype, and any other type is returned as the first element of a new list with its element processed by the declared subtype
+    |@ref softlist_complex_or_nothing_type "*softlist<...>"|compatible non-list values, compatible lists, @ref null, or @ref nothing|@ref list or @ref nothing|Returns @ref nothing for @ref nothing or @ref null. Checks each list element against the declared type and wraps a compatible non-list value in a one-element list
     |@ref any_type "any"|any|same as received|Provides no restrictions on the type of value it receives and returns the same value, however complex type information is stripped on assignment for backwards compatibility; note that the \c any type restriction is the same as using no type restriction; to assign any type without stripping complex types, use the @ref auto_type "auto" type restriction instead
     |@ref auto_type "auto"|all data types|all data types|Provides no restrictions on the type of value it receives and returns the same value; does not strip complex types on assignment like @ref any_type "any"
 
@@ -183,7 +181,7 @@ number sub foo(number n = 2.35e40) {
 
     <b>bool Type Restriction</b>
     |!Name|!Accepts %Qore Type(s)|!Returns %Qore Type(s)|!Description
-    |\c bool|@ref boolean|@ref boolean|Restricts values to %Qore's @ref boolean type
+    |\c bool|@ref boolean, @ref char|@ref boolean|Converts @ref char values to @ref boolean
 
     @par Example
     @code{.py}
@@ -197,7 +195,7 @@ bool sub foo(bool b) {
 
     <b>string Type Restriction</b>
     |!Name|!Accepts %Qore Type(s)|!Returns %Qore Type(s)|!Description
-    |\c string|@ref string|@ref string|Restricts values to %Qore's @ref string type
+    |\c string|@ref string, @ref char|@ref string|Converts @ref char values to @ref string
 
     @par Example
     @code{.py}
@@ -314,7 +312,7 @@ hash sub foo(hash h = ("foo": "bar", "x": 2)) {
 
     <b>@ref hashdecl "hashdecl" Type Restriction</b>
     |!Name|!Accepts %Qore Type(s)|!Returns %Qore Type(s)|!Description
-    |\c hash|@ref hash "hash"&lt;<em>@ref hashdecl "hashdecl"&gt;</em>|@ref hash "hash"&lt;<em>@ref hashdecl "hashdecl"&gt;</em>&gt;|Restricts values to hashes created from the given @ref hashdecl "hashdecl"
+    |\c hash|@ref hash "hash"&lt;<em>@ref hashdecl "hashdecl"&gt;</em>|@ref hash "hash"&lt;<em>@ref hashdecl "hashdecl"&gt;</em>|Restricts values to hashes created from the given @ref hashdecl "hashdecl"
 
     The hash type takes a single @ref hashdecl "type-safe hash" name (or namespace-
     prefixed path) in angle brackets after \c "hash" which results in a type declaration
@@ -1090,8 +1088,7 @@ timeout sub foo(timeout to = 1250ms) {
 
     <b>base64binary Type Restriction</b>
     |!Name|!Accepts %Qore Type(s)|!Returns %Qore Type(s)|!Description
-    |\c base64binary|@ref string, @ref binary|@ref binary|Accepts @ref string values by converting base64-encoded \
-        strings to a binary value and returns the binary
+    |\c base64binary|@ref string, @ref binary|@ref binary|Decodes a base64-encoded string. Binary values pass through unchanged
 
     @par Example
     @code{.py}
@@ -1113,8 +1110,7 @@ base64binary sub foo(base64binary n = "qw==") {
 
     <b>hexbinary Type Restriction</b>
     |!Name|!Accepts %Qore Type(s)|!Returns %Qore Type(s)|!Description
-    |\c hexbinary|@ref string, @ref binary|@ref binary|Accepts @ref string values by converting hex strings to a \
-        binary value and returns the binary
+    |\c hexbinary|@ref string, @ref binary|@ref binary|Decodes a string of hexadecimal digits. Binary values pass through unchanged
 
     @par Example
     @code{.py}
@@ -1136,8 +1132,7 @@ binary sub foo(hexbinary n = "abcd") {
 
     <b>softbinary Type Restriction</b>
     |!Name|!Accepts %Qore Type(s)|!Returns %Qore Type(s)|!Description
-    |\c softbinary|@ref string, @ref binary|@ref binary|Accepts @ref string values and converts \
-        non-binary values to a binary directly and returns the binary
+    |\c softbinary|@ref string, @ref binary|@ref binary|Converts a string directly to binary. Binary values pass through unchanged
 
     @par Example
     @code{.py}
@@ -1157,7 +1152,7 @@ softbinary sub foo(softbinary n = "1000") {
 
     <b>softint Type Restriction</b>
     |!Name|!Accepts %Qore Type(s)|!Returns %Qore Type(s)|!Description
-    |\c softint|@ref integer, @ref float, @ref number, @ref boolean, @ref string, @ref null|@ref integer|Accepts @ref integer, @ref float, @ref number, @ref boolean, @ref string, and @ref null values and converts non-integer values to an integer and returns the integer
+    |\c softint|@ref integer, @ref float, @ref number, @ref boolean, @ref string, @ref date, @ref char|@ref integer|Converts the listed scalar values to @ref integer
 
     @par Example
     @code{.py}
@@ -1172,7 +1167,7 @@ softint sub foo(softint i = "1000") {
 
     <b>softfloat Type Restriction</b>
     |!Name|!Accepts %Qore Type(s)|!Returns %Qore Type(s)|!Description
-    |\c softfloat|@ref integer, @ref float, @ref number, @ref boolean, @ref string, @ref null|@ref float|Accepts @ref integer, @ref float, @ref number, @ref boolean, @ref string, and @ref null values and converts non-float values to a float and returns the float
+    |\c softfloat|@ref integer, @ref float, @ref number, @ref boolean, @ref string, @ref date, @ref char|@ref float|Converts the listed scalar values to @ref float
 
     @par Example
     @code{.py}
@@ -1187,7 +1182,7 @@ softfloat sub foo(softfloat f = "1000") {
 
     <b>softnumber Type Restriction</b>
     |!Name|!Accepts %Qore Type(s)|!Returns %Qore Type(s)|!Description
-    |\c softnumber|@ref integer, @ref float, @ref number, @ref boolean, @ref string, @ref null|@ref number_type|Accepts @ref integer, @ref float, @ref number, @ref boolean, @ref string, and @ref null values and converts non-number values to a number and returns the number
+    |\c softnumber|@ref integer, @ref float, @ref number, @ref boolean, @ref string, @ref date, @ref char|@ref number|Converts the listed scalar values to @ref number
 
     @par Example
     @code{.py}
@@ -1204,7 +1199,7 @@ softnumber sub foo(softnumber n = "1000") {
 
     <b>softbool Type Restriction</b>
     |!Name|!Accepts %Qore Type(s)|!Returns %Qore Type(s)|!Description
-    |\c softbool|@ref integer, @ref float, @ref number, @ref boolean, @ref string, @ref null|@ref boolean|Accepts @ref integer, @ref float, @ref number, @ref boolean, @ref string, and @ref null values and converts non-boolean values to a boolean and returns the boolean
+    |\c softbool|@ref integer, @ref float, @ref number, @ref boolean, @ref string, @ref date, @ref char|@ref boolean|Converts the listed scalar values to @ref boolean
 
     @par Example
     @code{.py}
@@ -1216,7 +1211,7 @@ softbool b = "0.5";
 
     <b>softstring Type Restriction</b>
     |!Name|!Accepts %Qore Type(s)|!Returns %Qore Type(s)|!Description
-    |\c softstring|@ref integer, @ref float, @ref number, @ref boolean, @ref string, @ref null|@ref string|Accepts @ref integer, @ref float, @ref number, @ref boolean, @ref string, and @ref null values and converts non-string values to a string and returns the string
+    |\c softstring|@ref integer, @ref float, @ref number, @ref boolean, @ref string, @ref date, @ref char|@ref string|Converts the listed scalar values to @ref string
 
     @par Example
     @code{.py}
@@ -1246,7 +1241,7 @@ char strict = from_string;
 
     <b>softdate Type Restriction</b>
     |!Name|!Accepts %Qore Type(s)|!Returns %Qore Type(s)|!Description
-    |\c softdate|@ref integer, @ref float, @ref number, @ref boolean, @ref string, @ref date, @ref null|@ref date|Accepts @ref integer, @ref float, @ref number, @ref boolean, @ref string, @ref date, and @ref null values and converts non-date values to a date and returns the date
+    |\c softdate|@ref integer, @ref float, @ref number, @ref boolean, @ref string, @ref date|@ref date|Converts the listed scalar values to @ref date
 
     @par Example
     @code{.py}
@@ -1258,7 +1253,7 @@ softdate d = "2001-10-10T20:00:05 +04:00";
 
     <b>softlist Type Restriction</b>
     |!Name|!Accepts %Qore Type(s)|!Returns %Qore Type(s)|!Description
-    |\c softlist|all data types|@ref list|Accepts all data types; @ref nothing is returned as an empty list; a list is returned unchanged, and any other type is returned as the first element of a new list
+    |\c softlist|all data types|@ref list|Returns an empty list for @ref nothing or @ref null. Keeps a list unchanged and wraps any other value in a one-element list
 
     @par Example
     @code{.py}
@@ -1273,7 +1268,7 @@ softlist sub foo(softlist l) {
 
     <b>Complex list Type Restriction</b>
     |!Name|!Accepts %Qore Type(s)|!Returns %Qore Type(s)|!Description
-    |\c softlist|all data types|@ref list|Accepts all data types; @ref nothing is returned as an empty list; a list is returned with its elements processed by the subtype declaration, and any other type is returned as the first element of a new list, also processed by the subtype declaration
+    |\c softlist&lt;...&gt;|compatible non-list values, compatible lists, @ref nothing, or @ref null for <tt>softlist&lt;auto&gt;</tt>|@ref list|Returns an empty list for @ref nothing. For @ref null, <tt>softlist&lt;auto&gt;</tt> returns an empty list and <tt>softlist&lt;int&gt;</tt> rejects the value. Checks each list element against the declared type and wraps a compatible non-list value in a one-element list
 
     The softlist type supports one type argument in angle brackets to specify the value
     type.  This results in a list where the values must always be of the declared type (see
@@ -1520,7 +1515,7 @@ reference<int> r = \i;
 
     <b>*float Type Restriction</b>
     |!Name|!Accepts %Qore Type(s)|!Returns %Qore Type(s)|!Description
-    |\c *float|@ref float, @ref null, or @ref nothing|@ref float or @ref nothing|Restricts values to @ref float and @ref nothing; if @ref null is passed then @ref nothing is returned
+    |\c *float|@ref float, @ref integer, @ref null, or @ref nothing|@ref float or @ref nothing|Converts @ref integer values to @ref float. Both @ref null and @ref nothing yield @ref nothing
 
     @par Example
     @code{.py}
@@ -1534,7 +1529,7 @@ reference<int> r = \i;
 
     <b>*number Type Restriction</b>
     |!Name|!Accepts %Qore Type(s)|!Returns %Qore Type(s)|!Description
-    |\c *number|@ref number, @ref null, or @ref nothing|@ref number or @ref nothing|Restricts values to @ref number and @ref nothing; if @ref null is passed then @ref nothing is returned
+    |\c *number|@ref number, @ref float, @ref integer, @ref null, or @ref nothing|@ref number or @ref nothing|Converts @ref float and @ref integer values to @ref number. Both @ref null and @ref nothing yield @ref nothing
 
     @par Example
     @code{.py}
@@ -1550,7 +1545,7 @@ reference<int> r = \i;
 
     <b>*bool Type Restriction</b>
     |!Name|!Accepts %Qore Type(s)|!Returns %Qore Type(s)|!Description
-    |\c *bool|@ref boolean, @ref null, or @ref nothing|@ref boolean or @ref nothing|Restricts values to @ref boolean and @ref nothing; if @ref null is passed then @ref nothing is returned
+    |\c *bool|@ref boolean, @ref char, @ref null, or @ref nothing|@ref boolean or @ref nothing|Converts @ref char values to @ref boolean. Both @ref null and @ref nothing yield @ref nothing
 
     @par Example
     @code{.py}
@@ -1564,7 +1559,7 @@ reference<int> r = \i;
 
     <b>*string Type Restriction</b>
     |!Name|!Accepts %Qore Type(s)|!Returns %Qore Type(s)|!Description
-    |\c *string|@ref string, @ref null, or @ref nothing|@ref string or @ref nothing|Restricts values to @ref string and @ref nothing; if @ref null is passed then @ref nothing is returned
+    |\c *string|@ref string, @ref char, @ref null, or @ref nothing|@ref string or @ref nothing|Converts @ref char values to @ref string. Both @ref null and @ref nothing yield @ref nothing
 
     @par Example
     @code{.py}
@@ -1662,7 +1657,7 @@ reference<int> r = \i;
 
     <b>*list Type Restriction</b>
     |!Name|!Accepts %Qore Type(s)|!Returns %Qore Type(s)|!Description
-    |\c *list|@ref list or @ref nothing|@ref list or @ref nothing|Restricts values to @ref list and @ref nothing; if @ref null is passed then @ref nothing is returned
+    |\c *list|@ref list, @ref null, or @ref nothing|@ref list or @ref nothing|Restricts values to @ref list and @ref nothing; if @ref null is passed then @ref nothing is returned
 
     @par Example
     @code{.py}
@@ -1689,7 +1684,7 @@ reference<int> r = \i;
 
     <b>*list Type Restriction</b>
     |!Name|!Accepts %Qore Type(s)|!Returns %Qore Type(s)|!Description
-    |\c *list|@ref object, @ref null, or @ref nothing|@ref object or @ref nothing|Restricts values to @ref object and @ref nothing; if @ref null is passed then @ref nothing is returned
+    |\c *object|@ref object, @ref null, or @ref nothing|@ref object or @ref nothing|Restricts values to @ref object and @ref nothing; if @ref null is passed then @ref nothing is returned
 
     @par Example
     @code{.py}
@@ -1714,9 +1709,9 @@ sub foo(*Mutex m) {
     <hr>
     @section null_or_nothing_type *null
 
-    <b>null Type Restriction</b>
+    <b>*null Type Restriction</b>
     |!Name|!Accepts %Qore Type(s)|!Returns %Qore Type(s)|!Description
-    |\c null|@ref null or @ref nothing|@ref null or @ref nothing|Restricts values to %Qore's @ref null and @ref nothing types; this type has few (if any) practical applications and has been included for completeness' sake
+    |\c *null|@ref null or @ref nothing|@ref null or @ref nothing|Restricts values to %Qore's @ref null and @ref nothing types; this type has few (if any) practical applications and has been included for completeness' sake
 
     @par Example
     @code{.py}
@@ -1725,7 +1720,7 @@ sub foo(*Mutex m) {
     @endcode
 
     <hr>
-    @section data_or_nothing_type *date
+    @section data_or_nothing_type *data
 
     <b>*data Type Restriction</b>
     |!Name|!Accepts %Qore Type(s)|!Returns %Qore Type(s)|!Description
@@ -1837,7 +1832,7 @@ foo(\i);
 
     <b>*softint Type Restriction</b>
     |!Name|!Accepts %Qore Type(s)|!Returns %Qore Type(s)|!Description
-    |\c *softint|@ref integer, @ref float, @ref number, @ref boolean, @ref string, @ref null, @ref nothing|@ref integer or @ref nothing|Accepts @ref integer, @ref float, @ref number, @ref boolean, @ref string, and @ref null values and converts non-integer values to an integer and returns the integer; also accepts @ref nothing and @ref null and returns @ref nothing
+    |\c *softint|@ref integer, @ref float, @ref number, @ref boolean, @ref string, @ref date, @ref char, @ref null, or @ref nothing|@ref integer or @ref nothing|Converts the listed scalar values to @ref integer. Both @ref null and @ref nothing yield @ref nothing
 
     @par Example
     @code{.py}
@@ -1850,7 +1845,7 @@ sub foo(*softint i) {
 
     <b>*softfloat Type Restriction</b>
     |!Name|!Accepts %Qore Type(s)|!Returns %Qore Type(s)|!Description
-    |\c *softfloat|@ref integer, @ref float, @ref number, @ref boolean, @ref string, @ref null, @ref nothing|@ref float or @ref nothing|Accepts @ref integer, @ref float, @ref number, @ref boolean, @ref string, and @ref null values and converts non-float values to a float and returns the float; also accepts @ref nothing and @ref null and returns @ref nothing
+    |\c *softfloat|@ref integer, @ref float, @ref number, @ref boolean, @ref string, @ref date, @ref char, @ref null, or @ref nothing|@ref float or @ref nothing|Converts the listed scalar values to @ref float. Both @ref null and @ref nothing yield @ref nothing
 
     @par Example
     @code{.py}
@@ -1863,7 +1858,7 @@ sub foo(*softfloat f) {
 
     <b>*softnumber Type Restriction</b>
     |!Name|!Accepts %Qore Type(s)|!Returns %Qore Type(s)|!Description
-    |\c *softnumber|@ref integer, @ref float, @ref number, @ref boolean, @ref string, @ref null, @ref nothing|@ref number or @ref nothing|Accepts @ref integer, @ref float, @ref number, @ref boolean, @ref string, and @ref null values and converts non-number values to a number and returns the number; also accepts @ref nothing and @ref null and returns @ref nothing
+    |\c *softnumber|@ref integer, @ref float, @ref number, @ref boolean, @ref string, @ref date, @ref char, @ref null, or @ref nothing|@ref number or @ref nothing|Converts the listed scalar values to @ref number. Both @ref null and @ref nothing yield @ref nothing
 
     @par Example
     @code{.py}
@@ -1878,7 +1873,7 @@ sub foo(*softnumber n) {
 
     <b>*softbool Type Restriction</b>
     |!Name|!Accepts %Qore Type(s)|!Returns %Qore Type(s)|!Description
-    |\c *softbool|@ref integer, @ref float, @ref number, @ref boolean, @ref string, @ref null, @ref nothing|@ref boolean or @ref nothing|Accepts @ref integer, @ref float, @ref number, @ref boolean, @ref string, and @ref null values and converts non-boolean values to a boolean and returns the boolean; also accepts @ref nothing and @ref null and returns @ref nothing
+    |\c *softbool|@ref integer, @ref float, @ref number, @ref boolean, @ref string, @ref date, @ref char, @ref null, or @ref nothing|@ref boolean or @ref nothing|Converts the listed scalar values to @ref boolean. Both @ref null and @ref nothing yield @ref nothing
 
     @par Example
     @code{.py}
@@ -1891,7 +1886,7 @@ sub foo(*softbool b) {
 
     <b>*softstring Type Restriction</b>
     |!Name|!Accepts %Qore Type(s)|!Returns %Qore Type(s)|!Description
-    |\c *softstring|@ref integer, @ref float, @ref number, @ref boolean, @ref string, @ref null, @ref nothing|@ref string or @ref nothing|Accepts @ref integer, @ref float, @ref number, @ref boolean, @ref string, and @ref null values and converts non-string values to a string and returns the string; also accepts @ref nothing and returns @ref nothing
+    |\c *softstring|@ref integer, @ref float, @ref number, @ref boolean, @ref string, @ref date, @ref char, @ref null, or @ref nothing|@ref string or @ref nothing|Converts the listed scalar values to @ref string. Both @ref null and @ref nothing yield @ref nothing
 
     @par Example
     @code{.py}
@@ -1922,7 +1917,7 @@ sub setMarker(*softchar marker) {
 
     <b>*softdate Type Restriction</b>
     |!Name|!Accepts %Qore Type(s)|!Returns %Qore Type(s)|!Description
-    |\c *softdate|@ref integer, @ref float, @ref number, @ref boolean, @ref string, @ref date, @ref null, @ref nothing|@ref string or @ref nothing|Accepts @ref integer, @ref float, @ref number, @ref boolean, @ref string, @ref date, and @ref null values and converts non-date values to a date and returns the date; also accepts @ref nothing and @ref null and returns @ref nothing
+    |\c *softdate|@ref integer, @ref float, @ref number, @ref boolean, @ref string, @ref date, @ref null, or @ref nothing|@ref date or @ref nothing|Converts the listed scalar values to @ref date. Both @ref null and @ref nothing yield @ref nothing
 
     @par Example
     @code{.py}
@@ -1939,14 +1934,14 @@ sub foo(*softdate d) {
 
     @par Example
     @code{.py}
-*softlist d = v;
+*softlist d = 2;  # wraps the integer in a list
     @endcode
 
     @subsection softlist_complex_or_nothing_type *softlist<...>
 
     <b>Complex Softlist or Nothing Type Restriction</b>
     |!Name|!Accepts %Qore Type(s)|!Returns %Qore Type(s)|!Description
-    |\c *softlist|all data types|@ref list or @ref nothing|Accepts all data types; @ref nothing and @ref null are returned as @ref nothing; a list is returned with its elements processed by the declared subtype, and any other type is returned as the first element of a new list with its element processed by the declared subtype
+    |\c *softlist&lt;...&gt;|compatible non-list values, compatible lists, @ref null, or @ref nothing|@ref list or @ref nothing|Returns @ref nothing for @ref nothing or @ref null. Checks each list element against the declared type and wraps a compatible non-list value in a one-element list
 
     @par Example
     @code{.py}
@@ -2288,9 +2283,9 @@ union<int, string> sub getValue(bool useInt) {
     <tt>union\<softlist, data\></tt>, which \c softlist would otherwise wrap in a list).  A value whose type is not the type of a member is converted
     by the first member in the source declaration that accepts it (ex: an \c int for
     <tt>union\<float, number\></tt> becomes a \c float, a \c list<int> for
-    <tt>union\<list\<float\>, list\<number\>\></tt> becomes a \c list<float>, and a value of a type that a soft
-    member converts, such as a string for <tt>union\<softint, softfloat\></tt>, is converted by the first soft
-    member).  A @ref cast "cast" to a union follows the same rule: <tt>cast\<union\<float, int\>\>(1)</tt> gives the
+    <tt>union\<list\<float\>, list\<number\>\></tt> becomes a \c list<float>, and the string <tt>"42"</tt> for
+    <tt>union\<softint, bool\></tt> becomes the \c int \c 42).
+    A @ref cast "cast" to a union follows the same rule: <tt>cast\<union\<float, int\>\>(1)</tt> gives the
     \c int \c 1, and
     <tt>cast\<union\<int, float\>\>(1.5)</tt> the \c float \c 1.5.
 

@@ -220,6 +220,8 @@ public class AsyncApiOperationDataProvider inherits AsyncApiDataProviderBase, Da
     #! Starts observing inbound messages for receive operations
     /** If a subscription is already registered but the transport is disconnected (for example after connection loss),
         reconnects the transport while keeping the existing subscription handle.
+
+        @throw TRANSPORT-ERROR no transport is configured for this receive operation
     */
     observersReady() {
         if (!isClientReceive()) {
@@ -569,6 +571,11 @@ public class AsyncApiOperationDataProvider inherits AsyncApiDataProviderBase, Da
     }
 
     #! Validates and sends an outbound operation message through the configured transport
+    /** @param msg the outbound message to send
+        @param options optional send options
+
+        @throw TRANSPORT-ERROR no transport is configured
+    */
     private sendOperationMessage(auto msg, *hash<auto> options) {
         checkTransport();
 

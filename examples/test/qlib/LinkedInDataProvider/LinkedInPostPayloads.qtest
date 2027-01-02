@@ -1,0 +1,47 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+%modern
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires LinkedInDataProvider
+%requires QUnit
+
+%exec-class LinkedInPostPayloadsTest
+
+public class LinkedInPostPayloadsTest inherits QUnit::Test {
+    constructor() : Test("LinkedInPostPayloadsTest", "1.0") {
+        addTestCase("Apply post defaults and explicit distribution choices", \body());
+        addTestCase("Map nested media and skip malformed variants", \content());
+        set_return_value(main());
+    }
+
+    body() {
+        hash<auto> body = LinkedInPostUtil::buildPostBody({"commentary": "Update"}, "author");
+        assertEq("author", body.author);
+        assertEq("Update", body.commentary);
+        assertEq("PUBLIC", body.visibility);
+        assertEq("PUBLISHED", body.lifecycleState);
+        assertFalse(body.isReshareDisabledByAuthor);
+        assertEq({"feedDistribution": "MAIN_FEED", "targetEntities": (), "thirdPartyDistributionChannels": ()},
+            body.distribution);
+        body = LinkedInPostUtil::buildPostBody({"visibility": "CONNECTIONS", "disable_resharing": True,
+            "feed_distribution": "NONE"}, "person");
+        assertEq("CONNECTIONS", body.visibility);
+        assertTrue(body.isReshareDisabledByAuthor);
+        assertEq("NONE", body.distribution.feedDistribution);
+    }
+
+    content() {
+        hash<auto> output = LinkedInUtil::normalizePostContent({
+            "article": {"source": "article", "title": "Title"},
+            "media": {"id": "m", "altText": "caption"},
+            "multiImage": {"images": ({"id": "a", "altText": "A"}, {"id": "b", "altText": "B"})}});
+        assertEq("article", output.article.source);
+        assertEq("Title", output.article.title);
+        assertEq("caption", output.media.alt_text);
+        assertEq(({"id": "a", "alt_text": "A"}, {"id": "b", "alt_text": "B"}), output.multi_image);
+        assertEq({}, LinkedInUtil::normalizePostContent({"article": 1, "media": (), "multiImage": {"images": 1}}));
+    }
+}

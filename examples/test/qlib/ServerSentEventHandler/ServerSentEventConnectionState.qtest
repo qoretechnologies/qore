@@ -1,0 +1,99 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+%modern
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+%requires ServerSentEventHandler
+%requires DataProvider
+%requires HttpServerAsyncIo
+%requires AsyncApi
+%requires json
+
+%exec-class ServerSentEventConnectionStateTest
+
+class ServerSentEventConnectionStateTest inherits QUnit::Test {
+    constructor() : QUnit::Test("ServerSentEventConnectionStateTest", "1.0", \ARGV) {
+        addTestCase("replace HTTP/1 poll operation and adapter", \pollTest());
+        addTestCase("clear all validation settings", \validatorTest());
+        addTestCase("JSON and default serialization", \serializationTest());
+        addTestCase("snapshot frames in order and end of stream", \queueTest());
+        addTestCase("invalid fields leave no partial frame", \invalidTest());
+        set_return_value(main());
+    }
+
+    pollTest() {
+        ServerSentEventHandler h();
+        Socket sock();
+        ServerSentEventConnection c(h, sock, {}, {}, "a");
+        HttpSseStreamPollOperation first(sock);
+        HttpSseStreamPollOperation second(sock);
+        assertEq(NOTHING, c.getAsyncPollOp());
+        assertEq(NOTHING, c.getAsyncSseConnection());
+        c.setAsyncPollOp(first);
+        assertTrue(c.getAsyncPollOp() === first);
+        auto adapter = c.getAsyncSseConnection();
+        assertTrue(exists adapter);
+        c.setAsyncPollOp(second);
+        assertTrue(c.getAsyncPollOp() === second);
+        assertTrue(c.getAsyncSseConnection() !== adapter);
+    }
+
+    validatorTest() {
+        ServerSentEventHandler h();
+        Socket sock();
+        ServerSentEventConnection c(h, sock, {}, {}, "a");
+        AsyncApi3Schema schema("inline", {"asyncapi": "3.0.0", "info": {"title": "events", "version": "1.0.0"},
+            "channels": {}, "operations": {}});
+        c.setAsyncApiValidator(schema, "events", "server");
+        assertTrue(c.getAsyncApiValidator() === schema);
+        assertEq("events", c.getAsyncApiChannel());
+        assertTrue(exists c.getAsyncApiPerspective());
+        c.clearAsyncApiValidator();
+        assertEq(NOTHING, c.getAsyncApiValidator());
+        assertEq(NOTHING, c.getAsyncApiChannel());
+        assertEq(NOTHING, c.getAsyncApiPerspective());
+        c.clearAsyncApiValidator();
+    }
+
+    serializationTest() {
+        ServerSentEventHandler h();
+        string value = "a\r\n\"b\"\nc";
+        assertEq("a\\r\\n\"b\"\\nc", h.serializeDefault(value));
+        assertEq("", h.serializeDefault(""));
+        assertEq("42", h.serializeDefault(42));
+        assertEq("\"a\\r\\n\\\"b\\\"\\nc\"", h.serializeJson(value));
+        assertEq("\"\"", h.serializeJson(""));
+        assertEq("false", h.serializeJson(False));
+        hash<auto> record = {"values": (1, 2), "text": value};
+        assertEq(record, parse_json(h.serializeJson(record)));
+    }
+
+    queueTest() {
+        Observable source();
+        SseObservableBridge bridge(source, {"serialization": "none"});
+        on_exit bridge.stop();
+        bridge.pushMessage(<SseMessageInfo>{"id": "id", "event": "test", "retry": 42,
+            "data": "a\nb", "comment": "one\ntwo"});
+        bridge.pushMessage(<SseMessageInfo>{"id": "", "data": "last"});
+        bridge.close();
+        bridge.pushMessage(<SseMessageInfo>{"data": "too late"});
+        assertEq("event: test\nid: id\nretry: 42\n: one\n: two\ndata: a\ndata: b\n\n", bridge.nextChunk());
+        assertEq("id: \ndata: last\n\n", bridge.nextChunk());
+        assertEq(NOTHING, bridge.nextChunk());
+    }
+
+    invalidTest() {
+        Observable source();
+        SseObservableBridge bridge(source);
+        on_exit bridge.stop();
+        assertThrows("SSE-EVENT-ERROR", \bridge.pushMessage(), (<SseMessageInfo>{"event": "bad\nline"},));
+        assertThrows("SSE-EVENT-ERROR", \bridge.pushMessage(), (<SseMessageInfo>{"id": "bad\rline"},));
+        assertThrows("SSE-EVENT-ERROR", \bridge.pushMessage(), (<SseMessageInfo>{"retry": -1},));
+        bridge.pushMessage(<SseMessageInfo>{"data": "ok\nagain"});
+        bridge.close();
+        assertEq("data: \"ok\\nagain\"\n\n", bridge.nextChunk());
+        assertEq(NOTHING, bridge.nextChunk());
+    }
+}

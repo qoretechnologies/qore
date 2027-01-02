@@ -186,6 +186,10 @@ public class JotformSubmissionDataProvider inherits JotformDataProviderBase {
 
         @return the number of records updated (0 or 1)
 
+        @throw JOTFORM-UPDATE-ERROR if a field in \a set has value @ref nothing or @ref NULL
+        @throw WHERE-ERROR if \a where_cond cannot be evaluated
+        @throw JOTFORM-ERROR if the service returns a submission with a different ID
+
         @note When \a where_cond is given, the submission is fetched and checked client-side before sending the update;
         the submission may change on the server between reading and updating. A condition that cannot be evaluated is
         refused with \c WHERE-ERROR before any request is made (see

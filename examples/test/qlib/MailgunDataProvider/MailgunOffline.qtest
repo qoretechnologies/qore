@@ -1,0 +1,40 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+%modern
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+%requires DataProvider
+%requires MailgunDataProvider
+%exec-class MailgunOfflineTest
+
+# Exercise the domain accessor without creating a client.
+class DomainProvider inherits MailgunDataProviderBase {
+    constructor(*string domain) : MailgunDataProviderBase() {
+        api_domain = domain;
+    }
+
+    string getName() {
+        return "domain";
+    }
+
+    private hash<DataProviderInfo> getStaticInfoImpl() {
+        return <DataProviderInfo>{"name": getName()};
+    }
+}
+
+class MailgunOfflineTest inherits QUnit::Test {
+    constructor() : QUnit::Test("MailgunOffline", "1.0", \ARGV) {
+        addTestCase("API domain belongs to the provider", \domainTest());
+        set_return_value(main());
+    }
+
+    domainTest() {
+        DomainProvider unset();
+        DomainProvider named("example.invalid");
+        assertEq("example.invalid", named.getApiDomain());
+        assertEq(NOTHING, unset.getApiDomain());
+        assertEq("", new DomainProvider("").getApiDomain());
+    }
+}

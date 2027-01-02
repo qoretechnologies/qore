@@ -1,0 +1,110 @@
+#!/usr/bin/env qore
+# test-platform: macos - event stream sockets and cleanup of a dropped thread
+# Copyright 2026 Qore Technologies, s.r.o.
+
+%modern
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+%requires HttpClientIo
+%requires AsyncApi
+%requires HttpClientStreamingIo
+%requires ServerSentEventClient
+
+%exec-class ServerSentEventClientStateTest
+
+class ServerSentEventClientStateTest inherits QUnit::Test {
+    constructor() : Test("ServerSentEventClientState", "1.0") {
+        addTestCase("async copy keeps serialization and has independent validation", \clients());
+        addTestCase("clear observable validation before streaming", \observable());
+        addTestCase("event template overlays preserve defaults", \templates());
+        addTestCase("dropping the event worker ends the stream", \dropped());
+        set_return_value(main());
+    }
+
+    private checkClear(object target) {
+        AsyncApi3Schema schema("events", {"asyncapi":"3.0.0", "info":{"title":"events", "version":"1"}}, NOTHING);
+        target.clearAsyncApiValidator();
+        target.setAsyncApiValidator(schema, "events");
+        assertEq(schema, target.getAsyncApiValidator());
+        assertEq("events", target.getAsyncApiChannel());
+        target.clearAsyncApiValidator();
+        assertEq(NOTHING, target.getAsyncApiValidator());
+        assertEq(NOTHING, target.getAsyncApiChannel());
+        target.clearAsyncApiValidator();
+    }
+
+    private clients() {
+        ServerSentEventClient client({"url":"sse://127.0.0.1", "data":"json"});
+        assertEq(SseSchemes, client.getSchemes());
+        assertTrue(client.getSchemes().hasKey("sse"));
+        ServerSentEventClientIo other = client.createAsyncClient();
+        assertEq("json", other.getSerialization());
+        assertEq("http://127.0.0.1", other.getUrl());
+        AsyncApi3Schema schema("copy", {"asyncapi":"3.0.0", "info":{"title":"copy", "version":"1"}}, NOTHING);
+        client.setAsyncApiValidator(schema, "source");
+        checkClear(other);
+        assertEq("source", client.getAsyncApiChannel());
+        assertEq(schema, client.getAsyncApiValidator());
+        checkClear(client);
+    }
+
+    private observable() {
+        HttpClientConnectionManager mgr();
+        on_exit mgr.closeAll();
+        SseObservable stream(mgr, "http://127.0.0.1", "GET", "/events", NOTHING, NOTHING, NOTHING);
+        checkClear(stream);
+    }
+
+    # SseIoThreadRef is private to the module. Dropping the uncalled closure
+    # runs its destructor, the public client's path to eventThreadNotRun().
+    private dropped() {
+        Socket listener();
+        on_exit listener.close();
+        listener.bindINET("127.0.0.1", "0");
+        listener.listen();
+        Queue workers();
+        ServerSentEventClientIo client({
+            "url": "sse://127.0.0.1:" + listener.getSocketInfo().port,
+            "start_thread": int sub (code<nothing()> worker) {
+                workers.push(worker);
+                return 1;
+            },
+        });
+        Counter serving(1);
+        Queue done();
+        background serve(listener, done, serving);
+        on_exit {
+            done.push(True);
+            serving.waitForZero(10s);
+        }
+        client.connect();
+        {
+            *code worker = workers.get(5s);
+            assertTrue(exists worker);
+            assertTrue(client.isOpen());
+            remove worker;
+        }
+        assertFalse(client.isOpen());
+        assertFalse(client.isReconnecting());
+        client.disconnect();
+        done.push(True);
+        assertEq(0, serving.waitForZero(10s));
+    }
+
+    private static serve(Socket listener, Queue done, Counter serving) {
+        on_exit serving.dec();
+        Socket peer = listener.accept(5s);
+        on_exit peer.close();
+        peer.readHTTPHeader(5s);
+        peer.send("HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\n\r\n: ready\n\n");
+        done.get(10s);
+    }
+
+    private templates() {
+        hash<auto> template = {"data":"json"};
+        assertEq(template, ServerSentEventClientDataProviderBase::getOptionsFromTemplate(template));
+        assertEq({"data":"none"},
+            ServerSentEventClientDataProviderBase::getOptionsFromTemplate(template, {"data":"none"}));
+        assertEq("json", template.data);
+    }
+}

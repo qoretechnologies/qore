@@ -1307,17 +1307,17 @@ public class AbstractDataProviderRecordIterator<RecT> [legacy_raw] inherits Abst
                     || !elem.value.hasKey("op") || elem.value.op.typeCode() != NT_STRING) {
                 continue;
             }
-            *AbstractDataProviderType type = record_type{elem.key} ? record_type{elem.key}.getType() : NOTHING;
-            if (type && type.getFields(){"op"}) {
+            # As in matchGeneric(), a field's own "op" member denotes literal data only without "arg".
+            if (!elem.value.hasKey("arg") && record_type{elem.key}
+                    && record_type{elem.key}.getType().getFields(){"op"}) {
                 continue;
             }
-            AbstractDataProviderRecordIterator::checkGenericOperator(elem.key, elem.value, type, False);
+            AbstractDataProviderRecordIterator::checkGenericOperator(elem.key, elem.value, False);
         }
     }
 
     #! Validates an operator hash for a field in a generic where condition
-    private static checkGenericOperator(string field, hash<auto> cmd, *AbstractDataProviderType type,
-            bool require_operator) {
+    private static checkGenericOperator(string field, hash<auto> cmd, bool require_operator) {
         *hash<auto> op = DefaultGenericSearchOpMap{cmd.op} ?? DefaultGenericSearchOpMap{OperatorAliasMap{cmd.op}};
         if (!cmd.hasKey("arg")) {
             if (op || require_operator) {
@@ -1336,7 +1336,7 @@ public class AbstractDataProviderRecordIterator<RecT> [legacy_raw] inherits Abst
                 throw "WHERE-ERROR", sprintf("field %y: the argument of operator %y must be another operator; got "
                     "type %y", field, cmd.op, cmd.arg.type());
             }
-            AbstractDataProviderRecordIterator::checkGenericOperator(field, cmd.arg, type, True);
+            AbstractDataProviderRecordIterator::checkGenericOperator(field, cmd.arg, True);
         }
     }
 

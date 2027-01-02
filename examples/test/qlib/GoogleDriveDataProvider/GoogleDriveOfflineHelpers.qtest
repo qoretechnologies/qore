@@ -1,0 +1,118 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+%modern
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+%requires GoogleDriveDataProvider
+
+%exec-class GoogleDriveOfflineHelpers
+
+hashdecl SyntheticResponse {
+    hash<auto> body;
+}
+
+class GoogleDriveOfflineHelpers inherits QUnit::Test {
+    constructor() : Test("GoogleDrive offline helpers", "1.0") {
+        addTestCase("translated errors preserve typed response details", \translatedErrors());
+        addTestCase("inclusive acknowledgements and missing or inconsistent ranges", \ranges());
+        addTestCase("explicit and inferred media types", \mime());
+        addTestCase("encoding conversion and invalid query text", \query());
+        addTestCase("revision dates, byte counts and absent metadata", \revision());
+        addTestCase("poll results preserve binary and text bytes", \bytes());
+        set_return_value(main());
+    }
+
+    private checkError(auto arg, string reason) {
+        try {
+            throw "LOCAL-ERROR", "failed", arg;
+        } catch (hash<ExceptionInfo> ex) {
+            try {
+                GoogleDriveDataProviderBase::throwDriveError(ex, "GET", "/items");
+            } catch (hash<ExceptionInfo> translated) {
+                assertEq("GOOGLE-DRIVE-ERROR", translated.err);
+                assertEq("GET /items failed: " + reason, translated.desc);
+                assertEq(arg, translated.arg);
+                return;
+            }
+        }
+        fail("expected a translated provider error");
+    }
+
+    private translatedErrors() {
+        hash<SyntheticResponse> resp = <SyntheticResponse>{"body": {"error": {
+            "message": "file missing", "errors": ({"reason": "gone"},), "status": "NOT_FOUND",
+        }}};
+        checkError(resp, "gone: file missing");
+        checkError({"response-body": {"error": {"message": "bad name", "status": "INVALID"}},
+            "body": resp.body}, "INVALID: bad name");
+        checkError({"body": {"error": {"message": "missing"}}}, "missing");
+        checkError("plain", "LOCAL-ERROR: failed");
+        checkError({}, "LOCAL-ERROR: failed");
+        auto plain = GoogleDriveDataProviderBase::getErrorArg(resp);
+        assertEq(resp.body, plain.body);
+        assertNothing(plain."response-body");
+        assertNothing(GoogleDriveDataProviderBase::getErrorArg("text"));
+        assertNothing(GoogleDriveDataProviderBase::getErrorArg(NOTHING));
+    }
+
+    private ranges() {
+        assertEq(0, GoogleDriveDataProviderBase::getAcknowledgedEnd({}, 0, 8));
+        assertEq(1, GoogleDriveDataProviderBase::getAcknowledgedEnd({"headers": {"range": "bytes=0-0"}}, 0, 8));
+        foreach int ack in (4, 6, 8) {
+            assertEq(ack, GoogleDriveDataProviderBase::getAcknowledgedEnd(
+                {"headers": {"Range": sprintf("0-%d", ack - 1)}}, 4, 8));
+        }
+        assertThrows("GOOGLE-DRIVE-ERROR", \GoogleDriveDataProviderBase::getAcknowledgedEnd(), ({}, 4, 8));
+        foreach string range in ("bytes=1-4", "0-x", "0-2", "0-8", "0-4,6-7", "bytes=0-4\n") {
+            assertThrows("GOOGLE-DRIVE-ERROR", \GoogleDriveDataProviderBase::getAcknowledgedEnd(),
+                ({"headers": {"range": range}}, 4, 8));
+        }
+    }
+
+    private mime() {
+        GoogleDriveDataProviderBase::checkMimeType("text/plain; charset=UTF-8");
+        GoogleDriveDataProviderBase::checkMimeType("application/vnd.example+json");
+        foreach string bad in ("", "text", "a/", "text /plain", "image/png\r\nextra") {
+            assertThrows("PART-ERROR", \GoogleDriveDataProviderBase::checkMimeType(), (bad,));
+        }
+        assertEq("text/plain", GoogleDriveDataProviderBase::getMimeType({"mime_type": "text/plain"}, "a.pdf"));
+        assertEq("application/pdf", GoogleDriveDataProviderBase::getMimeType({"mime_type": "auto"}, "a.pdf"));
+        assertEq("application/octet-stream", GoogleDriveDataProviderBase::getMimeType({}, "noextension"));
+    }
+
+    private query() {
+        string latin = convert_encoding("café", "ISO-8859-1");
+        string result = GoogleDriveListFilesDataProvider::checkQueryString(latin);
+        assertEq("UTF-8", result.encoding());
+        assertEq("café", result);
+        assertEq("", GoogleDriveListFilesDataProvider::checkQueryString(""));
+        string bad = force_encoding(<ff>.toString("ISO-8859-1"), "UTF-8");
+        foreach string val in (bad, "a" + chr(0) + "b") {
+            assertThrows("VALUE-ERROR", \GoogleDriveListFilesDataProvider::checkQueryString(), (val,));
+        }
+    }
+
+    private revision() {
+        hash<auto> r = GoogleDriveListRevisionsDataProvider::getRevisionInfo({
+            "id": "r1", "modifiedTime": "2024-01-02T03:04:05Z", "size": "4294967297",
+            "mimeType": "text/plain", "originalFilename": "a.txt", "keepForever": True,
+        });
+        assertEq({"id": "r1", "modified": 2024-01-02T03:04:05Z, "size": 4294967297,
+            "mime_type": "text/plain", "original_filename": "a.txt", "keep_forever": True}, r);
+        r = GoogleDriveListRevisionsDataProvider::getRevisionInfo({"id": "r2"});
+        assertNothing(r.modified);
+        assertNothing(r.size);
+        assertFalse(r.keep_forever);
+        assertEq(0, GoogleDriveListRevisionsDataProvider::getRevisionInfo({"size": "0"}).size);
+    }
+
+    private bytes() {
+        assertEq(<00ff>, GoogleDrivePollOperation::forceBinary(<00ff>));
+        assertEq(<c3a9>, GoogleDrivePollOperation::forceBinary("é"));
+        assertEq(<3432>, GoogleDrivePollOperation::forceBinary(42));
+        assertEq(binary(), GoogleDrivePollOperation::forceBinary(NOTHING));
+    }
+}

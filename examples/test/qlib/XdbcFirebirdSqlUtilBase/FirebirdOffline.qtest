@@ -1,0 +1,131 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+%modern
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+%requires SqlUtil
+%requires ../SqlUtil/ListValueTables.qm
+%requires DataProvider
+%requires XdbcFirebirdSqlUtilBase
+
+%exec-class FirebirdOfflineTest
+
+class FirebirdOfflineTest inherits QUnit::Test {
+    constructor() : QUnit::Test("FirebirdOfflineTest", "1.0", \ARGV) {
+        addTestCase("column nullability, type and default transitions", \columnTest());
+        addTestCase("referential actions and dependent constraint DDL", \constraintTest());
+        addTestCase("dialect capabilities and substring binds", \operatorTest());
+        addTestCase("exact numeric values and field references", \numericTest());
+        addTestCase("version and character width dependent casts", \castTest());
+        addTestCase("bound expressions and duration arithmetic", \expressionTest());
+        set_return_value(main());
+    }
+
+    private static ListValueDatasource source(string version = "5.0.4", int width = 4) {
+        return new ListValueDatasource("jdbcFirebird", 0, {"bpc": width, "version": version});
+    }
+
+    columnTest() {
+        XdbcFirebirdTable t(source(), "orders");
+        XdbcFirebirdColumn required("qty", "integer", "int", 0, False, "1");
+        XdbcFirebirdColumn optional("qty", "bigint", "int", 0, True);
+        assertEq("qty", required.getDdlName("qty"));
+        assertEq("\"select\"", required.getDdlName("select"));
+        assertEq("\"A\"\"B\"", required.getDdlName("a\"b"));
+        assertEq((), required.getModifySqlImpl(t, required));
+        assertEq(("alter table orders alter qty set not null", "alter table orders alter qty type integer",
+            "alter table orders alter qty set default 1"), optional.getModifySqlImpl(t, required));
+        assertEq(("alter table orders alter qty drop not null", "alter table orders alter qty type bigint",
+            "alter table orders alter qty drop default"), required.getModifySqlImpl(t, optional));
+    }
+
+    constraintTest() {
+        ListValueDatasource ds = source();
+        XdbcFirebirdColumn id("id", "integer", "int", 0, False);
+        XdbcFirebirdUniqueConstraint u("uq", {"id": id});
+        assertEq({"disable": (), "enable": ()}, u.getDisableReenableSql(ds, "orders"));
+        ForeignConstraintTarget target("orders", new Columns({"id": id}));
+        Columns cols({"parent_id": new XdbcFirebirdColumn("parent_id", "integer", "int", 0, True)});
+        XdbcFirebirdForeignConstraint fk("fk", cols, target, FK_CASCADE, FK_SET_NULL);
+        string body = " foreign key (parent_id) references orders (id) on delete cascade on update set null";
+        assertEq("add constraint \"FK NAME\"" + body, fk.getAddSql("fk name", "lines"));
+        u.addSourceConstraint("lines", fk);
+        assertEq({"disable": ("alter table lines drop constraint fk",),
+            "enable": ("alter table lines add constraint fk" + body,)}, u.getDisableReenableSql(ds, "orders"));
+        fk.on_update = FK_RESTRICT;
+        assertThrows("FOREIGN-CONSTRAINT-ERROR", \fk.getAddSql(), ("fk", "lines"));
+    }
+
+    operatorTest() {
+        ListValueDatasource ds = source();
+        XdbcFirebirdDatabase db(ds);
+        assertTrue(db.requiresScale());
+        assertEq(18, db.getMaximumPrecision());
+        XdbcFirebirdTable t(ds, "orders");
+        assertFalse(t.hasReturningImpl());
+        hash<QueryInfo> info = <QueryInfo>{"table": t, "args": ()};
+        auto op = t.getWhereOperatorMap(){OP_SUBSTR}.code;
+        assertEq("substring(s from cast(%v as integer) for cast(%v as integer)) = %v", op(\info, "s", (2, 3, "abc")));
+        assertEq("substring(s from cast(%v as integer)) = %v", op(\info, "s", (4, NOTHING, "xyz")));
+        assertEq((2, 3, "abc", 4, "xyz"), info.args);
+    }
+
+    numericTest() {
+        XdbcFirebirdTable t(source(), "orders");
+        t.setupTable({"columns": {"qty": {"qore_type": "integer"}, "s": {"qore_type": "string", "size": 20}}});
+        hash<QueryInfo> info = <QueryInfo>{"table": t, "args": (), "join_map": {"o": t}};
+        foreach string nt in (("INTEGER", "int128", "decimal", "Numeric", "smallint", "bigint", "int")) {
+            assertTrue(t.isExactNumericColumn(new XdbcFirebirdColumn("n", nt, "int", 0, True)));
+        }
+        assertFalse(t.isExactNumericColumn(new XdbcFirebirdColumn("n", "double precision", "float", 0, True)));
+        assertTrue(t.isExactNumericArg(info, 0));
+        assertTrue(t.isExactNumericArg(info, 1.25n));
+        assertFalse(t.isExactNumericArg(info, 1.25));
+        assertEq(NOTHING, t.isExactNumericArg(info, NULL));
+        assertTrue(t.isExactNumericArg(info, <DataProviderFieldReference>{"field": "qty"}));
+        assertFalse(t.isExactNumericArg(info, <DataProviderFieldReference>{"field": "o.s"}));
+        assertEq(NOTHING, t.isExactNumericArg(info, <DataProviderFieldReference>{"field": "missing.qty"}));
+    }
+
+    castTest() {
+        XdbcFirebirdTable t(source(), "orders");
+        XdbcFirebirdTable old(source("3.0.12", 1), "orders");
+        assertEq("avg(cast(qty as decfloat(34)))", t.getAvgSql("qty", True));
+        assertEq("avg(cast(qty as double precision))", old.getAvgSql("qty", True));
+        assertEq("avg(qty)", t.getAvgSql("qty", False));
+        assertEq("avg(qty)", t.getAvgSql("qty", NOTHING));
+        assertEq("cast (x as numeric(10,2))", t.getCastSql("x", "number", 10, 2));
+        assertEq("cast (x as varchar(8191))", t.getCastSql("x", "string", NOTHING, NOTHING));
+        assertEq("cast (x as varchar(32765))", old.getCastSql("x", "string", NOTHING, NOTHING));
+        assertEq("cast (x as varchar(20))", XdbcFirebirdTable::getCastSql("x", "string", 20, NOTHING,
+            int sub () { throw "UNEXPECTED-WIDTH", "size already supplied"; }));
+        assertThrows("OPERATOR-ERROR", \t.getCastSql(), ("x", "invalid type!", NOTHING, NOTHING));
+    }
+
+    expressionTest() {
+        XdbcFirebirdTable t(source(), "orders");
+        hash<QueryInfo> info = <QueryInfo>{"table": t, "args": ()};
+        auto fallback = string sub (reference<hash<QueryInfo>> i, int role, list<auto> args) {
+            return sprintf("fallback(%d, %d)", role, args.size());
+        };
+        auto type = AbstractDataProviderTypeMap."int";
+        assertEq("cast(%v as bigint)", t.getExpressionArg(\info, 0, 42, type));
+        assertEq(SQL_EXPR_SIMPLE, info.last_expr_kind);
+        assertEq("fallback(1, 2)", t.getDateArithmeticSql(\info, 1, (1, 2), False, fallback));
+        date stamp = 2026-01-01Z;
+        assertEq("dateadd(1 hour to dateadd(2 day to cast(%v as timestamp)))",
+            t.getDateArithmeticSql(\info, 0, (stamp, 2D, 1h), False, fallback));
+        assertEq("dateadd(-(2) day to cast(%v as timestamp))",
+            t.getDateArithmeticSql(\info, 0, (stamp, 2D), True, fallback));
+        assertThrows("SQLUTIL-EXPRESSION-NOT-PUSHDOWNABLE", sub () { t.getExpressionArg(\info, 0, 1D, type); });
+        assertThrows("SQLUTIL-EXPRESSION-NOT-PUSHDOWNABLE", sub () {
+            t.getDateArithmeticSql(\info, 0, (1D, stamp), True, fallback);
+        });
+        assertThrows("SQLUTIL-EXPRESSION-NOT-PUSHDOWNABLE", sub () {
+            t.getDateArithmeticSql(\info, 0, (1D, 2D), False, fallback);
+        });
+        assertEq((42, stamp, stamp), info.args);
+    }
+}

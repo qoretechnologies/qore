@@ -131,6 +131,7 @@ public class PlanningAgentStrategy inherits AbstractAgentStrategy {
         # Phase 2: Execution — execute each sub-task with SimpleAgentStrategy
         list<hash<auto>> subtask_results = ();
         foreach hash<auto> subtask in (subtasks) {
+            int sub_budget = remainingTokenBudget();
             emitEvent(<AgentEvent>{
                 "event_type": "tool_dispatched",
                 "strategy": "planning",
@@ -142,7 +143,7 @@ public class PlanningAgentStrategy inherits AbstractAgentStrategy {
             SimpleAgentStrategy executor(llm, {
                 "max_iterations": max_iterations_per_subtask,
                 "parallel_dispatch": parallel_dispatch,
-                "token_budget": 0,
+                "token_budget": sub_budget,
                 "event_callback": event_callback,
             });
 

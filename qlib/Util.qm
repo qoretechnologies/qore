@@ -589,7 +589,7 @@ public hashdecl UriQueryInfo {
         detected and applied before URL-decoding keys and values, so encoded separators such as \c "%26", \c "%3D", and
         \c "%3B" are treated as data.
 
-        @note Only present if a "?" character is present in the input)
+        @note Only present if a "?" character is present in the input
     */
     *hash<auto> params;
 
@@ -869,20 +869,20 @@ public string sub get_bit_string(int i, *int min_bits) {
     return str;
 }
 
-#! Returns a size in bytes from a string where "1M" = 1048576 and so forth
+#! Returns a size in bytes from a string where "1MiB" = 1048576, "1M" = 1000000 (or 1048576 if \a use_binary is @ref True), and so forth
 /** @param str the input string to parse
-    @param use_binary if @ref True then base-2-based values are always assumed (i.e. "1 KB" = 1024 bytes and so
+    @param use_binary if @ref True then base-2-based values are always assumed (i.e. "1K" and "1 KB" = 1024 bytes and so
     forth)
 
     @return the size in bytes
 
     Known suffixes:
-    - \c K, KiB = one Kibibyte (1024 bytes)
-    - \c M, MiB = one Mebibyte (1024 * 1024 bytes)
-    - \c G, GiB = one Gibibyte (1024 * 1024 * 1024 bytes)
-    - \c KB = 1,000 bytes (i.e. a "marketing kilobyte")
-    - \c MB = 1,000,000 bytes (i.e. a "marketing megabyte")
-    - \c GB = 1,000,000,000 bytes (i.e. a "marketing gigabyte")
+    - \c KiB = one Kibibyte (1024 bytes)
+    - \c MiB = one Mebibyte (1024 * 1024 bytes)
+    - \c GiB = one Gibibyte (1024 * 1024 * 1024 bytes)
+    - \c K, \c KB = 1,000 bytes (i.e. a "marketing kilobyte", or 1024 bytes when \a use_binary is @ref True)
+    - \c M, \c MB = 1,000,000 bytes (i.e. a "marketing megabyte", or 1024 * 1024 bytes when \a use_binary is @ref True)
+    - \c G, \c GB = 1,000,000,000 bytes (i.e. a "marketing gigabyte", or 1024 * 1024 * 1024 bytes when \a use_binary is @ref True)
     . and so on
 
     @throw MEMORY-SIZE-ERROR: cannot parse string
@@ -2531,7 +2531,7 @@ public list<hash<UriQueryParamInfo>> sub parse_uri_query_params(string query) {
     which cannot be a hash key
 
     @note
-    - the \a params output key value is always returned as a hash
+    - the \a params output key value is returned as a hash when a \c "?" character is present in \a path (otherwise it is @ref NOTHING)
     - the query string is split into parameters before URL-decoding each key and value
     - a parameter value can contain a NUL character; a parameter name cannot
 
@@ -3114,7 +3114,7 @@ public string sub get_marketing_byte_size(softnumber n, int decimals = 2) {
     return v + k[0] + "B";
 }
 
-#! checks whether given list has only unique elements
+#! checks whether all elements in the given list are equal
 /** @par Example:
     @code{.py}
     if (same((1, 1, 1))) {

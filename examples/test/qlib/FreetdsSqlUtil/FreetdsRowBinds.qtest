@@ -1,0 +1,108 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+%modern
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+%requires SqlUtil
+%requires ../SqlUtil/ListValueTables.qm
+%requires FreetdsSqlUtil
+
+%try-module freetds
+%define NoFreetds
+%endtry
+
+%exec-class FreetdsRowBindsTest
+
+# The driver capability check against this datasource never reaches a server.
+class BindProbeDatasource inherits ListValueDatasource {
+    public {
+        int probes = 0;
+        *string failure;
+    }
+
+    constructor(*string failure) : ListValueDatasource("freetds", 0, {"schema": "dbo"}, "Microsoft SQL Server 2019") {
+        self.failure = failure;
+    }
+
+    auto selectRow(string sql, ...) {
+        if (sql == "select %v as d") {
+            ++probes;
+            if (failure) {
+                throw failure, "simulated bind probe failure";
+            }
+        }
+        return ListValueDatasource::vselectRow(sql, argv);
+    }
+}
+
+class FreetdsRowBindsTest inherits QUnit::Test {
+    constructor() : QUnit::Test("FreetdsRowBindsTest", "1.0", \ARGV) {
+        addTestCase("ordinary rows preserve order without a probe", \ordinaryTest());
+        addTestCase("only absolute datetimeoffset values use typed binds", \typedTest());
+        addTestCase("unsupported bind type falls back once", \fallbackTest());
+        addTestCase("other probe failures propagate", \errorTest());
+        set_return_value(main());
+    }
+
+    private static FreetdsTable makeTable(BindProbeDatasource ds) {
+        FreetdsTable t(ds, "orders");
+        t.setupTable({"columns": {"instant": {"native_type": "datetimeoffset"},
+            "local_dt": {"native_type": "datetime2"}, "id": {"qore_type": "integer"}}});
+        return t;
+    }
+
+    ordinaryTest() {
+        BindProbeDatasource ds();
+        FreetdsTable t = makeTable(ds);
+        assertEq((), t.getRowBindArgs({}));
+        assertEq(("x", 0, NULL), t.getRowBindArgs({"z": "x", "id": 0, "a": NULL}));
+        assertEq((1D,), t.getRowBindArgs({"instant": 1D}));
+        date stamp = 2026-01-01Z;
+        assertEq((stamp, stamp), t.getRowBindArgs({"local_dt": stamp, "unknown": stamp}));
+        assertEq(0, ds.probes);
+    }
+
+    private static bool typedDriver() {
+%ifdef NoFreetds
+        return False;
+%else
+        return compare_version(get_module_hash().freetds.version, "1.6") >= 0;
+%endif
+    }
+
+    typedTest() {
+        BindProbeDatasource ds();
+        FreetdsTable t = makeTable(ds);
+        date stamp = 2026-01-01Z;
+        auto bound = typedDriver() ? {"type": "datetimeoffset", "value": stamp} : stamp;
+        assertEq((7, bound, stamp), t.getRowBindArgs({"id": 7, "instant": stamp, "local_dt": stamp}));
+        hash<auto> row = {"instant": (stamp, NULL, 1D, stamp)};
+        assertEq(((bound, NULL, 1D, bound),), t.getRowBindArgs(row));
+        assertEq((stamp, NULL, 1D, stamp), row.instant);
+        assertEq(typedDriver() ? 1 : 0, ds.probes);
+    }
+
+    fallbackTest() {
+        BindProbeDatasource ds("TDS-BIND-ERROR");
+        FreetdsTable t = makeTable(ds);
+        date stamp = 2026-01-01Z;
+        assertEq((stamp,), t.getRowBindArgs({"instant": stamp}));
+        assertEq(((stamp, NULL),), t.getRowBindArgs({"instant": (stamp, NULL)}));
+        assertEq(typedDriver() ? 1 : 0, ds.probes);
+    }
+
+    errorTest() {
+        if (!typedDriver()) {
+            testSkip("bind probe requires freetds 1.6 or later");
+            return;
+        }
+        BindProbeDatasource ds("TDS-EXEC-ERROR");
+        FreetdsTable t = makeTable(ds);
+        assertThrows("TDS-EXEC-ERROR", \t.getRowBindArgs(), ({"instant": 2026-01-01Z},));
+        ds.failure = NOTHING;
+        assertEq("datetimeoffset", t.getRowBindArgs({"instant": 2026-01-01Z})[0].type);
+        assertEq(2, ds.probes);
+    }
+}

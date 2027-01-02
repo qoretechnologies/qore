@@ -1,0 +1,70 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+%modern
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+%requires QdrantDataProvider
+%exec-class QdrantPointFiltersTest
+
+class LocalQueryClient inherits RestClientIo::RestClientIo {
+    constructor() : RestClientIo::RestClientIo({"url": "http://example.invalid"}) {
+    }
+
+    hash<RestClient::RestResponseInfo> restPost(string path, auto body, *hash<auto> hdr) {
+        return <RestClient::RestResponseInfo>{
+            "status_code": 200,
+            "headers": {},
+            "body": {"result": {"points": ()}},
+        };
+    }
+}
+
+class QdrantPointFiltersTest inherits QUnit::Test {
+    constructor() : Test("QdrantPointFilters", "1.0") {
+        addTestCase("Format boolean query values separately from numbers and strings", \queries());
+        addTestCase("Allow payload searches but require custom writes inside payload", \points());
+        addTestCase("Translate equality, negation and null and reject malformed expressions", \comparisons());
+        set_return_value(main());
+    }
+
+    queries() {
+        assertEq("true", QdrantDataProviderBase::formatQueryValue(True));
+        assertEq("false", QdrantDataProviderBase::formatQueryValue(False));
+        assertEq("0", QdrantDataProviderBase::formatQueryValue(0));
+        assertEq("False", QdrantDataProviderBase::formatQueryValue("False"));
+    }
+
+    points() {
+        LocalQueryClient rest();
+        QdrantCollectionTableDataProvider table(rest, "demo");
+        assertTrue(table.searchAcceptsForeignField("custom"));
+        assertTrue(table.searchAcceptsForeignField("address.city"));
+        hash<auto> data = {"vector": (0.1, 0.2), "payload": {"custom": 9}};
+        QdrantCollectionTableDataProvider::validatePointFields(data + {"id": 5});
+        QdrantCollectionTableDataProvider::validatePointFields(data, True);
+        assertThrows("QDRANT-CREATE-ERROR", "unknown point field",
+            \QdrantCollectionTableDataProvider::validatePointFields(), ({"custom": 9},));
+        assertThrows("QDRANT-UPDATE-ERROR", "cannot update point field",
+            \QdrantCollectionTableDataProvider::validatePointFields(), ({"id": 5}, True));
+    }
+
+    comparisons() {
+        LocalQueryClient rest();
+        QdrantSearchRecordIterator iter(rest, "demo", NOTHING, NOTHING);
+        hash<DataProviderFieldReference> ref = <DataProviderFieldReference>{"field": "address.city"};
+        hash<DataProviderExpression> exp = <DataProviderExpression>{"exp": DP_SEARCH_OP_EQ, "args": (ref, "Rome")};
+        hash<auto> eq = {"key": "address.city", "match": {"value": "Rome"}};
+        hash<auto> empty = {"is_empty": {"key": "address.city"}};
+        assertEq(eq, iter.processExpressionArg(exp));
+        assertEq({"must_not": (empty, eq)}, iter.processExpressionArg(exp, True));
+        exp.args = (ref, NULL);
+        assertEq(empty, iter.processExpressionArg(exp));
+        assertEq({"must_not": (empty,)}, iter.processExpressionArg(exp, True));
+        exp.args = ("city", 4);
+        assertThrows("WHERE-ERROR", "field reference", \iter.processExpressionArg(), (exp,));
+        exp.exp = "unknown";
+        assertThrows("WHERE-ERROR", "unknown operator", \iter.processExpressionArg(), (exp,));
+    }
+}

@@ -191,6 +191,8 @@ public class ConnectMethodDataProvider inherits DataProvider::AbstractDataProvid
         @return the response data
 
         @throw CONNECT-ERROR if the call fails
+        @throw CONNECT-PROVIDER-ERROR if the method uses bidirectional datagrams (use the \c datagram-events child
+        provider instead)
     */
     private auto doRequestImpl(auto req, *hash<auto> request_options) {
         Connect::ConnectClient client = getClient();
@@ -291,12 +293,19 @@ public class ConnectMethodDataProvider inherits DataProvider::AbstractDataProvid
             case "json":
                 return new Connect::JsonConnectCodec();
             case "cbor": {
-                *Class cls = Class::forName("Connect::CborConnectCodec");
+                *Class cls;
+                try {
+                    cls = Class::forName("Connect::CborConnectCodec");
+                } catch (hash<ExceptionInfo> ex) {
+                    if (ex.err != "UNKNOWN-CLASS") {
+                        rethrow;
+                    }
+                }
                 if (!cls) {
                     throw "CONNECT-PROVIDER-ERROR", "CBOR codec requires the json module "
                         "version 1.12+; install it and restart";
                 }
-                return cls.create();
+                return cls.newObject();
             }
             default:
                 return new Connect::YamlConnectCodec();

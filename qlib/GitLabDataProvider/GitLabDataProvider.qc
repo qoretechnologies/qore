@@ -26,8 +26,8 @@
 public namespace GitLabDataProvider {
 #! The root GitLab data provider
 /** Exposes every action in @ref GitLabDataProvider::GitLabManifest "GitLabManifest" as a child provider,
-    plus the one hand-written action and the polling event providers, so that each registered action path
-    resolves.
+    along with two hand-written actions (commit creation and project lookup) and
+    the containers for polling events and record-based tables.
 */
 public class GitLabDataProvider inherits RestSchemaActions::RestSchemaActionSetDataProvider {
     public {
@@ -122,7 +122,7 @@ public class GitLabDataProvider inherits RestSchemaActions::RestSchemaActionSetD
         return "GitLab data provider";
     }
 
-    #! Returns the action IDs plus the hand-written actions and the events container
+    #! Returns the action IDs and the names of the events and tables containers
     private *list<string> getChildProviderNamesImpl() {
         return (RestSchemaActionSetDataProvider::getChildProviderNamesImpl() ?? ())
             + (CreateCommitAction, ProjectIdByUrlAction, EventsChildName, TablesChildName);

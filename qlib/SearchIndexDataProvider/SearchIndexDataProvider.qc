@@ -216,9 +216,12 @@ public class SearchIndexBulkUtil {
 
     #! Formats explicit bulk operation hashes as newline-delimited JSON
     /** @param operations list of operation hashes with <tt>action</tt> and optional document metadata
-        @param error_prefix error prefix to use when validation fails
+        @param error_prefix exception code thrown as supplied if validation fails
         @return NDJSON request body
-        @throw *-BULK-ERROR invalid operation or missing JSON support
+        @throw error_prefix unknown action, an index or create action without a document,
+            or an update with neither a document nor a script
+
+        @note Only deletes omit the body. An update requires a document or a script.
     */
     static public string formatOperations(list<hash<auto>> operations, string error_prefix) {
         NdjsonDataProvider::NdjsonStringWriter writer();
@@ -226,15 +229,21 @@ public class SearchIndexBulkUtil {
         foreach hash<auto> op in (operations) {
             string action = op.action;
             if (action !~ /^(index|create|update|delete)$/) {
-                throw error_prefix, sprintf("Invalid action type '%s'; must be one of: index, create, update, "
-                    "delete", action);
+                throw error_prefix, sprintf("Invalid action type '%s'; must be one of: index, create, "
+                    "update, delete", action);
             }
 
+            # Validate that doc is provided for index/create operations
             if ((action == "index" || action == "create") && !op.doc) {
-                throw error_prefix, sprintf("Missing 'doc' field for '%s' operation; a document is required for "
-                    "index and create actions", action);
+                throw error_prefix, sprintf("Missing 'doc' field for '%s' operation; a document is "
+                    "required for index and create actions", action);
+            }
+            if (action == "update" && !exists op.doc && !op.script) {
+                throw error_prefix, "Missing 'doc' or 'script' field for 'update' operation; an update "
+                    "needs one of them";
             }
 
+            # Build action metadata
             hash<auto> action_meta = {};
             if (op._index) {
                 action_meta._index = op._index;
@@ -255,27 +264,31 @@ public class SearchIndexBulkUtil {
                 action_meta.if_primary_term = op.if_primary_term;
             }
 
+            # Append action line
             writer.write({action: action_meta});
 
-            if (action != "delete" && op.doc) {
-                if (action == "update") {
-                    hash<auto> update_body = {};
-                    if (op.doc) {
-                        update_body.doc = op.doc;
-                    }
-                    if (op.doc_as_upsert) {
-                        update_body.doc_as_upsert = op.doc_as_upsert;
-                    }
-                    if (op.script) {
-                        update_body.script = op.script;
-                    }
-                    if (op.upsert) {
-                        update_body.upsert = op.upsert;
-                    }
-                    writer.write(update_body);
-                } else {
-                    writer.write(op.doc);
+            # Append the line after the action: every operation but a delete has one, or the API takes the next action
+            # for it
+            if (action == "update") {
+                hash<auto> update_body = {};
+                # the API refuses a document with a script, so an empty one is given only without
+                if (op.doc || (exists op.doc && !op.script)) {
+                    update_body.doc = op.doc;
                 }
+                # the type of this field gives a text
+                if (exists op.doc_as_upsert) {
+                    update_body.doc_as_upsert = op.doc_as_upsert === True || op.doc_as_upsert == "true";
+                }
+                if (op.script) {
+                    update_body.script = op.script;
+                }
+                # a script can fill an empty document
+                if (exists op.upsert) {
+                    update_body.upsert = op.upsert;
+                }
+                writer.write(update_body);
+            } else if (action != "delete") {
+                writer.write(op.doc);
             }
         }
 
@@ -286,10 +299,10 @@ public class SearchIndexBulkUtil {
     /** @param records column-oriented record buffer from @ref DataProvider::AbstractDataProviderBulkOperation
         @param index target index
         @param action bulk action, normally <tt>index</tt>, <tt>create</tt>, <tt>update</tt>, or <tt>delete</tt>
-        @param error_prefix error prefix to use when JSON support is unavailable
+        @param error_prefix unused
         @param metadata additional per-document concurrency options
-        @return NDJSON request body
-        @throw *-BULK-ERROR missing JSON support
+        @return NDJSON request body, or an empty string for an empty buffer
+        @throw INVALID-DOCUMENT-FIELD a record contains read-only metadata
     */
     static public string formatRecordBuffer(hash<auto> records, string index, string action, string error_prefix,
             *hash<auto> metadata = NOTHING) {

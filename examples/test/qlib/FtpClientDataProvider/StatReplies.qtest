@@ -1,0 +1,77 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+%modern
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+%requires FtpClientDataProvider
+
+%exec-class StatRepliesTest
+
+#! Supply SIZE, MDTM and CWD responses in memory.
+class StatReplies inherits FtpClient {
+    public {
+        bool directory = False;
+        int status = 213;
+        string size_error = "";
+        list<string> commands = ();
+    }
+
+    int size(string remotepath) {
+        if (size_error) {
+            throw "FTP-SIZE-ERROR", "cannot get the size of '" + remotepath + "': " + size_error;
+        }
+        return 17;
+    }
+
+    bool isConnected() {
+        return True;
+    }
+
+    hash<FtpResponseInfo> sendControlMessage(string command, *string argument) {
+        push commands, command + " " + argument;
+        return <FtpResponseInfo>{"code": status, "msg": "2026-03-04T12:30:00Z"};
+    }
+
+    cwd(string path) {
+        if (!directory) {
+            throw "FTP-CWD-ERROR", "not a directory";
+        }
+    }
+}
+
+class StatRepliesTest inherits QUnit::Test {
+    constructor() : Test("StatReplies", "1.0") {
+        addTestCase("regular file and directory", \statTest());
+        addTestCase("unavailable size and failed modification time", \errorTest());
+        set_return_value(main());
+    }
+
+    statTest() {
+        StatReplies ftp();
+        assertFalse(FtpClientStatDataProvider::checkDir(ftp, "a.txt"));
+        assertEq(2026-03-04T12:30:00Z, FtpClientStatDataProvider::getModifiedTime(ftp, "a.txt"));
+        assertEq(("MDTM a.txt",), ftp.commands);
+        assertEq({"path": "docs/a.txt", "name": "a.txt", "size": 17, "type": "REGULAR",
+            "mtime": 2026-03-04T12:30:00Z}, FtpClientStatDataProvider::doStat(ftp, "docs/a.txt"));
+        ftp.directory = True;
+        assertTrue(FtpClientStatDataProvider::checkDir(ftp, "docs"));
+        ftp.size_error = "550 unavailable";
+        auto dir = FtpClientStatDataProvider::doStat(ftp, "docs");
+        assertEq("DIRECTORY", dir.type);
+        assertEq(0, dir.size);
+        assertEq(2, ftp.commands.size());
+    }
+
+    errorTest() {
+        StatReplies ftp();
+        ftp.size_error = "550 missing";
+        assertThrows("FTP-STAT-ERROR", "no information", \FtpClientStatDataProvider::doStat(), (ftp, "lost"));
+        assertEq("UNKNOWN", FtpClientStatDataProvider::doStat(ftp, "lost", True).type);
+        ftp.size_error = "450 busy";
+        assertThrows("FTP-STAT-ERROR", "SIZE failure", \FtpClientStatDataProvider::doStat(), (ftp, "busy"));
+        ftp.status = 500;
+        assertThrows("FTP-ERROR", "MDTM failure", \FtpClientStatDataProvider::getModifiedTime(), (ftp, "x"));
+    }
+}

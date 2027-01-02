@@ -1,5 +1,5 @@
 /* -*- mode: c++; indent-tabs-mode: nil -*- */
-/** @file QC_HashReverseIterator.qpp HashReverseIterator class definition */
+/** @file QC_ObjectReverseIterator.qpp ObjectReverseIterator class definition */
 /*
   Qore Programming Language
 
@@ -33,9 +33,9 @@
 
 extern QoreClass* QC_OBJECTITERATOR;
 
-//! This class an iterator class for objects
+//! This class is a reverse iterator class for objects
 /** Call ObjectReverseIterator::next() to iterate through the object in reverse order; do not use the iterator if ObjectReverseIterator::next() returns @ref False.
-    An object can be iterated in reverse order by calling ObjectReverseIterator::prev() instead of ObjectReverseIterator::next()
+    An object can be iterated in forward order by calling ObjectReverseIterator::prev() instead of ObjectReverseIterator::next()
 
     @par Example: ObjectReverseIterator basic usage
     @code{.py}

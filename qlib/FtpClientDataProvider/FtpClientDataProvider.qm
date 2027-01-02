@@ -133,11 +133,15 @@ module FtpClientDataProvider {
 
     The following classes are provided by this module:
     - @ref FtpClientDataProvider::FtpClientCreateFileDataProvider "FtpClientCreateFileDataProvider"
+    - @ref FtpClientDataProvider::FtpClientCreateFileLocationDataProvider "FtpClientCreateFileLocationDataProvider"
+    - @ref FtpClientDataProvider::FtpClientCreateFileLocationRequestDataType "FtpClientCreateFileLocationRequestDataType"
     - @ref FtpClientDataProvider::FtpClientCreateFileRequestDataType "FtpClientCreateFileRequestDataType"
     - @ref FtpClientDataProvider::FtpClientDataProviderFactory "FtpClientDataProviderFactory"
     - @ref FtpClientDataProvider::FtpClientDataProvider "FtpClientDataProvider"
     - @ref FtpClientDataProvider::FtpClientDeleteDataProvider "FtpClientDeleteDataProvider"
     - @ref FtpClientDataProvider::FtpClientGetFileDataProvider "FtpClientGetFileDataProvider"
+    - @ref FtpClientDataProvider::FtpClientGetFileLocationDataProvider "FtpClientGetFileLocationDataProvider"
+    - @ref FtpClientDataProvider::FtpClientGetFileLocationRequestDataType "FtpClientGetFileLocationRequestDataType"
     - @ref FtpClientDataProvider::FtpClientGetFileRequestDataType "FtpClientGetFileRequestDataType"
     - @ref FtpClientDataProvider::FtpClientGetFileResponseDataType "FtpClientGetFileResponseDataType"
     - @ref FtpClientDataProvider::FtpClientListDataProvider "FtpClientListDataProvider"

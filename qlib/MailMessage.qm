@@ -37,7 +37,7 @@
 # enables all warnings
 
 module MailMessage {
-    version = "1.5.1";
+    version = "1.5.2";
     desc = "defines the MailMessage class and supporting definitions";
     author = "David Nichols <david@qore.org>";
     url = "http://qore.org";
@@ -74,6 +74,9 @@ msg.addTO("My Best Friend <you@friend.com>");
     @endcode
 
     @section mailmessage_relnotes MailMessage Release Notes
+
+    @subsection mailmessage_v1_5_2 MailMessage 1.5.2
+    - Text uses Base64 by default only when a line contains a single dot.
 
     @subsection mailmessage_v1_5_1 MailMessage 1.5.1
     - @ref MailMessage::Message::addPlainAlternative() "Message::addPlainAlternative()" composes an HTML message with a plain-text alternative.
@@ -384,7 +387,9 @@ public hashdecl MailMessageInfo {
 /** @since MailMessage 1.5
 */
 public enum ContentEncoding : string {
-    #! Default encoding: uses @ref QuotedPrintable for text data, @ref Base64 for binary data
+    #! Selects @ref Base64 for binary data and @ref QuotedPrintable for most text
+    /** Text uses @ref Base64 if a line consists of a single dot.
+    */
     Default = "default",
     #! No content transfer encoding (not recommended as SMTP servers break up long lines automatically)
     None = "none",
@@ -2685,7 +2690,8 @@ msg.addBCC(untrusted_name, "j@x.com");
         @param enc the encoding type for the message (see @ref MessageEncodings for possible values)
         @param content_type the Content-Type for the message body, if any
 
-        @throw UNKNOWN-ENCODING the message encoding value passed is unknown/unimplemented
+        @throw UNKNOWN-ENCODING the encoding is unknown
+        @throw INVALID-ENCODING a binary body cannot use @ref ContentEncoding::None
     */
     setBody(data body, string enc = ContentEncoding::Default, *string content_type) {
         bodyEncoding = Message::checkEncoding(body, enc, True);
@@ -2788,7 +2794,7 @@ msg.addBCC(untrusted_name, "j@x.com");
     #! sets/replaces the Message headers
     /** @param hdr a single string giving a single Message header to set (replaces all message headers with the given string)
 
-        @throw HEADER-ERROR no ':' separator character found in header string
+        @throw HEADER-ERROR a header lacks a colon, a name or a value
 
         @note headers for importance, delivery receipt and read receipt will be added automatically and should not be included here
     */
@@ -2799,7 +2805,7 @@ msg.addBCC(untrusted_name, "j@x.com");
     #! sets/replaces the list of Message headers from a list of header strings
     /** @param hdrs a list of Message header strings to set (replaces all message headers with the given list of strings)
 
-        @throw HEADER-ERROR no ':' separator character found in header string
+        @throw HEADER-ERROR a header lacks a colon, a name or a value
 
         @note headers for importance, delivery receipt and read receipt will be added automatically and should not be included here
         */
@@ -2820,6 +2826,8 @@ msg.addBCC(untrusted_name, "j@x.com");
     #! adds a header to the Message
     /** @param hdr a header to add to the Message
 
+        @throw HEADER-ERROR a header lacks a colon, a name or a value
+
         @note headers for importance, delivery receipt and read receipt will be added automatically and should not be included here
     */
     addHeader(string hdr) {
@@ -2828,6 +2836,8 @@ msg.addBCC(untrusted_name, "j@x.com");
 
     #! adds a list of headers to the Message
     /** @param hdrs a list of headers to add to the Message
+
+        @throw HEADER-ERROR a header lacks a colon, a name or a value
 
         @note headers for importance, delivery receipt and read receipt will be added automatically and should not be included here
     */
@@ -3193,9 +3203,9 @@ msg.attachInline("logo.png", MimeTypePng, logo_data, "logo123");
     #! checks the data against the encoding and returns the new encoding (if the encoding is @ref ContentEncoding::Default for example)
     /** @param data the data to be encoded
         @param enc the encoding type for the data (see @ref MessageEncodings for possible values)
-        @param noneok if this argument is True, then @ref ContentEncoding::None may be given as an argument
+        @param noneok allow @ref ContentEncoding::None for text when @ref True
 
-        @return the new encoding to use in case the input data was @ref ContentEncoding::Default
+        @return the selected encoding for @ref ContentEncoding::Default, otherwise the validated \a enc
 
         @throw UNKNOWN-ENCODING the message encoding value passed is unknown/unimplemented
         @throw INVALID-ENCODING the encoding given cannot be used with data given
@@ -3204,7 +3214,7 @@ msg.attachInline("logo.png", MimeTypePng, logo_data, "logo123");
         if (enc == ContentEncoding::Default) {
             # issue #3275: if the data has a line with a single dot, then encode it with base64 encoding
             if (data.typeCode() == NT_STRING) {
-                if (data =~ /^.\r?$/m) {
+                if (data =~ /^\.\r?$/m) {
                     enc = ContentEncoding::Base64;
                 } else {
                     enc = ContentEncoding::QuotedPrintable;
@@ -3276,12 +3286,12 @@ msg.attachInline("logo.png", MimeTypePng, logo_data, "logo123");
         return str;
     }
 
-    #! returns the first \c "\r\n" terminated line from the argument, updates the byte position argument
-    /** @param msg the text to process; the first line found will be removed from this argument as well
-        @param pos the byte position to update
-        @return the first \c "\r\n" terminated line from the argument
+    #! Removes the first CRLF-terminated line and advances the position
+    /** @param msg the remaining text, with the first line and its CRLF removed on success
+        @param pos advanced by the number of characters consumed, including the CRLF
+        @return the line without its CRLF or leading and trailing whitespace
 
-        @throw MESSAGE-PARSE-ERROR invalid message data
+        @throw MESSAGE-PARSE-ERROR the text contains no CRLF
     */
     static string getLine(reference<string> msg, reference<int> pos) {
         int i = msg.find("\r\n");

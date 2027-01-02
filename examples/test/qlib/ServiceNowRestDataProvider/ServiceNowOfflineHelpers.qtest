@@ -1,0 +1,204 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+%modern
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+%requires DataProvider
+%requires ServiceNowRestClient
+%requires ServiceNowRestDataProvider
+
+%exec-class ServiceNowOfflineHelpersTest
+
+#! Offline stub ServiceNowRestClientIo that never opens a socket
+class OfflineServiceNowRestClient inherits ServiceNowRestClient::ServiceNowRestClientIo {
+    constructor() : ServiceNowRestClientIo({"url": "http://127.0.0.1:1"}) {
+    }
+
+    hash<RestClient::RestResponseInfo> restGet(string path, *hash<auto> hdr) {
+        return <RestClient::RestResponseInfo>{
+            "status_code": 200,
+            "body": {"result": ()},
+        };
+    }
+}
+
+public class ServiceNowOfflineHelpersTest inherits QUnit::Test {
+    private {
+        OfflineServiceNowRestClient client;
+        hash<ServiceNowRestRecordInfo> rec_info;
+    }
+
+    constructor() : Test("ServiceNowOfflineHelpersTest", "1.0", \ARGV) {
+        client = new OfflineServiceNowRestClient();
+        rec_info = <ServiceNowRestRecordInfo>{
+            "record_type": {
+                "sys_id": new QoreDataField("sys_id", NOTHING, StringOrNothingType),
+                "short_description": new QoreDataField("short_description", NOTHING, StringOrNothingType),
+                "priority": new QoreDataField("priority", NOTHING, IntOrNothingType),
+                "cost": new QoreDataField("cost", NOTHING, FloatOrNothingType),
+                "active": new QoreDataField("active", NOTHING, BoolOrNothingType),
+                "due_date": new QoreDataField("due_date", NOTHING, DateOrNothingType),
+                "opened_at": new QoreDataField("opened_at", NOTHING, DateOrNothingType),
+            },
+            "field_types": {
+                "sys_id": "string",
+                "short_description": "string",
+                "priority": "integer",
+                "cost": "decimal",
+                "active": "boolean",
+                "due_date": "glide_date",
+                "opened_at": "glide_date_time",
+            },
+        };
+
+        addTestCase("query_make_op", \queryMakeOpTest());
+        addTestCase("ServiceNowTableDataProvider::checkTableName and searchAcceptsForeignPath", \tableProviderTest());
+        addTestCase("ServiceNowTablesDataProvider::parseBools", \parseBoolsTest());
+        addTestCase("ServiceNowRestRecordIterator::getArgValue", \getArgValueTest());
+        addTestCase("ServiceNowRestRecordIterator::processExpressionArg", \processExpressionArgTest());
+        set_return_value(main());
+    }
+
+    private ServiceNowRestRecordIterator makeIter() {
+        return new ServiceNowRestRecordIterator(client, "incident", rec_info, NOTHING, {"limit": 0});
+    }
+
+    queryMakeOpTest() {
+        hash<QueryOperatorInfo> op = query_make_op(QUERY_OP_LIKE, "outage");
+        assertEq(QUERY_OP_LIKE, op.op);
+        assertEq("outage", op.arg);
+        hash<QueryOperatorInfo> empty_op = query_make_op(QUERY_OP_ISEMPTY, NOTHING);
+        assertEq(QUERY_OP_ISEMPTY, empty_op.op);
+        assertNothing(empty_op.arg);
+    }
+
+    tableProviderTest() {
+        # checkTableName
+        assertEq("incident", ServiceNowTableDataProvider::checkTableName("incident"));
+        assertEq("u_custom_table_1", ServiceNowTableDataProvider::checkTableName("u_custom_table_1"));
+        assertThrows("PATH-ERROR", \ServiceNowTableDataProvider::checkTableName(), ("",));
+        assertThrows("PATH-ERROR", \ServiceNowTableDataProvider::checkTableName(), ("bad-name",));
+        assertThrows("PATH-ERROR", \ServiceNowTableDataProvider::checkTableName(), ("bad/name",));
+        assertThrows("PATH-ERROR", \ServiceNowTableDataProvider::checkTableName(), ("bad.name",));
+        assertThrows("PATH-ERROR", \ServiceNowTableDataProvider::checkTableName(), ("bad name",));
+
+        # searchAcceptsForeignPath
+        ServiceNowTableDataProvider tbl(client, "incident", {"read_access": True}, {});
+        assertTrue(tbl.searchAcceptsForeignPath(("sys_id",)));
+        assertTrue(tbl.searchAcceptsForeignPath(("sys_id", "nested")));
+        assertFalse(tbl.searchAcceptsForeignPath(("short_description",)));
+    }
+
+    parseBoolsTest() {
+        assertEq({"a": True, "b": False, "c": True, "d": False, "e": True, "f": False},
+            ServiceNowTablesDataProvider::parseBools({
+                "a": "true",
+                "b": "false",
+                "c": True,
+                "d": False,
+                "e": 1,
+                "f": 0,
+            }));
+        assertEq({}, ServiceNowTablesDataProvider::parseBools({}));
+    }
+
+    getArgValueTest() {
+        ServiceNowRestRecordIterator it = makeIter();
+        assertEq("3", it.getArgValue("priority", 3));
+        assertEq("0", it.getArgValue("priority", 0));
+        assertEq("42", it.getArgValue("priority", "42"));
+        assertEq("19.95", it.getArgValue("cost", 19.95));
+        assertEq("true", it.getArgValue("active", True));
+        assertEq("false", it.getArgValue("active", False));
+        assertEq("false", it.getArgValue("active", "false"));
+        assertEq("2026-04-01", it.getArgValue("due_date", 2026-04-01));
+        assertEq("hello%20world", it.getArgValue("short_description", "hello world"));
+        # text=True allows string matching on non-string fields (e.g. LIKE)
+        assertEq("abc", it.getArgValue("priority", "abc", False, True));
+
+        # Error paths: caret, empty/comma in list element, javascript: prefix, type mismatch
+        assertThrows("WHERE-ERROR", \it.getArgValue(), ("short_description", "a^b"));
+        assertThrows("WHERE-ERROR", \it.getArgValue(), ("short_description", "", True));
+        assertThrows("WHERE-ERROR", \it.getArgValue(), ("short_description", "a,b", True));
+        assertThrows("WHERE-ERROR", \it.getArgValue(), ("short_description", "javascript:gs.getUser()"));
+        assertThrows("WHERE-ERROR", \it.getArgValue(), ("short_description", "  JAVASCRIPT:1"));
+        assertThrows("WHERE-ERROR", \it.getArgValue(), ("priority", "not_an_int"));
+        assertThrows("WHERE-ERROR", \it.getArgValue(), ("active", "maybe"));
+    }
+
+    processExpressionArgTest() {
+        ServiceNowRestRecordIterator it = makeIter();
+        hash<DataProviderFieldReference> f_desc = <DataProviderFieldReference>{"field": "short_description"};
+        hash<DataProviderFieldReference> f_pri = <DataProviderFieldReference>{"field": "priority"};
+
+        # Empty AND / OR
+        assertEq("sys_id!=NULL", it.processExpressionArg(<DataProviderExpression>{"exp": DP_OP_AND, "args": ()}));
+        assertEq("sys_id=NULL", it.processExpressionArg(<DataProviderExpression>{"exp": DP_OP_OR, "args": ()}));
+
+        # AND, OR, OR(AND, AND)
+        assertEq("short_description=down^priority=1", it.processExpressionArg(<DataProviderExpression>{
+            "exp": DP_OP_AND,
+            "args": (
+                <DataProviderExpression>{"exp": QUERY_OP_EQ, "args": (f_desc, "down")},
+                <DataProviderExpression>{"exp": QUERY_OP_EQ, "args": (f_pri, 1)},
+            ),
+        }));
+        assertEq("priority=1^ORpriority=2", it.processExpressionArg(<DataProviderExpression>{
+            "exp": DP_OP_OR,
+            "args": (
+                <DataProviderExpression>{"exp": QUERY_OP_EQ, "args": (f_pri, 1)},
+                <DataProviderExpression>{"exp": QUERY_OP_EQ, "args": (f_pri, 2)},
+            ),
+        }));
+
+        # ISEMPTY, ISNOTEMPTY, IN, LIKE
+        assertEq("short_descriptionISEMPTY", it.processExpressionArg(<DataProviderExpression>{
+            "exp": QUERY_OP_ISEMPTY,
+            "args": (f_desc,),
+        }));
+        assertEq("short_descriptionISNOTEMPTY", it.processExpressionArg(<DataProviderExpression>{
+            "exp": QUERY_OP_ISNOTEMPTY,
+            "args": (f_desc,),
+        }));
+        assertEq("priorityIN1,2,3", it.processExpressionArg(<DataProviderExpression>{
+            "exp": QUERY_OP_IN,
+            "args": (f_pri, (1, 2), 3),
+        }));
+        assertEq("short_descriptionLIKEdisk", it.processExpressionArg(<DataProviderExpression>{
+            "exp": QUERY_OP_LIKE,
+            "args": (f_desc, "disk"),
+        }));
+
+        # Error paths: unknown op, AND containing OR, non-field-ref arg0, wrong arg count, operator ambiguity
+        assertThrows("WHERE-ERROR", \it.processExpressionArg(), (<DataProviderExpression>{
+            "exp": "no_such_op",
+            "args": (f_desc, "x"),
+        },));
+        assertThrows("WHERE-ERROR", \it.processExpressionArg(), (<DataProviderExpression>{
+            "exp": DP_OP_AND,
+            "args": (
+                <DataProviderExpression>{
+                    "exp": DP_OP_OR,
+                    "args": (<DataProviderExpression>{"exp": QUERY_OP_EQ, "args": (f_pri, 1)},),
+                },
+                <DataProviderExpression>{"exp": QUERY_OP_EQ, "args": (f_pri, 2)},
+            ),
+        },));
+        assertThrows("WHERE-ERROR", \it.processExpressionArg(), (<DataProviderExpression>{
+            "exp": QUERY_OP_EQ,
+            "args": ("not_a_field_ref", "x"),
+        },));
+        assertThrows("WHERE-ERROR", \it.processExpressionArg(), (<DataProviderExpression>{
+            "exp": QUERY_OP_EQ,
+            "args": (f_desc,),
+        },));
+        assertThrows("WHERE-ERROR", \it.processExpressionArg(), (<DataProviderExpression>{
+            "exp": QUERY_OP_EQ,
+            "args": (f_desc, "a", "extra"),
+        },));
+    }
+}

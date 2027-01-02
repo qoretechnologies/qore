@@ -85,6 +85,8 @@ public class QoreTokenizerUtilsTest inherits QUnit::Test {
         addTestCase("StructuredDocumentChunker overlap", \structuredOverlapTest());
         addTestCase("StructuredDocumentChunker single block no split", \structuredSingleBlockTest());
         addTestCase("StructuredDocumentChunker paragraph merging", \structuredParagraphMergeTest());
+        addTestCase("StructuredDocumentChunker chunk_size and add_special_tokens",
+            \structuredChunkSizeAndSpecialTokensTest());
         addTestCase("EmbeddingModel config validation", \embeddingConfigTest());
         addTestCase("EmbeddingModel ONNX config validation", \embeddingOnnxConfigTest());
         addTestCase("EmbeddingModel ONNX tensor inference", \embeddingOnnxTensorInferenceTest());
@@ -99,6 +101,8 @@ public class QoreTokenizerUtilsTest inherits QUnit::Test {
             \rerankerIndexParityTest());
         addTestCase("CrossEncoderReranker rerankWithScores truncation", \rerankerTruncationTest());
         addTestCase("CrossEncoderReranker RerankerScoredHit hashdecl", \rerankerScoredHitHashdeclTest());
+        addTestCase("CrossEncoderReranker softmax and activation numerical stability",
+            \rerankerSoftmaxAndActivationTest());
         addTestCase("EmbeddingModel content identity", \embeddingContentIdentityTest());
         addTestCase("CrossEncoderReranker content identity", \rerankerContentIdentityTest());
         addTestCase("SemanticDocumentChunker sentence splitting and chunking",
@@ -963,6 +967,126 @@ public class QoreTokenizerUtilsTest inherits QUnit::Test {
         assertTrue(chunks[0].text.find("Third.") >= 0, "merged text should contain Third.");
     }
 
+    structuredChunkSizeAndSpecialTokensTest() {
+        # Deterministic BERT-style tokenizer: [CLS]=1, [SEP]=2 (2 special tokens)
+        hash<auto> bert_cfg = {
+            "version": "1.0",
+            "model": {
+                "type": "WordPiece",
+                "unk_token": "[UNK]",
+                "vocab": {
+                    "[UNK]": 0, "[CLS]": 1, "[SEP]": 2, ".": 3,
+                    "w0": 4, "w1": 5, "w2": 6, "w3": 7, "w4": 8,
+                    "w5": 9, "w6": 10, "w7": 11, "w8": 12, "w9": 13,
+                },
+            },
+            "pre_tokenizer": {"type": "Whitespace"},
+            "post_processor": {
+                "type": "BertProcessing",
+                "cls": ("[CLS]", 1),
+                "sep": ("[SEP]", 2),
+            },
+        };
+
+        # 1. add_special_tokens: False must omit [CLS] and [SEP] from input_ids and token_count
+        {
+            QoreTokenizerUtils::StructuredDocumentChunker chunker(bert_cfg, {
+                "chunk_size": 8,
+                "chunk_overlap": 0,
+                "add_special_tokens": False,
+            });
+            list<hash<QoreTokenizerUtils::StructuredChunkInfo>> chunks = chunker.chunkTextBlocks((
+                <QoreTokenizerUtils::TextBlockInfo>{"content": "w0 w1 w2 w3"},
+            ));
+            assertEq(1, chunks.size(), "add_special_tokens=False single paragraph");
+            assertEq((4, 5, 6, 7), chunks[0].input_ids,
+                "add_special_tokens=False must not include [CLS]/[SEP]");
+            assertEq(4, chunks[0].token_count,
+                "add_special_tokens=False token_count must equal content tokens");
+        }
+
+        # 2. Paragraph merging must never overshoot chunk_size (including special tokens)
+        # chunk_size=8 with 2 special tokens -> max 6 content tokens per chunk
+        # Two 4-token paragraphs cannot be merged (4 + 4 + 2 = 10 > 8)
+        {
+            QoreTokenizerUtils::StructuredDocumentChunker chunker(bert_cfg, {
+                "chunk_size": 8,
+                "chunk_overlap": 0,
+                "add_special_tokens": True,
+            });
+            list<hash<QoreTokenizerUtils::StructuredChunkInfo>> chunks = chunker.chunkTextBlocks((
+                <QoreTokenizerUtils::TextBlockInfo>{"content": "w0 w1 w2 w3\n\nw4 w5 w6 w7"},
+            ));
+            assertEq(2, chunks.size(),
+                "two 4-token paragraphs must split into 2 chunks when chunk_size=8 with 2 special tokens");
+            foreach hash<QoreTokenizerUtils::StructuredChunkInfo> ch in (chunks) {
+                assertTrue(ch.token_count <= 8,
+                    sprintf("chunk token_count (%d) must not exceed chunk_size 8", ch.token_count));
+                assertEq(1, ch.input_ids[0], "add_special_tokens=True starts with [CLS]");
+                assertEq(2, ch.input_ids[ch.input_ids.size() - 1], "add_special_tokens=True ends with [SEP]");
+            }
+        }
+
+        # 3. Single paragraph of 7 content tokens + 2 special tokens = 9 > chunk_size=8 must split
+        {
+            QoreTokenizerUtils::StructuredDocumentChunker chunker(bert_cfg, {
+                "chunk_size": 8,
+                "chunk_overlap": 0,
+                "add_special_tokens": True,
+            });
+            list<hash<QoreTokenizerUtils::StructuredChunkInfo>> chunks = chunker.chunkTextBlocks((
+                <QoreTokenizerUtils::TextBlockInfo>{"content": "w0 w1 w2 w3 w4 w5 w6"},
+            ));
+            assertTrue(chunks.size() >= 2,
+                "7-token paragraph + 2 special tokens exceeds chunk_size=8 and must split");
+            foreach hash<QoreTokenizerUtils::StructuredChunkInfo> ch in (chunks) {
+                assertTrue(ch.token_count <= 8,
+                    sprintf("split paragraph chunk token_count (%d) must be <= 8", ch.token_count));
+            }
+        }
+
+        # 4. Oversized second sentence in a multi-sentence paragraph must also respect chunk_size
+        {
+            QoreTokenizerUtils::StructuredDocumentChunker chunker(bert_cfg, {
+                "chunk_size": 8,
+                "chunk_overlap": 0,
+                "add_special_tokens": True,
+            });
+            list<hash<QoreTokenizerUtils::StructuredChunkInfo>> chunks = chunker.chunkTextBlocks((
+                <QoreTokenizerUtils::TextBlockInfo>{
+                    "content": "w0 w1. w2 w3 w4 w5 w6 w7 w8 w9.",
+                    "metadata": {"page": 7},
+                },
+            ));
+            assertTrue(chunks.size() >= 3,
+                "short sentence + oversized sentence must split into >= 3 chunks within chunk_size=8");
+            foreach hash<QoreTokenizerUtils::StructuredChunkInfo> ch in (chunks) {
+                assertTrue(ch.token_count <= 8,
+                    sprintf("sentence-split chunk token_count (%d) must be <= 8", ch.token_count));
+                assertEq(7, ch.metadata.page, "metadata propagated across fallback chunks");
+            }
+        }
+
+        # 5. Inherited SemanticDocumentChunker also honors add_special_tokens=False via getEncoding()
+        {
+            MockEmbeddingModel same_emb(True);
+            MockSemanticDocumentChunker sem_chunker(bert_cfg, same_emb, {
+                "chunk_size": 8,
+                "chunk_overlap": 0,
+                "segment_size": 1,
+                "similarity_threshold": 0.5,
+                "add_special_tokens": False,
+            });
+            list<hash<QoreTokenizerUtils::StructuredChunkInfo>> chunks =
+                sem_chunker.chunkTextSemantic("w0 w1. w2 w3.");
+            assertEq(1, chunks.size());
+            assertFalse(inlist(1, chunks[0].input_ids),
+                "SemanticDocumentChunker with add_special_tokens=False must omit [CLS]");
+            assertFalse(inlist(2, chunks[0].input_ids),
+                "SemanticDocumentChunker with add_special_tokens=False must omit [SEP]");
+        }
+    }
+
     # ===================== EmbeddingModel Tests =====================
 
     embeddingConfigTest() {
@@ -1274,6 +1398,105 @@ public class QoreTokenizerUtilsTest inherits QUnit::Test {
         assertEq(1, hits.size());
     }
 
+    rerankerSoftmaxAndActivationTest() {
+        # 1. Multi-class 2-column softmax: must compute row-wise softmax positive class (index 1),
+        #    NOT sigmoid(logit_row[0])!
+        {
+            TestLogitReranker rr("softmax");
+            list<float> scores = rr.evalLogits(((0.0, 0.0), (-2.0, 2.0), (2.0, -2.0)));
+            assertEq(3, scores.size());
+            assertTrue(abs(scores[0] - 0.5) < 1e-6,
+                sprintf("softmax([0, 0])[1] == 0.5; got %g", scores[0]));
+            float exp_pos = 1.0 / (1.0 + exp(-4.0));
+            float exp_neg = 1.0 / (1.0 + exp(4.0));
+            assertTrue(abs(scores[1] - exp_pos) < 1e-6,
+                sprintf("softmax([-2, 2])[1] == %g; got %g", exp_pos, scores[1]));
+            assertTrue(abs(scores[2] - exp_neg) < 1e-6,
+                sprintf("softmax([2, -2])[1] == %g; got %g", exp_neg, scores[2]));
+            assertTrue(scores[1] > scores[2],
+                "passage with higher positive logit must score higher than negative logit");
+        }
+
+        # 2. Multi-class 3-column softmax
+        {
+            TestLogitReranker rr("softmax");
+            list<float> scores = rr.evalLogits(((1.0, 2.0, 3.0),));
+            float expected = 1.0 / (exp(-2.0) + exp(-1.0) + 1.0);
+            assertTrue(abs(scores[0] - expected) < 1e-6,
+                sprintf("3-class softmax([1, 2, 3])[2] == %g; got %g", expected, scores[0]));
+        }
+
+        # 3. Numerical stability for extreme logits (no Inf/NaN overflow or 0/0 underflow)
+        {
+            TestLogitReranker rr("softmax");
+            list<float> scores = rr.evalLogits(((1000.0, 1001.0), (-1001.0, -1000.0)));
+            float expected = 1.0 / (1.0 + exp(-1.0));
+            assertTrue(abs(scores[0] - expected) < 1e-6,
+                sprintf("large positive softmax must not overflow to NaN; got %g", scores[0]));
+            assertTrue(abs(scores[1] - expected) < 1e-6,
+                sprintf("large negative softmax must not underflow to NaN; got %g", scores[1]));
+        }
+        {
+            TestLogitReranker rr("sigmoid");
+            list<float> scores = rr.evalLogits((1000.0, -1000.0, 0.0));
+            assertEq(1.0, scores[0], "sigmoid(1000) == 1.0");
+            assertEq(0.0, scores[1], "sigmoid(-1000) == 0.0 without exp overflow");
+            assertEq(0.5, scores[2], "sigmoid(0) == 0.5");
+        }
+
+        # 4. ML::Tensor input path for multi-class softmax (shape [2, 2])
+        {
+            TestLogitReranker rr("softmax");
+            ML::Tensor t(((-2.0, 2.0), (2.0, -2.0)), NOTHING, "float32");
+            list<float> scores = rr.evalLogits(t);
+            assertEq(2, scores.size());
+            assertTrue(abs(scores[0] - (1.0 / (1.0 + exp(-4.0)))) < 1e-5,
+                sprintf("Tensor softmax([-2, 2])[1] got %g", scores[0]));
+            assertTrue(abs(scores[1] - (1.0 / (1.0 + exp(4.0)))) < 1e-5,
+                sprintf("Tensor softmax([2, -2])[1] got %g", scores[1]));
+        }
+
+        # 5. Single-output [batch, 1] softmax retains single-output sigmoid behavior; none passes raw
+        {
+            TestLogitReranker rr_sm("softmax");
+            list<float> s1 = rr_sm.evalLogits(((2.0,),));
+            assertTrue(abs(s1[0] - (1.0 / (1.0 + exp(-2.0)))) < 1e-6,
+                "single-output softmax degenerates to sigmoid");
+
+            TestLogitReranker rr_none("none");
+            assertEq((3.5, -1.25), rr_none.evalLogits(((3.5,), (-1.25,))));
+        }
+
+        # 6. Empty logit row throws RERANKER-ERROR
+        {
+            TestLogitReranker rr("softmax");
+            string got_err = "";
+            try {
+                rr.evalLogits(((),));
+            } catch (hash<ExceptionInfo> ex) {
+                got_err = ex.err;
+            }
+            assertEq("RERANKER-ERROR", got_err, "empty logit row must throw RERANKER-ERROR");
+        }
+
+        # 7. Invalid activation in ONNX mode throws RERANKER-CONFIG-ERROR
+        {
+            string got_err = "";
+            try {
+                new QoreTokenizerUtils::CrossEncoderReranker(<QoreTokenizerUtils::RerankerConfig>{
+                    "mode": "onnx",
+                    "model_path": "/nonexistent.onnx",
+                    "tokenizer_config": tokenizer_config,
+                    "activation": "bogus",
+                });
+            } catch (hash<ExceptionInfo> ex) {
+                got_err = ex.err;
+            }
+            assertEq("RERANKER-CONFIG-ERROR", got_err,
+                "unknown activation must throw RERANKER-CONFIG-ERROR before loading model");
+        }
+    }
+
     semanticChunkerSentenceSplitTest() {
         # Helper that runs chunkTextSemantic() with an in-test embedder (segment_size=1, orthogonal
         # embeddings so every sentence becomes its own chunk, and records the exact segments passed to
@@ -1497,5 +1720,21 @@ public class FakeScoreReranker inherits QoreTokenizerUtils::CrossEncoderReranker
                     fake_scores.size(), passages.size());
         }
         return fake_scores;
+    }
+}
+
+#! Test-only subclass exposing scoresFromLogits() for deterministic unit testing of activations
+public class TestLogitReranker inherits QoreTokenizerUtils::CrossEncoderReranker {
+    constructor(string act)
+            : QoreTokenizerUtils::CrossEncoderReranker(
+                <QoreTokenizerUtils::RerankerConfig>{
+                    "mode": "http",
+                    "url": "http://localhost:1",
+                }) {
+        activation = act;
+    }
+
+    list<float> evalLogits(auto logits) {
+        return scoresFromLogits(logits);
     }
 }

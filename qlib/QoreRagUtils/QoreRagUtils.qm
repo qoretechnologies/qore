@@ -78,7 +78,9 @@ module QoreRagUtils {
     retrieval-augmented generation (RAG) pipelines.  It defines four
     abstract building blocks — embedder, vector store, reranker, chunker —
     and a @ref QoreRagUtils::RagPipeline "RagPipeline" orchestrator that
-    composes them declaratively from a @ref QoreRagUtils::RagConfig "RagConfig" hash.
+    composes concrete component instances (which may be constructed directly
+    or via @ref QoreRagUtils::RagProviderRegistry "RagProviderRegistry" from
+    configuration hashes).
 
     Concrete backends are pluggable: callers can use a built-in
     implementation, register their own subclass, or pass a fully-constructed
@@ -103,24 +105,21 @@ module QoreRagUtils {
 
     @par Built-in concrete implementations
 
-    - Embedders: @ref QoreRagUtils::LocalOnnxEmbedder "LocalOnnxEmbedder",
-      @ref QoreRagUtils::OpenAiEmbedder "OpenAiEmbedder",
-      @ref QoreRagUtils::VoyageEmbedder "VoyageEmbedder",
-      @ref QoreRagUtils::GeminiEmbedder "GeminiEmbedder",
-      @ref QoreRagUtils::SGLangEmbedder "SGLangEmbedder",
-      @ref QoreRagUtils::BgeM3FastApiEmbedder "BgeM3FastApiEmbedder"
+    Bundled in %QoreRagUtils:
+    - Embedders: @ref QoreRagUtils::LocalOnnxEmbedder "LocalOnnxEmbedder"
     - Rerankers: @ref QoreRagUtils::LocalOnnxReranker "LocalOnnxReranker",
-      @ref QoreRagUtils::VoyageReranker "VoyageReranker",
       @ref QoreRagUtils::HttpGatewayReranker "HttpGatewayReranker",
       @ref QoreRagUtils::SGLangReranker "SGLangReranker"
+    - Vector stores: @ref QoreRagUtils::PgVectorRagProvider "PgVectorRagProvider"
+      (other backends such as Qdrant are provided by separate modules)
     - Chunkers: @ref QoreRagUtils::StructuredChunker "StructuredChunker",
       @ref QoreRagUtils::FixedChunker "FixedChunker"
     - Embedding caches: @ref QoreRagUtils::LruEmbeddingCache "LruEmbeddingCache"
       (bounded, thread-safe LRU)
-    - Vector stores are not bundled here — use the abstract interface and
-      provide a concrete impl that wraps your backend (Qdrant, pgvector,
-      etc.); callers typically construct stores directly with the appropriate
-      external module.
+
+    Additional remote embedder and reranker backends (e.g. OpenAI, Voyage,
+    Gemini, SGLang, BGE-M3) are provided by separate REST client modules and
+    lazy-loaded through @ref QoreRagUtils::RagProviderRegistry "RagProviderRegistry".
 
     @par Example: end-to-end RAG flow
 
@@ -222,7 +221,7 @@ public namespace QoreRagUtils {
 */
 public class RagPipeline {
     public {
-        #! Fixed namespace UUID used to derive deterministic v5-style chunk IDs.
+        #! Fixed namespace string used to derive deterministic v5-style chunk IDs.
         /** Use this in combination with a caller-supplied \c doc_id +
             \c chunk_index to produce a UUID that:
             - is accepted by every vector-store backend (Qdrant requires
@@ -452,7 +451,7 @@ RagPipeline pipe(
                     "embedding_input_count": texts.size(),
                     "vector_count": vectors.size(),
                     "vector_dimensions": vectors ? vectors[0].size() : 0,
-                    "storage_bytes": content.length(),
+                    "storage_bytes": content.size(),
                 },
                 "collection": vector_store.getCollection(),
                 "status": "ok",
@@ -488,7 +487,7 @@ RagPipeline pipe(
            (HyDE-style query expansion).
         2. The embedding for the transformed (or raw) query is fetched from
            the @ref RagPipelineOptions::embedding_cache "embedding_cache"
-           when set; on miss, @ref AbstractEmbedder::encode() "encode()" is
+           when set; on miss, @ref AbstractEmbedder::encodeQuery() "encodeQuery()" is
            called and the result is cached.
         3. Vector search is dispatched to the first store in the fallback
            chain.  On a search exception or an empty result, the next store
@@ -640,11 +639,13 @@ RagPipeline pipe(
             list<float> query_vector, int k, *hash<auto> filter,
             reference<int> attempts, reference<int> failures) {
         *hash<ExceptionInfo> last_err;
+        bool any_succeeded = False;
         foreach AbstractVectorStore store in (vector_stores) {
             ++attempts;
             try {
                 list<hash<VectorSearchResult>> hits = store.search(query_vector,
                     k, filter);
+                any_succeeded = True;
                 if (hits) {
                     return hits;
                 }
@@ -653,7 +654,7 @@ RagPipeline pipe(
                 last_err = ex;
             }
         }
-        if (last_err) {
+        if (last_err && !any_succeeded) {
             # every store we tried raised; rethrow the last one so callers
             # see a real error rather than silently empty results
             throw last_err.err, last_err.desc, last_err.arg;

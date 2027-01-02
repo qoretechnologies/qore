@@ -1,0 +1,41 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright (C) 2026 Qore Technologies, s.r.o. MIT License - see COPYING.
+
+%modern
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+%requires BflRestClient
+%exec-class BflOfflineTest
+
+public class BflOfflineTest inherits QUnit::Test {
+    constructor() : Test("Bfl offline helpers", "1.0") {
+        addTestCase("actions", \actions());
+        addTestCase("status", \status());
+        set_return_value(main());
+    }
+
+    private actions() {
+        assertEq("start-flux-2-pro", BflApi::actionForPath("/v1/flux-2-pro"));
+        assertEq("start-video", BflApi::actionForPath("/v1/flux-3-video"));
+        assertEq("start-video-edit", BflApi::actionForPath("/v1/flux-tools/video-edit-v1"));
+        foreach string invalid in ("", "flux-2-pro", "/v1/flux-2-pro/", "/v1/licenses/models/{model_slug}/usage") {
+            assertThrows("BFL-INPUT-ERROR", \BflApi::actionForPath(), (invalid,));
+        }
+    }
+
+    private status() {
+        foreach string state in ("Pending", "Reasoning", "Generating", "Task not found", "Request Moderated",
+                "Content Moderated", "Error", "Failed") {
+            hash<auto> result = {"id": "42", "status": state, "details": {"step": 3}};
+            assertEq(result, BflJobs::checkedStatus(result, "42"));
+        }
+        hash<auto> ready = {"id": "42", "status": "Ready", "result": {"sample": "fixture"}};
+        assertEq(ready, BflJobs::checkedStatus(ready, "42"));
+        foreach auto bad in ((), 1, {}, {"id": 42, "status": "Pending"}, {"id": "43", "status": "Pending"},
+                {"id": "42", "status": "unknown"}, {"id": "42", "status": "Ready"},
+                ready + {"result": ()}, ready + {"result": {"sample": ""}}, ready + {"result": {"sample": 7}}) {
+            assertThrows("BFL-JOB-ERROR", \BflJobs::checkedStatus(), (bad, "42"));
+        }
+    }
+}

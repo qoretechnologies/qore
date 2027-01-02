@@ -1,0 +1,144 @@
+#!/usr/bin/env qore
+%modern
+%enable-all-warnings
+# The legacy spellings are the subjects of the compatibility cases.
+%disable-warning deprecated
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+%exec-class CoreBuiltinsTest
+
+class BuiltinProbe {
+    string label() {
+        return "probe";
+    }
+    private hidden() {
+    }
+}
+
+public class CoreBuiltinsTest inherits QUnit::Test {
+    constructor() : Test("CoreBuiltinsTest", "1.0") {
+        addTestCase("ISO week boundaries", \weekTest());
+        addTestCase("base64 and network words", \bytesTest());
+        addTestCase("descending order", \sortTest());
+        addTestCase("callable and object identity", \objectTest());
+        addTestCase("exception chain replacement", \chainTest());
+        addTestCase("module and driver inventory", \moduleTest());
+        addTestCase("captured groups", \groupsTest());
+        addTestCase("row mask inversion", \maskTest());
+        set_return_value(main());
+    }
+
+    weekTest() {
+        assertEq(1, getDayNumber(2021-01-01));
+        assertEq(366, getDayNumber(2020-12-31));
+        assertEq(0, getDayOfWeek(2021-01-03));
+        assertEq(7, getISODayOfWeek(2021-01-03));
+        auto iso = getISOWeekHash(2021-01-03);
+        assertEq(2020, iso.year);
+        assertEq(53, iso.week);
+        assertEq(7, iso.day);
+        assertEq(2021-01-03, getDateFromISOWeek(iso.year, iso.week, iso.day));
+        assertEq(2018-12-31, getDateFromISOWeek(2019, 1));
+        assertEq("2019-W01-1", getISOWeekString(2018-12-31));
+        assertThrows("ISO-8601-INVALID-WEEK", \getDateFromISOWeek(), (2021, 53));
+        assertThrows("ISO-8601-INVALID-DAY", \getDateFromISOWeek(), (2021, 1, 8));
+    }
+
+    bytesTest() {
+        assertEq("", makeBase64String(""));
+        assertEq("Zg==", makeBase64String("f"));
+        assertEq("AP8=", makeBase64String(<00ff>));
+        assertEq("YWJj\r\nZA==", makeBase64String("abcd", 4));
+        assertEq(<00ff>, parseBase64String("AP8="));
+        assertEq("abcdef", parseBase64StringToString("YWJj\r\nZGVm"));
+        assertEq("é", parseBase64StringToString("w6k=", "UTF-8"));
+        assertThrows("BASE64-PARSE-ERROR", \parseBase64String(), ("!!!!",));
+        assertThrows("BASE64-PARSE-ERROR", \parseBase64StringToString(), ("!!!!",));
+        assertEq(0x41424344, getWord32("xABCD", 1));
+        assertEq(4294967295, getWord32(<ffffffff>));
+        assertEq(NOTHING, getWord32(<01020304>, 1));
+        assertEq(NOTHING, getWord32("abcd", -1));
+    }
+
+    sortTest() {
+        list<auto> values = (2, -3, 2, 7);
+        assertEq((7, 2, 2, -3), sortDescending(values));
+        assertEq((2, -3, 2, 7), values);
+        assertEq((), sortDescending(()));
+        list<auto> rows = ({"k":1, "id":"a"}, {"k":2}, {"k":1, "id":"b"});
+        auto sorted = sortDescendingStable(rows, int sub(hash<auto> a, hash<auto> b) {
+            return a.k <=> b.k;
+        });
+        assertEq((rows[1], rows[0], rows[2]), sorted);
+        assertEq(("z", "a"), sortDescendingStable(("a", "z")));
+        assertThrows("NO-SUCH-FUNCTION", \sortDescending(), (values, "missing_sort_165"));
+    }
+
+    objectTest() {
+        assertEq("builtin", functionType("printf"));
+        assertEq(NOTHING, functionType("no_such_function_165"));
+        BuiltinProbe a();
+        BuiltinProbe b();
+        BuiltinProbe alias = a;
+        assertTrue(has_callable_method(a, "label"));
+        assertFalse(has_callable_method(a, "hidden"));
+        assertFalse(has_callable_method(a, "missing"));
+        assertEq(get_object_unique_hash(a), get_object_unique_hash(alias));
+        assertTrue(get_object_unique_hash(a) != get_object_unique_hash(b));
+    }
+
+    chainTest() {
+        bool caught = False;
+        try {
+            try {
+                throw "CAUSE", "original";
+            } catch (hash<ExceptionInfo> cause) {
+                try {
+                    throw "OUTER", "translated";
+                } catch (hash<ExceptionInfo> outer) {
+                    set_exception_chain(cause);
+                    rethrow;
+                }
+            }
+        } catch (hash<ExceptionInfo> ex) {
+            caught = True;
+            assertEq("OUTER", ex.err);
+            assertEq("CAUSE", ex.next.err);
+            assertEq("original", ex.next.desc);
+        }
+        assertTrue(caught, "the rethrown exception reached the outer catch");
+        assertThrows("NO-EXCEPTION-BEING-HANDLED", \set_exception_chain(), (NOTHING,));
+    }
+
+    moduleTest() {
+        auto modules = getModuleHash();
+        assertEq("QUnit", modules.QUnit.name);
+        auto names = map $1.name, getModuleList();
+        assertTrue(inlist("QUnit", names));
+        assertEq(elements modules, elements names);
+        assertEq(NOTHING, get_module_context_name());
+        assertThrows("NO-MODULE-CONTEXT", \get_module_context_name_ex());
+        assertEq(SQL::dbi_get_driver_list(), SQL::getDBIDriverList());
+    }
+
+    groupsTest() {
+        RegexMatchIterator it(new Regex("([a-z])([0-9])"), "b4");
+        assertThrows("INVALID-ITERATOR", \it.getGroups());
+        assertTrue(it.next());
+        assertEq(("b", "4"), it.getGroups());
+        assertFalse(it.next());
+        assertThrows("INVALID-ITERATOR", \it.getGroups());
+        RegexMatchIterator plain(new Regex("abc"), "abc");
+        assertTrue(plain.next());
+        assertEq(NOTHING, plain.getGroups());
+    }
+
+    maskTest() {
+        auto rows = SQL::ColumnarResult::fromRows(({"i":1}, {"i":2}, {"i":3}));
+        auto mask = rows.invertMask((True, False, False));
+        assertEq("buffer<bool>", mask.fullType());
+        assertEq((False, True, True), mask.toList());
+        assertEq((True, False, False), rows.invertMask(mask).toList());
+        assertThrows("COLUMNAR-RESULT-ERROR", \rows.invertMask(), ("bad",));
+    }
+}

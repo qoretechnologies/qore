@@ -93,7 +93,10 @@ public class OpenSearchVectorStore inherits QoreRagUtils::AbstractVectorStore {
     }
 
     #! Upserts vector records into the OpenSearch index
-    /** @param records vector records to insert or replace */
+    /** @param records vector records to insert or replace. An empty list sends no request.
+        @throw OPENSEARCH-VECTOR-STORE-ERROR a vector differs in size from the known positive index dimension
+            or the bulk response reports errors
+    */
     upsert(list<hash<QoreRagUtils::VectorRecord>> records) {
         if (!records) {
             return;
@@ -126,7 +129,9 @@ public class OpenSearchVectorStore inherits QoreRagUtils::AbstractVectorStore {
     }
 
     #! Deletes vector records by id
-    /** @param ids record ids to delete */
+    /** @param ids record IDs to delete. An empty list sends no request.
+        @throw OPENSEARCH-VECTOR-STORE-ERROR the bulk response reports errors
+    */
     deleteByIds(list<string> ids) {
         if (!ids) {
             return;

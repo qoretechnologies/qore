@@ -24,11 +24,11 @@
 
 #! Contains all public definitions in the DataProviderML module
 public namespace DataProviderML {
-#! Pipeline processor that scales numeric features to a configurable range
-/** Accumulates records in windows and uses the ML::MinMaxScaler to transform
-    each record's selected fields into a bounded range (default [0, 1]). The first
-    window fits the scaler (learning per-feature min/max); subsequent windows apply
-    the already-fitted scaler.
+#! Pipeline processor that scales numeric features using first-window extrema
+/** ML::MinMaxScaler learns the minimum and maximum of each selected feature from
+    the first window. For a varying feature these map to the endpoints of the
+    configured range (default [0, 1]). Later windows reuse the same transformation,
+    so values outside the fitted extrema can fall outside the configured range.
 
     A failed run can update an existing model. For exact replay, create a new processor or reload the model.
 */

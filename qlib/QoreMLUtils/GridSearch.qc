@@ -85,7 +85,7 @@ public class GridSearch {
         #! Random seed for reproducibility
         int seed;
 
-        #! Whether to use stratified k-fold (preserves class ratios in each fold)
+        #! Whether to distribute samples by class across folds
         bool stratify;
     }
 
@@ -100,8 +100,8 @@ public class GridSearch {
         - \c n_folds (int): number of cross-validation folds (default: <tt>5</tt>)
         - \c shuffle (bool): whether to shuffle data before splitting (default: <tt>True</tt>)
         - \c seed (int): random seed for reproducibility (default: <tt>0</tt> = random)
-        - \c stratify (bool): if <tt>True</tt>, use stratified k-fold to preserve class ratios
-          in each fold; recommended for classification with imbalanced classes (default: <tt>False</tt>)
+        - \c stratify (bool): if <tt>True</tt>, distribute the samples of each class across folds
+          in round-robin order (default: <tt>False</tt>)
 
         @throw GRID-SEARCH-ERROR if required options are missing or param_grid is empty
     */
@@ -137,7 +137,9 @@ public class GridSearch {
         - \c cv_results (list): list of hashes with \c params, \c mean_score, \c std_score,
           \c fold_scores for every parameter combination tested
 
-        @throw GRID-SEARCH-ERROR if data is empty or too small for the number of folds
+        @throw GRID-SEARCH-ERROR if either input is empty, the row and target counts differ,
+            or the grid yields no combinations
+        @throw ML-CROSS-VALIDATOR-ERROR if ordinary cross-validation has fewer rows than folds
     */
     hash<auto> fitMatrix(list<list<float>> X, list<float> y) {
         if (!X.size() || !y.size()) {
@@ -253,10 +255,11 @@ public class GridSearch {
         return sqrt(sq_sum / values.size());
     }
 
-    #! Creates stratified k-fold splits preserving class ratios
-    /** Groups indices by class label, then distributes each class's samples
-        proportionally across folds so each fold has approximately the same
-        class distribution as the full dataset.
+    #! Creates stratified k-fold splits
+    /** Groups indices by class label and optionally shuffles each group. Each group
+        starts at fold zero and distributes its indices in round-robin order. A class
+        with fewer samples than folds is absent from the last folds. If every class
+        has fewer samples than folds, some test sets are empty.
     */
     static list<hash<auto>> stratifiedSplit(list<float> y, int n_folds, bool do_shuffle, int seed) {
         int n_samples = y.size();

@@ -566,7 +566,7 @@ UnleashedDataProvider unleashed({
 });
 
 # Search for customers
-list<hash<auto>> customers = unleashed.getChildProvider("customers").searchRecords({}, {
+list<hash<auto>> customers = map $1, unleashed.getChildProvider("customers").searchRecords({}, {
     "pageSize": 10,
 });
 printf("Found %d customers\n", customers.size());

@@ -1,0 +1,104 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+%modern
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+%requires DataProvider
+%requires SquarespaceDataProvider
+
+%exec-class SquarespaceOfflineHelpersTest
+
+class TestSquarespaceProvider inherits SquarespaceDataProvider::SquarespaceDataProviderBase {
+    public {
+        list<hash<auto>> calls = ();
+    }
+
+    constructor() : SquarespaceDataProviderBase() {
+    }
+
+    string getName() {
+        return "test_squarespace";
+    }
+
+    private hash<DataProviderInfo> getStaticInfoImpl() {
+        return <DataProviderInfo>{"name": "test_squarespace", "type": "TestSquarespaceProvider"};
+    }
+
+    private hash<auto> doRestRequest(string method, string path, auto body, *hash<auto> hdr) {
+        push calls, {"method": method, "path": path, "body": body, "hdr": hdr};
+        return {"ok": True};
+    }
+}
+
+class SquarespaceOfflineHelpersTest inherits QUnit::Test {
+    constructor() : Test("SquarespaceOfflineHelpersTest", "1.0", \ARGV) {
+        addTestCase("SquarespaceDataProviderBase::doPostOnce", \testDoPostOnce());
+        addTestCase("SquarespaceDataProviderBase::formatDateTime", \testFormatDateTime());
+        addTestCase("SquarespaceDataProviderBase::getModifiedParams", \testGetModifiedParams());
+        set_return_value(main());
+    }
+
+    testDoPostOnce() {
+        TestSquarespaceProvider prov();
+
+        hash<auto> r1 = prov.doPostOnce("commerce/orders", {"channelName": "web"});
+        hash<auto> r2 = prov.doPostOnce("commerce/orders", {"channelName": "web"});
+        assertEq({"ok": True}, r1);
+        assertEq({"ok": True}, r2);
+        assertEq(2, prov.calls.size());
+        assertEq("POST", prov.calls[0].method);
+        assertEq("commerce/orders", prov.calls[0].path);
+        *string k1 = prov.calls[0].hdr."Idempotency-Key";
+        *string k2 = prov.calls[1].hdr."Idempotency-Key";
+        assertTrue(k1.val());
+        assertTrue(k2.val());
+        assertTrue(k1 != k2);
+    }
+
+    testFormatDateTime() {
+        # UTC date preserves milliseconds
+        assertEq("2026-06-15T10:20:30.456Z",
+            SquarespaceDataProviderBase::formatDateTime(2026-06-15T10:20:30.456Z));
+        # Non-UTC offset is converted to UTC
+        assertEq("2026-06-15T08:20:30.000Z",
+            SquarespaceDataProviderBase::formatDateTime(2026-06-15T10:20:30+02:00));
+        # Relative duration throws SQUARESPACE-DATE-ERROR
+        assertThrows("SQUARESPACE-DATE-ERROR", "duration",
+            \SquarespaceDataProviderBase::formatDateTime(), (1D,));
+    }
+
+    testGetModifiedParams() {
+        # Both absent -> NOTHING / empty
+        assertEq(NOTHING, SquarespaceDataProviderBase::getModifiedParams());
+
+        date d1 = 2026-01-01T00:00:00Z;
+        date d2 = 2026-02-01T00:00:00Z;
+
+        # Single bound with both = False
+        assertEq({"modifiedAfter": "2026-01-01T00:00:00.000Z"},
+            SquarespaceDataProviderBase::getModifiedParams(d1, NOTHING, False));
+        assertEq({"modifiedBefore": "2026-02-01T00:00:00.000Z"},
+            SquarespaceDataProviderBase::getModifiedParams(NOTHING, d2, False));
+
+        # Single bound with both = True fills the missing bound
+        *hash<auto> p_before = SquarespaceDataProviderBase::getModifiedParams(NOTHING, d2, True);
+        assertEq("1970-01-01T00:00:00.000Z", p_before.modifiedAfter);
+        assertEq("2026-02-01T00:00:00.000Z", p_before.modifiedBefore);
+
+        *hash<auto> p_after = SquarespaceDataProviderBase::getModifiedParams(d1, NOTHING, True);
+        assertEq("2026-01-01T00:00:00.000Z", p_after.modifiedAfter);
+        assertTrue(p_after.modifiedBefore.val());
+        assertTrue(date(p_after.modifiedBefore) > d1);
+
+        # Both provided
+        assertEq({"modifiedAfter": "2026-01-01T00:00:00.000Z", "modifiedBefore": "2026-02-01T00:00:00.000Z"},
+            SquarespaceDataProviderBase::getModifiedParams(d1, d2, True));
+
+        # Relative date throws SQUARESPACE-DATE-ERROR
+        assertThrows("SQUARESPACE-DATE-ERROR", \SquarespaceDataProviderBase::getModifiedParams(), (5s,));
+    }
+}

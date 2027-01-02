@@ -1,0 +1,33 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright (C) 2026 Qore Technologies, s.r.o. MIT License - see COPYING.
+
+%modern
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+%requires QoreLlmUtils
+%requires OllamaRestClient
+%exec-class OllamaOfflineTest
+
+public class OllamaOfflineTest inherits QUnit::Test {
+    constructor() : Test("Ollama offline helpers", "1.0") {
+        addTestCase("toolChoice", \toolChoice());
+        set_return_value(main());
+    }
+
+    private toolChoice() {
+        OllamaLlmProvider provider(<QoreLlmUtils::LlmBackendConfig>{
+            "url": "http://example.invalid", "model": "fixture",
+        });
+        hash<auto> plain = {"model": "fixture", "stream": False};
+        assertEq(plain, provider.mergeRequestBodyOptions(plain, NOTHING));
+        hash<auto> body = plain + {"tools": ({"type": "function", "function": {"name": "lookup"}},)};
+        foreach auto choice in ("auto", "required", {"type": "function", "function": {"name": "lookup"}}) {
+            assertEq(body, provider.mergeRequestBodyOptions(body + {"tool_choice": choice}, NOTHING));
+        }
+        hash<auto> disabled = body + {"tool_choice": "none"};
+        assertEq(plain, provider.mergeRequestBodyOptions(disabled, NOTHING));
+        assertTrue(disabled.hasKey("tools"));
+        assertEq("none", disabled.tool_choice);
+    }
+}

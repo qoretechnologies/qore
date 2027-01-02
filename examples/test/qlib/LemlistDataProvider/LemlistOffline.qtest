@@ -1,0 +1,59 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+%modern
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+%requires DataProvider
+%requires RestClientIo
+%prepend-module-path "${SCRIPT_DIR}/offline"
+%requires LemlistDataProvider
+
+%exec-class LemlistOfflineTest
+
+class LemlistOfflineTest inherits QUnit::Test {
+    constructor() : QUnit::Test("LemlistOfflineTest", "1.0", \ARGV) {
+        addTestCase("event identifiers and event record schemas", \eventTest());
+        addTestCase("PATCH forwards payloads and translates errors", \patchTest());
+        set_return_value(main());
+    }
+
+    eventTest() {
+        LemlistRestClientIo rest({"url": "http://example.invalid"});
+        foreach auto item in (((new LemlistEmailBouncedEventDataProvider(rest), "email-bounced", "EmailBounced"),
+                (new LemlistEmailClickedEventDataProvider(rest), "email-clicked", "EmailClicked"),
+                (new LemlistEmailOpenedEventDataProvider(rest), "email-opened", "EmailOpened"),
+                (new LemlistEmailRepliedEventDataProvider(rest), "email-replied", "EmailReplied"),
+                (new LemlistEmailSentEventDataProvider(rest), "email-sent", "EmailSent"),
+                (new LemlistLeadInterestedEventDataProvider(rest), "lead-interested", "LeadInterested"),
+                (new LemlistLeadNotInterestedEventDataProvider(rest), "lead-not-interested", "LeadNotInterested"))) {
+            assertEq(item[1], item[0].getEventType());
+            auto dt = item[0].getEventDataType();
+            assertEq("Lemlist" + item[2] + "EventDataType", dt.className());
+            assertTrue(dt.getFields().hasKey("type"));
+            assertTrue(dt.getFields().hasKey("campaignId"));
+        }
+    }
+
+    patchTest() {
+        LemlistRestClientIo rest({"url": "http://example.invalid"});
+        LemlistEmailSentEventDataProvider p(rest);
+        rest.reply = {"changed": True};
+        assertEq(rest.reply, p.doPatch("campaigns/1", {"name": "sample"}));
+        assertEq("campaigns/1", rest.last_path);
+        assertEq({"name": "sample"}, rest.last_body);
+        rest.status = 204;
+        rest.reply = NOTHING;
+        assertEq(NOTHING, p.doPatch("campaigns/1", NOTHING));
+        assertEq(NOTHING, rest.last_body);
+        rest.status = 400;
+        rest.reply = {"message": "invalid name", "error": "secondary"};
+        assertThrows("LEMLIST-API-ERROR", "invalid name", \p.doPatch(), ("sample", {}));
+        rest.reply = {"error": "missing record"};
+        assertThrows("LEMLIST-API-ERROR", "missing record", \p.doPatch(), ("sample", {}));
+        rest.status = 500;
+        rest.reply = {};
+        assertThrows("LEMLIST-API-ERROR", "HTTP 500", \p.doPatch(), ("sample", {}));
+    }
+}

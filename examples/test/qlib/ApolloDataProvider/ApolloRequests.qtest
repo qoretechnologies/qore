@@ -1,0 +1,204 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+
+/*  ApolloRequests.qtest Copyright 2026 Qore Technologies, s.r.o.
+
+    Permission is hereby granted, free of charge, to any person obtaining a
+    copy of this software and associated documentation files (the "Software"),
+    to deal in the Software without restriction, including without limitation
+    the rights to use, copy, modify, merge, publish, distribute, sublicense,
+    and/or sell copies of the Software, and to permit persons to whom the
+    Software is furnished to do so, subject to the following conditions:
+
+    The above copyright notice and this permission notice shall be included in
+    all copies or substantial portions of the Software.
+
+    THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+    IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+    FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+    AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+    LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING
+    FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
+    DEALINGS IN THE SOFTWARE.
+*/
+
+%modern
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires ../../TestConnectionCount.qm
+%requires Util
+%requires QUnit
+%requires Logger
+%requires DataProvider
+%requires HttpServerUtil
+%requires HttpServer
+%requires Mime
+%requires json
+%requires ApolloRestClient
+%requires ApolloDataProvider
+
+%exec-class ApolloRequestsTest
+
+class ApolloRecorder inherits AbstractHttpRequestHandler {
+    public {
+        list<hash<auto>> requests = ();
+        hash<auto> answer;
+        int status = 200;
+    }
+
+    hash<HttpResponseInfo> handleRequest(hash<auto> cx, hash<auto> hdr, *data body) {
+        if (TestConnectionCount::foreignTcpRequest(cx)) {
+            return <HttpResponseInfo>{"code": 404};
+        }
+        requests += {
+            "method": hdr.method,
+            "path": cx.raw_path,
+            "authorization": hdr.authorization,
+            "content_type": hdr."content-type",
+            "accept": hdr.accept,
+            "body": body ? parse_json(body.toString()) : NOTHING,
+        };
+        return <HttpResponseInfo>{
+            "code": status,
+            "hdr": {"Content-Type": MimeTypeJson},
+            "body": make_json(answer),
+        };
+    }
+}
+
+class ApolloRequestsTest inherits QUnit::Test {
+    # Routes and parameter placement from https://docs.apollo.io/reference/
+    private {
+        const Cases = (
+            # create-an-account, update-an-account, create-a-contact, update-a-contact
+            {"action": "accounts/create", "method": "POST", "path": "accounts",
+                "body": {"name": "Beryl"}, "field": "account", "value": {"id": "a1", "name": "Beryl"}},
+            {"action": "accounts/update", "method": "PATCH", "path": "accounts/a1",
+                "ids": {"account_id": "a1"}, "body": {"name": "Coral"},
+                "field": "account", "value": {"id": "a1", "name": "Coral"}},
+            {"action": "contacts/create", "method": "POST", "path": "contacts",
+                "body": {"first_name": "Ada", "email": "ada@example.invalid"},
+                "field": "contact", "value": {"id": "c1", "first_name": "Ada"}},
+            {"action": "contacts/update", "method": "PATCH", "path": "contacts/c1",
+                "ids": {"contact_id": "c1"}, "body": {"first_name": "Eve"},
+                "field": "contact", "value": {"id": "c1", "first_name": "Eve"}},
+            # create-deal and update-deal
+            {"action": "deals/create", "method": "POST", "path": "opportunities",
+                "body": {"name": "Trial", "amount": 0},
+                "field": "opportunity", "value": {"id": "d1", "name": "Trial", "amount": 0},
+                "typed": {"id": "d1", "name": "Trial", "amount": 0.0}},
+            {"action": "deals/update", "method": "PATCH", "path": "opportunities/d1",
+                "ids": {"deal_id": "d1"}, "body": {"amount": 0.01},
+                "field": "opportunity", "value": {"id": "d1", "amount": 0.01}},
+            # organization-enrichment and bulk-people-enrichment
+            {"action": "enrichment/organization", "method": "GET",
+                "path": "organizations/enrich?domain=beryl.invalid", "input": {"domain": "beryl.invalid"},
+                "field": "organization", "value": {"id": "o1", "name": "Beryl"}},
+            {"action": "enrichment/bulk-people", "method": "POST", "path": "people/bulk_match",
+                "body": {"details": ({"email": "ada@example.invalid"},)},
+                "field": "matches", "value": ({"id": "p1", "first_name": "Ada"},)},
+            # view-an-account, view-a-contact and view-deal
+            {"action": "accounts", "method": "GET", "path": "accounts/a1", "options": {"account_id": "a1"},
+                "field": "account", "value": {"id": "a1", "name": "Beryl"}},
+            {"action": "contacts", "method": "GET", "path": "contacts/c1", "options": {"contact_id": "c1"},
+                "field": "contact", "value": {"id": "c1", "first_name": "Ada"}},
+            {"action": "deals", "method": "GET", "path": "opportunities/d1", "options": {"deal_id": "d1"},
+                "field": "opportunity", "value": {"id": "d1", "name": "Trial"}},
+            # search-for-accounts, search-for-contacts and list-all-deals
+            {"action": "accounts", "method": "POST", "path": "accounts/search", "options": {"limit": 1},
+                "body": {"page": 1, "per_page": 1}, "field": "accounts", "value": ({"id": "a1"},)},
+            {"action": "contacts", "method": "POST", "path": "contacts/search",
+                "options": {"limit": 1, "email": "ada@example.invalid"},
+                "body": {"page": 1, "per_page": 1, "q_keywords": "ada@example.invalid"}, "field": "contacts", "value": ({"id": "c1"},)},
+            {"action": "deals", "method": "GET", "path": "opportunities/search?page=1&per_page=1",
+                "options": {"limit": 1}, "field": "opportunities", "value": ({"id": "d1"},)},
+        );
+    }
+
+    constructor() : Test("Apollo requests", "1.0", \ARGV) {
+        foreach hash<auto> row in (Cases) {
+            addTestCase(row.method + " " + row.path, \checkAction(), row);
+        }
+        set_return_value(main());
+    }
+
+    private checkAction(hash<auto> row) {
+        HttpServer server(<HttpServerOptionInfo>{
+            "logger": new Logger("server", LoggerLevel::getLevelError()),
+        });
+        on_exit server.stop();
+        int port = server.addListener(<HttpListenerOptionInfo>{"node": "127.0.0.1", "service": 0}).port;
+        ApolloRecorder handler();
+        server.setDefaultHandler("fixture", handler);
+        ApolloDataProvider::ApolloDataProvider provider({
+            "apollorestclient_options": {"url": "http://127.0.0.1:" + port + "/api/v1", "token": "fixture"},
+        });
+        AbstractDataProvider dp = provider.getChildProviderPath(row.action);
+        handler.answer = {row.field: row.value};
+        hash<auto> input = row.input ?? ((row.body ?? {}) + (row.ids ?? {}));
+        list<hash<auto>> actions = select DataProviderActionCatalog::getActions("Apollo"),
+            $1.path == "/" + row.action;
+        if (exists row.options) {
+            actions = select actions, $1.action_code == (row.options.limit ? DPAT_FIND : DPAT_FIND_SINGLE);
+        }
+        assertEq(1, actions.size());
+        if (exists row.options) {
+            AbstractDataProviderRecordIterator iter = dp.searchRecords(NOTHING, row.options);
+            assertTrue(iter.next());
+            assertEq(row.options.limit ? row.value[0] : row.value, iter.getValue());
+            # The find actions lack an output_type on this base. The corresponding create
+            # action publishes the record type for the same resource.
+            list<hash<auto>> creators = select DataProviderActionCatalog::getActions("Apollo"),
+                $1.path == "/" + row.action + "/create";
+            assertEq(1, creators.size());
+            assertEq(iter.getValue(), creators[0].output_type.acceptsValue(iter.getValue()));
+            assertFalse(iter.next());
+        } else {
+            auto result = dp.doRequest(input);
+            assertEq(row.value, result);
+            assertEq(row.typed ?? row.value, dp.getResponseType().acceptsValue(result));
+            assertEq(row.typed ?? row.value, actions[0].output_type.acceptsValue(result));
+        }
+        assertEq(1, handler.requests.size());
+        hash<auto> sent = handler.requests[0];
+        assertEq(row.method, sent.method);
+        assertEq("Bearer fixture", sent.authorization);
+        assertEq("application/json", sent.accept);
+        if (exists row.body) {
+            assertRegex("^application/json(;|$)", sent.content_type);
+        }
+        assertEq(row.body, sent.body);
+        assertEq("/api/v1/" + row.path, sent.path);
+
+        handler.answer = {"error": "fixture rejected"};
+        handler.status = 422;
+        if (exists row.options) {
+            assertThrows("REST-RESPONSE-ERROR", "HTTP 422", \dp.searchRecords(), (NOTHING, row.options));
+            assertEq(2, handler.requests.size());
+            assertThrows("SEARCH-OPTION-ERROR", \dp.searchRecords(),
+                (NOTHING, row.options + {"unexpected_field": True}));
+        } else {
+            assertThrows("REST-RESPONSE-ERROR", "HTTP 422", \dp.doRequest(), (input,));
+            assertEq(2, handler.requests.size());
+            assertThrows("REQUEST-OPTION-ERROR", \dp.doRequest(), (input, {"unexpected_option": True}));
+            assertThrows("TYPE-VALUE-ERROR", "unexpected_field", \dp.doRequest(),
+                (input + {"unexpected_field": True},));
+        }
+        assertEq(2, handler.requests.size());
+        assertEq(handler.requests[0], handler.requests[1]);
+        # All fields of the contact creation request are optional.
+        if (exists row.options) {
+            assertFalse(dp.searchRecords(NOTHING, {"limit": 0}).next());
+        } else if (row.action != "contacts/create") {
+            assertThrows("INVALID-REQUEST", \dp.doRequest(), ({},));
+        }
+        assertEq(2, handler.requests.size());
+        if (row.options.limit) {
+            handler.status = 200;
+            handler.answer = {row.field: ()};
+            assertFalse(dp.searchRecords(NOTHING, row.options).next());
+            assertEq(3, handler.requests.size());
+            assertEq(sent, handler.requests[2]);
+        }
+    }
+}

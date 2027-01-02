@@ -102,7 +102,6 @@ public class SmartSheetWatchDataProviderBase inherits SmartSheetDataProviderBase
         stopEventsIntern();
     }
 
-    #! Polls for new events once
     #! The Smartsheet event stream is returned in ascending event order
     /** The stream position is an opaque cursor, so this provider is a documented exemption from the
         shared ordered template (@ref DataProvider::AbstractOrderedWatchDataProvider): there is no
@@ -114,7 +113,6 @@ public class SmartSheetWatchDataProviderBase inherits SmartSheetDataProviderBase
         return WSO_ASCENDING;
     }
 
-    #! Restores the event stream position
     #! Returns the configuration that defines which event stream this provider follows
     /** The sheet scopes the events and the event type selects which of them are delivered, so
         either one changing is a different stream and the opaque stream position from the previous
@@ -164,6 +162,7 @@ public class SmartSheetWatchDataProviderBase inherits SmartSheetDataProviderBase
         return status == 400 || status == 404 || status == 410;
     }
 
+    #! Restores the event stream position
     private restoreCheckpoint(hash<auto> checkpoint) {
         bool has_start = exists checkpoint.start_us;
         if (checkpoint.version.typeCode() != NT_INT || checkpoint.version != 1

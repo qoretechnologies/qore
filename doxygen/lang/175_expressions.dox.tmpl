@@ -9,8 +9,8 @@
     |An immediate value|Qore values that can be expressed directly (see @ref basic_data_types and @ref container_data_types for more information)|@code{.py} True@endcode @code{.py}1.2@endcode @code{.py} "a string"@endcode @code{.py} 2005-10-27@endcode @code{.py} NULL@endcode @code{.py} NOTHING@endcode @code{.py} ("key" : val)@endcode
     |A variable reference|@ref variables <br>see also @ref allow-bare-refs "%allow-bare-refs"|@code{.py} var@endcode
     |A variable declaration|@ref variable_declarations, @ref variables <br>see also @ref assume-local "%assume-local" and @ref new-style "%new-style"|@code{.py} int var@endcode
-    |An in-class object member reference|References to members of an object from within the class<br>see @ref class_members also allow-bare-refs "%allow-bare-refs"|@code{.py} member@endcode
-    |An lvalue assignment|Assigns a value to a lvalue (see @ref assignment_operator)|@code{.py} var = 1@endcode @code{.py} (a, b, c, date) = (1, "two", 3.3, 2005-10-28)@endcode
+    |An in-class object member reference|References to members of an object from within the class<br>see @ref class_members; see also @ref allow-bare-refs "%allow-bare-refs"|@code{.py} member@endcode
+    |An lvalue assignment|Assigns a value to a lvalue (see @ref assignment_operator)|@code{.py} var = 1@endcode @code{.py} (a, b, c, dt) = (1, "two", 3.3, 2005-10-28)@endcode
     |A function call|Qore function calls (see @ref qore_functions)|@code{.py} calculate(var1, var2, "string", 4)@endcode
     |A method call|Qore object method calls (see @ref object_method_calls)<br>see also @ref allow-bare-refs "%allow-bare-refs"|@code{.py} object.method("argument")@endcode
     |An in-class method call|Qore in-class object method calls (see @ref object_method_calls)<br>see also @ref allow-bare-refs "%allow-bare-refs"|@code{.py} method("argument")@endcode
@@ -21,7 +21,7 @@
     |A context reference (<tt>%name</tt>)|A contextual reference to the value of a key of the current row being iterated by a @ref context "context", @ref summarize "summarize", @ref subcontext "subcontext" statement, or a @ref find "find expression"|@code{.py} %name@endcode
     |A context row reference (<tt>%%</tt>)|A contextual reference to the current row being iterated by a @ref context "context", @ref summarize "summarize", @ref subcontext "subcontext" statement, or a @ref find "find expression"; this expression returns a hash of the current row|@code{.py} %%@endcode
     |A @ref call_reference "call reference"|A reference to a function or object method call (similar to a function pointer in C or C++). Function references are resolved in the second phase of parsing (commit phase), while object method references are resolved at run-time|@code{.py} \function_call()@endcode @code{.py} \object_expression.method_name()@endcode
-    |A @ref closure "closure"|An anonymous function used a value; technically a closure must have at least one bound variable, but in %Qore a closure is any function used as a value, whether or not it encloses local variables from the scope in which it was created or not|@code{.py} string sub (string a) { return a + b; }@endcode
+    |A @ref closure "closure"|An anonymous function used as a value; technically a closure must have at least one bound variable, but in %Qore a closure is any function used as a value, whether or not it encloses local variables from the scope in which it was created|@code{.py} string sub (string a) { return a + b; }@endcode
     |A call reference call|An expression executing a @ref call_reference "call reference" or @ref closure "closure"|@code{.py} my_closure(arg1, arg2)@endcode
     |An @ref implicit_arguments "implicit argument" reference (\c $1)|References an implicit argument|@code{.py} $1@endcode
     |A reference to the entire @ref implicit_arguments "implicit argument" list (\c $$)|References the implicit argument list|@code{.py} $$@endcode
@@ -164,7 +164,7 @@
     - \a method: must be an unquoted string (see example below) and must represent a valid method name of the object's class
       or a pseudo-method of the value.
     .
-    This makes a call reference to an object method call, binding the object and the method in the call reference. If the object expression has a class type, the method must exist and be accessible in that class, or be a pseudo-method of objects or a member of the class (a parse exception is thrown otherwise); the method is resolved each time the reference is created, with the class of the object that the expression gives (a subclass can override the method), so a reference expression evaluated for objects of different classes refers to the method of each object's class; the variant of an overloaded method is selected each time the reference is called, with the arguments of that call.  If the object's class has no such method or member and objects have no such pseudo-method (a @ref methodGate_methods "methodGate()" method is not used for a reference), an \c OBJECT-METHOD-REFERENCE-ERROR exception will be thrown; if the method is not accessible where the reference is made, or is the \c constructor(), \c destructor() or \c copy() method of the object's class or of one of its parent classes, an \c ILLEGAL-CALL-REFERENCE exception will be thrown.\n\n
+    This makes a call reference to an object method call, binding the object and the method in the call reference. If the object expression has a class type, the method must exist and be accessible in that class, or be a pseudo-method of objects or a member of the class (a parse exception is thrown otherwise); the method is resolved each time the reference is created, with the class of the object that the expression gives (a subclass can override the method), so a reference expression evaluated for objects of different classes refers to the method of each object's class; the variant of an overloaded method is selected each time the reference is called, with the arguments of that call.  If the object's class has no such method or member and objects have no such pseudo-method (a @ref methodGate_methods "methodGate()" method is not used for a reference), an \c OBJECT-METHOD-REFERENCE-ERROR exception will be thrown; if the method is not accessible where the reference is made, or is the \c constructor(), \c destructor() or \c copy() method of the object's class or of one of its parent classes, a parse exception (for \c copy() or a statically checked class type) or an \c ILLEGAL-CALL-REFERENCE exception will be thrown.\n\n
     When called, a call reference to an object method will be executed in the context of the object originally referenced. Object method call references do not prolong the lifetime of an object; if the object is deleted (for example, by going out of scope), then if called the call reference will cause an \c OBJECT-ALREADY-DELETED exception to be thrown.\n\n
     @anchor call_reference_pseudo_method
     A reference made with a value that is not an object calls what a call of the method with the value calls: the
@@ -223,11 +223,11 @@ c(2.5); # calls f(float)
 
     @par Syntax
     [<b>@ref deprecated "deprecated"</b>] [<b>@ref public_inheritance "public"</b>] [<b>@ref synchronized "synchronized"</b>] <em>@ref data_type_declarations "[return_type]"</em> <tt>\b sub ([</tt><em>@ref data_type_declarations "[type]" variable1</em><tt>, ...]) {</tt> <em>[code]</em> <tt>}</tt>\n\n
-    or the alternate (deprecated) syntax with the \c returns keyword after the parameters:\n\n
+    or the alternate (deprecated) syntax with the \c returns keyword after the parameters (requires @ref allow-returns "%allow-returns"):\n\n
     [<b>@ref deprecated "deprecated"</b>] [<b>@ref public_inheritance "public"</b>] [<b>@ref synchronized "synchronized"</b>] <tt>\b sub ([</tt> <em>@ref data_type_declarations "[type]" variable1</em><tt>, ...]) \b returns</tt> <em>@ref data_type_declarations "return_type"</em> <tt>{</tt> <em>[code]</em> <tt>}</tt>
 
     @par Description
-    Closures encapsulate the state and value of local variables of the outer code block referenced from within the closure when the closure is created. Whenever local variables are bound within a closure, these variables are subject to concurrent thread access protection (locking) just as with global variables, in order to allow closures to be used in any context without restriction and to preseve thread-safety regarding bound local variables.\n\n
+    Closures encapsulate the state and value of local variables of the outer code block referenced from within the closure when the closure is created. Whenever local variables are bound within a closure, these variables are subject to concurrent thread access protection (locking) just as with global variables, in order to allow closures to be used in any context without restriction and to preserve thread-safety regarding bound local variables.\n\n
     Note that returning a closure from within an object method encapsulates the state of the object as well (it's legal to refer to \c self and to object members from within closures created from objects), but the closure does not prolong the scope of the object: once the object has been destroyed (for example a temporary object as in <tt>new MyClass().getClosure()</tt>, which is destroyed at the end of the statement that created it, so a closure that the statement calls still sees it, but one that is called by a later statement does not), \c self evaluates to no value in the closure (so <tt>self.</tt><em>member</em> gives no value), and the closure's reads of members by their names, its member writes and its method calls raise \c OBJECT-ALREADY-DELETED exceptions (see @ref deleted_object_member_reads); see @ref object_scope "object scope" and @ref temporary_lifetime "the lifetime of temporary values".  @anchor closure_deleted_object A call of such a closure runs whether or not its object has been deleted, also when another thread deletes the object as the call starts: only the closure's uses of the object raise the exception.\n\n
     @anchor closure_default_values
     The default values of a closure's parameters are evaluated when the closure is called, also after the code that
@@ -298,7 +298,7 @@ code closure = int sub (int a) { return a + b; };
     @par Example
     @code{.py}
 # extract a list of even numbers from a list
-list l = select list, !($1 % 2);
+list l = select in_list, !($1 % 2);
     @endcode
 
     <hr>
@@ -336,7 +336,7 @@ list l = select list, !($1 % 2);
     @par Example
     @code{.py}
 # create a list of indexes with negative values
-list l = map $#, list, ($1 < 0);
+list l = map $#, in_list, ($1 < 0);
 
 # an operator in a function called from a map body gives its own elements their index: gives ((0, 1), (0, 1))
 auto sub get_indexes() { return map $#, (7, 8); }

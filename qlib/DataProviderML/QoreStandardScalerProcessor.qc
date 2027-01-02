@@ -24,11 +24,10 @@
 
 #! Contains all public definitions in the DataProviderML module
 public namespace DataProviderML {
-#! Pipeline processor that standardizes numeric features to zero mean and unit variance
-/** Accumulates records in windows and uses the ML::StandardScaler to transform
-    each record's selected fields to zero mean and unit variance. The first window
-    fits the scaler (learning means and standard deviations); subsequent windows
-    apply the already-fitted scaler.
+#! Pipeline processor that standardizes numeric features using first-window statistics
+/** ML::StandardScaler learns the mean and standard deviation of each selected
+    feature from the first window. Later windows use the same statistics, so their
+    transformed values can have a nonzero mean or a variance other than one.
 
     A failed run can update an existing model. For exact replay, create a new processor or reload the model.
 */

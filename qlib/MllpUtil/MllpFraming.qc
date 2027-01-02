@@ -195,11 +195,16 @@ public namespace MllpUtil {
         - \c error: a single ERR descriptor hash
         - \c errors: a list of ERR descriptor hashes
 
-        ERR descriptor hashes support \c location, \c error_code, \c error_text, \c severity,
+        ERR descriptor hashes support \c location, \c error_code, \c severity,
         and \c user_message. \c error_code can be a string, a component list, or a hash with
-        \c code, \c text, and \c coding_system.
+        a required \c code and optional \c text and \c coding_system. To supply the text for ERR-3,
+        set \c text in the \c error_code hash. The parser reports this component as \c error_text.
+        If both \c errors and \c error are present, only \c errors is used.
 
         @return serialized ACK message
+
+        @throw MLLP-ACK-ERROR if \c errors is not a list of hashes, a selected \c error is not a hash,
+        or an ERR field has an invalid format
     */
     public string sub mllp_build_ack(string request, MllpAckCode code = MllpAckCode::ApplicationAccept,
             *string text = NOTHING, *hash<auto> opts = NOTHING) {

@@ -24,7 +24,7 @@
 
 #! contains all public definitions in the CdsRestDataProvider module
 public namespace CdsRestDataProvider {
-#! The CdsRest data provider class
+#! The CdsRest tables container data provider class
 public class CdsRestTablesDataProvider inherits CdsRestDataProviderBase {
     public {
         #! Provider info

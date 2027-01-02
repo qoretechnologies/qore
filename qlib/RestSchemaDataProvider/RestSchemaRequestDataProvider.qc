@@ -194,8 +194,8 @@ public class RestSchemaRequestDataProvider inherits RestSchemaDataProviderBase {
 
         @return the response to the request
 
-        @throw INVALID-OPERATION the data provider does not support the request API
-        @throw INVALID-REQUEST the request argument provided do not match the expected request type
+        @throw INVALID-REQUEST the request arguments provided do not match the expected request type (unless
+        disableRequestTypeCheck() was called)
     */
     auto doRequest(auto req, *hash<auto> request_options) {
         if (!disable_request_type_check) {
@@ -248,7 +248,7 @@ public class RestSchemaRequestDataProvider inherits RestSchemaDataProviderBase {
     }
 
     # process-wide registry getter (qore#8245)
-    #! Returns the description of a successful request message, if any
+    #! Returns the description of a request message, if any
     private *AbstractDataProviderType getRequestTypeImpl() {
         if (request_type) {
             return request_type;
@@ -454,6 +454,10 @@ public class RestSchemaRequestDataProvider inherits RestSchemaDataProviderBase {
     }
 
     #! Wraps a searchable response body in a hash record iterator
+    /** @param body the response body to wrap (a hash record, a list of hash records, or @ref nothing)
+        @return an iterator over the hash records in \a body
+        @throw REST-SCHEMA-SEARCH-ERROR \a body is not a hash, a list of hashes, or @ref nothing
+    */
     private AbstractIterator<hash<auto>> makeSearchBodyIterator(auto body) {
         switch (body.typeCode()) {
             case NT_HASH:
@@ -702,7 +706,7 @@ public class RestSchemaRequestDataProvider inherits RestSchemaDataProviderBase {
     /** Every reserved character in a query argument's <b>value</b> has to be escaped, or the value changes the
         request rather than travelling in it: a space ends the request line, an \c "&" starts another
         argument, an \c "=" or a quote corrupts the one it is in.  A GitHub search for
-        \c "qore language:qore" and a Xero filter of \c "Type==\"BANK\"" are both ordinary values that say
+        \c "qore language:qore" and a Xero filter of <tt>Type=="BANK"</tt> are both ordinary values that say
         so.
 
         When \a allow_reserved is @ref True (OpenAPI 3 \c allowReserved: true), RFC 3986 reserved characters

@@ -1060,7 +1060,6 @@ module BigCommerceDataProvider {
     - Blog post management (create, get, update, delete, search)
     - Order management (get, update, search)
     - Shipment management (create, get, update, delete, search)
-    - Custom API calls
     - 11 polling-based triggers for carts, customers, orders, products, and shipments
 
     @section bigcommercedataproviderrelnotes Release Notes

@@ -113,7 +113,7 @@ public const QUERY_OP_NOTIN = "not in";
 public const QUERY_OP_NOT = "!";
 
 #! to combine Query expressions with \c "or" for use in queries
-/** @see query_wquery_op_or()
+/** @see query_wop_or()
 */
 public const QUERY_OP_OR = "||";
 #/@}
@@ -121,6 +121,8 @@ public const QUERY_OP_OR = "||";
 /** @defgroup query_op_funcs Query Operator Functions
     These are the operators that can be used in ServiceNow queries
     - query_op_like(): for the \c "LIKE" operator
+    - query_op_startswith(): for the \c "STARTSWITH" operator
+    - query_op_endswith(): for the \c "ENDSWITH" operator
     - query_op_notlike(): for the \c "NOTLIKE" operator
     - query_op_ge(): for the \c ">=" operator when comparing column values to immediate values
     - query_op_gt(): for the \c ">" operator when comparing column values to immediate values
@@ -379,10 +381,12 @@ public hash<QueryOperatorInfo> sub query_op_not(hash arg) {
     return query_make_op(QUERY_OP_NOT, arg);
 }
 
-#! returns an @ref QueryOperatorInfo hash with a fake \c "_OR_" column name; the list of arguments to the function is combined such that each hash in the list generates SQL expressions combined with \a "and" logic, and each of those clauses is combined with \a "or" logic; this is for use in ServiceNow queries
+#! Combines groups of ServiceNow conditions with OR. Conditions within each group use AND.
 /** @par Example:
     @code{.py}
-AbstractDataProviderRecordIterator i = provider.searchRecords({"Id": id} + query_wop_or({"Type": "C", "ValidationFlag": query_op_ne("Y")}, {"ExpirationFlag": 'Y'}));
+AbstractDataProviderRecordIterator i = provider.searchRecords(query_wop_or(
+    {"active": True, "priority": "1"}, {"priority": "2"}
+));
     @endcode
 
     @param h1 the first hash of expressions to combine with \c "or" logic

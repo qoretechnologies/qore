@@ -113,12 +113,13 @@ public class DeepSeekApiDataProvider inherits DeepSeekDataProviderCommon {
     /** @param body response object
         @return response with dates; absent dates remain absent */
     static hash<auto> convertDates(hash<auto> body) {
+        hash<auto!> result = body;
         foreach string key in ("created", "created_at", "expires_at") {
             if (body{key}.typeCode() == NT_INT) {
-                body{key} = 1970-01-01Z + seconds(body{key});
+                result{key} = 1970-01-01Z + seconds(body{key});
             }
         }
-        return body;
+        return result;
     }
 
     #! Validates an optional numeric bound

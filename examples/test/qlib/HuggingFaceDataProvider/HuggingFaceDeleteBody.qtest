@@ -1,0 +1,25 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+%modern
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+%requires HuggingFaceDataProvider
+%exec-class HuggingFaceDeleteBodyTest
+
+class HuggingFaceDeleteBodyTest inherits QUnit::Test {
+    constructor() : Test("HuggingFaceDeleteBody", "1.0") {
+        addTestCase("Split only the first namespace separator and preserve the repository type", \names());
+        set_return_value(main());
+    }
+
+    names() {
+        assertEq({"type": "model", "name": "sample"},
+            HuggingFaceDataProviderCommon::makeDeleteBody("model", "sample"));
+        assertEq({"type": "dataset", "organization": "team", "name": "sample"},
+            HuggingFaceDataProviderCommon::makeDeleteBody("dataset", "team/sample"));
+        assertEq({"type": "space", "organization": "org", "name": "a/b"},
+            HuggingFaceDataProviderCommon::makeDeleteBody("space", "org/a/b"));
+    }
+}

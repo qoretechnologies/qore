@@ -115,6 +115,14 @@ public class PgVectorRagProvider inherits AbstractVectorStore {
         Mutex dim_mutex();
     }
 
+    #! Creates a pgvector-backed vector store provider
+    /** @param config vector store configuration; \c collection (table name) and
+        \c options.datasource must be set; \c options.distance defaults to
+        \c "cosine"
+
+        @throw VECTOR-STORE-CONFIG-ERROR if \c collection or \c options.datasource
+        is missing, or \c options.distance is not a supported distance metric
+    */
     constructor(hash<VectorStoreConfig> config) {
         # a subclass that sandboxed code declares runs SQL of its own as the library's: refused to code whose sandbox
         # refuses SQL text, as SqlUtil's sqlutil_check_sql_object_class() does (this module does not load SqlUtil;

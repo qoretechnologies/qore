@@ -119,7 +119,7 @@ public hashdecl OnnxQuantizationResult {
     *hash<OnnxCalibrationFingerprint> calibration_fingerprint;
     #! Source model metadata when available
     *hash<auto> source_model;
-    #! Quantized model metadata when validation is enabled and succeeds
+    #! Quantized model metadata when validation is enabled (includes an \c error key if loading fails)
     *hash<auto> quantized_model;
 }
 
@@ -229,7 +229,7 @@ public class OnnxQuantizer {
         Runtime options, overwrite policy, and output validation
         @return quantization result with command arguments, dependency
         diagnostics, source metadata, process output, and output model metadata
-        when validation succeeds
+        when validation is enabled (with an \c error key if loading fails)
         @throw QORE-ONNX-TOOLS-ERROR if paths/options are invalid, required
         Python dependencies are missing, ONNX Runtime quantization fails, or the
         expected output model is not produced

@@ -51,7 +51,7 @@ public class FtpClientGetFileDataProvider inherits AbstractDataProvider {
         const ResponseType = new FtpClientGetFileResponseDataType();
     }
 
-    #! Gets the object from constructor options
+    #! Creates the object from constructor options
     constructor(*hash<auto> options) {
         # a borrower of the provider changes its public members only with data: the client is used for all users
         SandboxManager::restrictBorrowedMemberChanges(self);
@@ -59,7 +59,7 @@ public class FtpClientGetFileDataProvider inherits AbstractDataProvider {
         ftp = FtpClientDataProvider::getFtpClientConnection(options);
     }
 
-    #! Gets the object from an FTP connection
+    #! Creates the object from an FTP connection
     constructor(FtpClient ftp) {
         # a borrower of the provider changes its public members only with data: the client is used for all users
         SandboxManager::restrictBorrowedMemberChanges(self);

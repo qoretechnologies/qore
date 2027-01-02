@@ -697,7 +697,7 @@ if (result.tool_calls) {
             {
                 "function_call_output": {
                     "call_id": call.call_id,
-                    "output": "{\"answer\":5}",
+                    "output": '{"answer":5}',
                 },
             },
         ),
@@ -705,9 +705,9 @@ if (result.tool_calls) {
 }
 
 # Convenience helpers for downstream use:
-list<hash<auto>> tool_calls = result.tool_calls;
-list<hash<auto>> tool_results = result.tool_results;
-string text = result.output_text;
+*list<hash<auto>> tool_calls = result.tool_calls;
+*list<hash<auto>> tool_results = result.tool_results;
+*string text = result.output_text;
     @endcode
 
     @section openaidataprovider_context_store Conversation Context Store
