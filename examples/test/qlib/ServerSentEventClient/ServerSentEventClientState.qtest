@@ -1,6 +1,6 @@
 #!/usr/bin/env qore
 # test-platform: macos - event stream sockets and cleanup of a dropped thread
-# Copyright 2027 Qore Technologies, s.r.o.
+# Copyright 2026 Qore Technologies, s.r.o.
 
 %modern
 %prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
