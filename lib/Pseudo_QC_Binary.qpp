@@ -507,7 +507,7 @@ string <binary>::toHexArray(*string byte_prefix, *string byte_suffix, int bytes_
         size_t line_count = (size - 1) / static_cast<size_t>(bytes_per_line);
         out_size = qore_sb_add(out_size, qore_sb_mul(line_count, ls_len));
     }
-    if (qore_sb_check_alloc(out_size, xsink, "<binary>::toHexArray()")) {
+    if (qore_sb_check_large_alloc(out_size, xsink, "<binary>::toHexArray()")) {
         return QoreValue();
     }
 

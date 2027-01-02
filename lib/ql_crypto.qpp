@@ -3932,7 +3932,7 @@ binary pbkdf2(string digest, data password, data salt, int iterations, int key_l
     q_get_data(salt, salt_ptr, salt_len, salt_storage);
 
     // allocate output buffer
-    if (qore_sb_check_alloc(static_cast<size_t>(key_length), xsink, "pbkdf2()")) {
+    if (qore_sb_check_large_alloc(static_cast<size_t>(key_length), xsink, "pbkdf2()")) {
         return QoreValue();
     }
     SimpleRefHolder<BinaryNode> rv(new BinaryNode);
@@ -4081,7 +4081,7 @@ binary b = get_random_bytes(16);
 binary get_random_bytes(int size) [flags=RET_VALUE_ONLY,NAMED_ARGS] {
     SimpleRefHolder<BinaryNode> rv(new BinaryNode);
     if (size > 0) {
-        if (qore_sb_check_alloc(static_cast<size_t>(size), xsink, "get_random_bytes()")) {
+        if (qore_sb_check_large_alloc(static_cast<size_t>(size), xsink, "get_random_bytes()")) {
             return QoreValue();
         }
         if (rv->preallocate(size, xsink)) {

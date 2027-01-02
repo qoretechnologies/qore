@@ -77,7 +77,7 @@ private PipeInputStream::constructor() {
         return 0;
     }
     SimpleRefHolder<BinaryNode> result(new BinaryNode);
-    if (qore_sb_check_alloc(static_cast<size_t>(limit), xsink, "PipeInputStream::read()")) {
+    if (qore_sb_check_large_alloc(static_cast<size_t>(limit), xsink, "PipeInputStream::read()")) {
         return QoreValue();
     }
     if (result->preallocate(limit, xsink)) {

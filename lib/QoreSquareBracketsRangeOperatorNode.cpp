@@ -311,7 +311,7 @@ QoreValue QoreSquareBracketsRangeOperatorNode::slice(const QoreValue& seq_value,
                 if (out_of_range) {
                     uint64_t span = start < stop ? static_cast<uint64_t>(stop) - static_cast<uint64_t>(start)
                         : static_cast<uint64_t>(start) - static_cast<uint64_t>(stop);
-                    if (qore_sb_check_alloc(qore_sb_mul(qore_sb_add(span, 1), sizeof(QoreValue)), xsink,
+                    if (qore_sb_check_large_alloc(qore_sb_mul(qore_sb_add(span, 1), sizeof(QoreValue)), xsink,
                             "list range")) {
                         return QoreValue();
                     }

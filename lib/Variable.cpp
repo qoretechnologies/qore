@@ -11451,7 +11451,7 @@ void LValueRemoveHelper::doRemove(const QoreSquareBracketsRangeOperatorNode* op)
                 }
                 pad = extra_diff + 1;
             }
-            if (qore_sb_check_alloc(qore_sb_mul(pad, sizeof(QoreValue)), xsink, "list range")) {
+            if (qore_sb_check_large_alloc(qore_sb_mul(pad, sizeof(QoreValue)), xsink, "list range")) {
                 return;
             }
             // reserve the actual result storage before mutating the list and reverse in place (qore#9538)

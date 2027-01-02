@@ -84,7 +84,7 @@ BufferedStreamReader::constructor(Qore::InputStream[InputStream] input_stream, *
    }
    SimpleRefHolder<InputStream> is_holder(input_stream.release());
    if (buffer_size > 0
-         && qore_sb_check_alloc(static_cast<size_t>(buffer_size), xsink, "BufferedStreamReader buffer")) {
+         && qore_sb_check_large_alloc(static_cast<size_t>(buffer_size), xsink, "BufferedStreamReader buffer")) {
       return;
    }
    SimpleRefHolder<BufferedStreamReader> reader(new BufferedStreamReader(xsink, is_holder.release(),

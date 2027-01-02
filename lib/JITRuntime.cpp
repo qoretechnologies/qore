@@ -15751,7 +15751,7 @@ extern "C" DLLEXPORT uint64_t qore_rt_list_int_sprintf_join(
         }
     }
     // see join_intern()
-    if (xsink && qore_sb_check_alloc(reserve_ok ? reserve_size : SIZE_MAX, xsink, "join()")) {
+    if (xsink && qore_sb_check_large_alloc(reserve_ok ? reserve_size : SIZE_MAX, xsink, "join()")) {
         return toBits(QoreValue());
     }
     if (reserve_ok) {
@@ -26297,7 +26297,7 @@ static QoreValue executeLVListRangeSliceRemoveImpl(LValueHelper& lvh, qore_type_
             }
             pad = extra_diff + 1;
         }
-        if (qore_sb_check_alloc(qore_sb_mul(pad, sizeof(QoreValue)), xsink, "list range")) {
+        if (qore_sb_check_large_alloc(qore_sb_mul(pad, sizeof(QoreValue)), xsink, "list range")) {
             return QoreValue();
         }
         // reserve the actual result storage before mutating the list and reverse in place (qore#9538)

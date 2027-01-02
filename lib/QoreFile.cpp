@@ -316,7 +316,7 @@ int qore_stdio_write(FILE* fp, const char* data, size_t len, ExceptionSink* xsin
 class FileReadPollState : public AbstractPollState {
 public:
     DLLLOCAL FileReadPollState(ExceptionSink* xsink, qore_qf_private* file, ssize_t size) : file(file), size(size) {
-        if (size > 0 && qore_sb_check_alloc(static_cast<size_t>(size), xsink, "startPollRead()")) {
+        if (size > 0 && qore_sb_check_large_alloc(static_cast<size_t>(size), xsink, "startPollRead()")) {
             return;
         }
         if (size > 0 && bin->preallocate(size, xsink)) {
@@ -3180,7 +3180,7 @@ BinaryNode* QoreFile::readShortBinary(qore_offset_t size, int timeout_ms, Except
     }
 
     // the buffer has the size asked for, whatever there is to read
-    if (qore_sb_check_alloc(static_cast<size_t>(limit), xsink, "readShortBinary()")) {
+    if (qore_sb_check_large_alloc(static_cast<size_t>(limit), xsink, "readShortBinary()")) {
         return nullptr;
     }
     // nothing is read if there is no memory for it

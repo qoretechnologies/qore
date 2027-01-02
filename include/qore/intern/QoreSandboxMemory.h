@@ -617,6 +617,22 @@ DLLLOCAL int64_t qore_sb_memory_limit();
 */
 DLLLOCAL int qore_sb_check_alloc(size_t n, ExceptionSink* xsink, const char* operation);
 
+//! The largest size in bytes that qore_sb_check_large_alloc() does not check
+constexpr size_t QORE_SANDBOX_UNCHECKED_BYTES = 64 * 1024;
+
+//! Checks a request as qore_sb_check_alloc() does if it is a large one
+/** For operations that ordinary code makes with small sizes, such as joining a few strings.  A call that is over its
+    limit already has nothing left, so a check would refuse a few bytes as well; but trusted code can go on there to
+    finish its cleanup and to report its error.  A small result is charged when it is allocated, and the next
+    cancellation point finds the limit
+
+    @return 0 if the request is small or fits (or no limit applies), -1 if it does not (\c SANDBOX-MEMORY-LIMIT is
+    raised)
+*/
+DLLLOCAL inline int qore_sb_check_large_alloc(size_t n, ExceptionSink* xsink, const char* operation) {
+    return n > QORE_SANDBOX_UNCHECKED_BYTES ? qore_sb_check_alloc(n, xsink, operation) : 0;
+}
+
 //! Counts a refusal that the caller raises itself for the sandbox with the least memory left of its limit
 /** See QoreSandboxMemoryAccount::refusals; qore_sb_check_alloc() and qore_sb_raise_memory_limit() count their own
 */

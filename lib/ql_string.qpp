@@ -329,7 +329,7 @@ static QoreStringNode* q_replace_string(const QoreStringNode* str, const QoreStr
                     } while ((m = qore_string_private::memmem_aligned(m, size - (m - str->c_str()), pattern, plen,
                         align, m - str->c_str())));
                     const size_t bytes = qore_sb_add(str->size(), qore_sb_mul(matches, added));
-                    if (qore_sb_check_alloc(bytes, xsink, "replace()")) {
+                    if (qore_sb_check_large_alloc(bytes, xsink, "replace()")) {
                         return nullptr;
                     }
                     q_allocate_result(**nstr, bytes);
@@ -905,7 +905,7 @@ QoreStringNode* join_intern(const QoreStringNode* p0, const QoreListNode* l, int
                 bytes = qore_sb_add(bytes, p.get<const QoreStringNode>()->size());
             }
         }
-        if (qore_sb_check_alloc(bytes, xsink, "join()")) {
+        if (qore_sb_check_large_alloc(bytes, xsink, "join()")) {
             return nullptr;
         }
         q_allocate_result(**str, bytes);

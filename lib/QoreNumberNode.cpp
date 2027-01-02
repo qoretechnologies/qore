@@ -336,7 +336,7 @@ size_t qore_number_private::getStringSize(int base) const {
 }
 
 int qore_number_private::checkStringSize(int base, ExceptionSink* xsink) const {
-    return qore_sb_check_alloc(getStringSize(base), xsink, "number to string conversion");
+    return qore_sb_check_large_alloc(getStringSize(base), xsink, "number to string conversion");
 }
 
 void qore_number_private::getAsString(QoreString& str, bool round, int base,
@@ -1297,7 +1297,7 @@ int qore_number_private::formatNumberStringIntern(QoreString& num, int prec, con
         if (prec > 0) {
             extra = qore_sb_add(extra, static_cast<size_t>(prec));
         }
-        if (qore_sb_check_alloc(qore_sb_add(extra, dsep.size()), xsink, "number formatting")) {
+        if (qore_sb_check_large_alloc(qore_sb_add(extra, dsep.size()), xsink, "number formatting")) {
             return -1;
         }
     }
