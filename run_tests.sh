@@ -5597,6 +5597,11 @@ retry_file_matches_never_retry() {
 }"
         fi
         [ -z "$_nr_cur" ] && continue
+        # one path for each file: a reference such as "./X.qm" would give a longer path each time it is followed, and
+        # files that name each other would be read until the path is too long. A directory that is not there fails
+        # closed, as an unreadable file does.
+        _nr_dir=$(CDPATH= cd -- "$(dirname -- "$_nr_cur")" 2>/dev/null && pwd -P) || return 0
+        _nr_cur="$_nr_dir/$(basename -- "$_nr_cur")"
         case "$_nr_seen" in
             *"
 $_nr_cur
@@ -5616,7 +5621,6 @@ $_nr_cur
         # F1: follow relative .qc/.qr/.q/.ql/.qm references anywhere on a line (including get_script_dir() + "/X.qr",
         # "${SCRIPT_DIR}/X.qr", and local .qm modules beside the test). Drop leading slashes and resolve relative to
         # the directory of the file that names it.
-        _nr_dir=$(dirname "$_nr_cur")
         _nr_refs=$(LC_ALL=C grep -Eo '[A-Za-z0-9_./-]+\.(qc|qr|q|ql|qm)([^A-Za-z0-9_]|$)' "$_nr_cur" 2>/dev/null \
             | sed -E 's/(\.(qc|qr|q|ql|qm))[^A-Za-z0-9_]?$/\1/; s|^/+||' | sort -u)
         if [ -n "$_nr_refs" ]; then

@@ -600,6 +600,34 @@ class KnownFlakyRunnerBehaviorTest(unittest.TestCase):
         finally:
             os.unlink(compiled_pat)
 
+    def test_modules_that_require_each_other_are_read_once(self):
+        """Files that name each other with "./" are each read once, and a pattern in any of them is found."""
+        runner_src = (ROOT / "run_tests.sh").read_text(encoding="utf-8")
+        m = re.search(r"(?ms)^retry_file_matches_never_retry\(\)\s*\{.*?^\}$", runner_src)
+        self.assertIsNotNone(m, "retry_file_matches_never_retry() not found in run_tests.sh")
+        # (label, text of the last module, status: 0 = never repeated, 1 = may be repeated)
+        cases = [
+            ("no pattern", "", 1),
+            ("pattern in the last module", "# uses SandboxManager\n", 0),
+            ("module in a directory that is not there", "%requires ./missing/Gone.qm\n", 0),
+        ]
+        for label, text, status in cases:
+            with self.subTest(label=label), tempfile.TemporaryDirectory(prefix="qore-retry-cycle-") as d:
+                # also with a space in the path
+                root = Path(d) / "a b"
+                (root / "sub").mkdir(parents=True)
+                (root / "patterns").write_text("SandboxManager\n", encoding="utf-8")
+                (root / "cycle.qtest").write_text("%requires ./One.qm\n%requires ./sub/Two.qm\n", encoding="utf-8")
+                (root / "One.qm").write_text("%requires ./One.qm\n%requires ./sub/../sub/Two.qm\n", encoding="utf-8")
+                (root / "sub" / "Two.qm").write_text("%requires ../One.qm\n" + text, encoding="utf-8")
+                for name in ("cycle.qtest", "./cycle.qtest", str(root / "cycle.qtest")):
+                    proc = subprocess.run(
+                        ["sh", "-c", f'{m.group(0)}\nNEVER_RETRY_PATTERNS="$1"\nretry_file_matches_never_retry "$2"',
+                         "sh", str(root / "patterns"), name],
+                        cwd=root, capture_output=True, text=True, check=False, timeout=20,
+                    )
+                    self.assertEqual(status, proc.returncode, f"{label}: {name}: {proc.stdout}{proc.stderr}")
+
     def test_unreadable_named_helper_file_fails_closed(self):
         with tempfile.TemporaryDirectory(prefix="qore-retry-missing-helper-") as d:
             tree = RunnerTree(d)
