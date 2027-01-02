@@ -541,7 +541,9 @@ scan for 64 retired declarations, or of 60 seconds of the monotonic clock if tha
 (`type_owner_scan_begin()`, `type_owner_scan_end()`):
 
 - a scan in a pause examines only the declarations retired in the last 64 to 128 scans of the pause or since the last
-  burst, and does not search for cycles; a new retirement neither ends nor restarts the pause;
+  burst, and does not search for cycles; a new retirement does not restart the pause, and ends it only when the number
+  of retired declarations has doubled since it began, so that new cycles, which the pause does not free, cannot make the
+  list many times longer before the next burst;
 - a declaration that such a scan does not free, a new cycle included, is examined by the scans of the next burst, which
   are full, and so by one that begins at most (number of retired declarations / 64) scans after the last burst.  The
   first scan of a burst checks the blockers of the cached result of the cycle search;

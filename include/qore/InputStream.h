@@ -66,7 +66,7 @@ public:
                 getName(), limit);
             return nullptr;
         }
-        if (q_sb_check_alloc(static_cast<size_t>(limit), xsink, "InputStream::read()")) {
+        if (q_sb_check_large_alloc(static_cast<size_t>(limit), xsink, "InputStream::read()")) {
             return nullptr;
         }
         SimpleRefHolder<BinaryNode> result(new BinaryNode);
@@ -233,7 +233,7 @@ public:
                 getName(), limit);
             return nullptr;
         }
-        if (q_sb_check_alloc(static_cast<size_t>(limit), xsink, "InputStream::readWithTimeout()")) {
+        if (q_sb_check_large_alloc(static_cast<size_t>(limit), xsink, "InputStream::readWithTimeout()")) {
             return nullptr;
         }
         SimpleRefHolder<BinaryNode> result(new BinaryNode);
@@ -266,7 +266,7 @@ public:
                 getName(), limit);
             return nullptr;
         }
-        if (q_sb_check_alloc(static_cast<size_t>(limit), xsink, "InputStream::readNonBlock()")) {
+        if (q_sb_check_large_alloc(static_cast<size_t>(limit), xsink, "InputStream::readNonBlock()")) {
             return nullptr;
         }
         SimpleRefHolder<BinaryNode> result(new BinaryNode);

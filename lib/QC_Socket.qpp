@@ -1051,7 +1051,7 @@ static QoreValue socket_exec_recv_value(QoreObject* self, QoreSocketObject* s, i
             return QoreValue();
         }
         // exactly this size is received, and it is the I/O thread that allocates it
-        if (qore_sb_check_alloc(static_cast<size_t>(size), xsink, to_string ? "Socket::recv()"
+        if (qore_sb_check_large_alloc(static_cast<size_t>(size), xsink, to_string ? "Socket::recv()"
                 : "Socket::recvBinary()")) {
             s->deref(xsink);
             return QoreValue();

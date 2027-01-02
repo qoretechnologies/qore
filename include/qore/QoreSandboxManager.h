@@ -3127,6 +3127,28 @@ DLLEXPORT void q_sb_free(void* ptr);
 */
 DLLEXPORT int q_sb_check_alloc(size_t size, ExceptionSink* xsink, const char* operation);
 
+//! The largest size in bytes that q_sb_check_large_alloc() does not check
+/** @since %Qore 3.0
+*/
+constexpr size_t Q_SB_UNCHECKED_BYTES = 64 * 1024;
+
+//! Checks a request for memory as q_sb_check_alloc() does if it is a large one
+/** For memory that is charged when it is allocated or given to the caller, such as the data of a read.  A call that is
+    over its limit has nothing left, so q_sb_check_alloc() refuses a few bytes there as well; trusted code can go on in
+    such a call to finish its cleanup.  A small request is allowed, and the next cancellation point finds the limit.
+
+    @param size the number of bytes; a product that does not fit in a size_t must be given as \c SIZE_MAX
+    @param xsink the exception is raised here; must not be null
+    @param operation what needs the memory, for the text of the exception
+
+    @return 0 if the request is small or fits, -1 if not (an exception was raised)
+
+    @since %Qore 3.0
+*/
+inline int q_sb_check_large_alloc(size_t size, ExceptionSink* xsink, const char* operation) {
+    return size > Q_SB_UNCHECKED_BYTES ? q_sb_check_alloc(size, xsink, operation) : 0;
+}
+
 //! Returns true if a memory limit applies to the code that runs in the calling thread
 /** For a size that takes time to determine: if false is returned, q_sb_check_alloc() allows every size.
 

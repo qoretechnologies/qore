@@ -6498,14 +6498,16 @@ foreach hash<SandboxCallCpuInfo> call in (sm.getCallCPUTimes()) {
     - <b>Large results are refused in advance.</b>  Where the size of a result is known or can be estimated before it is
       made, \c SANDBOX-MEMORY-LIMIT is raised before the memory is allocated.  Formatting, \c join() and similar
       operations do this only for a large result, such as one of more than 64 KiB, so that code that goes on after the
-      limit can finish its cleanup; a small result counts when it is there.  For \c join() of a
+      limit can finish its cleanup; a small result counts when it is there.  A large one is refused also in code that
+      @ref Qore::defer_thread_cancel() "defer_thread_cancel()" runs.  For \c join() of a
       <tt>list<int></tt> with a format, compiled code uses an estimate and interpreted code the real size, so only
       compiled code can refuse a result that just fits.
     - <b>Received data.</b>  Data read from a socket counts toward the sandbox's memory limit when the sandboxed code
       takes it, and data written to a @ref Qore::BinaryOutputStream "BinaryOutputStream" or a
-      @ref Qore::StringOutputStream "StringOutputStream" when the receiving method returns.  A size to receive that is
-      larger than what is left of the limit is refused in advance; a call that receives without a size is not stopped
-      by the limit while it runs, so set a maximum size for the socket or the client as well.
+      @ref Qore::StringOutputStream "StringOutputStream" when the receiving method returns.  A size to receive of
+      more than 64 KiB that is larger than what is left of the limit is refused in advance; a call that receives
+      without a size is not stopped by the limit while it runs, so set a maximum size for the socket or the client as
+      well.
     - <b>Data that arrives in the background.</b>  Data that an asynchronous operation puts in a
       @ref Qore::Thread::Queue "Queue", a @ref Qore::Thread::Promise "Promise" or a
       @ref Qore::Thread::Channel "Channel", such as server-sent events, event-stream messages, WebSocket
