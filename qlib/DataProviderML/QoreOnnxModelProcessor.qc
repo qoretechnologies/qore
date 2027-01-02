@@ -592,11 +592,13 @@ public class QoreOnnxModelProcessor inherits AbstractDataProviderMLProcessor {
     }
 
     #! Returns current ONNX Runtime diagnostics for this processor
-    /** @param finish_profile if True, ends ONNX Runtime profiling and includes
-        a structured profile summary when profiling was enabled
+    /** @param finish_profile if True, request the end of ONNX Runtime profiling
 
-        @return provider diagnostics, input/output metadata, inference counters,
-        and optional profile summary
+        @return provider diagnostics, input/output metadata and inference counters.
+            When profiling returns a path, the result also includes \c profile_path
+            and either \c profile_summary or \c profile_summary_error.
+
+        @throw PROCESSOR-ERROR if the processor is unconfigured
 
         @since DataProviderML 1.0
     */
