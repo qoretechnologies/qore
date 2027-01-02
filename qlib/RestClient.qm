@@ -18642,6 +18642,69 @@ hash<auto> ans = rest.doSignedRequest("X-Signature", signer, "DELETE", "/orders/
         checkRefusedRedirectOrigin(\refused);
     }
 
+    #! Stores a received response in the information of the request, before its body is decoded
+    /** @param h the response; it gets the assumed content type if it has none
+        @param info the information of the request
+        @param assume_content_type the content type of a response without one
+    */
+    private:internal noteReceivedResponse(reference<hash<auto>> h, *reference<hash<auto>> info,
+            *string assume_content_type) {
+        info."response-code" = h.status_code;
+        # a response body is a string only when its media type carries text; any other type is binary
+        # and has no character encoding
+        debug("RestClient sent: %y received: %y (%y: %s bytes%s)",
+            info."request-uri".val() ? maskDiagnosticRequestUri(info."request-uri") : info."request-uri",
+            info."response-uri",
+            (h.body.typeCode() == NT_STRING ? h.body.encoding() : (h.body ? h.body.type() : "n/a")),
+            h.body.size(), h.body.size() && h.headers."content-type" ? (" " + h.headers."content-type") : "");
+        if (!h.headers."content-type".val() && assume_content_type.val()) {
+            debug("missing content-type from response; assuming %y", assume_content_type);
+            h.headers."content-type" = assume_content_type;
+            if (getHttpFieldsAtTopLevel()) {
+                h."content-type" = assume_content_type;
+            }
+        }
+        info."response-body-raw" = h.body;
+    }
+
+    #! Logs the error of a failed request without the values of its sensitive headers
+    /** @param ex the error
+        @param hdr the headers of the request
+        @param info the information of the request
+        @param sens the lowercase names of the headers whose values are redacted
+    */
+    private:internal logFailedRequest(hash<ExceptionInfo> ex, hash<auto> hdr, *hash<auto> info,
+            hash<string, bool> sens) {
+        # the values of the sensitive and credential-derived request headers are removed, and credentials
+        # of other shapes, such as tokens in a URL query or a response body, are masked (qore#9272, qore#9536)
+        # the error is raised with its text redacted by the on_error block, which reads the headers itself
+        *hash<auto> echo_hdr;
+        bool readable = False;
+        try {
+            echo_hdr = getEchoRequestHeaders(hdr);
+            readable = True;
+        } catch () {
+            error("RestClient: a request failed; its error is not logged, as the headers of the request could "
+                "not be read");
+        }
+        if (readable) {
+            string redacted_desc = log_get_masked_exception_desc({
+                "desc": RestDiagnostics::redact(ex.desc, echo_hdr, sens, redacted_value_headers),
+            });
+            if (url_path_mask && redacted_desc.val()) {
+                redacted_desc = maskDiagnosticText(redacted_desc);
+            }
+            error("RestClient sent: %y received: %y err: %s: %s",
+                info."request-uri".val()
+                    ? maskDiagnosticRequestUri(info."request-uri")
+                    : info."request-uri",
+                RestDiagnostics::redact(info."response-uri", echo_hdr, sens, redacted_value_headers),
+                log_get_masked_exception_code({
+                    "err": RestDiagnostics::redact(ex.err, echo_hdr, sens, redacted_value_headers),
+                }), redacted_desc);
+        }
+    }
+
     #! sends the outgoing HTTP message and recodes the response to data
     private hash<auto> sendAndDecodeResponse(*data body, string m, string path, hash<auto> hdr,
             *reference<hash<auto>> info, *softbool decode_errors, *string assume_content_type, *string shdr,
@@ -18825,22 +18888,7 @@ hash<auto> ans = rest.doSignedRequest("X-Signature", signer, "DELETE", "/orders/
                 if (response_receiver) {
                     response_receiver(h);
                 }
-                info."response-code" = h.status_code;
-                # a response body is a string only when its media type carries text; any other type is binary
-                # and has no character encoding
-                debug("RestClient sent: %y received: %y (%y: %s bytes%s)",
-                    info."request-uri".val() ? maskDiagnosticRequestUri(info."request-uri") : info."request-uri",
-                    info."response-uri",
-                    (h.body.typeCode() == NT_STRING ? h.body.encoding() : (h.body ? h.body.type() : "n/a")),
-                    h.body.size(), h.body.size() && h.headers."content-type" ? (" " + h.headers."content-type") : "");
-                if (!h.headers."content-type".val() && assume_content_type.val()) {
-                    debug("missing content-type from response; assuming %y", assume_content_type);
-                    h.headers."content-type" = assume_content_type;
-                    if (getHttpFieldsAtTopLevel()) {
-                        h."content-type" = assume_content_type;
-                    }
-                }
-                info."response-body-raw" = h.body;
+                noteReceivedResponse(\h, \info, assume_content_type);
                 if (!refused) {
                     refused = getRefusedRedirect(m, info.redirects, exists max_response_bytes);
                 }
@@ -18852,34 +18900,7 @@ hash<auto> ans = rest.doSignedRequest("X-Signature", signer, "DELETE", "/orders/
                     continue;
                 }
             } catch (hash<ExceptionInfo> ex) {
-                # the values of the sensitive and credential-derived request headers are removed, and credentials
-                # of other shapes, such as tokens in a URL query or a response body, are masked (qore#9272, qore#9536)
-                # the error is raised with its text redacted by the on_error block, which reads the headers itself
-                *hash<auto> echo_hdr;
-                bool readable = False;
-                try {
-                    echo_hdr = getEchoRequestHeaders(hdr);
-                    readable = True;
-                } catch () {
-                    error("RestClient: a request failed; its error is not logged, as the headers of the request could "
-                        "not be read");
-                }
-                if (readable) {
-                    string redacted_desc = log_get_masked_exception_desc({
-                        "desc": RestDiagnostics::redact(ex.desc, echo_hdr, sens, redacted_value_headers),
-                    });
-                    if (url_path_mask && redacted_desc.val()) {
-                        redacted_desc = maskDiagnosticText(redacted_desc);
-                    }
-                    error("RestClient sent: %y received: %y err: %s: %s",
-                        info."request-uri".val()
-                            ? maskDiagnosticRequestUri(info."request-uri")
-                            : info."request-uri",
-                        RestDiagnostics::redact(info."response-uri", echo_hdr, sens, redacted_value_headers),
-                        log_get_masked_exception_code({
-                            "err": RestDiagnostics::redact(ex.err, echo_hdr, sens, redacted_value_headers),
-                        }), redacted_desc);
-                }
+                logFailedRequest(ex, hdr, info, sens);
                 info."response-code" = info."response-headers".status_code;
                 if (!refused) {
                     refused = getRefusedRedirect(m, info.redirects, exists max_response_bytes);
