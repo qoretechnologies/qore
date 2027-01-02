@@ -192,21 +192,48 @@ public class StructuredDiagnosticsTest inherits QUnit::Test {
         assertRegex("explicitly declared type", d.hint);
     }
 
+    #! Checks that code is accepted by the parser and raises a type error without narrowing guidance when it runs
+    private checkRuntimeTypeError(string source) {
+        Program p(PO_MODERN);
+        p.setParseDiagnosticsCollected(True);
+        p.parse(sprintf("nothing sub trapTest() { %s }", source), "<type-test>");
+        assertEq((), (select p.getParseDiagnostics(), $1.code == "PARSE-TYPE-ERROR"), source);
+        string err;
+        string desc;
+        try {
+            p.callFunction("trapTest");
+        } catch (hash<ExceptionInfo> ex) {
+            err = ex.err;
+            desc = ex.desc;
+        }
+        assertEq("RUNTIME-TYPE-ERROR", err, source);
+        assertFalse(desc =~ /auto!/, "a narrowed RHS must not add narrowing guidance to an explicit LHS");
+    }
+
     testNarrowedRhsExplicitList() {
-        hash<ParseDiagnosticInfo> d = parseTypeError(
+        # an element of a list declared as list<auto> can have any type, so its value is checked when the code runs
+        checkRuntimeTypeError(
             "list<int> values = (1, 2); list<auto> source = (\"string\",); values += source[0];");
+        # the declared type of the element is known to the parser
+        hash<ParseDiagnosticInfo> d = parseTypeError(
+            "list<int> values = (1, 2); list<string> source = (\"string\",); values += source[0];");
         assertEq("INCOMPATIBLE-LIST-ELEMENT-TYPE", d.id);
         assertEq(NOTHING, d.facts.narrowed);
-        assertFalse(d.message =~ /auto!/, "a narrowed RHS must not add narrowing guidance to an explicit LHS");
+        assertFalse(d.message =~ /auto!/, "a typed RHS must not add narrowing guidance to an explicit LHS");
     }
 
     testNarrowedRhsExplicitHash() {
-        hash<ParseDiagnosticInfo> d = parseTypeError(
+        # a hash declared as hash<auto> can have values of any type, so they are checked when the code runs
+        checkRuntimeTypeError(
             "hash<string, int> target = {\"x\": 1}; "
             "hash<auto> source = {\"x\": \"string\"}; target = source;");
+        # the declared type of the values is known to the parser
+        hash<ParseDiagnosticInfo> d = parseTypeError(
+            "hash<string, int> target = {\"x\": 1}; "
+            "hash<string, string> source = {\"x\": \"string\"}; target = source;");
         assertEq("INCOMPATIBLE-ASSIGNMENT-TYPE", d.id);
         assertEq(NOTHING, d.facts.narrowed);
-        assertFalse(d.message =~ /auto!/, "a narrowed RHS must not add narrowing guidance to an explicit LHS");
+        assertFalse(d.message =~ /auto!/, "a typed RHS must not add narrowing guidance to an explicit LHS");
     }
 
     testRuntimeTypedContainerMessage() {
