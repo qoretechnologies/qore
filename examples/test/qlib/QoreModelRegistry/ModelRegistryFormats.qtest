@@ -54,6 +54,7 @@ class ModelRegistryFormatsTest inherits QUnit::Test {
         addTestCase("a version ID that exists, at the same time", \existingIdThreadTest());
         addTestCase("a failed registration", \failedRegistrationTest());
         addTestCase("a version ID that exists in the database", \existingIdDatabaseTest());
+        addTestCase("failed changes of the database", \failedDatabaseChangeTest());
         set_return_value(main());
     }
 
@@ -371,15 +372,8 @@ class ModelRegistryFormatsTest inherits QUnit::Test {
         assertEq(("v0", "v1"), (map $1.version_id, backend.listVersions("m")));
     }
 
-    existingIdDatabaseTest() {
-%ifdef NoSqlite3
-        testSkip("the sqlite3 module is not available");
-%endif
-        TmpDir db();
-        string dsn = "sqlite3:@" + db.path + "/models.db";
-        Datasource ds(dsn);
-        on_exit ds.close();
-        DatabaseBackend backend(ds);
+    #! Creates the tables of a registry with the constraints of DatabaseBackend::getTableDefinitions()
+    private static createTables(Datasource ds) {
         ds.exec("create table ml_models (modelid integer primary key autoincrement, tenant_id text not null, "
             "name text not null, algorithm text, created text, modified text, unique (tenant_id, name))");
         ds.exec("create table ml_versions (versionid integer primary key autoincrement, tenant_id text not null, "
@@ -390,6 +384,18 @@ class ModelRegistryFormatsTest inherits QUnit::Test {
             "versionid integer not null, data blob, artifact_name text not null, artifact_metadata text, "
             "unique (tenant_id, versionid, artifact_name), check (artifact_name <> 'refused'))");
         ds.commit();
+    }
+
+    existingIdDatabaseTest() {
+%ifdef NoSqlite3
+        testSkip("the sqlite3 module is not available");
+%endif
+        TmpDir db();
+        string dsn = "sqlite3:@" + db.path + "/models.db";
+        Datasource ds(dsn);
+        on_exit ds.close();
+        DatabaseBackend backend(ds);
+        createTables(ds);
         backend.registerVersion("m", <00>, version("v1", "onnx"));
         foreach string format in ("onnx", "qml") {
             assertThrows("ML-REGISTRY-ERROR", "version 'v1' of model 'm' exists already", \backend.registerVersion(),
@@ -412,5 +418,51 @@ class ModelRegistryFormatsTest inherits QUnit::Test {
         ds.commit();
         assertEq(("m", "n"), backend.listModels());
         assertEq("v1", backend.registerVersion("o", <03>, version("v1")));
+    }
+
+    failedDatabaseChangeTest() {
+%ifdef NoSqlite3
+        testSkip("the sqlite3 module is not available");
+%endif
+        TmpDir db();
+        Datasource ds("sqlite3:@" + db.path + "/models.db");
+        on_exit ds.close();
+        createTables(ds);
+        DatabaseBackend backend(ds, {"tenant_id": "t"});
+        map backend.registerVersion("m", <00>, version($1)), ("v1", "v2");
+        backend.tag("m", "v2", "old");
+        # the driver returns dates as strings
+        assertEq(now().format("YYYY-MM"), backend.getVersionMetadata("m", "v1").created.substr(0, 7));
+        # the database refuses each change of a version
+        foreach string op in ("update", "delete") {
+            ds.exec("create trigger no_" + op + " before " + op + " on ml_versions begin "
+                "select raise(abort, 'refused'); end");
+        }
+        ds.commit();
+        hash<string, code<auto()>> changes = {
+            "registerNamedArtifact": auto sub () {
+                backend.registerNamedArtifact("m", "v1", "x", <01>, <ModelArtifactInfo>{"name": "x"});
+            },
+            "tag": auto sub () { backend.tag("m", "v1", "new"); },
+            "untag": auto sub () { backend.untag("m", "v2", "old"); },
+            "prune": auto sub () { backend.prune("m", <PruneOptions>{"keep_latest": 0, "keep_tagged": False}); },
+            "deleteModel": auto sub () { backend.deleteModel("m"); },
+            "deleteTenantStorage": auto sub () { backend.deleteTenantStorage("t"); },
+        };
+        foreach hash<auto> i in (changes.pairIterator()) {
+            bool failed = False;
+            try {
+                call_function(i.value);
+            } catch (hash<ExceptionInfo> ex) {
+                failed = True;
+                assertRegex("refused", ex.desc, i.key);
+            }
+            assertTrue(failed, i.key);
+            assertFalse(ds.inTransaction(), i.key);
+            # a later commit of the caller stores nothing of the failed change
+            ds.commit();
+            assertEq(2, ds.selectRow("select count(1) as cnt from ml_blobs").cnt, i.key);
+            assertEq(((), ("old",)), (map $1.tags, backend.listVersions("m")), i.key);
+        }
     }
 }
