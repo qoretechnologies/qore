@@ -12845,6 +12845,15 @@ int main(int argc, char** argv) {
         }
     }
 
+    // Cross-compilation without -c emits a `.o` object file and skips host linking;
+    // normalize `output` so the output check, manifest, depfile, and status print all refer
+    // to the actual object file written (`-o small.o` writes `small.o`, not `small.o.o`).
+    if (target_triple && !compile_only && !script_mode && !per_file_mode) {
+        if (output.size() < 2 || output.compare(output.size() - 2, 2, ".o") != 0) {
+            output += ".o";
+        }
+    }
+
     // For split modules, skip reading source file (compileSeparatedModule handles it)
     std::string source_text;
     if (!is_split_module) {

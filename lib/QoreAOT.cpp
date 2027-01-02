@@ -28253,6 +28253,13 @@ static void appendAOTExecutableLinkOptions(std::string& cmd) {
 #endif
 }
 
+static std::string aotCrossObjectPath(const std::string& output_path) {
+    if (output_path.size() >= 2 && output_path.compare(output_path.size() - 2, 2, ".o") == 0) {
+        return output_path;
+    }
+    return output_path + ".o";
+}
+
 //! Link an object file into a standalone executable
 /** @param obj_path path to the object file
     @param exe_path path for the output executable
@@ -29262,7 +29269,7 @@ bool QoreAOT::compile(QoreProgram* pgm,
     }
 
     // Step 4: Emit object file
-    std::string obj_path = output_path + ".o";
+    std::string obj_path = target_triple ? aotCrossObjectPath(output_path) : (output_path + ".o");
     if (QORE_ENV_IS_SET("QORE_AOT_DEBUG")) {
         fprintf(stderr, "AOT: emitting object file (O%d, total IR insts: %zu)...\n",
             opt_level, total_ir_insts_all);
@@ -31983,8 +31990,9 @@ bool QoreAOT::compileModule(const char* source_text, int source_len,
 
     // Step 5: Emit PIC object file. In compile_only (.qo) mode the object
     // file IS the final artifact; otherwise it's an intermediate that gets
-    // linked into a .so.
-    std::string obj_path = compile_only ? output_path : (output_path + ".o");
+    // linked into a .so (or kept as a .o for cross-compilation).
+    std::string obj_path = compile_only ? output_path
+        : (target_triple ? aotCrossObjectPath(output_path) : (output_path + ".o"));
     if (!emitObjectFile(*module, obj_path, error, opt_level, target_triple, split_codegen)) {
         return false;
     }
@@ -32518,8 +32526,9 @@ bool QoreAOT::compileSeparatedModule(const char* dir_path,
 
         // Step 11: Emit PIC object file. In compile_only (.qo) mode the
         // object file IS the final artifact; otherwise it's an intermediate
-        // that gets linked into a .so.
-        std::string obj_path = compile_only ? output_path : (output_path + ".o");
+        // that gets linked into a .so (or kept as a .o for cross-compilation).
+        std::string obj_path = compile_only ? output_path
+            : (target_triple ? aotCrossObjectPath(output_path) : (output_path + ".o"));
         if (!emitObjectFile(*module, obj_path, error, opt_level, target_triple, split_codegen)) {
             return false;
         }

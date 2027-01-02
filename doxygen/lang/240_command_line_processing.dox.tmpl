@@ -111,7 +111,7 @@
     |<tt>--strip-source</tt>|n/a|Remove source code from compiled binary (for IP protection)
     |<tt>--opt-level=</tt><em>N</em>|n/a|LLVM optimization level 0-3 (default: 2)
     |<tt>--static</tt>|n/a|Static link single-source executables against \c libqore_static.a (requires static library build)
-    |<tt>--target=</tt><em>triple</em>|n/a|Cross-compilation target triple (e.g., \c x86_64-linux-gnu)
+    |<tt>--target=</tt><em>triple</em>|n/a|Cross-compilation target triple (e.g., \c x86_64-linux-gnu); without \c -c, emits a <tt>.o</tt> object file (appending <tt>.o</tt> unless \c -o already ends with <tt>.o</tt>) and skips host linking
 
     <b>\c qcc AOT Compiler Parameters</b>
 
