@@ -1,0 +1,65 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+%modern
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+%requires SalesforceRestClient
+%exec-class SalesforceRestClientMethodsTest
+
+class SalesforceRestClientMethodsTest inherits QUnit::Test {
+    constructor() : QUnit::Test("SalesforceRestClientMethods test", "1.0") {
+        addTestCase("SalesforceRestClientBase::getBulkDate", \testGetBulkDate());
+        addTestCase("SalesforceRestClientBase::getGmtDate", \testGetGmtDate());
+        addTestCase("SalesforceRestClient::getBulkUrl", \testGetBulkUrl());
+
+        set_return_value(main());
+    }
+
+    testGetBulkDate() {
+        date utc_dt = 2026-07-15T14:30:45Z;
+        assertEq("2026-07-15T14:30:45+00:00", SalesforceRestClientBase::getBulkDate(utc_dt));
+
+        # Zero-padded month, day, hour, minute, second and non-UTC offset
+        date early_dt = 2026-01-02T03:04:05+02:00;
+        assertEq("2026-01-02T03:04:05+02:00", SalesforceRestClientBase::getBulkDate(early_dt));
+    }
+
+    testGetGmtDate() {
+        # UTC timestamp formatted as RFC-style GMT string
+        date utc_dt = 2026-07-15T14:30:45Z;
+        assertEq("Wed, 15 Jul 2026 14:30:45 GMT", SalesforceRestClientBase::getGmtDate(utc_dt));
+
+        # Non-UTC offset is converted to GMT
+        date plus_two = 2026-07-15T16:30:45+02:00;
+        assertEq("Wed, 15 Jul 2026 14:30:45 GMT", SalesforceRestClientBase::getGmtDate(plus_two));
+
+        date minus_five = 2026-01-01T22:00:00-05:00;
+        assertEq("Fri, 02 Jan 2026 03:00:00 GMT", SalesforceRestClientBase::getGmtDate(minus_five));
+    }
+
+    testGetBulkUrl() {
+        # Standard REST API URL converts /services/data/v<ver> -> /services/async/<ver>
+        assertEq("http://example.invalid/services/async/60.0",
+            SalesforceRestClient::getBulkUrl("http://example.invalid/services/data/v60.0"));
+
+        # Trailing slash preserved
+        assertEq("http://example.invalid/services/async/59.0/",
+            SalesforceRestClient::getBulkUrl("http://example.invalid/services/data/v59.0/"));
+
+        # Hostname containing "data" is NOT rewritten; only the path is transformed
+        assertEq("http://mydata.example.invalid/services/async/60.0",
+            SalesforceRestClient::getBulkUrl("http://mydata.example.invalid/services/data/v60.0"));
+
+        # Path without data/v<N> stays unchanged
+        assertEq("http://example.invalid/services/apexrest/custom",
+            SalesforceRestClient::getBulkUrl("http://example.invalid/services/apexrest/custom"));
+
+        # Path-only input (no scheme/host)
+        assertEq("/services/async/58.0",
+            SalesforceRestClient::getBulkUrl("/services/data/v58.0"));
+    }
+}
