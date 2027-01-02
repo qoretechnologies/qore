@@ -83,10 +83,10 @@
     |<tt>--no-repl</tt>|n/a|Disables automatic REPL mode when stdin is a terminal; forces reading from stdin instead
     |<tt>--show-module-errors</tt>|\c -m|Shows any errors loading %Qore modules
     |<tt>--charset=</tt><em>arg</em>|\c -c|Sets the @ref default_encoding "default character encoding" for run-time strings and I/O. Source files and standard input use UTF-8
-    |<tt>--show-charset=</tt><em>arg</em>|\c -s|Shows a list of all known @ref character_encoding "character encodings"
+    |<tt>--show-charsets</tt>|\c -s|Shows a list of all known @ref character_encoding "character encodings"
     |<tt>--show-aliases</tt>|\c -a|Shows a list of all known @ref character_encoding "character encoding" aliases
     |<tt>--help</tt>|\c -h|Shows help text
-    |<tt>--version</tt>|\c -v|Shows %Qore library version information and exits
+    |<tt>--version</tt>|\c -V|Shows %Qore library version information and exits
 
     <b>Execution Mode Command-Line Parameters</b>
 
@@ -107,7 +107,7 @@
     |<tt>--compile</tt>|n/a|Compile the script to a standalone native executable
     |<tt>--compile-module</tt>|n/a|Compile a <tt>.qm</tt> module to a binary module (<tt>.qmod</tt>)
     |<tt>--compile-debugging</tt>|n/a|Compile with debugging, as <tt>qcc -g</tt> (see @ref aot_debugging)
-    |<tt>--output=</tt><em>path</em>|\c -o|Specify output path for compiled binary (default: script name without extension)
+    |<tt>--output=</tt><em>path</em>|n/a|Specify output path for compiled binary (default: script name without extension)
     |<tt>--strip-source</tt>|n/a|Remove source code from compiled binary (for IP protection)
     |<tt>--opt-level=</tt><em>N</em>|n/a|LLVM optimization level 0-3 (default: 2)
     |<tt>--static</tt>|n/a|Static link single-source executables against \c libqore_static.a (requires static library build)
@@ -359,8 +359,8 @@ qore --diag-format=json warn.q
     "source": null,
     "startLine": 10,
     "endLine": 13,
-    "startColumn": -1,
-    "endColumn": -1,
+    "startColumn": 4,
+    "endColumn": 5,
     "message": "switch over enum 'Color' does not handle 1 of its values (BLUE); add the missing case or a default: label",
     "hint": "add the missing enum cases or an explicit default: label",
     "suggestions": [],
@@ -421,7 +421,7 @@ bad.q:9:14: error[PARSE-EXCEPTION]: function 'calculateTotl()' cannot be found; 
 
     @code{.sh}
     $ qore
-    Qore 2.0.0 Interactive Shell
+    Qore 3.0.0 Interactive Shell
     Type /help for commands, /quit to exit
     qore> 1 + 1
     => 2
@@ -476,7 +476,7 @@ bad.q:9:14: error[PARSE-EXCEPTION]: function 'calculateTotl()' cannot be found; 
     <b>Session Commands</b>
     |!Command|!Description
     |\c /reset|Reset the program state, clearing all defined variables, functions, and classes
-    |\c /clear|Clear pending multi-line input without executing it
+    |\c /clear|Reset input state at the primary prompt
     |\c /history|Display the command history for the current session
     |\c /timing|Toggle execution timing display; when enabled, shows how long each command takes to execute
 
@@ -501,22 +501,23 @@ bad.q:9:14: error[PARSE-EXCEPTION]: function 'calculateTotl()' cannot be found; 
     @subsection repl_multiline Multi-line Input
 
     The REPL automatically detects when more input is needed for multi-line statements. The prompt
-    changes from \c "qore>" to \c "...>" to indicate that the REPL is waiting for more input:
+    changes from \c "qore>" to \c "    >" to indicate that the REPL is waiting for more input:
 
     @code{.sh}
     qore> class Person {
-    ...>     public { string name; int age; }
-    ...>     constructor(string n, int a) {
-    ...>         name = n;
-    ...>         age = a;
-    ...>     }
-    ...> }
+        >     public { string name; int age; }
+        >     constructor(string n, int a) {
+        >         name = n;
+        >         age = a;
+        >     }
+        > }
     qore> Person p("Alice", 30)
     qore> printf("%s is %d years old\n", p.name, p.age)
     Alice is 30 years old
     @endcode
 
-    Use the \c /clear command to cancel multi-line input if you make a mistake.
+    Continuation lines are parsed as %Qore source (including lines starting with \c /). Press \c Ctrl+C to cancel
+    unfinished multi-line input if you make a mistake.
 
     @subsection repl_examples REPL Examples
 
@@ -524,7 +525,7 @@ bad.q:9:14: error[PARSE-EXCEPTION]: function 'calculateTotl()' cannot be found; 
     @code{.sh}
     qore> sub greet(string name) { return "Hello, " + name + "!"; }
     qore> greet("World")
-    => "Hello, World!"
+    => Hello, World!
     qore> /functions
     User-defined functions:
       greet()
@@ -533,25 +534,25 @@ bad.q:9:14: error[PARSE-EXCEPTION]: function 'calculateTotl()' cannot be found; 
     <b>Exploring types:</b>
     @code{.sh}
     qore> /type 42
-    Type: integer
+    Type: int
     qore> /type "hello"
     Type: string
     qore> /type (1, 2, 3)
-    Type: list
+    Type: list<int>
     qore> /type {"name": "Alice", "age": 30}
-    Type: hash
+    Type: hash<auto>
     @endcode
 
     <b>Describing classes:</b>
     @code{.sh}
-    qore> class Counter { private { int n = 0; } int inc() { return ++n; } int get() { return n; } }
-    qore> /describe Counter
-    Class: Counter
+    qore> class MyCounter { private { int n = 0; } int inc() { return ++n; } int get() { return n; } }
+    qore> /describe MyCounter
+    Class: MyCounter
       Methods:
-        inc()
-        get()
+        int MyCounter::inc()
+        int MyCounter::get()
       Members:
-        n
+        private int n
     @endcode
 
     <b>Using timing to measure performance:</b>
@@ -559,8 +560,10 @@ bad.q:9:14: error[PARSE-EXCEPTION]: function 'calculateTotl()' cannot be found; 
     qore> /timing
     Timing display enabled
     qore> int sum = 0; for (int i = 0; i < 1000000; i++) sum += i;
-    => 499999500000
        (00:00:00.15)
+    qore> sum
+    => 499999500000
+       (00:00:00.000010)
     @endcode
 
     <b>Saving your session:</b>
@@ -574,7 +577,7 @@ bad.q:9:14: error[PARSE-EXCEPTION]: function 'calculateTotl()' cannot be found; 
     @subsection repl_tips Tips for Using the REPL
 
     - Use \c our to declare global variables that persist across statements
-    - Use \c sub (not \c int \c sub) for simple function definitions at the top level
+    - Both untyped (\c sub) and typed (for example, \c int \c sub) function definitions can be entered at the top level
     - Class members must be declared in \c public or \c private blocks
     - The REPL maintains state between commands, so you can build up complex programs incrementally
     - Use \c /reset to start fresh if you want to clear all definitions
