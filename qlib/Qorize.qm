@@ -242,7 +242,7 @@ public string sub qorize(number val, string name = "var", bool newstyle = True) 
 
 @code{.py}
     string s = qorize(3h);
-    # date d = PT3H;
+    # "date var = PT3H;"
 @endcode
 
     @throw QORIZE-ERROR in case of error in code generator
@@ -286,15 +286,15 @@ public string sub qorize(binary val, string name = "var", bool newstyle = True) 
     @retval string a generated code
 
 @code{.py}
-    list l =  (True, False, now(), 12, 12.1, ( 'a', 'b'), );
+    list l = (True, False, now(), 12, 12.1, ("a", "b"));
     string s = qorize(l);
-    # "list var =
-    #    (True,False,2013-08-16T15:06:29.000+02:00,12,12.1,
-    #        ("a","b",),);"
+    # "list var = (
+    #   True, False, 2013-08-16T15:06:29.000+02:00, 12, 12.1, (\"a\", \"b\")
+    # );"
     s = qorize(l, "foo", True);
-    # "list foo =
-    #    (True,False,2013-08-16T15:06:29.000+02:00,12,12.1,
-    #        ("a","b",),);"
+    # "list foo = (
+    #   True, False, 2013-08-16T15:06:29.000+02:00, 12, 12.1, (\"a\", \"b\")
+    # );"
 @endcode
 
     @throw QORIZE-ERROR in case of error in code generator
@@ -315,35 +315,35 @@ public string sub qorize(list val, string name = "var", bool newstyle = True, in
     @retval string a generated code
 
 @code{.py}
-    hash h = (
-        "foo" : "bar",
-        "key1" : now(),
-        "key2" : 12,
-        "key3" : ( 1, 2, 3 ),
-        "key4" : ( "subkey1" : 1, "subkey2" : 2, ),
-    );
+    hash h = {
+        "foo": "bar",
+        "key1": now(),
+        "key2": 12,
+        "key3": (1, 2, 3),
+        "key4": {"subkey1": 1, "subkey2": 2},
+    };
     string s = qorize(h);
-    # "hash var = (
-    #      "foo" : "bar",
-    #      "key1" : 2013-08-16T15:10:30.000+02:00,
-    #      "key2" : 12,
-    #      "key3" : (1,2,3,),
-    #      "key4" : (
-    #          "subkey1" : 1,
-    #          "subkey2" : 2,
-    #      ),
-    #  );"
+    # "hash var = {
+    #   "foo": "bar",
+    #   "key1": 2013-08-16T15:10:30.000+02:00,
+    #   "key2": 12,
+    #   "key3": (1, 2, 3),
+    #   "key4": {
+    #     "subkey1": 1,
+    #     "subkey2": 2,
+    #   },
+    # };"
     s = qorize(h, "foo", True);
-    # "hash foo = (
-    #      "foo" : "bar",
-    #      "key1" : 2013-08-16T15:10:30.000+02:00,
-    #      "key2" : 12,
-    #      "key3" : (1,2,3,),
-    #      "key4" : (
-    #          "subkey1" : 1,
-    #          "subkey2" : 2,
-    #      ),
-    #  );"
+    # "hash foo = {
+    #   "foo": "bar",
+    #   "key1": 2013-08-16T15:10:30.000+02:00,
+    #   "key2": 12,
+    #   "key3": (1, 2, 3),
+    #   "key4": {
+    #     "subkey1": 1,
+    #     "subkey2": 2,
+    #   },
+    # };"
 @endcode
 
     @throw QORIZE-ERROR in case of error in code generator
@@ -392,7 +392,7 @@ public string sub qorize(object val, string name = "var", bool newstyle = True, 
         "key4" : ( "subkey1" : 1, "subkey2" : 2, ),
     );
     string s = qorize_named(h);
-    # "hash name;
+    # "hash var;
     # var."foo" = "bar";
     # var."key1" = 2013-08-16T15:14:40.000+02:00;
     # var."key2" = 12;
@@ -505,9 +505,9 @@ public string sub qorize_named(auto val, string name = "var", bool newstyle = Tr
 
 @code{.py}
     auto s = qorize(NULL);
-    # "auto var = NULL;"
+    # "any var = NULL;"
     s = qorize(NULL, "foo", True);
-    # "auto foo = NULL;"
+    # "any foo = NULL;"
 @endcode
 
     @throw QORIZE-ERROR in case of error in code generator
