@@ -723,6 +723,7 @@ printf("Created parcel: %d\n", result.id);
     @section sendclouddataproviderrelnotes Release Notes
 
     @subsection sendclouddataproviderv1_9 SendCloudDataProvider v1.9
+    - Parcel document requests send the Accept header for the selected PDF, PNG or ZPL format.
     - fixed a bug where the \c create-return action failed with a \c RUNTIME-TYPE-ERROR exception before the request
       when the return had products or the outgoing parcel had an order number or an external reference
 

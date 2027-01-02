@@ -569,10 +569,10 @@ public class SendCloudDataProviderBase inherits DataProvider::AbstractDataProvid
     #! Fetches raw bytes from an endpoint (for PDF/binary downloads)
     /** @param path the API path
         @param params optional query parameters
-        @param accept optional Accept header value (currently unused)
+        @param accept optional Accept header value and fallback content type
 
-        @return a hash with keys: \c body (binary), \c content_type (string; defaults to \c "application/pdf" if not
-        present in the response)
+        @return a hash with keys: \c body (binary), \c content_type (string; defaults to the requested type or
+        \c "application/pdf" when the response omits it)
     */
     hash<auto> doGetBytes(string path, *hash<auto> params, *string accept) {
         string url = path;
@@ -580,12 +580,12 @@ public class SendCloudDataProviderBase inherits DataProvider::AbstractDataProvid
             url += "?" + buildQueryString(params);
         }
         try {
-            hash<auto> response = rest.restGet(url);
+            hash<auto> response = rest.restGet(url, accept ? {"Accept": accept} : NOTHING);
             return {
                 "body": response.body,
                 "content_type": response.content_type
                     ?? response.headers."content-type"
-                    ?? "application/pdf",
+                    ?? accept ?? "application/pdf",
             };
         } catch (hash<ExceptionInfo> ex) {
             rethrow ex.err, getApiErrorDesc(ex), ex.arg;

@@ -191,6 +191,16 @@ class SendCloudOfflineHelpersTest inherits QUnit::Test {
         hash<auto> b3 = prov.doGetBytes("labels/3");
         assertEq("application/pdf", b3.content_type);
 
+        SendCloudGetParcelDocumentsDataProvider documents(v2);
+        foreach hash<auto> fmt in ({"format": "pdf", "mime": "application/pdf"},
+                {"format": "png", "mime": "image/png"}, {"format": "zpl", "mime": "application/zpl"}) {
+            push v2.responses, {"body": <0102>};
+            auto result = documents.doRequest({"id": 123, "type": "label", "format": fmt.format});
+            assertEq(fmt.mime, v2.calls[v2.calls.size() - 1].hdr.Accept);
+            assertEq("parcels/123/documents/label?format=" + fmt.format, v2.calls[v2.calls.size() - 1].path);
+            assertEq(fmt.mime, result.file.mime_type);
+        }
+
         # Error rethrow
         v2.next_error = {"err": "HTTP-CLIENT-RECEIVE-ERROR", "desc": "not found", "arg": {"body": {"error": {"message": "no label"}}}};
         assertThrows("HTTP-CLIENT-RECEIVE-ERROR", "no label", \prov.doGetBytes(), ("labels/404",));
