@@ -26259,6 +26259,84 @@ static void ut_sandbox_context_inner_program_id(UnitTestCounters& c, QoreProgram
     UT_ASSERT(c, !xsink, "the Program is destroyed");
 }
 
+//! Returns true if \a sm is one of the sandboxes of the calls that the thread is in, as work started there records them
+static bool ut_call_has_sandbox(QoreSandboxManager* sm) {
+    QoreEnclosingSandboxes enclosing;
+    qore_get_enclosing_sandboxes(enclosing, nullptr, nullptr, true);
+    const auto& managers = enclosing.get();
+    return std::find(managers.begin(), managers.end(), sm) != managers.end();
+}
+
+//! the walk over the sandboxes of the calls with an operation that is continued inside of a governed call, in the
+//! Program that made the call, which the operation's code does not enter again
+static void ut_sandbox_calls_operation_program(UnitTestCounters& c, QoreProgram* parent) {
+    ExceptionSink xsink;
+    QoreProgram* caller = parent
+        ? new QoreProgram(parent, PO_NO_CHILD_PO_RESTRICTIONS)
+        : new QoreProgram(PO_NO_CHILD_PO_RESTRICTIONS);
+    QoreProgram* called = parent
+        ? new QoreProgram(parent, PO_NO_CHILD_PO_RESTRICTIONS)
+        : new QoreProgram(PO_NO_CHILD_PO_RESTRICTIONS);
+    QoreSandboxManager* caller_sm = new QoreSandboxManager;
+    caller->setSandboxManager(caller_sm);
+    QoreSandboxManager* op_sm = new QoreSandboxManager;
+    QoreSandboxManager* first_sm = new QoreSandboxManager;
+    QoreSandboxManager* second_sm = new QoreSandboxManager;
+    {
+        // made while no sandbox governs the thread: each one has its own sandbox only
+        QoreSandboxContext op, first, second;
+        ut_set_sandbox_context(op, op_sm);
+        ut_set_sandbox_context(first, first_sm);
+        ut_set_sandbox_context(second, second_sm);
+
+        // in_init: the same in the initialization of a library module, which hides the code that loads the module
+        for (bool in_init : {false, true}) {
+            const std::string label = in_init ? "calls of an operation in an initialization: "
+                : "calls of an operation: ";
+            auto check = [&c, &label](bool expected, QoreSandboxManager* sm, const char* what) {
+                UT_ASSERT_EQ(c, expected, ut_call_has_sandbox(sm), (label + what).c_str());
+            };
+            ProgramThreadCountContextHelper caller_ctx(&xsink, caller, true);
+            UT_ASSERT(c, !xsink, (label + "the Program that makes the call is entered").c_str());
+            std::optional<QoreModuleInitSandboxBarrierHelper> barrier;
+            if (in_init) {
+                barrier.emplace(true);
+                UT_ASSERT(c, !barrier->failed(), (label + "the barrier is recorded").c_str());
+            }
+            // the first governed call
+            QoreCallBoundary first_mark(&first);
+            QoreSandboxContextHelper first_helper(first);
+            check(true, first_sm, "the governed call");
+            check(!in_init, caller_sm, "the Program that made the governed call");
+
+            // the operation: entering the current Program does nothing
+            QoreSandboxContextHelper op_helper(op);
+            ProgramThreadCountContextHelper same_ctx(&xsink, caller, true);
+            UT_ASSERT(c, !xsink, (label + "the current Program is entered again").c_str());
+            check(true, op_sm, "the operation");
+            check(!in_init, caller_sm, "the Program that the operation goes on in");
+            check(false, first_sm, "the call whose thread runs the operation is not one of the operation");
+
+            // its code calls another Program, which makes the second governed call
+            ProgramThreadCountContextHelper called_ctx(&xsink, called, true);
+            UT_ASSERT(c, !xsink, (label + "the other Program is entered").c_str());
+            check(!in_init, caller_sm, "the Program that the operation goes on in, from another Program");
+            QoreCallBoundary second_mark(&second);
+            QoreSandboxContextHelper second_helper(second);
+            check(true, second_sm, "the second governed call");
+            check(true, op_sm, "the operation, from the second governed call");
+            check(!in_init, caller_sm, "the Program that the operation goes on in, from the second governed call");
+            check(false, first_sm, "the call whose thread runs the operation, from the second governed call");
+        }
+    }
+    for (QoreSandboxManager* sm : {caller_sm, op_sm, first_sm, second_sm}) {
+        sm->deref(nullptr);
+    }
+    called->waitForTerminationAndDeref(&xsink);
+    caller->waitForTerminationAndDeref(&xsink);
+    UT_ASSERT(c, !xsink, "the Programs are destroyed");
+}
+
 //! qore#6536: a continuation joined twice keeps the isolation of every build that it continues, also for the code of
 //! the Program that created its build
 /** A continuation captured in build Y while it ran on the thread of build X has the isolation join(Y, X); run on the
@@ -50691,6 +50769,7 @@ static QoreValue f_run_debug_unit_tests(const QoreListNode* params, RuntimeConfi
 #ifdef DEBUG
     ut_sandbox_context_inner_program_id(c, rc.getProgram());
     ut_sandbox_context_continued_walk(c, rc.getProgram());
+    ut_sandbox_calls_operation_program(c, rc.getProgram());
     ut_sandbox_creator_context(c, rc.getProgram());
     ut_sandbox_isolation_joined_twice(c);
     ut_datasource_option_commit_window(c);
@@ -52941,6 +53020,7 @@ static QoreValue f_run_unit_tests(const QoreListNode* params, RuntimeConfig& rc,
 #ifdef DEBUG
     ut_sandbox_context_inner_program_id(c, rc.getProgram());
     ut_sandbox_context_continued_walk(c, rc.getProgram());
+    ut_sandbox_calls_operation_program(c, rc.getProgram());
     ut_sandbox_creator_context(c, rc.getProgram());
     ut_sandbox_isolation_joined_twice(c);
     ut_datasource_option_commit_window(c);

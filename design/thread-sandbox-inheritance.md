@@ -155,9 +155,10 @@ released before.
 
 The enclosing sandboxes are those whose interrupts reach the code ("Enclosing sandboxes" in
 `cooperative-cancellation.md`): a trusted build's threads do not count at its caller, unless code of the caller that the
-build calls starts them. A thread, a pool task and a timer callback carry the enclosing sandboxes with them, so the
-threads that they start are counted against the same managers. Whether a sandbox has a limit, and which, is read at
-each start of a thread; nothing is recorded when a call enters a sandbox.
+build calls starts them. An operation that is continued in a call belongs to the call that started it, and its code
+counts at the Program that it goes on in as well. A thread, a pool task and a timer callback carry the enclosing
+sandboxes with them, so the threads that they start are counted against the same managers. Whether a sandbox has a
+limit, and which, is read at each start of a thread; nothing is recorded when a call enters a sandbox.
 
 A `ThreadPool` asks once at its creation (its own thread and idle workers) and for each submitted task (a worker started
 for it). For the latter, the frames that the call of `submit()` applied for the pool object are left out, as they are
