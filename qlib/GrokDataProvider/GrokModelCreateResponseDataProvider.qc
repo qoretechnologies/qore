@@ -172,13 +172,13 @@ public class GrokModelCreateResponseDataProvider inherits GrokDataProviderCommon
         foreach hash<auto> item in (output) {
             if (item.type == "message" && item.content) {
                 foreach hash<auto> content in (item.content) {
-                    if (content.type == "output_text" && content.text) {
+                    if (content.type == "output_text" && content.text.size()) {
                         text += content.text;
                     }
                 }
             }
         }
-        return text.val() ? text : NOTHING;
+        return text.size() ? text : NOTHING;
     }
 
     #! Extracts tool calls from the response output array
