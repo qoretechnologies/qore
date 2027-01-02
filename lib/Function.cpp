@@ -8077,7 +8077,7 @@ const AbstractQoreFunctionVariant* QoreFunction::parseFindVariantNamed(const Qor
         int64 flags = variant->getFlags();
         if (flags & (QCF_NOOP | QCF_RUNTIME_NOOP)) {
             QoreStringNode* desc = getNoopError(this, aqf, variant);
-            desc->concat("; to disable this warning, use '%disable-warning invalid-operation' in your code");
+            desc->concat("; to disable this warning, use '%disable-warning call-with-type-errors' in your code");
             qore_program_private::makeParseWarning(pgm, *loc, QP_WARN_CALL_WITH_TYPE_ERRORS,
                 "CALL-WITH-TYPE-ERRORS", desc);
         }
@@ -9911,7 +9911,7 @@ const AbstractQoreFunctionVariant* QoreFunction::parseFindVariant(const QoreProg
         int64 flags = variant->getFlags();
         if (flags & (QCF_NOOP | QCF_RUNTIME_NOOP)) {
             QoreStringNode* desc = getNoopError(this, aqf, variant);
-            desc->concat("; to disable this warning, use '%disable-warning invalid-operation' in your code");
+            desc->concat("; to disable this warning, use '%disable-warning call-with-type-errors' in your code");
             qore_program_private::makeParseWarning(pgm, *loc, QP_WARN_CALL_WITH_TYPE_ERRORS,
                 "CALL-WITH-TYPE-ERRORS", desc);
         }
