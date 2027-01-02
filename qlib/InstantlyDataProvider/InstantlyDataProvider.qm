@@ -39,7 +39,7 @@
 module InstantlyDataProvider {
     # the module registers process-wide functionality (data provider factories, types, apps or callbacks)
     domains = "PROCESS_CONTROL";
-    version = "1.9";
+    version = "1.10";
     desc = "User module providing a data provider API for Instantly email outreach and sales automation";
     author = "Qore Technologies <info@qoretechnologies.com>";
     url = "https://qore.org";
@@ -2109,8 +2109,10 @@ printf("Created lead: %s\n", result.id);
 
     @section instantlydataproviderrelnotes Release Notes
 
-    @subsection instantlydataproviderv1_9 InstantlyDataProvider v1.9
+    @subsection instantlydataproviderv1_10 InstantlyDataProvider v1.10
     - Paginated GET and POST requests propagate errors on later pages instead of returning partial results.
+
+    @subsection instantlydataproviderv1_9 InstantlyDataProvider v1.9
     - @ref DataProvider::AbstractDataProvider::updateConnectionObjects() "updateConnectionObjects()" of a trigger
       raises \c UPDATE-CONNECTION-UNSUPPORTED with the reason \c "webhook", as the webhook was registered with the
       client of the start; a renewed token is taken over with

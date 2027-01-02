@@ -31,7 +31,7 @@
 %requires Util
 
 module QoreOnnxExport {
-    version = "1.1";
+    version = "1.2";
     desc = "user module providing ONNX model export for trained ML models";
     author = "David Nichols <david@qore.org>";
     url = "http://qore.org";
@@ -104,7 +104,7 @@ hash<auto> result = onnx_model.run({"X": test_X});
 
     @section qoreonnxexportrelnotes QoreOnnxExport Module Release Notes
 
-    @subsection qoreonnxexport_1_1 QoreOnnxExport Module Version 1.1
+    @subsection qoreonnxexport_1_2 QoreOnnxExport Module Version 1.2
     - @ref QoreOnnxExport::OnnxExporter::export() "OnnxExporter::export()" uses a dynamic feature dimension for
       split-free @ref Qore::ML::IsolationForest "IsolationForest" models (such as 1-sample fits) so multi-feature
       inputs run in ONNX Runtime
@@ -118,6 +118,8 @@ hash<auto> result = onnx_model.run({"X": test_X});
       \c class_id \c 0 for binary @ref Qore::ML::DecisionTree "DecisionTree" and
       @ref Qore::ML::RandomForest "RandomForest" classifiers so ONNX Runtime predicts matching class labels as well as
       probabilities
+
+    @subsection qoreonnxexport_1_1 QoreOnnxExport Module Version 1.1
     - @ref QoreOnnxExport::getOnnxSchema() "getOnnxSchema()" returns a new schema, and each export uses one of its own;
       one schema for the process belonged to the sandbox of the code that exported a model first
       (<a href="https://github.com/qoretechnologies/qore/issues/10220">issue 10220</a>)
