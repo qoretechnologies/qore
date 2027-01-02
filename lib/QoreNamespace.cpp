@@ -338,6 +338,7 @@ const TypedHashDecl* hashdeclStatInfo,
     * hashdeclDatagramInfo,
     * hashdeclQuicGoawayStateInfo,
     * hashdeclLingeringCloseInfo,
+    * hashdeclPeerCredentialsInfo,
     * hashdeclPipeInfo,
     * hashdeclSSLKeyOptions,
     * hashdeclSSLCertificateOptions,
@@ -2993,6 +2994,7 @@ StaticSystemNamespace::StaticSystemNamespace() : RootQoreNamespace(new qore_root
     hashdeclDatagramInfo = init_hashdecl_DatagramInfo(qns);
     hashdeclQuicGoawayStateInfo = init_hashdecl_QuicGoawayStateInfo(qns);
     hashdeclLingeringCloseInfo = init_hashdecl_LingeringCloseInfo(qns);
+    hashdeclPeerCredentialsInfo = init_hashdecl_PeerCredentialsInfo(qns);
     preinitReadOnlyFileClass();
     preinitFileClass();
     hashdeclPipeInfo = init_hashdecl_PipeInfo(qns);

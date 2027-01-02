@@ -120,6 +120,7 @@ const Refused = {
     "getHttp2MaxRequestBodySize": sub (Socket s) { s.getHttp2MaxRequestBodySize(); },
     "getHttp2SendMinRate": sub (Socket s) { s.getHttp2SendMinRate(); },
     "getHttp2SendRateCheckInterval": sub (Socket s) { s.getHttp2SendRateCheckInterval(); },
+    "getPeerCredentials": sub (Socket s) { s.getPeerCredentials(); },
     "getQuicSendMinRate": sub (Socket s) { s.getQuicSendMinRate(0); },
     "getQuicSendRateCheckInterval": sub (Socket s) { s.getQuicSendRateCheckInterval(0); },
     "getServerAlias": sub (Socket s) { s.getServerAlias(); },
