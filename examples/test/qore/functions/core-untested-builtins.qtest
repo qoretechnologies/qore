@@ -1,0 +1,188 @@
+#!/usr/bin/env qore
+%modern
+%enable-all-warnings
+# The legacy spellings are the subjects of the compatibility cases.
+%disable-warning deprecated
+%requires QUnit
+%exec-class CoreBuiltinsTest
+
+class BuiltinProbe {
+    string label() {
+        return "probe";
+    }
+    private hidden() {
+    }
+}
+
+public class CoreBuiltinsTest inherits QUnit::Test {
+    constructor() : Test("CoreBuiltinsTest", "1.0") {
+        addTestCase("decimal arithmetic", \decimalTest());
+        addTestCase("decimal buffers", \buffersTest());
+        addTestCase("decimal float operations", \floatTest());
+        addTestCase("ISO week boundaries", \weekTest());
+        addTestCase("base64 and network words", \bytesTest());
+        addTestCase("descending order", \sortTest());
+        addTestCase("callable and object identity", \objectTest());
+        addTestCase("exception chain replacement", \chainTest());
+        addTestCase("module and driver inventory", \moduleTest());
+        addTestCase("captured groups", \groupsTest());
+        addTestCase("row mask inversion", \maskTest());
+        set_return_value(main());
+    }
+
+    decimalTest() {
+        assertEq(0.3n, decimal_add(0.1n, 0.2n));
+        assertEq(9007199254740993n, decimal_add(9007199254740992n, 1n));
+        assertEq(-0.02n, decimal_subtract(1.01n, 1.03n));
+        assertEq(0n, decimal_subtract(3.00n, 3n));
+        assertEq(-0.15n, decimal_multiply(-1.5n, 0.1n));
+        assertEq(0n, decimal_multiply(0n, 10n));
+        assertEq(0.125n, decimal_divide(1n, 8n));
+        assertEq(-1.5n, decimal_modulus(-5.5n, 2n));
+        assertEq(0n, decimal_modulus(6n, 3n));
+        assertThrows("DIVISION-BY-ZERO", \decimal_divide(), (1n, 0n));
+        assertThrows("DIVISION-BY-ZERO", \decimal_modulus(), (1n, 0n));
+    }
+
+    buffersTest() {
+        auto a = new buffer<*int64>((2, -1, NOTHING));
+        auto b = new buffer<*int64>((3, NOTHING, 4));
+        auto sum = try_decimal_buffer_op(a, 0.5n, "+");
+        assertEq("buffer<*decimal128>", sum.fullType());
+        assertEq((2.5n, -0.5n, NOTHING), sum.toList());
+        assertEq((-1.5n, 1.5n, NOTHING), try_decimal_buffer_op(0.5n, a, "-").toList());
+        assertEq((6n, NOTHING, NOTHING), try_decimal_buffer_op(a, b, "*").toList());
+        assertEq((5n, -1n, NOTHING), try_decimal_buffer_op(sum, 2, "*").toList());
+        assertEq(NOTHING, try_decimal_buffer_op(2, 1n, "+"));
+        assertEq(NOTHING, try_decimal_buffer_op(a, 1, "/"));
+        # Multiplication by two exceeds decimal128's 38-digit limit.
+        assertEq(NOTHING, try_decimal_buffer_op(a, 99999999999999999999999999999999999999n, "*"));
+        assertThrows("BUFFER-SIZE-ERROR", \try_decimal_buffer_op(), (a, new buffer<int64>(), "+"));
+        assertEq((2, -1, NOTHING), a.toList());
+    }
+
+    floatTest() {
+        assertEq(0.3, try_decimal_float_op(0.1, 0.2, "+"));
+        assertEq(0.1, try_decimal_float_op(0.3, 0.2, "-"));
+        assertEq(0.02, try_decimal_float_op(0.1, 0.2, "*"));
+        assertEq(3.0, try_decimal_float_op(0.3, 0.1, "/"));
+        assertEq(1.5, try_decimal_float_op(5.5, 2, "%"));
+        assertEq(NOTHING, try_decimal_float_op(1, 2, "+"));
+        assertEq(NOTHING, try_decimal_float_op(0.1, 2, "**"));
+        auto values = new buffer<*float64>((0.1, NOTHING, 0.3));
+        assertEq((0.9, NOTHING, 0.7), try_decimal_float_op(1, values, "-").toList());
+        assertThrows("DIVISION-BY-ZERO", \try_decimal_float_op(), (0.1, 0, "/"));
+        assertThrows("BUFFER-SIZE-ERROR", \try_decimal_float_op(), (values, new buffer<int64>(), "+"));
+    }
+
+    weekTest() {
+        assertEq(1, getDayNumber(2021-01-01));
+        assertEq(366, getDayNumber(2020-12-31));
+        assertEq(0, getDayOfWeek(2021-01-03));
+        assertEq(7, getISODayOfWeek(2021-01-03));
+        auto iso = getISOWeekHash(2021-01-03);
+        assertEq(2020, iso.year);
+        assertEq(53, iso.week);
+        assertEq(7, iso.day);
+        assertEq(2021-01-03, getDateFromISOWeek(iso.year, iso.week, iso.day));
+        assertEq(2018-12-31, getDateFromISOWeek(2019, 1));
+        assertEq("2019-W01-1", getISOWeekString(2018-12-31));
+        assertThrows("ISO-8601-INVALID-WEEK", \getDateFromISOWeek(), (2021, 53));
+        assertThrows("ISO-8601-INVALID-DAY", \getDateFromISOWeek(), (2021, 1, 8));
+    }
+
+    bytesTest() {
+        assertEq("", makeBase64String(""));
+        assertEq("Zg==", makeBase64String("f"));
+        assertEq("AP8=", makeBase64String(<00ff>));
+        assertEq("YWJj\r\nZGVm\r\n", makeBase64String("abcdef", 4));
+        assertEq(<00ff>, parseBase64String("AP8="));
+        assertEq("abcdef", parseBase64StringToString("YWJj\r\nZGVm"));
+        assertEq("é", parseBase64StringToString("w6k=", "UTF-8"));
+        assertThrows("BASE64-PARSE-ERROR", \parseBase64String(), ("!!!!",));
+        assertThrows("BASE64-PARSE-ERROR", \parseBase64StringToString(), ("!!!!",));
+        assertEq(0x41424344, getWord32("xABCD", 1));
+        assertEq(4294967295, getWord32(<ffffffff>));
+        assertEq(NOTHING, getWord32(<01020304>, 1));
+        assertEq(NOTHING, getWord32("abcd", -1));
+    }
+
+    sortTest() {
+        list<auto> values = (2, -3, 2, 7);
+        assertEq((7, 2, 2, -3), sortDescending(values));
+        assertEq((2, -3, 2, 7), values);
+        assertEq((), sortDescending(()));
+        list<auto> rows = ({"k":1, "id":"a"}, {"k":2}, {"k":1, "id":"b"});
+        auto sorted = sortDescendingStable(rows, int sub(hash<auto> a, hash<auto> b) {
+            return a.k <=> b.k;
+        });
+        assertEq((rows[1], rows[0], rows[2]), sorted);
+        assertEq(("z", "a"), sortDescendingStable(("a", "z")));
+        assertThrows("NO-SUCH-FUNCTION", \sortDescending(), (values, "missing_sort_165"));
+    }
+
+    objectTest() {
+        assertEq("builtin", functionType("printf"));
+        assertEq(NOTHING, functionType("no_such_function_165"));
+        BuiltinProbe a();
+        BuiltinProbe b();
+        BuiltinProbe alias = a;
+        assertTrue(has_callable_method(a, "label"));
+        assertFalse(has_callable_method(a, "hidden"));
+        assertFalse(has_callable_method(a, "missing"));
+        assertEq(get_object_unique_hash(a), get_object_unique_hash(alias));
+        assertTrue(get_object_unique_hash(a) != get_object_unique_hash(b));
+    }
+
+    chainTest() {
+        try {
+            try {
+                throw "CAUSE", "original";
+            } catch (hash<ExceptionInfo> cause) {
+                try {
+                    throw "OUTER", "translated";
+                } catch (hash<ExceptionInfo> outer) {
+                    set_exception_chain(cause);
+                    rethrow;
+                }
+            }
+        } catch (hash<ExceptionInfo> ex) {
+            assertEq("OUTER", ex.err);
+            assertEq("CAUSE", ex.next.err);
+            assertEq("original", ex.next.desc);
+        }
+        assertThrows("NO-EXCEPTION-BEING-HANDLED", \set_exception_chain(), (NOTHING,));
+    }
+
+    moduleTest() {
+        auto modules = getModuleHash();
+        assertEq("QUnit", modules.QUnit.name);
+        auto names = map $1.name, getModuleList();
+        assertTrue(inlist("QUnit", names));
+        assertEq(elements modules, elements names);
+        assertEq(NOTHING, get_module_context_name());
+        assertThrows("NO-MODULE-CONTEXT", \get_module_context_name_ex());
+        assertEq(SQL::dbi_get_driver_list(), SQL::getDBIDriverList());
+    }
+
+    groupsTest() {
+        RegexMatchIterator it(new Regex("([a-z])([0-9])"), "b4");
+        assertThrows("INVALID-ITERATOR", \it.getGroups());
+        assertTrue(it.next());
+        assertEq(("b", "4"), it.getGroups());
+        assertFalse(it.next());
+        assertThrows("INVALID-ITERATOR", \it.getGroups());
+        RegexMatchIterator plain(new Regex("abc"), "abc");
+        assertTrue(plain.next());
+        assertEq(NOTHING, plain.getGroups());
+    }
+
+    maskTest() {
+        auto rows = SQL::ColumnarResult::fromRows(({"i":1}, {"i":2}, {"i":3}));
+        auto mask = rows.invertMask((True, False, False));
+        assertEq("buffer<bool>", mask.fullType());
+        assertEq((False, True, True), mask.toList());
+        assertEq((True, False, False), rows.invertMask(mask).toList());
+        assertThrows("COLUMNAR-RESULT-ERROR", \rows.invertMask(), ("bad",));
+    }
+}
