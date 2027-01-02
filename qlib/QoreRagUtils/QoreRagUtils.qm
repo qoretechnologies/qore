@@ -451,7 +451,7 @@ RagPipeline pipe(
                     "embedding_input_count": texts.size(),
                     "vector_count": vectors.size(),
                     "vector_dimensions": vectors ? vectors[0].size() : 0,
-                    "storage_bytes": content.length(),
+                    "storage_bytes": content.size(),
                 },
                 "collection": vector_store.getCollection(),
                 "status": "ok",
@@ -639,11 +639,13 @@ RagPipeline pipe(
             list<float> query_vector, int k, *hash<auto> filter,
             reference<int> attempts, reference<int> failures) {
         *hash<ExceptionInfo> last_err;
+        bool any_succeeded = False;
         foreach AbstractVectorStore store in (vector_stores) {
             ++attempts;
             try {
                 list<hash<VectorSearchResult>> hits = store.search(query_vector,
                     k, filter);
+                any_succeeded = True;
                 if (hits) {
                     return hits;
                 }
@@ -652,7 +654,7 @@ RagPipeline pipe(
                 last_err = ex;
             }
         }
-        if (last_err) {
+        if (last_err && !any_succeeded) {
             # every store we tried raised; rethrow the last one so callers
             # see a real error rather than silently empty results
             throw last_err.err, last_err.desc, last_err.arg;
