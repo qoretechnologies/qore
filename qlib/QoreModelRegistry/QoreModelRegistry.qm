@@ -43,7 +43,7 @@ module QoreModelRegistry {
     # initOnnxTool()), and binds ONNX device outputs behind explicit SandboxManager::isUncontrolledApiAllowed()
     # and isLentToRestricted(DOM_UNCONTROLLED_API | UNCONTROLLED_API_RESTRICTION_DOMAINS) checks
     domains = "PROCESS_CONTROL,UNCONTROLLED_API,DATABASE";
-    version = "1.4.0";
+    version = "1.5.0";
     desc = "user module providing an ML model registry with pluggable storage backends for versioning, tagging, and deployment management";
     author = "David Nichols <david@qore.org>";
     url = "http://qore.org";
@@ -374,6 +374,19 @@ reg.loadExecutable("torch-source", vid);
     @endcode
 */
 /** @page qoremodelregistryreleasenotes QoreModelRegistry Module Release Notes
+
+    @section qoremodelregistry_1_5 QoreModelRegistry Module Version 1.5
+    - @ref QoreModelRegistry::AbstractModelRegistryBackend::normalizeArtifactInfos() now passes each
+      artifact element without \c cast<hash>, preserving typed \c artifact_ref values while still
+      refusing non-hash elements
+    - @ref QoreModelRegistry::ModelExecutableAdapter::predictBatch() now initializes its result list
+      so an empty input list returns \c () for native models instead of throwing \c RUNTIME-TYPE-ERROR
+    - @ref QoreModelRegistry::AbstractModelRegistryBackend::normalizeArtifactInfo() now removes an
+      empty \c artifact_ref hash identically to \c normalizeVersionInfo()
+    - @ref QoreModelRegistry::ModelArtifactInspector now raises \c ML-REGISTRY-ERROR naming the file
+      and reason for invalid or non-object JSON artifacts, and returns \c header_parsed = \c False
+      with an error description for invalid SafeTensors JSON headers, non-object headers, or
+      non-object tensor entries
 
     @section qoremodelregistry_1_4 QoreModelRegistry Module Version 1.4
     - @ref QoreModelRegistry::ModelVersionsDataProvider::deleteRecordsImpl() now refuses any

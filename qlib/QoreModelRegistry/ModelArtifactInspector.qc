@@ -471,7 +471,23 @@ public class ModelArtifactInspector {
     }
 
     private static hash<auto> inspectJsonFile(string path, string name) {
-        hash<auto> json = parse_json(ReadOnlyFile::readTextFile(path));
+        auto parsed;
+        try {
+            string text = ReadOnlyFile::readTextFile(path, "UTF-8");
+            parsed = parse_json(text);
+        } catch (hash<ExceptionInfo> ex) {
+            if (ex.err == "JSON-PARSE-ERROR" || ex.err == "INVALID-ENCODING") {
+                throw "ML-REGISTRY-ERROR",
+                    sprintf("invalid JSON in artifact '%s' (%s): %s", name, path, ex.desc);
+            }
+            rethrow;
+        }
+        if (parsed.typeCode() != NT_HASH) {
+            throw "ML-REGISTRY-ERROR",
+                sprintf("JSON artifact '%s' (%s) must contain a top-level JSON object, got %s",
+                    name, path, parsed.fullType());
+        }
+        hash<auto> json = parsed;
         hash<auto> result;
         result.json_keys = sort(keys json);
         if (name == "config.json") {
@@ -527,24 +543,49 @@ public class ModelArtifactInspector {
             return result;
         }
 
-        string header = data[8..(8 + header_len - 1)].toString();
-        hash<auto> parsed = parse_json(header);
-        result.header_parsed = True;
-        result.tensor_count = 0;
-        result.metadata = parsed.__metadata__;
+        string header = data[8..(8 + header_len - 1)].toString("UTF-8");
+        auto raw_parsed;
+        try {
+            raw_parsed = parse_json(header);
+        } catch (hash<ExceptionInfo> ex) {
+            if (ex.err == "JSON-PARSE-ERROR" || ex.err == "INVALID-ENCODING") {
+                result.error = sprintf("invalid SafeTensors JSON header: %s", ex.desc);
+                return result;
+            }
+            rethrow;
+        }
+        if (raw_parsed.typeCode() != NT_HASH) {
+            result.error = sprintf("invalid SafeTensors header: expected JSON object, got %s",
+                raw_parsed.fullType());
+            return result;
+        }
+        hash<auto> parsed = raw_parsed;
+        if (exists parsed.__metadata__ && parsed.__metadata__.typeCode() != NT_HASH) {
+            result.error = sprintf("invalid SafeTensors __metadata__: expected JSON object, got %s",
+                parsed.__metadata__.fullType());
+            return result;
+        }
         list<hash<auto>> tensors();
         foreach string key in (sort(keys parsed)) {
             if (key == "__metadata__") {
                 continue;
             }
-            hash<auto> t = parsed{key};
+            auto entry = parsed{key};
+            if (entry.typeCode() != NT_HASH) {
+                result.error = sprintf("invalid SafeTensors tensor entry '%s': expected JSON object, got %s",
+                    key, entry.fullType());
+                return result;
+            }
+            hash<auto> t = entry;
             push tensors, {
                 "name": key,
                 "dtype": t.dtype,
                 "shape": t.shape,
             };
-            ++result.tensor_count;
         }
+        result.header_parsed = True;
+        result.tensor_count = tensors.size();
+        result.metadata = parsed.__metadata__;
         result.tensors = tensors;
         return result;
     }

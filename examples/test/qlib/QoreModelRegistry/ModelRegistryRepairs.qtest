@@ -1,0 +1,390 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+%modern
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires FsUtil
+%requires QUnit
+%requires json
+%requires ml
+%requires QoreModelRegistry
+
+%exec-class ModelRegistryRepairsTest
+
+public class ModelRegistryRepairsTest inherits QUnit::Test {
+    constructor() : Test("ModelRegistryRepairsTest", "1.0") {
+        addTestCase("normalizeArtifactInfos preserves typed artifact_ref and refuses non-hash",
+            \normalizeArtifactInfosTest());
+        addTestCase("ModelExecutableAdapter::predictBatch returns empty list for empty input",
+            \predictBatchEmptyTest());
+        addTestCase("normalizeArtifactInfo removes empty artifact_ref hash",
+            \normalizeArtifactInfoEmptyRefTest());
+        addTestCase("ModelArtifactInspector validates JSON and SafeTensors headers",
+            \inspectorJsonAndSafeTensorsTest());
+        set_return_value(main());
+    }
+
+    private nothing writeTextFile(string path, string content) {
+        File f();
+        f.open2(path, O_CREAT | O_WRONLY | O_TRUNC, 0644);
+        f.write(content);
+    }
+
+    private nothing writeBinaryFile(string path, binary data) {
+        File f();
+        f.open2(path, O_CREAT | O_WRONLY | O_TRUNC, 0644);
+        f.write(data);
+    }
+
+    private binary makeSafeTensorsFromBytes(binary header_bytes, binary payload = <0000000000000000>) {
+        int len = header_bytes.size();
+        binary prefix = binary(chr(len & 0xff))
+            + binary(chr((len >> 8) & 0xff))
+            + binary(chr((len >> 16) & 0xff))
+            + binary(chr((len >> 24) & 0xff))
+            + <00000000>;
+        return prefix + header_bytes + payload;
+    }
+
+    private binary makeSafeTensorsFromHeader(string header, binary payload = <0000000000000000>) {
+        return makeSafeTensorsFromBytes(binary(header), payload);
+    }
+
+    normalizeArtifactInfosTest() {
+        # 1. Plain untyped hash with untyped artifact_ref (as from JSON decoding)
+        hash<auto> plain_raw = parse_json(make_json({
+            "name": "model.onnx",
+            "role": "model",
+            "format": "onnx",
+            "size": 64,
+            "artifact_ref": {
+                "type": "inline",
+                "size": 64,
+                "checksum": "aaa111",
+            },
+        }));
+
+        # 2. Already-typed ModelArtifactInfo with typed ArtifactRef
+        hash<ModelArtifactInfo> typed_info = <ModelArtifactInfo>{
+            "name": "weights.safetensors",
+            "role": "weights",
+            "format": "safetensors",
+            "size": 128,
+            "safe_to_parse": True,
+            "artifact_ref": <ArtifactRef>{
+                "type": "s3",
+                "size": 128,
+                "checksum": "bbb222",
+                "bucket": "models",
+                "key": "v1/weights.safetensors",
+            },
+        };
+
+        # 3. Plain hash carrying an already-typed hash<ArtifactRef>
+        hash<auto> hash_with_typed_ref = {
+            "name": "config.json",
+            "role": "config",
+            "format": "json",
+            "size": 32,
+            "safe_to_parse": True,
+            "artifact_ref": <ArtifactRef>{
+                "type": "inline",
+                "size": 32,
+                "checksum": "ccc333",
+            },
+        };
+
+        # 4. Already-typed ModelArtifactInfo with artifact_ref unset (NOTHING)
+        hash<ModelArtifactInfo> typed_no_ref = <ModelArtifactInfo>{
+            "name": "tokenizer.json",
+            "role": "tokenizer",
+            "format": "json",
+            "size": 16,
+            "safe_to_parse": True,
+        };
+
+        list<hash<ModelArtifactInfo>> rv = AbstractModelRegistryBackend::normalizeArtifactInfos((
+            plain_raw,
+            typed_info,
+            hash_with_typed_ref,
+            typed_no_ref,
+        ));
+        assertEq("list<hash<ModelArtifactInfo>>", rv.fullType());
+        assertEq(4, rv.size());
+
+        assertEq("hash<ModelArtifactInfo>", rv[0].fullType());
+        assertEq("model.onnx", rv[0].name);
+        assertEq("hash<ArtifactRef>", rv[0].artifact_ref.fullType());
+        assertEq("aaa111", rv[0].artifact_ref.checksum);
+
+        assertEq("hash<ModelArtifactInfo>", rv[1].fullType());
+        assertEq("weights.safetensors", rv[1].name);
+        assertEq("hash<ArtifactRef>", rv[1].artifact_ref.fullType());
+        assertEq("bbb222", rv[1].artifact_ref.checksum);
+        assertEq("models", rv[1].artifact_ref.bucket);
+        # Caller's typed hashdecl must remain intact
+        assertEq("bbb222", typed_info.artifact_ref.checksum);
+
+        assertEq("hash<ModelArtifactInfo>", rv[2].fullType());
+        assertEq("config.json", rv[2].name);
+        assertEq("hash<ArtifactRef>", rv[2].artifact_ref.fullType());
+        assertEq("ccc333", rv[2].artifact_ref.checksum);
+
+        assertEq("hash<ModelArtifactInfo>", rv[3].fullType());
+        assertEq("tokenizer.json", rv[3].name);
+        assertEq(NOTHING, rv[3].artifact_ref);
+
+        # normalizeVersionInfo with artifact_ref inside artifacts / optimized_artifacts / quantized_artifacts
+        hash<ModelVersionInfo> ver = AbstractModelRegistryBackend::normalizeVersionInfo({
+            "version_id": "v1",
+            "name": "m",
+            "algorithm": "LinearRegression",
+            "created": "2026-01-01T00:00:00Z",
+            "file_size": 64,
+            "format": "onnx",
+            "artifacts": (plain_raw,),
+            "optimized_artifacts": (typed_info,),
+            "quantized_artifacts": (hash_with_typed_ref,),
+        });
+        assertEq("hash<ArtifactRef>", ver.artifacts[0].artifact_ref.fullType());
+        assertEq("aaa111", ver.artifacts[0].artifact_ref.checksum);
+        assertEq("hash<ArtifactRef>", ver.optimized_artifacts[0].artifact_ref.fullType());
+        assertEq("bbb222", ver.optimized_artifacts[0].artifact_ref.checksum);
+        assertEq("hash<ArtifactRef>", ver.quantized_artifacts[0].artifact_ref.fullType());
+        assertEq("ccc333", ver.quantized_artifacts[0].artifact_ref.checksum);
+
+        # 4. Non-hash elements must still be refused
+        assertThrows("RUNTIME-CAST-ERROR",
+            \AbstractModelRegistryBackend::normalizeArtifactInfos(), (("not-a-hash",),));
+        assertThrows("RUNTIME-CAST-ERROR",
+            \AbstractModelRegistryBackend::normalizeArtifactInfos(), ((42,),));
+    }
+
+    predictBatchEmptyTest() {
+        # Native KMeans model
+        ML::KMeans km({"k": 2, "seed": 42});
+        km.fit((
+            {"x": 1.0, "y": 1.0},
+            {"x": 1.1, "y": 1.1},
+            {"x": 5.0, "y": 5.0},
+            {"x": 5.1, "y": 5.1},
+        ));
+        ModelExecutableAdapter km_adapter(km);
+        list<auto> km_empty = km_adapter.predictBatch(());
+        assertEq("list<auto>", km_empty.fullType());
+        assertEq(0, km_empty.size());
+
+        list<auto> km_batch = km_adapter.predictBatch(({"x": 1.0, "y": 1.0}, {"x": 5.0, "y": 5.0}));
+        assertEq(2, km_batch.size());
+        assertTrue(km_batch[0].cluster != km_batch[1].cluster);
+
+        # Native LinearRegression model
+        ML::LinearRegression lr({"fit_intercept": False});
+        lr.fit((
+            {"f0": 1.0, "y": 3.0},
+            {"f0": 2.0, "y": 6.0},
+            {"f0": 3.0, "y": 9.0},
+        ), "y");
+        ModelExecutableAdapter lr_adapter(lr);
+        list<auto> lr_empty = lr_adapter.predictBatch(());
+        assertEq("list<auto>", lr_empty.fullType());
+        assertEq(0, lr_empty.size());
+        list<auto> lr_batch = lr_adapter.predictBatch(({"f0": 4.0},));
+        assertEq(1, lr_batch.size());
+        assertTrue(abs(12.0 - lr_batch[0].prediction) < 1e-5);
+    }
+
+    normalizeArtifactInfoEmptyRefTest() {
+        hash<ModelArtifactInfo> from_empty_ref = AbstractModelRegistryBackend::normalizeArtifactInfo({
+            "name": "model.onnx",
+            "format": "onnx",
+            "size": 10,
+            "artifact_ref": {},
+        });
+        assertEq("hash<ModelArtifactInfo>", from_empty_ref.fullType());
+        assertEq(NOTHING, from_empty_ref.artifact_ref);
+
+        hash<ModelArtifactInfo> from_nothing_ref = AbstractModelRegistryBackend::normalizeArtifactInfo({
+            "name": "model.onnx",
+            "format": "onnx",
+            "size": 10,
+            "artifact_ref": NOTHING,
+        });
+        assertEq(NOTHING, from_nothing_ref.artifact_ref);
+
+        hash<ModelArtifactInfo> from_populated = AbstractModelRegistryBackend::normalizeArtifactInfo({
+            "name": "model.onnx",
+            "format": "onnx",
+            "size": 10,
+            "artifact_ref": {"type": "inline", "size": 10, "checksum": "def456"},
+        });
+        assertEq("hash<ArtifactRef>", from_populated.artifact_ref.fullType());
+        assertEq("def456", from_populated.artifact_ref.checksum);
+
+        list<hash<ModelArtifactInfo>> via_list = AbstractModelRegistryBackend::normalizeArtifactInfos(({
+            "name": "model.onnx",
+            "format": "onnx",
+            "size": 10,
+            "artifact_ref": {},
+        },));
+        assertEq(1, via_list.size());
+        assertEq(NOTHING, via_list[0].artifact_ref);
+    }
+
+    inspectorJsonAndSafeTensorsTest() {
+        string dir = FsUtil::make_tmp_dir("qmr_repairs_");
+        on_exit {
+            FsUtil::remove_tree(dir);
+        }
+
+        # --- JSON: malformed, top-level list, empty, non-UTF-8, unreadable (rethrow), valid ---
+        string bad_json = dir + DirSep + "bad.json";
+        writeTextFile(bad_json, "{unterminated");
+        assertThrows("ML-REGISTRY-ERROR", "invalid JSON in artifact 'config\\.json'.*bad\\.json.*unexpected",
+            \ModelArtifactInspector::inspectFile(), (bad_json, "config.json"));
+
+        string list_json = dir + DirSep + "list.json";
+        writeTextFile(list_json, "[1, 2, 3]");
+        assertThrows("ML-REGISTRY-ERROR",
+            "JSON artifact 'config\\.json'.*list\\.json.*top-level JSON object.*list",
+            \ModelArtifactInspector::inspectFile(), (list_json, "config.json"));
+
+        string empty_json = dir + DirSep + "empty.json";
+        writeTextFile(empty_json, "");
+        assertThrows("ML-REGISTRY-ERROR",
+            "JSON artifact 'config\\.json'.*empty\\.json.*top-level JSON object.*nothing",
+            \ModelArtifactInspector::inspectFile(), (empty_json, "config.json"));
+
+        string bad_utf8_json = dir + DirSep + "bad_utf8.json";
+        writeBinaryFile(bad_utf8_json, <7b2261223a22fffe227d>);
+        assertThrows("ML-REGISTRY-ERROR", "invalid JSON in artifact 'config\\.json'.*bad_utf8\\.json.*UTF-8",
+            \ModelArtifactInspector::inspectFile(), (bad_utf8_json, "config.json"));
+
+        if (geteuid() != 0) {
+            string unreadable_json = dir + DirSep + "unreadable.json";
+            writeTextFile(unreadable_json, "{\"ok\": true}");
+            chmod(unreadable_json, 0000);
+            on_exit {
+                chmod(unreadable_json, 0644);
+            }
+            assertThrows("FILE-OPEN2-ERROR", \ModelArtifactInspector::inspectFile(),
+                (unreadable_json, "config.json"));
+        }
+
+        string valid_json = dir + DirSep + "config.json";
+        writeTextFile(valid_json, make_json({"model_type": "bert", "torch_dtype": "float32"}));
+        hash<ModelArtifactInfo> valid_json_info = ModelArtifactInspector::inspectFile(valid_json);
+        assertEq("json", valid_json_info.format);
+        assertEq("config", valid_json_info.role);
+        assertEq("bert", valid_json_info.metadata.model_type);
+
+        # --- SafeTensors: malformed JSON, non-UTF-8, top-level list, empty, bad tensor entry, bad __metadata__, valid ---
+        string st_bad_json = dir + DirSep + "bad_json.safetensors";
+        writeBinaryFile(st_bad_json, makeSafeTensorsFromHeader("{not valid json"));
+        hash<ModelArtifactInfo> st_bad_json_info = ModelArtifactInspector::inspectFile(st_bad_json);
+        assertEq("safetensors", st_bad_json_info.format);
+        assertFalse(st_bad_json_info.metadata.header_parsed);
+        assertRegex("invalid SafeTensors JSON header:.*unexpected", st_bad_json_info.metadata.error);
+        assertEq(NOTHING, st_bad_json_info.metadata.tensors);
+
+        string st_bad_utf8 = dir + DirSep + "bad_utf8.safetensors";
+        writeBinaryFile(st_bad_utf8, makeSafeTensorsFromBytes(<7b2261223a22fffe227d>));
+        hash<ModelArtifactInfo> st_bad_utf8_info = ModelArtifactInspector::inspectFile(st_bad_utf8);
+        assertFalse(st_bad_utf8_info.metadata.header_parsed);
+        assertRegex("invalid SafeTensors JSON header:.*UTF-8", st_bad_utf8_info.metadata.error);
+        assertEq(NOTHING, st_bad_utf8_info.metadata.tensors);
+
+        string st_list = dir + DirSep + "list_hdr.safetensors";
+        writeBinaryFile(st_list, makeSafeTensorsFromHeader("[1, 2, 3]"));
+        hash<ModelArtifactInfo> st_list_info = ModelArtifactInspector::inspectFile(st_list);
+        assertFalse(st_list_info.metadata.header_parsed);
+        assertRegex("expected JSON object.*list", st_list_info.metadata.error);
+        assertEq(NOTHING, st_list_info.metadata.tensors);
+
+        string st_empty = dir + DirSep + "empty.safetensors";
+        writeBinaryFile(st_empty, binary());
+        hash<ModelArtifactInfo> st_empty_info = ModelArtifactInspector::inspectFile(st_empty);
+        assertFalse(st_empty_info.metadata.header_parsed);
+        assertRegex("too small", st_empty_info.metadata.error);
+
+        string st_bad_entry = dir + DirSep + "bad_entry.safetensors";
+        writeBinaryFile(st_bad_entry, makeSafeTensorsFromHeader(make_json({
+            "__metadata__": {"format": "pt"},
+            "a_good": {"dtype": "F32", "shape": (2,), "data_offsets": (0, 8)},
+            "b_bad": "not-a-tensor-hash",
+        })));
+        hash<ModelArtifactInfo> st_bad_entry_info = ModelArtifactInspector::inspectFile(st_bad_entry);
+        assertFalse(st_bad_entry_info.metadata.header_parsed);
+        assertRegex("tensor entry 'b_bad'.*expected JSON object", st_bad_entry_info.metadata.error);
+        assertEq(NOTHING, st_bad_entry_info.metadata.tensors);
+        assertEq(NOTHING, st_bad_entry_info.metadata.tensor_count);
+
+        string st_bad_meta = dir + DirSep + "bad_meta.safetensors";
+        writeBinaryFile(st_bad_meta, makeSafeTensorsFromHeader(make_json({
+            "__metadata__": "not-a-hash",
+            "weight": {"dtype": "F32", "shape": (2,), "data_offsets": (0, 8)},
+        })));
+        hash<ModelArtifactInfo> st_bad_meta_info = ModelArtifactInspector::inspectFile(st_bad_meta);
+        assertFalse(st_bad_meta_info.metadata.header_parsed);
+        assertRegex("__metadata__.*expected JSON object", st_bad_meta_info.metadata.error);
+        assertEq(NOTHING, st_bad_meta_info.metadata.tensors);
+
+        string st_valid = dir + DirSep + "valid.safetensors";
+        writeBinaryFile(st_valid, makeSafeTensorsFromHeader(make_json({
+            "__metadata__": {"author": "repair-test"},
+            "weight": {"dtype": "F32", "shape": (2,), "data_offsets": (0, 8)},
+        })));
+        hash<ModelArtifactInfo> st_valid_info = ModelArtifactInspector::inspectFile(st_valid);
+        assertTrue(st_valid_info.metadata.header_parsed);
+        assertEq(1, st_valid_info.metadata.tensor_count);
+        assertEq("weight", st_valid_info.metadata.tensors[0].name);
+        assertEq("repair-test", st_valid_info.metadata.metadata.author);
+
+        # --- inspectDirectory with bad JSON and bad SafeTensors files ---
+        string bad_json_dir = dir + DirSep + "pkg_bad_json";
+        mkdir(bad_json_dir);
+        writeTextFile(bad_json_dir + DirSep + "config.json", "{broken");
+        assertThrows("ML-REGISTRY-ERROR", "invalid JSON in artifact 'config\\.json'.*unexpected",
+            \ModelArtifactInspector::inspectDirectory(), (bad_json_dir, "bad-json-pkg"));
+
+        string list_json_dir = dir + DirSep + "pkg_list_json";
+        mkdir(list_json_dir);
+        writeTextFile(list_json_dir + DirSep + "config.json", "[1, 2]");
+        assertThrows("ML-REGISTRY-ERROR",
+            "JSON artifact 'config\\.json'.*top-level JSON object.*list",
+            \ModelArtifactInspector::inspectDirectory(), (list_json_dir, "list-json-pkg"));
+
+        string empty_json_dir = dir + DirSep + "pkg_empty_json";
+        mkdir(empty_json_dir);
+        writeTextFile(empty_json_dir + DirSep + "config.json", "");
+        assertThrows("ML-REGISTRY-ERROR",
+            "JSON artifact 'config\\.json'.*top-level JSON object.*nothing",
+            \ModelArtifactInspector::inspectDirectory(), (empty_json_dir, "empty-json-pkg"));
+
+        string bad_st_dir = dir + DirSep + "pkg_bad_st";
+        mkdir(bad_st_dir);
+        writeBinaryFile(bad_st_dir + DirSep + "model.safetensors",
+            makeSafeTensorsFromHeader(make_json({"bad_tensor": (1, 2)})));
+        hash<ModelVersionInfo> bad_st_meta = ModelArtifactInspector::inspectDirectory(bad_st_dir, "bad-st-pkg", {
+            "version_id": "v1",
+        });
+        assertEq(1, bad_st_meta.artifacts.size());
+        assertFalse(bad_st_meta.artifacts[0].metadata.header_parsed);
+        assertRegex("bad_tensor", bad_st_meta.artifacts[0].metadata.error);
+
+        string good_dir = dir + DirSep + "pkg_good";
+        mkdir(good_dir);
+        writeTextFile(good_dir + DirSep + "config.json", make_json({"model_type": "roberta"}));
+        writeBinaryFile(good_dir + DirSep + "model.safetensors",
+            makeSafeTensorsFromHeader(make_json({
+                "weight": {"dtype": "F32", "shape": (2,), "data_offsets": (0, 8)},
+            })));
+        hash<ModelVersionInfo> good_meta = ModelArtifactInspector::inspectDirectory(good_dir, "good-pkg", {
+            "version_id": "v1",
+        });
+        assertEq("roberta", good_meta.algorithm);
+        assertEq(2, good_meta.artifacts.size());
+    }
+}

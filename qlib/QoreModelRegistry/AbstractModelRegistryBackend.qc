@@ -500,10 +500,18 @@ public class AbstractModelRegistryBackend {
         @since QoreModelRegistry 1.0.0
     */
     static hash<ModelArtifactInfo> normalizeArtifactInfo(hash<auto> artifact) {
-        if (artifact.artifact_ref) {
-            artifact.artifact_ref = cast<hash<ArtifactRef>>(artifact.artifact_ref);
+        *hash<ArtifactRef> artifact_ref;
+        if (exists artifact.artifact_ref) {
+            auto raw_artifact_ref = remove artifact.artifact_ref;
+            if (raw_artifact_ref) {
+                artifact_ref = cast<hash<ArtifactRef>>(raw_artifact_ref);
+            }
         }
-        return cast<hash<ModelArtifactInfo>>(artifact);
+        hash<ModelArtifactInfo> rv = cast<hash<ModelArtifactInfo>>(artifact);
+        if (artifact_ref) {
+            rv.artifact_ref = artifact_ref;
+        }
+        return rv;
     }
 
     #! Normalizes a list of artifact metadata hashes
@@ -516,8 +524,12 @@ public class AbstractModelRegistryBackend {
     static list<hash<ModelArtifactInfo>> normalizeArtifactInfos(auto artifacts) {
         list<hash<ModelArtifactInfo>> result();
         foreach auto artifact in (artifacts) {
-            push result, AbstractModelRegistryBackend::normalizeArtifactInfo(
-                cast<hash>(artifact));
+            if (artifact.typeCode() != NT_HASH) {
+                throw "RUNTIME-CAST-ERROR",
+                    sprintf("cannot convert artifact metadata element of type %y to hash<ModelArtifactInfo>",
+                        artifact.fullType());
+            }
+            push result, AbstractModelRegistryBackend::normalizeArtifactInfo(artifact);
         }
         return result;
     }
