@@ -5415,6 +5415,12 @@ public:
     //! true while the class holds references to the constants and static variables of each of its parent classes, and
     //! each of these does too; see holdParentData(); under the lock of the registry of ancestries
     mutable bool parent_data_held = false;
+    //! true once the data of an ancestor was found to be released, so the class never holds that of its parent classes;
+    //! see holdParentData(); under the lock of the registry of ancestries
+    /** holdParentData() never raises a count that is zero, so another search of the hierarchy, for each Program that
+        takes the class, would end in the same way
+    */
+    mutable bool parent_data_lost = false;
 
     unsigned num_methods, num_user_methods, num_static_methods, num_static_user_methods;
 
@@ -6232,7 +6238,8 @@ public:
     /** Not recursive, and allocates nothing.  The caller references the class, whose list of ancestors references the
         other ones.
 
-        @param release called with each class without a lock; it can run code
+        @param release called with each class without a lock; it can run code, and must not throw: the classes that are
+        still in the list would keep their references to the data of their parent classes
     */
     template <typename F>
     DLLLOCAL void releaseConstantCascade(F release) {
