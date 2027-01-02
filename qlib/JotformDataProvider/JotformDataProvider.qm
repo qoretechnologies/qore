@@ -438,6 +438,7 @@ map printf("Submission %s: %y\n", $1.id, $1.answers),
     @section jotformdataproviderrelnotes Release Notes
 
     @subsection jotformdataproviderv1_11 JotformDataProvider v1.11
+    - Checkbox questions return a list of strings instead of failing to resolve the field type.
     - @ref JotformDataProvider::JotformSubmissionDataProvider::updateRecordsImpl() "updateRecords()" now raises
       \c JOTFORM-UPDATE-ERROR naming the field before sending a request when a field is given with @ref nothing or
       @ref NULL, because Jotform's form-encoded submission update endpoint has no documented way to clear a field
