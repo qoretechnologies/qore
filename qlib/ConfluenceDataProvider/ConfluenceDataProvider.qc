@@ -26,14 +26,13 @@
 public namespace ConfluenceDataProvider {
 #! The root Confluence data provider
 /** Exposes every action in @ref ConfluenceDataProvider::ConfluenceManifest "ConfluenceManifest" as a child provider,
-    plus the one hand-written action and the polling event providers, so that each registered action path
-    resolves.
+    along with the containers for polling events and record-based tables.
 */
 public class ConfluenceDataProvider inherits RestSchemaActions::RestSchemaActionSetDataProvider {
     public {
         #! The application name
         /** The name the superseded TypeScript application registered, which is what existing workflows
-            reference; it is deliberately not restyled to \c "Confluence".
+            reference.
         */
         const AppName = "Confluence";
 
@@ -128,7 +127,7 @@ public class ConfluenceDataProvider inherits RestSchemaActions::RestSchemaAction
         return "Confluence data provider";
     }
 
-    #! Returns the action IDs plus the events container
+    #! Returns the action IDs and the names of the events and tables containers
     private *list<string> getChildProviderNamesImpl() {
         return (RestSchemaActionSetDataProvider::getChildProviderNamesImpl() ?? ())
             + (EventsChildName, TablesChildName);

@@ -1,0 +1,51 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+%modern
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+%requires YamlSchema
+%exec-class YamlSchemaEdgeCasesTest
+
+class YamlSchemaEdgeCasesTest inherits QUnit::Test {
+    constructor() : Test("YamlSchemaEdgeCases", "1.0") {
+        addTestCase("array size and uniqueness are enforced together", \arrayBounds());
+        addTestCase("nested errors are local to the failing validation", \nested());
+        addTestCase("oneOf rejects a value accepted by both alternatives", \overlap());
+        set_return_value(main());
+    }
+
+    arrayBounds() {
+        YamlSchemaValidator v({"type": "array", "minItems": 1, "maxItems": 2, "uniqueItems": True});
+        assertFalse(v.validateYaml("[]"));
+        assertTrue(v.validateYaml("[0]"));
+        assertTrue(v.validateYaml("[0, 1]"));
+        assertFalse(v.validateYaml("[0, 1, 2]"));
+        assertFalse(v.validateYaml("[1, 1]"));
+    }
+
+    nested() {
+        YamlSchemaValidator v({"type": "object", "properties": {
+            "rows": {"type": "array", "items": {"type": "integer", "minimum": 1}},
+        }});
+        auto bad = v.validateWithErrors({"rows": (1, 0)});
+        assertFalse(bad.valid);
+        assertEq(1, bad.errors.size());
+        assertEq("minimum", bad.errors[0].keyword);
+        assertTrue(bad.errors[0].path =~ /rows.*1/);
+        auto good = v.validateWithErrors({"rows": (1, 2)});
+        assertTrue(good.valid);
+        assertEq(0, good.errors.size());
+        assertEq("minimum", bad.errors[0].keyword);
+    }
+
+    overlap() {
+        YamlSchemaValidator v({"oneOf": ({"type": "integer"}, {"type": "number"})});
+        assertTrue(v.validateYaml("1.5"));
+        assertFalse(v.validateYaml("true"));
+        assertThrows("YAML-SCHEMA-VALIDATION-ERROR", sub () {
+            v.validateYaml("1", True);
+        });
+    }
+}

@@ -25,15 +25,10 @@
 #! contains all public definitions in the GitHubDataProvider module
 public namespace GitHubDataProvider {
 #! The GitHub record-based tables
-/** GitHub is not a database, and these tables are not its response shapes.  Each one is a <b>flattened,
-    writable projection</b> the application owns: an issue's labels arrive from GitHub as objects and are
-    presented here as a list of names, its assignee as a login rather than a user object, and a pull
-    request's base and head as branch names rather than as the repository-and-ref objects GitHub returns.
-
-    That is why the record types here are declared rather than derived from the schema, unlike everything on
-    the action surface.  A derived type would be GitHub's own shape, which is not what a record consumer
-    writes back: the same record has to be readable and creatable, and GitHub accepts label <b>names</b> on
-    create while returning label <b>objects</b> on read.
+/** The \c issues, \c pulls and \c releases tables declare flattened record types. An issue's labels
+    arrive as objects and are presented as names, the form accepted on creation. Its assignee is a login,
+    and a pull request's base and head are branch names. The other four tables derive their record types
+    from the schema.
 
     The projection is the one the superseded TypeScript application defined, kept property for property,
     because existing mappers read these column names.
@@ -80,10 +75,9 @@ public namespace GitHubDataProvider {
 
     @section githubrecord_nodelete Only a Repository Can Be Deleted
 
-    GitHub's REST API cannot delete an issue or a pull request - both are closed rather than removed - and it
-    exports no delete for a release either, so those three tables support read, create and update and say so.
-    A <b>repository</b> can be deleted, and permanently, so the record delete action is registered and refuses
-    the tables that cannot honour it rather than pretending.
+    Only \c repositories registers a delete action. It also supports updates, but has no create action.
+    The \c issues and \c pulls tables support creation and updates. The only write action on \c releases
+    is creation. The remaining three tables are read-only.
 
     @section githubrecord_lag A New Record Is Not Immediately Listed
 

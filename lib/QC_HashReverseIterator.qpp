@@ -34,9 +34,9 @@
 
 extern QoreClass* QC_HASHITERATOR;
 
-//! This class an iterator class for hashes
+//! This class is a reverse iterator class for hashes
 /** Call HashReverseIterator::next() to iterate through the hash in reverse order; do not use the iterator if HashReverseIterator::next() returns @ref False.
-    A hash can be iterated in reverse order by calling HashReverseIterator::prev() instead of HashReverseIterator::next()
+    A hash can be iterated in forward order by calling HashReverseIterator::prev() instead of HashReverseIterator::next()
 
     @par Example: HashReverseIterator basic usage
     @code{.py}

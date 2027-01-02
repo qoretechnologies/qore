@@ -28,7 +28,7 @@ public namespace KlaviyoDataProvider {
 /** Klaviyo spells two of every listing's query arguments as compound strings in a syntax of its own:
 
     |!Argument|!Wire form|!What it means
-    |\c filter|\c "any(name,[\"a\",\"b\"]),contains(x,\"y\")"|a comma-separated list of predicates
+    |\c filter|<tt>contains(name,"sale"),any(id,["a","b"])</tt>|a comma-separated list of predicates
     |\c sort|\c "-created"|a field name, with a leading \c "-" for descending
 
     Both are correct and neither is usable as a form.  Asking somebody to type Klaviyo's filter syntax by

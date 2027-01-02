@@ -168,8 +168,8 @@ public class OpenApi3RequestDataProvider inherits OpenApi3DataProviderBase {
 
         @return the response to the request
 
-        @throw INVALID-OPERATION the data provider does not support the request API
-        @throw INVALID-REQUEST the request argument provided do not match the expected request type
+        @throw INVALID-REQUEST the request arguments provided do not match the expected request type (unless
+        disableRequestTypeCheck() was called)
     */
     auto doRequest(auto req, *hash<auto> request_options) {
         if (!disable_request_type_check) {
@@ -181,7 +181,7 @@ public class OpenApi3RequestDataProvider inherits OpenApi3DataProviderBase {
     }
 
     # process-wide registry getter (qore#8245)
-    #! Returns the description of a successful request message, if any
+    #! Returns the description of a request message, if any
     private *AbstractDataProviderType getRequestTypeImpl() {
         if (request_type) {
             return request_type;
@@ -417,6 +417,12 @@ public class OpenApi3RequestDataProvider inherits OpenApi3DataProviderBase {
     }
 
     #! Wraps an HTTP response body into a record iterator
+    /** @param resp the HTTP response hash whose \c body is wrapped (a hash record, a list of hash records, or @ref nothing)
+        @param where_cond optional filter condition for the record iterator
+        @param search_options optional search options for the record iterator
+        @return a record iterator over the response body
+        @throw OPENAPI3-SEARCH-ERROR \c resp.body is not a hash, a list of hashes, or @ref nothing
+    */
     private AbstractDataProviderRecordIterator<hash<auto>> makeRecordIterator(hash<auto> resp, auto where_cond,
             *hash<auto> search_options) {
         AbstractIterator<hash<auto>> i;

@@ -113,10 +113,14 @@ public class LinkedInOrganizationsDataProvider inherits LinkedInOrganizationsDat
     }
 
     #! Register a new child data provider
-    /** @throw SANDBOX-REGISTRATION-ERROR code that is restricted or acts for restricted code cannot change the
+    /** @param pathname the child data provider path name
+        @param cls the child data provider class
+
+        @throw SANDBOX-REGISTRATION-ERROR code that is restricted or acts for restricted code cannot change the
             registry, which is process-wide (see @ref sandbox_process_wide_registries); code that a sandbox governs
             registers only values that record no sandbox provenance and run no code of a sandboxed Program (create them
             in Qore::SandboxManager::callDetached())
+        @throw LINKEDIN-CHILD-ERROR a child is already registered under \a pathname
     */
     static registerChild(string pathname, Reflection::Class cls) [dom=PROCESS_CONTROL] {
         # the registry is process-wide: restricted code cannot change it, and code that a sandbox governs

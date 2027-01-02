@@ -234,17 +234,18 @@ public class PdfCoDataProviderBase inherits DataProvider::AbstractDataProvider {
         return result;
     }
 
-    #! Makes a POST request to the PDF.co API and waits for async jobs to complete
-    /** If the response indicates the job is still processing (\c status \c "working"),
-        automatically polls \c job/check until the job completes or fails, unless the
-        caller explicitly requested async mode.
+    #! Sends a POST request and waits for a pending job unless the caller requests asynchronous processing
+    /** Unless asynchronous processing was requested, a job ID without result fields triggers polling
+        through \c job/check regardless of the initial status.
 
         @param path the API path (relative to /v1)
         @param body the request body
+        @param replay_safe whether the request can safely be repeated, false by default
         @return the response body
 
         @throw PDFCO-API-ERROR if the response indicates an error
-        @throw PDFCO-JOB-TIMEOUT if the job does not complete within the polling limit
+        @throw PDFCO-JOB-TIMEOUT if the job is still working after the last poll
+        @throw PDFCO-JOB-FAILED if polling reports failure, an aborted job or an unexpected status
     */
     hash<auto> doPost(string path, *hash<auto> body, bool replay_safe = False) {
         hash<auto> response = doRestRequestWith(rest, "POST", path, body, replay_safe);
@@ -254,8 +255,10 @@ public class PdfCoDataProviderBase inherits DataProvider::AbstractDataProvider {
     #! Sends a conversion and validates the result outside the retry loop
     /** @param path the conversion endpoint
         @param body the conversion parameters
-        @return the file result or the job acknowledgement for an asynchronous request
-        @throw PDFCO-API-ERROR no usable output or job acknowledgement was returned
+        @return the file result, inline output or asynchronous job acknowledgement
+        @throw PDFCO-API-ERROR the API reported an error or returned no usable output or job acknowledgement
+        @throw PDFCO-JOB-TIMEOUT if the job is still working after the last poll
+        @throw PDFCO-JOB-FAILED if polling reports failure, an aborted job or an unexpected status
     */
     private hash<auto> doConversion(string path, hash<auto> body) {
         hash<auto> response = doRestRequestWith(rest, "POST", path, body);
@@ -305,7 +308,8 @@ public class PdfCoDataProviderBase inherits DataProvider::AbstractDataProvider {
         @return the response body
 
         @throw PDFCO-API-ERROR if the response indicates an error
-        @throw PDFCO-JOB-TIMEOUT if the job does not complete within the polling limit
+        @throw PDFCO-JOB-TIMEOUT if the job is still working after the last poll
+        @throw PDFCO-JOB-FAILED if polling reports failure, an aborted job or an unexpected status
     */
     hash<auto> doPostV2(string path, *hash<auto> body) {
         PdfCoRestClient::PdfCoRestClientIo v2 = getRestClientV2();
@@ -346,10 +350,10 @@ public class PdfCoDataProviderBase inherits DataProvider::AbstractDataProvider {
         \c job/check until the job completes.
 
         @param response the initial HTTP response
-        @return the final response with completed job data
+        @return the original response if no polling was needed, otherwise the successful poll response
 
         @throw PDFCO-JOB-TIMEOUT if the job does not complete within the polling limit
-        @throw PDFCO-JOB-FAILED if the job fails or is aborted
+        @throw PDFCO-JOB-FAILED if the job fails, is aborted or returns an unexpected status
     */
     private hash<auto> waitForJobIfNeeded(hash<auto> response) {
         hash<auto> resp = response.body;
@@ -402,8 +406,10 @@ public class PdfCoDataProviderBase inherits DataProvider::AbstractDataProvider {
         @param method the HTTP method
         @param path the API path
         @param body optional request body
+        @param replay_safe whether the request can safely be repeated, false by default
         @return the HTTP response with a hash body
 
+        @throw PDFCO-ERROR if the HTTP method is unsupported
         @throw PDFCO-API-ERROR if the response indicates an error
     */
     private hash<auto> doRestRequestWith(PdfCoRestClient::PdfCoRestClientIo client, string method,

@@ -1,0 +1,81 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+
+/*  AbstractEmbedderTruncate.qtest Copyright 2026 Qore Technologies, s.r.o.
+    MIT License
+*/
+
+%modern
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QoreRagTypes
+%requires QUnit
+
+%exec-class AbstractEmbedderTruncateTest
+
+class TestTruncatingEmbedder inherits QoreRagUtils::AbstractEmbedder {
+    list<float> encode(string text, *hash<auto> opts) {
+        return (1.0, 0.0);
+    }
+
+    list<list<float>> encodeBatch(list<string> texts, *hash<auto> opts) {
+        return map (1.0, 0.0), texts;
+    }
+
+    int getDimension() {
+        return 2;
+    }
+
+    list<float> callTruncate(list<float> vec, *int dim) {
+        return truncateAndRenormalize(vec, dim);
+    }
+}
+
+public class AbstractEmbedderTruncateTest inherits QUnit::Test {
+    constructor() : Test("AbstractEmbedderTruncateTest", "1.0") {
+        addTestCase("NOTHING and >= vec.size() are no-ops", \noopCasesTest());
+        addTestCase("positive dim < vec.size() truncates and L2-renormalizes", \validTruncationTest());
+        addTestCase("dim <= 0 rejected with RAG-CONFIG-ERROR", \nonPositiveDimRejectedTest());
+        set_return_value(main());
+    }
+
+    noopCasesTest() {
+        TestTruncatingEmbedder emb();
+        list<float> vec = (3.0, 4.0, 5.0, 6.0);
+
+        assertEq(vec, emb.callTruncate(vec, NOTHING), "NOTHING dim returns vector unchanged");
+        assertEq(vec, emb.callTruncate(vec, 4), "dim == vec.size() returns vector unchanged");
+        assertEq(vec, emb.callTruncate(vec, 10), "dim > vec.size() returns vector unchanged");
+        assertEq((), emb.callTruncate((), 2), "empty vector with positive dim returns empty");
+    }
+
+    validTruncationTest() {
+        TestTruncatingEmbedder emb();
+        list<float> truncated = emb.callTruncate((3.0, 4.0, 5.0, 6.0), 2);
+        assertEq(2, truncated.size(), "truncated vector has requested dimension");
+        assertTrue(abs(truncated[0] - 0.6) < 1e-6, "component 0 L2-normalized");
+        assertTrue(abs(truncated[1] - 0.8) < 1e-6, "component 1 L2-normalized");
+
+        # Zero prefix stays zero without dividing by zero
+        list<float> zero_prefix = emb.callTruncate((0.0, 0.0, 5.0), 2);
+        assertEq((0.0, 0.0), zero_prefix, "zero prefix does not produce NaN");
+    }
+
+    nonPositiveDimRejectedTest() {
+        TestTruncatingEmbedder emb();
+        list<float> vec = (3.0, 4.0, 5.0, 6.0);
+
+        foreach list<float> target_vec in ((vec, ())) {
+            foreach int bad_dim in ((0, -1, -5)) {
+                string got_err = "";
+                try {
+                    emb.callTruncate(target_vec, bad_dim);
+                } catch (hash<ExceptionInfo> ex) {
+                    got_err = ex.err;
+                }
+                assertEq("RAG-CONFIG-ERROR", got_err,
+                    sprintf("truncateAndRenormalize(size=%d, %d) must throw RAG-CONFIG-ERROR",
+                        target_vec.size(), bad_dim));
+            }
+        }
+    }
+}

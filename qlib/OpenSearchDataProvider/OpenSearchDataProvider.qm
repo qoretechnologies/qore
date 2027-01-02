@@ -437,6 +437,8 @@ module OpenSearchDataProvider {
     @section opensearchdataprovider_relnotes Release Notes
 
     @subsection opensearchdataprovider_v1_9 OpenSearchDataProvider v1.9
+    - Bulk updates preserve empty documents without scripts, reject missing bodies and encode
+      \c doc_as_upsert as a boolean.
     - added the \c highlight request parameter to
       @ref OpenSearchDataProvider::OpenSearchIndexSearchRequestDataType "OpenSearchIndexSearchRequestDataType" and
       typed hit results (including \c highlight) to

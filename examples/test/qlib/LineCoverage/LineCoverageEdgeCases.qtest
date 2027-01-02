@@ -1,0 +1,64 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+%modern
+%allow-debugger
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+%requires LineCoverage
+%exec-class LineCoverageEdgeCasesTest
+
+class LineCoverageEdgeCasesTest inherits QUnit::Test {
+    constructor() : Test("LineCoverageEdgeCases", "1.0") {
+        addTestCase("empty recorder stays empty across repeated cleanup", \empty());
+        addTestCase("loading twice and reloading after clear give the same inventory", \reload());
+        addTestCase("changing a returned line and file does not change recorder state", \detached());
+        set_return_value(main());
+    }
+
+    empty() {
+        Recorder rec();
+        rec.stopAll();
+        rec.reset();
+        rec.clear();
+        rec.stopAll();
+        auto report = rec.snapshot();
+        assertEq(100.0, report.coverage_percent);
+        assertEq(0, report.line_count);
+        assertEq(0, report.statement_count);
+        assertEq(0, report.lines.size());
+        assertEq(0, report.files.size());
+        assertEq(0, report.statements.size());
+    }
+
+    reload() {
+        Program p(PO_ALLOW_DEBUGGER);
+        p.parse("int sub answer() {\n    return 42;\n}\n", "answer.q");
+        Recorder rec();
+        rec.loadProgram(p.getProgram());
+        auto first = rec.snapshot();
+        assertTrue(first.statement_count > 0);
+        assertEq(0.0, first.coverage_percent);
+        rec.loadProgram(p.getProgram());
+        assertEq(first, rec.snapshot());
+        rec.clear();
+        assertEq(0, rec.snapshot().line_count);
+        rec.loadProgram(p.getProgram());
+        assertEq(first, rec.snapshot());
+    }
+
+    detached() {
+        Program p(PO_ALLOW_DEBUGGER);
+        p.parse("int sub one() {\n    return 1;\n}\n", "one.q");
+        Recorder rec();
+        rec.loadProgram(p.getProgram());
+        auto report = rec.snapshot();
+        assertEq("one.q", report.lines[0].file);
+        report.lines[0].covered = True;
+        report.files{"one.q"}.hit_count = 99;
+        auto after = rec.snapshot();
+        assertFalse(after.lines[0].covered);
+        assertEq(0, after.files{"one.q"}.hit_count);
+    }
+}

@@ -285,8 +285,12 @@ StringSplitIterator::copy() {
 }
 
 //! Advances to the next piece; returns True if a piece is available, False at end.
-/** @throw ITERATOR-THREAD-ERROR this exception is thrown if this method is called
+/** @return @ref True if a piece is available, @ref False if there are no more pieces
+
+    @throw ITERATOR-THREAD-ERROR this exception is thrown if this method is called
     from any thread other than the thread that created the object
+    @throw ENCODING-CONVERSION-ERROR the source or delimiter could not be converted to UTF-8 for stateful or non-ASCII-compatible encodings
+    @throw INVALID-ENCODING the source string contains malformed bytes in its encoding
  */
 bool StringSplitIterator::next() {
     if (i->check(xsink))
@@ -295,9 +299,12 @@ bool StringSplitIterator::next() {
 }
 
 //! Returns the current piece as a zero-copy view onto the source string.
-/** @throw INVALID-ITERATOR the iterator is not pointing at a valid element
+/** @return the current piece
+
+    @throw INVALID-ITERATOR the iterator is not pointing at a valid element
     @throw ITERATOR-THREAD-ERROR this exception is thrown if this method is called
     from any thread other than the thread that created the object
+    @throw ENCODING-CONVERSION-ERROR the piece could not be converted back to the source string's encoding
  */
 string StringSplitIterator::getValue() [flags=RET_VALUE_ONLY] {
     if (i->check(xsink))

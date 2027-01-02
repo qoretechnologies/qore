@@ -12,6 +12,7 @@
 %requires RestClientIo
 %requires json
 %requires ElasticSearchDataProvider
+%requires OpenSearchDataProvider
 
 %exec-class ElasticSearchRequestPathsTest
 
@@ -254,16 +255,21 @@ public class ElasticSearchRequestPathsTest inherits QUnit::Test {
 
     #! Every operation but a delete has a line after its action, or the API takes the next action for it
     bulkOperationsTest() {
-        ElasticSearchBulkDataProvider bulk(rest);
+        checkBulk(new ElasticSearchBulkDataProvider(rest), "ELASTICSEARCH-BULK-ERROR");
+        checkBulk(new OpenSearchBulkDataProvider(rest), "OPENSEARCH-BULK-ERROR");
+    }
+
+    private checkBulk(DataProvider::AbstractDataProvider bulk, string error) {
         hash<auto> script = {"source": "ctx._source.count++"};
         assertEq("POST _bulk?refresh=wait_for", request(bulk, {"refresh": "wait_for", "operations": (
             {"action": "update", "_index": "idx", "_id": "1", "script": script},
             {"action": "update", "_index": "idx", "_id": "2", "script": script, "upsert": {"count": 1}},
             {"action": "update", "_index": "idx", "_id": "3", "script": script, "upsert": {}},
             {"action": "update", "_index": "idx", "_id": "4", "doc": {"a": 1}, "doc_as_upsert": True},
-            {"action": "update", "_index": "idx", "_id": "5", "doc": {"a": 1}, "doc_as_upsert": False},
+            {"action": "update", "_index": "idx", "_id": "5", "doc": {"a": 1}, "doc_as_upsert": "false"},
             {"action": "update", "_index": "idx", "_id": "6", "doc": {}},
             {"action": "update", "_index": "idx", "_id": "7", "doc": {}, "script": script},
+            {"action": "update", "_index": "idx", "_id": "10", "doc": {"n": 1}, "script": script},
             {"action": "delete", "_index": "idx", "_id": "8"},
             {"action": "index", "_index": "idx", "_id": "9", "doc": {"b": 2}},
             {"action": "create", "_index": "idx", "doc": {"c": 3}},
@@ -276,6 +282,7 @@ public class ElasticSearchRequestPathsTest inherits QUnit::Test {
             {"update": {"_index": "idx", "_id": "5"}}, {"doc": {"a": 1}, "doc_as_upsert": False},
             {"update": {"_index": "idx", "_id": "6"}}, {"doc": {}},
             {"update": {"_index": "idx", "_id": "7"}}, {"script": script},
+            {"update": {"_index": "idx", "_id": "10"}}, {"doc": {"n": 1}, "script": script},
             {"delete": {"_index": "idx", "_id": "8"}},
             {"index": {"_index": "idx", "_id": "9"}}, {"b": 2},
             {"create": {"_index": "idx"}}, {"c": 3},
@@ -290,7 +297,7 @@ public class ElasticSearchRequestPathsTest inherits QUnit::Test {
                 {"op": {"action": "index", "_id": "1"}, "error": "Missing 'doc'"},
                 {"op": {"action": "create", "_id": "1"}, "error": "Missing 'doc'"},
             ) {
-            assertThrows("ELASTICSEARCH-BULK-ERROR", i.error, \bulk.doRequest(), ({"operations": (i.op,)},),
+            assertThrows(error, i.error, \bulk.doRequest(), ({"operations": (i.op,)},),
                 sprintf("%y", i.op));
         }
         assertEq(count, rest.paths.size());

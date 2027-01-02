@@ -244,6 +244,9 @@ table.addForeignConstraint("fk_order_lines_order", "order_id", "orders", "id", {
 /** @page xdbcfirebird_relnotes Release Notes
 
 
+    @section xdbcfirebirdsqlutilbasev_0_10_1 XdbcFirebirdSqlUtilBase Module v0.10.1
+    - Making a column nullable now generates \c DROP \c NOT \c NULL instead of \c SET \c NULL.
+
     @section xdbcfirebirdsqlutilbasev_0_10 XdbcFirebirdSqlUtilBase Module v0.10
     - added support for the \c statement_time database clock expression
       (<a href="https://github.com/qoretechnologies/qore/issues/8841">issue 8841</a>)

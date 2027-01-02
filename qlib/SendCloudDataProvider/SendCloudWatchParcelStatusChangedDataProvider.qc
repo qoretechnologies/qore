@@ -71,6 +71,8 @@ public class SendCloudWatchParcelStatusChangedDataProvider inherits SendCloudWat
 
     #! Restores the position and the states of the parcels
     /** A position of an earlier version has no states: the next look only notes them
+
+        @throw WATCH-CHECKPOINT-ERROR if \c checkpoint.statuses is present and not a hash of strings
     */
     private restoreCheckpoint(hash<auto> checkpoint) {
         if (exists checkpoint.statuses && checkpoint.statuses.typeCode() != NT_HASH) {

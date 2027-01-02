@@ -1,0 +1,46 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+%modern
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+%requires Qorize
+%exec-class QorizeEdgeCasesTest
+
+class QorizeEdgeCasesTest inherits QUnit::Test {
+    constructor() : Test("QorizeEdgeCases", "1.0") {
+        addTestCase("empty and non-text binary literals preserve bytes and type", \binaries());
+        addTestCase("nested binary and null values survive both hash syntaxes", \nested());
+        addTestCase("a callable cannot be represented as a literal", \unsupported());
+        set_return_value(main());
+    }
+
+    binaries() {
+        foreach binary b in ((binary(), binary(<00ff80007f>))) {
+            auto result = evaluate(qorize_val(b));
+            assertEq(NT_BINARY, result.typeCode());
+            assertEq(b, result);
+        }
+    }
+
+    nested() {
+        hash<auto> data = {"α": (binary(<ff00>), {"empty": binary(), "null": NULL})};
+        foreach bool braces in ((True, False)) {
+            string code = qorize_val(data, 4, braces);
+            assertEq(data, evaluate(code));
+        }
+    }
+
+    unsupported() {
+        assertThrows("QORIZE-ERROR", sub () {
+            qorize_val(sub () { });
+        });
+    }
+
+    private static auto evaluate(string expression) {
+        Program p(PO_NEW_STYLE);
+        p.parse("auto sub get() {\nreturn " + expression + ";\n}", "generated");
+        return p.callFunction("get");
+    }
+}

@@ -1626,9 +1626,18 @@ public class AbstractEmbedder {
         @param dim the desired output dimension (@ref EmbedderConfig::dimension)
 
         @return the truncated, renormalized vector (or \a vec unchanged)
+
+        @throw RAG-CONFIG-ERROR if \a dim is <= 0
     */
     private list<float> truncateAndRenormalize(list<float> vec, *int dim) {
-        if (!dim || dim >= vec.size()) {
+        if (!exists dim) {
+            return vec;
+        }
+        if (dim <= 0) {
+            throw "RAG-CONFIG-ERROR",
+                sprintf("truncation dimension must be > 0; got %d", dim);
+        }
+        if (dim >= vec.size()) {
             return vec;
         }
         list<float> t = vec[0..(dim - 1)];

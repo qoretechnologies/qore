@@ -1,0 +1,54 @@
+#!/usr/bin/env qore
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+%modern
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+%requires InstantlyDataProvider
+%exec-class PaginationFailureTest
+
+class FailingPages inherits InstantlyDataProviderBase {
+    string getName() {
+        return "failing-pages";
+    }
+
+    private hash<DataProvider::DataProviderInfo> getStaticInfoImpl() {
+        return <DataProvider::DataProviderInfo>{};
+    }
+
+    constructor() : InstantlyDataProviderBase() {
+    }
+
+    auto doGet(string path, *hash<auto> params) {
+        return page(params);
+    }
+
+    auto doPost(string path, *hash<auto> body) {
+        return page(body);
+    }
+
+    private hash<auto> page(hash<auto> params) {
+        if (params.starting_after == "next") {
+            throw "PAGE-ERROR", "second page failed";
+        }
+        return {"items": ({"id": 1},), "next_starting_after": "next"};
+    }
+}
+
+class PaginationFailureTest inherits QUnit::Test {
+    constructor() : Test("PaginationFailure", "1.0") {
+        addTestCase("GET propagates second page errors", \getFailure());
+        addTestCase("POST propagates second page errors", \postFailure());
+        set_return_value(main());
+    }
+
+    getFailure() {
+        FailingPages pages();
+        assertThrows("PAGE-ERROR", "second page", \pages.doPaginatedGet(), ("campaigns", {}));
+    }
+
+    postFailure() {
+        FailingPages pages();
+        assertThrows("PAGE-ERROR", "second page", \pages.doPaginatedPost(), ("leads", {}));
+    }
+}

@@ -52,6 +52,12 @@ class OnnxExportTest inherits QUnit::Test {
         addTestCase("exportGBTBinaryClassification", \exportGBTBinaryClassificationTest());
         addTestCase("exportGBTMulticlassClassification", \exportGBTMulticlassClassificationTest());
         addTestCase("exportToFile", \exportToFileTest());
+        addTestCase("exportToFile error", \exportToFileErrorTest());
+        addTestCase("exportStandardScaler options and parity", \exportStandardScalerOptionsTest());
+        addTestCase("exportIsolationForest parity and feature count", \exportIsolationForestParityTest());
+        addTestCase("exportIsolationForest malformed tree traversal guard",
+            \exportIsolationForestMalformedTreeTest());
+        addTestCase("exportRandomForest classification probability parity", \exportRandomForestClassificationParityTest());
         addTestCase("errorCases", \errorCasesTest());
 
         set_return_value(main());
@@ -354,6 +360,258 @@ class OnnxExportTest inherits QUnit::Test {
         assertEq("qore-ml", model.producer_name, "producer_name from file");
     }
 
+    exportToFileErrorTest() {
+        ML::StandardScaler scaler({"with_mean": True, "with_std": True});
+        scaler.fitMatrix(((1.0, 2.0), (3.0, 4.0)));
+
+        string bad_path = tmp_location() + DirSep + "nonexistent_dir_"
+            + get_random_bytes(8).toHex() + DirSep + "model.onnx";
+        string got_err = "";
+        try {
+            QoreOnnxExport::OnnxExporter::exportToFile(scaler, bad_path);
+        } catch (hash<ExceptionInfo> ex) {
+            got_err = ex.err;
+        }
+        assertEq("FILE-OPEN2-ERROR", got_err,
+            "exportToFile() to an unwritable path must throw FILE-OPEN2-ERROR from open2(), not FILE-WRITE-ERROR");
+    }
+
+    exportStandardScalerOptionsTest() {
+        list<list<float>> train = ((5.0, 1.0), (5.0, 3.0), (5.0, 5.0));
+        list<list<float>> test_x = ((5.0, 3.0), (6.0, 5.0));
+
+        list<hash<auto>> cases = (
+            {"with_mean": True, "with_std": True, "ops": ("Sub", "Div")},
+            {"with_mean": False, "with_std": True, "ops": ("Div",)},
+            {"with_mean": True, "with_std": False, "ops": ("Sub",)},
+            {"with_mean": False, "with_std": False, "ops": ("Identity",)},
+        );
+
+        foreach hash<auto> tc in (cases) {
+            string label = sprintf("StandardScaler(with_mean=%y, with_std=%y)",
+                tc.with_mean, tc.with_std);
+            ML::StandardScaler scaler({"with_mean": tc.with_mean, "with_std": tc.with_std});
+            scaler.fitMatrix(train);
+
+            binary data = QoreOnnxExport::OnnxExporter::export(scaler, "test_scaler_opts");
+            hash<auto> model = verifyOnnxBinary(data, label);
+            list<string> actual_ops = map $1.op_type, model.graph.node;
+            assertEq(tc.ops, actual_ops, label + " graph op sequence");
+
+            if (ML::ml_get_capabilities().has_onnx) {
+                ML::OnnxModel om(data, <ML::OnnxSessionConfig>{"providers": ()});
+                list<list<float>> expected = scaler.transformMatrix(test_x);
+                list<auto> actual = om.run({"X": test_x}).Y;
+                assertEq(expected.size(), actual.size(), label + " row count");
+                for (int r = 0; r < expected.size(); ++r) {
+                    for (int c = 0; c < expected[r].size(); ++c) {
+                        assertTrue(abs(float(actual[r][c]) - expected[r][c]) < 1e-5,
+                            sprintf("%s row=%d col=%d: onnx=%g ml=%g",
+                                label, r, c, float(actual[r][c]), expected[r][c]));
+                    }
+                }
+            }
+        }
+    }
+
+    exportIsolationForestParityTest() {
+        # 4-feature dataset where tree 0 does not necessarily split on feature 3,
+        # ensuring n_features scanning covers all trees and all nodes
+        list<list<float>> train = (
+            (1.0, 2.0, 3.0, 4.0),
+            (1.1, 2.1, 3.1, 4.1),
+            (1.2, 2.2, 3.2, 4.2),
+            (1.3, 2.3, 3.3, 4.3),
+            (1.4, 2.4, 3.4, 4.4),
+            (1.5, 2.5, 3.5, 4.5),
+            (1.6, 2.6, 3.6, 4.6),
+            (100.0, 200.0, 300.0, 400.0),
+        );
+        ML::IsolationForest iforest({"n_trees": 5, "sample_size": 8, "seed": 42});
+        iforest.fitMatrix(train);
+
+        binary data = QoreOnnxExport::OnnxExporter::export(iforest, "test_iforest_parity");
+        hash<auto> model = verifyOnnxBinary(data, "IsolationForest-Parity");
+
+        # Verify input feature dimension covers all split features across all trees
+        int exported_n_features = model.graph.input[0].type.tensor_type.shape.dim[1].dim_value;
+        int max_feat = 0;
+        foreach list<auto> tree in (iforest.getTrees()) {
+            foreach hash<auto> node in (tree) {
+                if (node.feature >= max_feat) {
+                    max_feat = node.feature + 1;
+                }
+            }
+        }
+        assertEq(max_feat, exported_n_features,
+            "IsolationForest exported n_features must cover all trees, not stop after tree 0");
+
+        # Verify TreeEnsembleRegressor uses BRANCH_LT (strict <) and non-zero leaf weights for depth >= 1
+        hash<auto> tree_node = model.graph.node[0];
+        list<string> modes = ();
+        list<float> weights = ();
+        foreach hash<auto> attr in (tree_node.attribute) {
+            if (attr.name == "nodes_modes") {
+                modes = map $1.toString("UTF-8"), attr.strings;
+            } else if (attr.name == "target_weights") {
+                weights = attr.floats;
+            }
+        }
+        assertTrue(inlist("BRANCH_LT", modes), "IsolationForest splits must use BRANCH_LT");
+        assertFalse(inlist("BRANCH_LEQ", modes), "IsolationForest splits must not use BRANCH_LEQ");
+        foreach float w in (weights) {
+            assertTrue(w > 0.0, sprintf("leaf path length weight must include depth > 0; got %g", w));
+        }
+
+        if (ML::ml_get_capabilities().has_onnx) {
+            # Include a boundary point equal to the root split_value of tree 0 to exercise BRANCH_LT vs BRANCH_LEQ
+            hash<auto> root0 = iforest.getTrees()[0][0];
+            list<float> boundary_pt = (1.2, 2.2, 3.2, 4.2);
+            if (root0.feature >= 0 && root0.feature < 4) {
+                boundary_pt[root0.feature] = float(root0.split_value);
+            }
+            list<list<float>> test_x = (
+                (1.0, 2.0, 3.0, 4.0),
+                (100.0, 200.0, 300.0, 400.0),
+                boundary_pt,
+            );
+            list<hash<auto>> ml_scores = iforest.scoreMatrix(test_x);
+            ML::OnnxModel om(data, <ML::OnnxSessionConfig>{"providers": ()});
+            list<auto> onnx_scores = om.run({"X": test_x}).Y;
+            assertEq(ml_scores.size(), onnx_scores.size(), "IsolationForest score count");
+            for (int r = 0; r < ml_scores.size(); ++r) {
+                float got = onnx_scores[r].typeCode() == NT_LIST
+                    ? float(onnx_scores[r][0]) : float(onnx_scores[r]);
+                assertTrue(abs(got - ml_scores[r].anomaly_score) < 1e-5,
+                    sprintf("IsolationForest row=%d: onnx=%g ml=%g",
+                        r, got, ml_scores[r].anomaly_score));
+            }
+        }
+
+        # Degenerate 1-row fit: actual_sample_size == 1 -> c(n) == 0.0 -> score must be 0.5 (not NaN)
+        ML::IsolationForest iso1({"n_trees": 2, "sample_size": 2, "seed": 1});
+        iso1.fitMatrix(((1.0,),));
+        assertEq(1, iso1.getActualSampleSize(), "1-row fit has actual_sample_size == 1");
+        binary data1 = QoreOnnxExport::OnnxExporter::export(iso1, "test_iforest_1row");
+        hash<auto> model1 = verifyOnnxBinary(data1, "IsolationForest-1Row");
+        list<string> ops1 = map $1.op_type, model1.graph.node;
+        assertFalse(inlist("Div", ops1), "degenerate c(n)==0 graph must not divide by zero");
+        if (ML::ml_get_capabilities().has_onnx) {
+            ML::OnnxModel om1(data1, <ML::OnnxSessionConfig>{"providers": ()});
+            list<auto> out1 = om1.run({"X": ((1.0,),)}).Y;
+            float got1 = out1[0].typeCode() == NT_LIST ? float(out1[0][0]) : float(out1[0]);
+            assertTrue(abs(got1 - 0.5) < 1e-5,
+                sprintf("1-row IsolationForest ONNX score must be 0.5; got %g", got1));
+        }
+    }
+
+    exportIsolationForestMalformedTreeTest() {
+        # Valid 5-node tree: root 0 -> (1, 4), node 1 -> (2, 3), leaves 2, 3, 4
+        list<hash<auto>> valid_tree = (
+            {"feature": 0, "split_value": 1.0, "left": 1, "right": 4, "size": 0},
+            {"feature": 1, "split_value": 2.0, "left": 2, "right": 3, "size": 0},
+            {"feature": -1, "split_value": 0.0, "left": -1, "right": -1, "size": 1},
+            {"feature": -1, "split_value": 0.0, "left": -1, "right": -1, "size": 2},
+            {"feature": -1, "split_value": 0.0, "left": -1, "right": -1, "size": 1},
+        );
+        assertEq((0, 1, 2, 2, 1), TestOnnxExporter::callComputeIsolationTreeDepths(valid_tree),
+            "valid IsolationForest tree depths");
+        assertEq((0,), TestOnnxExporter::callComputeIsolationTreeDepths((
+            {"feature": -1, "split_value": 0.0, "left": -1, "right": -1, "size": 1},
+        )), "single-leaf tree depth");
+
+        # Shared child / diamond DAG (forward indices and distinct siblings, but node 3 has two parents)
+        list<hash<auto>> dag_tree = (
+            {"feature": 0, "split_value": 1.0, "left": 1, "right": 2, "size": 0},
+            {"feature": 0, "split_value": 0.5, "left": 3, "right": 4, "size": 0},
+            {"feature": 0, "split_value": 1.5, "left": 3, "right": 4, "size": 0},
+            {"feature": -1, "split_value": 0.0, "left": -1, "right": -1, "size": 1},
+            {"feature": -1, "split_value": 0.0, "left": -1, "right": -1, "size": 1},
+        );
+        # Cycle back to root (node 1 -> root 0)
+        list<hash<auto>> cyclic_tree = (
+            {"feature": 0, "split_value": 1.0, "left": 1, "right": 2, "size": 0},
+            {"feature": 0, "split_value": 0.5, "left": 0, "right": 2, "size": 0},
+            {"feature": -1, "split_value": 0.0, "left": -1, "right": -1, "size": 1},
+        );
+        # Duplicate siblings (left == right)
+        list<hash<auto>> dup_sibling_tree = (
+            {"feature": 0, "split_value": 1.0, "left": 1, "right": 1, "size": 0},
+            {"feature": -1, "split_value": 0.0, "left": -1, "right": -1, "size": 1},
+        );
+        # Out-of-range child index / half-leaf
+        list<hash<auto>> oor_tree = (
+            {"feature": 0, "split_value": 1.0, "left": -1, "right": 1, "size": 0},
+            {"feature": -1, "split_value": 0.0, "left": -1, "right": -1, "size": 1},
+        );
+
+        hash<string, list<hash<auto>>> bad_trees = {
+            "shared child DAG": dag_tree,
+            "cycle to root": cyclic_tree,
+            "duplicate sibling": dup_sibling_tree,
+            "out-of-range half-leaf": oor_tree,
+        };
+        foreach hash<auto> item in (bad_trees.pairIterator()) {
+            string got_err = "";
+            try {
+                TestOnnxExporter::callComputeIsolationTreeDepths(item.value);
+            } catch (hash<ExceptionInfo> ex) {
+                got_err = ex.err;
+            }
+            assertEq("ONNX-EXPORT-ERROR", got_err,
+                sprintf("malformed tree (%s) must throw ONNX-EXPORT-ERROR", item.key));
+        }
+    }
+
+    exportRandomForestClassificationParityTest() {
+        list<list<float>> train_x = (
+            (1.0, 2.0), (3.0, 4.0), (5.0, 6.0), (7.0, 8.0),
+            (1.1, 2.1), (3.1, 4.1), (5.1, 6.1), (7.1, 8.1),
+        );
+        list<int> train_y = (0, 0, 1, 1, 0, 0, 1, 1);
+
+        ML::RandomForest rf({"task": "classification", "n_trees": 5,
+            "max_depth": 3, "seed": 42});
+        rf.fitMatrix(train_x, train_y);
+
+        binary data = QoreOnnxExport::OnnxExporter::export(rf, "test_rf_cls_parity");
+        hash<auto> model = verifyOnnxBinary(data, "RandomForest-Cls-Parity");
+
+        # Verify class_weights in exported TreeEnsembleClassifier are scaled by 1 / n_trees
+        list<float> cw = ();
+        foreach hash<auto> attr in (model.graph.node[0].attribute) {
+            if (attr.name == "class_weights") {
+                cw = attr.floats;
+            }
+        }
+        assertTrue(cw.size() > 0, "RF classifier should have class_weights");
+        foreach float w in (cw) {
+            assertTrue(w <= (1.0 / 5.0) + 1e-5,
+                sprintf("per-tree class weight (%g) must be averaged by 1/n_trees (<= 0.2)", w));
+        }
+
+        if (ML::ml_get_capabilities().has_onnx) {
+            list<list<float>> test_x = ((1.0, 2.0), (7.0, 8.0), (4.0, 5.0));
+            list<hash<auto>> ml_preds = rf.predictClassificationMatrix(test_x);
+            ML::OnnxModel om(data, <ML::OnnxSessionConfig>{"providers": ()});
+            hash<auto> onnx_out = om.run({"X": test_x});
+            list<auto> probs = onnx_out.Y_probs;
+            assertEq(ml_preds.size(), probs.size(), "RF probability row count");
+            for (int r = 0; r < ml_preds.size(); ++r) {
+                float p_sum = 0.0;
+                for (int c = 0; c < ml_preds[r].probabilities.size(); ++c) {
+                    float got = float(probs[r][c]);
+                    p_sum += got;
+                    assertTrue(abs(got - ml_preds[r].probabilities[c]) < 1e-5,
+                        sprintf("RF row=%d class=%d: onnx=%g ml=%g",
+                            r, c, got, ml_preds[r].probabilities[c]));
+                }
+                assertTrue(abs(p_sum - 1.0) < 1e-5,
+                    sprintf("RF row=%d probabilities must sum to 1.0; got %g", r, p_sum));
+            }
+        }
+    }
+
     errorCasesTest() {
         # Unfitted model
         ML::StandardScaler unfitted();
@@ -380,5 +638,12 @@ class OnnxExportTest inherits QUnit::Test {
         hw.fit((1.0, 2.0, 3.0, 4.0, 5.0, 6.0, 7.0, 8.0));
         assertThrows("ONNX-EXPORT-ERROR", \QoreOnnxExport::OnnxExporter::export(),
             (hw,));
+    }
+}
+
+#! Test-only subclass exposing private static computeIsolationTreeDepths() without changing public API
+class TestOnnxExporter inherits QoreOnnxExport::OnnxExporter {
+    static list<int> callComputeIsolationTreeDepths(list<auto> tree_nodes) {
+        return computeIsolationTreeDepths(tree_nodes);
     }
 }

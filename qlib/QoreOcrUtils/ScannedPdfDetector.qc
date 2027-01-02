@@ -56,6 +56,8 @@ public class ScannedPdfDetector {
     #! Creates a ScannedPdfDetector
     /** @param char_threshold minimum number of characters for a page to be
             considered digital (not scanned); default 50
+
+        @throw OCR-CONFIG-ERROR \a char_threshold is negative
     */
     constructor(int char_threshold = 50) {
         if (char_threshold < 0) {

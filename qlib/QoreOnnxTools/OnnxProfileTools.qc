@@ -198,7 +198,7 @@ public class OnnxProfileTools {
             if (provider.val()) {
                 info.provider = provider;
             }
-            if (ts) {
+            if (exists ts) {
                 info.first_ts = ts;
                 info.last_ts = ts;
             }
@@ -211,7 +211,7 @@ public class OnnxProfileTools {
         if (duration_us > info.max_us) {
             info.max_us = duration_us;
         }
-        if (ts) {
+        if (exists ts) {
             if (!exists info.first_ts || ts < info.first_ts) {
                 info.first_ts = ts;
             }

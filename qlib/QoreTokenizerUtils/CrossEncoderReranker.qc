@@ -196,6 +196,11 @@ public class CrossEncoderReranker inherits HttpClientIo::AbstractOwnedObjects {
             }
             max_length = config.max_length;
             activation = config.activation;
+            if (activation != "sigmoid" && activation != "softmax" && activation != "none") {
+                throw "RERANKER-CONFIG-ERROR",
+                    sprintf("invalid activation %y; expected \"sigmoid\", \"softmax\", or \"none\"",
+                        activation);
+            }
             if (exists config.output_names) {
                 output_names = config.output_names;
                 if (!output_names) {
@@ -379,36 +384,73 @@ public class CrossEncoderReranker inherits HttpClientIo::AbstractOwnedObjects {
         return scoresFromListLogits(logits);
     }
 
-    #! Converts row/list logits to relevance scores using the established fallback semantics
+    #! Converts row/list logits to relevance scores using the configured activation
     private list<float> scoresFromListLogits(auto logits) {
         list<float> rv = ();
         if (logits.typeCode() == NT_LIST) {
             foreach auto logit_row in (logits) {
-                float raw;
                 if (logit_row.typeCode() == NT_LIST) {
-                    # Shape [batch, 1] or [batch, num_labels]
-                    raw = logit_row[0].toFloat();
+                    if (!logit_row) {
+                        throw "RERANKER-ERROR", "ONNX reranker returned an empty logit row";
+                    }
+                    # Shape [batch, num_labels]: for multi-class softmax, compute numerically
+                    # stable softmax over the row and take the positive (last) class probability
+                    if (activation == "softmax" && logit_row.size() >= 2) {
+                        push rv, stableSoftmaxPositive(logit_row);
+                    } else {
+                        push rv, applyActivation(logit_row[0].toFloat());
+                    }
                 } else {
-                    raw = logit_row.toFloat();
+                    push rv, applyActivation(logit_row.toFloat());
                 }
-                push rv, applyActivation(raw);
             }
         }
         return rv;
+    }
+
+    #! Computes numerically stable softmax over a multi-class logit row and returns the positive class probability
+    private static float stableSoftmaxPositive(list<auto> logit_row) {
+        float max_val = logit_row[0].toFloat();
+        for (int i = 1; i < logit_row.size(); ++i) {
+            float v = logit_row[i].toFloat();
+            if (v > max_val) {
+                max_val = v;
+            }
+        }
+        float sum_exp = 0.0;
+        float pos_exp = 0.0;
+        int last = logit_row.size() - 1;
+        for (int i = 0; i < logit_row.size(); ++i) {
+            float e = exp(logit_row[i].toFloat() - max_val);
+            sum_exp += e;
+            if (i == last) {
+                pos_exp = e;
+            }
+        }
+        return sum_exp > 0.0 ? pos_exp / sum_exp : 0.0;
+    }
+
+    #! Computes numerically stable sigmoid without exp(-raw) overflow on large negative logits
+    private static float stableSigmoid(float raw) {
+        if (raw >= 0.0) {
+            return 1.0 / (1.0 + exp(-raw));
+        }
+        float e = exp(raw);
+        return e / (1.0 + e);
     }
 
     #! Applies the configured scalar activation function
     private float applyActivation(float raw) {
         switch (activation) {
             case "sigmoid":
-                return 1.0 / (1.0 + exp(-raw));
+                return stableSigmoid(raw);
             case "none":
                 return raw;
             case "softmax":
                 # For single-output models, softmax degenerates to sigmoid.
-                return 1.0 / (1.0 + exp(-raw));
+                return stableSigmoid(raw);
             default:
-                return 1.0 / (1.0 + exp(-raw));
+                return stableSigmoid(raw);
         }
     }
 

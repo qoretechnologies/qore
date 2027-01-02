@@ -239,6 +239,7 @@ module FileDataProvider {
     - @ref FileDataProvider::FileCreateRequestDataType "FileCreateRequestDataType"
     - @ref FileDataProvider::FileDataProviderFactory "FileDataProviderFactory"
     - @ref FileDataProvider::FileDataProvider "FileDataProvider"
+    - @ref FileDataProvider::FileDataProviderBase "FileDataProviderBase"
     - @ref FileDataProvider::FileDeleteDataProvider "FileDeleteDataProvider"
     - @ref FileDataProvider::FileGetDataProvider "FileGetDataProvider"
     - @ref FileDataProvider::FileGetRequestDataType "FileGetRequestDataType"

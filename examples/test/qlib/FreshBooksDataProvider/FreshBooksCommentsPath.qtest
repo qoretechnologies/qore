@@ -1,0 +1,78 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+
+/*  FreshBooksCommentsPath.qtest Copyright 2026 Qore Technologies, s.r.o.
+
+    Permission is hereby granted, free of charge, to any person obtaining a
+    copy of this software and associated documentation files (the "Software"),
+    to deal in the Software without restriction, including without limitation
+    the rights to use, copy, modify, merge, publish, distribute, sublicense,
+    and/or sell copies of the Software, and to permit persons to whom the
+    Software is furnished to do so, subject to the following conditions:
+
+    The above copyright notice and this permission notice shall be included in
+    all copies or substantial portions of the Software.
+
+    THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+    IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+    FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+    AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+    LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING
+    FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
+    DEALINGS IN THE SOFTWARE.
+*/
+
+%modern
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+%requires FreshBooksRestClient
+%requires FreshBooksDataProvider
+
+%exec-class FreshBooksCommentsPathTest
+
+class StubFreshBooksProvider inherits FreshBooksDataProvider::FreshBooksDataProviderBase {
+    constructor(FreshBooksRestClient::FreshBooksRestClientIo rest)
+            : FreshBooksDataProviderBase(rest) {
+    }
+
+    string getName() {
+        return "stub-freshbooks";
+    }
+
+    private hash<DataProviderInfo> getStaticInfoImpl() {
+        return <DataProviderInfo>{"name": getName()};
+    }
+}
+
+public class FreshBooksCommentsPathTest inherits QUnit::Test {
+    constructor() : Test("FreshBooksCommentsPathTest", "1.0", \ARGV) {
+        addTestCase("FreshBooksDataProviderBase::commentsPath resolves request, client, and missing business_id",
+            \testCommentsPath());
+        set_return_value(main());
+    }
+
+    testCommentsPath() {
+        # Client configured with business_id
+        FreshBooksRestClient::FreshBooksRestClientIo rest_with_biz({
+            "url": "http://example.invalid",
+            "business_id": "biz-default",
+        });
+        StubFreshBooksProvider prov(rest_with_biz);
+
+        # Uses client business_id when request business_id is omitted or empty
+        assertEq("/comments/business/biz-default/projects", prov.commentsPath("/projects"));
+        assertEq("/comments/business/biz-default/projects", prov.commentsPath("/projects", ""));
+
+        # Explicit request business_id overrides client business_id
+        assertEq("/comments/business/biz-override/time_entries",
+            prov.commentsPath("/time_entries", "biz-override"));
+
+        # Client without business_id: explicit request business_id works, missing throws FRESHBOOKS-ERROR
+        FreshBooksRestClient::FreshBooksRestClientIo rest_no_biz({"url": "http://example.invalid"});
+        StubFreshBooksProvider prov_no_biz(rest_no_biz);
+        assertEq("/comments/business/biz-req/services", prov_no_biz.commentsPath("/services", "biz-req"));
+        assertThrows("FRESHBOOKS-ERROR", "business_id", \prov_no_biz.commentsPath(), ("/services",));
+        assertThrows("FRESHBOOKS-ERROR", "business_id", \prov_no_biz.commentsPath(), ("/services", ""));
+    }
+}

@@ -144,7 +144,6 @@ public class SendCloudGetParcelDocumentsDataProvider inherits SendCloudDataProvi
         string type = req.type;
         string fmt = req.format ?? "pdf";
         string path = sprintf("parcels/%d/documents/%s", id, type);
-        hash<auto> got = doGetBytes(path, {"format": fmt}, "application/pdf");
         string ext;
         string default_mime;
         switch (fmt) {
@@ -161,6 +160,7 @@ public class SendCloudGetParcelDocumentsDataProvider inherits SendCloudDataProvi
                 default_mime = "application/pdf";
                 break;
         }
+        hash<auto> got = doGetBytes(path, {"format": fmt}, default_mime);
         string filename = sprintf("parcel-%d-%s.%s", id, type, ext);
         string content_type = got.content_type ?? default_mime;
         string encoded;

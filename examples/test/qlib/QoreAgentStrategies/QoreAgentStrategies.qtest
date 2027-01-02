@@ -171,6 +171,7 @@ public class QoreAgentStrategiesTest inherits QUnit::Test {
         addTestCase("SimpleAgent - max iterations reached", \simpleMaxIterationsTest());
         addTestCase("SimpleAgent - tool dispatch error", \simpleToolErrorTest());
         addTestCase("SimpleAgent - event callback", \simpleEventsTest());
+        addTestCase("SimpleAgent - parallel tool dispatch event parity", \simpleParallelEventsTest());
         addTestCase("SimpleAgent - conversation history", \simpleHistoryTest());
         addTestCase("SimpleAgent - token budget", \simpleBudgetTest());
         addTestCase("SimpleAgent - tool call records keep the provider id and signature",
@@ -534,6 +535,134 @@ public class QoreAgentStrategiesTest inherits QUnit::Test {
         assertTrue(inlist("tool_completed", event_types));
         assertTrue(inlist("iteration_completed", event_types));
         assertTrue(inlist("strategy_completed", event_types));
+    }
+
+    simpleParallelEventsTest() {
+        # Multi-tool turn with one succeeding tool and one failing tool:
+        # parallel_dispatch=True must emit tool_dispatched, tool_completed, and error
+        # events matching the sequential dispatch contract, for both execute() and executeStream().
+        hash<ChatResponse> tool_resp(<ChatResponse>{
+            "stop_reason": "tool_use",
+            "tool_calls": (
+                <ChatToolCall>{
+                    "id": "p1",
+                    "name": "tool_ok",
+                    "arguments": {"k": "v1"},
+                },
+                <ChatToolCall>{
+                    "id": "p2",
+                    "name": "tool_fail",
+                    "arguments": {"k": "v2"},
+                },
+            ),
+            "usage": {"total_tokens": 80},
+        });
+        hash<ChatResponse> text_resp(<ChatResponse>{
+            "stop_reason": "end_turn",
+            "content": "Parallel done.",
+            "usage": {"total_tokens": 60},
+        });
+        code dispatch = auto sub (string name, hash<auto> args) {
+            if (name == "tool_fail") {
+                throw "TOOL-ERROR", "boom";
+            }
+            return {"ok": args.k};
+        };
+
+        # 1. execute() with parallel_dispatch=True vs False
+        foreach bool parallel in ((False, True)) {
+            string mode = parallel ? "execute/parallel" : "execute/sequential";
+            list<hash<AgentEvent>> events = ();
+            MockChatLlm mock((tool_resp, text_resp));
+            SimpleAgentStrategy agent(mock, {
+                "max_iterations": 5,
+                "parallel_dispatch": parallel,
+                "event_callback": sub (hash<AgentEvent> ev) {
+                    push events, ev;
+                },
+            });
+            hash<AgentResult> res = agent.execute(<AgentContext>{
+                "message": "Run both tools",
+                "tools": (<ToolDefinition>{"name": "tool_ok"}, <ToolDefinition>{"name": "tool_fail"}),
+                "tool_dispatch": dispatch,
+            });
+            assertEq("Parallel done.", res.response, mode + " response");
+
+            list<hash<AgentEvent>> dispatched = select events, $1.event_type == "tool_dispatched";
+            list<hash<AgentEvent>> completed = select events, $1.event_type == "tool_completed";
+            list<hash<AgentEvent>> errored = select events, $1.event_type == "error";
+
+            assertEq(2, dispatched.size(), mode + " must emit tool_dispatched for both tools");
+            assertEq("tool_ok", dispatched[0].tool_name, mode + " dispatched[0] name");
+            assertEq({"k": "v1"}, dispatched[0].tool_args, mode + " dispatched[0] args");
+            assertEq("tool_fail", dispatched[1].tool_name, mode + " dispatched[1] name");
+            assertEq({"k": "v2"}, dispatched[1].tool_args, mode + " dispatched[1] args");
+
+            assertEq(1, completed.size(), mode + " must emit tool_completed for succeeding tool");
+            assertEq("tool_ok", completed[0].tool_name, mode + " completed tool_name");
+            assertEq({"ok": "v1"}, completed[0].tool_result, mode + " completed tool_result");
+
+            assertEq(1, errored.size(), mode + " must emit error event for failing tool");
+            assertEq("tool_fail", errored[0].tool_name, mode + " error tool_name");
+            assertTrue(errored[0].error =~ /TOOL-ERROR.*boom/, mode + " error text");
+
+            # In parallel mode, all tool_dispatched events occur before tool_completed/error events
+            if (parallel) {
+                int last_dispatch_idx = -1;
+                int first_finish_idx = events.size();
+                for (int i = 0; i < events.size(); ++i) {
+                    if (events[i].event_type == "tool_dispatched") {
+                        last_dispatch_idx = i;
+                    } else if ((events[i].event_type == "tool_completed"
+                            || events[i].event_type == "error") && first_finish_idx == events.size()) {
+                        first_finish_idx = i;
+                    }
+                }
+                assertTrue(last_dispatch_idx >= 0 && last_dispatch_idx < first_finish_idx,
+                    mode + " tool_dispatched must precede tool_completed/error");
+            }
+        }
+
+        # 2. executeStream() with parallel_dispatch=True
+        {
+            MockStreamingLlm mock((
+                (
+                    {"choices": ({"index": 0,
+                        "delta": {"tool_calls": (
+                            {"index": 0, "id": "s1", "function": {"name": "tool_ok",
+                                "arguments": "{\"k\":\"sv1\"}"}},
+                            {"index": 1, "id": "s2", "function": {"name": "tool_fail",
+                                "arguments": "{\"k\":\"sv2\"}"}},
+                        )},
+                        "finish_reason": NOTHING},)},
+                    {"choices": ({"index": 0, "delta": {}, "finish_reason": "tool_calls"},)},
+                ),
+                (
+                    {"choices": ({"index": 0, "delta": {"content": "Stream parallel done."},
+                        "finish_reason": NOTHING},)},
+                    {"choices": ({"index": 0, "delta": {}, "finish_reason": "stop"},)},
+                ),
+            ));
+            list<hash<AgentEvent>> events = ();
+            SimpleAgentStrategy strat(mock, {
+                "max_iterations": 5,
+                "parallel_dispatch": True,
+                "event_callback": sub (hash<AgentEvent> ev) {
+                    push events, ev;
+                },
+            });
+            hash<AgentResult> res = strat.executeStream(<AgentContext>{
+                "message": "Run both streamed",
+                "tool_dispatch": dispatch,
+            }, sub (hash<ChatStreamEvent> e) {});
+            assertEq("Stream parallel done.", res.response);
+            assertEq(2, (select events, $1.event_type == "tool_dispatched").size(),
+                "executeStream/parallel emits tool_dispatched for both tools");
+            assertEq(1, (select events, $1.event_type == "tool_completed").size(),
+                "executeStream/parallel emits tool_completed for tool_ok");
+            assertEq(1, (select events, $1.event_type == "error").size(),
+                "executeStream/parallel emits error for tool_fail");
+        }
     }
 
     simpleHistoryTest() {

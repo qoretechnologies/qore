@@ -148,7 +148,9 @@ public class StructuredDocumentChunker inherits DocumentChunker {
             return ();
         }
 
-        int target_tokens = getChunkSize();
+        int max_chunk_tokens = getChunkSize();
+        int num_special = add_special_tokens ? tokenizer.numAddedTokens(False) : 0;
+        int target_tokens = max_chunk_tokens - num_special;
         int overlap_tokens = getChunkOverlap();
 
         list<hash<StructuredChunkInfo>> result = ();
@@ -161,7 +163,7 @@ public class StructuredDocumentChunker inherits DocumentChunker {
             *hash<auto> chunk_metadata = paragraphs[i].metadata;
             int start_i = i;
 
-            # accumulate paragraphs until we reach target
+            # accumulate paragraphs without exceeding the token budget
             while (i < paragraphs.size() && chunk_tokens < target_tokens) {
                 # if a single paragraph exceeds target, split by sentences
                 if (paragraphs[i].tokens > target_tokens && !chunk_text.val()) {
@@ -172,11 +174,20 @@ public class StructuredDocumentChunker inherits DocumentChunker {
                     break;
                 }
 
+                # do not overshoot the token budget by merging another paragraph
                 if (chunk_text.val()) {
-                    chunk_text += "\n\n";
+                    if (chunk_tokens + paragraphs[i].tokens > target_tokens) {
+                        break;
+                    }
+                    string candidate = chunk_text + "\n\n" + paragraphs[i].text;
+                    if (getEncoding(candidate).input_ids.size() > max_chunk_tokens) {
+                        break;
+                    }
+                    chunk_text = candidate;
+                } else {
+                    chunk_text = paragraphs[i].text;
                 }
 
-                chunk_text += paragraphs[i].text;
                 chunk_tokens += paragraphs[i].tokens;
                 ++i;
             }
@@ -184,13 +195,17 @@ public class StructuredDocumentChunker inherits DocumentChunker {
             if (chunk_text.val()) {
                 # get accurate token count and IDs for the assembled chunk
                 hash<auto> enc = getEncoding(chunk_text);
-                push result, <StructuredChunkInfo>{
-                    "text": chunk_text,
-                    "input_ids": enc.input_ids,
-                    "token_count": enc.input_ids.size(),
-                    "chunk_index": chunk_index++,
-                    "metadata": chunk_metadata,
-                };
+                if (enc.input_ids.size() <= max_chunk_tokens) {
+                    push result, <StructuredChunkInfo>{
+                        "text": chunk_text,
+                        "input_ids": enc.input_ids,
+                        "token_count": enc.input_ids.size(),
+                        "chunk_index": chunk_index++,
+                        "metadata": chunk_metadata,
+                    };
+                } else {
+                    result += splitBySentences(chunk_text, chunk_metadata, target_tokens, \chunk_index);
+                }
             }
 
             # apply overlap: back up by overlap_tokens worth of paragraphs
@@ -213,23 +228,12 @@ public class StructuredDocumentChunker inherits DocumentChunker {
     #! Splits a large paragraph into sentence-bounded chunks
     private list<hash<StructuredChunkInfo>> splitBySentences(string text, *hash<auto> metadata,
             int target_tokens, reference<int> chunk_index) {
+        int max_chunk_tokens = getChunkSize();
         # split on sentence-ending punctuation followed by whitespace
         string delimited = regex_subst(text, SentenceSplitRegex, "$1\x01", RE_Global);
         list<string> sentences = delimited.split("\x01");
         if (!sentences || sentences.size() < 2) {
-            # single sentence or unsplittable — use parent's flat chunking as last resort
-            list<hash<auto>> flat_chunks = chunkText(text);
-            list<hash<StructuredChunkInfo>> result = ();
-            foreach hash<auto> fc in (flat_chunks) {
-                push result, <StructuredChunkInfo>{
-                    "text": fc.text,
-                    "input_ids": fc.input_ids,
-                    "token_count": fc.token_count,
-                    "chunk_index": chunk_index++,
-                    "metadata": metadata,
-                };
-            }
-            return result;
+            return flatFallbackChunks(text, metadata, \chunk_index);
         }
 
         list<hash<StructuredChunkInfo>> result = ();
@@ -243,17 +247,23 @@ public class StructuredDocumentChunker inherits DocumentChunker {
             }
             int sent_tokens = counter.countTokens(trimmed);
 
-            if (current_tokens + sent_tokens > target_tokens && current.val()) {
-                hash<auto> enc = getEncoding(current);
-                push result, <StructuredChunkInfo>{
-                    "text": current,
-                    "input_ids": enc.input_ids,
-                    "token_count": enc.input_ids.size(),
-                    "chunk_index": chunk_index++,
-                    "metadata": metadata,
-                };
-                current = "";
-                current_tokens = 0;
+            if (sent_tokens > target_tokens) {
+                if (current.val()) {
+                    result += emitEncodedOrFlat(current, metadata, max_chunk_tokens, \chunk_index);
+                    current = "";
+                    current_tokens = 0;
+                }
+                result += flatFallbackChunks(trimmed, metadata, \chunk_index);
+                continue;
+            }
+
+            if (current.val()) {
+                if (current_tokens + sent_tokens > target_tokens
+                        || getEncoding(current + " " + trimmed).input_ids.size() > max_chunk_tokens) {
+                    result += emitEncodedOrFlat(current, metadata, max_chunk_tokens, \chunk_index);
+                    current = "";
+                    current_tokens = 0;
+                }
             }
 
             if (current.val()) {
@@ -264,24 +274,52 @@ public class StructuredDocumentChunker inherits DocumentChunker {
         }
 
         if (current.val()) {
-            hash<auto> enc = getEncoding(current);
-            push result, <StructuredChunkInfo>{
-                "text": current,
-                "input_ids": enc.input_ids,
-                "token_count": enc.input_ids.size(),
-                "chunk_index": chunk_index++,
-                "metadata": metadata,
-            };
+            result += emitEncodedOrFlat(current, metadata, max_chunk_tokens, \chunk_index);
         }
 
         return result;
     }
 
+    #! Emits a single chunk if it fits within max_chunk_tokens, else falls back to flat token chunking
+    private list<hash<StructuredChunkInfo>> emitEncodedOrFlat(string text, *hash<auto> metadata,
+            int max_chunk_tokens, reference<int> chunk_index) {
+        hash<auto> enc = getEncoding(text);
+        if (enc.input_ids.size() <= max_chunk_tokens) {
+            return (<StructuredChunkInfo>{
+                "text": text,
+                "input_ids": enc.input_ids,
+                "token_count": enc.input_ids.size(),
+                "chunk_index": chunk_index++,
+                "metadata": metadata,
+            },);
+        }
+        return flatFallbackChunks(text, metadata, \chunk_index);
+    }
+
+    #! Falls back to parent's flat token-bounded sliding-window chunking
+    private list<hash<StructuredChunkInfo>> flatFallbackChunks(string text, *hash<auto> metadata,
+            reference<int> chunk_index) {
+        list<hash<auto>> flat_chunks = chunkText(text);
+        list<hash<StructuredChunkInfo>> result = ();
+        foreach hash<auto> fc in (flat_chunks) {
+            push result, <StructuredChunkInfo>{
+                "text": fc.text,
+                "input_ids": fc.input_ids,
+                "token_count": fc.token_count,
+                "chunk_index": chunk_index++,
+                "metadata": metadata,
+            };
+        }
+        return result;
+    }
+
     #! Encodes text and returns the encoding hash (input_ids, etc.)
-    /** Uses the parent's HFTokenizer to produce input_ids for the chunk.
+    /** Uses the parent's HFTokenizer with the configured \c add_special_tokens option.
     */
     private hash<auto> getEncoding(string text) {
-        return tokenizer.encode(text);
+        return tokenizer.encodeAdvanced(text, {
+            "add_special_tokens": add_special_tokens,
+        });
     }
 }
 

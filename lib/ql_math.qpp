@@ -1441,11 +1441,11 @@ float exp2() [flags=RUNTIME_NOOP] {
    return 1;
 }
 
-//! Returns the value of \a e (the base of natural logarithms) raised to the power of the given number - 1
+//! Returns the exponential of \a value minus one
 /**
     @param value the value to process
 
-    @return the value of \a e (the base of natural logarithms) raised to the power of the given number - 1
+    @return the exponential of \a value minus one
 
     @par Example:
     @code{.py}
@@ -1458,11 +1458,11 @@ number expm1(number value) [flags=TOTAL,HOST_PORTABLE,NAMED_ARGS] {
    return qore_number_private::doUnary(*value, mpfr_expm1);
 }
 
-//! Returns the value of \a e (the base of natural logarithms) raised to the power of the given number - 1
+//! Returns the exponential of \a value minus one
 /**
     @param value the value to process
 
-    @return the value of \a e (the base of natural logarithms) raised to the power of the given number - 1
+    @return the exponential of \a value minus one
 
     @par Example:
     @code{.py}

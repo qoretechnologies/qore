@@ -262,6 +262,9 @@ public class FhirRestClientBase {
         @param search_expression FHIR conditional create search expression for \c ifNoneExist
         @param full_url optional Bundle \c fullUrl
         @return FHIR Bundle entry
+
+        @throw FHIR-RESOURCE-TYPE-ERROR if \a resource_type is invalid
+        @throw FHIR-BUNDLE-ERROR if \a search_expression is empty
     */
     static hash<auto> makeConditionalCreateBundleEntry(string resource_type, hash<auto> resource,
             string search_expression, *string full_url = NOTHING) {
@@ -449,6 +452,10 @@ public class FhirRestClientBase {
     #! Extracts server resource types from a CapabilityStatement resource
     /** @param capability_statement FHIR CapabilityStatement resource
         @return sorted resource type list from server-mode REST metadata
+
+        @throw FHIR-CAPABILITY-STATEMENT-ERROR if \a capability_statement is not a \c CapabilityStatement or advertises
+        no server resource types
+        @throw FHIR-RESOURCE-TYPE-ERROR if an advertised resource type is invalid
     */
     static list<string> extractCapabilityStatementResourceTypes(hash<auto> capability_statement) {
         if (capability_statement.resourceType != "CapabilityStatement") {

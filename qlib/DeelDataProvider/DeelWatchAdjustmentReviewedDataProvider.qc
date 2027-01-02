@@ -26,6 +26,8 @@
 public namespace DeelDataProvider {
 
 #! Watch for reviewed invoice adjustments in Deel
+/** The watch uses \c updated_at and does not check whether a review caused the update.
+*/
 public class DeelWatchAdjustmentReviewedDataProvider inherits DeelWatchDataProviderBase {
     public {
         #! Provider info
@@ -53,7 +55,7 @@ public class DeelWatchAdjustmentReviewedDataProvider inherits DeelWatchDataProvi
         return "Watch for reviewed (approved/declined) invoice adjustments in Deel";
     }
 
-    #! Fetches recently updated adjustments (reviewed ones will have updated_at changed)
+    #! Fetches invoice adjustments with the given date as the \c dateFrom filter
     private list<hash<auto>> fetchRecords(date since) {
         return fetchAllPages("invoice-adjustments", "adjustments",
             {"dateFrom": formatDate(since), "limit": DefaultPageSize});

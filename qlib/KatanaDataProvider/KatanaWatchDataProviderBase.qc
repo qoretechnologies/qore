@@ -9,10 +9,10 @@
 public namespace KatanaDataProvider {
 
 #! Base class for Katana polling-based watch data providers.
-/** Subclasses provide endpoint, event name, record data type, and (optionally) a target
-    status to filter on. The base class runs a poll loop, fetches records since the last
-    check, dedupes by ID, fires a \c data event per new/updated record, advances
-    \c last_check, and prunes \c seen_ids when it grows beyond 10000 entries.
+/** Subclasses supply the endpoint, event name and record type. The inherited poll loop
+    orders records by timestamp and skips duplicates with the same ID and timestamp.
+    Each record is delivered under the name returned by \c getEventName(). The cursor
+    tracks the timestamp and the IDs already delivered at that time.
 */
 public class KatanaWatchDataProviderBase inherits KatanaDataProviderBase,
         DataProvider::AbstractTimestampWatchDataProvider {

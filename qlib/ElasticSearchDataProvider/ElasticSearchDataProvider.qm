@@ -264,6 +264,7 @@ module ElasticSearchDataProvider {
     @section elasticsearchdataprovider_relnotes Release Notes
 
     @subsection elasticsearchdataprovider_v1_13 ElasticSearchDataProvider v1.13
+    - Bulk requests use the shared SearchIndex formatter and retain the ElasticSearch error code.
     - the type of an object field accepts fields that the mapping does not list, unless its mapping is \c "strict"
 
     @subsection elasticsearchdataprovider_v1_12 ElasticSearchDataProvider v1.12

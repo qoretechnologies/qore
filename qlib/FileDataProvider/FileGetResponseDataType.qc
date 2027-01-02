@@ -23,7 +23,7 @@
 
 #! contains all public definitions in the FileDataProvider module
 public namespace FileDataProvider {
-#! Data type for FILE get file request calls
+#! Data type for FILE get file response calls
 public class FileGetResponseDataType inherits HashDataType {
     private {
         #! Field descriptions
@@ -46,6 +46,6 @@ public class FileGetResponseDataType inherits HashDataType {
     }
 }
 
-#! Constant for data type for FILE get file request calls
+#! Constant for data type for FILE get file response calls
 public const FileGetResponseDataType = new FileGetResponseDataType();
 }
