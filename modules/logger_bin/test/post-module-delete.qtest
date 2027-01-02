@@ -218,8 +218,8 @@ hash<auto> sub makeObjects() {
         assertThrows("LOGGER-ERROR", \LoggerLevel::getLevel(), "INFO");
         assertEq(custom_level, LoggerLevel::getLevel(LoggerLevel::INFO, custom_level));
         assertEq(custom_level, LoggerLevel::getLevel("INFO", custom_level));
-        assertNothing(LoggerLevel::getNextLowerLevel(LoggerLevel::INFO));
-        assertNothing(LoggerLevel::getNextHigherLevel(LoggerLevel::INFO));
+        assertThrows("LOGGER-ERROR", \LoggerLevel::getNextLowerLevel(), LoggerLevel::INFO);
+        assertThrows("LOGGER-ERROR", \LoggerLevel::getNextHigherLevel(), LoggerLevel::INFO);
 
         # 4. Level singleton getters after QoreLoggerLevel::del()
         assertThrows("LOGGER-ERROR", \LoggerLevel::getLevelOff());

@@ -111,6 +111,8 @@ class LoggerParentChainTest inherits QUnit::Test {
         addTestCase("a parent written in Qore", \qoreParentTest());
         addTestCase("a parent changed during a message", \movedParentTest());
         addTestCase("neighboring levels and endpoints", \neighborLevels());
+        addTestCase("unknown neighboring levels", \unknownNeighborLevels());
+        addTestCase("stepping from a custom level", \customLevelStep());
         set_return_value(main());
     }
 
@@ -250,5 +252,61 @@ class LoggerParentChainTest inherits QUnit::Test {
         assertEq("WARN", higher.getStr());
         assertNothing(LoggerLevel::getNextLowerLevel(LoggerLevel::ALL));
         assertNothing(LoggerLevel::getNextHigherLevel(LoggerLevel::OFF));
+
+        # incLevel() / decLevel() at both ends
+        Logger l("endpoints", LoggerLevel::getLevelAll());
+        assertEq(LoggerLevel::ALL, l.getLevel().getValue());
+        assertEq(LoggerLevel::ALL, l.decLevel().getValue());
+        assertEq(LoggerLevel::ALL, l.getLevel().getValue());
+        assertEq(LoggerLevel::TRACE, l.incLevel().getValue());
+        assertEq(LoggerLevel::TRACE, l.getLevel().getValue());
+
+        l.setLevel(LoggerLevel::getLevelOff());
+        assertEq(LoggerLevel::OFF, l.getLevel().getValue());
+        assertEq(LoggerLevel::OFF, l.incLevel().getValue());
+        assertEq(LoggerLevel::OFF, l.getLevel().getValue());
+        assertEq(LoggerLevel::FATAL, l.decLevel().getValue());
+        assertEq(LoggerLevel::FATAL, l.getLevel().getValue());
+    }
+
+    private unknownNeighborLevels() {
+        # unknown levels (including between two known levels) raise LOGGER-ERROR with the level code in the message
+        foreach int bad in (-123, 25000, LoggerLevel::DETAIL + 1) {
+            bool caught = False;
+            try {
+                LoggerLevel::getNextLowerLevel(bad);
+            } catch (hash<ExceptionInfo> ex) {
+                caught = True;
+                assertEq("LOGGER-ERROR", ex.err);
+                assertTrue(ex.desc.find(string(bad)) >= 0, "desc contains " + string(bad) + ": " + ex.desc);
+            }
+            assertTrue(caught, "getNextLowerLevel(" + string(bad) + ") threw");
+
+            caught = False;
+            try {
+                LoggerLevel::getNextHigherLevel(bad);
+            } catch (hash<ExceptionInfo> ex) {
+                caught = True;
+                assertEq("LOGGER-ERROR", ex.err);
+                assertTrue(ex.desc.find(string(bad)) >= 0, "desc contains " + string(bad) + ": " + ex.desc);
+            }
+            assertTrue(caught, "getNextHigherLevel(" + string(bad) + ") threw");
+        }
+    }
+
+    private customLevelStep() {
+        # incLevel() / decLevel() from a custom level keep the custom level unchanged (do not throw or jump to OFF)
+        LoggerLevel custom(25000, "CUSTOM");
+        Logger l("custom", custom);
+        assertEq(25000, l.getLevel().getValue());
+        assertEq("CUSTOM", l.getLevel().getStr());
+        LoggerLevel dec = l.decLevel();
+        assertEq(25000, dec.getValue());
+        assertEq("CUSTOM", dec.getStr());
+        assertEq(25000, l.getLevel().getValue());
+        LoggerLevel inc = l.incLevel();
+        assertEq(25000, inc.getValue());
+        assertEq("CUSTOM", inc.getStr());
+        assertEq(25000, l.getLevel().getValue());
     }
 }
