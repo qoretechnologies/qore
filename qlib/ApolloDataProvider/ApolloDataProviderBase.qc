@@ -226,6 +226,9 @@ public class ApolloDataProviderBase inherits DataProvider::AbstractDataProvider 
         @param params optional query parameters
         @param limit optional maximum number of results to return
         @param extra_qs optional URL-encoded query arguments appended to each page request
+        @param where_cond optional local filter conditions; when provided, pagination stops once enough matching
+        records have been collected
+        @param search_options optional search options used with \a where_cond to determine the target record count
         @return a list of all result records
 
         Apollo GET search endpoints use <tt>page</tt> and <tt>per_page</tt> query parameters
@@ -287,6 +290,9 @@ public class ApolloDataProviderBase inherits DataProvider::AbstractDataProvider 
         @param result_key the key in the response containing the result list
         @param body optional request body with search criteria
         @param limit optional maximum number of results to return
+        @param where_cond optional local filter conditions; when provided, pagination stops once enough matching
+        records have been collected
+        @param search_options optional search options used with \a where_cond to determine the target record count
         @return a list of all result records
 
         Apollo search endpoints use POST requests with <tt>page</tt> and <tt>per_page</tt> parameters
@@ -353,6 +359,7 @@ public class ApolloDataProviderBase inherits DataProvider::AbstractDataProvider 
         @endcode
 
         @throw APOLLO-API-ERROR if the response indicates an error
+        @throw APOLLO-ERROR if the HTTP method is not supported
     */
     private hash<auto> doRestRequest(string method, string path, auto body = NOTHING,
             *hash<auto> params = NOTHING) {
@@ -385,6 +392,8 @@ public class ApolloDataProviderBase inherits DataProvider::AbstractDataProvider 
     #! Checks if a request should be retried
     /** @param ex the exception info
         @param retries reference to retry counter
+        @param method the HTTP method
+        @param read_only True if the request is safe to repeat (for example, a read-only POST search)
         @return True if the request should be retried
     */
     private bool retryRequest(hash<ExceptionInfo> ex, reference<int> retries, string method,
@@ -618,7 +627,7 @@ public class ApolloDataProviderBase inherits DataProvider::AbstractDataProvider 
         if (!r) {
             return False;
         }
-        return r.updateToken(info.token_type, info.token, info.refresh_token, info.token_expiry);
+        return r.updateToken(info.token_type, info.token, info.refresh_token, info.token_expiry, True);
     }
 }
 

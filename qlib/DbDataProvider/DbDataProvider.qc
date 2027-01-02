@@ -97,7 +97,8 @@ public class DbDataProvider inherits DbDataProviderBase {
                 "short_desc": "The raw SQL query for the select statement",
                 "type": AbstractDataProviderType::get(StringType),
                 "desc": "The raw SQL query for the select statement; see "
-                    "[SQL Binding](https://qoretechnologies.com/manual/qorus/current/qore/lang/html/class_qore_1_1_s_q_l_1_1_datasource.html#sql_binding)"
+                    "[SQL Binding](https://docs.qore.org/3.0/qore/lang/html/"
+                    "class_qore_1_1_s_q_l_1_1_datasource.html#sql_binding)"
                     " for more information on placeholders to use in the string for SQL binding",
                 "required": True,
             },
@@ -106,7 +107,8 @@ public class DbDataProvider inherits DbDataProviderBase {
                 "short_desc": "An optional list of bind arguments for placeholders in the SQL query",
                 "type": AbstractDataProviderType::get(AutoListType),
                 "desc": "Any bind arguments for the select statement; see "
-                    "[SQL Binding](https://qoretechnologies.com/manual/qorus/current/qore/lang/html/class_qore_1_1_s_q_l_1_1_datasource.html#sql_binding)"
+                    "[SQL Binding](https://docs.qore.org/3.0/qore/lang/html/"
+                    "class_qore_1_1_s_q_l_1_1_datasource.html#sql_binding)"
                     " for more information on bind arguments",
             },
         };

@@ -1575,7 +1575,7 @@ HttpClientConnectionBase* HttpClientConnectionManagerBase::createConnection(
                 if (!*xsink) {
                     // Diagnostic: surface the inner negotiate poll op's
                     // current state and elapsed-since-submit so the
-                    // qorus-core log shows which step the state machine
+                    // server log shows which step the state machine
                     // was stuck in when the timeout fired.  See
                     // /tmp/httpclient-negotiate-timeout-investigation.md
                     // for the audit that motivated this instrumentation.

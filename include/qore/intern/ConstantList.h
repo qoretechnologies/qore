@@ -374,7 +374,7 @@ public:
         see the holder has already loaded.
 
         Declaration order cannot be used for this: constant initializers are resolved lazily, so an entry may
-        be created long before the constant its initializer reads.  Qorus declares
+        be created long before the constant its initializer reads.  One application declares
         `MapperFieldCodeTypeHelper::JavaTypeMap = OMQ::MapperProgram::JavaTypeMap` in a source parsed 115
         files ahead of the one declaring `MapperProgram::JavaTypeMap`, so by creation order the alias comes
         first.  Ranking the candidate paths cannot express it either: the traversal walks namespaces and

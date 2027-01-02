@@ -1,0 +1,66 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+%modern
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+%requires DeepSeekDataProvider
+%exec-class DeepSeekRequestValidationTest
+
+class DeepSeekRequestValidationTest inherits QUnit::Test {
+    constructor() : Test("DeepSeekRequestValidation", "1.0") {
+        addTestCase("Convert integer timestamps without rewriting other fields or the source", \dates());
+        addTestCase("An optional range is inclusive on both ends", \range());
+        addTestCase("Validate model, streaming and stop sequences", \generation());
+        addTestCase("Match named choices to distinct functions in both request formats", \tools());
+        set_return_value(main());
+    }
+
+    dates() {
+        hash<auto> src = {"created": 0, "created_at": 1, "expires_at": -1, "other": 2};
+        assertEq({"created": 1970-01-01Z, "created_at": 1970-01-01Z + 1s,
+            "expires_at": 1970-01-01Z - 1s, "other": 2}, DeepSeekApiDataProvider::convertDates(src));
+        assertEq(0, src.created);
+        src = {"created": "12", "created_at": 1970-01-01Z, "expires_at": NULL};
+        assertEq(src, DeepSeekApiDataProvider::convertDates(src));
+    }
+
+    range() {
+        DeepSeekApiDataProvider::checkRange({}, "score", -1, 1);
+        foreach float score in (-1.0, 0.0, 1.0) {
+            DeepSeekApiDataProvider::checkRange({"score": score}, "score", -1, 1);
+        }
+        foreach float score in (-1.1, 1.1) {
+            assertThrows("DEEPSEEK-REQUEST-ERROR", "score must be between",
+                \DeepSeekApiDataProvider::checkRange(), ({"score": score}, "score", -1, 1));
+        }
+    }
+
+    generation() {
+        DeepSeekApiDataProvider::validateGeneration({"model": "demo", "stop": "end"});
+        DeepSeekApiDataProvider::validateGeneration({"model": "demo", "stop": ("a", "b")});
+        assertThrows("DEEPSEEK-REQUEST-ERROR", "model must not be empty",
+            \DeepSeekApiDataProvider::validateGeneration(), ({"model": "  "},));
+        assertThrows("DEEPSEEK-REQUEST-ERROR", "streaming chat",
+            \DeepSeekApiDataProvider::validateGeneration(), ({"model": "demo", "stream": True},));
+        assertThrows("DEEPSEEK-REQUEST-ERROR", "stop sequences must not be empty",
+            \DeepSeekApiDataProvider::validateGeneration(), ({"model": "demo", "stop": ("end", "")},));
+    }
+
+    tools() {
+        hash<auto> chat = {"type": "function", "function": {"name": "find"}};
+        hash<auto> flat = {"type": "function", "name": "find"};
+        DeepSeekApiDataProvider::validateTools({"tools": (chat,), "tool_choice": chat});
+        DeepSeekApiDataProvider::validateTools({"tools": (flat,), "tool_choice": flat}, True);
+        assertThrows("DEEPSEEK-REQUEST-ERROR", "unique",
+            \DeepSeekApiDataProvider::validateTools(), ({"tools": (chat, chat)},));
+        assertThrows("DEEPSEEK-REQUEST-ERROR", "selected function",
+            \DeepSeekApiDataProvider::validateTools(), ({"tools": (flat,),
+                "tool_choice": {"type": "function", "name": "other"}}, True));
+        assertThrows("DEEPSEEK-REQUEST-ERROR", "selected tool type",
+            \DeepSeekApiDataProvider::validateTools(), ({"tools": (chat,), "tool_choice": {"type": "custom"}},));
+        assertThrows("DEEPSEEK-REQUEST-ERROR", "needs tools",
+            \DeepSeekApiDataProvider::validateTools(), ({"tool_choice": "required"},));
+    }
+}

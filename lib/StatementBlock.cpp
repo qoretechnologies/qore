@@ -2047,7 +2047,8 @@ void NarrowedTypeHelper::saveState() {
     VNode* vnode = getVStack();
     while (vnode) {
         if (vnode->lvar && vnode->lvar->isAutoType()) {
-            saved_types.push_back({vnode->lvar, vnode->lvar->parseGetNarrowedType()});
+            saved_types.push_back({vnode->lvar, vnode->lvar->parseGetNarrowedType(),
+                vnode->lvar->isNarrowedLValueDropped()});
         }
         vnode = vnode->nextSearch();
     }
@@ -2055,24 +2056,25 @@ void NarrowedTypeHelper::saveState() {
 
 void NarrowedTypeHelper::restoreState() {
     for (const auto& entry : saved_types) {
-        // Reset or set the narrowed type
-        if (entry.second) {
-            entry.first->parseSetNarrowedType(entry.second);
+        // Reset or set the narrowed type, then restore its left-side dropped flag
+        if (entry.type_info) {
+            entry.lvar->parseSetNarrowedType(entry.type_info);
         } else {
-            entry.first->parseResetNarrowedType();
+            entry.lvar->parseResetNarrowedType();
         }
+        entry.lvar->parseSetNarrowedLValueDropped(entry.lvalue_dropped);
     }
 }
 
 void NarrowedTypeHelper::recordBranchAndRestore() {
-    // Record current narrowed types for this branch
+    // Record current narrowed types and left-side dropped flags for this branch
     type_map_t branch;
     VNode* vnode = getVStack();
     while (vnode) {
         if (vnode->lvar && vnode->lvar->isAutoType()) {
             const QoreTypeInfo* narrowed = vnode->lvar->parseGetNarrowedType();
             QORE_DEBUG_NARROW_RECORD_BRANCH(vnode->lvar->getName(), narrowed);
-            branch.push_back({vnode->lvar, narrowed});
+            branch.push_back({vnode->lvar, narrowed, vnode->lvar->isNarrowedLValueDropped()});
         }
         vnode = vnode->nextSearch();
     }
@@ -2097,31 +2099,35 @@ void NarrowedTypeHelper::mergeAndApply() {
 
     // For each saved variable, find the common type across all branches
     for (const auto& saved_entry : saved_types) {
-        LocalVar* lvar = saved_entry.first;
+        LocalVar* lvar = saved_entry.lvar;
         const QoreTypeInfo* common_type = nullptr;
         bool found_in_all = true;
         bool first = true;
+        bool any_dropped = false;
 
-        QORE_DEBUG_NARROW_MERGE_VAR(lvar->getName(), saved_entry.second);
+        QORE_DEBUG_NARROW_MERGE_VAR(lvar->getName(), saved_entry.type_info);
         printd(5, "NarrowedTypeHelper::mergeAndApply() processing var '%s', %lu branches\n",
             lvar->getName(), branch_types.size());
 
         for (const auto& branch : branch_types) {
             bool found = false;
             for (const auto& branch_entry : branch) {
-                if (branch_entry.first == lvar) {
+                if (branch_entry.lvar == lvar) {
                     found = true;
-                    QORE_DEBUG_NARROW_MERGE_BRANCH(branch_entry.second);
+                    if (branch_entry.lvalue_dropped) {
+                        any_dropped = true;
+                    }
+                    QORE_DEBUG_NARROW_MERGE_BRANCH(branch_entry.type_info);
                     printd(5, "  branch has var with type: %s\n",
-                        branch_entry.second ? QoreTypeInfo::getName(branch_entry.second) : "nullptr");
+                        branch_entry.type_info ? QoreTypeInfo::getName(branch_entry.type_info) : "nullptr");
                     if (first) {
-                        common_type = branch_entry.second;
+                        common_type = branch_entry.type_info;
                         first = false;
-                    } else if (branch_entry.second != common_type) {
+                    } else if (branch_entry.type_info != common_type) {
                         // Merge types using matchCommonType
-                        if (common_type && branch_entry.second) {
+                        if (common_type && branch_entry.type_info) {
                             const QoreTypeInfo* merged = common_type;
-                            if (!QoreTypeInfo::matchCommonType(merged, branch_entry.second)) {
+                            if (!QoreTypeInfo::matchCommonType(merged, branch_entry.type_info)) {
                                 // Types incompatible, reset to original (un-narrowed)
                                 printd(5, "  incompatible types, resetting\n");
                                 common_type = nullptr;
@@ -2139,6 +2145,9 @@ void NarrowedTypeHelper::mergeAndApply() {
             }
             if (!found) {
                 found_in_all = false;
+                if (saved_entry.lvalue_dropped) {
+                    any_dropped = true;
+                }
                 printd(5, "  var not found in this branch\n");
                 break;
             }
@@ -2148,22 +2157,22 @@ void NarrowedTypeHelper::mergeAndApply() {
         QORE_DEBUG_NARROW_MERGE_DECISION(lvar->getName(), found_in_all, common_type);
         printd(5, "  applying: found_in_all=%d, common_type=%s, pre_branch=%s\n",
             found_in_all, common_type ? QoreTypeInfo::getName(common_type) : "nullptr",
-            saved_entry.second ? QoreTypeInfo::getName(saved_entry.second) : "nullptr");
+            saved_entry.type_info ? QoreTypeInfo::getName(saved_entry.type_info) : "nullptr");
         if (found_in_all && common_type) {
             // If the variable was un-narrowed (auto) before the branches, don't apply
             // a merged narrowing unless all branches had the same concrete type.
             // Merging different branch types (e.g., Mutex + nothing → *Mutex) would
             // incorrectly restrict an auto variable's type.
-            if (!saved_entry.second && common_type != saved_entry.second) {
+            if (!saved_entry.type_info && common_type != saved_entry.type_info) {
                 // Check if all branches agreed on the same type (no merge happened)
                 bool all_same = true;
                 const QoreTypeInfo* first_type = nullptr;
                 for (const auto& branch : branch_types) {
                     for (const auto& branch_entry : branch) {
-                        if (branch_entry.first == lvar) {
+                        if (branch_entry.lvar == lvar) {
                             if (!first_type) {
-                                first_type = branch_entry.second;
-                            } else if (branch_entry.second != first_type) {
+                                first_type = branch_entry.type_info;
+                            } else if (branch_entry.type_info != first_type) {
                                 all_same = false;
                             }
                             break;
@@ -2177,6 +2186,7 @@ void NarrowedTypeHelper::mergeAndApply() {
                     // Different types in branches with un-narrowed pre-branch → reset
                     printd(5, "    pre-branch was unnarrow, branches differ → resetting\n");
                     lvar->parseResetNarrowedType();
+                    lvar->parseSetNarrowedLValueDropped(any_dropped);
                     continue;
                 }
             }
@@ -2191,9 +2201,9 @@ void NarrowedTypeHelper::mergeAndApply() {
 
             for (const auto& branch : branch_types) {
                 for (const auto& branch_entry : branch) {
-                    if (branch_entry.first == lvar) {
-                        if (branch_entry.second) {
-                            concrete_types.push_back(branch_entry.second);
+                    if (branch_entry.lvar == lvar) {
+                        if (branch_entry.type_info) {
+                            concrete_types.push_back(branch_entry.type_info);
                         } else {
                             has_null_branch = true;
                         }
@@ -2206,7 +2216,7 @@ void NarrowedTypeHelper::mergeAndApply() {
                 // When some branches don't narrow the variable (null in record), check pre-branch type
                 // If pre-branch type was auto (unrestricted), null branches mean "variable stays as auto"
                 // Cannot narrow the result in that case - reset to auto instead of creating union with nothing
-                if (has_null_branch && !saved_entry.second) {
+                if (has_null_branch && !saved_entry.type_info) {
                     // Some branches leave the variable as unrestricted auto - cannot narrow
                     lvar->parseResetNarrowedType();
                     QORE_DEBUG_NARROW_MERGE_ACTION("resetting due to auto branch");
@@ -2225,12 +2235,15 @@ void NarrowedTypeHelper::mergeAndApply() {
                 lvar->parseResetNarrowedType();
             }
         }
+        lvar->parseSetNarrowedLValueDropped(any_dropped);
     }
 }
 
 namespace {
 //! the number of deferred parse scopes on the current thread; see parse_get_deferred_depth()
 thread_local int qore_parse_deferred_depth = 0;
+//! the number of enclosing catch blocks on the current thread; see parse_get_catch_depth()
+thread_local int qore_parse_catch_depth = 0;
 //! true if the code being parsed is directly in a deferred scope; see parse_in_deferred_expression()
 thread_local bool qore_parse_in_deferred_expression = false;
 //! the do statement that a continue statement parsed on the current thread belongs to, if any
@@ -2266,6 +2279,19 @@ int parse_get_decl_deferred_depth() {
     return qore_parse_in_deferred_expression && qore_parse_deferred_depth
         ? qore_parse_deferred_depth - 1
         : qore_parse_deferred_depth;
+}
+
+int parse_get_catch_depth() {
+    return qore_parse_catch_depth;
+}
+
+ParseCatchScopeHelper::ParseCatchScopeHelper() {
+    ++qore_parse_catch_depth;
+}
+
+ParseCatchScopeHelper::~ParseCatchScopeHelper() {
+    assert(qore_parse_catch_depth > 0);
+    --qore_parse_catch_depth;
 }
 
 ParseDeferredScopeHelper::ParseDeferredScopeHelper() : old_in_expression(qore_parse_in_deferred_expression),
@@ -2323,6 +2349,9 @@ ParseStatementBlockScopeHelper::~ParseStatementBlockScopeHelper() {
         }
         if (effect.cleared) {
             effect.lvar->parseUnassigned();
+        }
+        if ((effect.assigned || effect.cleared) && effect.lvar->isAutoType()) {
+            effect.lvar->parseDropNarrowedLValue();
         }
     }
     qore_parse_block_scope = prev;
@@ -2427,6 +2456,26 @@ void AssignedStateHelper::recordChangesAsBlockExitEffects() const {
         if (assigned || cleared) {
             parse_add_block_exit_effect(entry.first, assigned, cleared);
         }
+    }
+}
+
+void AssignedStateHelper::dropNarrowedLValuesSinceSave() {
+    for (const auto& entry : saved_states) {
+        LocalVar* lvar = entry.first;
+        if (lvar->isAutoType() && (lvar->parseAssignedSince(saved_seq) || lvar->parseClearedSince(saved_seq))) {
+            lvar->parseDropNarrowedLValue();
+        }
+    }
+}
+
+void parse_drop_narrowed_lvalues_since(uint64_t seq) {
+    VNode* vnode = getVStack();
+    while (vnode) {
+        LocalVar* lvar = vnode->lvar;
+        if (lvar && lvar->isAutoType() && (lvar->parseAssignedSince(seq) || lvar->parseClearedSince(seq))) {
+            lvar->parseDropNarrowedLValue();
+        }
+        vnode = vnode->nextSearch();
     }
 }
 

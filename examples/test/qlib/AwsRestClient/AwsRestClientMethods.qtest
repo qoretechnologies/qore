@@ -1,0 +1,101 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+%modern
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+%requires ../../LiveProviderTest.qm
+%requires AwsRestClient
+%exec-class AwsRestClientMethodsTest
+
+class AwsRestClientMethodsTest inherits QUnit::Test {
+    constructor() : QUnit::Test("AwsRestClientMethods test", "1.0") {
+        addTestCase("AwsRestClientBase::getCanonicalQueryString", \testGetCanonicalQueryString());
+        addTestCase("AwsRestClientBase::getCanonicalQueryStringForPath", \testGetCanonicalQueryStringForPath());
+        addTestCase("AwsRestClientBase::isRegionName", \testIsRegionName());
+
+        set_return_value(main());
+    }
+
+    testGetCanonicalQueryString() {
+        # Empty hash produces empty string
+        assertEq("", AwsRestClientBase::getCanonicalQueryString({}));
+
+        # Parameters are sorted by encoded key
+        assertEq("a=1&b=2&c=3", AwsRestClientBase::getCanonicalQueryString({
+            "c": "3",
+            "a": "1",
+            "b": "2",
+        }));
+
+        # RFC 3986 encoding: unreserved chars (A-Z, a-z, 0-9, -, ., _, ~) stay unencoded; space becomes %20
+        assertEq("k=a%20b%2Fc-._~", AwsRestClientBase::getCanonicalQueryString({
+            "k": "a b/c-._~",
+        }));
+
+        # List values emit one entry per element, sorted by encoded value
+        assertEq("tag=a&tag=b%20c&tag=z", AwsRestClientBase::getCanonicalQueryString({
+            "tag": ("z", "a", "b c"),
+        }));
+
+        # Special characters in keys are also RFC 3986 encoded and sorted by encoded key
+        assertEq("a%20b=1&a-b=2", AwsRestClientBase::getCanonicalQueryString({
+            "a-b": "2",
+            "a b": "1",
+        }));
+    }
+
+    testGetCanonicalQueryStringForPath() {
+        # Path without query string
+        assertEq("", AwsRestClientBase::getCanonicalQueryStringForPath("/bucket/object"));
+        assertEq("", AwsRestClientBase::getCanonicalQueryStringForPath("/bucket/object?"));
+
+        # Path with query string: sorted and canonicalized
+        assertEq("a=1&b=hello%20world", AwsRestClientBase::getCanonicalQueryStringForPath(
+            "/items?b=hello%20world&a=1"));
+
+        # Valueless key and empty &-separated segments
+        assertEq("a=1&flag=", AwsRestClientBase::getCanonicalQueryStringForPath(
+            "/items?flag&&a=1&"));
+
+        # percent_encoded = True decodes %xx before re-encoding; False treats % literally
+        assertEq("k=a%20b", AwsRestClientBase::getCanonicalQueryStringForPath(
+            "/items?k=a%20b", NOTHING, True));
+        assertEq("k=a%2520b", AwsRestClientBase::getCanonicalQueryStringForPath(
+            "/items?k=a%20b", NOTHING, False));
+
+        # extra_params merges new keys and overrides existing keys in path query
+        assertEq("a=override&b=2&c=3", AwsRestClientBase::getCanonicalQueryStringForPath(
+            "/items?a=orig&b=2", {"a": "override", "c": "3"}));
+
+        # extra_params with list values
+        assertEq("a=1&x=10&x=20", AwsRestClientBase::getCanonicalQueryStringForPath(
+            "/items?a=1", {"x": ("20", "10")}));
+    }
+
+    testIsRegionName() {
+        # Standard AWS regions (including multi-part gov/iso and 2-digit numbers)
+        assertTrue(AwsRestClientBase::isRegionName("us-east-1"));
+        assertTrue(AwsRestClientBase::isRegionName("eu-central-1"));
+        assertTrue(AwsRestClientBase::isRegionName("ap-southeast-2"));
+        assertTrue(AwsRestClientBase::isRegionName("us-gov-west-1"));
+        assertTrue(AwsRestClientBase::isRegionName("us-iso-east-1"));
+        assertTrue(AwsRestClientBase::isRegionName("us-east-12"));
+
+        # Invalid region names
+        assertFalse(AwsRestClientBase::isRegionName(""));
+        assertFalse(AwsRestClientBase::isRegionName("US-EAST-1"));
+        assertFalse(AwsRestClientBase::isRegionName("us_east_1"));
+        assertFalse(AwsRestClientBase::isRegionName("us-1"));
+        assertFalse(AwsRestClientBase::isRegionName("us-east"));
+        assertFalse(AwsRestClientBase::isRegionName("us-east-123"));
+        assertFalse(AwsRestClientBase::isRegionName("u-east-1"));
+        assertFalse(AwsRestClientBase::isRegionName("us-east-1\n"));
+        assertFalse(AwsRestClientBase::isRegionName("us-east-1/evil"));
+        # Over 32-character limit
+        assertFalse(AwsRestClientBase::isRegionName("us-very-long-region-segment-name-1"));
+    }
+}

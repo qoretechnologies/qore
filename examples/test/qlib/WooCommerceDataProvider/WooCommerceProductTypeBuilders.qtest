@@ -1,0 +1,386 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+
+/*  WooCommerceProductTypeBuilders.qtest Copyright 2026 Qore Technologies, s.r.o.
+
+    Permission is hereby granted, free of charge, to any person obtaining a
+    copy of this software and associated documentation files (the "Software"),
+    to deal in the Software without restriction, including without limitation
+    the rights to use, copy, modify, merge, publish, distribute, sublicense,
+    and/or sell copies of the Software, and to permit persons to whom the
+    Software is furnished to do so, subject to the following conditions:
+
+    The above copyright notice and this permission notice shall be included in
+    all copies or substantial portions of the Software.
+
+    THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+    IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+    FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+    AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+    LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING
+    FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
+    DEALINGS IN THE SOFTWARE.
+*/
+
+%modern
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+%requires DataProvider
+%requires WooCommerceDataProvider
+
+%exec-class WooCommerceProductTypeBuildersTest
+
+#! Pure offline static-method tests for WooCommerce product-type request builders (zero client/network setup)
+public class WooCommerceProductTypeBuildersTest inherits QUnit::Test {
+    private {
+        const MatrixCases = (
+            {"type": NOTHING, "dl": NOTHING, "on": ()},
+            {"type": NOTHING, "dl": False, "on": ()},
+            {"type": NOTHING, "dl": True, "on": ("downloads", "download_limit", "download_expiry")},
+            {"type": "", "dl": NOTHING, "on": ()},
+            {"type": "", "dl": False, "on": ()},
+            {"type": "", "dl": True, "on": ("downloads", "download_limit", "download_expiry")},
+            {"type": PRODUCT_TYPE_SIMPLE, "dl": NOTHING, "on": ()},
+            {"type": PRODUCT_TYPE_SIMPLE, "dl": False, "on": ()},
+            {"type": PRODUCT_TYPE_SIMPLE, "dl": True, "on": ("downloads", "download_limit", "download_expiry")},
+            {"type": PRODUCT_TYPE_EXTERNAL, "dl": NOTHING, "on": ("external_url", "button_text")},
+            {"type": PRODUCT_TYPE_EXTERNAL, "dl": False, "on": ("external_url", "button_text")},
+            {
+                "type": PRODUCT_TYPE_EXTERNAL,
+                "dl": True,
+                "on": ("external_url", "button_text", "downloads", "download_limit", "download_expiry"),
+            },
+            {"type": PRODUCT_TYPE_GROUPED, "dl": NOTHING, "on": ("grouped_products",)},
+            {"type": PRODUCT_TYPE_GROUPED, "dl": False, "on": ("grouped_products",)},
+            {
+                "type": PRODUCT_TYPE_GROUPED,
+                "dl": True,
+                "on": ("grouped_products", "downloads", "download_limit", "download_expiry"),
+            },
+            {"type": PRODUCT_TYPE_VARIABLE, "dl": NOTHING, "on": ("default_attributes",)},
+            {"type": PRODUCT_TYPE_VARIABLE, "dl": False, "on": ("default_attributes",)},
+            {
+                "type": PRODUCT_TYPE_VARIABLE,
+                "dl": True,
+                "on": ("default_attributes", "downloads", "download_limit", "download_expiry"),
+            },
+            # Negative / edge values: unrecognized, wrong case, and whitespace-padded strings
+            {"type": "unknown-type", "dl": False, "on": ()},
+            {"type": "unknown-type", "dl": True, "on": ("downloads", "download_limit", "download_expiry")},
+            {"type": "EXTERNAL", "dl": False, "on": ()},
+            {"type": "Variable", "dl": False, "on": ()},
+            {"type": " grouped ", "dl": False, "on": ()},
+        );
+    }
+
+    constructor() : Test("WooCommerceProductTypeBuildersTest", "1.0") {
+        addTestCase("create product getRelevantFields full matrix", \createProductGetRelevantFieldsTest());
+        addTestCase("create product buildRequestTypeForProductType filtering and metadata",
+            \createProductBuildRequestTypeMatrixTest());
+        addTestCase("create product buildRequestTypeForProductType acceptsValue positive and negative",
+            \createProductBuildRequestTypeValidationTest());
+        addTestCase("update product buildRequestTypeForProductType filtering and metadata",
+            \updateProductBuildRequestTypeMatrixTest());
+        addTestCase("update product buildRequestTypeForProductType acceptsValue positive and negative",
+            \updateProductBuildRequestTypeValidationTest());
+
+        set_return_value(main());
+    }
+
+    createProductGetRelevantFieldsTest() {
+        list<string> expected_keys = sort(WooCommerceCreateProductDataProvider::TypeSpecificFields);
+        assertEq(7, expected_keys.size(), "TypeSpecificFields defines 7 type/downloadable-specific fields");
+        assertEq(expected_keys, sort(WooCommerceUpdateProductDataProvider::TypeSpecificFields),
+            "Update provider shares exact TypeSpecificFields constant");
+
+        foreach hash<auto> c in (MatrixCases) {
+            hash<string, bool> rel = WooCommerceCreateProductDataProvider::getRelevantFields(c.type, c.dl);
+            assertEq(expected_keys, sort(keys rel),
+                sprintf("exact TypeSpecificFields keys for type=%y dl=%y", c.type, c.dl));
+
+            hash<string, bool> on_set = map {$1: True}, c.on;
+            foreach string field in (expected_keys) {
+                bool exp = on_set{field} ?? False;
+                assertEq(exp, rel{field},
+                    sprintf("getRelevantFields(%y, %y).%s", c.type, c.dl, field));
+            }
+        }
+    }
+
+    createProductBuildRequestTypeMatrixTest() {
+        hash<string, AbstractDataField> full_fields = WooCommerceCreateProductDataProvider::RequestType.getFields();
+        int full_count = full_fields.size();
+        int specific_count = WooCommerceCreateProductDataProvider::TypeSpecificFields.size();
+        int base_count = full_count - specific_count;
+        assertGt(30, base_count, "CreateProductRequest has >30 common fields");
+
+        foreach hash<auto> row in (MatrixCases) {
+            AbstractDataProviderType t = WooCommerceCreateProductDataProvider::buildRequestTypeForProductType(
+                row.type, row.dl);
+            assertEq("CreateProductRequest", t.getName());
+            hash<string, AbstractDataField> fields = t.getFields();
+            assertEq(base_count + row.on.size(), fields.size(),
+                sprintf("CreateProductRequest field count for type=%y dl=%y", row.type, row.dl));
+
+            # Mandatory and common fields always preserved; update-only 'id' never present
+            assertTrue(fields.hasKey("name"));
+            assertTrue(fields.name.isMandatory(), "name is mandatory on CreateProductRequest");
+            assertTrue(fields.hasKey("type"));
+            assertTrue(fields.hasKey("status"));
+            assertTrue(fields.hasKey("regular_price"));
+            assertTrue(fields.hasKey("sale_price"));
+            assertTrue(fields.hasKey("date_on_sale_from"));
+            assertTrue(fields.hasKey("date_on_sale_to"));
+            assertTrue(fields.hasKey("attributes"));
+            assertTrue(fields.hasKey("meta_data"));
+            assertFalse(fields.hasKey("id"), "CreateProductRequest has no id field");
+
+            hash<string, bool> inc_set = map {$1: True}, row.on;
+            foreach string sf in (WooCommerceCreateProductDataProvider::TypeSpecificFields) {
+                bool should_have = inc_set{sf} ?? False;
+                assertEq(should_have, fields.hasKey(sf),
+                    sprintf("CreateProductRequest hasKey(%s) for type=%y dl=%y", sf, row.type, row.dl));
+            }
+        }
+
+        # Allowed-value metadata preserved on filtered fields
+        AbstractDataProviderType ext_t =
+            WooCommerceCreateProductDataProvider::buildRequestTypeForProductType(PRODUCT_TYPE_EXTERNAL, False);
+        assertEq(ProductTypeAllowedValues, ext_t.getFields().type.getAllowedValues());
+        assertEq(ProductStatusAllowedValues, ext_t.getFields().status.getAllowedValues());
+        assertEq(StockStatusAllowedValues, ext_t.getFields().stock_status.getAllowedValues());
+
+        # Distinct instances returned and static RequestType remains unmutated
+        AbstractDataProviderType grp_t =
+            WooCommerceCreateProductDataProvider::buildRequestTypeForProductType(PRODUCT_TYPE_GROUPED, False);
+        assertTrue(ext_t.getFields().hasKey("external_url"));
+        assertFalse(grp_t.getFields().hasKey("external_url"));
+        assertTrue(grp_t.getFields().hasKey("grouped_products"));
+        assertFalse(ext_t.getFields().hasKey("grouped_products"));
+        assertEq(full_count, WooCommerceCreateProductDataProvider::RequestType.getFields().size(),
+            "static Create RequestType remains unmutated");
+    }
+
+    createProductBuildRequestTypeValidationTest() {
+        # Simple product: minimal and full common fields
+        AbstractDataProviderType simple_t =
+            WooCommerceCreateProductDataProvider::buildRequestTypeForProductType(PRODUCT_TYPE_SIMPLE, False);
+        hash<auto> minimal = simple_t.acceptsValue({"name": "Ceramic Mug"});
+        assertEq("Ceramic Mug", minimal.name);
+
+        hash<auto> full_simple = simple_t.acceptsValue({
+            "name": "Ceramic Mug",
+            "slug": "ceramic-mug",
+            "type": PRODUCT_TYPE_SIMPLE,
+            "status": "publish",
+            "catalog_visibility": "visible",
+            "featured": True,
+            "regular_price": "14.99",
+            "sale_price": "11.99",
+            "date_on_sale_from": 2026-06-01T00:00:00Z,
+            "date_on_sale_to": 2026-06-30T23:59:59Z,
+            "sku": "MUG-001",
+            "manage_stock": True,
+            "stock_quantity": 50,
+            "stock_status": "instock",
+            "backorders": "no",
+            "sold_individually": False,
+            "low_stock_amount": 5,
+            "weight": "0.35",
+            "dimensions": {"length": "10", "width": "8", "height": "9"},
+            "virtual": False,
+            "downloadable": False,
+            "tax_status": "taxable",
+            "reviews_allowed": True,
+            "menu_order": 1,
+            "upsell_ids": (10, 20),
+            "cross_sell_ids": (30,),
+            "categories": ({"id": 1, "name": "Drinkware"},),
+            "tags": ({"id": 2, "name": "Ceramic"},),
+            "images": ({"src": "http://example.invalid/mug.png"},),
+            "attributes": ({"name": "Color", "options": ("Blue",)},),
+            "meta_data": ({"key": "origin", "value": "studio"},),
+        });
+        assertEq(50, full_simple.stock_quantity);
+        assertEq(2026-06-01T00:00:00Z, full_simple.date_on_sale_from);
+
+        # External product
+        AbstractDataProviderType ext_t =
+            WooCommerceCreateProductDataProvider::buildRequestTypeForProductType(PRODUCT_TYPE_EXTERNAL, False);
+        hash<auto> ext_val = ext_t.acceptsValue({
+            "name": "Partner Handbook",
+            "type": PRODUCT_TYPE_EXTERNAL,
+            "external_url": "http://example.invalid/handbook",
+            "button_text": "Buy externally",
+        });
+        assertEq("http://example.invalid/handbook", ext_val.external_url);
+        assertEq("Buy externally", ext_val.button_text);
+
+        # Grouped product
+        AbstractDataProviderType grp_t =
+            WooCommerceCreateProductDataProvider::buildRequestTypeForProductType(PRODUCT_TYPE_GROUPED, False);
+        hash<auto> grp_val = grp_t.acceptsValue({
+            "name": "Kitchen Set",
+            "type": PRODUCT_TYPE_GROUPED,
+            "grouped_products": (101, 102, 103),
+        });
+        assertEq((101, 102, 103), grp_val.grouped_products);
+
+        # Variable + downloadable product
+        AbstractDataProviderType var_dl_t =
+            WooCommerceCreateProductDataProvider::buildRequestTypeForProductType(PRODUCT_TYPE_VARIABLE, True);
+        hash<auto> var_dl_val = var_dl_t.acceptsValue({
+            "name": "Digital Bundle",
+            "type": PRODUCT_TYPE_VARIABLE,
+            "downloadable": True,
+            "default_attributes": ({"name": "Format", "option": "PDF"},),
+            "downloads": ({"name": "Guide", "file": "http://example.invalid/guide.pdf"},),
+            "download_limit": 5,
+            "download_expiry": 30,
+        });
+        assertEq(5, var_dl_val.download_limit);
+        assertEq(30, var_dl_val.download_expiry);
+
+        # Negative / error paths: missing required name, wrong field types, non-hash inputs
+        assertThrows("MISSING-VALUE-ERROR", \simple_t.acceptsValue(), ({"regular_price": "12.50"},),
+            "missing required name rejected");
+        assertThrows("MISSING-VALUE-ERROR", \ext_t.acceptsValue(), ({"external_url": "http://example.invalid/x"},),
+            "missing required name on external type rejected");
+        assertThrows("TYPE-VALUE-ERROR", \simple_t.acceptsValue(), ({"name": "Mug", "stock_quantity": "ten"},),
+            "non-int stock_quantity rejected");
+        assertThrows("TYPE-VALUE-ERROR", \simple_t.acceptsValue(), ({"name": "Mug", "menu_order": "first"},),
+            "non-int menu_order rejected");
+        assertThrows("TYPE-VALUE-ERROR", \simple_t.acceptsValue(), ({"name": "Mug", "low_stock_amount": "low"},),
+            "non-int low_stock_amount rejected");
+        assertThrows("TYPE-VALUE-ERROR", \simple_t.acceptsValue(),
+            ({"name": "Mug", "date_on_sale_from": "not-a-date"},),
+            "non-date string for date_on_sale_from rejected");
+        assertThrows("TYPE-VALUE-ERROR", \simple_t.acceptsValue(), ({"name": "Mug", "categories": "not-a-list"},),
+            "non-list categories rejected");
+        assertThrows("TYPE-VALUE-ERROR", \grp_t.acceptsValue(),
+            ({"name": "Set", "grouped_products": "not-a-list"},),
+            "non-list grouped_products rejected");
+        assertThrows("TYPE-VALUE-ERROR", \var_dl_t.acceptsValue(),
+            ({"name": "Pack", "download_limit": "unlimited"},),
+            "non-int download_limit rejected");
+        assertThrows("TYPE-VALUE-ERROR", \var_dl_t.acceptsValue(),
+            ({"name": "Pack", "download_expiry": "never"},),
+            "non-int download_expiry rejected");
+        assertThrows("TYPE-VALUE-ERROR", \var_dl_t.acceptsValue(),
+            ({"name": "Pack", "downloads": "not-a-list"},),
+            "non-list downloads rejected");
+        assertThrows("TYPE-VALUE-ERROR", \var_dl_t.acceptsValue(),
+            ({"name": "Pack", "default_attributes": "not-a-list"},),
+            "non-list default_attributes rejected");
+        assertThrows("TYPE-VALUE-ERROR", \simple_t.acceptsValue(), ("not-a-hash",),
+            "string top-level value rejected");
+        assertThrows("TYPE-VALUE-ERROR", \simple_t.acceptsValue(), (12345,),
+            "int top-level value rejected");
+        assertThrows("TYPE-VALUE-ERROR", \simple_t.acceptsValue(), ((1, 2),),
+            "list top-level value rejected");
+    }
+
+    updateProductBuildRequestTypeMatrixTest() {
+        hash<string, AbstractDataField> full_fields = WooCommerceUpdateProductDataProvider::RequestType.getFields();
+        int full_count = full_fields.size();
+        int specific_count = WooCommerceUpdateProductDataProvider::TypeSpecificFields.size();
+        int base_count = full_count - specific_count;
+        assertEq(WooCommerceCreateProductDataProvider::RequestType.getFields().size() + 1, full_count,
+            "UpdateProductRequest has exact CreateProductRequest fields plus id");
+
+        foreach hash<auto> row in (MatrixCases) {
+            AbstractDataProviderType t = WooCommerceUpdateProductDataProvider::buildRequestTypeForProductType(
+                row.type, row.dl);
+            assertEq("UpdateProductRequest", t.getName());
+            hash<string, AbstractDataField> fields = t.getFields();
+            assertEq(base_count + row.on.size(), fields.size(),
+                sprintf("UpdateProductRequest field count for type=%y dl=%y", row.type, row.dl));
+
+            # id is mandatory; name is optional on UpdateProductRequest
+            assertTrue(fields.hasKey("id"));
+            assertTrue(fields.id.isMandatory(), "id is mandatory on UpdateProductRequest");
+            assertTrue(fields.hasKey("name"));
+            assertFalse(fields.name.isMandatory(), "name is optional on UpdateProductRequest");
+
+            hash<string, bool> inc_set = map {$1: True}, row.on;
+            foreach string sf in (WooCommerceUpdateProductDataProvider::TypeSpecificFields) {
+                bool should_have = inc_set{sf} ?? False;
+                assertEq(should_have, fields.hasKey(sf),
+                    sprintf("UpdateProductRequest hasKey(%s) for type=%y dl=%y", sf, row.type, row.dl));
+            }
+        }
+
+        # Distinct instances returned and static RequestType remains unmutated
+        AbstractDataProviderType var_t =
+            WooCommerceUpdateProductDataProvider::buildRequestTypeForProductType(PRODUCT_TYPE_VARIABLE, False);
+        AbstractDataProviderType dl_t =
+            WooCommerceUpdateProductDataProvider::buildRequestTypeForProductType(NOTHING, True);
+        assertTrue(var_t.getFields().hasKey("default_attributes"));
+        assertFalse(dl_t.getFields().hasKey("default_attributes"));
+        assertTrue(dl_t.getFields().hasKey("downloads"));
+        assertFalse(var_t.getFields().hasKey("downloads"));
+        assertEq(full_count, WooCommerceUpdateProductDataProvider::RequestType.getFields().size(),
+            "static Update RequestType remains unmutated");
+    }
+
+    updateProductBuildRequestTypeValidationTest() {
+        AbstractDataProviderType simple_t =
+            WooCommerceUpdateProductDataProvider::buildRequestTypeForProductType(PRODUCT_TYPE_SIMPLE, False);
+        assertEq(456, simple_t.acceptsValue({"id": 456}).id, "minimal id-only update accepted without name");
+        assertEq("Renamed", simple_t.acceptsValue({"id": 456, "name": "Renamed"}).name);
+
+        AbstractDataProviderType ext_dl_t =
+            WooCommerceUpdateProductDataProvider::buildRequestTypeForProductType(PRODUCT_TYPE_EXTERNAL, True);
+        hash<auto> ext_dl_val = ext_dl_t.acceptsValue({
+            "id": 789,
+            "type": PRODUCT_TYPE_EXTERNAL,
+            "downloadable": True,
+            "external_url": "http://example.invalid/ext",
+            "button_text": "Open",
+            "downloads": ({"name": "Sheet", "file": "http://example.invalid/sheet.pdf"},),
+            "download_limit": 3,
+            "download_expiry": 14,
+            "date_on_sale_to": 2026-12-31T23:59:59Z,
+        });
+        assertEq(789, ext_dl_val.id);
+        assertEq(3, ext_dl_val.download_limit);
+        assertEq(14, ext_dl_val.download_expiry);
+
+        AbstractDataProviderType grp_t =
+            WooCommerceUpdateProductDataProvider::buildRequestTypeForProductType(PRODUCT_TYPE_GROUPED, False);
+        assertEq((201, 202), grp_t.acceptsValue({"id": 900, "grouped_products": (201, 202)}).grouped_products);
+
+        AbstractDataProviderType var_t =
+            WooCommerceUpdateProductDataProvider::buildRequestTypeForProductType(PRODUCT_TYPE_VARIABLE, False);
+        hash<auto> var_val = var_t.acceptsValue({
+            "id": 901,
+            "default_attributes": ({"name": "Size", "option": "M"},),
+        });
+        assertEq(1, var_val.default_attributes.size());
+
+        # Negative / error paths: missing required id, wrong field types, non-hash inputs
+        assertThrows("MISSING-VALUE-ERROR", \simple_t.acceptsValue(), ({"name": "Missing ID"},),
+            "missing required id rejected");
+        assertThrows("MISSING-VALUE-ERROR", \ext_dl_t.acceptsValue(), ({"external_url": "http://example.invalid/x"},),
+            "missing required id on external+downloadable rejected");
+        assertThrows("TYPE-VALUE-ERROR", \simple_t.acceptsValue(), ({"id": "not-an-int"},),
+            "non-int id rejected");
+        assertThrows("TYPE-VALUE-ERROR", \simple_t.acceptsValue(), ({"id": 456, "stock_quantity": "many"},),
+            "non-int stock_quantity rejected");
+        assertThrows("TYPE-VALUE-ERROR", \ext_dl_t.acceptsValue(), ({"id": 789, "download_limit": "max"},),
+            "non-int download_limit rejected");
+        assertThrows("TYPE-VALUE-ERROR", \ext_dl_t.acceptsValue(), ({"id": 789, "download_expiry": "two-weeks"},),
+            "non-int download_expiry rejected");
+        assertThrows("TYPE-VALUE-ERROR", \ext_dl_t.acceptsValue(), ({"id": 789, "date_on_sale_to": "tomorrow"},),
+            "non-date date_on_sale_to rejected");
+        assertThrows("TYPE-VALUE-ERROR", \grp_t.acceptsValue(), ({"id": 900, "grouped_products": "bad"},),
+            "non-list grouped_products rejected");
+        assertThrows("TYPE-VALUE-ERROR", \simple_t.acceptsValue(), (42,),
+            "int top-level value rejected");
+        assertThrows("TYPE-VALUE-ERROR", \simple_t.acceptsValue(), ("not-a-hash",),
+            "string top-level value rejected");
+        assertThrows("TYPE-VALUE-ERROR", \simple_t.acceptsValue(), ((1,),),
+            "list top-level value rejected");
+    }
+}

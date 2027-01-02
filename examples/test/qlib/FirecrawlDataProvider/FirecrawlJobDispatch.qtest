@@ -1,0 +1,61 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+%modern
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires RestClientIo
+%requires FirecrawlDataProvider
+%requires QUnit
+
+%exec-class FirecrawlJobDispatchTest
+
+class OfflineFirecrawlClient inherits RestClientIo::RestClientIo {
+    public {
+        list<string> paths = ();
+    }
+
+    constructor() : RestClientIo({"url": "http://example.invalid"}) {
+    }
+
+    hash<RestClient::RestResponseInfo> restPost(string path, auto body, *hash<auto> hdr) {
+        push paths, path;
+        hash<auto> result = path == "fail" ? {"success": False, "error": "failed"}
+            : body.now ? {"success": True, "text": "ready"} : {"success": True, "id": "42"};
+        return <RestClient::RestResponseInfo>{"status_code": 200, "headers": {}, "body": result};
+    }
+
+    hash<RestClient::RestResponseInfo> restGet(string path, *hash<auto> hdr) {
+        push paths, path;
+        return <RestClient::RestResponseInfo>{"status_code": 200, "headers": {},
+            "body": {"success": True, "status": "completed", "text": "finished"}};
+    }
+}
+
+
+public class FirecrawlJobDispatchTest inherits QUnit::Test {
+    constructor() : Test("FirecrawlJobDispatchTest", "1.0") {
+        addTestCase("Use only the last extension of the final path segment", \suffix());
+        addTestCase("Return immediate results and follow job IDs only when present", \dispatch());
+        set_return_value(main());
+    }
+
+    suffix() {
+        assertEq("pdf", FirecrawlParseDataProvider::getExtension("archive.v2/report.PDF"));
+        assertEq("gz", FirecrawlParseDataProvider::getExtension("data.tar.gz"));
+        assertNothing(FirecrawlParseDataProvider::getExtension("a.pdf/report"));
+        assertNothing(FirecrawlParseDataProvider::getExtension("name."));
+    }
+
+    dispatch() {
+        OfflineFirecrawlClient client();
+        FirecrawlAgentDataProvider provider(client);
+        assertEq({"success": True, "text": "ready"}, provider.doPostAndWait("parse", "jobs", {"now": True}));
+        assertEq(("parse",), client.paths);
+        assertEq("finished", provider.doPostAndWait("crawl", "jobs", {}).text);
+        assertEq(("parse", "crawl", "jobs/42"), client.paths);
+        assertThrows("FIRECRAWL-API-ERROR", sub () { provider.doPostAndWait("fail", "jobs", {}); });
+        assertEq(("parse", "crawl", "jobs/42", "fail"), client.paths);
+    }
+}

@@ -6,10 +6,9 @@
 public namespace KatanaDataProvider {
 
 #! Watch provider: emits an event for each soft-deleted sales order.
-/** Polls \c /sales_orders with \c include_deleted=true; filters to records whose
-    \c deleted_at is set and newer than \c last_check. Note: delete detection is
-    best-effort — hard deletes that don't set \c deleted_at cannot be detected by
-    polling and are not reported here.
+/** Polls \c /sales_orders with \c updated_at_min and \c include_deleted=true.
+    The watcher selects records with a deletion time locally and uses \c deleted_at
+    as the event timestamp. Hard deletes without a deletion time cannot be detected.
 */
 public class KatanaWatchSalesOrderDeletedDataProvider inherits KatanaWebhookEventDataProviderBase {
     public {
@@ -37,7 +36,7 @@ public class KatanaWatchSalesOrderDeletedDataProvider inherits KatanaWebhookEven
         return new KatanaSalesOrderDataType();
     }
 
-    #! Override fetch to filter by deleted_at_min and include_deleted=true
+    #! Reads changed orders including deletions and selects soft-deleted orders locally
     list<hash<auto>> fetchRecords(date since) {
         try {
             return fetchChangedRecordsWith("deleted_at", since, {"include_deleted": "true"});

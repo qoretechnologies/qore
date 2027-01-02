@@ -199,7 +199,8 @@ public class InsightlyDataProviderBase inherits DataProvider::AbstractDataProvid
     }
 
     #! Makes a DELETE request to the Insightly API
-    /** @return an empty hash on success (202 Accepted)
+    /** @param path the API path
+        @return the response body if it is a hash, or an empty hash otherwise
     */
     hash<auto> doDelete(string path) {
         return doRestRequest("DELETE", path);
@@ -611,8 +612,11 @@ public class InsightlyDataProviderBase inherits DataProvider::AbstractDataProvid
     }
 
     #! Returns parent records of the kind selected by <tt>PARENT_TYPE</tt> (cascading reference data)
-    /** @param action_opts must contain \c PARENT_TYPE set to one of:
+    /** @param action_opts optional action values. Supported \c PARENT_TYPE values are
         \c Contact, \c Lead, \c Opportunity, \c Organisation, \c Project
+
+        @return the available parents, an empty list for a missing or empty \c PARENT_TYPE,
+        or @ref nothing for an unsupported type
     */
     private *list<hash<AllowedValueInfo>> getReferenceNoteParent(*hash<auto> action_opts) {
         *string parent_type = action_opts.PARENT_TYPE;
@@ -724,7 +728,8 @@ public class InsightlyDataProviderBase inherits DataProvider::AbstractDataProvid
     }
 
     #! Converts create request fields to optional fields for update request types
-    /** Makes all fields non-required and converts non-optional types to their or-nothing variants.
+    /** Sets <tt>required</tt> to <tt>False</tt> on every field. Only string, int, float, bool, date
+        and their soft variants are converted to their or-nothing types.
         Used by update request data types to derive fields from create request data types.
     */
     static hash<auto> makeFieldsOptional(hash<auto> fields) {
@@ -823,7 +828,7 @@ public class InsightlyDataProviderBase inherits DataProvider::AbstractDataProvid
         if (!r) {
             return False;
         }
-        return r.updateToken(info.token_type, info.token, info.refresh_token, info.token_expiry);
+        return r.updateToken(info.token_type, info.token, info.refresh_token, info.token_expiry, True);
     }
 }
 

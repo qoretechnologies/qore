@@ -340,7 +340,7 @@ int VarRefNode::parseInitIntern(QoreParseContext& parse_context, bool is_new) {
     return err;
 }
 
-void VarRefNode::parseNoteNarrowedType() const {
+void VarRefNode::parseNoteNarrowedType(bool is_assignment) const {
     if (new_decl) {
         return;
     }
@@ -350,9 +350,9 @@ void VarRefNode::parseNoteNarrowedType() const {
     if (type == VT_LOCAL || type == VT_CLOSURE || type == VT_LOCAL_TS) {
         if (ref.id && QoreTypeInfo::isReference(ref.id->getTypeInfo())) {
             ParseNarrowedTypeScope::note(false);
-        } else if (ref.id && ref.id->isAutoType() && ref.id->parseGetNarrowedType()
-                && ref.id->parseGetTypeInfo() != ref.id->getTypeInfo()) {
-            // a variable declared as auto is read with its declared type
+        } else if (is_assignment && ref.id && ref.id->isAutoType() && ref.id->parseGetNarrowedType()
+                && ref.id->parseGetLValueTypeInfo() != ref.id->getTypeInfo()) {
+            // reads of auto-container locals use their declared type; only lvalues may use a narrowed type
             ParseNarrowedTypeScope::note();
         }
     } else if ((type == VT_GLOBAL || type == VT_THREAD_LOCAL) && ref.var
@@ -374,13 +374,15 @@ int VarRefNode::parseInitImpl(QoreValue& val, QoreParseContext& parse_context) {
         parse_context.typeInfo = nothingTypeInfo;
     } else if (is_assignment && new_decl) {
         parse_context.typeInfo = parseGetTypeInfoForInitialAssignment();
+    } else if (is_assignment) {
+        parse_context.typeInfo = parseGetLValueTypeInfo();
     } else {
         parse_context.typeInfo = parseGetTypeInfo();
     }
 
-    // Set PF_NARROWED_TYPE flag if this variable has a narrowed type
-    if (type == VT_LOCAL || type == VT_CLOSURE || type == VT_LOCAL_TS) {
-        if (ref.id && ref.id->isAutoType() && ref.id->parseGetNarrowedType()) {
+    // Set PF_NARROWED_TYPE flag if this variable is an lvalue using a narrowed type
+    if (is_assignment && (type == VT_LOCAL || type == VT_CLOSURE || type == VT_LOCAL_TS)) {
+        if (ref.id && ref.id->isAutoType() && ref.id->parseGetLValueTypeInfo() != ref.id->getTypeInfo()) {
             parse_context.pflag |= PF_NARROWED_TYPE;
         }
     }
@@ -395,7 +397,7 @@ int VarRefNode::parseInitImpl(QoreValue& val, QoreParseContext& parse_context) {
             parse_context.analysis.setFlag(QoreParseAnalysis::DefinitelyAssigned);
         }
     }
-    parseNoteNarrowedType();
+    parseNoteNarrowedType(is_assignment);
 
     // the assignment state of the variable at this read (qore#5937); the parse is one forward pass, so a read is
     // proven unassigned only when no assignment parsed before it can have run, and no assignment parsed after it can
@@ -506,6 +508,7 @@ AbstractQoreNode* VarRefNode::globalMakeNewCall(QoreValue args) {
         return rv;
     }
     if (ref.var->hasTypeInfo()) {
+        ref.var->setRawConstructDecl();
         QoreParseTypeInfo* pti = ref.var->copyParseTypeInfo();
         VarRefNewObjectNode* rv = qore_make_var_ref_new(loc, takeName(), ref.var,
             make_args(loc, args), pti ? nullptr : ref.var->getTypeInfo(), pti, static_cast<qore_var_t>(type));
@@ -605,6 +608,9 @@ int VarRefDeclNode::parseInitCommon(QoreParseContext& parse_context, bool is_new
 #ifdef DEBUG
     else assert(!parseTypeInfo);
 #endif
+    if (is_new) {
+        typeInfo = qore_resolve_raw_construct_type(typeInfo);
+    }
 
     parse_context.typeInfo = typeInfo;
     return parseInitIntern(parse_context, is_new) || err ? -1 : 0;
@@ -626,21 +632,21 @@ int VarRefDeclNode::parseInitImpl(QoreValue& val, QoreParseContext& parse_contex
     // return type
     if (!is_assignment && new_decl) {
         parse_context.typeInfo = nothingTypeInfo;
+    } else if (is_assignment && new_decl) {
+        parse_context.typeInfo = parseGetTypeInfoForInitialAssignment();
+    } else if (is_assignment) {
+        parse_context.typeInfo = parseGetLValueTypeInfo();
     } else {
-        if (is_assignment && new_decl) {
-            parse_context.typeInfo = parseGetTypeInfoForInitialAssignment();
-        } else {
-            parse_context.typeInfo = parseGetTypeInfo();
-        }
+        parse_context.typeInfo = parseGetTypeInfo();
     }
 
-    // Set PF_NARROWED_TYPE flag if this variable has a narrowed type
-    if (type == VT_LOCAL || type == VT_CLOSURE || type == VT_LOCAL_TS) {
-        if (ref.id && ref.id->isAutoType() && ref.id->parseGetNarrowedType()) {
+    // Set PF_NARROWED_TYPE flag if this variable is an lvalue using a narrowed type
+    if (is_assignment && (type == VT_LOCAL || type == VT_CLOSURE || type == VT_LOCAL_TS)) {
+        if (ref.id && ref.id->isAutoType() && ref.id->parseGetLValueTypeInfo() != ref.id->getTypeInfo()) {
             parse_context.pflag |= PF_NARROWED_TYPE;
         }
     }
-    parseNoteNarrowedType();
+    parseNoteNarrowedType(is_assignment);
 
     return 0;
 }

@@ -1,0 +1,128 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+%modern
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+%requires SqlUtil
+%requires ../SqlUtil/ListValueTables.qm
+%requires MssqlSqlUtilBase
+
+%exec-class MssqlOfflineTest
+
+# Filegroup is populated by catalog discovery on a live table.
+class OfflineMssqlTable inherits MssqlTable {
+    constructor(AbstractDatasource ds, *string group_name) : MssqlTable(ds, "orders") {
+        filegroup = group_name;
+    }
+}
+
+# The first parent of MssqlUniqueConstraint also supplies index methods.
+# Select the SQL Server implementation explicitly.
+class OfflineUniqueConstraint inherits MssqlUniqueConstraint {
+    constructor(hash<auto> cols) : MssqlUniqueConstraint("uq", cols) {
+    }
+
+    bool useIndex(string name) {
+        return MssqlUniqueConstraintCommon::setIndexBase(name);
+    }
+
+    releaseIndex() {
+        MssqlUniqueConstraintCommon::clearIndex();
+    }
+}
+
+class MssqlOfflineTest inherits QUnit::Test {
+    constructor() : QUnit::Test("MssqlOfflineTest", "1.0", \ARGV) {
+        addTestCase("precision, filegroups and substring binds", \tableTest());
+        addTestCase("modify a column with a named default", \columnTest());
+        addTestCase("supporting index and filegroup selection", \indexTest());
+        addTestCase("recreate a referencing constraint", \constraintTest());
+        set_return_value(main());
+    }
+
+    private static ListValueDatasource source() {
+        return new ListValueDatasource("freetds", 0, {"schema": "dbo"}, "Microsoft SQL Server 2019");
+    }
+
+    tableTest() {
+        MssqlDatabase db(source());
+        assertTrue(db.requiresScale());
+        assertEq(38, db.getMaximumPrecision());
+        MssqlTable t(source(), "orders");
+        assertEq(NOTHING, t.getTablespaceName());
+        OfflineMssqlTable named(source(), "data group");
+        assertEq("data group", named.getTablespaceName());
+        hash<QueryInfo> info = <QueryInfo>{"table": t, "args": ()};
+        auto op = t.getWhereOperatorMap(){OP_SUBSTR}.code;
+        assertEq("substring(s,%v,%v) = %v", op(\info, "s", (1, 3, "abc")));
+        assertEq("substring(s,%v,32767) = %v", op(\info, "s", (2, NOTHING, "xyz")));
+        assertEq((1, 3, "abc", 2, "xyz"), info.args);
+    }
+
+    columnTest() {
+        MssqlTable t(source(), "orders");
+        MssqlColumn c("qty", "int", "int", 0, False, "1");
+        assertEq("qty", c.getDdlName("qty"));
+        assertEq("[select]", c.getDdlName("select"));
+        assertEq("[a]]b]", c.getDdlName("a]b"));
+        assertEq((), c.getModifySqlImpl(t, c));
+        MssqlColumn changed("qty", "bigint", "int", 0, True, "2");
+        c.default_constraint = "old default";
+        assertEq(("alter table dbo.orders drop constraint [old default]",
+            "alter table dbo.orders alter column qty bigint null",
+            "alter table dbo.orders add constraint dv_qty default 2 for qty"), c.getModifySqlImpl(t, changed));
+        MssqlColumn empty("qty", "int", "int", 0, True);
+        assertEq(("alter table dbo.orders drop constraint [old default]",
+            "alter table dbo.orders alter column qty int null"), c.getModifySqlImpl(t, empty));
+        assertEq(("alter table dbo.orders add constraint dv_qty default 1 for qty",
+            "alter table dbo.orders alter column qty int not null"), empty.getModifySqlImpl(t, c));
+    }
+
+    private static string indexSql(MssqlUniqueConstraint u, *hash<auto> opts) {
+        string sql = "unique";
+        u.getIndexSql(\sql, "uq", opts);
+        return sql;
+    }
+
+    indexTest() {
+        OfflineUniqueConstraint u({"id": new MssqlColumn("id", "int", "int", 0, False),
+            "order date": new MssqlColumn("order date", "date", "date", 0, False)});
+        string base = "unique (id, [order date])";
+        assertEq(base, indexSql(u));
+        u.setTablespace("data space");
+        assertEq(base + " on [data space]", indexSql(u));
+        assertEq(base + " on [a]]b]", indexSql(u, {"index_tablespace": "a]b", "index_filegroup": "other"}));
+        assertEq(base + " on [other group]", indexSql(u, {"index_filegroup": "other group"}));
+        assertTrue(u.useIndex("ix"));
+        assertEq(NOTHING, u.getTablespace());
+        assertTrue(u.useIndex("ix"));
+        assertFalse(u.useIndex("other"));
+        u.releaseIndex();
+        assertTrue(u.useIndex("other"));
+        hash<auto> opts = {"mssql_partition_scheme": "ps", "mssql_partition_column": "id",
+            "mssql_partition_key": "id"};
+        assertEq(base + " on ps (id)", indexSql(u, opts));
+        opts.mssql_partition_key = "missing";
+        assertEq(base + " on [PRIMARY]", indexSql(u, opts));
+        u.setTablespace("archive");
+        assertEq(base + " on archive", indexSql(u, opts));
+        u.setTablespace(NOTHING);
+        assertEq(base, indexSql(u));
+    }
+
+    constraintTest() {
+        ListValueDatasource ds = source();
+        MssqlColumn id("id", "int", "int", 0, False);
+        MssqlUniqueConstraint u("uq", {"id": id});
+        assertEq({"disable": (), "enable": ()}, u.getDisableReenableSql(ds, "orders"));
+        ForeignConstraintTarget target("orders", new Columns({"id": id}));
+        Columns cols({"parent_id": new MssqlColumn("parent_id", "int", "int", 0, False)});
+        MssqlForeignConstraint fk("fk", cols, target);
+        u.addSourceConstraint("lines", fk);
+        assertEq({"disable": ("alter table lines drop constraint fk",),
+            "enable": ("alter table lines add constraint fk foreign key (parent_id) references orders (id)",)},
+            u.getDisableReenableSql(ds, "orders"));
+    }
+}

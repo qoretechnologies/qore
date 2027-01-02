@@ -21,7 +21,7 @@ already runs.
    `share/qore/treesitter/tree-sitter-qore/queries`.  As in tree-sitter-highlight, the first pattern wins for a node
    and a capture of an inner node overrides the outer one, so context-specific patterns (type names inside types,
    streaming keywords as member names) precede the general keyword patterns.
-2. **astparser** — `cmake/EmbedHighlightQuery.cmake` compiles the query into the module.  `AstHighlighter` compiles
+2. **astparser** — `modules/astparser/cmake/EmbedHighlightQuery.cmake` compiles the query into the module.  `AstHighlighter` compiles
    it once (thread-safe, freed at module deletion), evaluates the predicates `#eq?`, `#any-of?`, `#match?` and their
    `not-` forms, which tree-sitter leaves to the caller, and paints captures by byte (outer nodes first, the lowest
    pattern index last), giving non-overlapping ranges.  `AstTree::getHighlights()` and `AstTree::getErrorRanges()`

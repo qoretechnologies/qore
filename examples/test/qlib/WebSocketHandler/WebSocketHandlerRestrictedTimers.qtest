@@ -15,7 +15,7 @@
 #! WebSocketHandler arms its own timers for a sandboxed Program restricted from thread control that loads it first
 /** WebSocketHandler arms the heartbeat and idle timers of its HTTP/2 and HTTP/3 streams with the AsyncIoController
     builtins for each frame, which are tagged \c THREAD_CONTROL (#6836), so it declares \c THREAD_CONTROL in its
-    module header; a Program restricted with \c PO_NO_THREAD_CONTROL, as a Qorus service is, loads it, and when a
+    module header; a Program restricted with \c PO_NO_THREAD_CONTROL, as a service is, loads it, and when a
     sandboxed one loads it first, the builtins' \c MODULE_OWNED check lets the module's own code run as timers, while
     the caller's own code is refused.
 
@@ -33,7 +33,7 @@ class WebSocketHandlerRestrictedTimersTest inherits QUnit::Test {
     public {
         const ExecModes = ("ast", "ir", "jit", "tiered");
 
-        #! the child: parses the code of the service in a sandboxed Program with the restrictions of a Qorus service
+        #! the child: parses the code of the service in a sandboxed Program with the restrictions of a service
         const Child = "%modern
 %requires HttpServerUtil
 

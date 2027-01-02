@@ -2519,7 +2519,7 @@ static uint64_t computeFeatureFlags(const std::vector<AOTCompiledFunc>& funcs) {
     // instructions with more than 255 SSA operands.
     flags |= QORE_AOT_FEAT_WIDE_IR_OPERANDS;
     // Source-stripped statement metadata can be large in generated programs
-    // (Qorus emits >64K entries in some functions), so location-table counts
+    // (one generator emits >64K entries in some functions), so location-table counts
     // must not truncate to u16.
     flags |= QORE_AOT_FEAT_WIDE_LOC_TABLES;
     // Local slot records carry source body-local ordinals so duplicate local
@@ -24766,17 +24766,17 @@ static void compileNamespaceFunctions(qore_ns_private* ns, QoreProgram* pgm, boo
 
     // Cross-module namespaces (e.g. `::OMQ`, `::Qore`, `::Priv`) carry the
     // module name of whichever module FIRST created the shell, not of the
-    // items subsequently declared inside.  When QorusClientBase.qm adds
+    // items subsequently declared inside.  When ClientBase.qm adds
     // `class ThreadLocalData { ... }` under `public namespace OMQ { }`,
     // the OMQ namespace shell itself was created by some other module (or
-    // by the Qore runtime) so `ns->getModuleName()` != "QorusClientBase" —
+    // by the Qore runtime) so `ns->getModuleName()` != "ClientBase" —
     // but the `ThreadLocalData` class legitimately belongs to
-    // QorusClientBase and `qc->getModuleName()` reflects that accurately.
+    // ClientBase and `qc->getModuleName()` reflects that accurately.
     //
     // Pre-fix logic returned early on a namespace-level module mismatch,
     // silently skipping every class / function / constant inside.  For
-    // QorusClientBase this dropped ~100 classes (ThreadLocalData,
-    // QorusSystemRestHelperBase, UserApi, ...) from the .qmod; the class
+    // ClientBase this dropped ~100 classes (ThreadLocalData,
+    // SystemRestHelperBase, UserApi, ...) from the .qmod; the class
     // `OMQ::ThreadLocalData` then couldn't be resolved by
     // deserializeGlobals when it tried to bind the global `tld` at
     // .qmod load time.
@@ -28253,6 +28253,13 @@ static void appendAOTExecutableLinkOptions(std::string& cmd) {
 #endif
 }
 
+static std::string aotCrossObjectPath(const std::string& output_path) {
+    if (output_path.size() >= 2 && output_path.compare(output_path.size() - 2, 2, ".o") == 0) {
+        return output_path;
+    }
+    return output_path + ".o";
+}
+
 //! Link an object file into a standalone executable
 /** @param obj_path path to the object file
     @param exe_path path for the output executable
@@ -29262,7 +29269,7 @@ bool QoreAOT::compile(QoreProgram* pgm,
     }
 
     // Step 4: Emit object file
-    std::string obj_path = output_path + ".o";
+    std::string obj_path = target_triple ? aotCrossObjectPath(output_path) : (output_path + ".o");
     if (QORE_ENV_IS_SET("QORE_AOT_DEBUG")) {
         fprintf(stderr, "AOT: emitting object file (O%d, total IR insts: %zu)...\n",
             opt_level, total_ir_insts_all);
@@ -30265,7 +30272,7 @@ static std::string aotHex64(uint64_t value) {
 //! address — calling the wrapper ends up running the wrappee's body
 //! (or vice versa), producing the `<block return> expects 'string',
 //! got no value` / `<nothing>::substr()` symptoms observed in
-//! `qrest -h` when `QorusClientBase.qmod` wraps `Util::…`.
+//! `qrest -h` when `ClientBase.qmod` wraps `Util::…`.
 //!
 //! Returns an empty string for callers with no module context
 //! (script-context compile, compile-all test paths) — those can't
@@ -30409,8 +30416,8 @@ static bool applyAOTModernSourceDefault(QoreParseOptions& po,
 //!
 //! Batch mode can compile unrelated directories into one output dir and
 //! later register subsets through generated aggregators.  Basename-only
-//! identities are therefore unsafe: `lib/qorus.ql` and `bin/qorus.qr`
-//! both used to emit `qorus.qo` plus `qore_qorus_qorus_*` symbols, so one
+//! identities are therefore unsafe: `lib/app.ql` and `bin/app.qr`
+//! both used to emit `app.qo` plus `qore_app_app_*` symbols, so one
 //! fragment silently replaced the other.  Use the canonical source path
 //! instead; callers that generate aggregators (qcc's get_batch_object_path(),
 //! QORE_QCC_SOURCE_ID() in cmake/QoreMacros.cmake) must use this same rule.
@@ -31983,8 +31990,9 @@ bool QoreAOT::compileModule(const char* source_text, int source_len,
 
     // Step 5: Emit PIC object file. In compile_only (.qo) mode the object
     // file IS the final artifact; otherwise it's an intermediate that gets
-    // linked into a .so.
-    std::string obj_path = compile_only ? output_path : (output_path + ".o");
+    // linked into a .so (or kept as a .o for cross-compilation).
+    std::string obj_path = compile_only ? output_path
+        : (target_triple ? aotCrossObjectPath(output_path) : (output_path + ".o"));
     if (!emitObjectFile(*module, obj_path, error, opt_level, target_triple, split_codegen)) {
         return false;
     }
@@ -32518,8 +32526,9 @@ bool QoreAOT::compileSeparatedModule(const char* dir_path,
 
         // Step 11: Emit PIC object file. In compile_only (.qo) mode the
         // object file IS the final artifact; otherwise it's an intermediate
-        // that gets linked into a .so.
-        std::string obj_path = compile_only ? output_path : (output_path + ".o");
+        // that gets linked into a .so (or kept as a .o for cross-compilation).
+        std::string obj_path = compile_only ? output_path
+            : (target_triple ? aotCrossObjectPath(output_path) : (output_path + ".o"));
         if (!emitObjectFile(*module, obj_path, error, opt_level, target_triple, split_codegen)) {
             return false;
         }
@@ -33232,7 +33241,7 @@ static bool emitScriptQoFromParsedProgram(QoreProgram* qpgm,
 // Phase 4 slice 10i: batch-compile N sources sharing one parse cycle.
 // Phase 4 slice 11a: preload a list of Qore modules into the given
 // program before parsing.  Mirrors the runtime-load pattern used by
-// Qorus binaries (qctl_main.cpp `req_modules[]`) — types from these
+// embedded applications — types from these
 // modules become visible to the parser so sources that reference
 // them without `%requires` directives compile cleanly.
 static bool loadRequireModules(QoreProgram* pgm,
@@ -33281,7 +33290,7 @@ private:
 // Phase 4 slice 11b: parse a list of stub files into the given
 // program before target parsing.  Stubs declare namespaces,
 // typedefs, and constants that the host synthesizes in C++ at
-// runtime (e.g. `QNS = new QoreNamespace("Qorus")` +
+// runtime (e.g. `QNS = new QoreNamespace("App")` +
 // `init_omqlib_functions(*QNS)` in `qctl_main.cpp`); mirroring them
 // as Qore source lets the parser resolve bareword references.
 // Stubs are NOT emitted as `.qo`s — the per-file fragment filter
@@ -33328,7 +33337,7 @@ static bool parseStubFiles(QoreProgram* pgm,
 
 // Phase 4 slice 11f: translate a `PO_*` flag name into its numeric
 // value.  Returns true when @p name matches a known flag; @p out is
-// set to the numeric value.  Covers the subset Qorus AOT needs; add
+// set to the numeric value.  Covers the subset used in AOT builds; add
 // entries here as new names become load-bearing.
 static bool resolveParseOptionFlag(const std::string& name,
         QoreParseOptions& out) {
@@ -33339,7 +33348,7 @@ static bool resolveParseOptionFlag(const std::string& name,
         // Broad bundles.
         {"PO_MODERN",                     PO_MODERN},
         {"PO_NEW_STYLE",                  PO_NEW_STYLE},
-        // Individual flags Qorus uses (QORUS_PARSE_OPTIONS + the
+        // Individual flags used by a host (its defaults and the
         // initial `new QoreProgram(po)` set in each main.cpp).
         {"PO_REQUIRE_OUR",                PO_REQUIRE_OUR},
         {"PO_REQUIRE_PROTOTYPES",         PO_REQUIRE_PROTOTYPES},
@@ -34799,7 +34808,7 @@ bool QoreAOT::compileScriptFilesBatch(
         }
     } else {
         // A one-shot nonblocking jobserver read can permanently starve the
-        // long-pole batch: QORUS_CORE_MAIN commonly finishes parsing while
+        // long-pole batch: the largest group commonly finishes parsing while
         // several short groups hold every spare token, then those groups exit
         // while core continues serially. The coordinator keeps one worker
         // productive under the process's implicit make slot and admits new
@@ -35220,7 +35229,7 @@ static bool compileScriptAggregateImpl(
         // slot maps, init descriptors, statement locations, and debug IR. The
         // aggregate register deliberately passes an empty native function table,
         // so serializing a second copy of those sections here can never be used
-        // for registration. In Qorus that redundant copy dominates both the
+        // for registration. In a large build that redundant copy dominates both the
         // aggregate object (hundreds of MiB) and every interim aggregate rebuild.
         // Keep the complete legacy payload for standalone aggregates and for
         // explicit embedded-source output.

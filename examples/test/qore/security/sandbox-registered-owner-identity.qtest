@@ -18,18 +18,69 @@
     about that.
 */
 
+#! what conversion_code() has seen
+class ConversionLog {
+    public {
+        #! the number of its runs
+        static int runs = 0;
+
+        #! if another thread found the lock of the changes through weak references held while it ran
+        static bool locked = False;
+    }
+}
+
+#! the initializer of a member of Converted, which runs when a list of plain hashes is converted
+int sub conversion_code() {
+    ++ConversionLog::runs;
+    Counter done(1);
+    background sub () {
+        on_exit done.dec();
+        # debug-builtin-guard: the test case is skipped without the library's debugging functions
+        if (call_function("dbg_weak_write_lock_busy")) {
+            ConversionLog::locked = True;
+        }
+    }();
+    done.waitForZero();
+    return 7;
+}
+
+#! a plain hash in a list becomes one of this type by running code
+hashdecl Converted {
+    int a;
+    int n = conversion_code();
+}
+
+#! returns a list with a plain hash, which is converted when it is stored
+list<auto> sub plain_list(int a) {
+    hash<auto> h = {"a": a};
+    list<auto> l = (h,);
+    return l;
+}
+
 #! a host object whose members hold containers
 class HostRec {
     public {
         hash<auto> hv = {"a": 1, "sub": {"x": 1, "l": (1, "s")}};
         list<auto> lv = (1, {"k": 1}, (1, 2));
         hash<string, int> th = {"a": 1};
+        hash<string, list<hash<Converted>>> ch;
+        list<list<hash<Converted>>> cl;
         auto v;
     }
 
     #! writes of the class's own code
     selfKey(string k, auto x) { hv{k} = x; }
     selfPush(auto x) { push lv, x; }
+
+    #! writes of the object's own update
+    updateKey(string k, auto x) { SandboxManager::updateSharedObject(self, sub () { hv{k} = x; }); }
+    updatePush(auto x) { SandboxManager::updateSharedObject(self, sub () { push lv, x; }); }
+    updateRemove(string k) { SandboxManager::updateSharedObject(self, sub () { remove hv{k}; }); }
+    updateValue(auto x) { SandboxManager::updateSharedObject(self, sub () { v = x; }); }
+    updateTyped(string k, auto x) { SandboxManager::updateSharedObject(self, sub () { th{k} = x; }); }
+    updateConverted(string k, auto x) { SandboxManager::updateSharedObject(self, sub () { ch{k} = x; }); }
+    updateConvertedPush(auto x) { SandboxManager::updateSharedObject(self, sub () { push cl, x; }); }
+    updateHeld(auto x) { SandboxManager::updateSharedObject(self, sub () { hv.o.v = x; }); }
 }
 
 #! an object whose public members another sandbox can write, but not store its code or objects in, if \a rule is set
@@ -90,6 +141,12 @@ class SandboxRegisteredOwnerIdentityTest inherits QUnit::Test {
         addTestCase("writes of code that a sandbox governs", \governedTest());
         addTestCase("writes of code that a sandbox governs in nested containers", \governedNestedTest());
         addTestCase("writes of the owner and through weak references at once", \twoThreadTest());
+        addTestCase("a removal of the owner while a change through a weak reference waits", \lockedRemovalTest());
+        addTestCase("the writes of the owner that take the lock", \lockedWriteTest());
+        addTestCase("the lock is given back", \lockReleaseTest());
+        addTestCase("a write in an update whose conversion runs code", \conversionCodeTest());
+        addTestCase("a change of the owner made before a change through a weak reference is committed",
+            \changedMeanwhileTest());
         addTestCase("a change through a weak reference while the owner's write waits", \raceTest());
         addTestCase("a governed write while the contents of the object are pending", \pendingWriteTest());
         addTestCase("a write of the owner while a change through a weak reference waits",
@@ -104,6 +161,12 @@ class SandboxRegisteredOwnerIdentityTest inherits QUnit::Test {
             SandboxManager::checkProcessWideRegistrationOf(sprintf("q9052-%d", ++reg_id), o);
             assertTrue(SandboxManager::isRegisteredObject(o));
         }
+    }
+
+    #! registers an object that is also shared, as an update scope is only for a shared object
+    private registerShared(object o) {
+        SandboxManager::shareObject(o);
+        register(True, o);
     }
 
     hashMemberTest(bool reg) {
@@ -483,6 +546,325 @@ class SandboxRegisteredOwnerIdentityTest inherits QUnit::Test {
         r.hv.last = 1;
         assertEq(1, w.last);
         assertEq(r.hv, w);
+    }
+
+    #! makes \a change in another thread, which is held at \a point with the lock of the changes through weak references
+    /** @param point the point of dbg_hold_locked_change()
+        @param change the change of the owner
+        @param weak a change through a weak reference to the container, which waits for the lock before the owner's
+        change goes on, and references and copies the container after it
+
+        @return \c held: if the change was held; \c busy: if it had the lock then; \c weak_held: if the other change
+        waited for it; \c errs: the exceptions of the threads
+    */
+    private hash<auto> holdChange(string point, code change, *code weak) {
+        Counter reached(1);
+        Counter release(1);
+        Counter done(1);
+        bool held = True;
+        bool weak_held = exists weak;
+        list<string> errs = ();
+        code run = sub (code c, Counter r, Counter d, code not_held) {
+            on_exit d.dec();
+            on_exit {
+                # debug-builtin-guard: the test cases are skipped without the library's debugging functions
+                if (call_function("dbg_hold_locked_change_disarm")) {
+                    not_held();
+                    r.dec();
+                }
+            }
+            try {
+                c();
+            } catch (hash<ExceptionInfo> ex) {
+                push errs, ex.err + ": " + ex.desc;
+            }
+        };
+        # debug-builtin-guard: the test cases are skipped without the library's debugging functions
+        call_function("dbg_hold_locked_change", point, reached, release);
+        background run(change, reached, done, sub () { held = False; });
+        reached.waitForZero();
+        # debug-builtin-guard: the test cases are skipped without the library's debugging functions
+        bool busy = call_function("dbg_weak_write_lock_busy");
+        Counter weak_reached(1);
+        Counter weak_release(1);
+        Counter weak_done(1);
+        if (held && weak) {
+            # debug-builtin-guard: the test cases are skipped without the library's debugging functions
+            call_function("dbg_hold_locked_change", "copy", weak_reached, weak_release);
+            background run(weak, weak_reached, weak_done, sub () { weak_held = False; });
+            weak_reached.waitForZero();
+        } else {
+            weak_held = False;
+            weak_done.dec();
+        }
+        release.dec();
+        done.waitForZero();
+        weak_release.dec();
+        weak_done.waitForZero();
+        return {"held": held, "busy": busy, "weak_held": weak_held, "errs": errs};
+    }
+
+    #! the owner has read the reference count of its container when another thread is about to change it
+    /** The other thread copies the container after the whole removal, so neither change is lost, and the weak reference
+        still designates the container of the owner
+    */
+    lockedRemovalTest() {
+        if (!Option::HAVE_LIBRARY_DEBUGGING) {
+            testSkip("the debug hooks are only available in debug builds");
+        }
+        hash<auto> all = {"held": True, "busy": True, "weak_held": True, "errs": ()};
+        HostRec r();
+        registerShared(r);
+        r.hv = {"a": 1, "b": "s", "c": 3, "d": 4, "e": 5, "sub": {"x": 1, "y": "s"}};
+        r.lv = (1, "s", 3, 4, 5, 6);
+        {
+            hash<auto> w := r.hv;
+            assertEq(all, holdChange("hash", sub () { remove r.hv.a; }, sub () { w.n1 = "n"; }), "remove");
+            # the other thread comes before the owner has read the reference count
+            r.hv.before = 1;
+            assertEq(all, holdChange("member", sub () { remove r.hv.before; }, sub () { w.n1 = "m"; }), "member");
+            assertFalse(r.hv.hasKey("before"));
+            assertEq("m", r.hv.n1);
+            w.n1 = "n";
+            assertEq(all, holdChange("hash", sub () { delete r.hv.b; }, sub () { w.n2 = "n"; }), "delete");
+            assertEq(all, holdChange("hash", sub () { remove r.hv.("c", "d"); }, sub () { w.n3 = "n"; }), "slice");
+            assertEq(all, holdChange("hash", sub () { r.updateRemove("e"); }, sub () { remove w.n1; }), "update");
+            assertEq({"sub": {"x": 1, "y": "s"}, "n2": "n", "n3": "n"}, r.hv);
+            assertEq(r.hv, w);
+            r.hv.last = 1;
+            assertEq(1, w.last, "the weak reference designates the owner's hash");
+        }
+        {
+            hash<auto> ws := r.hv.sub;
+            assertEq(all, holdChange("hash", sub () { remove r.hv.sub.x; }, sub () { ws.n = "n"; }), "nested");
+            assertEq({"y": "s", "n": "n"}, r.hv.sub);
+            assertEq(r.hv.sub, ws);
+        }
+        {
+            list<auto> w := r.lv;
+            # the removal of one element keeps the size of the list
+            assertEq(all, holdChange("list", sub () { remove r.lv[0]; }, sub () { w[1] = "n"; }), "element");
+            assertEq((NOTHING, "n", 3, 4, 5, 6), r.lv);
+            assertEq(all, holdChange("list", sub () { remove r.lv[2..3]; }, sub () { w[1] = "m"; }), "range");
+            assertEq((NOTHING, "m", 5, 6), r.lv);
+            assertEq(all, holdChange("list", sub () { remove r.lv[0, 1]; }, sub () { push w, 7; }), "list slice");
+            assertEq((5, 6, 7), r.lv);
+            assertEq(r.lv, w);
+        }
+    }
+
+    #! the writes that are made in place take the lock, and no others
+    lockedWriteTest() {
+        if (!Option::HAVE_LIBRARY_DEBUGGING) {
+            testSkip("the debug hooks are only available in debug builds");
+        }
+        hash<auto> locked = {"held": True, "busy": True, "weak_held": False, "errs": ()};
+        hash<auto> unlocked = locked + {"held": False, "busy": False};
+        HostRec r();
+        registerShared(r);
+        hash<auto> w := r.hv;
+        list<auto> wl := r.lv;
+        assertEq(locked, holdChange("member", sub () { r.updateKey("b", 2); }), "a key in an update");
+        assertEq(2, w.b);
+        assertEq(locked, holdChange("member", sub () { r.updatePush(7); }), "push in an update");
+        assertEq(7, wl.last());
+        assertEq(locked, holdChange("member", sub () { remove r.hv.b; }), "remove");
+        assertFalse(w.hasKey("b"));
+        # a write of code that no sandbox governs is made in a copy, which is committed with the lock
+        assertEq(unlocked, holdChange("member", sub () { r.hv.b = 3; }), "a key");
+        assertEq(3, w.b);
+        # no list or hash in the member
+        r.v = 1;
+        assertEq(unlocked, holdChange("member", sub () { r.updateValue(2); }), "a value");
+        assertEq(2, r.v);
+        # an object that is not registered
+        HostRec o();
+        hash<auto> wo := o.hv;
+        assertEq(unlocked, holdChange("member", sub () { remove o.hv.a; }), "not registered");
+        assertFalse(wo.hasKey("a"));
+    }
+
+    #! the lock is given back when the write fails, and before the lock of an object that the container holds is taken
+    lockReleaseTest() {
+        if (!Option::HAVE_LIBRARY_DEBUGGING) {
+            testSkip("the debug hooks are only available in debug builds");
+        }
+        hash<auto> locked = {"held": True, "busy": True, "weak_held": False, "errs": ()};
+        HostRec r();
+        registerShared(r);
+        r.hv.o = new HostHolder();
+        hash<auto> w := r.hv;
+        hash<auto> wt := r.th;
+        assertThrows("RUNTIME-TYPE-ERROR", \r.updateTyped(), ("b", "x"));
+        assertFalse(lockBusyForOthers(), "a refused value");
+        assertEq({"a": 1}, wt);
+        assertEq(locked, holdChange("member", sub () { r.updateHeld(5); }), "a member of an object in the container");
+        assertEq(5, w.o.v);
+        assertEq(locked, holdChange("member", sub () { remove r.hv.o.v; }), "its removal");
+        assertFalse(exists w.o.v);
+        assertEq(locked, holdChange("member", sub () { remove r.hv.none.none; }), "a path that does not exist");
+        assertFalse(w.hasKey("none"));
+        assertFalse(lockBusyForOthers());
+        assertEq(r.hv, w);
+    }
+
+    #! the code of a conversion runs without the lock, and the value is the same as without a weak reference
+    conversionCodeTest() {
+        if (!Option::HAVE_LIBRARY_DEBUGGING) {
+            testSkip("the debug hooks are only available in debug builds");
+        }
+        ConversionLog::runs = 0;
+        ConversionLog::locked = False;
+        HostRec plain();
+        registerShared(plain);
+        plain.updateConverted("a", plain_list(1));
+        plain.updateConvertedPush(plain_list(2));
+        int runs = ConversionLog::runs;
+        assertEq(2, runs);
+        assertEq(7, plain.ch.a[0].n);
+
+        HostRec r();
+        registerShared(r);
+        r.updateConverted("first", plain_list(0));
+        r.updateConvertedPush(plain_list(0));
+        ConversionLog::runs = 0;
+        hash<string, list<hash<Converted>>> w := r.ch;
+        list<list<hash<Converted>>> wl := r.cl;
+        r.updateConverted("a", plain_list(1));
+        assertFalse(lockBusyForOthers(), "a key");
+        r.updateConvertedPush(plain_list(2));
+        assertFalse(lockBusyForOthers(), "push");
+        assertFalse(ConversionLog::locked, "the lock is not held while the code runs");
+        assertEq(runs, ConversionLog::runs);
+        assertEq(plain.ch.a, r.ch.a);
+        assertEq(plain.cl[0], r.cl[1]);
+        assertEq("list<hash<Converted>>", r.ch.a.fullType());
+        assertEq("list<hash<Converted>>", r.cl[1].fullType());
+        # the owner's containers are still those that the weak references designate
+        assertEq(r.ch, w);
+        assertEq(r.cl, wl);
+        r.updateConverted("b", plain_list(3));
+        assertEq(3, w.b[0].a);
+        r.updateConvertedPush(plain_list(4));
+        assertEq(4, wl[2][0].a);
+    }
+
+    #! a change through a weak reference that was computed before the owner's change is refused, and not lost silently
+    changedMeanwhileTest() {
+        if (!Option::HAVE_LIBRARY_DEBUGGING) {
+            testSkip("the debug hooks are only available in debug builds");
+        }
+        HostRec r();
+        registerShared(r);
+        r.hv = {"a": 1, "b": 2, "c": "s", "sub": {"x": 1, "y": "s"}};
+        # the owner has a copy after its change, as the other change holds the container: the weak references are taken
+        # again each time
+        hash<auto> w := r.hv;
+        assertEq("SANDBOX-REGISTRATION-ERROR", commitAfter(sub () { remove r.hv.a; }, sub () { w.n = 1; }), "remove");
+        assertEq({"b": 2, "c": "s", "sub": {"x": 1, "y": "s"}}, r.hv);
+        w := r.hv;
+        assertEq("SANDBOX-REGISTRATION-ERROR", commitAfter(sub () { r.updateKey("b", 3); }, sub () { w.n = 1; }),
+            "a key in an update");
+        assertEq({"b": 3, "c": "s", "sub": {"x": 1, "y": "s"}}, r.hv);
+        w := r.hv;
+        assertEq("SANDBOX-REGISTRATION-ERROR", commitAfter(sub () { remove r.hv.sub.x; }, sub () { w.sub.n = 1; }),
+            "a hash in the hash");
+        assertEq({"b": 3, "c": "s", "sub": {"y": "s"}}, r.hv);
+        list<auto> wl := r.lv;
+        int size = wl.size();
+        assertEq("SANDBOX-REGISTRATION-ERROR", commitAfter(sub () { r.updatePush(7); }, sub () { push wl, 8; }),
+            "push in an update");
+        assertEq(7, r.lv.last());
+        assertEq(size + 1, r.lv.size());
+
+        # a change of another container does not refuse it, and neither does a weak reference taken from the member
+        w := r.hv;
+        wl := r.lv;
+        assertEq("", commitAfter(sub () { r.updatePush(9); }, sub () { w.n = 1; }), "another member");
+        assertEq(1, r.hv.n);
+        assertEq(9, r.lv.last());
+        assertEq("", commitAfter(sub () { hash<auto> w2 := r.hv; }, sub () { w.n = 2; }), "a weak reference");
+        assertEq(2, r.hv.n);
+        assertEq(r.hv, w);
+        assertEq(r.lv, wl);
+
+        # the owner's change goes through the container that it changes, and is not refused for its own copy of it
+        {
+            HostRec own();
+            registerShared(own);
+            HostHolder back();
+            back.v = own;
+            own.hv.back = back;
+            on_exit remove own.hv.back;
+            hash<auto> wown := own.hv;
+            remove wown.back.v.hv.a;
+            assertFalse(own.hv.hasKey("a"));
+            assertEq({"x": 1, "l": (1, "s")}, own.hv.sub);
+        }
+
+        # the owner's change is reached through a weak reference to a container that holds the object
+        HostRec o();
+        SandboxManager::shareObject(o);
+        r.hv.o = o;
+        assertTrue(SandboxManager::isRegisteredObject(o));
+        hash<auto> wo := o.hv;
+        assertEq("SANDBOX-REGISTRATION-ERROR", commitAfter(sub () { remove w.o.hv.a; }, sub () { wo.n = 1; }),
+            "through a weak reference");
+        assertEq({"sub": {"x": 1, "l": (1, "s")}}, o.hv);
+        # without another change, it is made in place
+        wo := o.hv;
+        remove w.o.hv.sub.x;
+        assertEq({"sub": {"l": (1, "s")}}, o.hv);
+        assertEq(o.hv, wo);
+    }
+
+    #! makes \a weak, with \a change made in another thread before it is committed; returns the error of \a weak or ""
+    private string commitAfter(code change, code weak) {
+        string owner_err;
+        bool run;
+        # debug-builtin-guard: the test case is skipped without the library's debugging functions
+        call_function("dbg_registered_write_commit_hook", sub () {
+            # once: a change through the weak reference that is made again commits
+            if (run) {
+                return;
+            }
+            run = True;
+            Counter done(1);
+            background sub () {
+                on_exit done.dec();
+                try {
+                    change();
+                } catch (hash<ExceptionInfo> ex) {
+                    owner_err = ex.err + ": " + ex.desc;
+                }
+            }();
+            done.waitForZero();
+        });
+        # debug-builtin-guard: the test case is skipped without the library's debugging functions
+        on_exit call_function("dbg_registered_write_commit_hook");
+        string err = "";
+        try {
+            weak();
+        } catch (hash<ExceptionInfo> ex) {
+            err = ex.err;
+            assertRegex("changed meanwhile", ex.desc);
+        }
+        assertTrue(run, "the hook was called");
+        assertNothing(owner_err);
+        return err;
+    }
+
+    #! returns True if a thread holds the lock of the changes through weak references, as another thread sees it
+    private bool lockBusyForOthers() {
+        bool rv;
+        Counter done(1);
+        background sub () {
+            on_exit done.dec();
+            # debug-builtin-guard: the test cases are skipped without the library's debugging functions
+            rv = call_function("dbg_weak_write_lock_busy");
+        }();
+        done.waitForZero();
+        return rv;
     }
 
     #! makes a write, again when it is refused as the contents were changed meanwhile

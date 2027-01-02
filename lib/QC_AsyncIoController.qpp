@@ -1343,7 +1343,7 @@ static *LoggerInterfaceBase AsyncIoController::getLogger() {
     dropped.
 
     @par Module Code and Restricted Callers
-    Module code that runs for a caller that may not control threads (a Qorus service, for example, has
+    Module code that runs for a caller that may not control threads (a plugin of a host application, for example, has
     @ref Qore::PO_NO_THREAD_CONTROL "PO_NO_THREAD_CONTROL") can schedule only its own code: code of a %Program that
     allows what the caller may not.  The caller's own code (a closure, or a method that a class of the caller
     overrides) is refused with \c INVALID-FUNCTION-ACCESS, whose description gives the reason, for example <em>the
@@ -1405,7 +1405,7 @@ static int AsyncIoController::addTimer(date deadline, auto user_data)
     crossed the worker claim point just as the owning object is being destroyed.
 
     @par Module Code and Restricted Callers
-    Module code that runs for a caller that may not control threads (a Qorus service, for example, has
+    Module code that runs for a caller that may not control threads (a plugin of a host application, for example, has
     @ref Qore::PO_NO_THREAD_CONTROL "PO_NO_THREAD_CONTROL") can schedule only its own code: code of a %Program that
     allows what the caller may not.  The caller's own code (a closure, or a method that a class of the caller
     overrides) is refused with \c INVALID-FUNCTION-ACCESS, whose description gives the reason, for example <em>the
@@ -1631,7 +1631,7 @@ static int AsyncIoController::addTimerDelay(timeout delay, auto udata, string ow
     #6245</a>.
 
     @par Module Code and Restricted Callers
-    Module code that runs for an application with restrictions (a Qorus service, for example) can moreover cancel
+    Module code that runs for an application with restrictions (a plugin of a host, for example) can moreover cancel
     only the timers that module code added for the same application, the first %Program in the chain of callers that
     is not a module, so a restricted caller cannot use module code to cancel timers of other applications or of the
     host; see @ref MODULE_OWNED
@@ -1714,7 +1714,7 @@ static nothing AsyncIoController::setTimerCallback(*code callback) [dom=NETWORK,
     waited for before the next module is deleted; see @ref asynciocontroller_module_cleanup
 
     @par Module Code and Restricted Callers
-    Module code that runs for a caller that may not control threads (a Qorus service, for example, has
+    Module code that runs for a caller that may not control threads (a plugin of a host application, for example, has
     @ref Qore::PO_NO_THREAD_CONTROL "PO_NO_THREAD_CONTROL") can submit only its own code: code of a %Program that
     allows what the caller may not.  The caller's own code (a closure, or a method that a class of the caller
     overrides) is refused with \c INVALID-FUNCTION-ACCESS, whose description gives the reason, for example <em>the

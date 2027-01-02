@@ -1,6 +1,8 @@
 # Repository Guidelines
 
 ## Project Structure & Module Organization
+- Start with [the contributor guide](DEVELOPING.md) and [design references by task](design/README.md).
+- Check [design and packaging impact](DEVELOPING.md#check-design-and-packaging-impact) before submitting changes.
 - `include/` and `lib/` contain the core C++ headers and implementation of the Qore runtime.
 - `qlib/` holds standard Qore modules (`.qm`, `.qc`) shipped with the language.
 - `modules/` contains optional/binary modules (built separately from the core).

@@ -140,8 +140,8 @@ abstract string AbstractLineIterator::getValue();
     the quote character.
 
     @param separator the separator string; if the separator string is not found in the string to split, then a list with
-    only one element containing the entire string argument is returned'; if this string has a different
-    @ref character_encoding "character encoding" than \a str, then it will be converted to <em>str</em>'s
+    only one element containing the entire line is returned; if this string has a different
+    @ref character_encoding "character encoding" than the current line, then it will be converted to the line's
     @ref character_encoding "character encoding"
     @param quote the quote character
     @param line_separator the end of line string to be readded in case of a field split between lines, if the
@@ -163,9 +163,10 @@ if (it.next()) {
 }
     @endcode
 
+    @throw INVALID-ITERATOR the iterator is not pointing at a valid element
     @throw ENCODING-CONVERSION-ERROR this exception could be thrown if the string arguments have different
     @ref character_encoding "character encodings" and an error occurs during encoding conversion
-    @throw SPLIT-ERROR field missing closing quote character; extra text following quoted field
+    @throw SPLIT-ERROR field missing closing quote character; extra text following quoted field; iterator value is not a string
 
     @since
     - %Qore 0.9.8 added this method

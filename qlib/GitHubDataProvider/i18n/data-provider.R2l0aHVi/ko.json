@@ -360,8 +360,8 @@
           "message": "저장소를 소유한 사용자 또는 조직"
         },
         "app.R2l0aHVi.action.cmVwb3MtZ2V0.option.b3duZXI.desc": {
-          "source": "The account the repository belongs to - a user or an organization.\n\nFor `qoretechnologies/qorus` this is `qoretechnologies`.",
-          "message": "저장소가 속한 계정(사용자 또는 조직)입니다.\n\n`qoretechnologies/qorus`의 경우 `qoretechnologies`입니다."
+          "source": "The account the repository belongs to - a user or an organization.\n\nFor `qoretechnologies/qore` this is `qoretechnologies`.",
+          "message": "저장소가 속한 계정(사용자 또는 조직)입니다.\n\n`qoretechnologies/qore`의 경우 `qoretechnologies`입니다."
         },
         "app.R2l0aHVi.action.cmVwb3MtZ2V0.option.cmVwbw.display_name": {
           "source": "Repository",
@@ -372,8 +372,8 @@
           "message": "소유자를 제외한 저장소 이름"
         },
         "app.R2l0aHVi.action.cmVwb3MtZ2V0.option.cmVwbw.desc": {
-          "source": "The repository name on its own, **not** `owner/name`.\n\nFor `qoretechnologies/qorus` this is `qorus`.",
-          "message": "`owner/name`이(가) **아닌** 독립된 저장소 이름입니다.\n\n`qoretechnologies/qorus`의 경우 `qorus`입니다."
+          "source": "The repository name on its own, **not** `owner/name`.\n\nFor `qoretechnologies/qore` this is `qore`.",
+          "message": "`owner/name`이(가) **아닌** 독립된 저장소 이름입니다.\n\n`qoretechnologies/qore`의 경우 `qore`입니다."
         },
         "app.R2l0aHVi.action.cmVwb3MtdXBkYXRl.display_name": {
           "source": "Update repository",
@@ -396,8 +396,8 @@
           "message": "저장소를 소유한 사용자 또는 조직"
         },
         "app.R2l0aHVi.action.cmVwb3MtdXBkYXRl.option.b3duZXI.desc": {
-          "source": "The account the repository belongs to - a user or an organization.\n\nFor `qoretechnologies/qorus` this is `qoretechnologies`.",
-          "message": "저장소가 속한 계정(사용자 또는 조직)입니다.\n\n`qoretechnologies/qorus`의 경우 `qoretechnologies`입니다."
+          "source": "The account the repository belongs to - a user or an organization.\n\nFor `qoretechnologies/qore` this is `qoretechnologies`.",
+          "message": "저장소가 속한 계정(사용자 또는 조직)입니다.\n\n`qoretechnologies/qore`의 경우 `qoretechnologies`입니다."
         },
         "app.R2l0aHVi.action.cmVwb3MtdXBkYXRl.option.cmVwbw.display_name": {
           "source": "Repository",
@@ -408,8 +408,8 @@
           "message": "소유자를 제외한 저장소 이름"
         },
         "app.R2l0aHVi.action.cmVwb3MtdXBkYXRl.option.cmVwbw.desc": {
-          "source": "The repository name on its own, **not** `owner/name`.\n\nFor `qoretechnologies/qorus` this is `qorus`.",
-          "message": "`owner/name`이(가) **아닌** 독립된 저장소 이름입니다.\n\n`qoretechnologies/qorus`의 경우 `qorus`입니다."
+          "source": "The repository name on its own, **not** `owner/name`.\n\nFor `qoretechnologies/qore` this is `qore`.",
+          "message": "`owner/name`이(가) **아닌** 독립된 저장소 이름입니다.\n\n`qoretechnologies/qore`의 경우 `qore`입니다."
         },
         "app.R2l0aHVi.action.cmVwb3MtdXBkYXRl.option.bmFtZQ.display_name": {
           "source": "Name",
@@ -1080,8 +1080,8 @@
           "message": "저장소를 소유한 사용자 또는 조직"
         },
         "app.R2l0aHVi.action.cmVwb3MtZGVsZXRl.option.b3duZXI.desc": {
-          "source": "The account the repository belongs to - a user or an organization.\n\nFor `qoretechnologies/qorus` this is `qoretechnologies`.",
-          "message": "저장소가 속한 계정(사용자 또는 조직)입니다.\n\n`qoretechnologies/qorus`의 경우 `qoretechnologies`입니다."
+          "source": "The account the repository belongs to - a user or an organization.\n\nFor `qoretechnologies/qore` this is `qoretechnologies`.",
+          "message": "저장소가 속한 계정(사용자 또는 조직)입니다.\n\n`qoretechnologies/qore`의 경우 `qoretechnologies`입니다."
         },
         "app.R2l0aHVi.action.cmVwb3MtZGVsZXRl.option.cmVwbw.display_name": {
           "source": "Repository",
@@ -1092,8 +1092,8 @@
           "message": "소유자를 제외한 저장소 이름"
         },
         "app.R2l0aHVi.action.cmVwb3MtZGVsZXRl.option.cmVwbw.desc": {
-          "source": "The repository name on its own, **not** `owner/name`.\n\nFor `qoretechnologies/qorus` this is `qorus`.",
-          "message": "`owner/name`이(가) **아닌** 독립된 저장소 이름입니다.\n\n`qoretechnologies/qorus`의 경우 `qorus`입니다."
+          "source": "The repository name on its own, **not** `owner/name`.\n\nFor `qoretechnologies/qore` this is `qore`.",
+          "message": "`owner/name`이(가) **아닌** 독립된 저장소 이름입니다.\n\n`qoretechnologies/qore`의 경우 `qore`입니다."
         },
         "app.R2l0aHVi.action.cmVwb3MtbGlzdC1mb3ItYXV0aGVudGljYXRlZC11c2Vy.display_name": {
           "source": "List my repositories",
@@ -1292,8 +1292,8 @@
           "message": "저장소를 소유한 사용자 또는 조직"
         },
         "app.R2l0aHVi.action.cmVwb3MtbGlzdC1mb3ItdXNlcg.option.dXNlcm5hbWU.desc": {
-          "source": "The account the repository belongs to - a user or an organization.\n\nFor `qoretechnologies/qorus` this is `qoretechnologies`.",
-          "message": "저장소가 속한 계정(사용자 또는 조직)입니다.\n\n`qoretechnologies/qorus`의 경우 `qoretechnologies`입니다."
+          "source": "The account the repository belongs to - a user or an organization.\n\nFor `qoretechnologies/qore` this is `qoretechnologies`.",
+          "message": "저장소가 속한 계정(사용자 또는 조직)입니다.\n\n`qoretechnologies/qore`의 경우 `qoretechnologies`입니다."
         },
         "app.R2l0aHVi.action.cmVwb3MtbGlzdC1mb3ItdXNlcg.option.dHlwZQ.display_name": {
           "source": "Type",
@@ -2284,8 +2284,8 @@
           "message": "저장소를 소유한 사용자 또는 조직"
         },
         "app.R2l0aHVi.action.cmVwb3MtbGlzdC1jb250cmlidXRvcnM.option.b3duZXI.desc": {
-          "source": "The account the repository belongs to - a user or an organization.\n\nFor `qoretechnologies/qorus` this is `qoretechnologies`.",
-          "message": "저장소가 속한 계정(사용자 또는 조직)입니다.\n\n`qoretechnologies/qorus`의 경우 `qoretechnologies`입니다."
+          "source": "The account the repository belongs to - a user or an organization.\n\nFor `qoretechnologies/qore` this is `qoretechnologies`.",
+          "message": "저장소가 속한 계정(사용자 또는 조직)입니다.\n\n`qoretechnologies/qore`의 경우 `qoretechnologies`입니다."
         },
         "app.R2l0aHVi.action.cmVwb3MtbGlzdC1jb250cmlidXRvcnM.option.cmVwbw.display_name": {
           "source": "Repository",
@@ -2296,8 +2296,8 @@
           "message": "소유자를 제외한 저장소 이름"
         },
         "app.R2l0aHVi.action.cmVwb3MtbGlzdC1jb250cmlidXRvcnM.option.cmVwbw.desc": {
-          "source": "The repository name on its own, **not** `owner/name`.\n\nFor `qoretechnologies/qorus` this is `qorus`.",
-          "message": "`owner/name`이(가) **아닌** 독립된 저장소 이름입니다.\n\n`qoretechnologies/qorus`의 경우 `qorus`입니다."
+          "source": "The repository name on its own, **not** `owner/name`.\n\nFor `qoretechnologies/qore` this is `qore`.",
+          "message": "`owner/name`이(가) **아닌** 독립된 저장소 이름입니다.\n\n`qoretechnologies/qore`의 경우 `qore`입니다."
         },
         "app.R2l0aHVi.action.cmVwb3MtbGlzdC1jb250cmlidXRvcnM.option.YW5vbg.display_name": {
           "source": "Anon",
@@ -2356,8 +2356,8 @@
           "message": "저장소를 소유한 사용자 또는 조직"
         },
         "app.R2l0aHVi.action.cmVwb3MtbGlzdC1jb2xsYWJvcmF0b3Jz.option.b3duZXI.desc": {
-          "source": "The account the repository belongs to - a user or an organization.\n\nFor `qoretechnologies/qorus` this is `qoretechnologies`.",
-          "message": "저장소가 속한 계정(사용자 또는 조직)입니다.\n\n`qoretechnologies/qorus`의 경우 `qoretechnologies`입니다."
+          "source": "The account the repository belongs to - a user or an organization.\n\nFor `qoretechnologies/qore` this is `qoretechnologies`.",
+          "message": "저장소가 속한 계정(사용자 또는 조직)입니다.\n\n`qoretechnologies/qore`의 경우 `qoretechnologies`입니다."
         },
         "app.R2l0aHVi.action.cmVwb3MtbGlzdC1jb2xsYWJvcmF0b3Jz.option.cmVwbw.display_name": {
           "source": "Repository",
@@ -2368,8 +2368,8 @@
           "message": "소유자를 제외한 저장소 이름"
         },
         "app.R2l0aHVi.action.cmVwb3MtbGlzdC1jb2xsYWJvcmF0b3Jz.option.cmVwbw.desc": {
-          "source": "The repository name on its own, **not** `owner/name`.\n\nFor `qoretechnologies/qorus` this is `qorus`.",
-          "message": "`owner/name`이(가) **아닌** 독립된 저장소 이름입니다.\n\n`qoretechnologies/qorus`의 경우 `qorus`입니다."
+          "source": "The repository name on its own, **not** `owner/name`.\n\nFor `qoretechnologies/qore` this is `qore`.",
+          "message": "`owner/name`이(가) **아닌** 독립된 저장소 이름입니다.\n\n`qoretechnologies/qore`의 경우 `qore`입니다."
         },
         "app.R2l0aHVi.action.cmVwb3MtbGlzdC1jb2xsYWJvcmF0b3Jz.option.YWZmaWxpYXRpb24.display_name": {
           "source": "Affiliation",
@@ -2476,8 +2476,8 @@
           "message": "저장소를 소유한 사용자 또는 조직"
         },
         "app.R2l0aHVi.action.cmVwb3MtZ2V0LWNvbnRlbnQ.option.b3duZXI.desc": {
-          "source": "The account the repository belongs to - a user or an organization.\n\nFor `qoretechnologies/qorus` this is `qoretechnologies`.",
-          "message": "저장소가 속한 계정(사용자 또는 조직)입니다.\n\n`qoretechnologies/qorus`의 경우 `qoretechnologies`입니다."
+          "source": "The account the repository belongs to - a user or an organization.\n\nFor `qoretechnologies/qore` this is `qoretechnologies`.",
+          "message": "저장소가 속한 계정(사용자 또는 조직)입니다.\n\n`qoretechnologies/qore`의 경우 `qoretechnologies`입니다."
         },
         "app.R2l0aHVi.action.cmVwb3MtZ2V0LWNvbnRlbnQ.option.cmVwbw.display_name": {
           "source": "Repository",
@@ -2488,8 +2488,8 @@
           "message": "소유자를 제외한 저장소 이름"
         },
         "app.R2l0aHVi.action.cmVwb3MtZ2V0LWNvbnRlbnQ.option.cmVwbw.desc": {
-          "source": "The repository name on its own, **not** `owner/name`.\n\nFor `qoretechnologies/qorus` this is `qorus`.",
-          "message": "`owner/name`이(가) **아닌** 독립된 저장소 이름입니다.\n\n`qoretechnologies/qorus`의 경우 `qorus`입니다."
+          "source": "The repository name on its own, **not** `owner/name`.\n\nFor `qoretechnologies/qore` this is `qore`.",
+          "message": "`owner/name`이(가) **아닌** 독립된 저장소 이름입니다.\n\n`qoretechnologies/qore`의 경우 `qore`입니다."
         },
         "app.R2l0aHVi.action.cmVwb3MtZ2V0LWNvbnRlbnQ.option.cGF0aA.display_name": {
           "source": "Path",
@@ -2536,8 +2536,8 @@
           "message": "저장소를 소유한 사용자 또는 조직"
         },
         "app.R2l0aHVi.action.cmVwb3MtY3JlYXRlLW9yLXVwZGF0ZS1maWxlLWNvbnRlbnRz.option.b3duZXI.desc": {
-          "source": "The account the repository belongs to - a user or an organization.\n\nFor `qoretechnologies/qorus` this is `qoretechnologies`.",
-          "message": "저장소가 속한 계정(사용자 또는 조직)입니다.\n\n`qoretechnologies/qorus`의 경우 `qoretechnologies`입니다."
+          "source": "The account the repository belongs to - a user or an organization.\n\nFor `qoretechnologies/qore` this is `qoretechnologies`.",
+          "message": "저장소가 속한 계정(사용자 또는 조직)입니다.\n\n`qoretechnologies/qore`의 경우 `qoretechnologies`입니다."
         },
         "app.R2l0aHVi.action.cmVwb3MtY3JlYXRlLW9yLXVwZGF0ZS1maWxlLWNvbnRlbnRz.option.cmVwbw.display_name": {
           "source": "Repository",
@@ -2548,8 +2548,8 @@
           "message": "소유자를 제외한 저장소 이름"
         },
         "app.R2l0aHVi.action.cmVwb3MtY3JlYXRlLW9yLXVwZGF0ZS1maWxlLWNvbnRlbnRz.option.cmVwbw.desc": {
-          "source": "The repository name on its own, **not** `owner/name`.\n\nFor `qoretechnologies/qorus` this is `qorus`.",
-          "message": "`owner/name`이(가) **아닌** 독립된 저장소 이름입니다.\n\n`qoretechnologies/qorus`의 경우 `qorus`입니다."
+          "source": "The repository name on its own, **not** `owner/name`.\n\nFor `qoretechnologies/qore` this is `qore`.",
+          "message": "`owner/name`이(가) **아닌** 독립된 저장소 이름입니다.\n\n`qoretechnologies/qore`의 경우 `qore`입니다."
         },
         "app.R2l0aHVi.action.cmVwb3MtY3JlYXRlLW9yLXVwZGF0ZS1maWxlLWNvbnRlbnRz.option.cGF0aA.display_name": {
           "source": "Path",
@@ -2712,8 +2712,8 @@
           "message": "저장소를 소유한 사용자 또는 조직"
         },
         "app.R2l0aHVi.action.cmVwb3MtZGVsZXRlLWZpbGU.option.b3duZXI.desc": {
-          "source": "The account the repository belongs to - a user or an organization.\n\nFor `qoretechnologies/qorus` this is `qoretechnologies`.",
-          "message": "저장소가 속한 계정(사용자 또는 조직)입니다.\n\n`qoretechnologies/qorus`의 경우 `qoretechnologies`입니다."
+          "source": "The account the repository belongs to - a user or an organization.\n\nFor `qoretechnologies/qore` this is `qoretechnologies`.",
+          "message": "저장소가 속한 계정(사용자 또는 조직)입니다.\n\n`qoretechnologies/qore`의 경우 `qoretechnologies`입니다."
         },
         "app.R2l0aHVi.action.cmVwb3MtZGVsZXRlLWZpbGU.option.cmVwbw.display_name": {
           "source": "Repository",
@@ -2724,8 +2724,8 @@
           "message": "소유자를 제외한 저장소 이름"
         },
         "app.R2l0aHVi.action.cmVwb3MtZGVsZXRlLWZpbGU.option.cmVwbw.desc": {
-          "source": "The repository name on its own, **not** `owner/name`.\n\nFor `qoretechnologies/qorus` this is `qorus`.",
-          "message": "`owner/name`이(가) **아닌** 독립된 저장소 이름입니다.\n\n`qoretechnologies/qorus`의 경우 `qorus`입니다."
+          "source": "The repository name on its own, **not** `owner/name`.\n\nFor `qoretechnologies/qore` this is `qore`.",
+          "message": "`owner/name`이(가) **아닌** 독립된 저장소 이름입니다.\n\n`qoretechnologies/qore`의 경우 `qore`입니다."
         },
         "app.R2l0aHVi.action.cmVwb3MtZGVsZXRlLWZpbGU.option.cGF0aA.display_name": {
           "source": "Path",
@@ -2868,8 +2868,8 @@
           "message": "저장소를 소유한 사용자 또는 조직"
         },
         "app.R2l0aHVi.action.aXNzdWVzLWxpc3QtZm9yLXJlcG8.option.b3duZXI.desc": {
-          "source": "The account the repository belongs to - a user or an organization.\n\nFor `qoretechnologies/qorus` this is `qoretechnologies`.",
-          "message": "저장소가 속한 계정(사용자 또는 조직)입니다.\n\n`qoretechnologies/qorus`의 경우 `qoretechnologies`입니다."
+          "source": "The account the repository belongs to - a user or an organization.\n\nFor `qoretechnologies/qore` this is `qoretechnologies`.",
+          "message": "저장소가 속한 계정(사용자 또는 조직)입니다.\n\n`qoretechnologies/qore`의 경우 `qoretechnologies`입니다."
         },
         "app.R2l0aHVi.action.aXNzdWVzLWxpc3QtZm9yLXJlcG8.option.cmVwbw.display_name": {
           "source": "Repository",
@@ -2880,8 +2880,8 @@
           "message": "소유자를 제외한 저장소 이름"
         },
         "app.R2l0aHVi.action.aXNzdWVzLWxpc3QtZm9yLXJlcG8.option.cmVwbw.desc": {
-          "source": "The repository name on its own, **not** `owner/name`.\n\nFor `qoretechnologies/qorus` this is `qorus`.",
-          "message": "`owner/name`이(가) **아닌** 독립된 저장소 이름입니다.\n\n`qoretechnologies/qorus`의 경우 `qorus`입니다."
+          "source": "The repository name on its own, **not** `owner/name`.\n\nFor `qoretechnologies/qore` this is `qore`.",
+          "message": "`owner/name`이(가) **아닌** 독립된 저장소 이름입니다.\n\n`qoretechnologies/qore`의 경우 `qore`입니다."
         },
         "app.R2l0aHVi.action.aXNzdWVzLWxpc3QtZm9yLXJlcG8.option.c3RhdGU.display_name": {
           "source": "State",
@@ -3272,8 +3272,8 @@
           "message": "저장소를 소유한 사용자 또는 조직"
         },
         "app.R2l0aHVi.action.aXNzdWVzLWdldA.option.b3duZXI.desc": {
-          "source": "The account the repository belongs to - a user or an organization.\n\nFor `qoretechnologies/qorus` this is `qoretechnologies`.",
-          "message": "저장소가 속한 계정(사용자 또는 조직)입니다.\n\n`qoretechnologies/qorus`의 경우 `qoretechnologies`입니다."
+          "source": "The account the repository belongs to - a user or an organization.\n\nFor `qoretechnologies/qore` this is `qoretechnologies`.",
+          "message": "저장소가 속한 계정(사용자 또는 조직)입니다.\n\n`qoretechnologies/qore`의 경우 `qoretechnologies`입니다."
         },
         "app.R2l0aHVi.action.aXNzdWVzLWdldA.option.cmVwbw.display_name": {
           "source": "Repository",
@@ -3284,8 +3284,8 @@
           "message": "소유자를 제외한 저장소 이름"
         },
         "app.R2l0aHVi.action.aXNzdWVzLWdldA.option.cmVwbw.desc": {
-          "source": "The repository name on its own, **not** `owner/name`.\n\nFor `qoretechnologies/qorus` this is `qorus`.",
-          "message": "`owner/name`이(가) **아닌** 독립된 저장소 이름입니다.\n\n`qoretechnologies/qorus`의 경우 `qorus`입니다."
+          "source": "The repository name on its own, **not** `owner/name`.\n\nFor `qoretechnologies/qore` this is `qore`.",
+          "message": "`owner/name`이(가) **아닌** 독립된 저장소 이름입니다.\n\n`qoretechnologies/qore`의 경우 `qore`입니다."
         },
         "app.R2l0aHVi.action.aXNzdWVzLWdldA.option.aXNzdWVfbnVtYmVy.display_name": {
           "source": "Issue",
@@ -3320,8 +3320,8 @@
           "message": "저장소를 소유한 사용자 또는 조직"
         },
         "app.R2l0aHVi.action.aXNzdWVzLWNyZWF0ZQ.option.b3duZXI.desc": {
-          "source": "The account the repository belongs to - a user or an organization.\n\nFor `qoretechnologies/qorus` this is `qoretechnologies`.",
-          "message": "저장소가 속한 계정(사용자 또는 조직)입니다.\n\n`qoretechnologies/qorus`의 경우 `qoretechnologies`입니다."
+          "source": "The account the repository belongs to - a user or an organization.\n\nFor `qoretechnologies/qore` this is `qoretechnologies`.",
+          "message": "저장소가 속한 계정(사용자 또는 조직)입니다.\n\n`qoretechnologies/qore`의 경우 `qoretechnologies`입니다."
         },
         "app.R2l0aHVi.action.aXNzdWVzLWNyZWF0ZQ.option.cmVwbw.display_name": {
           "source": "Repository",
@@ -3332,8 +3332,8 @@
           "message": "소유자를 제외한 저장소 이름"
         },
         "app.R2l0aHVi.action.aXNzdWVzLWNyZWF0ZQ.option.cmVwbw.desc": {
-          "source": "The repository name on its own, **not** `owner/name`.\n\nFor `qoretechnologies/qorus` this is `qorus`.",
-          "message": "`owner/name`이(가) **아닌** 독립된 저장소 이름입니다.\n\n`qoretechnologies/qorus`의 경우 `qorus`입니다."
+          "source": "The repository name on its own, **not** `owner/name`.\n\nFor `qoretechnologies/qore` this is `qore`.",
+          "message": "`owner/name`이(가) **아닌** 독립된 저장소 이름입니다.\n\n`qoretechnologies/qore`의 경우 `qore`입니다."
         },
         "app.R2l0aHVi.action.aXNzdWVzLWNyZWF0ZQ.option.dGl0bGU.display_name": {
           "source": "Title",
@@ -3508,8 +3508,8 @@
           "message": "저장소를 소유한 사용자 또는 조직"
         },
         "app.R2l0aHVi.action.aXNzdWVzLXVwZGF0ZQ.option.b3duZXI.desc": {
-          "source": "The account the repository belongs to - a user or an organization.\n\nFor `qoretechnologies/qorus` this is `qoretechnologies`.",
-          "message": "저장소가 속한 계정(사용자 또는 조직)입니다.\n\n`qoretechnologies/qorus`의 경우 `qoretechnologies`입니다."
+          "source": "The account the repository belongs to - a user or an organization.\n\nFor `qoretechnologies/qore` this is `qoretechnologies`.",
+          "message": "저장소가 속한 계정(사용자 또는 조직)입니다.\n\n`qoretechnologies/qore`의 경우 `qoretechnologies`입니다."
         },
         "app.R2l0aHVi.action.aXNzdWVzLXVwZGF0ZQ.option.cmVwbw.display_name": {
           "source": "Repository",
@@ -3520,8 +3520,8 @@
           "message": "소유자를 제외한 저장소 이름"
         },
         "app.R2l0aHVi.action.aXNzdWVzLXVwZGF0ZQ.option.cmVwbw.desc": {
-          "source": "The repository name on its own, **not** `owner/name`.\n\nFor `qoretechnologies/qorus` this is `qorus`.",
-          "message": "`owner/name`이(가) **아닌** 독립된 저장소 이름입니다.\n\n`qoretechnologies/qorus`의 경우 `qorus`입니다."
+          "source": "The repository name on its own, **not** `owner/name`.\n\nFor `qoretechnologies/qore` this is `qore`.",
+          "message": "`owner/name`이(가) **아닌** 독립된 저장소 이름입니다.\n\n`qoretechnologies/qore`의 경우 `qore`입니다."
         },
         "app.R2l0aHVi.action.aXNzdWVzLXVwZGF0ZQ.option.aXNzdWVfbnVtYmVy.display_name": {
           "source": "Issue",
@@ -3964,8 +3964,8 @@
           "message": "저장소를 소유한 사용자 또는 조직"
         },
         "app.R2l0aHVi.action.aXNzdWVzLWFkZC1hc3NpZ25lZXM.option.b3duZXI.desc": {
-          "source": "The account the repository belongs to - a user or an organization.\n\nFor `qoretechnologies/qorus` this is `qoretechnologies`.",
-          "message": "저장소가 속한 계정(사용자 또는 조직)입니다.\n\n`qoretechnologies/qorus`의 경우 `qoretechnologies`입니다."
+          "source": "The account the repository belongs to - a user or an organization.\n\nFor `qoretechnologies/qore` this is `qoretechnologies`.",
+          "message": "저장소가 속한 계정(사용자 또는 조직)입니다.\n\n`qoretechnologies/qore`의 경우 `qoretechnologies`입니다."
         },
         "app.R2l0aHVi.action.aXNzdWVzLWFkZC1hc3NpZ25lZXM.option.cmVwbw.display_name": {
           "source": "Repository",
@@ -3976,8 +3976,8 @@
           "message": "소유자를 제외한 저장소 이름"
         },
         "app.R2l0aHVi.action.aXNzdWVzLWFkZC1hc3NpZ25lZXM.option.cmVwbw.desc": {
-          "source": "The repository name on its own, **not** `owner/name`.\n\nFor `qoretechnologies/qorus` this is `qorus`.",
-          "message": "`owner/name`이(가) **아닌** 독립된 저장소 이름입니다.\n\n`qoretechnologies/qorus`의 경우 `qorus`입니다."
+          "source": "The repository name on its own, **not** `owner/name`.\n\nFor `qoretechnologies/qore` this is `qore`.",
+          "message": "`owner/name`이(가) **아닌** 독립된 저장소 이름입니다.\n\n`qoretechnologies/qore`의 경우 `qore`입니다."
         },
         "app.R2l0aHVi.action.aXNzdWVzLWFkZC1hc3NpZ25lZXM.option.aXNzdWVfbnVtYmVy.display_name": {
           "source": "Issue",
@@ -4084,8 +4084,8 @@
           "message": "저장소를 소유한 사용자 또는 조직"
         },
         "app.R2l0aHVi.action.aXNzdWVzLXJlbW92ZS1hc3NpZ25lZXM.option.b3duZXI.desc": {
-          "source": "The account the repository belongs to - a user or an organization.\n\nFor `qoretechnologies/qorus` this is `qoretechnologies`.",
-          "message": "저장소가 속한 계정(사용자 또는 조직)입니다.\n\n`qoretechnologies/qorus`의 경우 `qoretechnologies`입니다."
+          "source": "The account the repository belongs to - a user or an organization.\n\nFor `qoretechnologies/qore` this is `qoretechnologies`.",
+          "message": "저장소가 속한 계정(사용자 또는 조직)입니다.\n\n`qoretechnologies/qore`의 경우 `qoretechnologies`입니다."
         },
         "app.R2l0aHVi.action.aXNzdWVzLXJlbW92ZS1hc3NpZ25lZXM.option.cmVwbw.display_name": {
           "source": "Repository",
@@ -4096,8 +4096,8 @@
           "message": "소유자를 제외한 저장소 이름"
         },
         "app.R2l0aHVi.action.aXNzdWVzLXJlbW92ZS1hc3NpZ25lZXM.option.cmVwbw.desc": {
-          "source": "The repository name on its own, **not** `owner/name`.\n\nFor `qoretechnologies/qorus` this is `qorus`.",
-          "message": "`owner/name`이(가) **아닌** 독립된 저장소 이름입니다.\n\n`qoretechnologies/qorus`의 경우 `qorus`입니다."
+          "source": "The repository name on its own, **not** `owner/name`.\n\nFor `qoretechnologies/qore` this is `qore`.",
+          "message": "`owner/name`이(가) **아닌** 독립된 저장소 이름입니다.\n\n`qoretechnologies/qore`의 경우 `qore`입니다."
         },
         "app.R2l0aHVi.action.aXNzdWVzLXJlbW92ZS1hc3NpZ25lZXM.option.aXNzdWVfbnVtYmVy.display_name": {
           "source": "Issue",
@@ -4144,8 +4144,8 @@
           "message": "저장소를 소유한 사용자 또는 조직"
         },
         "app.R2l0aHVi.action.aXNzdWVzLWxpc3QtbGFiZWxzLWZvci1yZXBv.option.b3duZXI.desc": {
-          "source": "The account the repository belongs to - a user or an organization.\n\nFor `qoretechnologies/qorus` this is `qoretechnologies`.",
-          "message": "저장소가 속한 계정(사용자 또는 조직)입니다.\n\n`qoretechnologies/qorus`의 경우 `qoretechnologies`입니다."
+          "source": "The account the repository belongs to - a user or an organization.\n\nFor `qoretechnologies/qore` this is `qoretechnologies`.",
+          "message": "저장소가 속한 계정(사용자 또는 조직)입니다.\n\n`qoretechnologies/qore`의 경우 `qoretechnologies`입니다."
         },
         "app.R2l0aHVi.action.aXNzdWVzLWxpc3QtbGFiZWxzLWZvci1yZXBv.option.cmVwbw.display_name": {
           "source": "Repository",
@@ -4156,8 +4156,8 @@
           "message": "소유자를 제외한 저장소 이름"
         },
         "app.R2l0aHVi.action.aXNzdWVzLWxpc3QtbGFiZWxzLWZvci1yZXBv.option.cmVwbw.desc": {
-          "source": "The repository name on its own, **not** `owner/name`.\n\nFor `qoretechnologies/qorus` this is `qorus`.",
-          "message": "`owner/name`이(가) **아닌** 독립된 저장소 이름입니다.\n\n`qoretechnologies/qorus`의 경우 `qorus`입니다."
+          "source": "The repository name on its own, **not** `owner/name`.\n\nFor `qoretechnologies/qore` this is `qore`.",
+          "message": "`owner/name`이(가) **아닌** 독립된 저장소 이름입니다.\n\n`qoretechnologies/qore`의 경우 `qore`입니다."
         },
         "app.R2l0aHVi.action.aXNzdWVzLWxpc3QtbGFiZWxzLWZvci1yZXBv.option.cGVyX3BhZ2U.display_name": {
           "source": "Page size",
@@ -4204,8 +4204,8 @@
           "message": "저장소를 소유한 사용자 또는 조직"
         },
         "app.R2l0aHVi.action.cHVsbHMtbGlzdA.option.b3duZXI.desc": {
-          "source": "The account the repository belongs to - a user or an organization.\n\nFor `qoretechnologies/qorus` this is `qoretechnologies`.",
-          "message": "저장소가 속한 계정(사용자 또는 조직)입니다.\n\n`qoretechnologies/qorus`의 경우 `qoretechnologies`입니다."
+          "source": "The account the repository belongs to - a user or an organization.\n\nFor `qoretechnologies/qore` this is `qoretechnologies`.",
+          "message": "저장소가 속한 계정(사용자 또는 조직)입니다.\n\n`qoretechnologies/qore`의 경우 `qoretechnologies`입니다."
         },
         "app.R2l0aHVi.action.cHVsbHMtbGlzdA.option.cmVwbw.display_name": {
           "source": "Repository",
@@ -4216,8 +4216,8 @@
           "message": "소유자를 제외한 저장소 이름"
         },
         "app.R2l0aHVi.action.cHVsbHMtbGlzdA.option.cmVwbw.desc": {
-          "source": "The repository name on its own, **not** `owner/name`.\n\nFor `qoretechnologies/qorus` this is `qorus`.",
-          "message": "`owner/name`이(가) **아닌** 독립된 저장소 이름입니다.\n\n`qoretechnologies/qorus`의 경우 `qorus`입니다."
+          "source": "The repository name on its own, **not** `owner/name`.\n\nFor `qoretechnologies/qore` this is `qore`.",
+          "message": "`owner/name`이(가) **아닌** 독립된 저장소 이름입니다.\n\n`qoretechnologies/qore`의 경우 `qore`입니다."
         },
         "app.R2l0aHVi.action.cHVsbHMtbGlzdA.option.c3RhdGU.display_name": {
           "source": "State",
@@ -4360,8 +4360,8 @@
           "message": "저장소를 소유한 사용자 또는 조직"
         },
         "app.R2l0aHVi.action.cHVsbHMtZ2V0.option.b3duZXI.desc": {
-          "source": "The account the repository belongs to - a user or an organization.\n\nFor `qoretechnologies/qorus` this is `qoretechnologies`.",
-          "message": "저장소가 속한 계정(사용자 또는 조직)입니다.\n\n`qoretechnologies/qorus`의 경우 `qoretechnologies`입니다."
+          "source": "The account the repository belongs to - a user or an organization.\n\nFor `qoretechnologies/qore` this is `qoretechnologies`.",
+          "message": "저장소가 속한 계정(사용자 또는 조직)입니다.\n\n`qoretechnologies/qore`의 경우 `qoretechnologies`입니다."
         },
         "app.R2l0aHVi.action.cHVsbHMtZ2V0.option.cmVwbw.display_name": {
           "source": "Repository",
@@ -4372,8 +4372,8 @@
           "message": "소유자를 제외한 저장소 이름"
         },
         "app.R2l0aHVi.action.cHVsbHMtZ2V0.option.cmVwbw.desc": {
-          "source": "The repository name on its own, **not** `owner/name`.\n\nFor `qoretechnologies/qorus` this is `qorus`.",
-          "message": "`owner/name`이(가) **아닌** 독립된 저장소 이름입니다.\n\n`qoretechnologies/qorus`의 경우 `qorus`입니다."
+          "source": "The repository name on its own, **not** `owner/name`.\n\nFor `qoretechnologies/qore` this is `qore`.",
+          "message": "`owner/name`이(가) **아닌** 독립된 저장소 이름입니다.\n\n`qoretechnologies/qore`의 경우 `qore`입니다."
         },
         "app.R2l0aHVi.action.cHVsbHMtZ2V0.option.cHVsbF9udW1iZXI.display_name": {
           "source": "Pull request",
@@ -4408,8 +4408,8 @@
           "message": "저장소를 소유한 사용자 또는 조직"
         },
         "app.R2l0aHVi.action.cHVsbHMtY3JlYXRl.option.b3duZXI.desc": {
-          "source": "The account the repository belongs to - a user or an organization.\n\nFor `qoretechnologies/qorus` this is `qoretechnologies`.",
-          "message": "저장소가 속한 계정(사용자 또는 조직)입니다.\n\n`qoretechnologies/qorus`의 경우 `qoretechnologies`입니다."
+          "source": "The account the repository belongs to - a user or an organization.\n\nFor `qoretechnologies/qore` this is `qoretechnologies`.",
+          "message": "저장소가 속한 계정(사용자 또는 조직)입니다.\n\n`qoretechnologies/qore`의 경우 `qoretechnologies`입니다."
         },
         "app.R2l0aHVi.action.cHVsbHMtY3JlYXRl.option.cmVwbw.display_name": {
           "source": "Repository",
@@ -4420,8 +4420,8 @@
           "message": "소유자를 제외한 저장소 이름"
         },
         "app.R2l0aHVi.action.cHVsbHMtY3JlYXRl.option.cmVwbw.desc": {
-          "source": "The repository name on its own, **not** `owner/name`.\n\nFor `qoretechnologies/qorus` this is `qorus`.",
-          "message": "`owner/name`이(가) **아닌** 독립된 저장소 이름입니다.\n\n`qoretechnologies/qorus`의 경우 `qorus`입니다."
+          "source": "The repository name on its own, **not** `owner/name`.\n\nFor `qoretechnologies/qore` this is `qore`.",
+          "message": "`owner/name`이(가) **아닌** 독립된 저장소 이름입니다.\n\n`qoretechnologies/qore`의 경우 `qore`입니다."
         },
         "app.R2l0aHVi.action.cHVsbHMtY3JlYXRl.option.dGl0bGU.display_name": {
           "source": "Title",
@@ -4540,8 +4540,8 @@
           "message": "저장소를 소유한 사용자 또는 조직"
         },
         "app.R2l0aHVi.action.cHVsbHMtdXBkYXRl.option.b3duZXI.desc": {
-          "source": "The account the repository belongs to - a user or an organization.\n\nFor `qoretechnologies/qorus` this is `qoretechnologies`.",
-          "message": "저장소가 속한 계정(사용자 또는 조직)입니다.\n\n`qoretechnologies/qorus`의 경우 `qoretechnologies`입니다."
+          "source": "The account the repository belongs to - a user or an organization.\n\nFor `qoretechnologies/qore` this is `qoretechnologies`.",
+          "message": "저장소가 속한 계정(사용자 또는 조직)입니다.\n\n`qoretechnologies/qore`의 경우 `qoretechnologies`입니다."
         },
         "app.R2l0aHVi.action.cHVsbHMtdXBkYXRl.option.cmVwbw.display_name": {
           "source": "Repository",
@@ -4552,8 +4552,8 @@
           "message": "소유자를 제외한 저장소 이름"
         },
         "app.R2l0aHVi.action.cHVsbHMtdXBkYXRl.option.cmVwbw.desc": {
-          "source": "The repository name on its own, **not** `owner/name`.\n\nFor `qoretechnologies/qorus` this is `qorus`.",
-          "message": "`owner/name`이(가) **아닌** 독립된 저장소 이름입니다.\n\n`qoretechnologies/qorus`의 경우 `qorus`입니다."
+          "source": "The repository name on its own, **not** `owner/name`.\n\nFor `qoretechnologies/qore` this is `qore`.",
+          "message": "`owner/name`이(가) **아닌** 독립된 저장소 이름입니다.\n\n`qoretechnologies/qore`의 경우 `qore`입니다."
         },
         "app.R2l0aHVi.action.cHVsbHMtdXBkYXRl.option.cHVsbF9udW1iZXI.display_name": {
           "source": "Pull request",
@@ -4656,8 +4656,8 @@
           "message": "저장소를 소유한 사용자 또는 조직"
         },
         "app.R2l0aHVi.action.cHVsbHMtbGlzdC1yZXF1ZXN0ZWQtcmV2aWV3ZXJz.option.b3duZXI.desc": {
-          "source": "The account the repository belongs to - a user or an organization.\n\nFor `qoretechnologies/qorus` this is `qoretechnologies`.",
-          "message": "저장소가 속한 계정(사용자 또는 조직)입니다.\n\n`qoretechnologies/qorus`의 경우 `qoretechnologies`입니다."
+          "source": "The account the repository belongs to - a user or an organization.\n\nFor `qoretechnologies/qore` this is `qoretechnologies`.",
+          "message": "저장소가 속한 계정(사용자 또는 조직)입니다.\n\n`qoretechnologies/qore`의 경우 `qoretechnologies`입니다."
         },
         "app.R2l0aHVi.action.cHVsbHMtbGlzdC1yZXF1ZXN0ZWQtcmV2aWV3ZXJz.option.cmVwbw.display_name": {
           "source": "Repository",
@@ -4668,8 +4668,8 @@
           "message": "소유자를 제외한 저장소 이름"
         },
         "app.R2l0aHVi.action.cHVsbHMtbGlzdC1yZXF1ZXN0ZWQtcmV2aWV3ZXJz.option.cmVwbw.desc": {
-          "source": "The repository name on its own, **not** `owner/name`.\n\nFor `qoretechnologies/qorus` this is `qorus`.",
-          "message": "`owner/name`이(가) **아닌** 독립된 저장소 이름입니다.\n\n`qoretechnologies/qorus`의 경우 `qorus`입니다."
+          "source": "The repository name on its own, **not** `owner/name`.\n\nFor `qoretechnologies/qore` this is `qore`.",
+          "message": "`owner/name`이(가) **아닌** 독립된 저장소 이름입니다.\n\n`qoretechnologies/qore`의 경우 `qore`입니다."
         },
         "app.R2l0aHVi.action.cHVsbHMtbGlzdC1yZXF1ZXN0ZWQtcmV2aWV3ZXJz.option.cHVsbF9udW1iZXI.display_name": {
           "source": "Pull request",
@@ -4704,8 +4704,8 @@
           "message": "저장소를 소유한 사용자 또는 조직"
         },
         "app.R2l0aHVi.action.cHVsbHMtcmVxdWVzdC1yZXZpZXdlcnM.option.b3duZXI.desc": {
-          "source": "The account the repository belongs to - a user or an organization.\n\nFor `qoretechnologies/qorus` this is `qoretechnologies`.",
-          "message": "저장소가 속한 계정(사용자 또는 조직)입니다.\n\n`qoretechnologies/qorus`의 경우 `qoretechnologies`입니다."
+          "source": "The account the repository belongs to - a user or an organization.\n\nFor `qoretechnologies/qore` this is `qoretechnologies`.",
+          "message": "저장소가 속한 계정(사용자 또는 조직)입니다.\n\n`qoretechnologies/qore`의 경우 `qoretechnologies`입니다."
         },
         "app.R2l0aHVi.action.cHVsbHMtcmVxdWVzdC1yZXZpZXdlcnM.option.cmVwbw.display_name": {
           "source": "Repository",
@@ -4716,8 +4716,8 @@
           "message": "소유자를 제외한 저장소 이름"
         },
         "app.R2l0aHVi.action.cHVsbHMtcmVxdWVzdC1yZXZpZXdlcnM.option.cmVwbw.desc": {
-          "source": "The repository name on its own, **not** `owner/name`.\n\nFor `qoretechnologies/qorus` this is `qorus`.",
-          "message": "`owner/name`이(가) **아닌** 독립된 저장소 이름입니다.\n\n`qoretechnologies/qorus`의 경우 `qorus`입니다."
+          "source": "The repository name on its own, **not** `owner/name`.\n\nFor `qoretechnologies/qore` this is `qore`.",
+          "message": "`owner/name`이(가) **아닌** 독립된 저장소 이름입니다.\n\n`qoretechnologies/qore`의 경우 `qore`입니다."
         },
         "app.R2l0aHVi.action.cHVsbHMtcmVxdWVzdC1yZXZpZXdlcnM.option.cHVsbF9udW1iZXI.display_name": {
           "source": "Pull request",
@@ -4776,8 +4776,8 @@
           "message": "저장소를 소유한 사용자 또는 조직"
         },
         "app.R2l0aHVi.action.cHVsbHMtcmVtb3ZlLXJlcXVlc3RlZC1yZXZpZXdlcnM.option.b3duZXI.desc": {
-          "source": "The account the repository belongs to - a user or an organization.\n\nFor `qoretechnologies/qorus` this is `qoretechnologies`.",
-          "message": "저장소가 속한 계정(사용자 또는 조직)입니다.\n\n`qoretechnologies/qorus`의 경우 `qoretechnologies`입니다."
+          "source": "The account the repository belongs to - a user or an organization.\n\nFor `qoretechnologies/qore` this is `qoretechnologies`.",
+          "message": "저장소가 속한 계정(사용자 또는 조직)입니다.\n\n`qoretechnologies/qore`의 경우 `qoretechnologies`입니다."
         },
         "app.R2l0aHVi.action.cHVsbHMtcmVtb3ZlLXJlcXVlc3RlZC1yZXZpZXdlcnM.option.cmVwbw.display_name": {
           "source": "Repository",
@@ -4788,8 +4788,8 @@
           "message": "소유자를 제외한 저장소 이름"
         },
         "app.R2l0aHVi.action.cHVsbHMtcmVtb3ZlLXJlcXVlc3RlZC1yZXZpZXdlcnM.option.cmVwbw.desc": {
-          "source": "The repository name on its own, **not** `owner/name`.\n\nFor `qoretechnologies/qorus` this is `qorus`.",
-          "message": "`owner/name`이(가) **아닌** 독립된 저장소 이름입니다.\n\n`qoretechnologies/qorus`의 경우 `qorus`입니다."
+          "source": "The repository name on its own, **not** `owner/name`.\n\nFor `qoretechnologies/qore` this is `qore`.",
+          "message": "`owner/name`이(가) **아닌** 독립된 저장소 이름입니다.\n\n`qoretechnologies/qore`의 경우 `qore`입니다."
         },
         "app.R2l0aHVi.action.cHVsbHMtcmVtb3ZlLXJlcXVlc3RlZC1yZXZpZXdlcnM.option.cHVsbF9udW1iZXI.display_name": {
           "source": "Pull request",
@@ -4848,8 +4848,8 @@
           "message": "저장소를 소유한 사용자 또는 조직"
         },
         "app.R2l0aHVi.action.cmVwb3MtbGlzdC1icmFuY2hlcw.option.b3duZXI.desc": {
-          "source": "The account the repository belongs to - a user or an organization.\n\nFor `qoretechnologies/qorus` this is `qoretechnologies`.",
-          "message": "저장소가 속한 계정(사용자 또는 조직)입니다.\n\n`qoretechnologies/qorus`의 경우 `qoretechnologies`입니다."
+          "source": "The account the repository belongs to - a user or an organization.\n\nFor `qoretechnologies/qore` this is `qoretechnologies`.",
+          "message": "저장소가 속한 계정(사용자 또는 조직)입니다.\n\n`qoretechnologies/qore`의 경우 `qoretechnologies`입니다."
         },
         "app.R2l0aHVi.action.cmVwb3MtbGlzdC1icmFuY2hlcw.option.cmVwbw.display_name": {
           "source": "Repository",
@@ -4860,8 +4860,8 @@
           "message": "소유자를 제외한 저장소 이름"
         },
         "app.R2l0aHVi.action.cmVwb3MtbGlzdC1icmFuY2hlcw.option.cmVwbw.desc": {
-          "source": "The repository name on its own, **not** `owner/name`.\n\nFor `qoretechnologies/qorus` this is `qorus`.",
-          "message": "`owner/name`이(가) **아닌** 독립된 저장소 이름입니다.\n\n`qoretechnologies/qorus`의 경우 `qorus`입니다."
+          "source": "The repository name on its own, **not** `owner/name`.\n\nFor `qoretechnologies/qore` this is `qore`.",
+          "message": "`owner/name`이(가) **아닌** 독립된 저장소 이름입니다.\n\n`qoretechnologies/qore`의 경우 `qore`입니다."
         },
         "app.R2l0aHVi.action.cmVwb3MtbGlzdC1icmFuY2hlcw.option.cHJvdGVjdGVk.display_name": {
           "source": "Protected",
@@ -4920,8 +4920,8 @@
           "message": "저장소를 소유한 사용자 또는 조직"
         },
         "app.R2l0aHVi.action.cmVwb3MtZ2V0LWJyYW5jaA.option.b3duZXI.desc": {
-          "source": "The account the repository belongs to - a user or an organization.\n\nFor `qoretechnologies/qorus` this is `qoretechnologies`.",
-          "message": "저장소가 속한 계정(사용자 또는 조직)입니다.\n\n`qoretechnologies/qorus`의 경우 `qoretechnologies`입니다."
+          "source": "The account the repository belongs to - a user or an organization.\n\nFor `qoretechnologies/qore` this is `qoretechnologies`.",
+          "message": "저장소가 속한 계정(사용자 또는 조직)입니다.\n\n`qoretechnologies/qore`의 경우 `qoretechnologies`입니다."
         },
         "app.R2l0aHVi.action.cmVwb3MtZ2V0LWJyYW5jaA.option.cmVwbw.display_name": {
           "source": "Repository",
@@ -4932,8 +4932,8 @@
           "message": "소유자를 제외한 저장소 이름"
         },
         "app.R2l0aHVi.action.cmVwb3MtZ2V0LWJyYW5jaA.option.cmVwbw.desc": {
-          "source": "The repository name on its own, **not** `owner/name`.\n\nFor `qoretechnologies/qorus` this is `qorus`.",
-          "message": "`owner/name`이(가) **아닌** 독립된 저장소 이름입니다.\n\n`qoretechnologies/qorus`의 경우 `qorus`입니다."
+          "source": "The repository name on its own, **not** `owner/name`.\n\nFor `qoretechnologies/qore` this is `qore`.",
+          "message": "`owner/name`이(가) **아닌** 독립된 저장소 이름입니다.\n\n`qoretechnologies/qore`의 경우 `qore`입니다."
         },
         "app.R2l0aHVi.action.cmVwb3MtZ2V0LWJyYW5jaA.option.YnJhbmNo.display_name": {
           "source": "Branch",
@@ -4968,8 +4968,8 @@
           "message": "저장소를 소유한 사용자 또는 조직"
         },
         "app.R2l0aHVi.action.Z2l0LWNyZWF0ZS1yZWY.option.b3duZXI.desc": {
-          "source": "The account the repository belongs to - a user or an organization.\n\nFor `qoretechnologies/qorus` this is `qoretechnologies`.",
-          "message": "저장소가 속한 계정(사용자 또는 조직)입니다.\n\n`qoretechnologies/qorus`의 경우 `qoretechnologies`입니다."
+          "source": "The account the repository belongs to - a user or an organization.\n\nFor `qoretechnologies/qore` this is `qoretechnologies`.",
+          "message": "저장소가 속한 계정(사용자 또는 조직)입니다.\n\n`qoretechnologies/qore`의 경우 `qoretechnologies`입니다."
         },
         "app.R2l0aHVi.action.Z2l0LWNyZWF0ZS1yZWY.option.cmVwbw.display_name": {
           "source": "Repository",
@@ -4980,8 +4980,8 @@
           "message": "소유자를 제외한 저장소 이름"
         },
         "app.R2l0aHVi.action.Z2l0LWNyZWF0ZS1yZWY.option.cmVwbw.desc": {
-          "source": "The repository name on its own, **not** `owner/name`.\n\nFor `qoretechnologies/qorus` this is `qorus`.",
-          "message": "`owner/name`이(가) **아닌** 독립된 저장소 이름입니다.\n\n`qoretechnologies/qorus`의 경우 `qorus`입니다."
+          "source": "The repository name on its own, **not** `owner/name`.\n\nFor `qoretechnologies/qore` this is `qore`.",
+          "message": "`owner/name`이(가) **아닌** 독립된 저장소 이름입니다.\n\n`qoretechnologies/qore`의 경우 `qore`입니다."
         },
         "app.R2l0aHVi.action.Z2l0LWNyZWF0ZS1yZWY.option.cmVm.display_name": {
           "source": "Ref",
@@ -5028,8 +5028,8 @@
           "message": "저장소를 소유한 사용자 또는 조직"
         },
         "app.R2l0aHVi.action.cmVwb3MtbGlzdC1jb21taXRz.option.b3duZXI.desc": {
-          "source": "The account the repository belongs to - a user or an organization.\n\nFor `qoretechnologies/qorus` this is `qoretechnologies`.",
-          "message": "저장소가 속한 계정(사용자 또는 조직)입니다.\n\n`qoretechnologies/qorus`의 경우 `qoretechnologies`입니다."
+          "source": "The account the repository belongs to - a user or an organization.\n\nFor `qoretechnologies/qore` this is `qoretechnologies`.",
+          "message": "저장소가 속한 계정(사용자 또는 조직)입니다.\n\n`qoretechnologies/qore`의 경우 `qoretechnologies`입니다."
         },
         "app.R2l0aHVi.action.cmVwb3MtbGlzdC1jb21taXRz.option.cmVwbw.display_name": {
           "source": "Repository",
@@ -5040,8 +5040,8 @@
           "message": "소유자를 제외한 저장소 이름"
         },
         "app.R2l0aHVi.action.cmVwb3MtbGlzdC1jb21taXRz.option.cmVwbw.desc": {
-          "source": "The repository name on its own, **not** `owner/name`.\n\nFor `qoretechnologies/qorus` this is `qorus`.",
-          "message": "`owner/name`이(가) **아닌** 독립된 저장소 이름입니다.\n\n`qoretechnologies/qorus`의 경우 `qorus`입니다."
+          "source": "The repository name on its own, **not** `owner/name`.\n\nFor `qoretechnologies/qore` this is `qore`.",
+          "message": "`owner/name`이(가) **아닌** 독립된 저장소 이름입니다.\n\n`qoretechnologies/qore`의 경우 `qore`입니다."
         },
         "app.R2l0aHVi.action.cmVwb3MtbGlzdC1jb21taXRz.option.c2hh.display_name": {
           "source": "Branch or commit",
@@ -5160,8 +5160,8 @@
           "message": "저장소를 소유한 사용자 또는 조직"
         },
         "app.R2l0aHVi.action.cmVwb3MtbGlzdC1yZWxlYXNlcw.option.b3duZXI.desc": {
-          "source": "The account the repository belongs to - a user or an organization.\n\nFor `qoretechnologies/qorus` this is `qoretechnologies`.",
-          "message": "저장소가 속한 계정(사용자 또는 조직)입니다.\n\n`qoretechnologies/qorus`의 경우 `qoretechnologies`입니다."
+          "source": "The account the repository belongs to - a user or an organization.\n\nFor `qoretechnologies/qore` this is `qoretechnologies`.",
+          "message": "저장소가 속한 계정(사용자 또는 조직)입니다.\n\n`qoretechnologies/qore`의 경우 `qoretechnologies`입니다."
         },
         "app.R2l0aHVi.action.cmVwb3MtbGlzdC1yZWxlYXNlcw.option.cmVwbw.display_name": {
           "source": "Repository",
@@ -5172,8 +5172,8 @@
           "message": "소유자를 제외한 저장소 이름"
         },
         "app.R2l0aHVi.action.cmVwb3MtbGlzdC1yZWxlYXNlcw.option.cmVwbw.desc": {
-          "source": "The repository name on its own, **not** `owner/name`.\n\nFor `qoretechnologies/qorus` this is `qorus`.",
-          "message": "`owner/name`이(가) **아닌** 독립된 저장소 이름입니다.\n\n`qoretechnologies/qorus`의 경우 `qorus`입니다."
+          "source": "The repository name on its own, **not** `owner/name`.\n\nFor `qoretechnologies/qore` this is `qore`.",
+          "message": "`owner/name`이(가) **아닌** 독립된 저장소 이름입니다.\n\n`qoretechnologies/qore`의 경우 `qore`입니다."
         },
         "app.R2l0aHVi.action.cmVwb3MtbGlzdC1yZWxlYXNlcw.option.cGVyX3BhZ2U.display_name": {
           "source": "Page size",
@@ -5220,8 +5220,8 @@
           "message": "저장소를 소유한 사용자 또는 조직"
         },
         "app.R2l0aHVi.action.cmVwb3MtY3JlYXRlLXJlbGVhc2U.option.b3duZXI.desc": {
-          "source": "The account the repository belongs to - a user or an organization.\n\nFor `qoretechnologies/qorus` this is `qoretechnologies`.",
-          "message": "저장소가 속한 계정(사용자 또는 조직)입니다.\n\n`qoretechnologies/qorus`의 경우 `qoretechnologies`입니다."
+          "source": "The account the repository belongs to - a user or an organization.\n\nFor `qoretechnologies/qore` this is `qoretechnologies`.",
+          "message": "저장소가 속한 계정(사용자 또는 조직)입니다.\n\n`qoretechnologies/qore`의 경우 `qoretechnologies`입니다."
         },
         "app.R2l0aHVi.action.cmVwb3MtY3JlYXRlLXJlbGVhc2U.option.cmVwbw.display_name": {
           "source": "Repository",
@@ -5232,8 +5232,8 @@
           "message": "소유자를 제외한 저장소 이름"
         },
         "app.R2l0aHVi.action.cmVwb3MtY3JlYXRlLXJlbGVhc2U.option.cmVwbw.desc": {
-          "source": "The repository name on its own, **not** `owner/name`.\n\nFor `qoretechnologies/qorus` this is `qorus`.",
-          "message": "`owner/name`이(가) **아닌** 독립된 저장소 이름입니다.\n\n`qoretechnologies/qorus`의 경우 `qorus`입니다."
+          "source": "The repository name on its own, **not** `owner/name`.\n\nFor `qoretechnologies/qore` this is `qore`.",
+          "message": "`owner/name`이(가) **아닌** 독립된 저장소 이름입니다.\n\n`qoretechnologies/qore`의 경우 `qore`입니다."
         },
         "app.R2l0aHVi.action.cmVwb3MtY3JlYXRlLXJlbGVhc2U.option.dGFnX25hbWU.display_name": {
           "source": "Tag",
@@ -5760,8 +5760,8 @@
           "message": "저장소를 소유한 사용자 또는 조직"
         },
         "app.R2l0aHVi.action.YWN0aW9ucy1saXN0LXJlcG8td29ya2Zsb3dz.option.b3duZXI.desc": {
-          "source": "The account the repository belongs to - a user or an organization.\n\nFor `qoretechnologies/qorus` this is `qoretechnologies`.",
-          "message": "저장소가 속한 계정(사용자 또는 조직)입니다.\n\n`qoretechnologies/qorus`의 경우 `qoretechnologies`입니다."
+          "source": "The account the repository belongs to - a user or an organization.\n\nFor `qoretechnologies/qore` this is `qoretechnologies`.",
+          "message": "저장소가 속한 계정(사용자 또는 조직)입니다.\n\n`qoretechnologies/qore`의 경우 `qoretechnologies`입니다."
         },
         "app.R2l0aHVi.action.YWN0aW9ucy1saXN0LXJlcG8td29ya2Zsb3dz.option.cmVwbw.display_name": {
           "source": "Repository",
@@ -5772,8 +5772,8 @@
           "message": "소유자를 제외한 저장소 이름"
         },
         "app.R2l0aHVi.action.YWN0aW9ucy1saXN0LXJlcG8td29ya2Zsb3dz.option.cmVwbw.desc": {
-          "source": "The repository name on its own, **not** `owner/name`.\n\nFor `qoretechnologies/qorus` this is `qorus`.",
-          "message": "`owner/name`이(가) **아닌** 독립된 저장소 이름입니다.\n\n`qoretechnologies/qorus`의 경우 `qorus`입니다."
+          "source": "The repository name on its own, **not** `owner/name`.\n\nFor `qoretechnologies/qore` this is `qore`.",
+          "message": "`owner/name`이(가) **아닌** 독립된 저장소 이름입니다.\n\n`qoretechnologies/qore`의 경우 `qore`입니다."
         },
         "app.R2l0aHVi.action.YWN0aW9ucy1saXN0LXJlcG8td29ya2Zsb3dz.option.cGVyX3BhZ2U.display_name": {
           "source": "Page size",
@@ -5820,8 +5820,8 @@
           "message": "저장소를 소유한 사용자 또는 조직"
         },
         "app.R2l0aHVi.action.YWN0aW9ucy1nZXQtcmVwby1wdWJsaWMta2V5.option.b3duZXI.desc": {
-          "source": "The account the repository belongs to - a user or an organization.\n\nFor `qoretechnologies/qorus` this is `qoretechnologies`.",
-          "message": "저장소가 속한 계정(사용자 또는 조직)입니다.\n\n`qoretechnologies/qorus`의 경우 `qoretechnologies`입니다."
+          "source": "The account the repository belongs to - a user or an organization.\n\nFor `qoretechnologies/qore` this is `qoretechnologies`.",
+          "message": "저장소가 속한 계정(사용자 또는 조직)입니다.\n\n`qoretechnologies/qore`의 경우 `qoretechnologies`입니다."
         },
         "app.R2l0aHVi.action.YWN0aW9ucy1nZXQtcmVwby1wdWJsaWMta2V5.option.cmVwbw.display_name": {
           "source": "Repository",
@@ -5832,8 +5832,8 @@
           "message": "소유자를 제외한 저장소 이름"
         },
         "app.R2l0aHVi.action.YWN0aW9ucy1nZXQtcmVwby1wdWJsaWMta2V5.option.cmVwbw.desc": {
-          "source": "The repository name on its own, **not** `owner/name`.\n\nFor `qoretechnologies/qorus` this is `qorus`.",
-          "message": "`owner/name`이(가) **아닌** 독립된 저장소 이름입니다.\n\n`qoretechnologies/qorus`의 경우 `qorus`입니다."
+          "source": "The repository name on its own, **not** `owner/name`.\n\nFor `qoretechnologies/qore` this is `qore`.",
+          "message": "`owner/name`이(가) **아닌** 독립된 저장소 이름입니다.\n\n`qoretechnologies/qore`의 경우 `qore`입니다."
         },
         "app.R2l0aHVi.action.YWN0aW9ucy1nZXQtcmVwby1zZWNyZXQ.display_name": {
           "source": "Get secret",
@@ -5856,8 +5856,8 @@
           "message": "저장소를 소유한 사용자 또는 조직"
         },
         "app.R2l0aHVi.action.YWN0aW9ucy1nZXQtcmVwby1zZWNyZXQ.option.b3duZXI.desc": {
-          "source": "The account the repository belongs to - a user or an organization.\n\nFor `qoretechnologies/qorus` this is `qoretechnologies`.",
-          "message": "저장소가 속한 계정(사용자 또는 조직)입니다.\n\n`qoretechnologies/qorus`의 경우 `qoretechnologies`입니다."
+          "source": "The account the repository belongs to - a user or an organization.\n\nFor `qoretechnologies/qore` this is `qoretechnologies`.",
+          "message": "저장소가 속한 계정(사용자 또는 조직)입니다.\n\n`qoretechnologies/qore`의 경우 `qoretechnologies`입니다."
         },
         "app.R2l0aHVi.action.YWN0aW9ucy1nZXQtcmVwby1zZWNyZXQ.option.cmVwbw.display_name": {
           "source": "Repository",
@@ -5868,8 +5868,8 @@
           "message": "소유자를 제외한 저장소 이름"
         },
         "app.R2l0aHVi.action.YWN0aW9ucy1nZXQtcmVwby1zZWNyZXQ.option.cmVwbw.desc": {
-          "source": "The repository name on its own, **not** `owner/name`.\n\nFor `qoretechnologies/qorus` this is `qorus`.",
-          "message": "`owner/name`이(가) **아닌** 독립된 저장소 이름입니다.\n\n`qoretechnologies/qorus`의 경우 `qorus`입니다."
+          "source": "The repository name on its own, **not** `owner/name`.\n\nFor `qoretechnologies/qore` this is `qore`.",
+          "message": "`owner/name`이(가) **아닌** 독립된 저장소 이름입니다.\n\n`qoretechnologies/qore`의 경우 `qore`입니다."
         },
         "app.R2l0aHVi.action.YWN0aW9ucy1nZXQtcmVwby1zZWNyZXQ.option.c2VjcmV0X25hbWU.display_name": {
           "source": "Secret name",
@@ -5904,8 +5904,8 @@
           "message": "저장소를 소유한 사용자 또는 조직"
         },
         "app.R2l0aHVi.action.YWN0aW9ucy1jcmVhdGUtb3ItdXBkYXRlLXJlcG8tc2VjcmV0.option.b3duZXI.desc": {
-          "source": "The account the repository belongs to - a user or an organization.\n\nFor `qoretechnologies/qorus` this is `qoretechnologies`.",
-          "message": "저장소가 속한 계정(사용자 또는 조직)입니다.\n\n`qoretechnologies/qorus`의 경우 `qoretechnologies`입니다."
+          "source": "The account the repository belongs to - a user or an organization.\n\nFor `qoretechnologies/qore` this is `qoretechnologies`.",
+          "message": "저장소가 속한 계정(사용자 또는 조직)입니다.\n\n`qoretechnologies/qore`의 경우 `qoretechnologies`입니다."
         },
         "app.R2l0aHVi.action.YWN0aW9ucy1jcmVhdGUtb3ItdXBkYXRlLXJlcG8tc2VjcmV0.option.cmVwbw.display_name": {
           "source": "Repository",
@@ -5916,8 +5916,8 @@
           "message": "소유자를 제외한 저장소 이름"
         },
         "app.R2l0aHVi.action.YWN0aW9ucy1jcmVhdGUtb3ItdXBkYXRlLXJlcG8tc2VjcmV0.option.cmVwbw.desc": {
-          "source": "The repository name on its own, **not** `owner/name`.\n\nFor `qoretechnologies/qorus` this is `qorus`.",
-          "message": "`owner/name`이(가) **아닌** 독립된 저장소 이름입니다.\n\n`qoretechnologies/qorus`의 경우 `qorus`입니다."
+          "source": "The repository name on its own, **not** `owner/name`.\n\nFor `qoretechnologies/qore` this is `qore`.",
+          "message": "`owner/name`이(가) **아닌** 독립된 저장소 이름입니다.\n\n`qoretechnologies/qore`의 경우 `qore`입니다."
         },
         "app.R2l0aHVi.action.YWN0aW9ucy1jcmVhdGUtb3ItdXBkYXRlLXJlcG8tc2VjcmV0.option.c2VjcmV0X25hbWU.display_name": {
           "source": "Secret name",
@@ -5976,8 +5976,8 @@
           "message": "저장소를 소유한 사용자 또는 조직"
         },
         "app.R2l0aHVi.action.YWN0aW9ucy1kZWxldGUtcmVwby1zZWNyZXQ.option.b3duZXI.desc": {
-          "source": "The account the repository belongs to - a user or an organization.\n\nFor `qoretechnologies/qorus` this is `qoretechnologies`.",
-          "message": "저장소가 속한 계정(사용자 또는 조직)입니다.\n\n`qoretechnologies/qorus`의 경우 `qoretechnologies`입니다."
+          "source": "The account the repository belongs to - a user or an organization.\n\nFor `qoretechnologies/qore` this is `qoretechnologies`.",
+          "message": "저장소가 속한 계정(사용자 또는 조직)입니다.\n\n`qoretechnologies/qore`의 경우 `qoretechnologies`입니다."
         },
         "app.R2l0aHVi.action.YWN0aW9ucy1kZWxldGUtcmVwby1zZWNyZXQ.option.cmVwbw.display_name": {
           "source": "Repository",
@@ -5988,8 +5988,8 @@
           "message": "소유자를 제외한 저장소 이름"
         },
         "app.R2l0aHVi.action.YWN0aW9ucy1kZWxldGUtcmVwby1zZWNyZXQ.option.cmVwbw.desc": {
-          "source": "The repository name on its own, **not** `owner/name`.\n\nFor `qoretechnologies/qorus` this is `qorus`.",
-          "message": "`owner/name`이(가) **아닌** 독립된 저장소 이름입니다.\n\n`qoretechnologies/qorus`의 경우 `qorus`입니다."
+          "source": "The repository name on its own, **not** `owner/name`.\n\nFor `qoretechnologies/qore` this is `qore`.",
+          "message": "`owner/name`이(가) **아닌** 독립된 저장소 이름입니다.\n\n`qoretechnologies/qore`의 경우 `qore`입니다."
         },
         "app.R2l0aHVi.action.YWN0aW9ucy1kZWxldGUtcmVwby1zZWNyZXQ.option.c2VjcmV0X25hbWU.display_name": {
           "source": "Secret name",

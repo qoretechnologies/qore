@@ -189,6 +189,25 @@ the read reports that failure; when the initializer is run from the read and
 fails again, the read reports the initializer's own exception. Neither path
 reports only the absence of a value.
 
+## Static variables
+
+A static variable has no recovery record, as the loaded variable keeps its
+initializer as an expression: the compiler makes an init function only for a
+variable that has one, and does not compile a class whose initializer it cannot
+write. Every read or assignment of a variable that is not initialized runs the
+expression (`QoreVarInfo::evalInit()`), also one made by another initializer.
+
+- The rounds therefore skip a variable that has been initialized in the
+  meantime: its initializer runs once, as from source.
+- An initializer that reads or assigns its own variable uses its current value
+  (`StaticVarInitScope`). In a cycle, the second variable sees the first one
+  without a value, as from source.
+- A script whose static variable still waits for a symbol after the rounds
+  starts, as the first read runs the initializer. A global variable keeps no
+  initializer, so such a script does not start.
+
+`examples/test/ir/AOTStaticVarInitOrder.qtest` covers the order.
+
 ## Testing
 
 The first-read path is unreachable from an ordinary test, because ordinary

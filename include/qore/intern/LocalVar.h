@@ -879,6 +879,19 @@ DLLLOCAL bool parse_in_deferred_expression();
 //! Returns the deferred depth of a local variable declared in the code being parsed; see LocalVar::getDeclDeferredDepth()
 DLLLOCAL int parse_get_decl_deferred_depth();
 
+//! Returns the catch-block nesting depth of the code being parsed (qore#10455)
+DLLLOCAL int parse_get_catch_depth();
+
+//! Enters a catch block scope that counts in parse_get_catch_depth() while it is in scope (qore#10455)
+class ParseCatchScopeHelper {
+public:
+    DLLLOCAL ParseCatchScopeHelper();
+    DLLLOCAL ~ParseCatchScopeHelper();
+
+    ParseCatchScopeHelper(const ParseCatchScopeHelper&) = delete;
+    ParseCatchScopeHelper& operator=(const ParseCatchScopeHelper&) = delete;
+};
+
 class ParseContinueStateHelper;
 
 //! Enters a parse scope that counts in parse_get_deferred_depth() while it is in scope
@@ -943,7 +956,7 @@ DLLLOCAL void parse_add_block_exit_effect(LocalVar* lvar, bool assigned, bool cl
 class LocalVar {
 public:
     DLLLOCAL LocalVar(const char* n_name, const QoreTypeInfo* ti) : name(n_name), decl_seq(getNextDeclarationSeq()),
-            decl_deferred_depth(parse_get_decl_deferred_depth()) {
+            decl_deferred_depth(parse_get_decl_deferred_depth()), decl_catch_depth(parse_get_catch_depth()) {
         const QoreTypeInfo* base_ti;
         no_narrowing = isNoNarrowMarkerType(ti, base_ti);
         is_auto_type = isAutoTypeInfo(base_ti);
@@ -953,11 +966,13 @@ public:
     }
 
     DLLLOCAL LocalVar(const LocalVar& old) : name(old.name), decl_seq(old.decl_seq),
-            decl_deferred_depth(old.decl_deferred_depth), parse_assign_seq(old.parse_assign_seq),
+            decl_deferred_depth(old.decl_deferred_depth), decl_catch_depth(old.decl_catch_depth),
+            parse_assign_seq(old.parse_assign_seq),
             parse_clear_seq(old.parse_clear_seq), closure_use(old.closure_use),
             parse_assigned(old.parse_assigned), parse_may_be_assigned(old.parse_may_be_assigned), is_self(old.is_self), is_top_level(old.is_top_level),
             top_level_committed(old.top_level_committed),
-            is_auto_type(old.is_auto_type), no_narrowing(old.no_narrowing), read_only(old.read_only),
+            is_auto_type(old.is_auto_type), no_narrowing(old.no_narrowing),
+            narrowed_lvalue_dropped(old.narrowed_lvalue_dropped), read_only(old.read_only),
             weak_assigned(old.weak_assigned), ever_deleted(old.ever_deleted), initial_value(old.initial_value),
             typeInfo(old.typeInfo), refTypeInfo(old.refTypeInfo),
             narrowedTypeInfo((old.is_top_level || old.closure_use) ? nullptr : old.narrowedTypeInfo), type_info_needs_substitution(old.type_info_needs_substitution),
@@ -1086,6 +1101,11 @@ public:
     //! Returns the value of parse_get_deferred_depth() when the variable was declared
     DLLLOCAL int getDeclDeferredDepth() const {
         return decl_deferred_depth;
+    }
+
+    //! Returns the value of parse_get_catch_depth() when the variable was declared (qore#10455)
+    DLLLOCAL int getDeclCatchDepth() const {
+        return decl_catch_depth;
     }
 
     DLLLOCAL void parseUnassigned() {
@@ -1605,40 +1625,58 @@ public:
         typeInfo = base_ti;
         refTypeInfo = QoreTypeInfo::getReferenceTarget(base_ti);
         narrowedTypeInfo = nullptr;
+        narrowed_lvalue_dropped = false;
         updateTypeSubstitutionFlags();
     }
 
-    //! Returns the type info for this variable at parse time
-    /** Always returns the declared type (or narrowed type for auto variables).
-        For unassigned variables, returns the declared type — callers that need
-        to distinguish assigned vs unassigned should check isAssigned() separately.
+    //! Returns the effective narrowed type for a non-or-nothing auto-container local, or nullptr (qore#10455)
+    /** Returns nullptr for top-level, closure/reference-bound, %broken-narrowed-types, or or-nothing auto locals
+        (plain auto, *hash<auto>, *list<auto>).  Used by the read compatibility rule and straight-line lvalue checks.
+    */
+    DLLLOCAL const QoreTypeInfo* parseGetEffectiveNarrowedType() const {
+        if (is_auto_type && narrowedTypeInfo && !is_top_level && !closure_use) {
+            QoreProgram* pgm = getProgram();
+            if (!pgm || !(pgm->getParseOptions() & PO_BROKEN_NARROWED_TYPES)) {
+                if (QoreTypeInfo::parseReturns(typeInfo, NT_NOTHING) == QTI_NOT_EQUAL) {
+                    return narrowedTypeInfo;
+                }
+            }
+        }
+        return nullptr;
+    }
+
+    //! Returns the type info for reading this variable at parse time (qore#10455)
+    /** Always returns the declared type (or the target type of a bound reference).  Reads of hash<auto>/list<auto>
+        locals expose their declared type rather than their narrowed type so downstream expressions do not specialize
+        on a container element type that code running later can change; compatibility with stricter targets is checked
+        at the consumer via parseGetEffectiveNarrowedType().
     */
     DLLLOCAL const QoreTypeInfo* parseGetTypeInfo() const {
-        // If this is a reference type with a target type, return that
-        // but only if the reference has been assigned (bound); an unbound reference
-        // should not have type info since it's not yet pointing at anything
         if (refTypeInfo && parse_assigned) {
             QORE_DEBUG_NARROW_GET_TYPE(name.c_str(), refTypeInfo, "reference type");
             return refTypeInfo;
         }
-        // If this is an auto type with a narrowed type, return the narrowed type
-        // unless PO_BROKEN_NARROWED_TYPES is set.
-        // NOTE: For or-nothing types (types that can return NOTHING), we don't return
-        // the narrowed type because narrowing loses the or-nothing semantics which are
-        // important for type checking in other code (e.g., closures capturing auto vars)
-        // Top-level locals are visible across functions, methods, and later parses, and
-        // closure-bound / reference-bound locals can be reassigned from closures, threads,
-        // or references between statements; neither can safely keep a narrowed type (issue #10450).
-        if (is_auto_type && narrowedTypeInfo && !is_top_level && !closure_use) {
-            QoreProgram* pgm = getProgram();
-            if (!pgm || !(pgm->getParseOptions() & PO_BROKEN_NARROWED_TYPES)) {
-                // Don't return narrowed type if declared type is or-nothing
-                if (QoreTypeInfo::parseReturns(typeInfo, NT_NOTHING) != QTI_NOT_EQUAL) {
-                    QORE_DEBUG_NARROW_GET_TYPE(name.c_str(), typeInfo, "declared type (or-nothing)");
-                    return typeInfo;
-                }
-                QORE_DEBUG_NARROW_GET_TYPE(name.c_str(), narrowedTypeInfo, "narrowed auto");
-                return narrowedTypeInfo;
+        QORE_DEBUG_NARROW_GET_TYPE(name.c_str(), typeInfo, "declared type");
+        return typeInfo;
+    }
+
+    //! Returns the type info for this variable as the root of an lvalue at parse time (qore#10455)
+    /** Keeps the narrowed type in straight-line code for non-or-nothing auto-container locals, and drops it to the
+        declared type inside delayed/repeated constructs (loops, exit hooks, map/select/fold/streaming, context,
+        summarize), inside catch blocks for outer locals, and after constructs that may have assigned or changed the
+        variable (narrowed_lvalue_dropped).
+    */
+    DLLLOCAL const QoreTypeInfo* parseGetLValueTypeInfo() const {
+        if (refTypeInfo && parse_assigned) {
+            QORE_DEBUG_NARROW_GET_TYPE(name.c_str(), refTypeInfo, "reference type");
+            return refTypeInfo;
+        }
+        if (const QoreTypeInfo* nt = parseGetEffectiveNarrowedType()) {
+            if (!narrowed_lvalue_dropped
+                    && parse_get_deferred_depth() <= decl_deferred_depth
+                    && parse_get_catch_depth() <= decl_catch_depth) {
+                QORE_DEBUG_NARROW_GET_TYPE(name.c_str(), nt, "narrowed auto lvalue");
+                return nt;
             }
         }
         QORE_DEBUG_NARROW_GET_TYPE(name.c_str(), typeInfo, "declared type");
@@ -1782,6 +1820,22 @@ public:
     DLLLOCAL void parseResetNarrowedType() {
         narrowedTypeInfo = nullptr;
         narrowedLoc = nullptr;
+        narrowed_lvalue_dropped = false;
+    }
+
+    //! Returns true if left-side narrowing has been dropped for this local until the next plain assignment (qore#10455)
+    DLLLOCAL bool isNarrowedLValueDropped() const {
+        return narrowed_lvalue_dropped;
+    }
+
+    //! Drops left-side narrowing for this local without clearing narrowedTypeInfo used by read compatibility (qore#10455)
+    DLLLOCAL void parseDropNarrowedLValue() {
+        narrowed_lvalue_dropped = true;
+    }
+
+    //! Sets or clears the left-side narrowing dropped flag (for NarrowedTypeHelper restore/merge, qore#10455)
+    DLLLOCAL void parseSetNarrowedLValueDropped(bool dropped) {
+        narrowed_lvalue_dropped = dropped;
     }
 
     //! Returns the next declaration sequence number
@@ -1844,6 +1898,8 @@ private:
     uint64_t decl_seq;
     //! the value of parse_get_deferred_depth() when the variable was declared; see getDeclDeferredDepth()
     int decl_deferred_depth;
+    //! the value of parse_get_catch_depth() when the variable was declared; see getDeclCatchDepth()
+    int decl_catch_depth;
     //! the number of the last change of the assignment state that may have assigned the variable; see
     //! parseAssignedSince()
     uint64_t parse_assign_seq = 0;
@@ -1863,6 +1919,7 @@ private:
         top_level_committed = false,
         is_auto_type = false,       // true if declared type is an auto type (hash<auto>, list<auto>, etc.)
         no_narrowing = false,       // true if declared with auto! to disable type narrowing
+        narrowed_lvalue_dropped = false, // true if left-side narrowing was dropped until next plain assignment (qore#10455)
         read_only = false,
         //! assigned with := or @=; see parseWeakAssigned()
         weak_assigned = false,

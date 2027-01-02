@@ -1440,7 +1440,7 @@ public class HttpWebSocketPollOperation inherits HttpWebSocketPollOperationBase,
             }
 
             # Wrap all per-frame user-code dispatch in the handler's thread-local save/restore
-            # so any framework context (e.g. Qorus service-context tld) is initialized on this
+            # so any framework context (e.g. service thread-local data) is initialized on this
             # worker-pool thread before any overridable per-frame connection method runs (qore#9072).
             # Mirrors WebSocketHandler::WebSocketStreamProcessor::processFrames (H2/H3 path).
             # The handler's code runs in a server frame, whose marker only the server's code creates (qore#9079), if

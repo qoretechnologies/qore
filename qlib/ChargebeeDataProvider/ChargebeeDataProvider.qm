@@ -30,9 +30,9 @@
 # strict argument handling
 # enable all warnings
 
-%requires(reexport) DataProvider >= 3.76
+%requires(reexport) DataProvider >= 3.81
 
-%requires RestClientIo >= 1.43
+%requires RestClientIo >= 1.49
 %requires(reexport) ChargebeeRestClient
 # masks the request and response data in debug output
 %requires HttpServerUtil >= 1.6
@@ -1088,7 +1088,7 @@ map printf("Customer: %s %s (Email: %s)\n", $1.first_name, $1.last_name, $1.emai
 # Create a subscription
 hash<auto> result = chargebee.getChildProvider("create-subscription").doRequest({
     "customer_id": "cust_123",
-    "plan_id": "premium-monthly",
+    "subscription_items": ({"item_price_id": "premium-monthly", "quantity": 1},),
 });
 printf("Created subscription: %s\n", result.id);
     @endcode

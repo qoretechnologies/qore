@@ -32,6 +32,7 @@ class QccEntryTest inherits QUnit::Test {
         addTestCase("modules and compile-only builds reject an entry function", \nonExecutable());
         addTestCase("a linked object dispatches its entry function", \linkedObject());
         addTestCase("a multi-source executable dispatches its entry function", \multiSource());
+        addTestCase("cross-target without -c emits object and succeeds", \crossTargetObject());
         set_return_value(main());
     }
 
@@ -141,5 +142,42 @@ class QccEntryTest inherits QUnit::Test {
             assertEq("called", r.stdout);
             assertEq("", r.stderr);
         }
+    }
+
+    crossTargetObject() {
+        if (!qcc) {
+            testSkip("qcc unavailable");
+        }
+        TmpDir tmp("qcc-cross-target-");
+        string src = sourceFile(tmp.path + "/script.qr", "print(\"ok\");\n");
+
+        # -o small -> writes small.o, exits 0, manifest records small.o
+        string out1 = tmp.path + "/small";
+        string obj1 = out1 + ".o";
+        string man1 = tmp.path + "/m1.json";
+        hash<auto> r = run_executable(sprintf("%s --target=x86_64-linux-gnu -o %s --write-manifest=%s %s",
+            qcc, TestBuildTools::shell_quote(out1), TestBuildTools::shell_quote(man1), src));
+        assertEq(0, r.rc, "qcc --target -o small exited 0: " + r.stderr);
+        assertTrue(is_file(obj1), "small.o created");
+        assertNothing(stat(out1), "unlinked small not created");
+        assertRegex("cross-compiled object: .*small\\.o", r.stdout);
+        assertRegex("small\\.o", File::readTextFile(man1), "manifest 1 records small.o");
+
+        # -o small2.o -> writes small2.o (not small2.o.o), exits 0, manifest records small2.o
+        string obj2 = tmp.path + "/small2.o";
+        string man2 = tmp.path + "/m2.json";
+        r = run_executable(sprintf("%s --target=x86_64-linux-gnu -o %s --write-manifest=%s %s",
+            qcc, TestBuildTools::shell_quote(obj2), TestBuildTools::shell_quote(man2), src));
+        assertEq(0, r.rc, "qcc --target -o small2.o exited 0: " + r.stderr);
+        assertTrue(is_file(obj2), "small2.o created");
+        assertNothing(stat(obj2 + ".o"), "small2.o.o not created");
+        assertRegex("cross-compiled object: .*small2\\.o", r.stdout);
+        assertRegex("small2\\.o", File::readTextFile(man2), "manifest 2 records small2.o");
+
+        # qore --help lists --strip-source
+        string qore_bin = TestBuildTools::shell_quote(TestInterpreter::qore_interpreter());
+        r = run_executable(qore_bin + " --help");
+        assertEq(0, r.rc, "qore --help exited 0");
+        assertRegex("--strip-source", r.stdout, "qore --help names --strip-source");
     }
 }

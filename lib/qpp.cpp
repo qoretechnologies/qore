@@ -7523,8 +7523,8 @@ public:
         // precisely for cases where derived classes HAVE DIFFERENT
         // signatures (different arity or param types) that only
         // co-exist because the base has no concrete abstract slot —
-        // see parse()'s orphan-abstract handler and the Qorus case
-        // of LocalQorusService/RemoteQorusService's callMethodImpl
+        // see parse()'s orphan-abstract handler and the case
+        // of LocalService/RemoteService's callMethodImpl
         // (2-param vs 6-param).  Emitting as a concrete stub lets
         // callers through the base type resolve the name, while
         // derived overloads retain their freedom.
@@ -9513,8 +9513,8 @@ protected:
                     // stub-only method — skipped in .cpp codegen but
                     // emitted in the Qore-syntax stub.  Used for
                     // declarations whose abstract slot must stay
-                    // unset at runtime (e.g. Qorus'
-                    // AbstractQorusCoreServiceBase::callMethodImpl
+                    // unset at runtime (e.g. a host's
+                    // AbstractServiceBase::callMethodImpl
                     // where two derived classes have incompatible
                     // signatures that only co-exist while the slot
                     // is empty).
@@ -9983,7 +9983,7 @@ public:
         log(LL_INFO, "creating stub file %s -> %s\n", fileName, stubFileName.c_str());
 
         // Header: identify source + declare parse directives that
-        // match the conventions used by Qorus' hand-written stubs
+        // match the conventions used by hand-written stubs
         // (and the Qore-source they replace).  qcc's --stub= reader
         // parses each file independently, so each stub must carry
         // its own directives.

@@ -31,8 +31,8 @@ public const string DataProviderRedactedValue = "[REDACTED]";
 /** Passed in the \c "reason" key of the exception argument when
     @ref AbstractDataProvider::updateConnectionObjects() raises \c UPDATE-CONNECTION-UNSUPPORTED.
 
-    When more than one reason applies, the most specific one takes precedence: @ref UCUR_WEBHOOK over
-    @ref UCUR_POSITION over @ref UCUR_CLIENT.
+    When more than one reason applies, the most specific one takes precedence: @ref UCUR_SIGN_IN over
+    @ref UCUR_WEBHOOK over @ref UCUR_POSITION over @ref UCUR_CLIENT.
 
     @since %DataProvider 3.76
 */
@@ -45,6 +45,11 @@ public enum UpdateConnectionUnsupportedReason : string {
 
     #! The provider registered a remote webhook under the previous connection
     UCUR_WEBHOOK = "webhook",
+
+    #! The new connection is not known to belong to the sign-in of the provider
+    /** See @ref AbstractDataProvider::setConnectionSignIn()
+    */
+    UCUR_SIGN_IN = "sign-in",
 }
 
 #! Renewed token information for @ref AbstractDataProvider::updateConnectionToken()
@@ -62,6 +67,21 @@ public hashdecl ConnectionTokenInfo {
 
     #! An optional token expiry timestamp
     *date token_expiry;
+
+    #! The mark of the sign-in that the token belongs to; see @ref AbstractDataProvider::setConnectionSignIn()
+    *string sign_in;
+}
+
+#! The sign-in that the connection of a data provider belongs to
+hashdecl ConnectionSignInState {
+    #! The unique hash of the provider that this applies to; it does not apply to a copy, which has another one
+    string owner;
+
+    #! The mark of the sign-in, if the provider has one
+    *string mark;
+
+    #! True once a change of the connection was begun, also if it was refused or failed
+    bool change_begun = False;
 }
 
 #! The outcome of one observed request
@@ -2714,6 +2734,16 @@ public class AbstractDataProvider inherits Logger::LoggerWrapper, Qore::Serializ
             @since DataProvider 3.5
         */
         bool generic_api_call_suppressed = False;
+
+        #! The sign-in of the connection; see setConnectionSignIn()
+        /** To be read and changed with \c connection_sign_in_lock held
+
+            @since %DataProvider 3.81
+        */
+        transient *hash<ConnectionSignInState> connection_sign_in;
+
+        #! Lock for \c connection_sign_in of all providers: held only to read or set it, without a call of other code
+        static Mutex connection_sign_in_lock();
     }
 
     #! Creates the data provider
@@ -6762,9 +6792,113 @@ if (provider.supportsRequestObservation()) {
         }
     }
 
+    #! Marks the connection of the provider with the sign-in that it belongs to
+    /** The code that makes a provider for a connection with a login calls this method once, right after it made the
+        provider.  The provider belongs to that sign-in for its whole life: @ref updateConnectionToken() takes a token
+        only with the same mark, and @ref updateConnectionObjects() a new client only with the same mark.  So a
+        provider that watches the account of one sign-in never goes on with the login of another one.
+
+        The mark is an opaque text that the caller makes for each sign-in, such as a random one.  It must not be a login
+        or a token, or be made from one.  A renewal of the login has the same mark, and a client that is made anew for
+        the same sign-in, for example after a change of the address, has it, too.  A new sign-in has another mark, also
+        that of the same person; if it is not known whether the sign-in is the same one, it is a new one.
+
+        The provider does not give out its mark.  A copy of the provider and a provider that is deserialized have none.
+
+        @param sign_in the mark of the sign-in
+
+        @throw SANDBOX-OBJECT-ACCESS-ERROR the caller is sandboxed and its sandbox did not create the provider
+        @throw SHARED-OBJECT-ERROR the provider is shared (see @ref Qore::SandboxManager::shareObject()
+        "SandboxManager::shareObject()"), and the caller may not change it
+        @throw CONNECTION-SIGN-IN-ERROR the mark is empty, the provider has a mark already, or a change of its
+        connection with @ref updateConnectionObjects() was begun, also if that was refused or failed
+
+        @note
+        - The provider stops nothing.  After a new sign-in the caller stops every provider of the former one at once,
+          and not only when the next token comes: a client with a refresh token renews the former login itself.  After
+          @ref updateConnectionToken() returned @ref False, or @ref updateConnectionObjects() raised an exception, the
+          provider goes on with the login that it has until it is stopped, also with events that it has got already.
+        - A provider for a new sign-in is made anew.  Events in between can be missed if the provider keeps its
+          position only in memory.
+        - A client can report a renewed token to its \c update_options callback after a new sign-in.  The callback does
+          not get the mark: the caller makes each callback for the sign-in of its client, and ignores a late report.
+        - The login and the mark have to be read together, so that a provider never gets the mark of another login.
+        - Providers that share a client need the same mark, as a token that one of them gets is the token of all.  A
+          token that is given to a client directly, for example with
+          @ref RestClient::RestClient::setToken() "RestClient::setToken()", is not compared with any mark.  Neither is a
+          client that is given to the provider with another method, such as \c setRestClient(): the caller gives it only
+          one of the same sign-in.
+
+        @since %DataProvider 3.81
+    */
+    final setConnectionSignIn(string sign_in) {
+        SandboxManager::checkObjectOwnedByCaller(self, "set the sign-in of the connection of");
+        if (!sign_in.val()) {
+            throw "CONNECTION-SIGN-IN-ERROR", sprintf("the mark of the sign-in for data provider %y is empty",
+                self.className());
+        }
+        string owner = get_object_unique_hash(self);
+        *string err;
+        {
+            AutoLock al(connection_sign_in_lock);
+            *hash<ConnectionSignInState> state = getConnectionSignInUnlocked(owner);
+            if (state.change_begun) {
+                err = "a change of its connection was begun already";
+            } else if (exists state.mark) {
+                err = "it has one already";
+            } else {
+                connection_sign_in = <ConnectionSignInState>{"owner": owner, "mark": sign_in};
+            }
+        }
+        if (err) {
+            throw "CONNECTION-SIGN-IN-ERROR", sprintf("cannot set the mark of the sign-in for data provider %y: %s",
+                self.className(), err);
+        }
+    }
+
+    #! Returns the sign-in of this provider, if any; that of the original does not apply to a copy
+    /** To be called with \c connection_sign_in_lock held
+    */
+    private:internal *hash<ConnectionSignInState> getConnectionSignInUnlocked(string owner) {
+        return connection_sign_in.owner === owner ? connection_sign_in : NOTHING;
+    }
+
+    #! Checks that a new connection belongs to the sign-in of the provider, and notes that a change was begun
+    /** An implementation of @ref updateConnectionObjects() in a subclass calls this method after its check of the
+        caller and before it changes anything.  Both have to have the same mark, or both none.
+
+        @param sign_in the mark of the sign-in of the new connection, if any; an empty text is always refused
+
+        @throw UPDATE-CONNECTION-UNSUPPORTED the marks differ, or only one of them is given; the exception argument is
+        \c {"reason": UCUR_SIGN_IN}
+
+        @since %DataProvider 3.81
+    */
+    final private checkConnectionSignIn(*string sign_in) {
+        string owner = get_object_unique_hash(self);
+        bool same;
+        {
+            AutoLock al(connection_sign_in_lock);
+            *hash<ConnectionSignInState> state = getConnectionSignInUnlocked(owner);
+            # an empty text is never the same, as the mark of a provider is not empty
+            same = state.mark === sign_in;
+            connection_sign_in = <ConnectionSignInState>{
+                "owner": owner,
+                "mark": state.mark,
+                "change_begun": True,
+            };
+        }
+        if (!same) {
+            throwUpdateConnectionUnsupported(UCUR_SIGN_IN);
+        }
+    }
+
     #! Update any connection used by the data provider
     /** @param conn the new AbstractConnection object
         @param connobj the new connection object itself (ex: RestClient for a "rest" connection)
+        @param sign_in the mark of the sign-in that the new connection belongs to; it has to be the one that was set
+        with @ref setConnectionSignIn(), and must not be given if none was set; an empty text stands for a sign-in that
+        is not known, and is always refused
 
         This is useful for event-driven providers that require a connection object to generate events.
 
@@ -6779,17 +6913,35 @@ if (provider.supportsRequestObservation()) {
         new connection object already.
 
         @throw SANDBOX-OBJECT-ACCESS-ERROR the caller is sandboxed and its sandbox did not create the provider
+        @throw SHARED-OBJECT-ERROR the provider is shared (see @ref Qore::SandboxManager::shareObject()
+        "SandboxManager::shareObject()"), and the caller may not change it
         @throw UPDATE-CONNECTION-UNSUPPORTED the provider cannot replace its connection in place; the exception
-        argument is \c {"reason": <UpdateConnectionUnsupportedReason>}
+        argument is \c {"reason": <UpdateConnectionUnsupportedReason>}; with @ref UCUR_SIGN_IN the new connection
+        does not have the mark of the provider's sign-in, and the provider goes on as before
         @throw UPDATE-CONNECTION-ERROR \a connobj has the wrong type for this provider
+
+        @note
+        - @ref setConnectionSignIn() has to be called before this method: it is refused after the first call that passed
+          the check of the caller, also if this method raised an exception.
+        - A subclass implements @ref updateConnectionObjectsImpl() and does not override this method.  One that has to
+          override it takes all three arguments, checks its caller, and calls @ref checkConnectionSignIn() before it
+          does anything else.  A method with only the two arguments of %Qore 2.2 does not override this one but stands
+          beside it, and compares no marks: a call without the third argument, or with @ref nothing for it, runs that
+          method.  So a caller that has set a mark always gives a text here, an empty one if the sign-in of the new
+          connection is not known.  With the mark of the provider the call then changes nothing, or is refused with
+          @ref UCUR_CLIENT for an event source, until the class implements @ref updateConnectionObjectsImpl().
+        - A method in a subclass that takes further arguments of any type gets every call, and has to compare the marks
+          with @ref checkConnectionSignIn() itself.
 
         @since
         - %DataProvider 3.0
         - %DataProvider 3.76 refuses by default for event-source providers unless opted in and checks caller
           ownership
+        - %DataProvider 3.81 added the \a sign_in argument
     */
-    updateConnectionObjects(object conn, object connobj) {
+    updateConnectionObjects(object conn, object connobj, *string sign_in) {
         SandboxManager::checkObjectOwnedByCaller(self, "change the connection of");
+        checkConnectionSignIn(sign_in);
         if (*string reason = getUpdateConnectionUnsupportedReasonImpl()) {
             throwUpdateConnectionUnsupported(reason);
         }
@@ -6801,15 +6953,23 @@ if (provider.supportsRequestObservation()) {
         including webhook, account-position, and non-swapping providers — keep running without recreating the
         trigger, re-registering webhooks, or dropping cursors or in-memory caches.
 
+        The token is taken over only if it has the mark that was set with @ref setConnectionSignIn(): otherwise it can
+        be that of another sign-in, and so of another account.  One that expires earlier than the token of the client is
+        a late renewal then, and the client keeps the token that it has.
+        This is also so if the server has made the lifetime of its tokens shorter: a caller that sees a shorter
+        lifetime than before makes the provider anew.
+
         Neither the token nor any digest of it is logged.
 
-        @param info the renewed token information
+        @param info the renewed token information with the mark of its sign-in
 
         @return @ref True if the running client now holds the renewed token (or already held a token with a later
         expiry); @ref False if this provider holds no token-bearing client or does not support in-place token
-        updates (nothing changed, no exception)
+        updates, if it has no mark of a sign-in, or if \a info has none or another one (nothing changed, no exception)
 
         @throw SANDBOX-OBJECT-ACCESS-ERROR the caller is sandboxed and its sandbox did not create the provider
+        @throw SHARED-OBJECT-ERROR the provider is shared (see @ref Qore::SandboxManager::shareObject()
+        "SandboxManager::shareObject()"), and the caller may not change it
 
         @note A subclass implements @ref updateConnectionTokenImpl(); it cannot have a method of this name that accepts
         the same argument.
@@ -6818,11 +6978,22 @@ if (provider.supportsRequestObservation()) {
     */
     final bool updateConnectionToken(hash<ConnectionTokenInfo> info) {
         SandboxManager::checkObjectOwnedByCaller(self, "update the connection token of");
+        string owner = get_object_unique_hash(self);
+        *string mark;
+        {
+            AutoLock al(connection_sign_in_lock);
+            mark = getConnectionSignInUnlocked(owner).mark;
+        }
+        # the mark of a provider never changes, so it still applies when the token is set
+        if (!exists mark || mark !== info.sign_in) {
+            return False;
+        }
+        info.sign_in = NOTHING;
         return updateConnectionTokenImpl(info);
     }
 
     #! Selects the highest-precedence unsupported reason from a list of candidate reasons
-    /** Precedence: @ref UCUR_WEBHOOK > @ref UCUR_POSITION > @ref UCUR_CLIENT > @ref nothing.
+    /** Precedence: @ref UCUR_SIGN_IN > @ref UCUR_WEBHOOK > @ref UCUR_POSITION > @ref UCUR_CLIENT > @ref nothing.
 
         @param reasons candidate reason values (entries may be @ref nothing)
 
@@ -6831,17 +7002,23 @@ if (provider.supportsRequestObservation()) {
         @since %DataProvider 3.76
     */
     static *string selectUpdateConnectionUnsupportedReason(*softlist<*string> reasons) {
+        bool has_webhook = False;
         bool has_pos = False;
         bool has_client = False;
         foreach *string r in (reasons) {
-            if (r == UCUR_WEBHOOK) {
-                return UCUR_WEBHOOK;
+            if (r == UCUR_SIGN_IN) {
+                return UCUR_SIGN_IN;
             }
-            if (r == UCUR_POSITION) {
+            if (r == UCUR_WEBHOOK) {
+                has_webhook = True;
+            } else if (r == UCUR_POSITION) {
                 has_pos = True;
             } else if (r.val()) {
                 has_client = True;
             }
+        }
+        if (has_webhook) {
+            return UCUR_WEBHOOK;
         }
         if (has_pos) {
             return UCUR_POSITION;
@@ -6875,6 +7052,10 @@ if (provider.supportsRequestObservation()) {
     private throwUpdateConnectionUnsupported(string reason) {
         string msg;
         switch (reason) {
+            case UCUR_SIGN_IN:
+                msg = sprintf("Data provider %y cannot update its connection in place because the new connection is "
+                    "not known to belong to the same sign-in", self.className());
+                break;
             case UCUR_WEBHOOK:
                 msg = sprintf("Data provider %y cannot update its connection in place because it registered a "
                     "webhook under the previous connection", self.className());
@@ -6892,7 +7073,7 @@ if (provider.supportsRequestObservation()) {
     }
 
     #! Subclass hook to replace the provider's connection client in place
-    /** Called by @ref updateConnectionObjects() after ownership and support checks succeed.
+    /** Called by @ref updateConnectionObjects() after the checks of the caller, the sign-in and the support succeed.
 
         The default implementation is intentionally blank for providers that hold no connection client.
 
@@ -6906,9 +7087,11 @@ if (provider.supportsRequestObservation()) {
     }
 
     #! Subclass hook to install a renewed token in place on the provider's running client
-    /** Called by @ref updateConnectionToken() after caller ownership is verified.
+    /** Called by @ref updateConnectionToken() after the caller and the mark of the sign-in were checked: the token
+        belongs to the sign-in of the provider, so an implementation can leave out one that expires earlier than the
+        one that the client has.
 
-        @param info the renewed token information
+        @param info the renewed token information without the mark of the sign-in
 
         @return @ref True if the token was applied (or skipped because a newer expiry is already held);
         @ref False if the provider has no client that accepts a token

@@ -1,0 +1,48 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+%modern
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+%requires DataProvider
+%requires RestClientIo
+%requires FreshsalesDataProvider
+
+%exec-class FreshsalesOfflineTest
+
+class FreshsalesOfflineTest inherits QUnit::Test {
+    constructor() : QUnit::Test("FreshsalesOfflineTest", "1.0", \ARGV) {
+        addTestCase("new record timestamps belong to the watched schema", \watchTest());
+        addTestCase("optional field conversion preserves metadata", \fieldsTest());
+        set_return_value(main());
+    }
+
+    watchTest() {
+        RestClientIo::RestClientIo rest({"url": "http://example.invalid"});
+        foreach auto item in (((new FreshsalesWatchNewAccountsDataProvider(rest), "FreshsalesAccountDataType"),
+                (new FreshsalesWatchNewAppointmentsDataProvider(rest), "FreshsalesAppointmentDataType"),
+                (new FreshsalesWatchNewContactsDataProvider(rest), "FreshsalesContactDataType"),
+                (new FreshsalesWatchNewDealsDataProvider(rest), "FreshsalesDealDataType"),
+                (new FreshsalesWatchNewTasksDataProvider(rest), "FreshsalesTaskDataType"))) {
+            assertEq("created_at", item[0].getTimestampField());
+            auto dt = item[0].getRecordDataType();
+            assertEq(item[1], dt.className());
+            assertTrue(dt.getFields().hasKey(item[0].getTimestampField()));
+        }
+    }
+
+    fieldsTest() {
+        foreach auto t in ((StringType, SoftStringType, IntType, SoftIntType, FloatType, SoftFloatType,
+                BoolType, SoftBoolType, DateType, SoftDateType)) {
+            hash<auto> fields = {"value": {"type": t, "required": True, "desc": "text"}};
+            hash<auto> rv = FreshsalesDataProviderBase::makeFieldsOptional(fields);
+            assertFalse(rv.value.required);
+            assertEq("*" + t.getName(), rv.value.type.getName());
+            assertEq("text", rv.value.desc);
+            assertTrue(fields.value.required);
+            assertEq(rv, FreshsalesDataProviderBase::makeFieldsOptional(rv));
+        }
+        assertEq({}, FreshsalesDataProviderBase::makeFieldsOptional({}));
+    }
+}

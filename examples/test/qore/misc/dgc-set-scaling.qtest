@@ -1,0 +1,183 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+# A scan of a recursive set takes time linear in the size of the set.  The members of a new set were searched for before
+# each was added to it, so that the removal of one member of a set of 111111 objects took 2 seconds, and the sets that a
+# scan replaces were searched for with each object.
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+
+%exec-class DgcSetScalingTest
+
+class SetMember {
+    public {
+        *SetOwner owner;
+
+        #! the number of members destroyed
+        static int destroyed = 0;
+    }
+
+    destructor() {
+        ++destroyed;
+    }
+}
+
+class SetOwner {
+    public {
+        *hash<string, SetMember> members;
+    }
+}
+
+#! makes up a set of its own until it is joined with others
+class Loop {
+    public {
+        *Loop me;
+        *LoopOwner owner;
+
+        #! the number of objects destroyed
+        static int destroyed = 0;
+    }
+
+    destructor() {
+        ++destroyed;
+    }
+}
+
+class LoopOwner {
+    public {
+        *list<Loop> loops;
+    }
+}
+
+class DgcSetScalingTest inherits QUnit::Test {
+    private {
+        #! the sizes of the two sets that are compared
+        const Small = 3000;
+        const Large = 60000;
+
+        #! the changes of each set that are timed; the fastest counts, as other processes can slow down the others
+        const Rounds = 5;
+
+        #! the allowed growth of the time as a multiple of the growth of the set
+        /** the larger set does not fit in the caches of the CPU; with a time that grew with the square of the size, the
+            growth was more than 10 times that of the set
+        */
+        const Tolerance = 4;
+
+        #! the numbers of sets that are joined: the time for each object is more than that to look at one set
+        const SmallJoin = 6000;
+        const LargeJoin = 120000;
+    }
+
+    constructor() : QUnit::Test("DgcSetScalingTest", "1.0", \ARGV) {
+        addTestCase("a member that leaves its set", \removeTest());
+        addTestCase("a member that is added to a set", \addTest());
+        addTestCase("a set that is split", \splitTest());
+        addTestCase("many sets that are joined", \joinTest());
+        set_return_value(main());
+    }
+
+    #! Returns an owner that makes up one recursive set with its members
+    private static SetOwner makeSet(int size) {
+        SetOwner owner();
+        hash<string, SetMember> members;
+        for (int i = 0; i < size; ++i) {
+            SetMember m();
+            m.owner = owner;
+            members{i.toString()} = m;
+        }
+        owner.members = members;
+        return owner;
+    }
+
+    #! Returns the shortest time in microseconds that the action takes for a set of the given size
+    private int getTime(int size, code<nothing(SetOwner, int)> action) {
+        *SetOwner owner = makeSet(size);
+        int rv;
+        for (int i = 0; i < Rounds; ++i) {
+            int start = clock_getmicros();
+            action(owner, i);
+            int us = clock_getmicros() - start;
+            if (!i || us < rv) {
+                rv = us;
+            }
+        }
+        int count = SetMember::destroyed;
+        int left = owner.members.size();
+        remove owner;
+        assertEq(count + left, SetMember::destroyed, "the members of the set are collected");
+        return rv;
+    }
+
+    private check(code<nothing(SetOwner, int)> action) {
+        int small = getTime(Small, action);
+        int large = getTime(Large, action);
+        int growth = Large / Small;
+        if (m_options.verbose) {
+            printf("%d members: %d us, %d members: %d us\n", Small, small, Large, large);
+        }
+        assertLe(max(small, 1) * growth * Tolerance, large,
+            sprintf("%d members: %d us, %d members: %d us", Small, small, Large, large));
+    }
+
+    removeTest() {
+        check(nothing sub (SetOwner owner, int i) {
+            int count = SetMember::destroyed;
+            remove owner.members{i.toString()};
+            assertEq(count + 1, SetMember::destroyed);
+        });
+    }
+
+    addTest() {
+        check(nothing sub (SetOwner owner, int i) {
+            SetMember m();
+            m.owner = owner;
+            owner.members{"new" + i} = m;
+        });
+    }
+
+    #! the members lose their set when its owner leaves it
+    splitTest() {
+        foreach int size in (Small, Large) {
+            *SetOwner owner = makeSet(size);
+            int count = SetMember::destroyed;
+            *hash<string, SetMember> members = remove owner.members;
+            assertEq(count, SetMember::destroyed);
+            remove owner;
+            assertEq(count, SetMember::destroyed);
+            remove members;
+            assertEq(count + size, SetMember::destroyed, "size " + size);
+        }
+    }
+
+    #! Returns the time in microseconds to join the given number of sets to one, and to collect it
+    private int getJoinTime(int size) {
+        *LoopOwner owner = new LoopOwner();
+        list<Loop> loops = map new Loop(), xrange(size);
+        foreach Loop loop in (loops) {
+            loop.me = loop;
+            loop.owner = owner;
+        }
+        int count = Loop::destroyed;
+        owner.loops = loops;
+        remove loops;
+        # the owner is scanned when its variable lets go of it
+        int start = clock_getmicros();
+        remove owner;
+        int rv = clock_getmicros() - start;
+        assertEq(count + size, Loop::destroyed, "size " + size);
+        return rv;
+    }
+
+    joinTest() {
+        int small = min(getJoinTime(SmallJoin), getJoinTime(SmallJoin));
+        int large = min(getJoinTime(LargeJoin), getJoinTime(LargeJoin));
+        if (m_options.verbose) {
+            printf("%d sets: %d us, %d sets: %d us\n", SmallJoin, small, LargeJoin, large);
+        }
+        assertLe(max(small, 1) * (LargeJoin / SmallJoin) * Tolerance, large,
+            sprintf("%d sets: %d us, %d sets: %d us", SmallJoin, small, LargeJoin, large));
+    }
+}

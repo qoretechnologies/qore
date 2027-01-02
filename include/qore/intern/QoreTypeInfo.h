@@ -7079,6 +7079,10 @@ QORE_INTERN_ALWAYS_INLINE void q_apply_no_narrow_container_type(const QoreTypeIn
 DLLLOCAL int qore_type_for_each_declaration(const QoreTypeInfo* ti,
         const std::function<int(const QoreClass*, const TypedHashDecl*)>& f);
 
+//! Returns the all-auto parameterized class type for a raw generic class declaration with [legacy_raw_construct]
+//! (or [legacy_raw]), or \a ti unchanged otherwise.
+DLLLOCAL const QoreTypeInfo* qore_resolve_raw_construct_type(const QoreTypeInfo* ti);
+
 #include "qore/intern/QoreParseTypeInfo.h"
 
 #endif // _QORE_QORETYPEINFO_H

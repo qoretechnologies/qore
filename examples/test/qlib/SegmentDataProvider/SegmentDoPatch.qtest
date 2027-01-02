@@ -1,0 +1,95 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+
+/*  SegmentDoPatch.qtest Copyright 2026 Qore Technologies, s.r.o.
+
+    Permission is hereby granted, free of charge, to any person obtaining a
+    copy of this software and associated documentation files (the "Software"),
+    to deal in the Software without restriction, including without limitation
+    the rights to use, copy, modify, merge, publish, distribute, sublicense,
+    and/or sell copies of the Software, and to permit persons to whom the
+    Software is furnished to do so, subject to the following conditions:
+
+    The above copyright notice and this permission notice shall be included in
+    all copies or substantial portions of the Software.
+
+    THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+    IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+    FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+    AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+    LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING
+    FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
+    DEALINGS IN THE SOFTWARE.
+*/
+
+%modern
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+%requires RestClient
+%requires RestClientIo
+%requires SegmentDataProvider
+
+%exec-class SegmentDoPatchTest
+
+class StubSegmentRestClientIo inherits RestClientIo::RestClientIo {
+    public {
+        list<hash<auto>> seen_requests = ();
+        auto next_body;
+        bool fail_next = False;
+    }
+
+    constructor() : RestClientIo::RestClientIo({"url": "http://example.invalid"}) {
+    }
+
+    hash<RestClient::RestResponseInfo> restDoRequest(string method, string path, auto body, *hash<auto> hdr) {
+        push seen_requests, {"method": method, "path": path, "body": body};
+        if (fail_next) {
+            fail_next = False;
+            throw "REST-RESPONSE-ERROR", "patch rejected", {"status_code": 422};
+        }
+        return <RestClient::RestResponseInfo>{
+            "status_code": 200,
+            "body": next_body,
+        };
+    }
+}
+
+class StubSegmentProvider inherits SegmentDataProvider::SegmentDataProviderBase {
+    constructor(RestClientIo::RestClientIo rest) : SegmentDataProviderBase(rest) {
+    }
+
+    string getName() {
+        return "stub-segment";
+    }
+
+    private hash<DataProviderInfo> getStaticInfoImpl() {
+        return <DataProviderInfo>{"name": getName()};
+    }
+}
+
+public class SegmentDoPatchTest inherits QUnit::Test {
+    constructor() : Test("SegmentDoPatchTest", "1.0", \ARGV) {
+        addTestCase("SegmentDataProviderBase::doPatch sends PATCH and formats HTTP errors",
+            \testDoPatch());
+        set_return_value(main());
+    }
+
+    testDoPatch() {
+        StubSegmentRestClientIo rest();
+        StubSegmentProvider prov(rest);
+
+        rest.next_body = {"data": {"source": {"id": "src_1", "enabled": True}}};
+        auto res = prov.doPatch("/sources/src_1", {"enabled": True});
+        assertEq({"data": {"source": {"id": "src_1", "enabled": True}}}, res);
+        assertEq(1, rest.seen_requests.size());
+        assertEq("PATCH", rest.seen_requests[0].method);
+        assertEq("/sources/src_1", rest.seen_requests[0].path);
+        assertEq({"enabled": True}, rest.seen_requests[0].body);
+
+        # HTTP error propagates with formatted status_code description
+        rest.fail_next = True;
+        assertThrows("REST-RESPONSE-ERROR", "422",
+            \prov.doPatch(), ("/sources/bad", {"enabled": False}));
+    }
+}

@@ -173,7 +173,18 @@ int ReturnStatement::parseInitImpl(QoreParseContext& parse_context) {
     }
 
     // check return type and throw a parse exception or warning
-    if (!QoreTypeInfo::parseAccepts(returnTypeInfo, argTypeInfo)) {
+    bool return_ok = (bool)QoreTypeInfo::parseAccepts(returnTypeInfo, argTypeInfo);
+    if (!return_ok) {
+        // Read compatibility rule (qore#10455): if the return type refuses the expression's declared
+        // auto-container type but accepts its effective inferred type, accept at parse time and check at run time
+        if (const QoreTypeInfo* inferred_ti = qore_get_read_inferred_type(exp)) {
+            if (QoreTypeInfo::parseAccepts(returnTypeInfo, inferred_ti)) {
+                return_ok = true;
+                ParseNarrowedTypeScope::note();
+            }
+        }
+    }
+    if (!return_ok) {
         // check if a warning should be generated, if require-types is not set and it is a class-special method
         const QoreClass *qc = parse_get_class();
         const char* fname = get_parse_code();

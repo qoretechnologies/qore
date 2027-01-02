@@ -126,7 +126,7 @@ public class DiscordDataProvider inherits DiscordDataProviderBase {
     constructor(DiscordRestClient rest) : DiscordDataProviderBase(rest) {
     }
 
-    #! Creates the object from a DiscordRestClient
+    #! Creates the object from a DiscordRestConnection
     constructor(DiscordRestConnection conn) : DiscordDataProviderBase(conn) {
     }
 
@@ -231,7 +231,11 @@ public class DiscordDataProvider inherits DiscordDataProviderBase {
     }
 
     #! Returns REST client options from the constructor options
-    /** @throw CONSTRUCTOR-ERROR no authentication information is available
+    /** @param options the constructor options
+
+        @return the REST client options hash
+
+        @throw CONSTRUCTOR-ERROR no authentication information is available
     */
     private static hash<auto> getRestClientOptions(*hash<auto> options) {
         if (!options.oauth2_client_id) {

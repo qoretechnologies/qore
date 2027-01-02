@@ -83,10 +83,11 @@ public class KeapQuery {
     /** @param filters the search options that are filters
         @param options the search options
 
-        @return the filters, separated by semicolons, or @ref nothing if no option is a filter
+        @return the filters, separated by semicolons, or @ref nothing if all filter values
+        are missing or empty strings
 
-        @throw SEARCH-OPTION-ERROR a value has a semicolon or an operator; Keap documents no way to write them in a
-        value, so the filter would mean something else
+        @throw SEARCH-OPTION-ERROR a value starts with <tt>=</tt> or contains <tt>;</tt>, <tt>==</tt>,
+        <tt>!=</tt>, <tt>&lt;</tt> or <tt>&gt;</tt>
     */
     static *string getFilter(hash<string, hash<KeapFilterInfo>> filters, *hash<auto> options) {
         list<string> rv = ();

@@ -1,0 +1,41 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright (C) 2026 Qore Technologies, s.r.o. MIT License - see COPYING.
+
+%modern
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+%requires RestClient
+%requires RestClientIo
+%requires SGLangRestClient
+%exec-class SGLangOfflineTest
+
+public class SGLangOfflineTest inherits QUnit::Test {
+    constructor() : Test("SGLang offline helpers", "1.0") {
+        addTestCase("nativePaths", \nativePaths());
+        addTestCase("nativeTargets", \nativeTargets());
+        set_return_value(main());
+    }
+
+    private nativePaths() {
+        assertEq("/generate", SGLangRestClientBase::getNativePath(NOTHING, "generate"));
+        assertEq("/generate", SGLangRestClientBase::getNativePath("/v1/", "///generate"));
+        assertEq("/proxy/generate", SGLangRestClientBase::getNativePath("//proxy//v1", "/generate"));
+        assertEq("/v1/other/info", SGLangRestClientBase::getNativePath("/v1/other", "info"));
+        assertEq("/proxy/v11/info", SGLangRestClientBase::getNativePath("/proxy/v11", "info"));
+        assertEq("/proxy/info", SGLangRestClientBase::getNativePath("/proxy/api/v2/", "info", "api/v2"));
+        assertEq("/api/info", SGLangRestClientBase::getNativePath("/api", "info", "api/v2"));
+        assertEq("/v1/info", SGLangRestClientBase::getNativePath("/v1", "info", ""));
+    }
+
+    private nativeTargets() {
+        RestClientIo::RestClientIo client({"url": "http://example.invalid"});
+        auto target = SGLangRestClientBase::getNativeTarget(client, "/generate");
+        assertEq("/generate", target.path);
+        assertEq(RestClient::RestPathMode::OriginAbsolute, target.mode);
+        RestClientIo::RestClientIo generic({"url": "http://example.invalid/proxy/v1"});
+        auto nested = SGLangRestClientBase::getNativeTarget(generic, "info");
+        assertEq("/proxy/info", nested.path);
+        assertEq(RestClient::RestPathMode::OriginAbsolute, nested.mode);
+    }
+}

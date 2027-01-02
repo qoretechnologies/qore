@@ -29,8 +29,8 @@ public namespace DataProviderML {
     evaluates clustering quality using silhouette score, Davies-Bouldin index,
     and Calinski-Harabasz index via the corresponding ML module functions.
 
-    On flush (or when the window is full), emits a single
-    ClusteringMetricsEventInfo event summarizing the batch.
+    Each full window produces one ClusteringMetricsEventInfo event. Flushing
+    processes a partial window with at least two records and discards a lone record.
 
 */
 public class QoreClusteringMetricsProcessor inherits AbstractDataProviderMLProcessor {

@@ -1,0 +1,124 @@
+#!/usr/bin/env qore
+%modern
+%requires QUnit
+%requires RestHandler
+%requires HttpServerUtil
+%requires Logger
+%exec-class RestMethodsTest
+
+class ExampleStream inherits RestHandler::AbstractRestStreamRequestHandler {
+    public {
+        int status = 200;
+    }
+
+    constructor() : AbstractRestStreamRequestHandler({}, NOTHING) {
+        rhdr = {"extra":"yes", "common":"stream"};
+    }
+
+    *hash<auto> errorInfo() { return ex; }
+
+    hash<auto> getResponseHeaderMessageImpl() {
+        if (!status) { throw "TEST-HEADER", "header error"; }
+        return {"code":status, "hdr":{"common":"base", "count":2}};
+    }
+
+    nothing recvImpl(hash<auto> v) {}
+    auto sendImpl() {}
+}
+
+class TraceHandler inherits RestHandler::RestHandler {
+    public {
+        list<auto> entries;
+    }
+
+    logArgs(int level, string message, *softlist<auto> args) {
+        push entries, (level, message, args);
+    }
+}
+
+class RestMethodsTest inherits QUnit::Test {
+    constructor() : Test("REST public methods", "1.0") {
+        addTestCase("header merge and errors", \testHeaders());
+        addTestCase("cancel callback replacement and removal", \testCancel());
+        addTestCase("formatted responses and tracing", \testResponses());
+        addTestCase("late body processing", \testBody());
+        set_return_value(main());
+    }
+
+    testHeaders() {
+        ExampleStream s();
+        foreach int status in (199, 200, 300, 301, 500) {
+            s.status = status;
+            auto msg = s.getResponseHeaderMessage();
+            assertEq(status, msg.code);
+            assertEq(2, msg.hdr.count);
+            bool merged = status >= 200 && status <= 300;
+            assertEq(merged ? "stream" : "base", msg.hdr.common);
+            assertEq(merged ? "yes" : NOTHING, msg.hdr.extra);
+        }
+        assertFalse(s.hasError());
+        s.status = 0;
+        assertThrows("TEST-HEADER", sub () { s.getResponseHeaderMessage(); });
+        assertTrue(s.hasError());
+        s.streamError({"err":"LATER"});
+        assertEq("TEST-HEADER", s.errorInfo().err);
+        ExampleStream other();
+        other.streamError({"err":"FIRST"});
+        other.streamError({"err":"SECOND"});
+        assertEq("FIRST", other.errorInfo().err);
+    }
+
+    testCancel() {
+        ExampleStream s();
+        assertEq(NOTHING, s.getBodyCancel());
+        int calls = 0;
+        s.setBodyCancel(nothing sub () { ++calls; });
+        auto cb = s.getBodyCancel();
+        cb();
+        assertEq(1, calls);
+        s.setBodyCancel(nothing sub () { calls += 10; });
+        assertEq(1, calls);
+        cb = s.getBodyCancel();
+        cb();
+        assertEq(11, calls);
+        s.setBodyCancel(NOTHING);
+        assertEq(NOTHING, s.getBodyCancel());
+    }
+
+    testResponses() {
+        TraceHandler h();
+        h.logTrace("method %s %d", "POST", 42);
+        assertEq((Logger::LoggerLevel::TRACE, "method %s %d", ("POST", 42)), h.entries[-1]);
+        hash<auto> hdr = {"x-count":2};
+        foreach auto msg in (RestHandler::RestHandler::make200("ok %d", 3),
+                RestHandler::RestHandler::make200(hdr, "ok %d", 3)) {
+            assertEq(200, msg.code);
+            assertEq("ok 3", msg.body);
+        }
+        assertEq(hdr, RestHandler::RestHandler::make200(hdr, "ok").hdr);
+        auto err = RestHandler::RestHandler::make500("failure %s", "A");
+        assertEq(500, err.code);
+        assertEq("failure A", err.body);
+        err = RestHandler::RestHandler::make500(hdr, "failure %d", 5);
+        assertEq(500, err.code);
+        assertEq("failure 5", err.body);
+        assertEq(hdr, err.hdr);
+    }
+
+    testBody() {
+        TraceHandler h();
+        hash<auto> hdr = {"method":"POST", "content-type":"application/json"};
+        hash<auto> cx = {"hdr":hdr, "raw_path":"/example"};
+        string body = "{\"n\":3}";
+        h.requestDeserializationError(hdr, cx, "bad");
+        assertEq({"hdr":hdr, "raw_path":"/example"}, cx);
+        auto result = h.processRequestBody(\cx, body);
+        assertEq(NOTHING, result);
+        assertEq({"n":3}, cx.body);
+        assertEq(body, cx."orig-request-body");
+        hash<auto> bad = {"hdr":hdr, "raw_path":"/example"};
+        result = h.processRequestBody(\bad, "{");
+        assertEq(400, result.code);
+        assertEq(NOTHING, bad."orig-request-body");
+    }
+}

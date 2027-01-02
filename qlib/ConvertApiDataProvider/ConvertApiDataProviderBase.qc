@@ -848,6 +848,7 @@ public class ConvertApiDataProviderBase inherits DataProvider::AbstractDataProvi
         @param full_response return the response with its HTTP status for conversion result validation
         @return the full response or its body
 
+        @throw CONVERTAPI-ERROR if the HTTP method is not supported
         @throw CONVERTAPI-API-ERROR if the response indicates an error
     */
     private auto doRestRequest(string method, string path, auto body = NOTHING, *int timeout_ms,

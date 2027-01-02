@@ -1,0 +1,56 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+%modern
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires ../../LiveProviderTest.qm
+%requires GoogleDocumentAiDataProvider
+%requires QUnit
+
+%exec-class DocumentBatchLocationsTest
+
+public class DocumentBatchLocationsTest inherits QUnit::Test {
+    constructor() : Test("DocumentBatchLocationsTest", "1.0") {
+        addTestCase("Accept storage paths and reject incomplete or multiline locations", \uris());
+        addTestCase("Require one input source, every document location and an output path", \batch());
+        set_return_value(main());
+    }
+
+    uris() {
+        GoogleDocumentAiResources::validateGcs("gs://bucket/");
+        GoogleDocumentAiResources::validateGcs("gs://bucket/a b.pdf");
+        foreach auto bad in ((42, "", "bucket/name", "gs:///file", "gs://bucket", "gs://bad name/file",
+                "gs://bucket/file\nother")) {
+            assertThrows("GOOGLE-DOCUMENTAI-REQUEST-ERROR", "storage URI", sub () {
+                GoogleDocumentAiResources::validateGcs(bad);
+            });
+        }
+    }
+
+    batch() {
+        hash<auto> destination = {"documentOutputConfig": {"gcsOutputConfig": {"gcsUri": "gs://out/results/"}}};
+        hash<auto> prefix = {"gcsPrefix": {"gcsUriPrefix": "gs://in/prefix/"}};
+        hash<auto> one = {"gcsUri": "gs://in/document.pdf"};
+        hash<auto> docs = {"gcsDocuments": {"documents": (one,)}};
+        GoogleDocumentAiResources::validateBatch(destination + {"inputDocuments": prefix});
+        GoogleDocumentAiResources::validateBatch(destination + {"inputDocuments": docs});
+        foreach hash<auto> invalid in (({}, prefix + docs)) {
+            assertThrows("GOOGLE-DOCUMENTAI-REQUEST-ERROR", "exactly one", sub () {
+                GoogleDocumentAiResources::validateBatch(destination + {"inputDocuments": invalid});
+            });
+        }
+        assertThrows("GOOGLE-DOCUMENTAI-REQUEST-ERROR", "cannot be empty", sub () {
+            GoogleDocumentAiResources::validateBatch(destination
+                + {"inputDocuments": {"gcsDocuments": {"documents": ()}}});
+        });
+        assertThrows("GOOGLE-DOCUMENTAI-REQUEST-ERROR", "storage URI", sub () {
+            GoogleDocumentAiResources::validateBatch(destination
+                + {"inputDocuments": {"gcsDocuments": {"documents": (one, {"gcsUri": "invalid"})}}});
+        });
+        assertThrows("GOOGLE-DOCUMENTAI-REQUEST-ERROR", "storage URI", sub () {
+            GoogleDocumentAiResources::validateBatch({"inputDocuments": docs});
+        });
+    }
+}

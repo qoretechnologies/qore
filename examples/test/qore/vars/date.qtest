@@ -30,8 +30,33 @@ class DateTest inherits QUnit::Test {
 
         addTestCase("calendar days and relative dates", \calendarDays());
         addTestCase("local epoch and fractional seconds", \localEpoch());
+        addTestCase("camel-case calendar functions at an ISO year boundary", \legacyWeek());
         set_return_value(main());
     }
+
+%disable-warning deprecated
+    private legacyWeek() {
+        date sunday = 2021-01-03;
+        assertEq(366, getDayNumber(2020-12-31));
+        assertEq(3, getDayNumber(sunday));
+        assertEq(0, getDayOfWeek(sunday));
+        assertEq(7, getISODayOfWeek(sunday));
+        assertEq("2020-W53-7", getISOWeekString(sunday));
+        hash<IsoWeekInfo> week = getISOWeekHash(sunday);
+        assertEq({"year": 2020, "week": 53, "day": 7}, week);
+        assertEq(2020-12-28, getDateFromISOWeek(2020, 53));
+        assertEq(sunday, getDateFromISOWeek(2020, 53, 7));
+        assertEq(0, getDayNumber(1D));
+        assertEq(0, getDayOfWeek(1D));
+        assertEq(7, getISODayOfWeek(1D));
+        assertEq("1970-W01-1", getISOWeekString(1D));
+        assertEq({"year": 1970, "week": 1, "day": 1}, getISOWeekHash(1D));
+        assertThrows("ISO-8601-INVALID-WEEK", \getDateFromISOWeek(), (2021, 53));
+        assertThrows("ISO-8601-INVALID-WEEK", \getDateFromISOWeek(), (2021, -1));
+        assertThrows("ISO-8601-INVALID-DAY", \getDateFromISOWeek(), (2021, 1, 0));
+        assertThrows("ISO-8601-INVALID-DAY", \getDateFromISOWeek(), (2021, 1, 8));
+    }
+%enable-warning deprecated
 
     subtractionTests() {
         assertEq(1s, 1970-01-01T00:00:01+01:00 - 1970-01-01+01:00);

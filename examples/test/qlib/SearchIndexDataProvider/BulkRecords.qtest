@@ -1,0 +1,150 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+%modern
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+
+%try-module json
+%define MissingDependency
+%endtry
+
+%ifdef MissingDependency
+%exec-class MissingModuleTest
+
+class MissingModuleTest inherits QUnit::Test {
+    constructor() : Test("BulkRecords", "1.0") {
+        addTestCase("json unavailable", sub () { testSkip("requires json"); });
+        set_return_value(main());
+    }
+}
+%else
+%requires SearchIndexDataProvider
+
+%exec-class BulkRecordsTest
+
+#! Supply the complete response locally. Construction is deferred and the raw request never leaves this object.
+class BulkReply inherits RestClient::RestClient {
+    public {
+        list<auto> items = ();
+        list<string> writes = ();
+    }
+
+    constructor() : RestClient({}, True) {
+    }
+
+    hash<RestResponseInfo> restDoRawRequest(string method, string path, *data body, *hash<auto> hdr) {
+        push writes, body.typeCode() == NT_BINARY ? body.toString("UTF-8") : string(body);
+        return <RestResponseInfo>{"status_code": 200, "body": {"items": items, "errors": False}};
+    }
+}
+
+class BulkTarget inherits AbstractDataProvider {
+    string getName() {
+        return "books";
+    }
+
+    private hash<DataProviderInfo> getStaticInfoImpl() {
+        return <DataProviderInfo>{"supports_create": True, "supports_upsert": True};
+    }
+}
+
+class BulkRecordsTest inherits QUnit::Test {
+    constructor() : Test("BulkRecords", "1.0") {
+        addTestCase("move only selected query options", \queryTest());
+        addTestCase("document metadata and record buffers", \bufferTest());
+        addTestCase("bulk operation lines", \linesTest());
+        addTestCase("generated ids and per-row upsert results", \blockTest());
+        addTestCase("bulk reply failures", \failureTest());
+        addTestCase("script-only updates retain the second line", \scriptTest());
+        set_return_value(main());
+    }
+
+    queryTest() {
+        hash<auto> req = {"q_query": "a/b", "sort": "name", "body": 3};
+        assertEq("books?q=a%2Fb&sort=name", SearchIndexRestUtil::moveQueryOptions("books", \req,
+            ("q_query", "missing", "sort")));
+        assertEq({"body": 3}, req);
+        assertEq("books?q=1", SearchIndexRestUtil::moveQueryOptions("books?q=1", \req, ("sort",)));
+        assertEq("books?q=1&body=3", SearchIndexRestUtil::moveQueryOptions("books?q=1", \req, ("body",)));
+        assertEq({}, req);
+    }
+
+    private list<auto> lines(string text) {
+        assertTrue(text.endsWith("\n"));
+        return map parse_json($1), (select split("\n", text), $1.val());
+    }
+
+    bufferTest() {
+        hash<auto> rec = {"_id": 0, "title": "first"};
+        assertEq({"id": "0", "doc": {"title": "first"}}, SearchIndexBulkUtil::prepareDocumentRecord(rec));
+        assertEq(0, rec._id);
+        assertEq(NOTHING, SearchIndexBulkUtil::prepareDocumentRecord({"title": "x"}).id);
+        assertThrows("BAD-FIELD", "_score", \SearchIndexBulkUtil::prepareDocumentRecord(),
+            ({"_score": 1}, "BAD-FIELD"));
+        assertEq("", SearchIndexBulkUtil::formatRecordBuffer({}, "books", "create", "BAD"));
+        hash<auto> rows = {"_id": (1, 2), "title": ("A", "B")};
+        list<auto> data = lines(SearchIndexBulkUtil::formatRecordBuffer(rows, "books", "update", "BAD",
+            {"version": 3}));
+        assertEq(({"update": {"_index": "books", "_id": "1", "version": 3}}, {"doc": {"title": "A"}},
+            {"update": {"_index": "books", "_id": "2", "version": 3}}, {"doc": {"title": "B"}}), data);
+        assertEq(2, lines(SearchIndexBulkUtil::formatRecordBuffer(rows, "books", "delete", "BAD")).size());
+        assertThrows("INVALID-DOCUMENT-FIELD", \SearchIndexBulkUtil::formatRecordBuffer(),
+            ({"_score": (3,)}, "books", "index", "BAD"));
+    }
+
+    linesTest() {
+        list<auto> data = lines(SearchIndexBulkUtil::formatOperations((
+            {"action": "create", "_id": "a", "doc": {"title": "A"}},
+            {"action": "update", "_id": "b", "doc": {"n": 2}, "doc_as_upsert": True, "if_seq_no": 0},
+            {"action": "delete", "_id": "c"},
+        ), "BAD"));
+        assertEq(({"create": {"_id": "a"}}, {"title": "A"}, {"update": {"_id": "b", "if_seq_no": 0}},
+            {"doc": {"n": 2}, "doc_as_upsert": True}, {"delete": {"_id": "c"}}), data);
+        assertThrows("BAD", "Invalid action", \SearchIndexBulkUtil::formatOperations(),
+            (({"action": "other"},), "BAD"));
+        assertThrows("BAD", "Missing", \SearchIndexBulkUtil::formatOperations(),
+            (({"action": "index"},), "BAD"));
+    }
+
+    scriptTest() {
+        hash<auto> script = {"source": "ctx._source.qty += 1"};
+        list<auto> data = lines(SearchIndexBulkUtil::formatOperations((
+            {"action": "update", "_id": "row", "script": script, "upsert": {"qty": 1}},
+            {"action": "delete", "_id": "old"},
+        ), "BAD"));
+        assertEq(({"update": {"_id": "row"}}, {"script": script, "upsert": {"qty": 1}},
+            {"delete": {"_id": "old"}}), data);
+    }
+
+    blockTest() {
+        BulkReply reply();
+        BulkTarget target();
+        SearchIndexBulkOperation create(target, reply, "books", "create", NOTHING, {}, "BAD");
+        reply.items = ({"create": {"_id": "a", "status": 201}}, {"create": {"_id": "b", "status": 201}});
+        assertEq({"_id": ("a", "b"), "title": ("X", "Y"), "edition": (2, 2)},
+            create.createBlock({"title": ("X", "Y"), "edition": 2}));
+        assertEq(4, lines(reply.writes[0]).size());
+        SearchIndexBulkOperation upsert(target, reply, "books", "index", NOTHING, {}, "BAD");
+        reply.items = ({"index": {"_id": "a", "result": "created", "status": 201}},
+            {"index": {"_id": "b", "result": "updated", "status": 200}},
+            {"index": {"_id": "c", "result": "noop", "status": 200}});
+        assertEq((UpsertResultInserted, UpsertResultUpdated, UpsertResultVerified),
+            upsert.upsertBlock({"title": ("A", "B", "C")}));
+    }
+
+    failureTest() {
+        BulkReply reply();
+        BulkTarget target();
+        SearchIndexBulkOperation create(target, reply, "books", "create", NOTHING, {}, "BAD");
+        reply.items = ({"create": {"status": 409, "error": {"reason": "exists"}}},);
+        assertThrows("DUPLICATE-RECORD", \create.createBlock(), ({"title": ("X",)},));
+        SearchIndexBulkOperation upsert(target, reply, "books", "index", NOTHING, {}, "BAD");
+        reply.items = ({"index": {"status": 200}},);
+        assertThrows("BAD", "missing document ID", \upsert.upsertBlock(), ({"title": ("X",)},));
+        reply.items = ();
+        assertThrows("BAD", "invalid bulk response", \upsert.upsertBlock(), ({"title": ("X",)},));
+    }
+}
+%endif

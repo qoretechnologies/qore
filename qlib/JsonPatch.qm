@@ -148,7 +148,8 @@ public string sub json_pointer_unescape(string token) {
 
     @return the unescaped reference tokens; an empty list for the whole document
 
-    @throw JSON-POINTER-ERROR the pointer is not empty and does not start with \c "/"
+    @throw JSON-POINTER-ERROR a nonempty pointer does not start with \c "/", or a tilde is not followed
+    by \c "0" or \c "1"
 */
 public list<string> sub json_pointer_split(string pointer) {
     if (!pointer.val()) {

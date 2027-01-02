@@ -399,10 +399,9 @@ public class ServiceNowTableDataProvider inherits ServiceNowRestDataProviderBase
     /** @param rec a hash representing a single input record
         @param create_options the create options after processing by validateCreateOptions()
 
-        @return the data written to the data provider with the \c "id" field of the new record
+        @return the result record from ServiceNow, including its \c sys_id
 
-        @throw DUPLICATE-RECORD this exception should be thrown if the provider fails due to an attempt to create a
-        duplicate record
+        @throw SERVICENOW-RECORD-CREATE-ERROR the result has no usable \c sys_id
     */
     private *hash<auto> createRecordImpl(hash<auto> rec, *hash<auto> create_options) {
         # the id is returned in the "id" field in the response; the exception argument of an error response

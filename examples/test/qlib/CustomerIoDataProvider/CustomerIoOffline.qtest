@@ -1,0 +1,126 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+%modern
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+%requires DataProvider
+%requires CustomerIoDataProvider
+%requires CustomerIoRestClient
+%requires RestClientIo
+%requires RestClient
+%exec-class CustomerIoOfflineTest
+
+class OfflineTrackClient inherits CustomerIoRestClient::CustomerIoRestClientIo {
+    public {
+        int status = 200;
+        auto payload;
+        list<auto> calls = ();
+    }
+
+    constructor() : CustomerIoRestClientIo({"url": "http://example.invalid"}) {
+    }
+
+    hash<RestClient::RestResponseInfo> restDel(string path, auto body, *hash<auto> hdr) {
+        calls += {"path": path, "body": body};
+        return <RestClient::RestResponseInfo>{"status_code": status, "body": payload, "headers": {}};
+    }
+}
+
+class OfflineTrackProvider inherits CustomerIoEmailSentEventDataProvider {
+    constructor(OfflineTrackClient client) : CustomerIoEmailSentEventDataProvider(client) {
+    }
+
+    RestClientIo::RestClientIo getTrackRestClient() {
+        return rest;
+    }
+}
+
+class CustomerIoOfflineTest inherits QUnit::Test {
+    constructor() : QUnit::Test("CustomerIoOffline", "1.0", \ARGV) {
+        addTestCase("track delete response and errors", \trackDelete());
+        addTestCase("event names, metrics and payload schemas", \events());
+        set_return_value(main());
+    }
+
+    trackDelete() {
+        OfflineTrackClient client();
+        OfflineTrackProvider p(client);
+        client.payload = {"deleted": True};
+        assertEq(client.payload, p.doTrackDelete("customers/123"));
+        client.status = 204;
+        client.payload = NOTHING;
+        assertEq(NOTHING, p.doTrackDelete("customers/456"));
+        assertEq(({"path": "customers/123", "body": NOTHING}, {"path": "customers/456", "body": NOTHING}),
+            client.calls);
+        client.status = 400;
+        client.payload = {"errors": ({"detail": "bad item"}, {"message": "missing id"})};
+        assertThrows("CUSTOMERIO-API-ERROR", "bad item; missing id", sub () {
+            p.doTrackDelete("customers/789");
+        });
+        client.status = 503;
+        client.payload = {};
+        assertThrows("CUSTOMERIO-API-ERROR", "^Customer[.]io API error [(]HTTP 503[)]$", sub () {
+            p.doTrackDelete("customers/789");
+        });
+    }
+
+    private checkEvent(CustomerIoBaseEventDataProvider p, string event, string metric) {
+        assertEq(event, p.getEventType());
+        assertEq(metric, p.getMetricName(), event);
+        AbstractDataProviderType t = p.getEventDataType();
+        assertTrue(t instanceof CustomerIoWebhookEventDataType, event);
+        auto fields = t.getFields();
+        foreach string name in ("event_id", "metric", "timestamp", "customer_id", "object_type") {
+            assertTrue(fields.hasKey(name), event + " / " + name);
+        }
+        assertFalse(fields.hasKey(metric), event);
+    }
+
+    events() {
+        OfflineTrackClient client();
+        checkEvent(new CustomerIoEmailBouncedEventDataProvider(client),
+            "email-bounced", "email_bounced");
+        checkEvent(new CustomerIoEmailClickedEventDataProvider(client),
+            "email-clicked", "email_clicked");
+        checkEvent(new CustomerIoEmailDeliveredEventDataProvider(client),
+            "email-delivered", "email_delivered");
+        checkEvent(new CustomerIoEmailDroppedEventDataProvider(client),
+            "email-dropped", "email_dropped");
+        checkEvent(new CustomerIoEmailOpenedEventDataProvider(client),
+            "email-opened", "email_opened");
+        checkEvent(new CustomerIoEmailSentEventDataProvider(client),
+            "email-sent", "email_sent");
+        checkEvent(new CustomerIoEmailSpammedEventDataProvider(client),
+            "email-spammed", "email_spammed");
+        checkEvent(new CustomerIoEmailUnsubscribedEventDataProvider(client),
+            "email-unsubscribed", "email_unsubscribed");
+        checkEvent(new CustomerIoPushDeliveredEventDataProvider(client),
+            "push-delivered", "push_delivered");
+        checkEvent(new CustomerIoPushFailedEventDataProvider(client),
+            "push-failed", "push_failed");
+        checkEvent(new CustomerIoPushOpenedEventDataProvider(client),
+            "push-opened", "push_opened");
+        checkEvent(new CustomerIoPushSentEventDataProvider(client),
+            "push-sent", "push_sent");
+        checkEvent(new CustomerIoSlackClickedEventDataProvider(client),
+            "slack-clicked", "slack_clicked");
+        checkEvent(new CustomerIoSlackFailedEventDataProvider(client),
+            "slack-failed", "slack_failed");
+        checkEvent(new CustomerIoSlackSentEventDataProvider(client),
+            "slack-sent", "slack_sent");
+        checkEvent(new CustomerIoSmsClickedEventDataProvider(client),
+            "sms-clicked", "sms_clicked");
+        checkEvent(new CustomerIoSmsDeliveredEventDataProvider(client),
+            "sms-delivered", "sms_delivered");
+        checkEvent(new CustomerIoSmsFailedEventDataProvider(client),
+            "sms-failed", "sms_failed");
+        checkEvent(new CustomerIoSmsSentEventDataProvider(client),
+            "sms-sent", "sms_sent");
+        checkEvent(new CustomerIoSubscribedEventDataProvider(client),
+            "subscribed", "customer_subscribed");
+        checkEvent(new CustomerIoUnsubscribedEventDataProvider(client),
+            "unsubscribed", "customer_unsubscribed");
+    }
+}

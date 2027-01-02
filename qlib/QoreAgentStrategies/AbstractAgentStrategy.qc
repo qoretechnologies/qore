@@ -28,8 +28,10 @@ public namespace QoreAgentStrategies {
 public hashdecl AgentContext {
     #! The user message to process
     string message;
-    #! Conversation history (list of ChatMessage hashes); if provided, these
-    #! are prepended to the message list sent to the LLM
+    #! Conversation history (list of ChatMessage hashes); when non-empty,
+    #! @ref AbstractAgentStrategy::buildInitialMessages() appends \c message as
+    #! a user turn without prepending \c system_prompt (callers supplying history
+    #! should include any system message in \c history)
     *list<hash<QoreLlmUtils::ChatMessage>> history;
     #! Available tools (list of ToolDefinition hashes)
     *list<hash<QoreLlmUtils::ToolDefinition>> tools;
@@ -45,8 +47,9 @@ public hashdecl AgentContext {
 public hashdecl AgentResult {
     #! The final response text
     string response;
-    #! Tool calls made during execution (list of {tool, args, result, *error, *id, *thought_signature} hashes)
-    /** \c id is the provider's id for the call and \c thought_signature its opaque reasoning signature
+    #! Tool calls made during execution (list of {tool, args, *result, *error, *id, *thought_signature} hashes)
+    /** \c result is @ref NOTHING on error and \c error is @ref NOTHING on success;
+        \c id is the provider's id for the call and \c thought_signature its opaque reasoning signature
         (Gemini 3.x); both are present only when the provider supplied them.  A caller that stores the
         turn as conversation history must replay both so the provider sees the call as it was made.
     */
@@ -71,7 +74,7 @@ public hashdecl AgentEvent {
     string strategy;
     #! Current iteration number (for loop-based strategies)
     *int iteration;
-    #! Tool name (for tool_dispatched/tool_completed events)
+    #! Tool name (for tool_dispatched, tool_completed, and tool error events)
     *string tool_name;
     #! Tool arguments (for tool_dispatched events)
     *hash<auto> tool_args;
@@ -92,7 +95,10 @@ public hashdecl AgentEvent {
     All strategies support:
     - Token budget tracking with \c AGENT-BUDGET-EXCEEDED enforcement
     - Event callbacks for observability (audit, logging, UI)
-    - Multi-turn conversation via @ref AgentContext::history
+    - Multi-turn conversation helper via @ref buildInitialMessages() and
+      @ref AgentContext::history (used by @ref SimpleAgentStrategy and the
+      initial pass of @ref ReflexionAgentStrategy; @ref PlanningAgentStrategy
+      does not read \c history)
 
     @par Subclassing
     Override the \c execute() method to implement your strategy. Use
@@ -199,7 +205,9 @@ hash<ChatResponse> resp = callChatStream(messages,
     }, ctx.tools);
 if (resp.stop_reason == "tool_use") {
     # resp.tool_calls holds the complete tool calls
-    dispatchTools(ctx, resp.tool_calls);
+    foreach hash<auto> tc in (resp.tool_calls) {
+        dispatchTool(ctx, tc.name, tc.arguments ?? {});
+    }
 }
         @endcode
     */
@@ -292,8 +300,29 @@ if (resp.stop_reason == "tool_use") {
         }
     }
 
+    #! Returns the remaining shared token budget for an inner strategy (0 when unlimited)
+    /** @return 0 when no token budget is configured; otherwise the positive remaining token count
+
+        @throw AGENT-BUDGET-EXCEEDED if a positive token budget is configured and already exhausted
+    */
+    private int remainingTokenBudget() {
+        if (token_budget <= 0) {
+            return 0;
+        }
+        int remaining = token_budget - tokens_consumed;
+        if (remaining <= 0) {
+            throw "AGENT-BUDGET-EXCEEDED",
+                sprintf("token budget exhausted: %d/%d tokens consumed",
+                    tokens_consumed, token_budget);
+        }
+        return remaining;
+    }
+
     #! Builds initial messages from an AgentContext
-    /** If history is provided, uses it. Otherwise creates system + user messages.
+    /** If \c ctx.history is non-empty, appends \c ctx.message as a \c "user"
+        message to \c ctx.history without adding \c ctx.system_prompt.
+        Otherwise creates a \c "system" message (\c ctx.system_prompt or a
+        default assistant prompt) followed by the \c "user" message.
         @param ctx the agent context
         @return list of ChatMessage hashes
     */

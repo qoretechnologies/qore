@@ -1,0 +1,250 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+%modern
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+%requires DataProvider
+%requires RestClientIo
+%requires SendCloudDataProvider
+
+%exec-class SendCloudOfflineHelpersTest
+
+#! Offline stub RestClientIo initialized only with http://example.invalid (zero network I/O)
+class StubSendCloudRestClient inherits RestClientIo::RestClientIo {
+    public {
+        list<hash<auto>> calls = ();
+        list<hash<auto>> responses = ();
+        *hash<auto> next_error;
+    }
+
+    constructor() : RestClientIo({"url": "http://example.invalid"}) {
+    }
+
+    private hash<auto> nextReply(string method, string path, auto body, *hash<auto> hdr) {
+        push calls, {"method": method, "path": path, "body": body, "hdr": hdr};
+        if (next_error) {
+            hash<auto> err = remove next_error;
+            throw err.err, err.desc, err.arg;
+        }
+        return shift responses ?? {"body": {}};
+    }
+
+    hash<RestClient::RestResponseInfo> restGet(string path, *hash<auto> hdr, *hash<auto> opts) {
+        hash<auto> r = nextReply("GET", path, NOTHING, hdr);
+        return cast<hash<RestClient::RestResponseInfo>>(r);
+    }
+
+    hash<RestClient::RestResponseInfo> restPost(string path, auto body, *hash<auto> hdr, *hash<auto> opts) {
+        hash<auto> r = nextReply("POST", path, body, hdr);
+        return cast<hash<RestClient::RestResponseInfo>>(r);
+    }
+
+    hash<RestClient::RestResponseInfo> restPut(string path, auto body, *hash<auto> hdr, *hash<auto> opts) {
+        hash<auto> r = nextReply("PUT", path, body, hdr);
+        return cast<hash<RestClient::RestResponseInfo>>(r);
+    }
+
+    hash<RestClient::RestResponseInfo> restDoRequest(string method, string path, auto body, *hash<auto> hdr,
+            *hash<auto> opts) {
+        hash<auto> r = nextReply(method, path, body, hdr);
+        return cast<hash<RestClient::RestResponseInfo>>(r);
+    }
+}
+
+#! Concrete test subclass of SendCloudDataProviderBase with pre-cached v3 stub client
+class TestSendCloudProvider inherits SendCloudDataProvider::SendCloudDataProviderBase {
+    constructor(StubSendCloudRestClient v2_rest, StubSendCloudRestClient v3_rest)
+            : SendCloudDataProviderBase(v2_rest) {
+        base_url_clients{V3BaseUrl} = v3_rest;
+    }
+
+    string getName() {
+        return "test_sendcloud";
+    }
+
+    private hash<DataProviderInfo> getStaticInfoImpl() {
+        return <DataProviderInfo>{"name": "test_sendcloud", "type": "TestSendCloudProvider"};
+    }
+}
+
+class SendCloudOfflineHelpersTest inherits QUnit::Test {
+    constructor() : Test("SendCloudOfflineHelpersTest", "1.0", \ARGV) {
+        addTestCase("doPostWrapped & doPutWrapped", \testWrappedRequests());
+        addTestCase("doV3Get & doV3Post", \testV3Requests());
+        addTestCase("translateShippingMethodId", \testTranslateShippingMethodId());
+        addTestCase("doGetBytes", \testDoGetBytes());
+        addTestCase("fetchAllCursorPages", \testFetchAllCursorPages());
+        addTestCase("formatDateTime", \testFormatDateTime());
+        addTestCase("SendCloudWatchParcelStatusChangedDataProvider::getWatchRecordTimestamp",
+            \testWatchRecordTimestamp());
+        set_return_value(main());
+    }
+
+    testWrappedRequests() {
+        StubSendCloudRestClient v2();
+        StubSendCloudRestClient v3();
+        TestSendCloudProvider prov(v2, v3);
+
+        # doPostWrapped unwraps when response{wrapperKey} is a hash
+        push v2.responses, {"body": {"parcel": {"id": 101, "name": "box"}}};
+        hash<auto> r1 = prov.doPostWrapped("parcels", "parcel", {"name": "box"});
+        assertEq({"id": 101, "name": "box"}, r1);
+        assertEq("POST", v2.calls[0].method);
+        assertEq({"parcel": {"name": "box"}}, v2.calls[0].body);
+
+        # doPostWrapped returns raw response when wrapperKey is absent or not a hash
+        push v2.responses, {"body": {"status": "ok"}};
+        assertEq({"status": "ok"}, prov.doPostWrapped("parcels", "parcel", {"name": "box2"}));
+
+        # doPutWrapped unwraps when response{wrapperKey} is a hash
+        push v2.responses, {"body": {"parcel": {"id": 101, "name": "updated"}}};
+        hash<auto> r2 = prov.doPutWrapped("parcels/101", "parcel", {"name": "updated"});
+        assertEq({"id": 101, "name": "updated"}, r2);
+        assertEq("PUT", v2.calls[2].method);
+        assertEq({"parcel": {"name": "updated"}}, v2.calls[2].body);
+
+        # doPutWrapped returns raw response when wrapperKey is not a hash
+        push v2.responses, {"body": {"parcel": "not-a-hash"}};
+        assertEq({"parcel": "not-a-hash"}, prov.doPutWrapped("parcels/101", "parcel", {"name": "x"}));
+    }
+
+    testV3Requests() {
+        StubSendCloudRestClient v2();
+        StubSendCloudRestClient v3();
+        TestSendCloudProvider prov(v2, v3);
+
+        # doV3Get with params
+        push v3.responses, {"body": {"data": ({"id": 1},)}};
+        auto res = prov.doV3Get("shipments", {"page_size": 10});
+        assertEq({"data": ({"id": 1},)}, res);
+        assertEq("GET", v3.calls[0].method);
+        assertEq("/shipments?page_size=10", v3.calls[0].path);
+
+        # doV3Get without params
+        push v3.responses, {"body": {"data": ()}};
+        assertEq({"data": ()}, prov.doV3Get("shipments"));
+        assertEq("/shipments", v3.calls[1].path);
+
+        # doV3Get error rethrows with API error description
+        v3.next_error = {"err": "REST-RESPONSE-ERROR", "desc": "bad req", "arg": {"body": {"error": {"message": "invalid filter"}}}};
+        assertThrows("REST-RESPONSE-ERROR", "invalid filter", \prov.doV3Get(), ("shipments",));
+
+        # doV3Post success
+        push v3.responses, {"body": {"id": "sh-9"}};
+        assertEq({"id": "sh-9"}, prov.doV3Post("shipments", {"order_number": "ORD-1"}));
+        assertEq("POST", v3.calls[3].method);
+        assertEq("/shipments", v3.calls[3].path);
+        assertEq({"order_number": "ORD-1"}, v3.calls[3].body);
+
+        # doV3Post error rethrows
+        v3.next_error = {"err": "REST-RESPONSE-ERROR", "desc": "fail", "arg": {"body": {"error": {"message": "rejected"}}}};
+        assertThrows("REST-RESPONSE-ERROR", "rejected", \prov.doV3Post(), ("shipments", {}));
+    }
+
+    testTranslateShippingMethodId() {
+        StubSendCloudRestClient v2();
+        StubSendCloudRestClient v3();
+        TestSendCloudProvider prov(v2, v3);
+
+        # First call hits v3 compat endpoint and caches result
+        push v3.responses, {"body": {"data": {"8": "postnl:standard"}}};
+        assertEq("postnl:standard", prov.translateShippingMethodId(8));
+        assertEq(1, v3.calls.size());
+        assertEq("/compat/shipping-options", v3.calls[0].path);
+        assertEq({"shipping_method_ids": (8,)}, v3.calls[0].body);
+
+        # Second call for same ID uses cache (no new HTTP call)
+        assertEq("postnl:standard", prov.translateShippingMethodId("8"));
+        assertEq(1, v3.calls.size());
+
+        # Missing / null mapping caches NOTHING
+        push v3.responses, {"body": {"data": {"999": NULL}}};
+        assertEq(NOTHING, prov.translateShippingMethodId(999));
+        assertEq(2, v3.calls.size());
+        assertEq(NOTHING, prov.translateShippingMethodId(999));
+        assertEq(2, v3.calls.size());
+    }
+
+    testDoGetBytes() {
+        StubSendCloudRestClient v2();
+        StubSendCloudRestClient v3();
+        TestSendCloudProvider prov(v2, v3);
+
+        # Explicit content_type
+        push v2.responses, {"body": <25504446>, "content_type": "application/zpl"};
+        hash<auto> b1 = prov.doGetBytes("labels/1", {"format": "zpl"});
+        assertEq(<25504446>, b1.body);
+        assertEq("application/zpl", b1.content_type);
+        assertEq("labels/1?format=zpl", v2.calls[0].path);
+
+        # Fallback to headers."content-type"
+        push v2.responses, {"body": <89504e47>, "headers": {"content-type": "image/png"}};
+        hash<auto> b2 = prov.doGetBytes("labels/2");
+        assertEq("image/png", b2.content_type);
+
+        # Default fallback to application/pdf
+        push v2.responses, {"body": <0102>};
+        hash<auto> b3 = prov.doGetBytes("labels/3");
+        assertEq("application/pdf", b3.content_type);
+
+        SendCloudGetParcelDocumentsDataProvider documents(v2);
+        foreach hash<auto> fmt in ({"format": "pdf", "mime": "application/pdf"},
+                {"format": "png", "mime": "image/png"}, {"format": "zpl", "mime": "application/zpl"}) {
+            push v2.responses, {"body": <0102>};
+            auto result = documents.doRequest({"id": 123, "type": "label", "format": fmt.format});
+            assertEq(fmt.mime, v2.calls[v2.calls.size() - 1].hdr.Accept);
+            assertEq("parcels/123/documents/label?format=" + fmt.format, v2.calls[v2.calls.size() - 1].path);
+            assertEq(fmt.mime, result.file.mime_type);
+        }
+
+        # Error rethrow
+        v2.next_error = {"err": "HTTP-CLIENT-RECEIVE-ERROR", "desc": "not found", "arg": {"body": {"error": {"message": "no label"}}}};
+        assertThrows("HTTP-CLIENT-RECEIVE-ERROR", "no label", \prov.doGetBytes(), ("labels/404",));
+    }
+
+    testFetchAllCursorPages() {
+        StubSendCloudRestClient v2();
+        StubSendCloudRestClient v3();
+        TestSendCloudProvider prov(v2, v3);
+
+        # Multi-page cursor pagination
+        push v2.responses, {"body": {"parcels": ({"id": 1}, {"id": 2}), "next": "http://example.invalid/parcels?cursor=c2"}};
+        push v2.responses, {"body": {"parcels": ({"id": 3},), "next": NOTHING}};
+        list<auto> all = prov.fetchAllCursorPages("parcels", "parcels", {"page_size": 2});
+        assertEq(({"id": 1}, {"id": 2}, {"id": 3}), all);
+        assertEq(2, v2.calls.size());
+
+        # Limit stops early
+        push v2.responses, {"body": {"parcels": ({"id": 10}, {"id": 11}), "next": "http://example.invalid/parcels?cursor=c3"}};
+        list<auto> limited = prov.fetchAllCursorPages("parcels", "parcels", NOTHING, 1);
+        assertEq(({"id": 10},), limited);
+    }
+
+    testFormatDateTime() {
+        date dt = 2026-05-10T14:25:36Z;
+        assertEq("2026-05-10T14:25:36+00:00", SendCloudDataProviderBase::formatDateTime(dt));
+    }
+
+    testWatchRecordTimestamp() {
+        StubSendCloudRestClient v2();
+        SendCloudWatchParcelStatusChangedDataProvider watch(v2);
+
+        # DD-MM-YYYY HH:MM:SS UTC format
+        *date d1 = watch.getWatchRecordTimestamp({"date_updated": "25-12-2026 08:30:45"});
+        assertEq(2026-12-25T08:30:45Z, d1);
+
+        # ISO 8601 fallback via AbstractTimestampWatchDataProvider
+        *date d2 = watch.getWatchRecordTimestamp({"date_updated": "2026-12-25T09:15:00Z"});
+        assertEq(2026-12-25T09:15:00Z, d2);
+
+        # Invalid DD-MM-YYYY date returns NOTHING without throwing
+        assertEq(NOTHING, watch.getWatchRecordTimestamp({"date_updated": "32-13-2026 99:00:00"}));
+
+        # Missing field returns NOTHING
+        assertEq(NOTHING, watch.getWatchRecordTimestamp({}));
+    }
+}

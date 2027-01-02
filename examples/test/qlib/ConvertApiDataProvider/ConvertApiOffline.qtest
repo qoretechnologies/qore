@@ -1,0 +1,122 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+%modern
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+%requires DataProvider
+%requires RestClientIo
+%prepend-module-path "${SCRIPT_DIR}/offline"
+%requires ConvertApiDataProvider
+
+%exec-class ConvertApiOfflineTest
+
+# Supply the two catalog reads in memory so the provider can build the real request types.
+class RecordedConverter inherits ConvertApiConvertDataProvider {
+    public {
+        list<auto> catalog = ();
+        int reads = 0;
+    }
+
+    constructor() : ConvertApiConvertDataProvider(new ConvertApiRestClientIo({"url": "http://example.invalid"})) {
+    }
+
+    list<auto> getConverters() {
+        return catalog;
+    }
+
+    hash<auto> getCachedConverterInfo(string from, string to) {
+        ++reads;
+        if (from != "pdf" || to != "png") {
+            throw "UNKNOWN-CONVERSION", "no such conversion";
+        }
+        return catalog[0];
+    }
+}
+
+class ConvertApiOfflineTest inherits QUnit::Test {
+    constructor() : QUnit::Test("ConvertApiOfflineTest", "1.0", \ARGV) {
+        addTestCase("converter parameter lookup and given parameters", \parametersTest());
+        addTestCase("typed requests from synthetic catalog records", \requestTest());
+        addTestCase("file input detection", \fileTest());
+        addTestCase("format-specific image options", \formatsTest());
+        addTestCase("destination labels", \labelsTest());
+        set_return_value(main());
+    }
+
+    parametersTest() {
+        hash<auto> param = {"Name": "Scale", "Type": "Integer"};
+        hash<auto> info = {"ConverterParameterGroups": (NULL,
+            {"ConverterParameters": (1, {"Name": 42}, param, {"Name": "scale"})})};
+        assertEq(param, ConvertApiConverterParameters::getParameter(info, "SCALE"));
+        assertEq(NOTHING, ConvertApiConverterParameters::getParameter(info, "missing"));
+        assertEq(NOTHING, ConvertApiConverterParameters::getParameter({}, "missing"));
+        assertEq({"SCALE": True, "ROTATE": True},
+            ConvertApiConvertDataProvider::getGivenParameters({"parameters": {"Scale": 0, "rotate": False}}));
+        assertEq(NOTHING, ConvertApiConvertDataProvider::getGivenParameters({"parameters": "invalid"}));
+        assertEq(NOTHING, ConvertApiConvertDataProvider::getGivenParameters(NULL));
+    }
+
+    requestTest() {
+        RecordedConverter p();
+        p.catalog = ({"ConverterParameterGroups": ({"Name": "Output", "ConverterParameters": (
+            {"Name": "Scale", "Type": "Integer", "Required": True},
+            {"Name": "Rotate", "Type": "Integer", "Required": False})},)},);
+        assertEq(NOTHING, p.getConverterRequestType("", "png"));
+        assertEq(NOTHING, p.getConverterRequestType("pdf", 1));
+        assertEq(0, p.reads);
+        auto fields = p.getConverterRequestType("pdf", "png").getFields();
+        assertTrue(fields.Scale.isMandatory());
+        assertFalse(fields.Rotate.isMandatory());
+        auto given = ConvertApiConvertDataProvider::getGivenParameters({"parameters": {"scale": 2}});
+        assertFalse(p.getConverterRequestType("pdf", "png", given).getFields().Scale.isMandatory());
+        assertEq(NOTHING, p.getConverterRequestType("pdf", "unknown"));
+        assertEq(3, p.reads);
+    }
+
+    fileTest() {
+        RecordedConverter p();
+        p.catalog = ({"SourceFileFormats": ("PDF",), "DestinationFileFormats": ("PNG",),
+            "ConverterParameterGroups": ({"ConverterParameters": ({"Name": "Files"},)},)},
+            {"SourceFileFormats": ("txt",), "DestinationFileFormats": ("html",),
+                "ConverterParameterGroups": ({"ConverterParameters": ({"Name": "Text"},)},)},
+            {"SourceFileFormats": ("doc",), "DestinationFileFormats": ("pdf",)});
+        assertTrue(p.takesFileInput("pdf", "png"));
+        assertFalse(p.takesFileInput("TXT", "HTML"));
+        assertTrue(p.takesFileInput("doc", "pdf"));
+        assertTrue(p.takesFileInput("unknown", "png"));
+        hash<auto> file = {"name": "a.pdf", "content": <0102>};
+        assertTrue(ConvertApiDataProviderBase::isFile(file));
+        assertFalse(ConvertApiDataProviderBase::isFile({"name": "a.pdf"}));
+        assertFalse(ConvertApiDataProviderBase::isFile("a.pdf"));
+        assertFalse(ConvertApiDataProviderBase::hasInput({}));
+        assertFalse(ConvertApiDataProviderBase::hasInput({"url": "", "files": ()}));
+        assertTrue(ConvertApiDataProviderBase::hasInput({"file": file}));
+        assertTrue(ConvertApiDataProviderBase::hasInput({"files": (file,)}));
+        assertTrue(ConvertApiDataProviderBase::hasInput({"url": "http://example.invalid"}));
+        assertTrue(ConvertApiDataProviderBase::hasInput({"urls": ("http://example.invalid",)}));
+    }
+
+    formatsTest() {
+        assertEq(("jpg", "png", "tiff", "webp"), ConvertApiConvertPdfToImageRequestDataType::getFormats());
+        foreach string fmt in (("jpg", "png", "tiff", "webp")) {
+            assertTrue(ConvertApiConvertPdfToImageRequestDataType::isFormatField("format", fmt));
+            assertEq(fmt == "webp", ConvertApiConvertPdfToImageRequestDataType::isFormatField("TransparentColor", fmt));
+            assertEq(fmt == "tiff", ConvertApiConvertPdfToImageRequestDataType::isFormatField("ColorMode", fmt));
+            assertEq(fmt == "jpg" || fmt == "webp",
+                ConvertApiConvertPdfToImageRequestDataType::isFormatField("ImageQuality", fmt));
+        }
+    }
+
+    labelsTest() {
+        assertEq("PDF", ConvertApiDataProviderBase::getFormatLabel("pdf", True));
+        assertEq("Split Pages", ConvertApiDataProviderBase::getFormatLabel("split-pages", False));
+        hash<auto> info = {"Title": "Extract Pages API", "DestinationFileFormats": ("pdf",)};
+        assertEq("Extract Pages", ConvertApiDataProviderBase::getDestinationLabel(info, "pdf"));
+        info.DestinationFileFormats = ("pdf", "split-pages");
+        info.DestinationExtensions = ("PDF",);
+        assertEq("PDF", ConvertApiDataProviderBase::getDestinationLabel(info, "pdf"));
+        assertEq("Split Pages", ConvertApiDataProviderBase::getDestinationLabel(info, "split-pages"));
+    }
+}

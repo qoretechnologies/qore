@@ -73,7 +73,7 @@ public class RagTelemetry {
             *hash<auto> metadata) {
         return {
             "doc_id": doc_id,
-            "content_bytes": content.length(),
+            "content_bytes": content.size(),
             "estimated_tokens": estimateTextTokens(content),
             "has_metadata": metadata ? True : False,
         };
@@ -91,7 +91,7 @@ public class RagTelemetry {
     static hash<auto> retrieveRequestSummary(string query, int final_k,
             int search_k, bool rerank_enabled, *hash<auto> filter) {
         return {
-            "query_bytes": query.length(),
+            "query_bytes": query.size(),
             "estimated_query_tokens": estimateTextTokens(query),
             "top_k": final_k,
             "search_k": search_k,
@@ -111,10 +111,10 @@ public class RagTelemetry {
             list<string> documents, int top_k) {
         int bytes = 0;
         foreach string doc in (documents) {
-            bytes += doc.length();
+            bytes += doc.size();
         }
         return {
-            "query_bytes": query.length(),
+            "query_bytes": query.size(),
             "document_count": documents.size(),
             "document_bytes": bytes,
             "estimated_tokens": estimateTextTokens(query)
@@ -147,13 +147,13 @@ public class RagTelemetry {
         return rv;
     }
 
-    #! Estimates token count using the module-wide 4-byte heuristic
+    #! Estimates token count using the module-wide 4-byte heuristic (\c string::size())
     /** @param text text to estimate
 
         @return estimated token count
     */
     static int estimateTextTokens(string text) {
-        return estimateTextTokensByBytes(text.length());
+        return estimateTextTokensByBytes(text.size());
     }
 
     #! Estimates token count from a byte count

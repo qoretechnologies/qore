@@ -27,7 +27,7 @@ public namespace TerminalFormat {
 
 #! Renders markdown text to ANSI-escaped terminal output
 /** Supports a practical subset of CommonMark:
-    - Headings (<tt>#</tt> through <tt>###</tt>)
+    - Headings (<tt>#</tt> through <tt>######</tt>)
     - Bold (<tt>**text**</tt>), italic (<tt>*text*</tt>), bold-italic (<tt>***text***</tt>)
     - Inline code (<tt>`code`</tt>)
     - Fenced code blocks (<tt>```</tt>)

@@ -23,7 +23,7 @@ QoreBuiltinModule::addToProgramImpl(QoreProgram*, ExceptionSink&) const
 Program_loadModule_VsVi(...)
     @endverbatim
 
-    That is how a Qorus server crashed at startup: services importing ProviderIndexUtil into their
+    That is how a server crashed at startup: services importing ProviderIndexUtil into their
     new Programs while ProviderIndexUtil loaded application modules into its own.
 
     The race is reproduced in a child process, so a crash fails an assertion rather than the test

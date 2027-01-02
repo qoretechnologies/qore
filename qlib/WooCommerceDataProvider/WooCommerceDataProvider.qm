@@ -30,8 +30,8 @@
 # strict argument handling
 # enable all warnings
 
-%requires(reexport) DataProvider >= 3.76
-%requires RestClientIo >= 1.43
+%requires(reexport) DataProvider >= 3.81
+%requires RestClientIo >= 1.49
 %requires(reexport) WooCommerceRestClient
 %requires json
 %requires Logger >= 1.12
@@ -2240,12 +2240,17 @@ module WooCommerceDataProvider {
     |delete-product|DPAT_API|Delete a product
     |update-stock-quantity|DPAT_API|Update a product's stock quantity
     |create-variation|DPAT_API|Create a product variation
+    |get-variation|DPAT_API|Get a product variation by ID
     |update-variation|DPAT_API|Update a product variation
+    |delete-variation|DPAT_API|Delete a product variation
     |list-variations|DPAT_API|List variations for a product
     |create-category|DPAT_API|Create a product category
     |update-category|DPAT_API|Update a product category
+    |delete-category|DPAT_API|Delete a product category
     |list-categories|DPAT_FIND|List product categories
     |create-tag|DPAT_API|Create a product tag
+    |update-tag|DPAT_API|Update an existing product tag
+    |delete-tag|DPAT_API|Delete a product tag
     |list-tags|DPAT_FIND|List product tags
 
     <b>Customers:</b>
@@ -2273,21 +2278,24 @@ module WooCommerceDataProvider {
 
     <b>Reports:</b>
     |!Action|!Type|!Description
-    |sales-report|DPAT_API|Get a sales report
-    |top-sellers-report|DPAT_API|Get a top sellers report
-    |orders-totals|DPAT_API|Get orders totals by status
-    |products-totals|DPAT_API|Get products totals by type
-    |customers-totals|DPAT_API|Get customers totals by role
+    |get-sales-report|DPAT_API|Get a sales report
+    |get-top-sellers-report|DPAT_API|Get a top sellers report
+    |get-orders-totals|DPAT_API|Get orders totals by status
+    |get-products-totals|DPAT_API|Get products totals by type
+    |get-customers-totals|DPAT_API|Get customers totals by role
 
     <b>Shipping/Tax/Settings/System:</b>
     |!Action|!Type|!Description
     |list-shipping-zones|DPAT_API|List shipping zones
     |list-shipping-methods|DPAT_API|List shipping methods
     |create-tax-rate|DPAT_API|Create a new tax rate
+    |get-tax-rate|DPAT_API|Get a tax rate by ID
+    |update-tax-rate|DPAT_API|Update an existing tax rate
+    |delete-tax-rate|DPAT_API|Delete a tax rate
     |list-tax-rates|DPAT_FIND|List tax rates
     |get-setting|DPAT_API|Get a store setting
     |update-setting|DPAT_API|Update a store setting
-    |system-status|DPAT_API|Get system status
+    |get-system-status|DPAT_API|Get system status
 
     @section woocommercedataprovidertriggers WooCommerceDataProvider Triggers
 

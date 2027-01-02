@@ -31,13 +31,13 @@
 #include <qore/Qore.h>
 #include "qore/intern/QoreHashListIterator.h"
 
-//! This class an iterator class for hashes of lists as returned by Qore::SQL::Datasource::select() and Qore::SQL::DatasourcePool::select(), both of which return hashes with keys giving column names where the key values are lists of column values
+//! This class is an iterator class for hashes of lists as returned by Qore::SQL::Datasource::select() and Qore::SQL::DatasourcePool::select(), both of which return hashes with keys giving column names where the key values are lists of column values
 /** This class can be used as a more flexible alternative to the @ref context "context statement".
 
     Call HashListIterator::next() to iterate through the lists of column values assigned to each hash key; do not use the iterator if HashListIterator::next() returns @ref False.
     A result list can be iterated in reverse order by calling HashListIterator::prev() instead of HashListIterator::next()
 
-    @par Example: HashListIterator basic usge
+    @par Example: HashListIterator basic usage
     @code{.py}
     hash<auto> data = {
         "column1": (1, 2, 3,),
@@ -204,7 +204,7 @@ while (i.next()) {
 
     @throw ITERATOR-THREAD-ERROR this exception is thrown if this method is called from any thread other than the thread that created the object
     @throw ITERATOR-ERROR the iterator is not pointing at a valid element
-    @throw HASHLISTITERATOR-ERROR the one of the hash keys has a value that is a list with a size that does not match the expected list size
+    @throw HASHLISTITERATOR-ERROR one of the hash keys has a value that is a list with a size that does not match the expected list size
  */
 hash<auto> HashListIterator::getValue() [flags=RET_VALUE_ONLY] {
    if (i->check(xsink))
@@ -226,7 +226,7 @@ while (i.next()) {
 
     @throw ITERATOR-THREAD-ERROR this exception is thrown if this method is called from any thread other than the thread that created the object
     @throw ITERATOR-ERROR the iterator is not pointing at a valid element
-    @throw HASHLISTITERATOR-ERROR the one of the hash keys has a value that is a list with a size that does not match the expected list size
+    @throw HASHLISTITERATOR-ERROR one of the hash keys has a value that is a list with a size that does not match the expected list size
  */
 hash<auto> HashListIterator::getRow() [flags=RET_VALUE_ONLY] {
    if (i->check(xsink))
@@ -265,7 +265,7 @@ int HashListIterator::max() [flags=CONSTANT] {
 //! sets the new position in the result list; if the position is invalid then the method returns @ref False, meaning the iterator is not valid, otherwise it returns @ref True
 /** @param position the new position for the iterator with 0 as the first element
 
-    @return @ref False, meaning the iterator is not valid, otherwise it returns @ref True
+    @return @ref False if the position is invalid (meaning the iterator is not valid), otherwise @ref True
 
     @par Example:
     @code{.py}

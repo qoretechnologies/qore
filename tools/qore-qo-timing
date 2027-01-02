@@ -1,0 +1,116 @@
+#!/usr/bin/env python3
+"""Optional timings for QORE_QCC_COMPILE_OBJECTS. Each rule owns one private shard."""
+
+import json
+import os
+from pathlib import Path
+import subprocess
+import sys
+import time
+import uuid
+
+
+def run(command):
+    try:
+        rc = subprocess.call(command, close_fds=False)
+    except OSError as error:
+        print(error, file=sys.stderr)
+        return 127 if isinstance(error, FileNotFoundError) else 126
+    return rc if rc >= 0 else 128 - rc
+
+
+def timestamps(outputs, start):
+    # Both observations must refer to the same file. A rename can preserve mtime.
+    latest = (0, 0)
+    for output in outputs:
+        try:
+            st = os.stat(output)
+        except OSError:
+            continue
+        latest = max(latest, (st.st_ctime_ns, st.st_mtime_ns))
+    return tuple(value if value >= start else None for value in latest)
+
+
+def compile_attempt(command):
+    # A generated command can also run directly, outside a timed rule.
+    path = os.environ.get('QORE_QCC_ATTEMPTS')
+    if not path:
+        os.execvp(command[0], command)
+    wall = time.time_ns()
+    start = time.monotonic_ns()
+    rc = run(command)
+    end = time.monotonic_ns()
+    try:
+        context = os.environ.get('QORE_QCC_TIMING_CONTEXT')
+        if context:
+            with open(context, errors='surrogateescape') as stream:
+                outputs = [line[7:].rstrip('\n') for line in stream if line.startswith('output=')]
+        else:
+            outputs = [os.environ['QORE_QCC_TIMING_OUTPUT']]
+        ctime, mtime = timestamps(outputs, wall)
+    except OSError:
+        ctime = mtime = None
+    try:
+        with open(path, 'a') as stream:
+            print(json.dumps([start, end, rc, ctime, mtime]), file=stream)
+    except OSError:
+        pass
+    return rc
+
+
+def rule(build, wrapper, command):
+    wall = time.time_ns()
+    start = time.monotonic_ns()
+    folder = Path(build) / 'qcc-timings'
+    run_id = uuid.uuid4().hex
+    scratch = folder / (run_id + '.tmp')
+    try:
+        folder.mkdir(exist_ok=True)
+        if folder.is_symlink():
+            raise OSError
+        scratch.touch(exist_ok=False)
+    except OSError:
+        os.environ.pop('QORE_QCC_ATTEMPTS', None)
+        os.execvp(command[0], command)
+
+    batch = wrapper == 'qore-qo-batch-bootstrap'
+    output = command[2 if batch else 1]
+    os.environ['QORE_QCC_ATTEMPTS'] = str(scratch)
+    os.environ['QORE_QCC_TIMING_OUTPUT'] = output
+    if batch:
+        os.environ['QORE_QCC_TIMING_CONTEXT'] = command[1]
+    else:
+        os.environ.pop('QORE_QCC_TIMING_CONTEXT', None)
+    rc = run(command)
+    end = time.monotonic_ns()
+    # Publish only complete shards. Readers never see an unfinished line.
+    try:
+        attempts = [json.loads(line) for line in scratch.read_text().splitlines()]
+        with scratch.open('w') as stream:
+            for i, (begin, exit_time, status, ctime, mtime) in enumerate(attempts or [[None] * 5], 1):
+                if i < len(attempts):
+                    outcome = 'retry'
+                elif status or rc:
+                    outcome = 'failed'
+                else:
+                    outcome = 'observed' if ctime or mtime else 'unchanged'
+                print(json.dumps(dict(
+                    run_id=run_id, attempt=i, wrapper=wrapper, output=os.path.relpath(output, build),
+                    wall_start_ns=wall, qcc_start_ns=begin - start if begin else None,
+                    qcc_exit_ns=exit_time - start if exit_time else None, publish_ns=None,
+                    output_ctime=ctime, output_mtime=mtime, rule_end_ns=end - start,
+                    qcc_rc=status, rule_rc=rc, outcome=outcome,
+                )), file=stream)
+        scratch.replace(scratch.with_suffix('.jsonl'))
+    except (OSError, ValueError):
+        try:
+            scratch.unlink()
+        except OSError:
+            pass
+    return rc
+
+
+if __name__ == '__main__':
+    if sys.argv[1] == 'compile':
+        sys.exit(compile_attempt(sys.argv[2:]))
+    sys.exit(rule(sys.argv[1], sys.argv[2], sys.argv[3:]))

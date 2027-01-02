@@ -31,7 +31,7 @@
 %requires Util
 
 module QoreOnnxExport {
-    version = "1.1";
+    version = "1.2";
     desc = "user module providing ONNX model export for trained ML models";
     author = "David Nichols <david@qore.org>";
     url = "http://qore.org";
@@ -58,18 +58,19 @@ module QoreOnnxExport {
     |@ref Qore::ML::StandardScaler "StandardScaler"|<code>Sub</code> → <code>Div</code>|Feature normalization
     |@ref Qore::ML::MinMaxScaler "MinMaxScaler"|<code>Sub</code> → <code>Div</code> → <code>Mul</code> → <code>Add</code>|Range scaling
     |@ref Qore::ML::Imputer "Imputer"|<code>IsNaN</code> → <code>Where</code>|Missing value replacement
-    |@ref Qore::ML::LinearRegression "LinearRegression"|<code>MatMul</code> → <code>Add</code>|Linear prediction
+    |@ref Qore::ML::LinearRegression "LinearRegression"|<code>MatMul</code> → <code>Add</code>|Linear prediction (coefficients already in original feature scale)
     |@ref Qore::ML::LogisticRegression "LogisticRegression"|<code>MatMul</code> → <code>Add</code> → <code>Sigmoid</code>/<code>Softmax</code>|Classification
     |@ref Qore::ML::PCA "PCA"|<code>Sub</code> [→ <code>Div</code>] → <code>MatMul</code>|Dimensionality reduction
     |@ref Qore::ML::KMeans "KMeans"|Distance computation → <code>ArgMin</code>|Cluster assignment
     |@ref Qore::ML::DecisionTree "DecisionTree"|<code>TreeEnsembleClassifier</code> or <code>TreeEnsembleRegressor</code>|Classification and regression
-    |@ref Qore::ML::RandomForest "RandomForest"|<code>TreeEnsembleClassifier</code> or <code>TreeEnsembleRegressor</code>|Ensemble with averaging
-    |@ref Qore::ML::GradientBoostedTrees "GradientBoostedTrees"|<code>TreeEnsembleRegressor</code> → <code>Sigmoid</code>/<code>Softmax</code>|Boosted ensemble with post-processing
+    |@ref Qore::ML::RandomForest "RandomForest"|<code>TreeEnsembleClassifier</code> or <code>TreeEnsembleRegressor</code>|Ensemble (averaging for regression)
+    |@ref Qore::ML::GradientBoostedTrees "GradientBoostedTrees"|<code>TreeEnsembleRegressor</code> [→ <code>Sigmoid</code>/<code>Softmax</code>]|Boosted ensemble (with post-processing for classification)
     |@ref Qore::ML::IsolationForest "IsolationForest"|<code>TreeEnsembleRegressor</code> → score|Anomaly detection
 
-    @note All tensor data is exported as \c float (32-bit). Qore ML models use
-    \c double (64-bit) internally, so there is a minor precision reduction in the
-    exported model. This is standard practice for ML model interchange.
+    @note All floating-point tensor data (model weights and numeric inputs/outputs)
+    is exported as \c float (32-bit), while integer label/index tensors use \c int64.
+    Qore ML models use \c double (64-bit) internally, so there is a minor precision
+    reduction in the exported model. This is standard practice for ML model interchange.
 
     @par Example: Export to binary
     @code{.py}
@@ -91,6 +92,7 @@ QoreOnnxExport::OnnxExporter::exportToFile(lr, "model.onnx");
 
     @par Example: Export and reload with OnnxModel
     @code{.py}
+%requires QoreOnnxExport
 %requires ml
 # Export
 QoreOnnxExport::OnnxExporter::exportToFile(lr, "/tmp/model.onnx");
@@ -101,6 +103,21 @@ hash<auto> result = onnx_model.run({"X": test_X});
     @endcode
 
     @section qoreonnxexportrelnotes QoreOnnxExport Module Release Notes
+
+    @subsection qoreonnxexport_1_2 QoreOnnxExport Module Version 1.2
+    - @ref QoreOnnxExport::OnnxExporter::export() "OnnxExporter::export()" uses a dynamic feature dimension for
+      split-free @ref Qore::ML::IsolationForest "IsolationForest" models (such as 1-sample fits) so multi-feature
+      inputs run in ONNX Runtime
+    - @ref QoreOnnxExport::OnnxExporter::export() "OnnxExporter::export()" maps constant @ref Qore::ML::MinMaxScaler
+      "MinMaxScaler" features (\c data_max == \c data_min) to \c feature_min via a per-feature zero scale factor
+    - @ref QoreOnnxExport::OnnxExporter::export() "OnnxExporter::export()" no longer prepends \c Sub / \c Div
+      normalization nodes for @ref Qore::ML::LinearRegression "LinearRegression" models fitted with
+      \c normalize: @ref True, because \c getModelInfo() already returns coefficients and intercept in the original
+      feature scale
+    - @ref QoreOnnxExport::OnnxExporter::export() "OnnxExporter::export()" emits a single positive-class weight on
+      \c class_id \c 0 for binary @ref Qore::ML::DecisionTree "DecisionTree" and
+      @ref Qore::ML::RandomForest "RandomForest" classifiers so ONNX Runtime predicts matching class labels as well as
+      probabilities
 
     @subsection qoreonnxexport_1_1 QoreOnnxExport Module Version 1.1
     - @ref QoreOnnxExport::getOnnxSchema() "getOnnxSchema()" returns a new schema, and each export uses one of its own;

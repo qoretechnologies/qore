@@ -106,7 +106,7 @@ class DefaultBulkRecordValuesTest inherits QUnit::Test {
         assertEq((1, 2, 3), b.id);
     }
 
-    #! Records with different field sets: a missing field and a field the first record does not have (qorus#1208)
+    #! Records with different field sets: a missing field and a field the first record does not have
     /** The block kept the first record's fields and appended each record's own, so a record without a field left
         that column a cell short (and one with a new field made a column of its own records only): the block was
         refused as misaligned (PROCESSOR-SHAPE-ERROR) when it was read.

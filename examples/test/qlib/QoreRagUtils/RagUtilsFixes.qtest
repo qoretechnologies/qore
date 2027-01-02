@@ -1,0 +1,191 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+
+/*  RagUtilsFixes.qtest Copyright 2026 Qore Technologies, s.r.o.
+
+    Permission is hereby granted, free of charge, to any person obtaining a
+    copy of this software and associated documentation files (the "Software"),
+    to deal in the Software without restriction, including without limitation
+    the rights to use, copy, modify, merge, publish, distribute, sublicense,
+    and/or sell copies of the Software, and to permit persons to whom the
+    Software is furnished to do so, subject to the following conditions:
+
+    The above copyright notice and this permission notice shall be included in
+    all copies or substantial portions of the Software.
+
+    THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+    IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+    FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+    AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+    LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING
+    FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
+    DEALINGS IN THE SOFTWARE.
+*/
+
+%modern
+%enable-all-warnings
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+%requires QoreRagTypes
+%requires QoreRagUtils
+
+%exec-class RagUtilsFixesTest
+
+class StubRagEmbedder inherits QoreRagUtils::AbstractEmbedder {
+    list<float> encode(string text, *hash<auto> opts) {
+        return (1.0, 0.0, 0.0);
+    }
+
+    list<list<float>> encodeBatch(list<string> texts, *hash<auto> opts) {
+        return map encode($1, opts), texts;
+    }
+
+    int getDimension() {
+        return 3;
+    }
+
+    string getModel() {
+        return "stub-rag-emb";
+    }
+}
+
+class StubFallbackVectorStore inherits QoreRagUtils::AbstractVectorStore {
+    private {
+        string col;
+        *string err_code;
+        list<hash<QoreRagUtils::VectorSearchResult>> results;
+    }
+
+    constructor(string col, *string err_code, list<hash<QoreRagUtils::VectorSearchResult>> results = ()) {
+        self.col = col;
+        self.err_code = err_code;
+        self.results = results;
+    }
+
+    nothing upsert(list<hash<QoreRagUtils::VectorRecord>> records) {
+    }
+
+    list<hash<QoreRagUtils::VectorSearchResult>> search(list<float> query_vector, int top_k, *hash<auto> filter) {
+        if (err_code) {
+            throw err_code, "simulated store failure in " + col;
+        }
+        return results;
+    }
+
+    nothing deleteByIds(list<string> ids) {
+    }
+
+    int deleteByFilter(hash<auto> filter) {
+        return 0;
+    }
+
+    int countByFilter(*hash<auto> filter) {
+        return results.size();
+    }
+
+    list<hash<QoreRagUtils::VectorFieldSummary>> summarizeBy(string field, *hash<auto> filter,
+            *string timestamp_field) {
+        return ();
+    }
+
+    int getDimension() {
+        return 3;
+    }
+
+    string getCollection() {
+        return col;
+    }
+}
+
+class RagUtilsFixesTest inherits QUnit::Test {
+    constructor() : Test("RagUtilsFixesTest", "1.0") {
+        addTestCase("searchWithFallback rethrows only when no store answered cleanly", \fallbackTest());
+        addTestCase("RagTelemetry and RagPipeline count UTF-8 bytes as bytes", \byteCountingTest());
+        set_return_value(main());
+    }
+
+    private fallbackTest() {
+        StubRagEmbedder emb();
+        QoreRagUtils::FixedChunker chunker(<QoreRagUtils::ChunkerConfig>{"target_tokens": 100});
+
+        # 1. Primary throws, fallback returns empty cleanly -> returns (), NOT the primary error
+        {
+            StubFallbackVectorStore failing("s1", "STORE-1-DOWN");
+            StubFallbackVectorStore empty_ok("s2", NOTHING, ());
+            QoreRagUtils::RagPipeline pipe(emb, (failing, empty_ok), NOTHING, chunker);
+            assertEq((), pipe.retrieve("hello", 5));
+        }
+
+        # 2. Primary returns empty cleanly, fallback throws -> returns (), NOT the fallback error
+        {
+            StubFallbackVectorStore empty_ok("s1", NOTHING, ());
+            StubFallbackVectorStore failing("s2", "STORE-2-DOWN");
+            QoreRagUtils::RagPipeline pipe(emb, (empty_ok, failing), NOTHING, chunker);
+            assertEq((), pipe.retrieve("hello", 5));
+        }
+
+        # 3. Every store throws -> rethrows the last store's error
+        {
+            StubFallbackVectorStore fail1("s1", "STORE-1-DOWN");
+            StubFallbackVectorStore fail2("s2", "STORE-2-DOWN");
+            QoreRagUtils::RagPipeline pipe(emb, (fail1, fail2), NOTHING, chunker);
+            assertThrows("STORE-2-DOWN", \pipe.retrieve(), ("hello", 5));
+        }
+
+        # 4. Primary throws, fallback returns a hit -> returns hit
+        {
+            StubFallbackVectorStore fail1("s1", "STORE-1-DOWN");
+            hash<QoreRagUtils::VectorSearchResult> hit = <QoreRagUtils::VectorSearchResult>{
+                "id": "doc-1:0",
+                "score": 0.9,
+                "payload": {"content": "found", "doc_id": "doc-1"},
+            };
+            StubFallbackVectorStore ok2("s2", NOTHING, (hit,));
+            QoreRagUtils::RagPipeline pipe(emb, (fail1, ok2), NOTHING, chunker);
+            list<hash<QoreRagUtils::RetrievalHit>> res = pipe.retrieve("hello", 5);
+            assertEq(1, res.size());
+            assertEq("found", res[0].content);
+        }
+    }
+
+    private byteCountingTest() {
+        # "café €" = 6 chars, 9 UTF-8 bytes ("caf"=3, "é"=2, " "=1, "€"=3)
+        string utf8_text = "café €";
+        assertEq(6, utf8_text.length());
+        assertEq(9, utf8_text.size());
+
+        # estimateTextTokens uses UTF-8 byte count: (9 + 3) / 4 = 3 (not (6 + 3) / 4 = 2)
+        assertEq(3, QoreRagUtils::RagTelemetry::estimateTextTokens(utf8_text));
+
+        hash<auto> ing = QoreRagUtils::RagTelemetry::ingestRequestSummary("d1", utf8_text);
+        assertEq(9, ing.content_bytes);
+        assertEq(3, ing.estimated_tokens);
+
+        hash<auto> ret = QoreRagUtils::RagTelemetry::retrieveRequestSummary(utf8_text, 3, 6, False);
+        assertEq(9, ret.query_bytes);
+        assertEq(3, ret.estimated_query_tokens);
+
+        # "日本語" (9 bytes) + "€" (3 bytes) = 12 bytes -> (12 + 3) / 4 = 3 doc tokens + 3 query tokens = 6
+        hash<auto> rr = QoreRagUtils::RagTelemetry::rerankRequestSummary(utf8_text, ("日本語", "€"), 2);
+        assertEq(9, rr.query_bytes);
+        assertEq(12, rr.document_bytes);
+        assertEq(6, rr.estimated_tokens);
+
+        # RagPipeline::ingest telemetry metrics.storage_bytes reports UTF-8 byte count (9, not 6)
+        list<hash<QoreRagUtils::RagTelemetryEvent>> events = ();
+        hash<QoreRagUtils::RagTelemetryObserver> obs = <QoreRagUtils::RagTelemetryObserver>{
+            "end_callback": sub (hash<QoreRagUtils::RagTelemetryEvent> ev) {
+                push events, ev;
+            },
+        };
+        StubRagEmbedder emb();
+        StubFallbackVectorStore store("s1", NOTHING, ());
+        QoreRagUtils::FixedChunker chunker(<QoreRagUtils::ChunkerConfig>{"target_tokens": 100});
+        QoreRagUtils::RagPipeline pipe(emb, store, NOTHING, chunker, 10, 50,
+            <QoreRagUtils::RagPipelineOptions>{"telemetry_observer": obs});
+        pipe.ingest("d1", utf8_text);
+        assertEq(1, events.size());
+        assertEq(9, events[0].metrics.storage_bytes);
+    }
+}

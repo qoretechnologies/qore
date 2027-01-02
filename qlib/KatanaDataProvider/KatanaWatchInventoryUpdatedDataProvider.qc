@@ -6,8 +6,8 @@
 public namespace KatanaDataProvider {
 
 #! Watch provider: fires when an inventory record is updated.
-/** Inventory rows are identified by the composite (\c variant_id, \c location_id);
-    this watcher uses that pair as the dedupe ID via \c getIdField() override.
+/** The watcher uses the inventory row's \c id when present. If the row has no
+    \c id field, \c tagRecord() builds one from \c variant_id and \c location_id.
 */
 public class KatanaWatchInventoryUpdatedDataProvider inherits KatanaWatchDataProviderBase {
     public {
@@ -33,7 +33,7 @@ public class KatanaWatchInventoryUpdatedDataProvider inherits KatanaWatchDataPro
         return new KatanaInventoryDataType();
     }
 
-    #! Inventory records don't have a single ID — synthesize one from variant+location.
+    #! Adds a composite ID if the row has no \c id field
     private hash<auto> tagRecord(hash<auto> r) {
         if (!r.hasKey("id")) {
             r.id = sprintf("%s:%s", r.variant_id ?? "?", r.location_id ?? "?");

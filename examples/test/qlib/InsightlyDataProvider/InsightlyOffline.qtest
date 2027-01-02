@@ -1,0 +1,123 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+%modern
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+%requires DataProvider
+%requires RestClientIo
+%requires InsightlyDataProvider
+
+%exec-class InsightlyOfflineTest
+
+class RecordedContacts inherits InsightlyWatchNewContactsDataProvider {
+    public {
+        list<hash<auto>> rows = ();
+        list<hash<auto>> requests = ();
+        *int failure;
+    }
+
+    constructor() : InsightlyWatchNewContactsDataProvider(new RestClientIo::RestClientIo({
+            "url": "http://example.invalid"})) {
+    }
+
+    list<auto> doGetList(string path, *hash<auto> params) {
+        push requests, {"path": path, "since": params.updated_after_utc};
+        if (failure && path == "Contacts/Search") {
+            throw "REST-RESPONSE-ERROR", "synthetic response", {"status_code": failure};
+        }
+        return rows;
+    }
+
+    list<hash<auto>> fetchBase(date since) {
+        return InsightlyDataProviderBase::fetchRecordsUpdatedAfter("Contacts", since);
+    }
+}
+
+class InsightlyOfflineTest inherits QUnit::Test {
+    constructor() : QUnit::Test("InsightlyOfflineTest", "1.0", \ARGV) {
+        addTestCase("UTC normalization and serialization", \datesTest());
+        addTestCase("search routing and boolean parameters", \paramsTest());
+        addTestCase("fallback only for unsupported searches", \fallbackTest());
+        addTestCase("watch boundary and timestamp parsing", \watchTest());
+        addTestCase("record identities and field types", \typesTest());
+        set_return_value(main());
+    }
+
+    datesTest() {
+        date stamp = 2026-01-01T01:02:03.456+02:00;
+        assertEq("2025-12-31T23:02:03Z", InsightlyDataProviderBase::formatUtcIso8601(stamp));
+        hash<auto> row = {"A_UTC": "2026-01-01 01:02:03.123", "B_UTC": "2026-01-01T01:02:03",
+            "C_UTC": "2026-01-01T01:02:03Z", "D_UTC": "bad", "E_UTC": 1, "local": "2026-01-01 01:02:03"};
+        hash<auto> expected = row + {"A_UTC": "2026-01-01T01:02:03.123Z", "B_UTC": "2026-01-01T01:02:03Z"};
+        assertEq((expected, NULL), InsightlyDataProviderBase::markUtcDates((row, NULL)));
+        assertEq(expected, InsightlyDataProviderBase::markUtcDates(expected));
+        assertEq("2026-01-01 01:02:03.123", row.A_UTC);
+        assertEq({"A_UTC": "2025-12-31 23:02:03", "local": stamp, "B_UTC": "raw"},
+            InsightlyDataProviderBase::serializeUtcDates({"A_UTC": stamp, "local": stamp, "B_UTC": "raw"}));
+    }
+
+    paramsTest() {
+        assertEq({}, InsightlyDataProviderBase::buildListParams(NOTHING));
+        assertFalse(InsightlyDataProviderBase::requiresSearchEndpoint({"brief": True, "count_total": False}));
+        foreach string field in (("field_name", "field_value", "updated_after_utc")) {
+            assertTrue(InsightlyDataProviderBase::requiresSearchEndpoint({field: "value"}));
+        }
+        assertEq({"brief": "true", "count_total": "true", "field_name": "NAME", "field_value": "Alice",
+            "updated_after_utc": "2026-01-01T00:00:00Z"}, InsightlyDataProviderBase::buildListParams({
+                "brief": True, "count_total": True, "field_name": "NAME", "field_value": "Alice",
+                "updated_after_utc": 2026-01-01Z, "ignored": True}));
+        assertEq({"brief": "false", "count_total": "false"},
+            InsightlyDataProviderBase::buildListParams({"brief": False, "count_total": False}));
+    }
+
+    fallbackTest() {
+        foreach int status in ((400, 404)) {
+            RecordedContacts w();
+            w.failure = status;
+            w.rows = ({"CONTACT_ID": 1},);
+            assertEq(w.rows, w.fetchBase(2026-01-01Z));
+            assertEq(("Contacts/Search", "Contacts"), map $1.path, w.requests);
+            assertEq("2026-01-01T00:00:00Z", w.requests[0].since);
+            assertEq(NOTHING, w.requests[1].since);
+        }
+        RecordedContacts failed();
+        failed.failure = 500;
+        assertThrows("REST-RESPONSE-ERROR", \failed.fetchBase(), (2026-01-01Z,));
+        assertEq(1, failed.requests.size());
+    }
+
+    watchTest() {
+        RecordedContacts w();
+        assertEq(2026-01-01Z, w.getWatchRecordTimestamp({"DATE_CREATED_UTC": "2026-01-01 00:00:00"}));
+        assertEq(2026-01-01Z, w.getWatchRecordTimestamp({"DATE_CREATED_UTC": 2026-01-01Z}));
+        assertEq(NOTHING, w.getWatchRecordTimestamp({"DATE_CREATED_UTC": "invalid"}));
+        assertEq(NOTHING, w.getWatchRecordTimestamp({}));
+        hash<auto> old = {"CONTACT_ID": 1, "DATE_CREATED_UTC": "2026-01-01 00:00:00",
+            "DATE_UPDATED_UTC": "2026-01-02 01:02:03"};
+        w.rows = (old, {"CONTACT_ID": 2, "DATE_CREATED_UTC": "2099-01-01 00:00:00"});
+        assertEq((old,), w.fetchRecordsUpdatedAfter("Contacts", 2026-01-01Z));
+        assertEq("2025-12-31T23:59:59Z", w.requests[0].since);
+    }
+
+    typesTest() {
+        RestClientIo::RestClientIo rest({"url": "http://example.invalid"});
+        foreach auto item in (((new InsightlyWatchNewContactsDataProvider(rest), "CONTACT_ID", "InsightlyContactDataType"),
+                (new InsightlyWatchNewLeadsDataProvider(rest), "LEAD_ID", "InsightlyLeadDataType"),
+                (new InsightlyWatchNewOpportunitiesDataProvider(rest), "OPPORTUNITY_ID", "InsightlyOpportunityDataType"),
+                (new InsightlyWatchNewOrganisationsDataProvider(rest), "ORGANISATION_ID", "InsightlyOrganisationDataType"),
+                (new InsightlyWatchNewTasksDataProvider(rest), "TASK_ID", "InsightlyTaskDataType"))) {
+            assertEq(item[1], item[0].getIdField());
+            auto dt = item[0].getRecordDataType();
+            assertEq(item[2], dt.className());
+            assertTrue(dt.getFields().hasKey(item[1]));
+        }
+        hash<auto> fields = {"name": {"type": StringType, "required": True, "desc": "text"}};
+        hash<auto> result = InsightlyDataProviderBase::makeFieldsOptional(fields);
+        assertFalse(result.name.required);
+        assertEq("*string", result.name.type.getName());
+        assertEq("text", result.name.desc);
+        assertTrue(fields.name.required);
+    }
+}

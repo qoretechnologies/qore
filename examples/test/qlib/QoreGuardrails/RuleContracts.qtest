@@ -1,0 +1,121 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+
+%modern
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QoreGuardrails
+%requires QUnit
+
+%exec-class RuleContractsTest
+
+class ProbeRule inherits AbstractGuardrailRule {
+    constructor(string severity) : AbstractGuardrailRule(severity) {
+    }
+
+    string getRuleName() {
+        return "probe";
+    }
+
+    hash<GuardrailResult> evaluate(string text, *hash<auto> ctx) {
+        return makePassResult();
+    }
+}
+
+public class RuleContractsTest inherits QUnit::Test {
+    constructor() : Test("RuleContractsTest", "1.0") {
+        addTestCase("Base rule settings and result payloads", \results());
+        addTestCase("Override and restore built-in directions", \directions());
+        addTestCase("Parameter domains and their boundaries", \ranges());
+        addTestCase("Output evaluation respects direction and length", \routing());
+        set_return_value(main());
+    }
+
+    results() {
+        ProbeRule rule(GS_WARNING);
+        assertEq(GS_WARNING, rule.getSeverity());
+        checkDirection(rule, GD_BOTH);
+        assertFalse(rule.getFailClosed());
+        rule.setFailClosed(True);
+        assertTrue(rule.getFailClosed());
+        rule.setFailClosed(False);
+        assertFalse(rule.getFailClosed());
+        hash<GuardrailResult> pass = rule.makePassResult();
+        assertTrue(pass.passed);
+        assertEq(0, pass.violations.size());
+        assertEq(1, pass.rules_evaluated);
+        assertEq(0, pass.duration_ms);
+        hash<GuardrailResult> fail = rule.makeFailResult("missing", "[removed]", {"count": 2});
+        assertFalse(fail.passed);
+        assertEq(1, fail.rules_evaluated);
+        assertEq(0, fail.duration_ms);
+        assertEq("[removed]", fail.modified_text);
+        assertEq(1, fail.violations.size());
+        hash<GuardrailViolation> violation = fail.violations[0];
+        assertEq("probe", violation.rule);
+        assertEq(GS_WARNING, violation.severity);
+        assertEq("missing", violation.detail);
+        assertEq("[removed]", violation.redacted_text);
+        assertEq(2, violation.metadata.count);
+        fail = rule.makeFailResult("again");
+        assertEq(NOTHING, fail.modified_text);
+        assertEq(NOTHING, fail.violations[0].metadata);
+    }
+
+    checkDirection(AbstractGuardrailRule rule, string natural) {
+        assertEq(natural, rule.getDirection());
+        string other = natural == GD_INPUT ? GD_OUTPUT : GD_INPUT;
+        rule.setDirection(other);
+        assertEq(other, rule.getDirection());
+        assertThrows("GUARDRAIL-CONFIG-ERROR", sub () { rule.setDirection("invalid"); });
+        assertEq(other, rule.getDirection());
+        rule.setDirection(NOTHING);
+        assertEq(natural, rule.getDirection());
+    }
+
+    directions() {
+        checkDirection(new ActionIntentRule(), GD_INPUT);
+        checkDirection(new PromptInjectionDetector(), GD_INPUT);
+        checkDirection(new TaskPolicyRule(), GD_INPUT);
+        checkDirection(new GroundingRule(), GD_OUTPUT);
+        checkDirection(new HallucinationDetector(), GD_OUTPUT);
+        checkDirection(new OutputFormatEnforcer(), GD_OUTPUT);
+    }
+
+    ranges() {
+        hash<GuardrailParamRange> score = <GuardrailParamRange>{"min": 0.0, "max": 1.0};
+        hash<GuardrailParamRange> length = <GuardrailParamRange>{"min": 0.0};
+        assertEq({}, AbstractGuardrailRule::getParamRanges());
+        assertEq({"min_grounding_score": score, "min_citation_coverage": score}, GroundingRule::getParamRanges());
+        assertEq({"min_grounding_score": score}, HallucinationDetector::getParamRanges());
+        assertEq({"min_length": length, "max_length": length}, OutputFormatEnforcer::getParamRanges());
+        assertEq({"pattern_threshold": score}, PromptInjectionDetector::getParamRanges());
+        assertEq({"min_confidence": score}, TaskPolicyRule::getParamRanges());
+        score.max_exclusive = True;
+        assertEq({"llm_threshold": score}, ToxicityDetector::getParamRanges());
+        new GroundingRule(GS_HIGH, {"min_grounding_score": 0.0, "min_citation_coverage": 1.0});
+        new ToxicityDetector(GS_HIGH, {"llm_threshold": 0.99});
+        assertThrows("GUARDRAIL-CONFIG-ERROR", sub () {
+            new ToxicityDetector(GS_HIGH, {"llm_threshold": 1.0});
+        });
+        assertThrows("GUARDRAIL-CONFIG-ERROR", sub () {
+            new OutputFormatEnforcer(GS_HIGH, {"min_length": -1});
+        });
+    }
+
+    routing() {
+        GuardrailEngine engine((
+            <GuardrailRuleConfig>{"type": "output_format", "direction": GD_INPUT, "params": {"max_length": 1}},
+            <GuardrailRuleConfig>{"type": "output_format", "params": {"max_length": 3}},
+            <GuardrailRuleConfig>{"type": "output_format", "direction": GD_BOTH, "params": {"min_length": 2}},
+        ));
+        hash<GuardrailResult> result = engine.evaluateOutput("abc");
+        assertTrue(result.passed);
+        assertEq(2, result.rules_evaluated);
+        assertFalse(engine.evaluateInput("abc").passed);
+        result = engine.evaluateOutput("abcd");
+        assertFalse(result.passed);
+        assertEq(1, result.violations.size());
+        assertEq("output_format", result.violations[0].rule);
+        assertFalse(engine.evaluateOutput("a").passed);
+    }
+}

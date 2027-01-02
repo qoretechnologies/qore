@@ -819,6 +819,27 @@ public class QoreCryptoTest inherits QUnit::Test {
             }
         );
 
+        # a token has one spelling only
+        string token = idx.index("alice@example.com");
+        string index = parsed.index;
+        foreach hash<auto> i in ({
+            token + ":": "malformed",
+            token + "::": "malformed",
+            ":" + token: "malformed",
+            "1:current:": "lowercase hex",
+            "01:current:" + index: "unsupported blind index token version",
+            "1\n:current:" + index: "non-numeric version",
+            token + "\n": "lowercase hex",
+            # an odd number of digits with a line break has an even size
+            token[0..token.size() - 2] + "\n": "lowercase hex",
+        }.pairIterator()) {
+            assertThrows("QORE-CRYPTO-BLIND-INDEX-ERROR", i.value, sub () { BlindIndex::parseToken(i.key); });
+            assertThrows("QORE-CRYPTO-BLIND-INDEX-ERROR", i.value, sub () {
+                idx.matches(i.key, "alice@example.com");
+            });
+        }
+        assertTrue(idx.matches(token, "alice@example.com"));
+
         # a corrupt stored token is loud, not silently a non-match
         assertThrows("QORE-CRYPTO-BLIND-INDEX-ERROR", "malformed",
             sub () {

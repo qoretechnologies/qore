@@ -403,10 +403,15 @@
     operators use its codepoint, and a codepoint sum takes \c int(); see @ref char.
 
     @par Parse-Time Type Narrowing
-    Uncaptured, unreferenced function- and method-local @ref list_type "list<auto>" and
-    @ref hash_type "hash<auto>" variables narrow at parse time (global, \c thread_local, top-level,
-    captured, and referenced variables check container types at run time); use @ref auto_no_narrow "auto!" or
-    @ref broken-narrowed-types "%broken-narrowed-types" to keep the old behavior.
+    Uncaptured, unreferenced function- and method-local @ref list_type "list<auto>" and @ref hash_type "hash<auto>"
+    variables expose their declared type on reads and narrow straight-line element writes (disagreeing named
+    constructor/pseudo-method calls and non-\c const read-only receiver calls are parse errors); see
+    @ref broken-narrowed-types "%broken-narrowed-types" and @ref auto_no_narrow "auto!".
+
+    @par The Value of a "hash<auto>" Argument Selects the Variant
+    If an argument is declared \c hash<auto> and a function or method also has a variant for a
+    @ref hashdecl "typed hash", the variant is chosen by the value when the call is made; see
+    @ref broken-narrowed-types "%broken-narrowed-types".
 
     @par A Typed List Whose Value Type Does Not Accept NOTHING Cannot Hold NOTHING
     Assigning past the end of such a list (ex: <tt>list&lt;int&gt;</tt>, also held by \c auto) so that a gap would be
@@ -2962,6 +2967,13 @@
 
     @section porting_3_0_building Building, Embedding and the C++ API
 
+    @anchor porting_3_0_windows
+    @par Moving from Native Windows to WSL 2
+    %Qore 3.0 has no native Windows release. In WSL 2, use Linux paths and install or rebuild binary modules
+    and database drivers for Linux. Check platform-specific branches in @ref conditional_parsing "conditional parsing"
+    directives. The Linux build of \c qcc produces Linux executables. Applications that embed
+    %Qore in a native Windows process cannot load the Linux library.
+
     @par OpenSSL 3.5 Is Required
     Building %Qore requires OpenSSL 3.5 or later for QUIC and HTTP/3. If CMake finds an older version, set
     \c OPENSSL_ROOT_DIR to the supported installation (see \c BUILDING,
@@ -3085,8 +3097,8 @@
     @par AbstractDataProvider::updateConnectionObjects() Refuses Event Sources by Default
     @ref DataProvider::AbstractDataProvider::updateConnectionObjects() "AbstractDataProvider::updateConnectionObjects()"
     now verifies caller ownership and raises \c UPDATE-CONNECTION-UNSUPPORTED for event sources that do not opt in,
-    instead of silently doing nothing as in %Qore 2.2; for same-sign-in token renewals, use
-    @ref DataProvider::AbstractDataProvider::updateConnectionToken() "AbstractDataProvider::updateConnectionToken()".
+    instead of silently doing nothing as in %Qore 2.2; a subclass implements \c updateConnectionObjectsImpl() instead
+    of overriding it, and \c updateConnectionToken() renews a token (see @ref dataprovider_v3_76 "DataProvider v3.76").
 
     @par RestClient::setToken() Preserves an Explicit Constructor Authorization Header
     @ref RestClient::RestClient::setToken() "RestClient::setToken()" now preserves an explicit \c Authorization

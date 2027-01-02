@@ -61,7 +61,7 @@ class CMakeBuildHelpersPreloadBase inherits CMakeBuildHelpersTestBase::CMakeBuil
     }
 
     #! An incremental compile must be preloaded with the owner of every constant its siblings reference.
-    /** The group here is the shape a Qorus incremental build failed on.  `typeinfo.qc` aliases a class
+    /** The group here is the shape an incremental build failed on.  `typeinfo.qc` aliases a class
         constant declared in `catalogue.qc`; `handler.qc` calls a function in `typeinfo.qc` and knows
         nothing about the catalogue.  Editing `handler.qc` alone leaves one component stale, which the
         coordinator compiles standalone, preloading what `handler.qc` requires -- and the alias's object
@@ -248,7 +248,7 @@ add_dependencies(qo-objects ${QO_ORDER_TARGETS})
     }
 
     #! An incremental compile must be preloaded with everything a preloaded sibling's code reaches at parse commit.
-    /** The group is the shape a Qorus incremental build failed on (TestEngine, TestMetadata, QorusMapManager,
+    /** The group is the shape an incremental build failed on (TestEngine, TestMetadata, QorusMapManager,
         TestStepPhasePolicy).  `registry.qc` initializes a static class variable by calling into `engine.qc`,
         and `engine.qc` reaches `policy.qc` from that code; `store.qc` folds a constant from `registry.qc`.  A
         standalone compile of `store.qc` preloads `registry.qc`, whose static initializer runs at parse commit
@@ -561,7 +561,7 @@ add_dependencies(qo-objects ${QO_ORDER_TARGETS})
     }
 
     #! One edit changes a static method's signature and the call in its consumer.
-    /** The shape a Qorus incremental build failed on: `QonsoleReferenceScope.qc` changed
+    /** The shape an incremental build failed on: `QonsoleReferenceScope.qc` changed
         `runAuxiliary(string, code<auto()>)` to take a third argument and `QorusQonsoleCore.qc` started
         passing one, in the same edit.  The consumer folds a constant of the provider, so after the
         group's own parse it reaches the provider only over a declaration contract -- preloaded, but

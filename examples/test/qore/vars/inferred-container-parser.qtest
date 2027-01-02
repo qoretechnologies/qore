@@ -1,0 +1,140 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+# Parser-only refusal tests for inferred local container types (qore#10455)
+
+%modern
+%no-child-restrictions
+
+%requires QUnit
+
+%exec-class InferredContainerNowParserTest
+
+public class InferredContainerNowParserTest inherits QUnit::Test {
+    constructor() : Test("InferredContainerNowParserTest", "1.0", \ARGV) {
+        addTestCase("empty and mixed literals refused for hash<HD> by parser", \testLiteralRefusalsForHd());
+        addTestCase("non-narrowed container forms refused for hash<HD> by parser", \testNonNarrowedFormsRefusedForHd());
+        addTestCase("parser refusals on narrowed left side: =, +=, compound ops, ++, --", \testNarrowedLvalueRefusals());
+        addTestCase("parser refusals on local HD member wrong type and unknown member", \testHdMemberRefusals());
+        addTestCase("list assignment: the right side is checked with the types before the assignment",
+            \testListAssignmentRefusals());
+        addTestCase("an unassigned variable: ++ and -- like +=", \testUnassignedIncrement());
+        set_return_value(main());
+    }
+
+    private assertParseError(string src, string expected_err, string expected_regex, string label) {
+        Program p(PO_NEW_STYLE | PO_REQUIRE_TYPES | PO_STRICT_ARGS);
+        assertThrows(expected_err, expected_regex, \p.parse(), (src, label), label);
+    }
+
+    # Row: {} and a mixed literal for hash<HD>, refused by the parser (uncalled function)
+    testLiteralRefusalsForHd() {
+        string hdr = "hashdecl HD { int a = 1; string b = 'x'; }\n";
+        assertParseError(hdr + "sub f() { hash<HD> x = {}; }",
+            "PARSE-TYPE-ERROR", "hash<HD>", "empty literal assigned to hash<HD>");
+        assertParseError(hdr + "sub f() { hash<HD> x = {'a': 1, 'b': 'x'}; }",
+            "PARSE-TYPE-ERROR", "hash<HD>", "mixed literal assigned to hash<HD>");
+        # Argument mismatch diagnostics print the type with its path: match "HD"
+        assertParseError(hdr + "sub g(hash<HD> x) {} sub f() { g({}); }",
+            "PARSE-TYPE-ERROR", "HD", "empty literal passed to f(hash<HD>)");
+        assertParseError(hdr + "sub g(hash<HD> x) {} sub f() { g({'a': 1, 'b': 'x'}); }",
+            "PARSE-TYPE-ERROR", "HD", "mixed literal passed to f(hash<HD>)");
+        assertParseError(hdr + "hash<HD> sub f() { return {}; }",
+            "PARSE-TYPE-ERROR", "hash<HD>", "empty literal returned as hash<HD>");
+        assertParseError(hdr + "hash<HD> sub f() { return {'a': 1, 'b': 'x'}; }",
+            "PARSE-TYPE-ERROR", "hash<HD>", "mixed literal returned as hash<HD>");
+        assertParseError(hdr + "sub f() { list<hash<HD>> l = (); l += {}; }",
+            "PARSE-TYPE-ERROR", "hash<HD>", "empty literal += list<hash<HD>>");
+        assertParseError(hdr + "sub f() { list<hash<HD>> l = (); l += {'a': 1, 'b': 'x'}; }",
+            "PARSE-TYPE-ERROR", "hash<HD>", "mixed literal += list<hash<HD>>");
+    }
+
+    # Row: *hash<auto>, hash<auto!>, parameter hash<auto>, and class member hash<auto> given to hash<HD>
+    # are refused by the parser as today
+    testNonNarrowedFormsRefusedForHd() {
+        string hdr = "hashdecl HD { int a = 1; string b = 'x'; }\n";
+        assertParseError(hdr + "sub f() { *hash<auto> h = <HD>{'a': 1, 'b': 'x'}; hash<HD> x = h; }",
+            "PARSE-TYPE-ERROR", "hash<HD>", "*hash<auto> assigned to hash<HD>");
+        assertParseError(hdr + "sub f() { hash<auto!> h = <HD>{'a': 1, 'b': 'x'}; hash<HD> x = h; }",
+            "PARSE-TYPE-ERROR", "hash<HD>", "hash<auto!> assigned to hash<HD>");
+        assertParseError(hdr + "sub f(hash<auto> p) { hash<HD> x = p; }",
+            "PARSE-TYPE-ERROR", "hash<HD>", "parameter hash<auto> assigned to hash<HD>");
+        assertParseError(hdr + "class C { public { hash<auto> m = <HD>{'a': 1, 'b': 'x'}; } f() { hash<HD> x = m; } }",
+            "PARSE-TYPE-ERROR", "hash<HD>", "class member hash<auto> assigned to hash<HD>");
+    }
+
+    # Row: refusals by the parser on a narrowed left side: =, +=, every compound operator, ++ and --
+    # Diagnostic text names the narrowed left side type (not the variable's declared container type)
+    testNarrowedLvalueRefusals() {
+        # = on narrowed hash<string, int> and list<int> (a list element can be absent, so its lvalue type is *int)
+        assertParseError("sub f() { hash<auto> h = {'k': 1}; h.k = 'str'; }",
+            "PARSE-TYPE-ERROR", "lvalue for assignment operator '=' expects type '\\*int', but right-hand side is type 'string'",
+            "narrowed hash =");
+        assertParseError("sub f() { list<auto> l = (1, 2); l[0] = 'str'; }",
+            "PARSE-TYPE-ERROR", "lvalue for assignment operator '=' expects type '\\*int', but right-hand side is type 'string'",
+            "narrowed list =");
+
+        # += on narrowed hash<string, bool>
+        assertParseError("sub f() { hash<auto> h = {'k': True}; h.k += 1; }",
+            "PARSE-TYPE-ERROR", "lvalue has type '\\*bool'", "narrowed +=");
+
+        # Nine compound operators on narrowed string element
+        foreach string op in (("-=", "*=", "/=", "%=", "&=", "|=", "^=", "<<=", ">>=")) {
+            string esc_op = regex_subst(op, "([*+?.^$|(){}\\[\\]\\\\])", "\\\\$1", RE_Global);
+            assertParseError(sprintf("sub f() { hash<auto> h = {'k': 'abc'}; h.k %s 1; }", op),
+                "PARSE-TYPE-ERROR", sprintf("lvalue has type '\\*string', but the %s operator", esc_op),
+                sprintf("narrowed compound %s", op));
+        }
+
+        # ++ and -- on narrowed string element
+        assertParseError("sub f() { hash<auto> h = {'k': 'abc'}; ++h.k; }",
+            "PARSE-TYPE-ERROR", "lvalue has type '\\*string', but the \\+\\+ \\(pre-increment\\) operator", "narrowed pre ++");
+        assertParseError("sub f() { hash<auto> h = {'k': 'abc'}; h.k++; }",
+            "PARSE-TYPE-ERROR", "lvalue has type '\\*string', but the \\+\\+ \\(post-increment\\) operator", "narrowed post ++");
+        assertParseError("sub f() { hash<auto> h = {'k': 'abc'}; --h.k; }",
+            "PARSE-TYPE-ERROR", "lvalue has type '\\*string', but the -- \\(pre-decrement\\) operator", "narrowed pre --");
+        assertParseError("sub f() { hash<auto> h = {'k': 'abc'}; h.k--; }",
+            "PARSE-TYPE-ERROR", "lvalue has type '\\*string', but the -- \\(post-decrement\\) operator", "narrowed post --");
+    }
+
+    # Row: local HD known member wrong type and unknown member write
+    testHdMemberRefusals() {
+        string hdr = "hashdecl HD { int a = 1; string b = 'x'; }\n";
+        assertParseError(hdr + "sub f() { hash<auto> h = <HD>{'a': 1, 'b': 'x'}; h.a = 'bad'; }",
+            "PARSE-TYPE-ERROR", "expects type 'int'.*right-hand side is type 'string'",
+            "local HD known member wrong type");
+        assertParseError(hdr + "sub f() { hash<auto> h = <HD>{'a': 1, 'b': 'x'}; h.x = 1; }",
+            "PARSE-EXCEPTION", "illegal access to unknown member 'x' in hashdecl 'HD'",
+            "local HD unknown member write");
+    }
+
+    # Row: the whole right side runs before the first variable is assigned, so an element of it is checked with the
+    # type that the variable has before the assignment
+    testListAssignmentRefusals() {
+        assertParseError("sub f() { hash<auto> h = {'a': 1}; string s; (h, s) = ({'a': 'new'}, (h.a = 'bad')); }",
+            "PARSE-TYPE-ERROR",
+            "lvalue for assignment operator '=' expects type '\\*int', but right-hand side is type 'string'",
+            "right side with the new type of the variable");
+        # after the assignment the new type is checked, as for a single assignment
+        assertParseError("sub f() { hash<auto> h = {'a': 1}; int i; (h, i) = ({'a': 'new'}, 2); h.a = 1; }",
+            "PARSE-TYPE-ERROR",
+            "lvalue for assignment operator '=' expects type '\\*string', but right-hand side is type 'int'",
+            "new type after the list assignment");
+    }
+
+    # Row: ++ and -- on a variable without a value give no warning for a read, as += and -= do not; a read does
+    testUnassignedIncrement() {
+        code get_ids = list<string> sub (string stmt) {
+            Program p(PO_NEW_STYLE | PO_REQUIRE_TYPES | PO_STRICT_ARGS);
+            p.setParseDiagnosticsCollected(True);
+            # a read of a variable that never had a value has its own warning flag (qore#10491)
+            p.parse("nothing sub f() { int x; " + stmt + " }", stmt, WARN_LANGUAGE_TRAPS | WARN_UNASSIGNED_VARIABLE);
+            return cast<list<string>>(map $1.id, p.getParseDiagnostics());
+        };
+        assertEq(("UNINITIALIZED-LOCAL-READ",), get_ids("int y = x;"), "read");
+        foreach string stmt in (("x += 1;", "x -= 1;", "++x;", "x++;", "--x;", "x--;")) {
+            assertEq((), get_ids(stmt), stmt);
+        }
+    }
+}

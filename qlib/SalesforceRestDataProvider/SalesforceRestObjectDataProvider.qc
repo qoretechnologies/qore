@@ -444,8 +444,9 @@ public class SalesforceRestObjectDataProvider inherits SalesforceRestDataProvide
 
         @return the data written to the data provider with the \c "id" field of the new record
 
-        @throw DUPLICATE-RECORD this exception should be thrown if the provider fails due to an attempt to create a
-        duplicate record
+        @throw DUPLICATE-RECORD Salesforce reports \c DUPLICATE_VALUE and the message identifies the existing
+        record. The exception argument includes its \c id.
+        @throw CREATE-ERROR the create response does not indicate success
     */
     private *hash<auto> createRecordImpl(hash<auto> rec, *hash<auto> create_options) {
         # ignore fields that are not createable

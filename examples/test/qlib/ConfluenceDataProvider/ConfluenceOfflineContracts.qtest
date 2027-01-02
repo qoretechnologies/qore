@@ -1,0 +1,33 @@
+#!/usr/bin/env qore
+%modern
+%requires QUnit
+%requires ConfluenceDataProvider
+%exec-class ConfluenceOfflineContracts
+
+class ConfluenceOfflineContracts inherits QUnit::Test {
+    constructor() : Test("Confluence pagination", "1.0") {
+        addTestCase("extract and decode the cursor once", \testCursor());
+        addTestCase("ignore lookalikes outside query parameters", \testMissing());
+        addTestCase("exclude the fragment before decoding", \testFragment());
+        set_return_value(main());
+    }
+
+    testCursor() {
+        assertEq("abc", ConfluenceRecordTables::cursorFromLink("?cursor=abc"));
+        assertEq("a+b&c=d%2F", ConfluenceRecordTables::cursorFromLink(
+            "/wiki/api/v2/pages?space=5&cursor=a%2Bb%26c%3Dd%252F&sort=title"));
+        assertEq("first", ConfluenceRecordTables::cursorFromLink("?cursor=first&cursor=second"));
+    }
+
+    testMissing() {
+        foreach auto link in (NOTHING, "", "/pages", "?cursor=", "?cursor=&sort=name", "?next_cursor=abc",
+                "/pages&cursor=path", "?next=/other?cursor=nested", "/pages#?cursor=fragment") {
+            assertEq(NOTHING, ConfluenceRecordTables::cursorFromLink(link), sprintf("link %y", link));
+        }
+    }
+
+    testFragment() {
+        assertEq("a#b", ConfluenceRecordTables::cursorFromLink("/pages?cursor=a%23b#section"));
+        assertEq(NOTHING, ConfluenceRecordTables::cursorFromLink("?cursor=#empty"));
+    }
+}

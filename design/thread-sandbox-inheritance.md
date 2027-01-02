@@ -211,7 +211,7 @@ A `QoreSandboxManager` has no thread limit (0) unless one is set, and this defau
 
 Without a limit, sandboxed code can exhaust the process's threads for the host and for other sandboxes, so the
 documentation (`SandboxManager::setMaxThreads()`, the sandboxing guide's resource limits, best practices and security
-checklist) states that a host running untrusted code must set one. In Qorus, every tenant and interface sandbox should
+checklist) states that a host running untrusted code must set one. In a multi-tenant host, every tenant and interface sandbox should
 get a limit with a configurable default and an administrator override; this is host configuration, not a libqore
 change.
 

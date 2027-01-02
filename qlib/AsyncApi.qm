@@ -42,7 +42,7 @@
 %allow-weak-references
 
 module AsyncApi {
-    version = "1.15";
+    version = "1.16";
     desc = "AsyncApi module providing functionality for AsyncAPI 3.0 schema definitions";
     author = "David Nichols <david@qore.org>";
     url = "http://qore.org";
@@ -93,6 +93,10 @@ module AsyncApi {
 */
 /** @page asyncapi_relnotes AsyncApi Module Release Notes
 
+
+    @section asyncapi_1_16 AsyncApi v1.16
+    - added @ref AsyncApi::MessageObject::namesHeader() "MessageObject::namesHeader()" and
+      @ref AsyncApi::MessageObject::hasCaseSensitiveHeaders() "MessageObject::hasCaseSensitiveHeaders()"
 
     @section asyncapi_1_15 AsyncApi v1.15
     - a \c not in a schema with alternatives decides about a received message as about one that is sent: a single value
@@ -671,7 +675,7 @@ wsc.setAsyncApiValidator(asyncapi, "myChannel");
 
 # Create generator with API metadata
 AsyncApiSchemaGenerator gen({
-    "title": "Qorus Event API",
+    "title": "Order Event API",
     "version": "7.2.0",
     "description": "Real-time event streaming API",
 });
@@ -1630,11 +1634,7 @@ public class MessageObject inherits ObjectBase {
             return;
         }
 
-        if (!declared_headers) {
-            hash<string, bool> seen = {};
-            declared_headers = getDeclaredHeaders(headers, \seen);
-        }
-        hash<string, *SchemaObject> declared = declared_headers;
+        hash<string, *SchemaObject> declared = getNamedHeaders();
         # the names as the schema writes them, by the name without case
         *hash<string, string> by_lower;
         if (!hasCaseSensitiveHeaders()) {
@@ -1683,11 +1683,43 @@ public class MessageObject inherits ObjectBase {
         hdrs = h;
     }
 
-    #! Returns True if the names of the headers of the message depend on case
+    #! Returns @ref True if the schema of the headers names the given header
+    /** A header is named by \c properties or \c required, also in a part of \c allOf, \c oneOf or \c anyOf.
+
+        @param name the name of the header; its case counts only if hasCaseSensitiveHeaders() returns @ref True
+
+        @return @ref True if the schema of the headers names it, @ref False if not, or if the message has no such schema
+
+        @since AsyncApi 1.16
+    */
+    bool namesHeader(string name) {
+        if (!headers) {
+            return False;
+        }
+        hash<string, *SchemaObject> declared = getNamedHeaders();
+        if (declared.hasKey(name)) {
+            return True;
+        }
+        string lower = name.lwr();
+        return !hasCaseSensitiveHeaders() && (select keys declared, $1.lwr() == lower) ? True : False;
+    }
+
+    #! Returns the headers that the schema of the headers names, with their schemas
+    private:internal hash<string, *SchemaObject> getNamedHeaders() {
+        if (!declared_headers) {
+            hash<string, bool> seen = {};
+            declared_headers = getDeclaredHeaders(headers, \seen);
+        }
+        return declared_headers;
+    }
+
+    #! Returns @ref True if the names of the headers of the message depend on case
     /** This is so if all protocols of the bindings of the message, or, without bindings, of the servers, are known for
         it.  The names of HTTP and WebSocket headers do not depend on case.
+
+        @since AsyncApi 1.16
     */
-    private:internal bool hasCaseSensitiveHeaders() {
+    bool hasCaseSensitiveHeaders() {
         # an empty "bindings" names no protocol
         list<string> protocols = bindings
             ? keys bindings

@@ -355,7 +355,7 @@ The field reference is a path as everywhere else in DPQL ([Field Paths](#field-p
 
 `findIn(value, list, location)` returns the first element of `list` whose value at `location` equals
 `value`; without a location, or when no element matches by location, it returns `value` if it is an
-element of the list, otherwise no value.  It gives the same results as Qorus's `findIn`:
+element of the list, otherwise no value.  For example:
 
 ```dpql
 findIn(2, @orders, "id")              # the order whose id is 2
@@ -603,7 +603,7 @@ is a list: `map @items, @orders` is a list of lists, and so is a slice of a list
 While a body, filter, key, value or predicate (or the expression after a wildcard) is evaluated,
 the template context holds the current item as `item`, its zero-based position as `index` and the
 source size as `size` (`$local:item`, `$local:index`, `$local:size` where the template callback reads
-`$local` from the template context, as Qorus does); a hash source's item is its `key`/`value` entry.
+`$local` from the template context); a hash source's item is its `key`/`value` entry.
 Each item gets a new context hash (`dp_item_context()`), so a nested operator shadows the outer values
 only while it runs, the caller's other values stay visible, and nothing needs restoring after an error.
 

@@ -188,7 +188,7 @@ public class ConstantContactDataProviderTest inherits QUnit::Test {
 
     #! Sets up the Constant Contact client for integration tests
     private setupConnection() {
-        # Try to use a connection from Qorus if specified
+        # Try to use a configured connection if specified
         *string conn_name = LiveProvider::get("constantcontact", "CONSTANTCONTACT_CONNECTION", m_options.conn);
         if (conn_name) {
             if (m_options.verbose) {
@@ -207,7 +207,7 @@ public class ConstantContactDataProviderTest inherits QUnit::Test {
         if (!token && (!client_id || !client_secret)) {
             if (m_options.verbose) {
                 printf("Missing Constant Contact credentials. Required:\n");
-                printf("  - CONSTANTCONTACT_CONNECTION or -c option (Qorus connection name)\n");
+                printf("  - CONSTANTCONTACT_CONNECTION or -c option (configured connection name)\n");
                 printf("Or:\n");
                 printf("  - CONSTANTCONTACT_ACCESS_TOKEN or -t option (access token)\n");
                 printf("Or:\n");

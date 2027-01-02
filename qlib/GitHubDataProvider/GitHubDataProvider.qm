@@ -30,10 +30,10 @@
 
 %requires Logger >= 1.12
 %requires Mime >= 1.3
-%requires(reexport) DataProvider >= 3.76
+%requires(reexport) DataProvider >= 3.81
 %requires(reexport) RestSchemaActions >= 1.21
 %requires GitHubRestClient
-%requires RestClientIo >= 1.43
+%requires RestClientIo >= 1.49
 %requires Util
 
 %requires json >= 3.0
@@ -260,10 +260,12 @@ module GitHubDataProvider {
 
     @section githubdataprovider_records Record-Based Tables
 
-    Seven tables are exposed under \c tables.  \c issues, \c pulls, \c releases and \c repositories are
-    read and written, and are <b>flattened, writable projections</b> rather than GitHub's response shapes: an
-    issue's labels are names, its assignee a login, a pull request's base and head branch names.  \c owner
-    and \c repo are required search and create options, because a table is scoped to one repository.
+    Seven tables are exposed under \c tables. Searches in six of them require \c owner and \c repo.
+    These options are also required to create issues, pull requests and releases. The \c issues and
+    \c pulls tables support updates as well. The \c releases table supports only search and creation.
+
+    These three tables expose flattened records. An issue's labels are names, its assignee is a login,
+    and a pull request's base and head are branch names.
 
     \c labels, \c collaborators and \c contributors are <b>read only</b>: this application exports no create,
     update or delete for any of them, so those tables declare none rather than offering an action that could
@@ -284,9 +286,8 @@ module GitHubDataProvider {
     no notion of - so they are resolved from the chosen table rather than declared once for the application.
     The first three action IDs are those of the application this module replaces.
 
-    \c delete applies to \c repositories alone: GitHub's REST API cannot delete an issue, a pull request or a
-    release - an issue is closed rather than removed, which is an update - and every other table reports that
-    it cannot rather than pretending.  <b>Deleting a repository cannot be undone.</b>
+    The \c repositories table supports search, update and deletion. It is the only table that supports
+    \c delete. <b>Deleting a repository cannot be undone.</b>
 
     \c repositories is also the one table with no repository scope, because its records are the repositories.
     GitHub names one by its \c {owner} and its \c {repo}, so a record there is addressed by two values: the

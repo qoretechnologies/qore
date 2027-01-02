@@ -1,0 +1,416 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+
+/*  BaseLinkerPublicMethods.qtest Copyright (C) 2026 Qore Technologies, s.r.o.
+
+    Permission is hereby granted, free of charge, to any person obtaining a
+    copy of this software and associated documentation files (the "Software"),
+    to deal in the Software without restriction, including without limitation
+    the rights to use, copy, modify, merge, publish, distribute, sublicense,
+    and/or sell copies of the Software, and to permit persons to whom the
+    Software is furnished to do so, subject to the following conditions:
+
+    The above copyright notice and this permission notice shall be included in
+    all copies or substantial portions of the Software.
+
+    THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+    IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+    FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+    AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+    LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING
+    FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
+    DEALINGS IN THE SOFTWARE.
+*/
+
+%modern
+
+%requires QUnit
+%requires DataProvider
+%requires RestClient
+%requires RestClientIo
+%requires BaseLinkerDataProvider
+
+%exec-class BaseLinkerPublicMethodsTest
+
+class StubBaseLinkerRestClient inherits RestClientIo::RestClientIo {
+    public {
+        list<string> calls = ();
+        list<hash<auto>> journal_logs = ();
+    }
+
+    constructor() : RestClientIo({"url": "http://example.invalid"}) {
+    }
+
+    hash<RestClient::RestResponseInfo> restDoRawRequest(string method, string path, *data body, *hash<auto> hdr) {
+        push calls, method + " " + path;
+        return <RestClient::RestResponseInfo>{
+            "status_code": 200,
+            "headers": {"content-type": "application/json"},
+            "body": {"status": "SUCCESS", "logs": journal_logs},
+        };
+    }
+}
+
+class StubBaseLinkerProvider inherits BaseLinkerDataProvider::BaseLinkerDataProviderBase {
+    constructor(RestClientIo::RestClientIo rest) : BaseLinkerDataProviderBase(rest) {
+    }
+
+    string getName() {
+        return "stub-baselinker";
+    }
+
+    private hash<DataProvider::DataProviderInfo> getStaticInfoImpl() {
+        return <DataProvider::DataProviderInfo>{
+            "name": "stub-baselinker",
+            "type": "StubBaseLinkerProvider",
+        };
+    }
+}
+
+class StubBaseLinkerWatch inherits BaseLinkerDataProvider::BaseLinkerWatchOrderCreatedDataProvider {
+    public {
+        list<hash<auto>> checkpoints = ();
+        list<hash<auto>> observed = ();
+        list<string> errors = ();
+    }
+
+    constructor(RestClientIo::RestClientIo rest, *hash<auto> options, *hash<auto> initial_checkpoint)
+            : BaseLinkerWatchOrderCreatedDataProvider(rest, options) {
+        if (exists initial_checkpoint) {
+            setCheckpointPersistence(initial_checkpoint, nothing sub (hash<auto> cp) {
+                push checkpoints, cp;
+            });
+        } else {
+            setCheckpointPersistence(NOTHING, nothing sub (hash<auto> cp) {
+                push checkpoints, cp;
+            });
+        }
+    }
+
+    pollNow() {
+        errors = ();
+        pollOnce();
+        if (errors) {
+            throw "POLL-ERROR", errors[0];
+        }
+    }
+
+    resetCursor() {
+        resetWatchPositionImpl();
+    }
+
+    notifyObservers(string event_id, hash<auto> data_) {
+        push observed, {"event_id": event_id, "data": data_};
+    }
+
+    private logPollError(hash<ExceptionInfo> ex) {
+        push errors, sprintf("%s: %s", ex.err, ex.desc);
+    }
+}
+
+public class BaseLinkerPublicMethodsTest inherits QUnit::Test {
+    constructor() : Test("BaseLinkerDataProvider public methods", "1.0") {
+        addTestCase("makeFieldsOptional converts scalar types and preserves input", \testMakeFieldsOptional());
+        addTestCase("retryRequest handles success, non-retriable, transport, rate-limit, and suppression",
+            \testRetryRequest());
+        addTestCase("getLastLogId tracks initial, restored, polled, and reset cursor", \testGetLastLogId());
+        addTestCase("all 22 BaseLinkerWatch*DataProvider getLogType values", \testAllWatchLogTypes());
+        set_return_value(main());
+    }
+
+    private testMakeFieldsOptional() {
+        assertEq({}, BaseLinkerDataProvider::BaseLinkerDataProviderBase::makeFieldsOptional({}));
+
+        hash<string, auto> expected_map = {
+            "string": StringOrNothingType,
+            "softstring": SoftStringOrNothingType,
+            "int": IntOrNothingType,
+            "softint": SoftIntOrNothingType,
+            "float": FloatOrNothingType,
+            "softfloat": SoftFloatOrNothingType,
+            "bool": BoolOrNothingType,
+            "softbool": SoftBoolOrNothingType,
+            "date": DateOrNothingType,
+            "softdate": SoftDateOrNothingType,
+        };
+
+        foreach hash<auto> pair in (expected_map.pairIterator()) {
+            hash<auto> src = {
+                "field_a": {
+                    "type": pair.key,
+                    "required": True,
+                    "display_name": "Field " + pair.key,
+                    "desc": "Description for " + pair.key,
+                },
+            };
+            hash<auto> out = BaseLinkerDataProvider::BaseLinkerDataProviderBase::makeFieldsOptional(src);
+            assertFalse(out.field_a.required, pair.key + " required");
+            assertTrue(out.field_a.type === pair.value, pair.key + " mapped type");
+            assertEq("Field " + pair.key, out.field_a.display_name, pair.key + " display_name");
+            assertEq("Description for " + pair.key, out.field_a.desc, pair.key + " desc");
+            # Original input hash is not mutated
+            assertTrue(src.field_a.required, pair.key + " original required intact");
+            assertEq(pair.key, src.field_a.type, pair.key + " original type intact");
+        }
+
+        # Non-mapped string type and non-string type object keep their type while becoming optional
+        hash<auto> mixed = {
+            "raw_hash": {"type": "hash", "required": True, "desc": "Arbitrary hash"},
+            "typed_obj": {"type": AutoHashType, "required": True, "default_value": {}},
+        };
+        hash<auto> out_mixed = BaseLinkerDataProvider::BaseLinkerDataProviderBase::makeFieldsOptional(mixed);
+        assertFalse(out_mixed.raw_hash.required);
+        assertEq("hash", out_mixed.raw_hash.type);
+        assertEq("Arbitrary hash", out_mixed.raw_hash.desc);
+        assertFalse(out_mixed.typed_obj.required);
+        assertTrue(out_mixed.typed_obj.type === AutoHashType);
+        assertEq({}, out_mixed.typed_obj.default_value);
+    }
+
+    private testRetryRequest() {
+        StubBaseLinkerRestClient client();
+        StubBaseLinkerProvider prov(client);
+
+        # 1. Immediate success returns result on first call
+        int attempts = 0;
+        auto res = prov.retryRequest(auto sub () {
+            ++attempts;
+            return {"ok": True};
+        }, "getOrders");
+        assertEq({"ok": True}, res);
+        assertEq(1, attempts);
+
+        # 2. Non-retriable BASELINKER-API-ERROR rethrows without retrying
+        attempts = 0;
+        assertThrows("BASELINKER-API-ERROR", sub () {
+            prov.retryRequest(auto sub () {
+                ++attempts;
+                throw "BASELINKER-API-ERROR", "bad order", {"error_code": "ERROR_INVALID_ORDER"};
+            }, "getOrders");
+        });
+        assertEq(1, attempts);
+
+        # 3. Non-retriable HTTP 400 REST-RESPONSE-ERROR rethrows immediately
+        attempts = 0;
+        assertThrows("REST-RESPONSE-ERROR", sub () {
+            prov.retryRequest(auto sub () {
+                ++attempts;
+                throw "REST-RESPONSE-ERROR", "bad request", {"status_code": 400};
+            }, "getOrders");
+        });
+        assertEq(1, attempts);
+
+        # 4. Non-retriable arbitrary error rethrows immediately
+        attempts = 0;
+        assertThrows("CUSTOM-FATAL-ERROR", sub () {
+            prov.retryRequest(auto sub () {
+                ++attempts;
+                throw "CUSTOM-FATAL-ERROR", "boom";
+            }, "getOrders");
+        });
+        assertEq(1, attempts);
+
+        # 5. Transport retries with shortened delay unit (restored via on_exit)
+        date prev_unit = DataProvider::DataProviderRetryUtil::getTransportRetryDelayUnit();
+        DataProvider::DataProviderRetryUtil::setTransportRetryDelayUnit(0ms);
+        on_exit DataProvider::DataProviderRetryUtil::setTransportRetryDelayUnit(prev_unit);
+
+        # 5a. Retriable transport error on read-only method retries and succeeds
+        attempts = 0;
+        res = prov.retryRequest(auto sub () {
+            ++attempts;
+            if (attempts == 1) {
+                throw "SOCKET-CONNECT-ERROR", "connection refused";
+            }
+            return "recovered-transport";
+        }, "getOrders");
+        assertEq("recovered-transport", res);
+        assertEq(2, attempts);
+
+        # 5b. Definite name resolution error (ENOTFOUND) is NOT retried
+        attempts = 0;
+        assertThrows("SOCKET-CONNECT-ERROR", sub () {
+            prov.retryRequest(auto sub () {
+                ++attempts;
+                throw "SOCKET-CONNECT-ERROR", "name resolution failed", {
+                    "err": "QOREADDRINFO-GETINFO-ERROR",
+                    "arg": {"status": "ENOTFOUND"},
+                };
+            }, "getOrders");
+        });
+        assertEq(1, attempts);
+
+        # 5c. Exhausting MaxRetries (3 retries = 4 total attempts) rethrows
+        attempts = 0;
+        assertThrows("SOCKET-CLOSED", sub () {
+            prov.retryRequest(auto sub () {
+                ++attempts;
+                throw "SOCKET-CLOSED", "peer closed socket";
+            }, "getOrders");
+        });
+        assertEq(BaseLinkerDataProvider::MaxRetries + 1, attempts);
+
+        # 5d. Unknown/write method is not retried on post-connect transport failure (SOCKET-CLOSED)
+        attempts = 0;
+        assertThrows("SOCKET-CLOSED", sub () {
+            prov.retryRequest(auto sub () {
+                ++attempts;
+                throw "SOCKET-CLOSED", "peer closed mid-write";
+            }, "addOrder");
+        });
+        assertEq(1, attempts);
+
+        # 5e. Retries suppressed via DataProviderRetryUtil::runWithoutRetries() skips even rate limits
+        attempts = 0;
+        assertThrows("BASELINKER-API-ERROR", sub () {
+            DataProvider::DataProviderRetryUtil::runWithoutRetries(sub () {
+                prov.retryRequest(auto sub () {
+                    ++attempts;
+                    throw "BASELINKER-API-ERROR", "rate limited", {"error_code": "ERROR_RATE_LIMIT"};
+                }, "getOrders");
+            });
+        });
+        assertEq(1, attempts);
+
+        # 6. Rate-limit BASELINKER-API-ERROR (known code) retries and succeeds on 2nd attempt
+        attempts = 0;
+        res = prov.retryRequest(auto sub () {
+            ++attempts;
+            if (attempts == 1) {
+                throw "BASELINKER-API-ERROR", "too many requests", {"error_code": "ERROR_RATE_LIMIT"};
+            }
+            return "recovered-rate-limit";
+        }, "addOrder");
+        assertEq("recovered-rate-limit", res);
+        assertEq(2, attempts);
+
+        # 7. Rate-limit BASELINKER-API-ERROR matching case-insensitive regex retries
+        attempts = 0;
+        res = prov.retryRequest(auto sub () {
+            ++attempts;
+            if (attempts == 1) {
+                throw "BASELINKER-API-ERROR", "throttled", {"error_code": "custom_rate limit_hit"};
+            }
+            return "recovered-regex";
+        }, "addOrder");
+        assertEq("recovered-regex", res);
+        assertEq(2, attempts);
+
+        # 8. HTTP 429 REST-RESPONSE-ERROR on read-only method retries and succeeds
+        attempts = 0;
+        res = prov.retryRequest(auto sub () {
+            ++attempts;
+            if (attempts == 1) {
+                throw "REST-RESPONSE-ERROR", "too many requests", {"status_code": 429};
+            }
+            return "recovered-429";
+        }, "getOrders");
+        assertEq("recovered-429", res);
+        assertEq(2, attempts);
+
+        # 9. HTTP 503 REST-RESPONSE-ERROR on write method (not in read_only list) is not retried
+        attempts = 0;
+        assertThrows("REST-RESPONSE-ERROR", sub () {
+            prov.retryRequest(auto sub () {
+                ++attempts;
+                throw "REST-RESPONSE-ERROR", "service unavailable", {"status_code": 503};
+            }, "addOrder");
+        });
+        assertEq(1, attempts);
+    }
+
+    private testGetLastLogId() {
+        StubBaseLinkerRestClient client();
+
+        # Fresh watch starts at 0
+        StubBaseLinkerWatch fresh(client, {"since": 2026-01-01Z});
+        assertEq(0, fresh.getLastLogId());
+
+        # Checkpoint restoration sets last_log_id immediately
+        StubBaseLinkerWatch restored(client, {"since": 2026-01-01Z}, {
+            "version": 1,
+            "last_log_id": 42,
+            "start_secs": get_epoch_seconds(2026-01-01Z),
+            "start_passed": True,
+        });
+        assertEq(42, restored.getLastLogId());
+
+        # Polling synthetic journal entries advances last_log_id to highest entry
+        client.journal_logs = (
+            cast<hash<auto!>>({"log_id": 40, "log_type": 1, "order_id": 1001, "date": get_epoch_seconds(2026-01-02Z)}),
+            cast<hash<auto!>>({"log_id": 50, "log_type": 1, "order_id": 1002, "date": get_epoch_seconds(2026-01-02Z)}),
+            cast<hash<auto!>>({"log_id": 65, "log_type": 1, "order_id": 1003, "date": get_epoch_seconds(2026-01-02Z)}),
+        );
+        restored.pollNow();
+        assertEq(65, restored.getLastLogId());
+        assertEq(2, restored.observed.size());
+        assertEq(1, client.calls.size());
+
+        # Resetting watch position clears last_log_id back to 0
+        restored.resetCursor();
+        assertEq(0, restored.getLastLogId());
+    }
+
+    private testAllWatchLogTypes() {
+        StubBaseLinkerRestClient client();
+        list<hash<auto>> specs = (
+            {"prov": new BaseLinkerDataProvider::BaseLinkerWatchOrderCreatedDataProvider(client),
+                "code": 1, "event": BaseLinkerDataProvider::EVENT_ORDER_CREATED},
+            {"prov": new BaseLinkerDataProvider::BaseLinkerWatchOrderDownloadedDataProvider(client),
+                "code": 2, "event": BaseLinkerDataProvider::EVENT_ORDER_DOWNLOADED},
+            {"prov": new BaseLinkerDataProvider::BaseLinkerWatchOrderPaidDataProvider(client),
+                "code": 3, "event": BaseLinkerDataProvider::EVENT_ORDER_PAID},
+            {"prov": new BaseLinkerDataProvider::BaseLinkerWatchOrderRemovedDataProvider(client),
+                "code": 4, "event": BaseLinkerDataProvider::EVENT_ORDER_REMOVED},
+            {"prov": new BaseLinkerDataProvider::BaseLinkerWatchOrdersMergedDataProvider(client),
+                "code": 5, "event": BaseLinkerDataProvider::EVENT_ORDERS_MERGED},
+            {"prov": new BaseLinkerDataProvider::BaseLinkerWatchOrderSplitDataProvider(client),
+                "code": 6, "event": BaseLinkerDataProvider::EVENT_ORDER_SPLIT},
+            {"prov": new BaseLinkerDataProvider::BaseLinkerWatchInvoiceIssuedDataProvider(client),
+                "code": 7, "event": BaseLinkerDataProvider::EVENT_INVOICE_ISSUED},
+            {"prov": new BaseLinkerDataProvider::BaseLinkerWatchReceiptIssuedDataProvider(client),
+                "code": 8, "event": BaseLinkerDataProvider::EVENT_RECEIPT_ISSUED},
+            {"prov": new BaseLinkerDataProvider::BaseLinkerWatchPackageCreatedDataProvider(client),
+                "code": 9, "event": BaseLinkerDataProvider::EVENT_PACKAGE_CREATED},
+            {"prov": new BaseLinkerDataProvider::BaseLinkerWatchPackageDeletedDataProvider(client),
+                "code": 10, "event": BaseLinkerDataProvider::EVENT_PACKAGE_DELETED},
+            {"prov": new BaseLinkerDataProvider::BaseLinkerWatchDeliveryDataEditedDataProvider(client),
+                "code": 11, "event": BaseLinkerDataProvider::EVENT_DELIVERY_DATA_EDITED},
+            {"prov": new BaseLinkerDataProvider::BaseLinkerWatchOrderProductAddedDataProvider(client),
+                "code": 12, "event": BaseLinkerDataProvider::EVENT_ORDER_PRODUCT_ADDED},
+            {"prov": new BaseLinkerDataProvider::BaseLinkerWatchOrderProductEditedDataProvider(client),
+                "code": 13, "event": BaseLinkerDataProvider::EVENT_ORDER_PRODUCT_EDITED},
+            {"prov": new BaseLinkerDataProvider::BaseLinkerWatchOrderProductRemovedDataProvider(client),
+                "code": 14, "event": BaseLinkerDataProvider::EVENT_ORDER_PRODUCT_REMOVED},
+            {"prov": new BaseLinkerDataProvider::BaseLinkerWatchBlacklistAddedDataProvider(client),
+                "code": 15, "event": BaseLinkerDataProvider::EVENT_BLACKLIST_ADDED},
+            {"prov": new BaseLinkerDataProvider::BaseLinkerWatchOrderDataEditedDataProvider(client),
+                "code": 16, "event": BaseLinkerDataProvider::EVENT_ORDER_DATA_EDITED},
+            {"prov": new BaseLinkerDataProvider::BaseLinkerWatchOrderCopiedDataProvider(client),
+                "code": 17, "event": BaseLinkerDataProvider::EVENT_ORDER_COPIED},
+            {"prov": new BaseLinkerDataProvider::BaseLinkerWatchOrderStatusChangedDataProvider(client),
+                "code": 18, "event": BaseLinkerDataProvider::EVENT_ORDER_STATUS_CHANGED},
+            {"prov": new BaseLinkerDataProvider::BaseLinkerWatchInvoiceDeletedDataProvider(client),
+                "code": 19, "event": BaseLinkerDataProvider::EVENT_INVOICE_DELETED},
+            {"prov": new BaseLinkerDataProvider::BaseLinkerWatchReceiptDeletedDataProvider(client),
+                "code": 20, "event": BaseLinkerDataProvider::EVENT_RECEIPT_DELETED},
+            {"prov": new BaseLinkerDataProvider::BaseLinkerWatchInvoiceEditedDataProvider(client),
+                "code": 21, "event": BaseLinkerDataProvider::EVENT_INVOICE_EDITED},
+            {"prov": new BaseLinkerDataProvider::BaseLinkerWatchPackageStatusChangedDataProvider(client),
+                "code": 22, "event": BaseLinkerDataProvider::EVENT_PACKAGE_STATUS_CHANGED},
+        );
+
+        hash<string, bool> seen_codes = {};
+        foreach hash<auto> s in (specs) {
+            BaseLinkerDataProvider::BaseLinkerWatchDataProviderBase w = s.prov;
+            int log_type = w.getLogType();
+            assertEq(s.code, log_type, w.className());
+            assertEq(s.event, w.getEventName(), w.className());
+            assertEq(s.event, w.getName(), w.className());
+            assertEq(0, w.getLastLogId(), w.className());
+            seen_codes{string(log_type)} = True;
+        }
+        assertEq(22, seen_codes.size());
+        assertEq((), client.calls);
+    }
+}

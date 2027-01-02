@@ -139,11 +139,14 @@ public class SystemeIoDataProviderBase inherits DataProvider::AbstractDataProvid
         return doRestRequest("DELETE", path);
     }
 
-    #! Fetches all pages using cursor-based pagination
+    #! Reads successive pages using a cursor
     /** @param path the API path
         @param params optional query parameters
-        @param limit optional maximum number of results to return
-        @return a list of all result records
+        @param limit maximum records to return without a local filter. Zero skips the request in either case.
+        @param where_cond optional local filter used to count matches while paging
+        @param search_options search options that determine how many matches to collect with a local filter
+        @return the records read. With a local filter, the caller receives whole pages, including nonmatching
+        records, through the page that reaches the target or the end of the results.
     */
     list<auto> doPaginatedGet(string path, *hash<auto> params, *int limit,
             *hash<auto> where_cond, *hash<auto> search_options) {
@@ -433,7 +436,7 @@ public class SystemeIoDataProviderBase inherits DataProvider::AbstractDataProvid
         with \c {"propertyPath", "message", "code"} entries for field-level errors.
 
         \c detail is preferred over \c title because \c title is usually the generic placeholder
-        \"An error occurred\" while \c detail carries the specific reason.
+        "An error occurred" while \c detail carries the specific reason.
     */
     private string getApiErrorDesc(hash<ExceptionInfo> ex) {
         hash<auto> arg = get_exception_arg_hash(ex.arg);
@@ -578,7 +581,7 @@ public class SystemeIoDataProviderBase inherits DataProvider::AbstractDataProvid
         if (!r) {
             return False;
         }
-        return r.updateToken(info.token_type, info.token, info.refresh_token, info.token_expiry);
+        return r.updateToken(info.token_type, info.token, info.refresh_token, info.token_expiry, True);
     }
 }
 

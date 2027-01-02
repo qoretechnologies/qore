@@ -1,0 +1,49 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+%modern
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+%requires ../../LiveProviderTest.qm
+%requires AwsEventStream
+%exec-class AwsEventStreamEdgeCasesTest
+
+class AwsEventStreamEdgeCasesTest inherits QUnit::Test {
+    constructor() : Test("AwsEventStreamEdgeCases", "1.0") {
+        addTestCase("every partial frame is retained through a failed finish", \partial());
+        addTestCase("finish refuses a complete second frame until drained", \undrained());
+        set_return_value(main());
+    }
+
+    partial() {
+        binary payload = binary(<00ff80>);
+        binary frame = AwsEventStreamEncoder::encode({}, payload);
+        for (int n = 1; n < frame.size(); ++n) {
+            AwsEventStreamDecoder dec();
+            dec.feed(frame[0..n - 1]);
+            assertEq(NOTHING, dec.nextFrame());
+            assertThrows("AWS-EVENT-STREAM-FORMAT-ERROR", \dec.finish());
+            assertEq(n, dec.getBufferSize());
+            dec.feed(frame[n..frame.size() - 1]);
+            assertEq(payload, dec.nextFrame().payload);
+            assertEq(0, dec.getBufferSize());
+            dec.finish();
+        }
+    }
+
+    undrained() {
+        AwsEventStreamDecoder dec();
+        dec.feed(binary());
+        dec.finish();
+        binary first = AwsEventStreamEncoder::encode({}, binary("one"));
+        binary second = AwsEventStreamEncoder::encode({}, binary("two"));
+        dec.feed(first + second);
+        assertEq(binary("one"), dec.nextFrame().payload);
+        assertEq(second.size(), dec.getBufferSize());
+        assertThrows("AWS-EVENT-STREAM-FORMAT-ERROR", \dec.finish());
+        assertEq(binary("two"), dec.nextFrame().payload);
+        assertEq(NOTHING, dec.nextFrame());
+        dec.finish();
+    }
+}

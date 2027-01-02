@@ -34,7 +34,10 @@ references. Each value held by a node is an edge: an object's members, a contain
 variables, a reference's variable and the values of Pattern B private data. The scan is Tarjan's strongly connected
 components algorithm with an explicit stack, so a chain of objects or containers of any length is scanned without
 recursion. Each node is visited once, and each of its edges is followed once, so a scan takes time linear in the size
-of the reachable graph.
+of the reachable graph. The commit keeps that bound: a member is added to its new set, and to the list of the members
+of a replaced set, without a search (`rset_t`), as the scan has one node for each object, and the replaced sets, which
+can be as many as the objects, are kept in a hash table (`rs_set_t`)
+(`examples/test/qore/misc/dgc-set-scaling.qtest`).
 
 A strongly connected component with a cycle — more than one node, or a node that references itself — is a recursive set
 if at least one of its nodes is an object or a closure-bound variable. A component that has only lists, hashes,
@@ -821,7 +824,7 @@ at each rollback too, so a scan that waited for the release woke whenever the sc
 restarted beside it, and collided with it or with a third scan again. Scans of one large recursive set from
 different roots kept doing that without end: no scan completed, `RScanHelper::needScan()` never found a
 generation that had moved, and every thread doing the work that made the scans sat in `RSetHelper::RSetHelper()`.
-A qorus-core process whose HTTP server connections, listeners and logger formed one set stopped answering requests
+A server process whose HTTP server connections, listeners and logger formed one set stopped answering requests
 this way (issue #5561). 32 threads changing and scanning one set of 2,000 objects from their own members restarted
 872 times per scan and took 150 s; with the scans waiting for each other to complete, they restarted 8 times per
 scan, mostly for dereferences deciding verdicts, and took 7 s.

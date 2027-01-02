@@ -16,7 +16,7 @@
 
 #! Tests the qlib paths that run module code with a functional domain for a restricted caller (qore#6337)
 /** The functional domains that a module's own code declares are checked against the calling code when it is
-    entered, so qlib's own work for a caller restricted like a Qorus interface (\c PO_NO_PROCESS_CONTROL and
+    entered, so qlib's own work for a caller restricted like a sandboxed interface (\c PO_NO_PROCESS_CONTROL and
     \c PO_NO_THREAD_CONTROL) must not go through its public APIs that declare a domain.  These are the lookups and
     deferred registrations that such a caller runs:
     - lookups that load the modules that a data provider index names (a factory, an application and a connection

@@ -15,7 +15,7 @@
 %exec-class QlibModuleDomainsTest
 
 #! Tests the functional domains that qlib modules declare (#5803)
-/** A Program restricted like a Qorus interface (\c PO_NO_PROCESS_CONTROL and \c PO_NO_THREAD_CONTROL) can load the
+/** A Program restricted like a sandboxed interface (\c PO_NO_PROCESS_CONTROL and \c PO_NO_THREAD_CONTROL) can load the
     qlib modules whose own code uses those domains, as they declare them in their module headers; their public APIs
     that perform a restricted operation declare the domain, so the restricted Program cannot call them, directly or
     indirectly.  A module that a Program has loaded is not checked again when another Program loads it, so each check
@@ -33,7 +33,7 @@ class QlibModuleDomainsTest inherits QUnit::Test {
         #! the child script
         string script;
 
-        #! the restrictions of a Qorus interface Program
+        #! the restrictions of a sandboxed interface Program
         const InterfaceRestrictions = PO_NO_PROCESS_CONTROL | PO_NO_THREAD_CONTROL;
 
         #! the modules that a restricted Program can load, as their headers declare the domains their code uses
@@ -106,7 +106,7 @@ class QlibModuleDomainsTest inherits QUnit::Test {
 
     #! the child script: loads a module in a Program with the given restrictions, then parses and runs code there
     /** args: <restrictions> <sandbox> <module> [code]; prints \c "loaded" or the error, then the output of the code;
-        with \a sandbox \c 1, the Program has a SandboxManager, as a Qorus interface Program has; with \c 2, one that
+        with \a sandbox \c 1, the Program has a SandboxManager, as a sandboxed interface Program has; with \c 2, one that
         allows raw datasources (SandboxManager::setRawDatasourcePolicy(), qore#8320)
     */
     const ChildScript = "%new-style
@@ -202,7 +202,7 @@ printf(\"end\\n\");
         assertEq("loaded\nINVALID-FUNCTION-ACCESS\nend\n", out);
     }
 
-    #! a sandbox, as a Qorus interface has, refuses a connection string unless it allows raw datasources (qorus#856,
+    #! a sandbox, as a sandboxed interface has, refuses a connection string unless it allows raw datasources (qorus#856,
     #! qore#8320); one that allows them does not refuse it: the calling code's DATABASE domain decides (qore#6257;
     #! code restricted with PO_NO_DATABASE, which cannot load these modules first, is refused in
     #! sqlutil-caller-database.qtest)

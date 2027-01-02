@@ -319,7 +319,7 @@ bool sub dp_field_exists(hash<auto> rec, auto operand) {
 }
 
 #! Returns the steps of a findIn location
-/** The location is the grammar of Qorus's findIn: steps separated by dots, each step possibly ending with an offset in
+/** The location is a list of steps separated by dots, each step possibly ending with an offset in
     a list (<tt>[n]</tt>, negative from the end).  Its escapes are those of a field path
     (@ref AbstractDataProvider::getFieldPath()): <tt>\\.</tt> is a dot and <tt>\\\\</tt> a backslash of a step, so
     that a step ending with a backslash can be followed by another; a backslash before a space is a space,
@@ -403,7 +403,7 @@ hash<auto> sub dp_find_in_step(string step, int open, bool closed) {
     };
 }
 
-#! Returns the value at a findIn location in an element, as Qorus's findIn reads it
+#! Returns the value at a findIn location in an element
 /** - a step with a key reads that key of a hash; a quoted key (\c 'a b' or \c "a b") loses its quotes (the escapes
       of the location, such as \c "\ " for a space, are read by dp_find_in_location())
     - a step with an offset reads that element of a list
@@ -4530,7 +4530,6 @@ public const hash<auto> ExtendedExpressionImplementations = {
         "impl": auto sub (hash<auto> rec, hash<DataProviderExpression> exp, *hash<auto> tc) {
             auto val = dp_eval_arg(rec, exp, 0, tc);
             softlist<auto> l = dp_eval_arg(rec, exp, 1, tc);
-            # the same results as Qorus's findIn
             if (exp.args[2].val()) {
                 string loc = dp_eval_arg(rec, exp, 2, tc);
                 list<hash<auto>> steps = dp_find_in_location(loc);
@@ -5067,7 +5066,7 @@ public const hash<auto> ExtendedExpressionImplementations = {
         },
         "impl": auto sub (hash<auto> rec, hash<DataProviderExpression> exp, *hash<auto> tc) {
             auto n = dp_eval_arg(rec, exp, 0, tc);
-            # an argument that is missing or has no value takes its default, as in Qorus
+            # an argument that is missing or has no value takes its default
             *string ts = dp_eval_arg(rec, exp, 1, tc) ?? ",";
             if (ts.val() && ts.length() > 1) {
                 throw "FORMAT-NUMBER-ERROR", sprintf("The thousands separator %y has length %d; this must be a "

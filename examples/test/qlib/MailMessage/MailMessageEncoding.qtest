@@ -1,0 +1,75 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright 2026 Qore Technologies, s.r.o.
+
+%modern
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+%requires Mime
+%requires MailMessage
+
+%exec-class MailMessageEncodingTest
+
+public class MailMessageEncodingTest inherits QUnit::Test {
+    constructor() : Test("MailMessageEncoding", "1.0") {
+        addTestCase("one character is not necessarily a dot", \shortLine());
+        addTestCase("empty CRLF lines keep the text encoding", \blankLine());
+        addTestCase("only a dot alone selects base64 for text", \dotLine());
+        addTestCase("explicit choices and binary data", \otherChoices());
+        addTestCase("serialized text and SMTP transparency", \wire());
+        addTestCase("default attachment encoding follows the same dot rule", \attachment());
+        set_return_value(main());
+    }
+
+    shortLine() {
+        foreach string text in ("x\r\n", "a", "ab\nx\ncd", "ab\r\nx\r\ncd", "é", "hello", " .", ".x", "..") {
+            assertEq(ContentEncoding::QuotedPrintable, Message::checkEncoding(text, ContentEncoding::Default), text);
+        }
+    }
+
+    blankLine() {
+        foreach string text in ("\r\n", "", "\n", "first\r\n\r\nlast", "first\n\nlast") {
+            assertEq(ContentEncoding::QuotedPrintable, Message::checkEncoding(text, ContentEncoding::Default), text);
+        }
+    }
+
+    dotLine() {
+        foreach string text in (".", ".\r\n", ".\nend", "start\n.", "start\r\n.\r\nend") {
+            assertEq(ContentEncoding::Base64, Message::checkEncoding(text, ContentEncoding::Default), text);
+        }
+    }
+
+    otherChoices() {
+        assertEq(ContentEncoding::Base64, Message::checkEncoding(<78>, ContentEncoding::Default));
+        assertEq(ContentEncoding::Base64, Message::checkEncoding("x", ContentEncoding::Base64));
+        assertEq(ContentEncoding::QuotedPrintable, Message::checkEncoding(".", ContentEncoding::QuotedPrintable));
+        assertEq(ContentEncoding::None, Message::checkEncoding(".", ContentEncoding::None, True));
+        assertThrows("INVALID-ENCODING", \Message::checkEncoding(), ("x", ContentEncoding::None));
+        assertThrows("UNKNOWN-ENCODING", \Message::checkEncoding(), ("x", "unknown"));
+    }
+
+    wire() {
+        foreach string text in ("x\r\n\r\nend", "café", strmul("a", 998), strmul("a", 999)) {
+            Message msg("from@example.org", "encoding");
+            msg.addTO("to@example.org");
+            msg.setBody(text, ContentEncoding::Default);
+            string raw = msg.serializeRaw();
+            assertRegex("Content-Transfer-Encoding: quoted-printable", raw);
+            Message parsed(raw);
+            # serializeRaw terminates the last line and the quoted-printable decoder returns LF.
+            assertEq(replace(text, "\r\n", "\n") + "\n", replace(parsed.getBody(), "\r\n", "\n"));
+            assertFalse(raw =~ /[^\r\n]{77}/);
+        }
+        assertEq("..abc\r\n..\r\nx\r\n", Message::encodeSmtpData(".abc\n.\r\nx"));
+    }
+
+    attachment() {
+        Message msg("from@example.org", "attachments");
+        msg.addTO("to@example.org");
+        msg.setBody("body");
+        msg.attach("short.txt", MimeTypeText, "x\r\n", ContentEncoding::Default);
+        msg.attach("dot.txt", MimeTypeText, ".\r\n", ContentEncoding::Default);
+        assertEq(ContentEncoding::QuotedPrintable, msg.getAttachments()[0].getTransferEncoding());
+        assertEq(ContentEncoding::Base64, msg.getAttachments()[1].getTransferEncoding());
+    }
+}

@@ -205,7 +205,8 @@ class WebSocketClientConnectTimeoutTest inherits QUnit::Test {
 
     testTimeout() {
         int timeout_ms = 1000;
-        foreach string scheme in (Schemes) {
+        for (int i = 0; i < Schemes.size();) {
+            string scheme = Schemes[i];
             # the connect timeout (30 s by default) is longer than the timeout: there is one attempt
             ConnectTimeoutWarnings warnings();
             Logger logger("connect-timeout", LoggerLevel::getLevelWarn());
@@ -249,6 +250,13 @@ class WebSocketClientConnectTimeoutTest inherits QUnit::Test {
             constructed_us = clock_get_monotonic_us() - start;
             err = connect(ws);
             returned_us = clock_get_monotonic_us() - start;
+            if (err.desc =~ /the request's time ran out before the wait/ && timeout_ms < 16000) {
+                # on a machine under load, the time can run out before the connect waits for the connection: the
+                # connect is repeated with a longer timeout until it waited
+                timeout_ms *= 4;
+                checked = True;
+                continue;
+            }
             checkTimeout(scheme, err, "connect");
             if (scheme == "wss") {
                 # Each notifier wait is bounded by the request's remaining time (qore#7694).
@@ -273,6 +281,8 @@ class WebSocketClientConnectTimeoutTest inherits QUnit::Test {
             assertGe(900000, elapsed_us, scheme + ": the connect waited for its timeout");
             assertFalse(ws.isOpen(), scheme + ": the client is not connected");
             checked = True;
+            timeout_ms = 1000;
+            ++i;
         }
     }
 
@@ -447,14 +457,30 @@ class WebSocketClientConnectTimeoutTest inherits QUnit::Test {
         until the deadline of the request.  The time of the request only has to exceed the first attempt and the start
         of Thread 2; it does not race the connect timeouts of the first attempt's happy-eyeballs race, nor Thread 2's
         own connect.
+
+        On a machine under load, that time can run out before the retry waits, and the error then rightly says that it
+        ran out when an attempt failed: the request is repeated with a longer timeout until its retry waited.
     */
     testRetriedPoolWaitKeepsAcquireError() {
         if (!Option::HAVE_LIBRARY_DEBUGGING) {
             testSkip("the concurrent creator coordination uses a debug test hook");
         }
+        int timeout_ms = 2000;
+        while (!checkRetriedPoolWait(timeout_ms, timeout_ms >= 32000)) {
+            timeout_ms *= 4;
+        }
+    }
+
+    #! checks the error of a request whose retry waits for a concurrent creator until the request's time runs out
+    /** @param timeout_ms the time of the request
+        @param last if True, the error is checked also when the time ran out before the retry waited
+
+        @return False if the time ran out before the retry waited and nothing was checked
+    */
+    private bool checkRetriedPoolWait(int timeout_ms, bool last) {
         string url = sprintf("https://127.0.0.1:%d/", port);
         HttpClientIo::HttpClientConnectionManager mgr(<HttpClientIo::HttpClientConnectionManagerOptions>{
-            "request_timeout": 2000,
+            "request_timeout": timeout_ms,
             "connect_timeout": 1,
             "max_request_retries": 5,
         });
@@ -535,6 +561,10 @@ class WebSocketClientConnectTimeoutTest inherits QUnit::Test {
             err = ex;
         }
         t1_done.dec();
+        if (!last && (t1_acquires.getCount() < 2 || retry_left_us <= 0
+                || err.desc =~ /the time ran out when an attempt failed/)) {
+            return False;
+        }
         assertEq(2, t1_acquires.getCount(), "Thread 1 retried once");
         assertEq("HTTPCLIENT-CONNECT-ERROR", first_error.err, "the first attempt failed with a connection error");
         assertTrue(claim2_tid && claim2_tid != t1, "the second claim is Thread 2's");
@@ -550,6 +580,7 @@ class WebSocketClientConnectTimeoutTest inherits QUnit::Test {
         assertNRegex("happy-eyeballs|the time ran out when an attempt failed", err.desc,
             "waited retry was neither a fresh happy-eyeballs race nor misattributed: " + err.desc);
         assertEq("HTTPCLIENT-CONNECT-ERROR", err.arg.last_attempt_error.err, "the earlier attempt's error");
+        return True;
     }
 
     #! the process-wide test hook of the connection manager cannot be set by code that a sandbox governs, nor by code

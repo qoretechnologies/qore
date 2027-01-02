@@ -373,7 +373,7 @@ class JitSizeBudgetReferenceTest inherits QUnit::Test {
         assertTrue(compiled(r.trace, "big"), "compiled split: " + r.trace.join("\n"));
         # the effective sizes of the split (the size of one function of the same compile cost; qore#8296), and the
         # sizes of its modules
-        list<string> split_lines = select r.trace, $1 =~ /^\[JIT\] size reference lowering of 'big@[^']*': [0-9]+ LLVM instructions, [0-9]+ as lowered \(module: [0-9]+, [0-9]+ as lowered\)$/;
+        list<string> split_lines = select r.trace, $1 =~ /^\[JIT\] size reference lowering of 'big@[^']*': [0-9]+ LLVM instructions, [0-9]+ as lowered \(module: [0-9]+, [0-9]+ as lowered\)(?: \(includes [0-9]+ excess exit PHI operands\))?$/;
         assertEq(True, split_lines.size() > 0, "the reference lowering of the split function reports its effective "
             + "sizes and its modules: " + r.trace.join("\n"));
         assertEq(trim(backquote(sprintf("%s --exec-mode=ast %s", qore_bin, path))), trim(r.stdout), "result");

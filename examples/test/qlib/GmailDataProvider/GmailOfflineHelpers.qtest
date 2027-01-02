@@ -1,0 +1,80 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+%modern
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+%requires GmailDataProvider
+
+%exec-class GmailOfflineHelpers
+
+class GmailOfflineHelpers inherits QUnit::Test {
+    constructor() : Test("Gmail offline helpers", "1.0") {
+        addTestCase("MIME text and reply headers survive base64url encoding", \message());
+        addTestCase("multipart messages retain the binary attachment", \attachment());
+        addTestCase("a message without recipients cannot be serialized", \missingRecipients());
+        addTestCase("watch events expose message fields on repeated lookup", \eventType());
+        set_return_value(main());
+    }
+
+    private message() {
+        hash<auto> req = {
+            "sender": "author@example.invalid", "to": ("reader@example.invalid",),
+            "cc": ("copy@example.invalid",), "subject": "Offline example",
+            "body": ".first\r\n.\r\nlast", "body-encoding": "none",
+        };
+        string raw = GmailMessageSendDataProvider::makeRawMessage(req);
+        assertFalse(regex(raw, "[+/\\r\\n]"));
+        string mime = parse_base64_url_string(raw).toString();
+        assertTrue(mime.contains("To: reader@example.invalid\r\n"));
+        assertTrue(mime.contains("Subject: Offline example\r\n"));
+        assertTrue(mime.contains("\r\n\r\n.first\r\n.\r\nlast\r\n"));
+        assertFalse(mime.contains("In-Reply-To:"));
+        assertFalse(mime.contains("References:"));
+        req.in_reply_to = "<previous@example.invalid>";
+        mime = parse_base64_url_string(GmailMessageSendDataProvider::makeRawMessage(req)).toString();
+        assertTrue(mime.contains("In-Reply-To: <previous@example.invalid>\r\n"));
+        assertTrue(mime.contains("References: <previous@example.invalid>\r\n"));
+        req.references = "<earlier@example.invalid> <previous@example.invalid>";
+        mime = parse_base64_url_string(GmailMessageSendDataProvider::makeRawMessage(req)).toString();
+        assertTrue(mime.contains("References: " + req.references + "\r\n"));
+    }
+
+    private attachment() {
+        string raw = GmailMessageSendDataProvider::makeRawMessage({
+            "sender": "author@example.invalid", "to": ("reader@example.invalid",),
+            "subject": "Data", "body": "Attached",
+            "attachments": ({"data": {"name": "sample.bin", "content": "AP8=",
+                "mime_type": "application/octet-stream"}},),
+        });
+        string mime = parse_base64_url_string(raw).toString();
+        assertTrue(mime.contains("multipart/mixed"));
+        assertTrue(mime.contains("application/octet-stream"));
+        assertTrue(mime.contains("sample.bin"));
+        assertTrue(mime.contains("\r\n\r\nAP8=\r\n"));
+    }
+
+    private missingRecipients() {
+        assertThrows("MESSAGE-ERROR", \GmailMessageSendDataProvider::makeRawMessage(),
+            ({"sender": "author@example.invalid", "subject": "Empty", "body": "text"},));
+    }
+
+    private eventType() {
+        auto t = GmailMessageWatchDataProvider::getMessageEventType();
+        foreach string field in ("id", "threadId", "attachments", "superseded_count", "superseded_ids") {
+            assertTrue(exists t.getField(field), field);
+        }
+        auto payload = t.getField("payload").getType();
+        auto headers = payload.getField("headers").getType();
+        foreach string field in ("Subject", "From", "To", "Date", "Message-ID", "In-Reply-To", "References") {
+            assertTrue(exists headers.getField(field), field);
+        }
+        auto part = payload.getField("parts").getType().getElementType();
+        auto nested = part.getField("parts").getType().getElementType();
+        assertTrue(exists nested.getField("headers").getType().getField("Content-Type"));
+        assertNothing(t.getField("unknown-fixture-field"));
+        assertTrue(t === GmailMessageWatchDataProvider::getMessageEventType());
+    }
+}

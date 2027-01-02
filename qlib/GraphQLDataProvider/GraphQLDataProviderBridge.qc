@@ -62,7 +62,7 @@ public hashdecl GraphQLSkippedChildInfo {
 
     @par DPQL filters
     The \c where arguments accept a <a href="https://qoretechnologies.com">DPQL</a> (Data
-    Provider Query Language) expression string, for example \c "@status == \"active\" && @age >= 18".
+    Provider Query Language) expression string, for example <tt>@status == "active" && @age >= 18</tt>.
     Filters are validated against the record's field schema and the provider's supported operators
     before execution. For safety, the \c where argument on \c update and \c delete is non-null, so
     the GraphQL schema itself forbids an unconditional (whole-table) mutation; use a tautology such
@@ -986,10 +986,11 @@ map printf("table %y is not in the GraphQL schema: %s\n", $1.name, $1.desc),
         @param return_records whether update/delete return the affected records
 
         @return a spec hash compatible with the static exec* resolver helpers
+        @throw INVALID-CHILD-PROVIDER the named child is unavailable
     */
     static hash<auto> makeChildSpec(AbstractDataProvider parentP, string childName,
             bool allow_templates, bool return_records) {
-        AbstractDataProvider cp = parentP.getChildProvider(childName);
+        AbstractDataProvider cp = parentP.getChildProviderEx(childName);
         hash<DataProviderInfo> cinfo = cp.getInfo();
         *hash<auto> searchOpts;
         try {
@@ -1009,8 +1010,9 @@ map printf("table %y is not in the GraphQL schema: %s\n", $1.name, $1.desc),
     }
 
     #! searches a child provider's records, applying limit/offset paging
+    /** @throw INVALID-CHILD-PROVIDER the named child is unavailable */
     static list<auto> searchChild(AbstractDataProvider parentP, string childName, hash<auto> args) {
-        AbstractDataProvider cp = parentP.getChildProvider(childName);
+        AbstractDataProvider cp = parentP.getChildProviderEx(childName);
         AbstractDataProviderRecordIterator it = cp.searchRecords();
         int limit = args.limit ?? DefaultSearchLimit;
         int offset = args.offset ?? 0;

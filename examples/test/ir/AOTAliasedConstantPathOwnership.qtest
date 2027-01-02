@@ -194,7 +194,7 @@ class AOTAliasedConstantPathOwnershipTest inherits QUnit::Test {
 
         Nothing can resolve that reference from the definer alone, which is exactly the preload a
         consumer gets: the alias is a consumer of the definer, so it is not one of the definer's
-        predecessors and is not preloaded with it.  A Qorus incremental build stopped here with
+        predecessors and is not preloaded with it.  An incremental build stopped here with
         "sibling .qo cross-resolution failed: ... cannot resolve const_ref".
 
         The class names below are the ones from that build, and they matter: MapperFieldCodeTypeHelper

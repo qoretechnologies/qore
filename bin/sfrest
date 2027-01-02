@@ -372,7 +372,7 @@ class SfRestClient {
     }
 
     usage() {
-        printf("usage: %s [options] [get|patch|post|delete] path|URL ['qore msg body']
+        printf("usage: %s [options] [get|put|patch|post|delete|options] path|URL ['qore msg body']
 ** Required Options (can be set with environment variables as well)
  -c,--connection=ARG           the Salesforce.com connection name to use
  -i,--client_id=ARG            the consumer key (or from $SALESFORCE_CONSUMER_KEY)
@@ -398,7 +398,8 @@ class SfRestClient {
  -l,--literal                  show literal API calls (more l's, more info)
  -R,--reformat                 reformat data with -l+ for better readability
  -S,--serialization=ARG        set REST data serialization type:
-                               auto, json, yaml, xml, rawxml, url
+                               auto, json, yaml, url, text, bin
+                               (plus xml, rawxml, cbor when supported)
  -t,--timeout=ARG              set HTTP timeout in seconds
  -U,--oauth-token-url=ARG      the URL for the OAuth2 token request
                                default: %y

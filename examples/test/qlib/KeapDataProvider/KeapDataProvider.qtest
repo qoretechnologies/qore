@@ -817,7 +817,7 @@ public class KeapDataProviderTest inherits QUnit::Test {
 
     #! Sets up the Keap client for integration tests
     private setupConnection() {
-        # Try to use a connection from Qorus if specified
+        # Try to use a configured connection if specified
         *string conn_name = LiveProvider::get("keap", "KEAP_CONNECTION", m_options.conn);
         if (conn_name) {
             AbstractConnection conn = LiveProvider::connection("keap", "KEAP_CONNECTION", m_options.conn);

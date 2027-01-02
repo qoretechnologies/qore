@@ -738,8 +738,9 @@ int SwitchStatement::parseInitImpl(QoreParseContext& parse_context) {
             // Record facts after this case block and restore for next case
             nth.recordBranchAndRestore();
             ash.recordBranchAndRestore();
-            // the next case block can follow this one when it falls through (qore#5937)
+            // the next case block can follow this one when it falls through (qore#5937, qore#10455)
             ash.applyChangesSinceSave();
+            ash.dropNarrowedLValuesSinceSave();
         }
         w = w->next;
     }
@@ -753,6 +754,8 @@ int SwitchStatement::parseInitImpl(QoreParseContext& parse_context) {
     // Merge facts from all branches
     nth.mergeAndApply();
     ash.mergeAndApply();
+    // an assignment before an early break in a case leaves the variable changed after switch (qore#10455)
+    ash.dropNarrowedLValuesSinceSave();
 
     // a value of the switch expression can certainly match no case if there is no default case, every case compares
     // a value, and the type of the expression has more values than the cases: an enum or a boolean value can be

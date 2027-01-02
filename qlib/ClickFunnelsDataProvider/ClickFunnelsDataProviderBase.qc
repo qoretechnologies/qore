@@ -240,11 +240,14 @@ public class ClickFunnelsDataProviderBase inherits DataProvider::AbstractDataPro
         return ex.desc;
     }
 
-    #! Fetches all pages from a GET endpoint using cursor-based pagination
+    #! Reads successive pages from a GET endpoint using a cursor
     /** @param path the API path
         @param params optional query parameters
-        @param limit optional maximum number of results to return
-        @return a list of all result records
+        @param limit maximum records to return without a local filter. Zero skips the request in either case.
+        @param where_cond optional local filter used to count matches while paging
+        @param search_options search options that determine how many matches to collect with a local filter
+        @return the records read. With a local filter, the caller receives whole pages, including nonmatching
+        records, through the page that reaches the target or the end of the results.
 
         ClickFunnels uses cursor-based pagination with the <tt>after</tt> query parameter.
         The <tt>Pagination-Next</tt> response header contains the cursor for the next page.
@@ -723,7 +726,7 @@ public class ClickFunnelsDataProviderBase inherits DataProvider::AbstractDataPro
         if (!r) {
             return False;
         }
-        return r.updateToken(info.token_type, info.token, info.refresh_token, info.token_expiry);
+        return r.updateToken(info.token_type, info.token, info.refresh_token, info.token_expiry, True);
     }
 }
 

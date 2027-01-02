@@ -518,6 +518,11 @@ public class UnstructuredDataProviderCommon inherits DataProvider::AbstractDataP
         @param platform_rest the new client
 
         @throw SANDBOX-OBJECT-ACCESS-ERROR the caller is sandboxed and its sandbox did not create the provider
+        @throw SHARED-OBJECT-ERROR the provider is shared (see @ref Qore::SandboxManager::shareObject()
+        "SandboxManager::shareObject()"), and the caller may not change it
+
+        @note The client is not compared with the mark of a sign-in: a provider that has one gets only a client of the
+        same sign-in (see @ref DataProvider::AbstractDataProvider::setConnectionSignIn()).
     */
     setPlatformClient(UnstructuredRestClient::UnstructuredPlatformRestClientIo platform_rest) {
         SandboxManager::checkObjectOwnedByCaller(self, "change the Platform API client of");

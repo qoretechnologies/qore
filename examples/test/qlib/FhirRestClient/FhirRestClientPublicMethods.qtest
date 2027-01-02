@@ -1,0 +1,212 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+
+/*  FhirRestClientPublicMethods.qtest Copyright (C) 2026 Qore Technologies, s.r.o.
+
+    Permission is hereby granted, free of charge, to any person obtaining a
+    copy of this software and associated documentation files (the "Software"),
+    to deal in the Software without restriction, including without limitation
+    the rights to use, copy, modify, merge, publish, distribute, sublicense,
+    and/or sell copies of the Software, and to permit persons to whom the
+    Software is furnished to do so, subject to the following conditions:
+
+    The above copyright notice and this permission notice shall be included in
+    all copies or substantial portions of the Software.
+
+    THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+    IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+    FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+    AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+    LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING
+    FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
+    DEALINGS IN THE SOFTWARE.
+*/
+
+%modern
+
+%requires QUnit
+%requires json
+%requires FhirRestClient
+
+%exec-class FhirRestClientPublicMethodsTest
+
+public class FhirRestClientPublicMethodsTest inherits QUnit::Test {
+    constructor() : Test("FhirRestClient public methods", "1.0") {
+        addTestCase("validateResourceType", \testValidateResourceType());
+        addTestCase("validateId", \testValidateId());
+        addTestCase("validateRelativePath", \testValidateRelativePath());
+        addTestCase("makeConditionalUpdateBundleEntry", \testMakeConditionalUpdateBundleEntry());
+        addTestCase("validateWritableBundleType", \testValidateWritableBundleType());
+        addTestCase("normalizeBundleRequestMethod", \testNormalizeBundleRequestMethod());
+        addTestCase("extractCapabilityStatementResourceTypes", \testExtractCapabilityStatementResourceTypes());
+        addTestCase("processRestResponse", \testProcessRestResponse());
+        set_return_value(main());
+    }
+
+    private testValidateResourceType() {
+        foreach string valid in ("Patient", "Observation", "CapabilityStatement", "Bundle", "A1", "CarePlan2") {
+            FhirRestClient::FhirRestClientBase::validateResourceType(valid);
+        }
+        foreach string bad in ("", "patient", "1Patient", "Patient/1", "Patient-1", "Patient_1", "Patient ") {
+            assertThrows("FHIR-RESOURCE-TYPE-ERROR", \FhirRestClient::FhirRestClientBase::validateResourceType(),
+                (bad,));
+        }
+    }
+
+    private testValidateId() {
+        foreach string valid in ("1", "abc-123.XYZ", "a.b-c", strmul("x", 64)) {
+            FhirRestClient::FhirRestClientBase::validateId(valid);
+        }
+        foreach string bad in ("", strmul("x", 65), "bad/id", "bad_id", "bad id", "bad?x=1", "id#frag") {
+            assertThrows("FHIR-ID-ERROR", \FhirRestClient::FhirRestClientBase::validateId(), (bad,));
+        }
+    }
+
+    private testValidateRelativePath() {
+        foreach string valid in ("Patient/123", "Patient?name=Smith", "metadata", "a..b/c", "Patient/..foo") {
+            FhirRestClient::FhirRestClientBase::validateRelativePath(valid);
+        }
+        foreach string bad in (
+            "",
+            "/Patient",
+            "//example.org/Patient",
+            "http://example.org/Patient",
+            "https://example.org/Patient",
+            "ftp:Patient",
+            "..",
+            "../Patient",
+            "Patient/..",
+            "Patient/../Observation",
+            "Patient\r\nX-Test: 1",
+            "Patient\nfoo",
+        ) {
+            assertThrows("FHIR-PATH-ERROR", \FhirRestClient::FhirRestClientBase::validateRelativePath(), (bad,));
+        }
+    }
+
+    private testMakeConditionalUpdateBundleEntry() {
+        hash<auto> patient = {"resourceType": "Patient", "active": True};
+        hash<auto> entry = FhirRestClient::FhirRestClientBase::makeConditionalUpdateBundleEntry(
+            "Patient",
+            {"identifier": "sys|123", "tag": ("a", "b")},
+            patient,
+        );
+        assertEq(patient, entry.resource);
+        assertEq("PUT", entry.request.method);
+        assertEq("Patient?identifier=sys%7C123&tag=a&tag=b", entry.request.url);
+        assertEq(NOTHING, entry.fullUrl);
+
+        hash<auto> with_url = FhirRestClient::FhirRestClientBase::makeConditionalUpdateBundleEntry(
+            "Patient",
+            {"_id": "p-1"},
+            patient,
+            "urn:uuid:11111111-2222-3333-4444-555555555555",
+        );
+        assertEq("urn:uuid:11111111-2222-3333-4444-555555555555", with_url.fullUrl);
+        assertEq("Patient?_id=p-1", with_url.request.url);
+
+        hash<auto> empty_params = FhirRestClient::FhirRestClientBase::makeConditionalUpdateBundleEntry(
+            "Patient", {}, patient);
+        assertEq("Patient", empty_params.request.url);
+
+        assertThrows("FHIR-RESOURCE-TYPE-ERROR",
+            \FhirRestClient::FhirRestClientBase::makeConditionalUpdateBundleEntry(),
+            ("invalid-type", {"_id": "1"}, patient));
+    }
+
+    private testValidateWritableBundleType() {
+        FhirRestClient::FhirRestClientBase::validateWritableBundleType("transaction");
+        FhirRestClient::FhirRestClientBase::validateWritableBundleType("batch");
+        foreach string bad in ("", "searchset", "collection", "document", "TRANSACTION", "Batch") {
+            assertThrows("FHIR-BUNDLE-ERROR", \FhirRestClient::FhirRestClientBase::validateWritableBundleType(),
+                (bad,));
+        }
+    }
+
+    private testNormalizeBundleRequestMethod() {
+        assertEq("GET", FhirRestClient::FhirRestClientBase::normalizeBundleRequestMethod("get"));
+        assertEq("POST", FhirRestClient::FhirRestClientBase::normalizeBundleRequestMethod("post"));
+        assertEq("PUT", FhirRestClient::FhirRestClientBase::normalizeBundleRequestMethod("Put"));
+        assertEq("DELETE", FhirRestClient::FhirRestClientBase::normalizeBundleRequestMethod("delete"));
+        assertEq("PATCH", FhirRestClient::FhirRestClientBase::normalizeBundleRequestMethod("Patch"));
+        foreach string bad in ("", "Head", "HEAD", "OPTIONS", "TRACE", "CONNECT", "MERGE") {
+            assertThrows("FHIR-BUNDLE-ERROR", \FhirRestClient::FhirRestClientBase::normalizeBundleRequestMethod(),
+                (bad,));
+        }
+    }
+
+    private testExtractCapabilityStatementResourceTypes() {
+        hash<auto> cs = {
+            "resourceType": "CapabilityStatement",
+            "rest": (
+                {
+                    "mode": "client",
+                    "resource": ({"type": "ClientOnly"},),
+                },
+                {
+                    "mode": "server",
+                    "resource": (
+                        {"type": "Patient"},
+                        {"type": "Observation"},
+                        {"type": "Patient"},
+                        {"type": 42},
+                        {},
+                    ),
+                },
+                {
+                    "resource": ({"type": "Bundle"},),
+                },
+            ),
+        };
+        assertEq(("Bundle", "Observation", "Patient"),
+            FhirRestClient::FhirRestClientBase::extractCapabilityStatementResourceTypes(cs));
+
+        assertThrows("FHIR-CAPABILITY-STATEMENT-ERROR",
+            \FhirRestClient::FhirRestClientBase::extractCapabilityStatementResourceTypes(),
+            ({"resourceType": "Patient"},));
+        assertThrows("FHIR-CAPABILITY-STATEMENT-ERROR",
+            \FhirRestClient::FhirRestClientBase::extractCapabilityStatementResourceTypes(),
+            ({"resourceType": "CapabilityStatement", "rest": ({"mode": "client", "resource": ({"type": "Patient"},)},)},));
+        assertThrows("FHIR-CAPABILITY-STATEMENT-ERROR",
+            \FhirRestClient::FhirRestClientBase::extractCapabilityStatementResourceTypes(),
+            ({"resourceType": "CapabilityStatement", "rest": ()},));
+        assertThrows("FHIR-RESOURCE-TYPE-ERROR",
+            \FhirRestClient::FhirRestClientBase::extractCapabilityStatementResourceTypes(),
+            ({"resourceType": "CapabilityStatement", "rest": ({"mode": "server", "resource": ({"type": "bad/type"},)},)},));
+    }
+
+    private testProcessRestResponse() {
+        FhirRestClient::FhirRestClient client({"url": "http://127.0.0.1:1"}, True);
+
+        hash<auto> info = {};
+        hash<auto> resp = {
+            "status_code": 200,
+            "headers": {"content-type": "application/fhir+json; charset=utf-8; fhirVersion=4.0"},
+            "content-type": "application/fhir+json; charset=utf-8; fhirVersion=4.0",
+            "body": make_json({"resourceType": "Patient", "id": "p-10"}),
+        };
+        hash<auto> parsed = client.processRestResponse(resp, "GET", "Patient/p-10", \info);
+        assertEq({"resourceType": "Patient", "id": "p-10"}, parsed.body);
+        assertEq("application/json", parsed.headers."content-type");
+
+        # Case-insensitive FHIR media type in headers-only shape
+        hash<auto> resp2 = {
+            "status_code": 201,
+            "headers": {"content-type": "APPLICATION/FHIR+JSON"},
+            "body": make_json({"resourceType": "Observation", "status": "final"}),
+        };
+        hash<auto> parsed2 = client.processRestResponse(resp2, "POST", "Observation");
+        assertEq({"resourceType": "Observation", "status": "final"}, parsed2.body);
+        assertEq("application/json", parsed2.headers."content-type");
+
+        # Non-FHIR JSON passes through intact
+        hash<auto> resp3 = {
+            "status_code": 200,
+            "headers": {"content-type": "application/json"},
+            "body": make_json({"ok": True}),
+        };
+        hash<auto> parsed3 = client.processRestResponse(resp3, "GET", "metadata");
+        assertEq({"ok": True}, parsed3.body);
+        assertEq("application/json", parsed3.headers."content-type");
+    }
+}

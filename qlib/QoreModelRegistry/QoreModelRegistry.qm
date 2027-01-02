@@ -43,7 +43,7 @@ module QoreModelRegistry {
     # initOnnxTool()), and binds ONNX device outputs behind explicit SandboxManager::isUncontrolledApiAllowed()
     # and isLentToRestricted(DOM_UNCONTROLLED_API | UNCONTROLLED_API_RESTRICTION_DOMAINS) checks
     domains = "PROCESS_CONTROL,UNCONTROLLED_API,DATABASE";
-    version = "1.5.0";
+    version = "1.6.0";
     desc = "user module providing an ML model registry with pluggable storage backends for versioning, tagging, and deployment management";
     author = "David Nichols <david@qore.org>";
     url = "http://qore.org";
@@ -374,6 +374,12 @@ reg.loadExecutable("torch-source", vid);
     @endcode
 */
 /** @page qoremodelregistryreleasenotes QoreModelRegistry Module Release Notes
+
+    @section qoremodelregistry_1_6 QoreModelRegistry Module Version 1.6
+    - @b Behaviour @b change: @ref QoreModelRegistry::FilesystemBackend refuses to register a version ID that the model
+      has already, and @ref QoreModelRegistry::DatabaseBackend does so with \c ML-REGISTRY-ERROR, too
+    - a change that the database refuses leaves no open transaction in the datasource of
+      @ref QoreModelRegistry::DatabaseBackend
 
     @section qoremodelregistry_1_5 QoreModelRegistry Module Version 1.5
     - @ref QoreModelRegistry::RestBackend encodes an artifact or tag name completely as one segment of the path, also

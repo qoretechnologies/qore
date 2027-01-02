@@ -66,7 +66,7 @@ private:
 //! Returns true if the code calling a builtin may see the current thread's capability set
 DLLLOCAL bool thread_capabilities_visible();
 
-//! Checks that code may be run by a capability (qorus#867, design/thread-capability-scope.md)
+//! Checks that code may be run by a capability (design/thread-capability-scope.md)
 /** The code must be of a Program that may control threads and that no sandbox governs: a capability's code, and the
     code that a capability's guard passes to it.  Code without a Program of its own (a call reference to builtin
     code) is refused, as it would run with no restrictions at all.
@@ -80,7 +80,7 @@ DLLLOCAL bool thread_capabilities_visible();
 DLLLOCAL int thread_capability_check_code(const QoreValue v, const char* name, const char* what,
         ExceptionSink* xsink);
 
-//! Checks that the calling code may set the capabilities of a thread: no sandbox governs it (qorus#867)
+//! Checks that the calling code may set the capabilities of a thread: no sandbox governs it
 /** Decided by the calling code (its Program and its callers on the thread, a continued operation's sandbox, the
     provenance of the callbacks it runs in), not by the sandbox that the thread inherited from the code that started
     it alone (see qore_scope_creator_is_sandboxed())
@@ -89,7 +89,7 @@ DLLLOCAL int thread_capability_check_code(const QoreValue v, const char* name, c
 */
 DLLLOCAL int thread_capability_check_creator(ExceptionSink* xsink);
 
-//! The guard of a thread capability: the call reference that get_thread_capability() returns (qorus#867)
+//! The guard of a thread capability: the call reference that get_thread_capability() returns
 /** A call passes the arguments to the capability's code once each argument that is code has been checked
     (thread_capability_check_code()): the capability runs only code that could control threads itself, whoever holds
     the guard.  The capability's code is held here, where no Qore code can reach it.

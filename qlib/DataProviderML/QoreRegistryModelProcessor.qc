@@ -467,12 +467,13 @@ public class QoreRegistryModelProcessor inherits AbstractDataProviderMLProcessor
     }
 
     #! Returns current diagnostics for the loaded registry model
-    /** @param finish_profile if True, ends ONNX Runtime profiling and includes
-        a structured profile summary when the registry execution configuration
-        enabled profiling
+    /** @param finish_profile if True, request the end of ONNX Runtime profiling
 
-        @return provider diagnostics, manifest metadata, inference counters, and
-        optional profile summary
+        @return provider diagnostics, manifest metadata and inference counters.
+            When profiling returns a path, the result also includes \c profile_path
+            and either \c profile_summary or \c profile_summary_error.
+
+        @throw PROCESSOR-ERROR if the processor is unconfigured
 
         @since DataProviderML 1.0
     */

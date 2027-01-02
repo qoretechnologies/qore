@@ -1,0 +1,85 @@
+#!/usr/bin/env qore
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+# MIT License
+
+%modern
+%requires QUnit
+%exec-class SyncCopyTest
+
+class SyncCopyTest inherits QUnit::Test {
+    constructor() : QUnit::Test("SyncCopy", "1.0", \ARGV) {
+        addTestCase("copy of a held mutex is unlocked", \mutexCopy());
+        addTestCase("copy of a recursively entered gate starts empty", \gateCopy());
+        addTestCase("copy of a read lock accepts a writer", \readerCopy());
+        addTestCase("copy of a write lock accepts a reader", \writerCopy());
+        set_return_value(main());
+    }
+
+    mutexCopy() {
+        Mutex m();
+        Condition cond();
+        assertEq(0, m.trylock());
+        on_exit m.unlock();
+        Mutex other = m.copy();
+        Condition other_cond = cond.copy();
+        assertFalse(other.lockOwner());
+        assertEq(0, other_cond.wait_count(other));
+        {
+            assertEq(0, other.trylock());
+            on_exit other.unlock();
+            assertTrue(other.lockOwner());
+            assertTrue(m.lockOwner());
+            assertEq(0, other_cond.wait_count(other));
+        }
+        assertFalse(other.lockOwner());
+        assertTrue(m.lockOwner());
+    }
+
+    gateCopy() {
+        Gate gate();
+        assertEq(0, gate.tryEnter());
+        on_exit gate.exit();
+        {
+            assertEq(1, gate.tryEnter());
+            on_exit gate.exit();
+            Gate other = gate.copy();
+            assertEq(0, other.numInside());
+            assertEq(0, other.numWaiting());
+            assertEq(0, other.tryEnter());
+            on_exit other.exit();
+            assertEq(1, other.numInside());
+            assertEq(2, gate.numInside());
+        }
+        assertEq(1, gate.numInside());
+    }
+
+    readerCopy() {
+        RWLock original();
+        assertEq(0, original.tryReadLock());
+        on_exit original.readUnlock();
+        RWLock other = original.copy();
+        assertEq(0, other.numReaders());
+        assertFalse(other.readLockOwner());
+        assertEq(0, other.tryWriteLock());
+        on_exit other.writeUnlock();
+        assertTrue(other.writeLockOwner());
+        assertFalse(original.writeLockOwner());
+        assertTrue(original.readLockOwner());
+        assertEq(1, original.numReaders());
+    }
+
+    writerCopy() {
+        RWLock original();
+        assertEq(0, original.tryWriteLock());
+        on_exit original.writeUnlock();
+        RWLock other = original.copy();
+        assertFalse(other.writeLockOwner());
+        assertEq(0, other.getReadWaiting());
+        assertEq(0, other.getWriteWaiting());
+        assertEq(0, other.tryReadLock());
+        on_exit other.readUnlock();
+        assertTrue(other.readLockOwner());
+        assertTrue(original.writeLockOwner());
+        assertEq(0, original.numReaders());
+    }
+}

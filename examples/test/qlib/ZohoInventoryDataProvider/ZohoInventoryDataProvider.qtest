@@ -233,7 +233,7 @@ public class ZohoInventoryDataProviderTest inherits QUnit::Test {
         # Organization ID is always required for actions (passed per-action, not from connection)
         organizationId = m_options.org_id ?? LiveProvider::get("zohoinventory", "ZOHOINVENTORY_ORGANIZATION_ID");
 
-        # Try to use a connection from Qorus if specified
+        # Try to use a configured connection if specified
         *string conn_name = LiveProvider::get("zohoinventory", "ZOHOINVENTORY_CONNECTION", m_options.conn);
         if (conn_name) {
             if (m_options.verbose) {
@@ -281,7 +281,7 @@ public class ZohoInventoryDataProviderTest inherits QUnit::Test {
         if (!client_id || !client_secret || !refresh_token || !organizationId) {
             if (m_options.verbose) {
                 printf("Missing Zoho Inventory credentials. Required:\n");
-                printf("  - ZOHOINVENTORY_CONNECTION or -c option (Qorus connection name)\n");
+                printf("  - ZOHOINVENTORY_CONNECTION or -c option (configured connection name)\n");
                 printf("Or (token-only mode):\n");
                 printf("  - ZOHOINVENTORY_TOKEN or -t option (access token)\n");
                 printf("  - ZOHOINVENTORY_ORGANIZATION_ID or -o option\n");

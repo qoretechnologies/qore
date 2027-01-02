@@ -590,7 +590,7 @@ int Http2Session::init(ExceptionSink* xsink) {
     // auto-emit one either.  The peer's connection-level remote window then
     // pins at whatever it was when the stream was RST'd and every subsequent
     // DATA frame on every other stream blocks forever.  See Http2.qtest's
-    // testHttp2RstStreamDuringInputStreamStreaming (and Qorus issue-1704.qtest
+    // testHttp2RstStreamDuringInputStreamStreaming (and a downstream regression test
     // which exposed this on conn_mgr via the H2 MultiplexPoll headers-first
     // dispatch fix).
     //
@@ -6108,7 +6108,7 @@ void Http2Session::eraseBoundBody(int32_t stream_id) {
 void Http2Session::endSendRateWaitIfIdleUnlocked() {
     // the last body or send that waited for the client has left: the session leaves the I/O thread's check of its
     // bodies, so the end of the wait is recorded now; otherwise the window stayed waiting, and the next body was
-    // charged for the idle time before it (qorus#1335).  The measurement is kept across the waits, so that a client
+    // charged for the idle time before it.  The measurement is kept across the waits, so that a client
     // cannot reset it with each response; a verdict that no waiting body ends is not left for a later, unrelated wait
     if (!pump_send_rate.enabled() || isConnectionWaitingUnlocked(-1)) {
         return;
@@ -6144,7 +6144,7 @@ void Http2Session::updateBoundBodiesWritten() {
     }
     if (erased) {
         updateActiveInputStreams();
-        // the normal end of a body: its last frame has been written (qorus#1335)
+        // the normal end of a body: its last frame has been written
         endSendRateWaitIfIdleUnlocked();
     }
 }

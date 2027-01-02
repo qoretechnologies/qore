@@ -13845,59 +13845,16 @@ static QoreIRValueRepresentation qore_ir_conditional_native_representation(
     }
 }
 
-//! The loads of local variables whose variable is assigned where it is loaded, in a dataflow of the assigned locals
-/** The value of a load is that of the variable at the load: an assignment of the variable between the load and the use
-    of the value does not change it, so the locals that are assigned at the use do not say that the value is assigned.
+static inline const QoreIRInstruction* qore_ir_lookup_definition(
+        const std::unordered_map<uint32_t, const QoreIRInstruction*>& definitions, uint32_t id) {
+    auto it = definitions.find(id);
+    return it != definitions.end() ? it->second : nullptr;
+}
 
-    The dataflow adds each load in a block that it visits before its first pass (add()), as every local counts as
-    assigned in a block that is not visited yet, and each pass removes the loads whose variable is not assigned where
-    they are (note()).  Loads are only removed then, as locals are only removed from the sets of the blocks, so the
-    passes end; one that removes a load must be followed by another, as a store of the loaded value can be in a block
-    that was visited before.  When the passes are done, the loads that are left are those of assigned variables; a load
-    in a block that is never visited is not one of them.
-*/
-class QoreIRAssignedLoads {
-public:
-    //! Adds a load before the first pass; any other instruction is ignored
-    void add(const QoreIRInstruction* inst) {
-        if (!isLoad(inst)) {
-            return;
-        }
-        if (inst->result.id >= loads.size()) {
-            loads.resize(static_cast<size_t>(inst->result.id) + 1);
-        }
-        loads[inst->result.id] = 1;
-    }
-
-    //! Removes a load whose variable is not in the locals assigned before it; any other instruction is ignored
-    /** @return true if the load was removed: another pass is needed */
-    template <typename KnownLocals>
-    bool note(const QoreIRInstruction* inst, const KnownLocals& known_locals) {
-        if (!isLoad(inst) || !count(inst->result)) {
-            return false;
-        }
-        const LocalVar* local = static_cast<const QoreIRLocalInstruction*>(inst)->local;
-        if (local && known_locals.count(local)) {
-            return false;
-        }
-        loads[inst->result.id] = 0;
-        return true;
-    }
-
-    //! Returns true if the value is that of a load whose variable is assigned where it is loaded
-    bool count(QoreIRValue value) const {
-        return value.id < loads.size() && loads[value.id];
-    }
-
-private:
-    //! one entry for each value of the function up to the last load
-    std::vector<uint8_t> loads;
-
-    static bool isLoad(const QoreIRInstruction* inst) {
-        return (inst->opcode == QoreIROpcode::LoadLocal || inst->opcode == QoreIROpcode::LoadClosure)
-            && inst->result.isValid();
-    }
-};
+static inline const QoreIRInstruction* qore_ir_lookup_definition(
+        const std::vector<const QoreIRInstruction*>& definitions, uint32_t id) {
+    return id < definitions.size() ? definitions[id] : nullptr;
+}
 
 /** @param assigned_loads the loads whose variable is assigned where it is loaded: the value of a load is proven only
     if its variable is assigned both there and at the point of @ref known_locals
@@ -13913,10 +13870,10 @@ private:
 
     @tparam KnownLocals a set of locals with count(const LocalVar*): a hash set, or the bitset of
     qore_ir_refine_local_value_facts() (QoreIRKnownLocalBits) */
-template <typename KnownLocals>
+template <typename KnownLocals, typename Definitions>
 static bool qore_ir_value_is_proven_assigned(
         const QoreIRFunction& func, QoreIRValue value,
-        const std::unordered_map<uint32_t, const QoreIRInstruction*>& definitions,
+        const Definitions& definitions,
         const KnownLocals* known_locals, const QoreIRAssignedLoads& assigned_loads,
         std::unordered_set<uint32_t>& visiting, size_t& check_count, bool& cancelled,
         bool track_closure_locals = false) {
@@ -13935,9 +13892,7 @@ static bool qore_ir_value_is_proven_assigned(
         visiting.erase(value.id);
         return result;
     };
-    auto definition = definitions.find(value.id);
-    if (definition != definitions.end() && definition->second) {
-        const QoreIRInstruction* inst = definition->second;
+    if (const QoreIRInstruction* inst = qore_ir_lookup_definition(definitions, value.id)) {
         if (inst->opcode == QoreIROpcode::MakeHash
                 || inst->opcode == QoreIROpcode::MakeHashConstKeys) {
             return finish(true);
@@ -14487,43 +14442,189 @@ static size_t qore_ir_refine_local_value_facts(QoreIRFunction& func,
     return refined;
 }
 
-bool qore_ir_values_proven_assigned_at(const QoreIRFunction& func,
-        const QoreIRInstruction* point,
-        const std::vector<QoreIRValue>& values) {
-    if (!point || values.empty() || func.blocks.empty()
-            || func.has_opaque_ast_local_access) {
+bool QoreIRAssignedValueAnalysis::transferInstruction(const QoreIRInstruction* inst,
+        uint64_t* known_words, size_t& check_count, uint64_t& work_units) const {
+    ++work_units;
+    if (qore_ir_analysis_cancelled(check_count, "IR point assigned-value transfer")) {
         return false;
     }
-    // the conservative answer: not proven
-    if (qore_ir_walk_stack_reserve_reached()) {
+    auto clear_local = [&](const LocalVar* local) {
+        if (!local || !num_words) {
+            return;
+        }
+        auto it = local_to_index.find(local);
+        if (it != local_to_index.end()) {
+            known_words[it->second / 64] &= ~(uint64_t(1) << (it->second % 64));
+        }
+    };
+    auto set_local = [&](size_t idx) {
+        known_words[idx / 64] |= uint64_t(1) << (idx % 64);
+    };
+    auto clear_all = [&]() {
+        if (num_words) {
+            memset(known_words, 0, num_words * sizeof(uint64_t));
+        }
+    };
+
+    if (inst->opcode == QoreIROpcode::StoreLocal
+            || inst->opcode == QoreIROpcode::StoreClosure) {
+        const auto* store = static_cast<const QoreIRLocalInstruction*>(inst);
+        // is_closure marks a closure-scoped target: it disqualifies a StoreLocal (which then
+        // does not describe the actual write) but is expected on StoreClosure
+        bool closure_store = inst->opcode == QoreIROpcode::StoreClosure;
+        auto idx_it = store->local ? local_to_index.find(store->local) : local_to_index.end();
+        if (!store->local || idx_it == local_to_index.end()
+                || store->operands.size() != 1 || store->mode != AssignmentMode::Normal
+                || store->is_ref
+                || (store->is_closure && !closure_store)) {
+            if (idx_it != local_to_index.end()) {
+                known_words[idx_it->second / 64] &= ~(uint64_t(1) << (idx_it->second % 64));
+            }
+            return true;
+        }
+        std::unordered_set<uint32_t> visiting;
+        bool proof_cancelled = false;
+        QoreIRKnownLocalBits known_bits{local_to_index, known_words};
+        bool proven = qore_ir_value_is_proven_assigned(*func_ptr,
+            store->operands[0], definitions, &known_bits, assigned_loads, visiting,
+            check_count, proof_cancelled, true);
+        if (proof_cancelled) {
+            return false;
+        }
+        if (proven) {
+            set_local(idx_it->second);
+        } else {
+            known_words[idx_it->second / 64] &= ~(uint64_t(1) << (idx_it->second % 64));
+        }
+        return true;
+    }
+    if (inst->opcode == QoreIROpcode::UninstantiateLocal) {
+        const auto* local = static_cast<const QoreIRLocalInstruction*>(inst);
+        clear_local(local->local);
+        return true;
+    }
+    if (inst->opcode == QoreIROpcode::LoadLocal
+            || inst->opcode == QoreIROpcode::LoadClosure) {
+        return true;
+    }
+    // the fused int updates of a local, as in qore_ir_refine_local_value_facts(): an increment (++i, i++ and
+    // i += 1, the update of a for loop) keeps an assigned local assigned, and an addition of another local keeps
+    // it assigned when both are; they change no other local
+    if (inst->opcode == QoreIROpcode::IncrementLocalInt) {
+        return true;
+    }
+    if (inst->opcode == QoreIROpcode::AddAssignLocalInt) {
+        const auto* add = static_cast<const QoreIRAddAssignLocalIntInstruction*>(inst);
+        if (add->target && num_words) {
+            auto target_it = local_to_index.find(add->target);
+            if (target_it != local_to_index.end()) {
+                bool target_known = (known_words[target_it->second / 64] >> (target_it->second % 64)) & 1;
+                bool source_known = false;
+                if (add->source) {
+                    auto source_it = local_to_index.find(add->source);
+                    if (source_it != local_to_index.end()) {
+                        source_known = (known_words[source_it->second / 64] >> (source_it->second % 64)) & 1;
+                    }
+                }
+                if (!target_known || !source_known) {
+                    known_words[target_it->second / 64] &= ~(uint64_t(1) << (target_it->second % 64));
+                }
+            }
+        }
+        return true;
+    }
+
+    bool has_ref_args = true;
+    const AbstractQoreFunctionVariant* callee =
+        qore_ir_get_resolved_effect_callee(inst, has_ref_args);
+    bool direct_call = inst->opcode == QoreIROpcode::CallDirect
+        || inst->opcode == QoreIROpcode::CallStaticDirect
+        || inst->opcode == QoreIROpcode::CallMethodDirect
+        || inst->opcode == QoreIROpcode::InvokeMethodDirect
+        || inst->opcode == QoreIROpcode::CallClosureDirect
+        || (!QORE_ENV_IS_SET("QORE_DISABLE_IR_DIRECT_DOT_CALL_FACT_PRESERVATION")
+            && (inst->opcode == QoreIROpcode::DotEvalMethodDirect
+                || inst->opcode == QoreIROpcode::InvokeDotEvalMethodDirect)
+            && callee);
+    if (direct_call && (!callee || has_ref_args)) {
+        clear_all();
+        return true;
+    }
+    bool read_only_pseudo =
+        qore_ir_preserves_read_only_pseudo_facts(*func_ptr, *inst);
+    if (!direct_call && !read_only_pseudo
+            && qore_ir_instruction_may_invalidate_caller_caches(*func_ptr, inst)) {
+        const LocalVar* written = qore_ir_get_written_local(inst);
+        if (written) {
+            clear_local(written);
+        } else {
+            clear_all();
+        }
+    }
+    return true;
+}
+
+bool QoreIRAssignedValueAnalysis::build(const QoreIRFunction& func, size_t* check_count_ptr) {
+    valid = false;
+    func_ptr = nullptr;
+    num_locals = 0;
+    num_words = 0;
+    local_to_index.clear();
+    definitions.clear();
+    inst_locations.clear();
+    reachable.clear();
+    block_in.clear();
+    cursor_block = UINT32_MAX;
+    cursor_inst_idx = 0;
+    cursor_bits.clear();
+    build_work_units = 0;
+    query_work_units = 0;
+
+    if (func.blocks.empty() || func.has_opaque_ast_local_access
+            || qore_ir_walk_stack_reserve_reached()) {
         return false;
     }
-    size_t check_count = 0;
+
+    size_t local_check_count = 0;
+    size_t& check_count = check_count_ptr ? *check_count_ptr : local_check_count;
+
     QoreIRControlFlowGraph cfg(func);
     if (cfg.cancelled) {
         return false;
     }
 
-    size_t point_block = SIZE_MAX;
-    std::unordered_map<uint32_t, const QoreIRInstruction*> definitions;
-    QoreIRAssignedLoads assigned_loads;
+    func_ptr = &func;
+    definitions.assign(static_cast<size_t>(func.max_value_id) + 1, nullptr);
+    size_t total_insts = 0;
+    for (const auto& block : func.blocks) {
+        total_insts += block->instructions.size();
+    }
+    inst_locations.reserve(total_insts);
+    assigned_loads = QoreIRAssignedLoads();
+
     std::unordered_set<const LocalVar*> universe;
     std::unordered_set<const LocalVar*> captured_by_closure;
     bool captured_by_closure_unknown = false;
     for (size_t block_id = 0; block_id < func.blocks.size(); ++block_id) {
-        for (const auto& inst : func.blocks[block_id]->instructions) {
-            if (qore_ir_analysis_cancelled(check_count,
-                    "IR point assigned-value setup")) {
+        const auto& insts = func.blocks[block_id]->instructions;
+        for (size_t idx = 0; idx < insts.size(); ++idx) {
+            const QoreIRInstruction* inst = insts[idx].get();
+            if (qore_ir_analysis_cancelled(check_count, "IR point assigned-value setup")) {
+                func_ptr = nullptr;
                 return false;
             }
-            if (inst.get() == point) {
-                point_block = block_id;
-            }
+            inst_locations.emplace(inst, std::pair<uint32_t, uint32_t>{
+                static_cast<uint32_t>(block_id), static_cast<uint32_t>(idx)});
             if (cfg.reachable[block_id]) {
-                assigned_loads.add(inst.get());
+                assigned_loads.add(inst);
             }
             if (inst->result.isValid()) {
-                definitions.emplace(inst->result.id, inst.get());
+                if (inst->result.id >= definitions.size()) {
+                    definitions.resize(static_cast<size_t>(inst->result.id) + 1, nullptr);
+                }
+                if (!definitions[inst->result.id]) {
+                    definitions[inst->result.id] = inst;
+                }
             }
             // Closure-scoped locals (top-level script variables and captured locals) are tracked
             // here as well: their loads would otherwise be proven only from the flow-insensitive
@@ -14534,11 +14635,8 @@ bool qore_ir_values_proven_assigned_at(const QoreIRFunction& func,
                     || inst->opcode == QoreIROpcode::LoadClosure
                     || inst->opcode == QoreIROpcode::StoreClosure
                     || inst->opcode == QoreIROpcode::UninstantiateLocal) {
-                const LocalVar* local =
-                    static_cast<const QoreIRLocalInstruction*>(inst.get())
-                        ->local;
-                const QoreTypeInfo* type = local
-                    ? local->getTypeInfo() : nullptr;
+                const LocalVar* local = static_cast<const QoreIRLocalInstruction*>(inst)->local;
+                const QoreTypeInfo* type = local ? local->getTypeInfo() : nullptr;
                 if (local && !QoreTypeInfo::isReference(type)) {
                     universe.insert(local);
                 }
@@ -14548,16 +14646,15 @@ bool qore_ir_values_proven_assigned_at(const QoreIRFunction& func,
             // call site as an opaque value, so no call instruction identifies the write. Such a
             // local can therefore never be proven assigned across a call in this function
             if (inst->opcode == QoreIROpcode::CreateClosure) {
-                const QoreClosureParseNode* closure =
-                    qore_ir_get_created_closure_node(inst.get());
+                const QoreClosureParseNode* closure = qore_ir_get_created_closure_node(inst);
                 const LVarSet* captures = closure ? closure->getVList() : nullptr;
                 if (!captures) {
-                    // an unresolvable closure may capture anything
                     captured_by_closure_unknown = true;
                 } else {
                     for (const LocalVar* capture : *captures) {
                         if (qore_ir_analysis_cancelled(check_count,
                                 "IR point assigned-value closure capture analysis")) {
+                            func_ptr = nullptr;
                             return false;
                         }
                         if (capture) {
@@ -14568,9 +14665,7 @@ bool qore_ir_values_proven_assigned_at(const QoreIRFunction& func,
             }
         }
     }
-    if (point_block == SIZE_MAX || !cfg.reachable[point_block]) {
-        return false;
-    }
+
     if (captured_by_closure_unknown) {
         universe.clear();
     } else {
@@ -14579,180 +14674,104 @@ bool qore_ir_values_proven_assigned_at(const QoreIRFunction& func,
         }
     }
 
-    std::unordered_set<const LocalVar*> initially_known;
+    local_to_index.reserve(universe.size());
+    for (const LocalVar* local : universe) {
+        local_to_index.emplace(local, num_locals++);
+    }
+    num_words = (num_locals + 63) / 64;
+
+    if (!num_words) {
+        // No tracked locals (e.g. only constants/literals or all locals captured by an opaque closure):
+        // the analysis is still valid so MakeHash/MakeHashConstKeys/constant-fact values can be proven.
+        // No pass runs, so no load has been checked: none counts as one of an assigned variable
+        assigned_loads = QoreIRAssignedLoads();
+        reachable = std::move(cfg.reachable);
+        valid = true;
+        return true;
+    }
+
+    std::vector<uint64_t> initially_known(num_words, 0);
     for (const auto& [index, local] : func.param_local_vars) {
         (void)index;
-        if (qore_ir_analysis_cancelled(check_count,
-                "IR point assigned-value parameter analysis")) {
+        if (qore_ir_analysis_cancelled(check_count, "IR point assigned-value parameter analysis")) {
+            func_ptr = nullptr;
             return false;
         }
-        if (local && universe.count(local)
-                && !QoreTypeInfo::parseAcceptsReturns(
-                    local->getTypeInfo(), NT_NOTHING)) {
-            initially_known.insert(local);
+        if (local && !QoreTypeInfo::parseAcceptsReturns(local->getTypeInfo(), NT_NOTHING)) {
+            auto it = local_to_index.find(local);
+            if (it != local_to_index.end()) {
+                initially_known[it->second / 64] |= uint64_t(1) << (it->second % 64);
+            }
         }
     }
 
-    auto transfer_instruction = [&](const QoreIRInstruction* inst,
-            std::unordered_set<const LocalVar*>& known) -> bool {
-        if (qore_ir_analysis_cancelled(check_count,
-                "IR point assigned-value transfer")) {
-            return false;
-        }
-        if (inst->opcode == QoreIROpcode::StoreLocal
-                || inst->opcode == QoreIROpcode::StoreClosure) {
-            const auto* store =
-                static_cast<const QoreIRLocalInstruction*>(inst);
-            // is_closure marks a closure-scoped target: it disqualifies a StoreLocal (which then
-            // does not describe the actual write) but is expected on StoreClosure
-            bool closure_store = inst->opcode == QoreIROpcode::StoreClosure;
-            if (!store->local || !universe.count(store->local)
-                    || store->operands.size() != 1 || store->mode != AssignmentMode::Normal
-                    || store->is_ref
-                    || (store->is_closure && !closure_store)) {
-                if (store->local) {
-                    known.erase(store->local);
-                }
-                return true;
-            }
-            std::unordered_set<uint32_t> visiting;
-            bool proof_cancelled = false;
-            bool proven = qore_ir_value_is_proven_assigned(func,
-                store->operands[0], definitions, &known, assigned_loads, visiting,
-                check_count, proof_cancelled, true);
-            if (proof_cancelled) {
-                return false;
-            }
-            if (proven) {
-                known.insert(store->local);
-            } else {
-                known.erase(store->local);
-            }
-            return true;
-        }
-        if (inst->opcode == QoreIROpcode::UninstantiateLocal) {
-            const auto* local =
-                static_cast<const QoreIRLocalInstruction*>(inst);
-            if (local->local) {
-                known.erase(local->local);
-            }
-            return true;
-        }
-        if (inst->opcode == QoreIROpcode::LoadLocal
-                || inst->opcode == QoreIROpcode::LoadClosure) {
-            return true;
-        }
-        // the fused int updates of a local, as in qore_ir_refine_local_value_facts(): an increment (++i, i++ and
-        // i += 1, the update of a for loop) keeps an assigned local assigned, and an addition of another local keeps
-        // it assigned when both are; they change no other local
-        if (inst->opcode == QoreIROpcode::IncrementLocalInt) {
-            return true;
-        }
-        if (inst->opcode == QoreIROpcode::AddAssignLocalInt) {
-            const auto* add = static_cast<const QoreIRAddAssignLocalIntInstruction*>(inst);
-            if (add->target && (!known.count(add->target) || !add->source || !known.count(add->source))) {
-                known.erase(add->target);
-            }
-            return true;
-        }
-
-        bool has_ref_args = true;
-        const AbstractQoreFunctionVariant* callee =
-            qore_ir_get_resolved_effect_callee(inst, has_ref_args);
-        bool direct_call = inst->opcode == QoreIROpcode::CallDirect
-            || inst->opcode == QoreIROpcode::CallStaticDirect
-            || inst->opcode == QoreIROpcode::CallMethodDirect
-            || inst->opcode == QoreIROpcode::InvokeMethodDirect
-            || inst->opcode == QoreIROpcode::CallClosureDirect
-            || (!QORE_ENV_IS_SET(
-                    "QORE_DISABLE_IR_DIRECT_DOT_CALL_FACT_PRESERVATION")
-                && (inst->opcode == QoreIROpcode::DotEvalMethodDirect
-                    || inst->opcode
-                        == QoreIROpcode::InvokeDotEvalMethodDirect)
-                && callee);
-        if (direct_call && (!callee || has_ref_args)) {
-            known.clear();
-            return true;
-        }
-        bool read_only_pseudo =
-            qore_ir_preserves_read_only_pseudo_facts(func, *inst);
-        if (!direct_call && !read_only_pseudo
-                && qore_ir_instruction_may_invalidate_caller_caches(
-                    func, inst)) {
-            const LocalVar* written = qore_ir_get_written_local(inst);
-            if (written) {
-                known.erase(written);
-            } else {
-                known.clear();
-            }
-        }
-        return true;
-    };
-    // for the block that a debugger's flow request at a step event enters: the locals known at the event, the input of
-    // the block (#6201); represent unvisited Top symbolically via flow_out_valid/out_valid (qore#8322)
-    std::vector<std::unordered_set<const LocalVar*>> flow_out(
-        cfg.debug_flow_sources.empty() ? 0 : func.blocks.size());
-    std::vector<uint8_t> flow_out_valid(
-        cfg.debug_flow_sources.empty() ? 0 : func.blocks.size(), 0);
+    const size_t num_blocks = func.blocks.size();
+    const bool has_debug_flow = !cfg.debug_flow_sources.empty();
+    std::vector<uint64_t> flow_out(has_debug_flow ? num_blocks * num_words : 0, 0);
+    std::vector<uint8_t> flow_out_valid(has_debug_flow ? num_blocks : 0, 0);
     bool flow_changed = false;
     bool loads_changed = false;
-    auto transfer_block = [&](size_t block_id,
-            std::unordered_set<const LocalVar*>& known) -> bool {
-        // the paths of the debugger's flow requests leave the block before an instruction
+
+    auto transfer_block = [&](size_t block_id, uint64_t* known_words) -> bool {
         QoreIRDebugFlowCursor flow_cursor;
         for (const auto& inst : func.blocks[block_id]->instructions) {
-            if (!flow_out.empty()) {
+            if (has_debug_flow) {
                 flow_cursor.visit(inst.get(), [&](QoreIRBasicBlock* target) {
-                        auto it = target ? cfg.block_ids.find(target) : cfg.block_ids.end();
-                        if (it != cfg.block_ids.end()
-                                && (!flow_out_valid[it->second] || flow_out[it->second] != known)) {
+                    auto it = target ? cfg.block_ids.find(target) : cfg.block_ids.end();
+                    if (it != cfg.block_ids.end()) {
+                        uint64_t* dst = flow_out.data() + it->second * num_words;
+                        if (!flow_out_valid[it->second]
+                                || memcmp(dst, known_words, num_words * sizeof(uint64_t)) != 0) {
                             flow_out_valid[it->second] = 1;
-                            flow_out[it->second] = known;
+                            memcpy(dst, known_words, num_words * sizeof(uint64_t));
                             flow_changed = true;
                         }
-                    });
+                    }
+                });
             }
-            if (assigned_loads.note(inst.get(), known)) {
+            // only here: a query reads the loads that the finished passes left
+            if (assigned_loads.note(inst.get(), QoreIRKnownLocalBits{local_to_index, known_words})) {
                 loads_changed = true;
             }
-            if (!transfer_instruction(inst.get(), known)) {
+            if (!transferInstruction(inst.get(), known_words, check_count, build_work_units)) {
                 return false;
             }
         }
         return true;
     };
 
-    std::vector<std::unordered_set<const LocalVar*>> in(func.blocks.size());
-    std::vector<std::unordered_set<const LocalVar*>> out(func.blocks.size());
-    std::vector<uint8_t> out_valid(func.blocks.size(), 0);
+    std::vector<uint64_t> in(num_blocks * num_words, 0);
+    std::vector<uint64_t> out(num_blocks * num_words, 0);
+    std::vector<uint8_t> out_valid(num_blocks, 0);
+    std::vector<uint64_t> next(num_words, 0);
+
     bool changed = true;
     while (changed) {
         changed = false;
-        for (size_t block_id = 0; block_id < func.blocks.size(); ++block_id) {
-            if (qore_ir_analysis_cancelled(check_count,
-                    "IR point assigned-value fixed-point analysis")) {
+        for (size_t block_id = 0; block_id < num_blocks; ++block_id) {
+            if (qore_ir_analysis_cancelled(check_count, "IR point assigned-value fixed-point analysis")) {
+                func_ptr = nullptr;
                 return false;
             }
             if (!cfg.reachable[block_id]) {
                 continue;
             }
-            std::unordered_set<const LocalVar*> next;
             bool have_predecessor = false;
             bool saw_reachable_predecessor = false;
             if (block_id == 0) {
-                next = initially_known;
+                memcpy(next.data(), initially_known.data(), num_words * sizeof(uint64_t));
                 have_predecessor = true;
                 saw_reachable_predecessor = true;
             }
-            // a handler entry or a predecessor that runs only through exception edges, whose state this dataflow
-            // does not compute, leaves nothing known (issue #6334)
             bool exception_only_predecessor = false;
             if (block_id && !cfg.exception_entry[block_id]) {
                 size_t predecessor_count = 0;
+                const bool is_flow = cfg.getDebugFlowSource(block_id) != nullptr;
                 for (size_t predecessor : cfg.predecessors[block_id]) {
                     if (++predecessor_count % 100 == 0
                             && qore_ir_analysis_cancelled(check_count,
                                 "IR point assigned-value predecessor intersection")) {
+                        func_ptr = nullptr;
                         return false;
                     }
                     if (!cfg.reachable[predecessor]) {
@@ -14763,46 +14782,37 @@ bool qore_ir_values_proven_assigned_at(const QoreIRFunction& func,
                         continue;
                     }
                     saw_reachable_predecessor = true;
-                    // the only predecessor of the block that a debugger's flow request enters, with the state at
-                    // the request's step event
-                    const bool is_flow = cfg.getDebugFlowSource(block_id) != nullptr;
                     if (is_flow ? !flow_out_valid[block_id] : !out_valid[predecessor]) {
                         continue;
                     }
-                    const std::unordered_set<const LocalVar*>& pred_out = is_flow
-                        ? flow_out[block_id] : out[predecessor];
+                    const uint64_t* pred_out = is_flow
+                        ? (flow_out.data() + block_id * num_words)
+                        : (out.data() + predecessor * num_words);
                     if (!have_predecessor) {
-                        next = pred_out;
+                        memcpy(next.data(), pred_out, num_words * sizeof(uint64_t));
                         have_predecessor = true;
-                        continue;
-                    }
-                    size_t local_count = 0;
-                    for (auto it = next.begin(); it != next.end();) {
-                        if (++local_count % 100 == 0
-                                && qore_ir_analysis_cancelled(check_count,
-                                    "IR point assigned-value set intersection")) {
-                            return false;
-                        }
-                        if (!pred_out.count(*it)) {
-                            it = next.erase(it);
-                        } else {
-                            ++it;
+                    } else {
+                        for (size_t w = 0; w < num_words; ++w) {
+                            next[w] &= pred_out[w];
                         }
                     }
                 }
             }
-            if (exception_only_predecessor || (block_id && (cfg.exception_entry[block_id] || !saw_reachable_predecessor))) {
-                next.clear();
+            if (exception_only_predecessor
+                    || (block_id && (cfg.exception_entry[block_id] || !saw_reachable_predecessor))) {
+                memset(next.data(), 0, num_words * sizeof(uint64_t));
             } else if (!have_predecessor) {
                 continue;
             }
-            in[block_id] = next;
-            if (!transfer_block(block_id, next)) {
+            memcpy(in.data() + block_id * num_words, next.data(), num_words * sizeof(uint64_t));
+            if (!transfer_block(block_id, next.data())) {
+                func_ptr = nullptr;
                 return false;
             }
-            if (!out_valid[block_id] || out[block_id] != next) {
+            uint64_t* out_dst = out.data() + block_id * num_words;
+            if (!out_valid[block_id] || memcmp(out_dst, next.data(), num_words * sizeof(uint64_t)) != 0) {
                 out_valid[block_id] = 1;
-                out[block_id] = std::move(next);
+                memcpy(out_dst, next.data(), num_words * sizeof(uint64_t));
                 changed = true;
             }
             if (flow_changed || loads_changed) {
@@ -14813,32 +14823,80 @@ bool qore_ir_values_proven_assigned_at(const QoreIRFunction& func,
         }
     }
 
-    std::unordered_set<const LocalVar*> known = in[point_block];
-    for (const auto& inst : func.blocks[point_block]->instructions) {
-        if (inst.get() == point) {
-            size_t value_count = 0;
-            for (QoreIRValue value : values) {
-                if (++value_count % 100 == 0
-                        && qore_ir_analysis_cancelled(check_count,
-                            "IR point assigned-value result validation")) {
-                    return false;
-                }
-                std::unordered_set<uint32_t> visiting;
-                // not proven when cancelled
-                bool proof_cancelled = false;
-                if (!qore_ir_value_is_proven_assigned(func, value,
-                        definitions, &known, assigned_loads, visiting, check_count, proof_cancelled,
-                        true)) {
-                    return false;
-                }
-            }
-            return true;
+    reachable = std::move(cfg.reachable);
+    block_in = std::move(in);
+    cursor_bits.resize(num_words, 0);
+    valid = true;
+    return true;
+}
+
+bool QoreIRAssignedValueAnalysis::areValuesProvenAssignedAt(const QoreIRInstruction* point,
+        const std::vector<QoreIRValue>& values, size_t* check_count_ptr) const {
+    if (!valid || !func_ptr || !point || values.empty()
+            || qore_ir_walk_stack_reserve_reached()) {
+        return false;
+    }
+    auto loc_it = inst_locations.find(point);
+    if (loc_it == inst_locations.end()) {
+        return false;
+    }
+    const uint32_t block_id = loc_it->second.first;
+    const uint32_t target_idx = loc_it->second.second;
+    if (block_id >= reachable.size() || !reachable[block_id]) {
+        return false;
+    }
+
+    size_t local_check_count = 0;
+    size_t& check_count = check_count_ptr ? *check_count_ptr : local_check_count;
+
+    if (num_words > 0) {
+        if (cursor_block != block_id || cursor_inst_idx > target_idx) {
+            memcpy(cursor_bits.data(), block_in.data() + static_cast<size_t>(block_id) * num_words,
+                num_words * sizeof(uint64_t));
+            cursor_block = block_id;
+            cursor_inst_idx = 0;
         }
-        if (!transfer_instruction(inst.get(), known)) {
+        const auto& insts = func_ptr->blocks[block_id]->instructions;
+        while (cursor_inst_idx < target_idx) {
+            if (!transferInstruction(insts[cursor_inst_idx].get(), cursor_bits.data(),
+                    check_count, query_work_units)) {
+                cursor_block = UINT32_MAX;
+                return false;
+            }
+            ++cursor_inst_idx;
+        }
+    }
+
+    QoreIRKnownLocalBits known_bits{local_to_index, num_words ? cursor_bits.data() : nullptr};
+    size_t value_count = 0;
+    for (QoreIRValue value : values) {
+        if (++value_count % 100 == 0
+                && qore_ir_analysis_cancelled(check_count,
+                    "IR point assigned-value result validation")) {
+            return false;
+        }
+        std::unordered_set<uint32_t> visiting;
+        bool proof_cancelled = false;
+        if (!qore_ir_value_is_proven_assigned(*func_ptr, value,
+                definitions, &known_bits, assigned_loads, visiting, check_count, proof_cancelled, true)) {
             return false;
         }
     }
-    return false;
+    return true;
+}
+
+bool qore_ir_values_proven_assigned_at(const QoreIRFunction& func,
+        const QoreIRInstruction* point,
+        const std::vector<QoreIRValue>& values) {
+    if (!point || values.empty() || func.blocks.empty()
+            || func.has_opaque_ast_local_access) {
+        return false;
+    }
+    QoreIRAssignedValueAnalysis analysis;
+    if (!analysis.build(func)) {
+        return false;
+    }
+    return analysis.areValuesProvenAssignedAt(point, values);
 }
 
 bool qore_ir_complex_hash_initializer_prechecked(const QoreIRFunction& func,
@@ -14955,7 +15013,8 @@ bool qore_ir_hashdecl_literal_keys_prechecked(
 
 bool qore_ir_hashdecl_literal_values_prechecked(const QoreIRFunction& func,
         const QoreIRInstruction* initializer, const TypedHashDecl* target,
-        bool operands_native_and_assigned, const std::unordered_set<uint32_t>* checked_values) {
+        bool operands_native_and_assigned, const std::unordered_set<uint32_t>* checked_values,
+        const QoreIRAssignedValueAnalysis* assigned_analysis) {
     if (!initializer || !target || !checked_values
             || QORE_ENV_IS_SET("QORE_DISABLE_IR_HASHDECL_VALUE_PROOF")
             || initializer->opcode != QoreIROpcode::MakeHashConstKeys) {
@@ -14966,10 +15025,13 @@ bool qore_ir_hashdecl_literal_values_prechecked(const QoreIRFunction& func,
     if (make->keys.size() != initializer->operands.size()) {
         return false;
     }
-    if (!operands_native_and_assigned
-            && !qore_ir_values_proven_assigned_at(
-                func, initializer, initializer->operands)) {
-        return false;
+    if (!operands_native_and_assigned) {
+        const bool assigned = assigned_analysis
+            ? assigned_analysis->areValuesProvenAssignedAt(initializer, initializer->operands)
+            : qore_ir_values_proven_assigned_at(func, initializer, initializer->operands);
+        if (!assigned) {
+            return false;
+        }
     }
     const typed_hash_decl_private* target_private =
         typed_hash_decl_private::get(*target);

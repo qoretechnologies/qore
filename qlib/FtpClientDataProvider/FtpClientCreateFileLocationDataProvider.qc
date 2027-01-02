@@ -24,7 +24,7 @@
 
 #! contains all public definitions in the FtpClientDataProvider module
 public namespace FtpClientDataProvider {
-#! The FTP client create file data provider class
+#! The FTP client create file location data provider class
 public class FtpClientCreateFileLocationDataProvider inherits AbstractDataProvider {
     public {
         #! FTP connection

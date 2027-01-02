@@ -1,0 +1,226 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+
+/*  QoreReplPublicMethods.qtest Copyright 2026 Qore Technologies, s.r.o.
+
+    Permission is hereby granted, free of charge, to any person obtaining a
+    copy of this software and associated documentation files (the "Software"),
+    to deal in the Software without restriction, including without limitation
+    the rights to use, copy, modify, merge, publish, distribute, sublicense,
+    and/or sell copies of the Software, and to permit persons to whom the
+    Software is furnished to do so, subject to the following conditions:
+
+    The above copyright notice and this permission notice shall be included in
+    all copies or substantial portions of the Software.
+
+    THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+    IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+    FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+    AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+    LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING
+    FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
+    DEALINGS IN THE SOFTWARE.
+*/
+
+%modern
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+%requires json
+%requires WebSocketHandler
+%requires QoreRepl
+
+%exec-class QoreReplPublicMethodsTest
+
+#! Recording WebSocketConnection subclass that captures sent JSON frames offline
+class RecordingReplWebSocketConnection inherits QoreRepl::QoreReplWebSocketConnection {
+    public {
+        list<hash<auto>> sent_messages = ();
+    }
+
+    constructor(WebSocketHandler::WebSocketHandler handler, *hash<auto> repl_options)
+            : QoreRepl::QoreReplWebSocketConnection(handler, repl_options) {
+    }
+
+    send(data msg) {
+        push sent_messages, parse_json(msg);
+    }
+}
+
+public class QoreReplPublicMethodsTest inherits QUnit::Test {
+    constructor() : Test("QoreReplPublicMethodsTest", "1.0", \ARGV) {
+        addTestCase("QoreRepl::setEventListenerActivity toggles delivery and validates IDs",
+            \testSetEventListenerActivity());
+        addTestCase("QoreRepl::getLinenoiseCompletions returns word-level completions",
+            \testGetLinenoiseCompletions());
+        addTestCase("QoreReplActionSession::getPromptEvents reflects prompt and request_id",
+            \testGetPromptEvents());
+        addTestCase("QoreReplWebSocketConnection::sendOutput encodes JSON output frames",
+            \testSendOutput());
+        set_return_value(main());
+    }
+
+    private *hash<QoreRepl::ReplEvent> waitForEventType(Queue q, string expected_type, timeout to = 5s) {
+        date deadline = now_us() + to;
+        while (True) {
+            date rem = deadline - now_us();
+            if (rem <= 0s) {
+                return NOTHING;
+            }
+            try {
+                hash<QoreRepl::ReplEvent> ev = q.get(rem);
+                if (ev.event == expected_type) {
+                    return ev;
+                }
+            } catch (hash<ExceptionInfo> ex) {
+                if (ex.err == "QUEUE-TIMEOUT") {
+                    return NOTHING;
+                }
+                rethrow;
+            }
+        }
+    }
+
+    testSetEventListenerActivity() {
+        QoreRepl::QoreRepl repl();
+        on_exit repl.close();
+
+        # Non-existent IDs return False
+        assertFalse(repl.setEventListenerActivity(-1, True));
+        assertFalse(repl.setEventListenerActivity(0, True));
+        assertFalse(repl.setEventListenerActivity(999999, False));
+
+        # Listener added with activity = False does not receive activity events
+        Queue events();
+        int id = repl.addEventListener(sub (hash<QoreRepl::ReplEvent> ev) {
+            events.push(ev);
+        }, False);
+
+        repl.eval("1 + 1");
+        # Wait for eval-end to confirm delivery thread processed the evaluation
+        assertNothing(waitForEventType(events, "program-busy", 150ms),
+            "activity disabled listener should not receive program-busy");
+
+        # Enable activity events
+        assertTrue(repl.setEventListenerActivity(id, True),
+            "enabling activity on existing listener returns True");
+        repl.eval("2 + 2");
+        *hash<QoreRepl::ReplEvent> busy = waitForEventType(events, "program-busy", 5s);
+        assertTrue(exists busy, "should receive program-busy after enabling activity");
+        *hash<QoreRepl::ReplEvent> idle = waitForEventType(events, "program-idle", 5s);
+        assertTrue(exists idle, "should receive program-idle after eval completes");
+
+        # Disable activity events again
+        assertTrue(repl.setEventListenerActivity(id, False),
+            "disabling activity on existing listener returns True");
+        # Drain any stale queued events
+        while (events.size() > 0) {
+            events.get(0);
+        }
+        repl.eval("3 + 3");
+        assertNothing(waitForEventType(events, "program-busy", 150ms),
+            "activity re-disabled listener should not receive program-busy");
+
+        # Removing listener makes subsequent setEventListenerActivity() return False
+        assertTrue(repl.removeEventListener(id));
+        assertFalse(repl.setEventListenerActivity(id, True));
+
+        # After close(), setEventListenerActivity() returns False
+        int id2 = repl.addEventListener(sub (hash<QoreRepl::ReplEvent> ev) {}, False);
+        repl.close();
+        assertFalse(repl.setEventListenerActivity(id2, True));
+    }
+
+    testGetLinenoiseCompletions() {
+        QoreRepl::QoreRepl repl();
+        on_exit repl.close();
+
+        # Command completion: '/' is a linenoise break char so getLinenoiseCompletions() strips '/'
+        list<string> full_cmd_matches = repl.getCompletions("/he");
+        list<string> cmd_matches = repl.getLinenoiseCompletions("/he");
+        assertTrue(inlist("/help", full_cmd_matches), "getCompletions returns full command /help");
+        assertTrue(inlist("help", cmd_matches), "getLinenoiseCompletions strips '/' break char -> help");
+        assertFalse(inlist("/help", cmd_matches), "word-level command completion must not repeat '/'");
+
+        # Variable completion mid-line strips the leading line prefix (word-level)
+        repl.eval("int pkg107_sample_var = 42;");
+        list<string> full_matches = repl.getCompletions("int x = pkg107_sample_");
+        list<string> ln_matches = repl.getLinenoiseCompletions("int x = pkg107_sample_");
+        assertTrue(inlist("int x = pkg107_sample_var", full_matches),
+            "getCompletions returns full-line completion");
+        assertTrue(inlist("pkg107_sample_var", ln_matches),
+            "getLinenoiseCompletions returns word-level completion without prefix");
+        assertFalse(inlist("int x = pkg107_sample_var", ln_matches),
+            "word-level completion must not repeat leading text");
+
+        # Empty input and unmatched prefix do not throw
+        assertEq((), repl.getLinenoiseCompletions("zzz_nonexistent_pkg107_symbol_"));
+        list<string> empty_res = repl.getLinenoiseCompletions("");
+        assertEq(NT_LIST, empty_res.typeCode());
+    }
+
+    testGetPromptEvents() {
+        QoreRepl::QoreReplActionSession session();
+        on_exit session.close();
+
+        # Without request_id
+        list<hash<auto>> evs = session.getPromptEvents(NOTHING);
+        assertEq(1, evs.size());
+        assertEq("repl-prompt", evs[0].event);
+        assertEq("qore> ", evs[0].data.value);
+        assertFalse(evs[0].data.needs_more_input);
+        assertEq(0, evs[0].data.indent_level);
+        assertNothing(evs[0].data.request_id);
+
+        # With explicit request_id
+        list<hash<auto>> req_evs = session.getPromptEvents("req-107");
+        assertEq(1, req_evs.size());
+        assertEq("repl-prompt", req_evs[0].event);
+        assertEq("req-107", req_evs[0].data.request_id);
+        assertFalse(req_evs[0].data.needs_more_input);
+
+        # During incomplete multi-line block
+        session.handleAction("repl-eval", {"code": "if (True) {"});
+        list<hash<auto>> cont_evs = session.getPromptEvents("req-cont");
+        assertEq(1, cont_evs.size());
+        assertEq("repl-prompt", cont_evs[0].event);
+        assertEq("req-cont", cont_evs[0].data.request_id);
+        assertTrue(cont_evs[0].data.needs_more_input);
+        assertTrue(cont_evs[0].data.indent_level > 0);
+        assertNeq("qore> ", cont_evs[0].data.value);
+
+        # Completing the block restores normal prompt state
+        session.handleAction("repl-eval", {"code": "}"});
+        list<hash<auto>> reset_evs = session.getPromptEvents("req-done");
+        assertFalse(reset_evs[0].data.needs_more_input);
+        assertEq(0, reset_evs[0].data.indent_level);
+        assertEq("qore> ", reset_evs[0].data.value);
+    }
+
+    testSendOutput() {
+        QoreRepl::QoreReplWebSocketHandler handler();
+        RecordingReplWebSocketConnection conn(handler);
+        on_exit conn.connectionClosed();
+
+        conn.sendOutput("stdout", "hello world\n");
+        conn.sendOutput("stderr", "warn: \"quoted\" café");
+        conn.sendOutput("stdout", "");
+
+        assertEq(3, conn.sent_messages.size());
+        assertEq({
+            "type": "output",
+            "stream": "stdout",
+            "text": "hello world\n",
+        }, conn.sent_messages[0]);
+        assertEq({
+            "type": "output",
+            "stream": "stderr",
+            "text": "warn: \"quoted\" café",
+        }, conn.sent_messages[1]);
+        assertEq({
+            "type": "output",
+            "stream": "stdout",
+            "text": "",
+        }, conn.sent_messages[2]);
+    }
+}

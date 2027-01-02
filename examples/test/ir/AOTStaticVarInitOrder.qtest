@@ -1,0 +1,218 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# test-exec-mode: children - each case runs in a child process of its own
+# test-platform: macos - qcc code generation and the initialization of the static variables of compiled code
+
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+%prepend-module-path "${SCRIPT_DIR}/../../../qlib"
+%requires QUnit
+%requires FsUtil
+%requires ../TestInterpreter.qm
+%requires ../ExecModeHarness.qm
+
+%exec-class AOTStaticVarInitOrderTest
+
+#! Tests static variables whose initializers use each other or their own variable
+/** In compiled code each initializer runs once and gives the value that it gives from source, whatever the order of the
+    declarations.
+*/
+class AOTStaticVarInitOrderTest inherits QUnit::Test {
+    private {
+        string qore_bin;
+        string libqore_dir;
+        *string qcc_bin;
+
+        #! the classes of each case
+        /** Every initializer calls count(), so that it is compiled and its runs are counted.
+        */
+        const Classes = {
+            # each variable needs the next one
+            "chain": "
+class First { public { static int v = count(Second::v) + 1; } }
+class Second { public { static int v = count(Third::v) + 1; } }
+class Third { public { static int v = count(5); } }
+",
+            # the reader accepts a variable without a value
+            "fallback": "
+class First { public { static auto v = count(Second::v ?? 99); } }
+class Second { public { static auto v = count(6); } }
+class Third { public { static auto v = count(5); } }
+",
+            # an early assignment is made after the initializer
+            "write": "
+class First { public { static int v = count(Third::add(2)); } }
+class Second { public { static int v = count(6); } }
+class Third {
+    public { static int v = count(5); }
+    static int add(int n) { v += n; return v; }
+}
+",
+            # an initializer that reads its own variable sees no value
+            "self": "
+class First {
+    public { static auto v = get(); }
+    static auto get() { return count(v ?? 7); }
+}
+class Second { public { static auto v = count(6); } }
+class Third { public { static auto v = count(5); } }
+",
+            # the value that an initializer assigns to its own variable is replaced by its result
+            "self write": "
+class First {
+    public { static int v = set(); }
+    static int set() { v = 3; return count(v + 4); }
+}
+class Second { public { static int v = count(6); } }
+class Third { public { static int v = count(5); } }
+",
+            # the second variable sees the first one without a value
+            "cycle": "
+class First { public { static auto v = count(Second::v) + 1; } }
+class Second { public { static auto v = count(First::v ?? 20) + 1; } }
+class Third { public { static auto v = count(5); } }
+",
+        };
+
+        #! the values of First::v, Second::v and Third::v, and the runs of the initializers
+        const Values = {
+            "chain": "7 6 5 3",
+            "fallback": "6 6 5 3",
+            "write": "7 6 7 3",
+            "self": "7 6 5 3",
+            "self write": "7 6 5 3",
+            "cycle": "22 21 5 3",
+        };
+
+        const Count = "class Runs { public { static int n = 0; } }
+auto sub count(auto v) { ++Runs::n; return v; }
+";
+
+        const LoadSource = "
+try {
+    load_module(ARGV[0]);
+    Program p(PO_NEW_STYLE);
+    p.parse(sprintf(\"%%requires %s\\nauto sub get() { return so_values(); }\", ARGV[0]), \"reader\");
+    printf(\"%s\\n\", p.callFunction(\"get\"));
+} catch (hash<ExceptionInfo> ex) {
+    printf(\"%s: %s\\n\", ex.err, ex.desc);
+}
+";
+    }
+
+    constructor() : QUnit::Test("AOTStaticVarInitOrderTest", "1.0", \ARGV) {
+        qore_bin = TestInterpreter::qore_interpreter();
+        libqore_dir = ENV.QORE_LIBDIR ?? dirname(qore_bin);
+        if (libqore_dir !~ /^\//) {
+            libqore_dir = getcwd() + "/" + libqore_dir;
+        }
+        qcc_bin = TestInterpreter::qcc_compiler();
+
+        addTestCase("source", \sourceTest());
+        addTestCase("compiled module", \moduleTest());
+        addTestCase("executable", \executableTest());
+        addTestCase("linked from object files", \linkedTest());
+        set_return_value(main());
+    }
+
+    private static write(string path, string body) {
+        File f();
+        f.open2(path, O_WRONLY | O_CREAT | O_TRUNC);
+        f.write(body);
+    }
+
+    private string env(string mod_dir = "") {
+        return sprintf("LD_LIBRARY_PATH=%s DYLD_LIBRARY_PATH=%s QORE_LIBDIR=%s QORE_MODULE_DIR=%s", libqore_dir,
+            libqore_dir, libqore_dir, mod_dir);
+    }
+
+    private static string program(string classes, bool linked = False) {
+        string print = "printf(\"%y %y %y %y\\n\", First::v, Second::v, Third::v, Runs::n);\n";
+        return "%new-style\n" + Count + classes + (linked ? "sub main() {\n    " + print + "}\n" : print);
+    }
+
+    private static string module(string name, string classes) {
+        return sprintf("module %s {
+    version = \"1.0\";
+    desc = \"order of static variables\";
+    author = \"Qore\";
+    license = \"MIT\";
+}
+namespace Priv {
+%s%s}
+public namespace %s {
+    public string sub so_values() {
+        return sprintf(\"%%y %%y %%y %%y\", First::v, Second::v, Third::v, Runs::n);
+    }
+}
+", name, Count, classes, name);
+    }
+
+    private hash<ExecModeHarness::ModeRunResult> compile(string args, string label) {
+        hash<ExecModeHarness::ModeRunResult> r = ExecModeHarness::run_command(env() + " " + qcc_bin + " " + args);
+        assertEq(0, r.rc, label + " is compiled: " + r.out);
+        return r;
+    }
+
+    private checkValues(string command, string name, string label) {
+        hash<ExecModeHarness::ModeRunResult> r = ExecModeHarness::run_command(command);
+        assertEq(Values{name} + "\n", r.stdout, sprintf("%s %s: %s", label, name, r.stderr));
+        assertEq(0, r.rc, sprintf("%s %s", label, name));
+    }
+
+    private sourceTest() {
+        TmpDir tmp("qore-so-source-");
+        foreach hash<auto> i in (Classes.pairIterator()) {
+            write(tmp.path + "/s.qr", program(i.value));
+            foreach string mode in (ExecModeHarness::ExecModes) {
+                checkValues(sprintf("%s %s -b --enable-debug --exec-mode=%s %s/s.qr", env(), qore_bin, mode,
+                    tmp.path), i.key, mode);
+            }
+        }
+    }
+
+    private moduleTest() {
+        if (!qcc_bin) {
+            testSkip("qcc is not available");
+        }
+        TmpDir tmp("qore-so-module-");
+        write(tmp.path + "/load.qr", LoadSource);
+        mkdir(tmp.path + "/aot");
+        int n = 0;
+        foreach hash<auto> i in (Classes.pairIterator()) {
+            string mod = "SoMod" + ++n;
+            write(sprintf("%s/%s.qm", tmp.path, mod), module(mod, i.value));
+            compile(sprintf("--module -o %s/aot/%s.qmod %s/%s.qm", tmp.path, mod, tmp.path, mod), i.key);
+            foreach string mode in (ExecModeHarness::ExecModes) {
+                string command = sprintf("%s %s -b --enable-debug --exec-mode=%s %s/load.qr %s",
+                    env(tmp.path + "/aot"), qore_bin, mode, tmp.path, mod);
+                checkValues(command, i.key, "module " + mode);
+            }
+        }
+    }
+
+    private executableTest() {
+        if (!qcc_bin) {
+            testSkip("qcc is not available");
+        }
+        TmpDir tmp("qore-so-exe-");
+        foreach hash<auto> i in (Classes.pairIterator()) {
+            write(tmp.path + "/s.qr", program(i.value));
+            compile(sprintf("-o %s/s %s/s.qr", tmp.path, tmp.path), i.key);
+            checkValues(sprintf("%s %s/s -b", env(), tmp.path), i.key, "executable");
+        }
+    }
+
+    private linkedTest() {
+        if (!qcc_bin) {
+            testSkip("qcc is not available");
+        }
+        foreach hash<auto> i in (Classes.pairIterator()) {
+            TmpDir tmp("qore-so-linked-");
+            write(tmp.path + "/s.qr", program(i.value, True));
+            compile(sprintf("-c --output-dir=%s %s/s.qr", tmp.path, tmp.path), i.key);
+            compile(sprintf("-o %s/s %s/*.qo", tmp.path, tmp.path), i.key + " (link)");
+            checkValues(sprintf("%s %s/s", env(), tmp.path), i.key, "linked");
+        }
+    }
+}

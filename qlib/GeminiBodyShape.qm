@@ -363,8 +363,7 @@ public hashdecl GeminiChatRequest {
 
 #! Returns the Gemini model resource for REST calls
 /** Canonicalizes the model name to the form Gemini's REST APIs expect:
-    bare names are prefixed with \c "models/"; already-qualified names are
-    returned unchanged.
+    names beginning with \c "models/" are returned unchanged. All other names receive that prefix.
 
     @param model the configured model name (e.g. \c "gemini-2.0-flash" or
         \c "models/gemini-2.0-flash")
@@ -2664,7 +2663,10 @@ public string sub requestErrorDetail(hash<ExceptionInfo> ex) {
 #! Returns the response body carried by a REST exception, deserialized when it is JSON text
 /** @param ex the REST exception caught from a request
 
-    @return the response body: a hash for a JSON error object, otherwise the body as received, or @ref nothing
+    @return @ref nothing if the exception has no body. Binary bodies are decoded as UTF-8.
+    The helper attempts to parse text beginning with an object or array after leading whitespace,
+    retaining the text if parsing fails. A list with one element yields that element, including
+    when the body was already a list. Other bodies retain their resulting value.
 */
 auto sub requestErrorBody(hash<ExceptionInfo> ex) {
     if (ex.arg.typeCode() != NT_HASH || !ex.arg.hasKey("body")) {

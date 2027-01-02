@@ -6,10 +6,22 @@
 
 %exec-class SemanticDocumentChunkerTest
 
+class TestableSemanticDocumentChunker inherits SemanticDocumentChunker {
+    constructor(hash<auto> tc, *hash<auto> opts)
+            : SemanticDocumentChunker(tc, <EmbeddingConfig>{"mode": "http", "url": "https://unused.invalid"}, opts) {
+    }
+
+    list<hash<StructuredChunkInfo>> buildFromBreakpoints(list<string> segments, list<int> breakpoints) {
+        return buildChunksFromBreakpoints(segments, breakpoints);
+    }
+}
+
 class SemanticDocumentChunkerTest inherits QUnit::Test {
     constructor() : Test("SemanticDocumentChunker", "1.0", \ARGV) {
         addTestCase("empty text needs no embeddings", \emptyText());
         addTestCase("zero sentences per segment is invalid", \invalid());
+        addTestCase("breakpoint chunks respect chunk_size with and without special tokens",
+            \specialTokenBudgetTest());
         set_return_value(main());
     }
 
@@ -18,6 +30,27 @@ class SemanticDocumentChunkerTest inherits QUnit::Test {
             "version": "1.0",
             "model": {"type": "WordPiece", "vocab": {"[UNK]": 0, "One": 1, "Two": 2}, "unk_token": "[UNK]"},
             "pre_tokenizer": {"type": "WhitespaceSplit"},
+        };
+
+        const BertConfig = {
+            "version": "1.0",
+            "model": {
+                "type": "WordPiece",
+                "unk_token": "[UNK]",
+                "continuing_subword_prefix": "##",
+                "max_input_chars_per_word": 100,
+                "vocab": {
+                    "[UNK]": 0, "[CLS]": 1, "[SEP]": 2,
+                    "Alpha": 3, "beta": 4, "gamma": 5, "delta": 6,
+                    "epsilon": 7, "zeta": 8,
+                },
+            },
+            "pre_tokenizer": {"type": "WhitespaceSplit"},
+            "post_processor": {
+                "type": "BertProcessing",
+                "sep": ("[SEP]", 2),
+                "cls": ("[CLS]", 1),
+            },
         };
     }
 
@@ -32,5 +65,54 @@ class SemanticDocumentChunkerTest inherits QUnit::Test {
             SemanticDocumentChunker c(Config, <EmbeddingConfig>{"mode": "http", "url": "https://unused.invalid"},
                 {"segment_size": 0});
         });
+    }
+
+    specialTokenBudgetTest() {
+        # add_special_tokens=True: [CLS] and [SEP] count toward chunk_size=6 (max 4 content tokens per chunk)
+        TestableSemanticDocumentChunker with_special(BertConfig, {
+            "chunk_size": 6,
+            "chunk_overlap": 0,
+            "add_special_tokens": True,
+        });
+
+        # Exactly at budget: 4 content + 2 special = 6 <= 6 -> single chunk, not split
+        list<hash<StructuredChunkInfo>> exact = with_special.buildFromBreakpoints(("Alpha beta", "gamma delta"), ());
+        assertEq(1, exact.size(), "4 content + 2 special tokens must fit in chunk_size=6");
+        assertEq(6, exact[0].token_count);
+        assertEq((1, 3, 4, 5, 6, 2), exact[0].input_ids);
+
+        # Exceeds budget by 1: 5 content + 2 special = 7 > 6 -> splits via chunkText(), every chunk <= 6
+        list<hash<StructuredChunkInfo>> over = with_special.buildFromBreakpoints(
+            ("Alpha beta", "gamma delta epsilon"), ());
+        assertTrue(over.size() >= 2, "5 content + 2 special tokens must split when chunk_size=6");
+        foreach hash<StructuredChunkInfo> ch in (over) {
+            assertTrue(ch.token_count <= 6,
+                sprintf("chunk %d token_count %d must not exceed chunk_size=6", ch.chunk_index, ch.token_count));
+            assertEq(1, ch.input_ids[0], "chunk must start with [CLS]");
+            assertEq(2, ch.input_ids[ch.input_ids.size() - 1], "chunk must end with [SEP]");
+        }
+
+        # add_special_tokens=False: all 6 slots are available for content tokens, no [CLS]/[SEP] added
+        TestableSemanticDocumentChunker no_special(BertConfig, {
+            "chunk_size": 6,
+            "chunk_overlap": 0,
+            "add_special_tokens": False,
+        });
+
+        list<hash<StructuredChunkInfo>> fit_no_special = no_special.buildFromBreakpoints(
+            ("Alpha beta", "gamma delta epsilon"), ());
+        assertEq(1, fit_no_special.size(), "5 content tokens without special tokens must fit in chunk_size=6");
+        assertEq(5, fit_no_special[0].token_count);
+        assertEq((3, 4, 5, 6, 7), fit_no_special[0].input_ids);
+
+        list<hash<StructuredChunkInfo>> split_no_special = no_special.buildFromBreakpoints(
+            ("Alpha beta gamma", "delta epsilon zeta Alpha"), ());
+        assertEq(2, split_no_special.size(), "7 content tokens without special tokens must split into 2 chunks");
+        assertEq(6, split_no_special[0].token_count);
+        assertEq(1, split_no_special[1].token_count);
+        foreach hash<StructuredChunkInfo> ch in (split_no_special) {
+            assertFalse(inlist(1, ch.input_ids), "add_special_tokens=False must not include [CLS]");
+            assertFalse(inlist(2, ch.input_ids), "add_special_tokens=False must not include [SEP]");
+        }
     }
 }

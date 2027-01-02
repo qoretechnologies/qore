@@ -1,0 +1,75 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+%modern
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires KeapRestClient
+%requires KeapDataProvider
+%requires QUnit
+
+%exec-class KeapOfflineRequestsTest
+
+class OfflineKeapClient inherits KeapRestClient::KeapRestClientIo {
+    public {
+        string path_seen;
+        auto body_seen;
+    }
+
+    constructor() : KeapRestClientIo({"url": "http://example.invalid"}) {
+    }
+
+    hash<RestClient::RestResponseInfo> restDoRequest(string method, string path, auto body, *hash<auto> hdr) {
+        if (method != "PATCH") {
+            throw "UNEXPECTED-METHOD", method;
+        }
+        path_seen = path;
+        body_seen = body;
+        if (path == "failure") {
+            throw "FIXTURE-ERROR", "No response";
+        }
+        bool empty_body = path == "no-content";
+        return <RestClient::RestResponseInfo>{"status_code": empty_body ? 204 : 200,
+            "headers": {}, "body": empty_body ? NOTHING : {"updated": True}};
+    }
+}
+
+
+public class KeapOfflineRequestsTest inherits QUnit::Test {
+    constructor() : Test("KeapOfflineRequestsTest", "1.0") {
+        addTestCase("Pass the path and body to PATCH and propagate failures", \patch());
+        addTestCase("Filter values, field aliases and UTC conversion", \query());
+        set_return_value(main());
+    }
+
+    patch() {
+        OfflineKeapClient client();
+        KeapCampaignsDataProvider provider(client);
+        hash<auto> body = {"label": "revised", "active": False};
+        assertEq({"updated": True}, provider.doPatch("items/42", body));
+        assertEq("items/42", client.path_seen);
+        assertEq(body, client.body_seen);
+        assertEq({}, provider.doPatch("no-content", {}));
+        assertThrows("FIXTURE-ERROR", sub () { provider.doPatch("failure", body); });
+    }
+
+    query() {
+        hash<string, hash<KeapFilterInfo>> filters = {
+            "name": <KeapFilterInfo>{"name": "contact.name"},
+            "enabled": <KeapFilterInfo>{"name": "active"},
+        };
+        assertNothing(KeapQuery::getFilter(filters, {"unused": 1, "name": ""}));
+        assertEq("contact.name==Ada;active==false", KeapQuery::getFilter(filters, {"enabled": False, "name": "Ada"}));
+        foreach string value in (("x;y", "a==b", "x!=y", "<", ">", "=x")) {
+            assertThrows("SEARCH-OPTION-ERROR", sub () { KeapQuery::getFilter(filters, {"name": value}); });
+        }
+        hash<KeapListInfo> info = <KeapListInfo>{"name": "contacts", "orders": {"name": "full_name"},
+            "default_order": "created"};
+        assertNothing(KeapQuery::getOrder(info, NOTHING, NOTHING));
+        assertEq("full_name asc", KeapQuery::getOrder(info, "name", NOTHING));
+        assertEq("created desc", KeapQuery::getOrder(info, NOTHING, "DESCENDING"));
+        assertEq("full_name desc", KeapQuery::getOrder(info, " name  desc ", "ASCENDING"));
+        assertEq("2025-12-31T23:30:10.456Z", KeapDataProviderBase::formatDateTime(2026-01-01T01:30:10.456+02:00));
+    }
+}

@@ -188,13 +188,21 @@ public class TableauDataProviderBase inherits DataProvider::AbstractDataProvider
         return doRestRequest("DELETE", path);
     }
 
-    #! Fetches all pages from a GET endpoint using page-number pagination
+    #! Fetches pages from a GET endpoint using page-number pagination
     /** @param path the API path
         @param result_key the dot-separated key path in the response containing the result list
         (e.g., "datasources.datasource" or "projects.project")
         @param params optional query parameters
-        @param limit optional maximum number of results to return
-        @return a list of all result records
+        @param limit optional maximum number of results to return when \a where_cond is not given (\c 0 returns an
+        empty list immediately)
+        @param where_cond optional local filter condition; when given, pages are fetched until at least the target
+        match count from \a search_options is met and whole fetched pages (including non-matching records) are returned
+        for caller-side filtering
+        @param search_options optional search options (such as \c limit and \c offset) used with \a where_cond to
+        compute the target matching-record count
+        @return a list of fetched records: sliced to at most \a limit when \a where_cond is not given, or whole
+        fetched pages (including non-matching records) through the page reaching the target match count when
+        \a where_cond is given
     */
     list<hash<auto>> fetchAllPages(string path, string result_key, *hash<auto> params,
             *int limit, *hash<auto> where_cond, *hash<auto> search_options) {
@@ -286,6 +294,7 @@ public class TableauDataProviderBase inherits DataProvider::AbstractDataProvider
         @param download return the entire response with a bounded binary body for a datasource download
         @return the response body hash, or the full response for a download
 
+        @throw TABLEAU-ERROR if the HTTP method is unsupported
         @throw TABLEAU-API-ERROR if the response indicates an error
     */
     private hash<auto> doRestRequest(string method, string path, auto body = NOTHING, bool download = False) {
@@ -383,6 +392,8 @@ public class TableauDataProviderBase inherits DataProvider::AbstractDataProvider
         @endcode
 
         A client that returns error responses can also have a response without this text, for example from a proxy.
+
+        @param response the API response hash
 
         @throw TABLEAU-API-ERROR if the response contains an error or has an error status
     */
@@ -517,7 +528,7 @@ public class TableauDataProviderBase inherits DataProvider::AbstractDataProvider
         if (!r) {
             return False;
         }
-        return r.updateToken(info.token_type, info.token, info.refresh_token, info.token_expiry);
+        return r.updateToken(info.token_type, info.token, info.refresh_token, info.token_expiry, True);
     }
 }
 

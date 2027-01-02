@@ -62,7 +62,7 @@ public class SGLangReranker inherits AbstractReranker, HttpClientIo::AbstractOwn
     #! Creates the reranker
     /** @param config reranker configuration; \c url must be set
 
-        @throw RERANKER-CONFIG-ERROR if required fields are missing
+        @throw RERANKER-CONFIG-ERROR if required fields are missing or \c batch_size < 1
     */
     constructor(hash<RerankerConfig> config) {
         if (!config.url.val()) {

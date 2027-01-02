@@ -645,7 +645,7 @@ public hashdecl LlmRequestOptions {
     *hash<LlmTelemetryObserver> telemetry_observer;
     #! Optional caller-owned telemetry correlation context
     /** Copied verbatim to telemetry events.  The Qore module treats this as
-        opaque metadata; applications such as Qorus can use it to attach trace
+        opaque metadata; applications can use it to attach trace
         ids, span ids, tenant ids, or other policy-layer context without
         baking those concepts into QoreLlmUtils.
     */

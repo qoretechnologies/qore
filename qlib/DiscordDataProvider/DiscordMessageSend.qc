@@ -81,6 +81,13 @@ public class DiscordMessageSend {
     #! Validates a message and converts the action's boolean flags to Discord's message flags
     /** An omitted mention policy is left out. A supplied empty parse list is sent unchanged.
         Webhooks require content, embeds, files, components or a poll. Channels additionally accept stickers.
+
+        @param message the outbound message payload to validate and prepare
+        @param webhook @ref True when preparing a webhook message (stickers are disallowed), @ref False for a channel
+            message
+
+        @return the validated message payload with boolean flags converted to Discord's \c flags bitmask
+
         @throw DISCORD-MESSAGE-ERROR the message exceeds a limit or contains an incompatible mention policy
     */
     static hash<auto> prepare(hash<auto> message, bool webhook = False) {

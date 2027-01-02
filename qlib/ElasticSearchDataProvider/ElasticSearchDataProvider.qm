@@ -41,12 +41,12 @@
 # request bodies via NdjsonStringWriter (O(n) streaming buffer) instead of
 # hand-rolled O(n²) string concatenation
 %requires NdjsonDataProvider
-%requires SearchIndexDataProvider >= 1.5
+%requires SearchIndexDataProvider >= 1.7
 
 module ElasticSearchDataProvider {
     # the module registers process-wide functionality (data provider factories, types, apps or callbacks)
     domains = "PROCESS_CONTROL";
-    version = "1.13";
+    version = "1.14";
     desc = "user module providing a data provider API for ElasticSearch instances";
     author = "David Nichols <david@qore.org>";
     url = "http://qore.org";
@@ -262,6 +262,9 @@ module ElasticSearchDataProvider {
     @endverbatim
 
     @section elasticsearchdataprovider_relnotes Release Notes
+
+    @subsection elasticsearchdataprovider_v1_14 ElasticSearchDataProvider v1.14
+    - Bulk requests use the shared SearchIndex formatter and retain the ElasticSearch error code.
 
     @subsection elasticsearchdataprovider_v1_13 ElasticSearchDataProvider v1.13
     - the type of an object field accepts fields that the mapping does not list, unless its mapping is \c "strict"

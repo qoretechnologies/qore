@@ -11877,8 +11877,8 @@ printf("/ready answered %d requests; %d took the normal path because a cell was 
     }
 
     # Logs a framework-level error via the handler's own logError() method if it has
-    # one.  For Qorus service-bound handlers, this routes the message into the
-    # owning service's log file (see OMQ::AbstractServiceHttpHandler::logError()),
+    # one.  For service-bound handlers, this routes the message into the
+    # owning service's log file,
     # so operators see protocol-upgrade / SSE setup failures in the service log
     # instead of only in the listener log.  Best-effort: any error (method missing,
     # etc.) is swallowed so the outer error path continues.
@@ -21448,6 +21448,11 @@ class Http1HandlerSocket inherits Qore::Socket {
     #! Raises an exception
     nothing upgradeServerToSSL(timeout timeout_ms = -1) {
         refuse("upgradeServerToSSL");
+    }
+
+    #! Raises an exception: a caller that may not read information on processes must not get it through the server
+    hash<PeerCredentialsInfo> getPeerCredentials() {
+        refuse("getPeerCredentials");
     }
 
     #! Raises an exception

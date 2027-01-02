@@ -23,7 +23,7 @@
 
 #! contains all public definitions in the FileDataProvider module
 public namespace FileDataProvider {
-#! Data type for stat file response calls
+#! Data type for list file response calls
 public class FileListResponseDataType inherits HashDataType {
     public {
         #! Markdown descriptions for hashdecl members
@@ -60,9 +60,9 @@ public class FileListResponseDataType inherits HashDataType {
     }
 }
 
-#! Constant for data type for stat file response calls
+#! Constant for data type for list file response element
 public const FileListResponseElementDataType = new FileListResponseDataType();
 
-#! Constant for data type for stat file response calls
+#! Constant for data type for list file response calls
 public const FileListResponseDataType = new ListDataType("FileListResponse", new FileListResponseDataType(), True);
 }

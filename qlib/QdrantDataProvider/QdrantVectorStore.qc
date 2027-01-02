@@ -182,7 +182,7 @@ public class QdrantVectorStore inherits QoreRagUtils::AbstractVectorStore {
         stores, so a key with a dot is quoted and names no nested key
 
         @return list of @ref QoreRagUtils::VectorSearchResult "VectorSearchResult"
-        hashes ordered by descending similarity
+        hashes in the order returned by the query endpoint
 
         @throw QDRANT-VECTOR-STORE-ERROR a \c payload_eq key has a double quote or
         a backslash, which a Qdrant filter cannot name
@@ -289,7 +289,7 @@ public class QdrantVectorStore inherits QoreRagUtils::AbstractVectorStore {
 
         @throw QDRANT-VECTOR-STORE-ERROR the collection does not exist or
         the dimension cannot be determined from the collection metadata
-        (e.g. an unconfigured named-vectors collection)
+        (for named vectors, the first entry must provide a positive size)
     */
     int getDimension() {
         if (dim > 0) {

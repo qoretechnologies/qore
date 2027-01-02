@@ -1563,12 +1563,12 @@ string get_iso_week_string(date date_value) [flags=CONSTANT,NAMED_ARGS] {
     return str;
 }
 
-//! Retuns an @ref absolute_dates "absolute date value" for the <a href="http://en.wikipedia.org/wiki/ISO_week_date">ISO-8601 calendar week information</a> passed (year, week number, optional: weekday, where 1=Monday, 7=Sunday) in the current time zone
+//! Returns an @ref absolute_dates "absolute date value" for the <a href="http://en.wikipedia.org/wiki/ISO_week_date">ISO-8601 calendar week information</a> passed (year, week number, optional: weekday, where 1=Monday, 7=Sunday) in the current time zone
 /** Throws an exception if the arguments are invalid
 
     @param year the ISO-8601 year (which for some special days does not always correspond to the actual calendar year)
     @param week the ISO-8601 week number; if this argument is invalid, an \c ISO-8601-INVALID-WEEK exception is thrown
-    @param day the day of the week, where 1=Monday and 7=Sunday; if this argument is invalid, an \c ISO-8601-INVALID-DAY exception is thrown
+    @param day the ISO weekday from 1 (Monday, the default) through 7 (Sunday)
 
     @return an @ref absolute_dates "absolute date value" for the <a href="http://en.wikipedia.org/wiki/ISO_week_date">ISO-8601 calendar week information</a> passed (year, week number, optional: weekday, where 1=Monday, 7=Sunday) in the current time zone
 
@@ -1581,12 +1581,12 @@ date getDateFromISOWeek(softint year, softint week, softint day = 1) [flags=RET_
     return DateTimeNode::getDateFromISOWeek(year, week, day, xsink);
 }
 
-//! Retuns an @ref absolute_dates "absolute date value" for the <a href="http://en.wikipedia.org/wiki/ISO_week_date">ISO-8601 calendar week information</a> passed (year, week number, optional: weekday, where 1=Monday, 7=Sunday) in the current time zone
+//! Returns an @ref absolute_dates "absolute date value" for the <a href="http://en.wikipedia.org/wiki/ISO_week_date">ISO-8601 calendar week information</a> passed (year, week number, optional: weekday, where 1=Monday, 7=Sunday) in the current time zone
 /** Throws an exception if the arguments are invalid
 
     @param year the ISO-8601 year (which for some special days does not always correspond to the actual calendar year)
     @param week the ISO-8601 week number; if this argument is invalid, an \c ISO-8601-INVALID-WEEK exception is thrown
-    @param day the day of the week, where 1=Monday and 7=Sunday; if this argument is invalid, an \c ISO-8601-INVALID-DAY exception is thrown
+    @param day the ISO weekday from 1 (Monday, the default) through 7 (Sunday)
 
     @return an @ref absolute_dates "absolute date value" for the <a href="http://en.wikipedia.org/wiki/ISO_week_date">ISO-8601 calendar week information</a> passed (year, week number, optional: weekday, where 1=Monday, 7=Sunday) in the current time zone
 

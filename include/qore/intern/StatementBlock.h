@@ -853,7 +853,12 @@ public:
 */
 class NarrowedTypeHelper {
 private:
-    typedef std::vector<std::pair<LocalVar*, const QoreTypeInfo*>> type_map_t;
+    struct narrowed_state_t {
+        LocalVar* lvar;
+        const QoreTypeInfo* type_info;
+        bool lvalue_dropped;
+    };
+    typedef std::vector<narrowed_state_t> type_map_t;
     type_map_t saved_types;
     std::vector<type_map_t> branch_types;
 
@@ -943,7 +948,14 @@ public:
     //! Records the changes since the state was saved as effects of an on_exit, on_success or on_error block, which
     //! apply when the enclosing block exits; see parse_add_block_exit_effect()
     DLLLOCAL void recordChangesAsBlockExitEffects() const;
+
+    //! Drops left-side narrowing for any saved auto local variable that was assigned or cleared since saveState()
+    //! without disturbing its narrowedTypeInfo used by the read compatibility rule (qore#10455)
+    DLLLOCAL void dropNarrowedLValuesSinceSave();
 };
+
+//! Drops left-side narrowing for any visible auto local variable assigned or cleared since \a seq (qore#10455)
+DLLLOCAL void parse_drop_narrowed_lvalues_since(uint64_t seq);
 
 //! Merges the assignment state of local variables in code that can run any number of times, including none, when it
 //! goes out of scope; see AssignedStateHelper::mergeLoopAndApply()
@@ -955,6 +967,7 @@ public:
 
     DLLLOCAL ~ParseLoopAssignedStateHelper() {
         ash.mergeLoopAndApply();
+        ash.dropNarrowedLValuesSinceSave();
     }
 
     ParseLoopAssignedStateHelper(const ParseLoopAssignedStateHelper&) = delete;

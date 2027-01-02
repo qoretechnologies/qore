@@ -566,6 +566,16 @@
     \c v6only key of the @ref socket_info_hash "socket information hash"
     (<a href="https://github.com/qoretechnologies/qore/issues/7951">issue 7951</a>).
 
+    @par Credentials of the Other End of a Local Socket
+    @ref Qore::Socket::getPeerCredentials() "Socket::getPeerCredentials()" returns the user ID, the group ID and, on
+    Linux and macOS, the process ID of the process at the other end of a UNIX domain socket
+    (<a href="https://github.com/qoretechnologies/qore/issues/10495">issue 10495</a>).
+
+    @par Connected Socket Pairs Without a Listener
+    @ref Qore::Socket::socketpair() "Socket::socketpair()" returns two connected sockets that need no listener, port or
+    file system path and can run a TLS handshake against each other
+    (<a href="https://github.com/qoretechnologies/qore/issues/9151">issue 9151</a>).
+
     @par HTTP Server Frames With a Marker
     The HTTP server modules give a handler a @ref HttpServer::ServerFrameMarker "ServerFrameMarker" in each frame around
     its code that the handler can verify, so that it can give a context only to the server's frames (see
@@ -877,10 +887,10 @@
     <a href="https://github.com/qoretechnologies/qore/issues/9161">issue 9161</a>).
 
     @par Whether an Object Was Created Under a Sandbox
-    @ref Qore::SandboxManager::isGovernedObject() "SandboxManager::isGovernedObject()" tells whether an object itself
-    was created while a sandbox governed its creating code, without looking at its members or its class, and fails
-    closed (see @ref Qore::Option::HAVE_SANDBOX_GOVERNED_OBJECT_QUERY "HAVE_SANDBOX_GOVERNED_OBJECT_QUERY";
-    <a href="https://github.com/qoretechnologies/qore/issues/9328">issue 9328</a>).
+    @ref Qore::SandboxManager::isGovernedObject() "SandboxManager::isGovernedObject()" tells whether a sandbox governed
+    the creation of an object, @ref Qore::SandboxManager::hasSandboxOwner() "hasSandboxOwner()" whether one owns it
+    (see @ref sandbox_governed_object_query "Sandboxing"; issues
+    <a href="https://github.com/qoretechnologies/qore/issues/9328">9328</a>, <a href="https://github.com/qoretechnologies/qore/issues/10247">10247</a>).
 
     @par Finding Out Whether Trusted Code Raised an Error
     @ref Qore::SandboxManager::createExceptionOriginCall() "SandboxManager::createExceptionOriginCall()" gives a fixed

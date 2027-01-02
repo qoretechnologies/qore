@@ -6584,7 +6584,7 @@ struct UtSocketPairs {
     }
 };
 
-//! A poll reuses its buffers: an idle I/O thread no longer allocates and clears them for each wait (qorus#820)
+//! A poll reuses its buffers: an idle I/O thread no longer allocates and clears them for each wait
 /** The poll of an I/O thread allocated and cleared a buffer for the system's events, and a hash table to combine the
     read and write events of each descriptor, for each wait: with I/O threads that wake often, the allocations cost more
     than the waits.  The buffer is now kept, and the events of a descriptor are combined in place.
@@ -59889,6 +59889,10 @@ DerefPointHold& closure_call_hold = closure_call_hold_storage.value;
 // never destroyed: code run at exit can use it (qore#8458)
 static QoreNeverDestroyed<DerefPointHold> weak_source_copy_hold_storage;
 DerefPointHold& weak_source_copy_hold = weak_source_copy_hold_storage.value;
+//! the hold of dbg_hold_locked_change(); its class name is the point ("member", "list", "hash" or "copy")
+// never destroyed: code run at exit can use it (qore#8458)
+static QoreNeverDestroyed<DerefPointHold> locked_change_hold_storage;
+DerefPointHold& locked_change_hold = locked_change_hold_storage.value;
 //! the hold of dbg_hold_container_free(); its class name is the type of the container ("list" or "hash")
 // never destroyed: code run at exit can use it (qore#8458)
 static QoreNeverDestroyed<DerefPointHold> container_free_hold_storage;
@@ -59966,6 +59970,10 @@ void dbg_hold_closure_call_hook(const char* class_name) {
 void dbg_hold_weak_source_copy_hook(const char* type_name) {
     dbg_run_deref_point_hold(weak_source_copy_hold, qore_dbg_weak_source_copy_hook, type_name,
         "dbg_hold_weak_source_copy");
+}
+
+void dbg_hold_locked_change_hook(const char* point) {
+    dbg_run_deref_point_hold(locked_change_hold, qore_dbg_locked_change_hook, point, "dbg_hold_locked_change");
 }
 
 void dbg_hold_container_free_hook(const char* type_name) {
@@ -60480,6 +60488,77 @@ static QoreValue f_dbg_hold_weak_source_copy_disarm(const QoreListNode* params, 
     xsink->raiseException("DBG-ARGUMENT-ERROR", "dbg_hold_weak_source_copy_disarm() requires a debug build");
     return QoreValue();
 #endif
+}
+
+//! holds the next thread that changes a container with the lock of the changes through weak references held, or that
+//! waits for the lock to copy a container of a registered graph
+/** The hold is taken once, at one of these points, all but \c "copy" with the lock held:
+    - \c "member": the owner of a registered object has taken the lock for a change of a list or a hash in a member
+      that it makes in place (LValueHelper::lockMemberChange())
+    - \c "list" or \c "hash": a delete or remove with the lock held has read the reference count of the list or hash,
+      and is about to change it
+    - \c "copy": a change through a weak reference to a list or a hash of a registered graph is about to take the
+      lock, a reference to the container and a copy of it
+
+    A thread held at any point but \c "copy" has the lock, so the code that releases it must not use a list or a hash
+    that a weak reference designates, or that one designated.  A hold that is not taken is disarmed with
+    dbg_hold_locked_change_disarm().
+
+    @param point \c "member", \c "list", \c "hash" or \c "copy"
+    @param held decremented once the thread is held
+    @param release the thread continues when this Counter reaches zero
+
+    @throw DBG-ARGUMENT-ERROR a hold is already armed, or the build is not a debug build
+*/
+static QoreValue f_dbg_hold_locked_change(const QoreListNode* params, RuntimeConfig& rc, ExceptionSink* xsink) {
+#ifdef DEBUG
+    return dbg_arm_deref_point_hold(locked_change_hold, qore_dbg_locked_change_hook, dbg_hold_locked_change_hook,
+        params, xsink);
+#else
+    xsink->raiseException("DBG-ARGUMENT-ERROR", "dbg_hold_locked_change() requires a debug build");
+    return QoreValue();
+#endif
+}
+
+//! disarms the hold of dbg_hold_locked_change() if no thread has taken it
+/** @return true if the hold was armed and not taken (it is disarmed and its Counters are released), false if a thread
+    took it
+
+    @throw DBG-ARGUMENT-ERROR the build is not a debug build
+*/
+static QoreValue f_dbg_hold_locked_change_disarm(const QoreListNode* params, RuntimeConfig& rc,
+        ExceptionSink* xsink) {
+#ifdef DEBUG
+    ReferenceHolder<Counter> held(xsink);
+    ReferenceHolder<Counter> release(xsink);
+    {
+        std::lock_guard<std::mutex> l(locked_change_hold.m);
+        if (!locked_change_hold.held) {
+            return false;
+        }
+        held = locked_change_hold.held;
+        release = locked_change_hold.release;
+        locked_change_hold.held = nullptr;
+        locked_change_hold.release = nullptr;
+        qore_dbg_locked_change_hook.store(nullptr);
+    }
+    return true;
+#else
+    xsink->raiseException("DBG-ARGUMENT-ERROR", "dbg_hold_locked_change_disarm() requires a debug build");
+    return QoreValue();
+#endif
+}
+
+//! returns true if another thread holds the lock of the changes through weak references (qore_weak_write_lock())
+/** The lock is recursive: the calling thread does not see a hold of its own
+*/
+static QoreValue f_dbg_weak_write_lock_busy(const QoreListNode* params, RuntimeConfig& rc, ExceptionSink* xsink) {
+    QoreWeakWriteLock& m = qore_weak_write_lock();
+    if (!m.try_lock()) {
+        return true;
+    }
+    m.unlock();
+    return false;
 }
 
 namespace {
@@ -70937,6 +71016,113 @@ static QoreValue f_dbg_class_data_refs(const QoreListNode* params, RuntimeConfig
 }
 
 namespace {
+//! a class whose constants count as released for the scope of the object; nothing is released
+class DbgReleasedConstants {
+public:
+    DbgReleasedConstants(const qore_class_private& cls) : cls(cls) {
+        cls.const_refs.ROdereference();
+    }
+
+    ~DbgReleasedConstants() {
+        restore();
+    }
+
+    DbgReleasedConstants(const DbgReleasedConstants&) = delete;
+    DbgReleasedConstants& operator=(const DbgReleasedConstants&) = delete;
+
+    void restore() {
+        if (!restored) {
+            cls.const_refs.ROreference();
+            restored = true;
+        }
+    }
+
+private:
+    const qore_class_private& cls;
+    bool restored = false;
+};
+}
+
+//! Asks classes to hold the data of their parent classes while the constants of an ancestor count as released
+/** See qore_class_private::holdParentData().  Only the count of the constants of the ancestor is changed, and it is
+    restored; the caller makes sure that no other thread uses the classes.
+
+    @param pgm the Program, which must be the only one that has the classes
+    @param ancestor the path of a class without parent classes, whose constants only \a pgm references
+    @param paths the paths of classes that inherit it; they are asked in this order
+
+    Returns a hash with the keys: \c released (the answer of each class while the count is zero), \c remembered (the
+    answers once the count is restored), \c lost (the names of the classes that remember the failure then, sorted) and
+    \c forgotten (the answers after the marks are removed)
+*/
+static QoreValue f_dbg_hold_parent_data_released(const QoreListNode* params, RuntimeConfig&, ExceptionSink* xsink) {
+    ReferenceHolder<QoreProgram> pgm(dbg_get_program_param(params, 0, xsink), xsink);
+    if (*xsink) {
+        return QoreValue();
+    }
+    auto find = [&pgm, xsink](const QoreValue& v) -> const qore_class_private* {
+        QoreStringValueHelper path(v);
+        const QoreClass* qc = pgm->findClass(path->c_str(), xsink);
+        if (!qc && !*xsink) {
+            xsink->raiseException("HOLD-PARENT-DATA-ERROR", "class '%s' was not found", path->c_str());
+        }
+        return qc ? qore_class_private::get(*qc) : nullptr;
+    };
+    const qore_class_private* ancestor = find(get_param_value(params, 1));
+    if (*xsink) {
+        return QoreValue();
+    }
+    if (ancestor->scl || ancestor->const_refs.reference_count() != 1) {
+        xsink->raiseException("HOLD-PARENT-DATA-ERROR", "class '%s' has parent classes, or its constants are "
+            "referenced more than once", ancestor->name.c_str());
+        return QoreValue();
+    }
+    std::vector<const qore_class_private*> classes;
+    // the classes and their ancestors by name
+    std::map<std::string, const qore_class_private*> all;
+    ConstListIterator i(get_param_value(params, 2).get<const QoreListNode>());
+    while (i.next()) {
+        const qore_class_private* cls = find(i.getValue());
+        if (*xsink) {
+            return QoreValue();
+        }
+        classes.push_back(cls);
+        all[cls->name] = cls;
+        if (cls->scl) {
+            for (const class_virt_pair_t& p : cls->scl->sml.view()) {
+                const qore_class_private* pcls = qore_class_private::get(*p.first);
+                all[pcls->name] = pcls;
+            }
+        }
+    }
+    auto ask = [&classes, xsink]() {
+        ReferenceHolder<QoreListNode> l(new QoreListNode(boolTypeInfo), xsink);
+        for (const qore_class_private* cls : classes) {
+            l->push(cls->holdParentData(), xsink);
+        }
+        return l.release();
+    };
+    ReferenceHolder<QoreHashNode> rv(new QoreHashNode(autoTypeInfo), xsink);
+    DbgReleasedConstants released(*ancestor);
+    rv->setKeyValue("released", ask(), xsink);
+    released.restore();
+    rv->setKeyValue("remembered", ask(), xsink);
+    ReferenceHolder<QoreListNode> lost(new QoreListNode(stringTypeInfo), xsink);
+    {
+        std::unique_lock<std::mutex> al = qore_class_private::lockAncestry();
+        for (const auto& e : all) {
+            if (e.second->parent_data_lost) {
+                lost->push(new QoreStringNode(e.first), xsink);
+                e.second->parent_data_lost = false;
+            }
+        }
+    }
+    rv->setKeyValue("lost", lost.release(), xsink);
+    rv->setKeyValue("forgotten", ask(), xsink);
+    return rv.release();
+}
+
+namespace {
 //! an import of a class that a fault is injected in
 struct DbgClassImport {
     QoreProgram* target;
@@ -72752,6 +72938,9 @@ void init_debug_functions(QoreNamespace& qns) {
     qns.addBuiltinVariant("dbg_class_data_refs", f_dbg_class_data_refs, QCF_NO_FLAGS, QDOM_DEBUG_HOOK, hashTypeInfo, 3,
         QC_PROGRAM->getTypeInfo(), QORE_PARAM_NO_ARG, "pgm", stringTypeInfo, QORE_PARAM_NO_ARG, "path",
         stringOrNothingTypeInfo, QORE_PARAM_NO_ARG, "parent");
+    qns.addBuiltinVariant("dbg_hold_parent_data_released", f_dbg_hold_parent_data_released, QCF_NO_FLAGS,
+        QDOM_DEBUG_HOOK, hashTypeInfo, 3, QC_PROGRAM->getTypeInfo(), QORE_PARAM_NO_ARG, "pgm", stringTypeInfo,
+        QORE_PARAM_NO_ARG, "ancestor", listTypeInfo, QORE_PARAM_NO_ARG, "paths");
     qns.addBuiltinVariant("dbg_import_class_fault", f_dbg_import_class_fault, QCF_NO_FLAGS, QDOM_DEBUG_HOOK,
         hashTypeInfo, 4, QC_PROGRAM->getTypeInfo(), QORE_PARAM_NO_ARG, "target", QC_PROGRAM->getTypeInfo(),
         QORE_PARAM_NO_ARG, "source", stringTypeInfo, QORE_PARAM_NO_ARG, "path", bigIntTypeInfo, QORE_PARAM_NO_ARG,
@@ -73020,6 +73209,14 @@ void init_debug_functions(QoreNamespace& qns) {
         QC_COUNTER->getTypeInfo(), QORE_PARAM_NO_ARG, "held", QC_COUNTER->getTypeInfo(), QORE_PARAM_NO_ARG,
         "release");
     qns.addBuiltinVariant("dbg_hold_weak_source_copy_disarm", f_dbg_hold_weak_source_copy_disarm,
+        QCF_NO_FLAGS, QDOM_DEBUG_HOOK, boolTypeInfo, 0);
+    qns.addBuiltinVariant("dbg_hold_locked_change", f_dbg_hold_locked_change,
+        QCF_NO_FLAGS, QDOM_DEBUG_HOOK, nothingTypeInfo, 3, stringTypeInfo, QORE_PARAM_NO_ARG, "point",
+        QC_COUNTER->getTypeInfo(), QORE_PARAM_NO_ARG, "held", QC_COUNTER->getTypeInfo(), QORE_PARAM_NO_ARG,
+        "release");
+    qns.addBuiltinVariant("dbg_hold_locked_change_disarm", f_dbg_hold_locked_change_disarm,
+        QCF_NO_FLAGS, QDOM_DEBUG_HOOK, boolTypeInfo, 0);
+    qns.addBuiltinVariant("dbg_weak_write_lock_busy", f_dbg_weak_write_lock_busy,
         QCF_NO_FLAGS, QDOM_DEBUG_HOOK, boolTypeInfo, 0);
     qns.addBuiltinVariant("dbg_hold_container_free", f_dbg_hold_container_free,
         QCF_NO_FLAGS, QDOM_DEBUG_HOOK, nothingTypeInfo, 3, stringTypeInfo, QORE_PARAM_NO_ARG, "type_name",

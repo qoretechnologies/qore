@@ -1,6 +1,6 @@
 /** @page include_files Include Files
 
-    A %Qore program can include other program code to be used and executed in the current program by using the @ref include "%include" directive. The @ref include "%include" directive must be the first text on the line, and the file name to include must follow. All text on the line after the @ref include "%include" directive will be used for the file name to include. The file name should not be quoted.
+    A %Qore program can include other program code to be used and executed in the current program by using the @ref include "%include" directive. The @ref include "%include" directive must be the first text on the line, and the file name to include must follow. All text on the line after the @ref include "%include" directive will be used for the file name to include. Single or double quotes around the file name are optional and preserve the same lookup order.
 
     Here is an example:
 
@@ -11,7 +11,7 @@
 
     After this, any variable, function, namespace, constant, or object declared in the above file can be used by the %Qore program.
 
-    If such a program code (i.e. SomeClass.qc or SomeFuntion.ql) is a part of a separate module (see @ref qore_modules) it will be included automatically.
+    If such a program code (i.e. SomeClass.qc or SomeFunction.ql) is a part of a separate module (see @ref qore_modules) it will be included automatically.
 
     @note The @ref include "%include" directive is deprecated for Qore user modules in this repository. Use module
     layouts and dependencies instead.

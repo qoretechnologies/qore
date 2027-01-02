@@ -1,0 +1,48 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+%modern
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+%requires LinearDataProvider
+%exec-class LinearRecordConditionsTest
+
+class LinearRecordConditionsTest inherits QUnit::Test {
+    constructor() : Test("LinearRecordConditions", "1.0") {
+        addTestCase("Flatten nested connections and preserve ordinary hashes and mixed lists", \connections());
+        addTestCase("Parse only declared date fields and retain malformed text", \dates());
+        addTestCase("Apply fetched comparisons and reject unavailable fields", \conditions());
+        set_return_value(main());
+    }
+
+    connections() {
+        hash<auto> labels = {"nodes": ({"id": 7},), "totalCount": 1};
+        hash<auto> issue = {"labels": labels};
+        hash<auto> src = {"issues": {"nodes": (issue,)}, "owner": issue,
+            "mixed": (issue, "plain", NULL), "ordinary": {"nodes": "literal"}};
+        hash<auto> flat = {"labels": ({"id": 7},)};
+        assertEq({"issues": (flat,), "owner": flat, "mixed": (flat, "plain", NULL),
+            "ordinary": {"nodes": "literal"}}, LinearDataProviderBase::flattenConnections(src));
+        assertEq(1, src.owner.labels.totalCount);
+    }
+
+    dates() {
+        hash<string, AbstractDataField> fields = {"created": new QoreDataField("created", "created", DateType)};
+        string stamp = "2024-03-01T00:00:00Z";
+        hash<auto> src = {"created": stamp, "label": stamp};
+        assertEq({"created": 2024-03-01Z, "label": stamp}, LinearDataProviderBase::normalizeRecord(src, fields));
+        assertEq(src, LinearDataProviderBase::normalizeRecord(src, NOTHING));
+        assertEq({"created": "bad"}, LinearDataProviderBase::normalizeRecord({"created": "bad"}, fields));
+    }
+
+    conditions() {
+        hash<string, auto> fetched = {"id": True};
+        assertEq(NOTHING, LinearDataProviderBase::prepareCondition(NOTHING, fetched, NOTHING, "issues"));
+        DataProviderCondition cond = LinearDataProviderBase::prepareCondition({"id": 1}, fetched, NOTHING, "issues");
+        assertTrue(cond.fits({"id": 1}));
+        assertFalse(cond.fits({"id": 2}));
+        assertThrows("WHERE-ERROR", "not fetched by issues", \LinearDataProviderBase::prepareCondition(),
+            ({"title": "demo"}, fetched, NOTHING, "issues"));
+    }
+}

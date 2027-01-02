@@ -36,8 +36,8 @@
           "message": "L'emplacement du fichier d'entrée"
         },
         "app.Rml4ZWRMZW5ndGg.action.cmVhZA.option.cGF0aA.desc": {
-          "source": "The path to the fixed-length data; mutually exclusive with \"stream\"; resolved with a call to [FileLocationHandler::getBinaryStreamFromLocation()](https://qoretechnologies.com/manual/qorus/current/qore/modules/FileLocationHandler/html/class_file_location_handler_1_1_file_location_handler.html#a29c2338efc901a6b8f24542505e2a094)",
-          "message": "Le chemin d'accès aux données à longueur fixe ; mutuellement exclusif avec « stream » ; résolu par un appel à [FileLocationHandler::getBinaryStreamFromLocation()](https://qoretechnologies.com/manual/qorus/current/qore/modules/FileLocationHandler/html/class_file_location_handler_1_1_file_location_handler.html#a29c2338efc901a6b8f24542505e2a094)"
+          "source": "The path to the fixed-length data; mutually exclusive with \"stream\"; resolved with a call to [FileLocationHandler::getBinaryStreamFromLocation()](https://docs.qore.org/3.0/qore/modules/FileLocationHandler/html/class_file_location_handler_1_1_file_location_handler.html#a29c2338efc901a6b8f24542505e2a094)",
+          "message": "Le chemin d'accès aux données à longueur fixe ; mutuellement exclusif avec « stream » ; résolu par un appel à [FileLocationHandler::getBinaryStreamFromLocation()](https://docs.qore.org/3.0/qore/modules/FileLocationHandler/html/class_file_location_handler_1_1_file_location_handler.html#a29c2338efc901a6b8f24542505e2a094)"
         },
         "app.Rml4ZWRMZW5ndGg.action.cmVhZA.option.c3BlYw.display_name": {
           "source": "Record descriptions",
@@ -60,8 +60,8 @@
           "message": "Le masque par défaut pour l'analyse des valeurs de date en entrée"
         },
         "app.Rml4ZWRMZW5ndGg.action.cmVhZA.option.ZGF0ZV9mb3JtYXQ.desc": {
-          "source": "The default date format for parsing `date` fields; see [Date Mask Format](https://qoretechnologies.com/manual/qorus/current/qore/lang/html/group__date__and__time__functions.html#date_mask) for more information on this option (ex: `DD/MM/YYYY HH:mm:SS`)",
-          "message": "Le format de date par défaut pour l'analyse des champs `date` ; consultez [Date Mask Format](https://qoretechnologies.com/manual/qorus/current/qore/lang/html/group__date__and__time__functions.html#date_mask) pour plus d'informations sur cette option (ex. : `DD/MM/YYYY HH:mm:SS`)"
+          "source": "The default date format for parsing `date` fields; see [Date Mask Format](https://docs.qore.org/3.0/qore/lang/html/group__date__and__time__functions.html#date_mask) for more information on this option (ex: `DD/MM/YYYY HH:mm:SS`)",
+          "message": "Le format de date par défaut pour l'analyse des champs `date` ; consultez [Date Mask Format](https://docs.qore.org/3.0/qore/lang/html/group__date__and__time__functions.html#date_mask) pour plus d'informations sur cette option (ex. : `DD/MM/YYYY HH:mm:SS`)"
         },
         "app.Rml4ZWRMZW5ndGg.action.cmVhZA.option.ZW5jb2Rpbmc.display_name": {
           "source": "Input character encoding",
@@ -180,8 +180,8 @@
           "message": "Emplacement où écrire le fichier de sortie"
         },
         "app.Rml4ZWRMZW5ndGg.action.d3JpdGU.option.cGF0aA.desc": {
-          "source": "The path to the fixed-length data; mutually exclusive with \"stream\"; the output location is handled by a call to [FileLocationHandler::getOutputStreamForLocation()](https://qoretechnologies.com/manual/qorus/current/qore/modules/FileLocationHandler/html/class_file_location_handler_1_1_file_location_handler.html#a9d1ca411ea23126280b9d2e4b4b3ede9",
-          "message": "Le chemin d'accès aux données à longueur fixe ; mutuellement exclusif avec « stream » ; l'emplacement de sortie est géré par un appel à [FileLocationHandler::getOutputStreamForLocation()](https://qoretechnologies.com/manual/qorus/current/qore/modules/FileLocationHandler/html/class_file_location_handler_1_1_file_location_handler.html#a9d1ca411ea23126280b9d2e4b4b3ede9"
+          "source": "The path to the fixed-length data; mutually exclusive with \"stream\"; the output location is handled by a call to [FileLocationHandler::getOutputStreamForLocation()](https://docs.qore.org/3.0/qore/modules/FileLocationHandler/html/class_file_location_handler_1_1_file_location_handler.html#a9d1ca411ea23126280b9d2e4b4b3ede9",
+          "message": "Le chemin d'accès aux données à longueur fixe ; mutuellement exclusif avec « stream » ; l'emplacement de sortie est géré par un appel à [FileLocationHandler::getOutputStreamForLocation()](https://docs.qore.org/3.0/qore/modules/FileLocationHandler/html/class_file_location_handler_1_1_file_location_handler.html#a9d1ca411ea23126280b9d2e4b4b3ede9"
         },
         "app.Rml4ZWRMZW5ndGg.action.d3JpdGU.option.c3BlYw.display_name": {
           "source": "Record descriptions",
@@ -204,8 +204,8 @@
           "message": "Le masque par défaut pour le formatage des valeurs de date en sortie"
         },
         "app.Rml4ZWRMZW5ndGg.action.d3JpdGU.option.ZGF0ZV9mb3JtYXQ.desc": {
-          "source": "The default mask for `date` value output formatting; see [Date Formatting Codes](https://qoretechnologies.com/manual/qorus/current/qore/lang/html/group__date__and__time__functions.html#date_formatting) for more information",
-          "message": "Le masque par défaut pour le formatage de sortie des valeurs `date` ; consultez [Date Formatting Codes](https://qoretechnologies.com/manual/qorus/current/qore/lang/html/group__date__and__time__functions.html#date_formatting) pour plus d'informations"
+          "source": "The default mask for `date` value output formatting; see [Date Formatting Codes](https://docs.qore.org/3.0/qore/lang/html/group__date__and__time__functions.html#date_formatting) for more information",
+          "message": "Le masque par défaut pour le formatage de sortie des valeurs `date` ; consultez [Date Formatting Codes](https://docs.qore.org/3.0/qore/lang/html/group__date__and__time__functions.html#date_formatting) pour plus d'informations"
         },
         "app.Rml4ZWRMZW5ndGg.action.d3JpdGU.option.ZW5jb2Rpbmc.display_name": {
           "source": "Character encoding",

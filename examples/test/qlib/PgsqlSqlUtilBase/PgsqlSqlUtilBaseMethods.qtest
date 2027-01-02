@@ -1,0 +1,453 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+%modern
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+%requires DataProvider
+%requires SqlUtil
+%requires PgsqlSqlUtilBase
+
+%exec-class PgsqlSqlUtilBaseMethodsTest
+
+#! Offline stub datasource for PgsqlSqlUtilBase unit tests (never opens a live connection)
+class StubPgsqlDatasource inherits Qore::SQL::AbstractDatasource {
+    public {
+        int server_version = 160000;
+        *string last_exec_sql;
+        auto last_exec_args;
+        int exec_return = 1;
+        *hash<auto> select_result;
+        *hash<auto> select_row_result;
+        *code select_row_cb;
+    }
+
+    *string getPassword() {}
+    *string getOSEncoding() {}
+    *string getDBName() { return "testdb"; }
+    *string getUserName() { return "testuser"; }
+    *string getHostName() {}
+    *int getPort() {}
+    *string getDBEncoding() {}
+    string getDriverName() { return "pgsql"; }
+    int getCapabilities() { return DBI_CAP_HAS_ARRAY_BIND; }
+    auto getServerVersion() { return server_version; }
+    auto getClientVersion() {}
+    string getConfigString() { return ""; }
+    hash<auto> getConfigHash() { return {}; }
+    bool inTransaction() { return False; }
+    nothing beginTransaction() {}
+    nothing commit() {}
+    nothing rollback() {}
+    auto execRaw(string sql) {}
+    auto exec(string sql, ...) {
+        last_exec_sql = sql;
+        last_exec_args = argv;
+        return exec_return;
+    }
+    auto vexec(string sql, *softlist<auto> vargs) {
+        last_exec_sql = sql;
+        last_exec_args = vargs;
+        return exec_return;
+    }
+    auto select(string sql, ...) { return select_result; }
+    auto vselect(string sql, *softlist<auto> vargs) { return select_result; }
+    auto selectTyped(string sql, ...) { return select_result; }
+    auto vselectTyped(string sql, *softlist<auto> vargs) { return select_result; }
+    auto selectRows(string sql, ...) { return (); }
+    auto vselectRows(string sql, *softlist<auto> vargs) { return (); }
+    auto selectRowsTyped(string sql, ...) { return (); }
+    auto vselectRowsTyped(string sql, *softlist<auto> vargs) { return (); }
+    auto selectRow(string sql, ...) {
+        return select_row_cb ? select_row_cb(sql, argv) : select_row_result;
+    }
+    auto vselectRow(string sql, *softlist<auto> vargs) {
+        return select_row_cb ? select_row_cb(sql, vargs) : select_row_result;
+    }
+    AbstractSQLStatement getSQLStatement() { throw "NOT-IMPLEMENTED"; }
+}
+
+#! Offline PgsqlTable with pre-populated columns and optional tablespace
+class StubPgsqlTable inherits PgsqlSqlUtilBase::PgsqlTable {
+    constructor(StubPgsqlDatasource ds, string name = "items", *string ts) : PgsqlTable(ds, name) {
+        columns = new Columns({
+            "id": new PgsqlColumn("id", "integer", Type::Int, 4, False),
+            "name": new PgsqlColumn("name", "text", Type::String, 0, True),
+            "uid": new PgsqlColumn("uid", "uuid", Type::String, 0, True),
+            "created": new PgsqlColumn("created", "timestamp without time zone", Type::Date, 0, True),
+        });
+        if (exists ts) {
+            tablespace = ts;
+        }
+    }
+}
+
+#! Subclass dispatching explicitly to PgsqlUniqueConstraintCommon::setIndexBase/clearIndex/getIndexSql
+class DirectPgsqlUniqueConstraint inherits PgsqlSqlUtilBase::PgsqlUniqueConstraint {
+    constructor(string n, hash<auto> n_cols, bool e = True, *string ts) : PgsqlUniqueConstraint(n, n_cols, e, ts) {
+    }
+
+    bool callCommonSetIndexBase(string ix) {
+        return PgsqlUniqueConstraintCommon::setIndexBase(ix);
+    }
+
+    nothing callCommonClearIndex() {
+        PgsqlUniqueConstraintCommon::clearIndex();
+    }
+
+    nothing callCommonGetIndexSql(reference<string> sql, string n, *hash<auto> opts) {
+        PgsqlUniqueConstraintCommon::getIndexSql(\sql, n, opts);
+    }
+}
+
+class PgsqlSqlUtilBaseMethodsTest inherits QUnit::Test {
+    constructor() : Test("PgsqlSqlUtilBaseMethodsTest", "1.0", \ARGV) {
+        addTestCase("PgsqlCheckConstraint::getDescriptionExpression", \testCheckGetDescriptionExpression());
+        addTestCase("PgsqlColumn::getDefaultLiteral", \testColumnGetDefaultLiteral());
+        addTestCase("PgsqlColumn::getDdlName", \testColumnGetDdlName());
+        addTestCase("PgsqlColumn::chooseSerialSequenceName", \testColumnChooseSerialSequenceName());
+        addTestCase("PgsqlColumn::getModifySqlImpl", \testColumnGetModifySqlImpl());
+        addTestCase("PgsqlDatabase::typeIterator", \testDatabaseTypeIterator());
+        addTestCase("PgsqlDatabase::isFunctionSource", \testDatabaseIsFunctionSource());
+        addTestCase("PgsqlDatabase::getFunctionArgs", \testDatabaseGetFunctionArgs());
+        addTestCase("PgsqlDatabase::processFunction", \testDatabaseProcessFunction());
+        addTestCase("PgsqlIndex::equalForAlignment", \testIndexEqualForAlignment());
+        addTestCase("PgsqlTable::getTablespaceName", \testTableGetTablespaceName());
+        addTestCase("PgsqlTable::isRowByRowInsert", \testTableIsRowByRowInsert());
+        addTestCase("PgsqlTable::copyInsert", \testTableCopyInsert());
+        addTestCase("PgsqlTable::getStringComparisonExpression", \testTableGetStringComparisonExpression());
+        addTestCase("PgsqlTable::buildDescribeForeignConstraintsSql", \testTableBuildDescribeForeignConstraintsSql());
+        addTestCase("PgsqlUniqueConstraintCommon methods", \testUniqueConstraintCommon());
+        set_return_value(main());
+    }
+
+    testCheckGetDescriptionExpression() {
+        PgsqlCheckConstraint c1("chk_pos", "amount > 0");
+        assertEq("amount > 0", c1.getDescriptionExpression());
+
+        PgsqlCheckConstraint c2("chk_pos", "CHECK ((amount > 0))", "amount > 0");
+        assertEq("amount > 0", c2.getDescriptionExpression());
+    }
+
+    testColumnGetDefaultLiteral() {
+        # String column with text-like native_type parses string literal default
+        PgsqlColumn c_text("name", "varchar", Type::String, 50, True, "'abc'");
+        assertEq("abc", c_text.getDefaultLiteral());
+
+        # String column with non-text native_type (e.g. uuid, inet) returns NOTHING
+        PgsqlColumn c_uuid("uid", "uuid", Type::String, 0, True, "'00000000-0000-0000-0000-000000000000'");
+        assertEq(NOTHING, c_uuid.getDefaultLiteral());
+
+        # Integer column parses numeric default
+        PgsqlColumn c_int("cnt", "integer", Type::Int, 4, False, "42");
+        assertEq(42, c_int.getDefaultLiteral());
+    }
+
+    testColumnGetDdlName() {
+        PgsqlColumn col("name", "text", Type::String, 0, True);
+        assertEq("plain_col", col.getDdlName("plain_col"));
+        assertEq("\"select\"", col.getDdlName("select"));
+        assertEq("\"user\"", col.getDdlName("user"));
+        assertEq("\"my col\"", col.getDdlName("my col"));
+        assertEq("\"a\"\"b\"", col.getDdlName("a\"b"));
+    }
+
+    testColumnChooseSerialSequenceName() {
+        # First name untaken
+        assertEq("orders_id_seq", PgsqlColumn::chooseSerialSequenceName("orders", "id", bool sub (string n) {
+            return False;
+        }));
+
+        # Collision falls back to seq1, then seq2
+        hash<string, bool> taken = {
+            "orders_id_seq": True,
+            "orders_id_seq1": True,
+        };
+        assertEq("orders_id_seq2", PgsqlColumn::chooseSerialSequenceName("orders", "id", bool sub (string n) {
+            return boolean(taken{n});
+        }));
+
+        # Very long table/column names stay within PostgreSQL's 63-byte identifier limit
+        string long_name = PgsqlColumn::chooseSerialSequenceName(strmul("t", 40), strmul("c", 40),
+            bool sub (string n) { return False; });
+        assertTrue(long_name.size() <= 63);
+        assertRegex("_seq$", long_name);
+    }
+
+    testColumnGetModifySqlImpl() {
+        StubPgsqlDatasource ds();
+        StubPgsqlTable tbl(ds, "items");
+
+        # Identical column -> empty list
+        PgsqlColumn c_same1("name", "varchar", Type::String, 50, True);
+        PgsqlColumn c_same2("name", "varchar", Type::String, 50, True);
+        assertEq((), c_same1.getModifySqlImpl(tbl, c_same2));
+
+        # Type + default change
+        PgsqlColumn c_old("name", "varchar", Type::String, 50, True, "'old'");
+        PgsqlColumn c_new("name", "varchar", Type::String, 100, True, "'new'");
+        list<string> sqls = c_old.getModifySqlImpl(tbl, c_new);
+        assertEq(3, sqls.size());
+        assertEq("alter table public.items alter name drop default", sqls[0]);
+        assertEq("alter table public.items alter name type varchar(100)", sqls[1]);
+        assertEq("alter table public.items alter name set default 'new'", sqls[2]);
+
+        # Timestamp zone change WITH explicit timestamp_source_zones
+        PgsqlColumn ts_naive("created", "timestamp without time zone", Type::Date, 0, True);
+        PgsqlColumn ts_tz("created", "timestamp with time zone", Type::Date, 0, True);
+        list<string> tz_sqls = ts_naive.getModifySqlImpl(tbl, ts_tz, {
+            "timestamp_source_zones": {"items": {"created": "UTC"}},
+        });
+        assertEq(1, tz_sqls.size());
+        assertRegex("using \\(created at time zone 'UTC'\\)", tz_sqls[0]);
+
+        # Timestamp zone change WITHOUT zone -> DO block guard
+        list<string> guard_sqls = ts_naive.getModifySqlImpl(tbl, ts_tz);
+        assertEq(1, guard_sqls.size());
+        assertRegex("^do ", guard_sqls[0]);
+        assertRegex("require an explicit zone", guard_sqls[0]);
+    }
+
+    testDatabaseTypeIterator() {
+        StubPgsqlDatasource ds();
+        ds.select_result = {"name": ("my_enum", "my_comp")};
+        PgsqlDatabase db(ds);
+        ListIterator<string> it = db.typeIterator();
+        list<string> seen = ();
+        while (it.next()) {
+            push seen, it.getValue();
+        }
+        assertEq(("my_enum", "my_comp"), seen);
+    }
+
+    testDatabaseIsFunctionSource() {
+        # RETURNS in header -> True
+        assertTrue(PgsqlDatabase::isFunctionSource("x int", "returns int language sql as $$ select 1 $$"));
+        # RETURNS only in body after AS -> False
+        assertFalse(PgsqlDatabase::isFunctionSource("x int", "language plpgsql as $$ begin /* returns int */ end $$"));
+        # OUT / INOUT parameter -> True
+        assertTrue(PgsqlDatabase::isFunctionSource("in a int, out b text", "language sql as $$ select 'x' $$"));
+        assertTrue(PgsqlDatabase::isFunctionSource("INOUT val int", "language sql as $$ select val $$"));
+        # Parameter named "output" is NOT an OUT parameter -> False
+        assertFalse(PgsqlDatabase::isFunctionSource("output text", "language sql as $$ select 1 $$"));
+        assertFalse(PgsqlDatabase::isFunctionSource(NOTHING, "language sql as $$ select 1 $$"));
+    }
+
+    testDatabaseGetFunctionArgs() {
+        string s1 = "my_func(a integer, b text) returns integer";
+        assertEq("a integer, b text", PgsqlDatabase::getFunctionArgs("TEST-ERR", \s1));
+        assertEq("returns integer", s1);
+
+        # Quoted identifier containing "("
+        string s2 = "\"my(schema\".f(x int) language sql";
+        assertEq("x int", PgsqlDatabase::getFunctionArgs("TEST-ERR", \s2));
+        assertEq("language sql", s2);
+
+        # Empty arg list
+        string s3 = "no_args() returns void";
+        assertEq("", PgsqlDatabase::getFunctionArgs("TEST-ERR", \s3));
+        assertEq("returns void", s3);
+
+        # Missing "(" or ")" throws the supplied error code
+        string bad1 = "no_parens returns void";
+        assertThrows("MY-ERR", "cannot find function arguments", \PgsqlDatabase::getFunctionArgs(), ("MY-ERR", \bad1));
+        string bad2 = "unclosed(a int";
+        assertThrows("MY-ERR", "cannot find function arguments", \PgsqlDatabase::getFunctionArgs(), ("MY-ERR", \bad2));
+    }
+
+    testDatabaseProcessFunction() {
+        # Regular function with verbose types and native_case = False
+        hash<auto> fn_row = {
+            "proname": "add_vals",
+            "stability": "IMMUTABLE",
+            "hdr": "CREATE OR REPLACE FUNCTION add_vals(a integer, b character varying) RETURNS character varying\n LANGUAGE sql\n IMMUTABLE\nAS $$ select b $$",
+        };
+        PgsqlFunction fn = PgsqlDatabase::processFunction(fn_row, False);
+        assertEq("add_vals(a integer, b varchar)", fn.name);
+        assertTrue(fn instanceof PgsqlFunction);
+        assertRegex("^returns varchar", fn.src);
+
+        # Procedure strips leading "IN " and returns PgsqlProcedure
+        hash<auto> proc_row = {
+            "proname": "do_work",
+            "stability": "VOLATILE",
+            "hdr": "CREATE OR REPLACE PROCEDURE do_work(IN x integer, IN y text)\nLANGUAGE sql\nAS $$ select 1 $$",
+        };
+        PgsqlFunction proc = PgsqlDatabase::processFunction(proc_row, False);
+        assertTrue(proc instanceof PgsqlProcedure);
+        assertEq("do_work(x integer, y text)", proc.name);
+
+        # Trigger function returns PgsqlTriggerFunction
+        hash<auto> trig_row = {
+            "proname": "trg_fn",
+            "trigger_name": "trg_items",
+            "stability": "VOLATILE",
+            "hdr": "CREATE OR REPLACE FUNCTION trg_fn() RETURNS trigger\nLANGUAGE plpgsql\nAS $$ begin return new; end $$",
+        };
+        PgsqlFunction tf = PgsqlDatabase::processFunction(trig_row, True);
+        assertTrue(tf instanceof PgsqlTriggerFunction);
+
+        # Invalid header throws FUNCTION-ERROR
+        assertThrows("FUNCTION-ERROR", "does not begin with", \PgsqlDatabase::processFunction(),
+            ({"proname": "bad", "stability": "VOLATILE", "hdr": "SELECT 1"}, False));
+    }
+
+    testIndexEqualForAlignment() {
+        StubPgsqlDatasource ds();
+        # Stub predicateOutput() EXPLAIN (VERBOSE, COSTS OFF, FORMAT JSON) query via selectRow
+        ds.select_row_cb = *hash<auto> sub (string sql, *softlist<auto> args) {
+            if (sql =~ /active/) {
+                return {"QUERY PLAN": ({"Plan": {"Output": ("(active IS TRUE)",)}},)};
+            }
+            return {"QUERY PLAN": ({"Plan": {"Output": (sql,)}},)};
+        };
+
+        hash<auto> cols1 = {"name": new PgsqlColumn("name", "text", Type::String, 0, True)};
+        PgsqlIndex ix1("idx_name", False, cols1);
+        PgsqlIndex ix2("idx_name", False, cols1);
+        PgsqlIndex ix_diff_name("idx_other", False, cols1);
+        PgsqlIndex ix_diff_uniq("idx_name", True, cols1);
+
+        assertTrue(ix1.equalForAlignment(ix2, ds, "items"));
+        assertFalse(ix1.equalForAlignment(ix_diff_name, ds, "items"));
+        assertFalse(ix1.equalForAlignment(ix_diff_uniq, ds, "items"));
+
+        # Partial index predicates: identical, one-sided, and server-normalized match
+        PgsqlIndex ix_pred1("idx_p", False, cols1, NOTHING, NOTHING, NOTHING, NOTHING, {"where": "active = true"});
+        PgsqlIndex ix_pred2("idx_p", False, cols1, NOTHING, NOTHING, NOTHING, NOTHING, {"where": "(active IS TRUE)"});
+        PgsqlIndex ix_no_pred("idx_p", False, cols1);
+        assertFalse(ix_pred1.equalForAlignment(ix_no_pred, ds, "items"));
+        assertTrue(ix_pred1.equalForAlignment(ix_pred2, ds, "items"));
+    }
+
+    testTableGetTablespaceName() {
+        StubPgsqlDatasource ds();
+        StubPgsqlTable t_none(ds, "items");
+        assertEq(NOTHING, t_none.getTablespaceName());
+
+        StubPgsqlTable t_ts(ds, "items", "fast_ssd");
+        assertEq("fast_ssd", t_ts.getTablespaceName());
+    }
+
+    testTableIsRowByRowInsert() {
+        StubPgsqlDatasource ds();
+        StubPgsqlTable tbl(ds, "items");
+        assertFalse(tbl.isRowByRowInsert({"id": 1, "name": "a"}));
+        assertFalse(tbl.isRowByRowInsert({"id": (1, 2), "name": ("a", "b")}, True));
+    }
+
+    testTableCopyInsert() {
+        StubPgsqlDatasource ds();
+        ds.exec_return = 3;
+        StubPgsqlTable tbl(ds, "items");
+        hash<auto> data = {"id": (1, 2, 3), "name": ("a", "b", "c")};
+        int cnt = tbl.copyInsert(data);
+        assertEq(3, cnt);
+        assertEq("COPY public.items (id,name) FROM STDIN", ds.last_exec_sql);
+        assertEq((data,), ds.last_exec_args);
+    }
+
+    testTableGetStringComparisonExpression() {
+        StubPgsqlDatasource ds();
+        StubPgsqlTable tbl(ds, "items");
+
+        # uuid column compared with string literal -> casts %v::uuid
+        hash<QueryInfo> info = <QueryInfo>{"table": tbl, "args": ()};
+        *string eq_sql = tbl.getStringComparisonExpression(\info, 0, OP_EQ,
+            (<DataProviderFieldReference>{"field": "uid"}, "11111111-1111-1111-1111-111111111111"));
+        assertEq("uid = %v::uuid", eq_sql);
+        assertEq(("11111111-1111-1111-1111-111111111111",), info.args);
+
+        # Reversed argument order: string literal == column
+        info = <QueryInfo>{"table": tbl, "args": ()};
+        *string rev_sql = tbl.getStringComparisonExpression(\info, 0, OP_NE,
+            ("22222222-2222-2222-2222-222222222222", <DataProviderFieldReference>{"field": "uid"}));
+        assertEq("%v::uuid != uid", rev_sql);
+        assertEq(("22222222-2222-2222-2222-222222222222",), info.args);
+
+        # OP_IN with list of strings
+        info = <QueryInfo>{"table": tbl, "args": ()};
+        *string in_sql = tbl.getStringComparisonExpression(\info, 0, OP_IN,
+            (<DataProviderFieldReference>{"field": "uid"}, ("a", "b")));
+        assertEq("uid in (%v::uuid,%v::uuid)", in_sql);
+        assertEq(("a", "b"), info.args);
+
+        # Non-cast column (text) -> NOTHING
+        info = <QueryInfo>{"table": tbl, "args": ()};
+        assertEq(NOTHING, tbl.getStringComparisonExpression(\info, 0, OP_EQ,
+            (<DataProviderFieldReference>{"field": "name"}, "alpha")));
+
+        # Non-string literal against uuid column -> NOTHING
+        info = <QueryInfo>{"table": tbl, "args": ()};
+        assertEq(NOTHING, tbl.getStringComparisonExpression(\info, 0, OP_EQ,
+            (<DataProviderFieldReference>{"field": "uid"}, 123)));
+    }
+
+    testTableBuildDescribeForeignConstraintsSql() {
+        # PG 10 (< 110000): no conparentid, null::boolean as conenforced, convalidated present
+        string sql10 = PgsqlTable::buildDescribeForeignConstraintsSql(100000);
+        assertFalse(sql10.find("conparentid") >= 0);
+        assertTrue(sql10.find("null::boolean as conenforced") >= 0);
+        assertTrue(sql10.find("con1.convalidated") >= 0);
+
+        # PG 15: conparentid filter present, null::boolean as conenforced
+        string sql15 = PgsqlTable::buildDescribeForeignConstraintsSql(150000);
+        assertTrue(sql15.find("con1.conparentid") >= 0);
+        assertTrue(sql15.find("null::boolean as conenforced") >= 0);
+
+        # PG 18 (>= 180000): con1.conenforced present
+        string sql18 = PgsqlTable::buildDescribeForeignConstraintsSql(180000);
+        assertTrue(sql18.find("con1.conparentid") >= 0);
+        assertTrue(sql18.find("con1.conenforced") >= 0);
+    }
+
+    testUniqueConstraintCommon() {
+        hash<auto> cols = {
+            "id": new PgsqlColumn("id", "integer", Type::Int, 4, False),
+            "select": new PgsqlColumn("select", "text", Type::String, 0, False),
+        };
+        DirectPgsqlUniqueConstraint uc("uq_items", cols);
+
+        # Default getIndexSql emits column list
+        string s1 = "unique";
+        uc.callCommonGetIndexSql(\s1, "uq_items");
+        assertEq("unique (id, \"select\")", s1);
+
+        # setTablespace sets tablespace and adds USING INDEX TABLESPACE
+        uc.setTablespace("idx_ts");
+        assertEq("idx_ts", uc.getTablespace());
+        string s2 = "unique";
+        uc.callCommonGetIndexSql(\s2, "uq_items");
+        assertEq("unique (id, \"select\") using index tablespace idx_ts", s2);
+
+        # opts.index_tablespace overrides stored tablespace
+        string s3 = "unique";
+        uc.callCommonGetIndexSql(\s3, "uq_items", {"index_tablespace": "select"});
+        assertEq("unique (id, \"select\") using index tablespace \"select\"", s3);
+
+        # PgsqlUniqueConstraintCommon::setIndexBase sets index AND immediately clears tablespace
+        assertTrue(uc.callCommonSetIndexBase("ix_uq"));
+        assertEq(NOTHING, uc.getTablespace());
+        assertTrue(uc.callCommonSetIndexBase("ix_uq"));
+        assertFalse(uc.callCommonSetIndexBase("ix_other"));
+
+        string s4 = "unique";
+        uc.callCommonGetIndexSql(\s4, "uq_items");
+        assertEq("unique using index ix_uq", s4);
+
+        # opts.index overrides stored index
+        string s5 = "unique";
+        uc.callCommonGetIndexSql(\s5, "uq_items", {"index": "user"});
+        assertEq("unique using index \"user\"", s5);
+
+        # PgsqlUniqueConstraintCommon::clearIndex clears stored index; tablespace remains cleared from setIndexBase()
+        uc.callCommonClearIndex();
+        string s6 = "unique";
+        uc.callCommonGetIndexSql(\s6, "uq_items");
+        assertEq("unique (id, \"select\")", s6);
+        assertTrue(uc.callCommonSetIndexBase("ix_other"));
+    }
+}

@@ -29,10 +29,10 @@
 %modern
 
 %requires Mime >= 1.3
-%requires(reexport) DataProvider >= 3.76
+%requires(reexport) DataProvider >= 3.81
 %requires(reexport) RestSchemaActions >= 1.21
 %requires GitLabRestClient
-%requires RestClientIo >= 1.43
+%requires RestClientIo >= 1.49
 
 %requires json
 
@@ -157,8 +157,8 @@ module GitLabDataProvider {
     The %GitLabDataProvider module provides a @ref dataproviderintro "data provider" API for
     <a href="https://gitlab.com">GitLab</a>, on GitLab.com and on self-managed installations alike.
 
-    It exports 70 actions generated from GitLab's own OpenAPI 3 description, four polling events, and twelve
-    of GitLab's collections as record-based tables.
+    It exports 68 actions generated from GitLab's OpenAPI 3 description and two hand-written actions.
+    It also provides four polling events and twelve record-based tables.
 
     Documentation:
     - @subpage gitlabdataproviderguide "Actions, Events and Tables": how the actions are generated, the pinned
@@ -238,10 +238,10 @@ module GitLabDataProvider {
 
     @tableofcontents
 
-    @section gitlabdataprovider_generated Generated, Not Hand-Written
+    @section gitlabdataprovider_generated Generated and Hand-Written Actions
 
-    The actions this application exports are <b>generated from GitLab's own OpenAPI 3 description</b> by the
-    @ref restschemaactionsintro "RestSchemaActions" module, rather than being hand-written.  GitLab
+    The @ref restschemaactionsintro "RestSchemaActions" module generates the 68 actions listed in
+    @ref GitLabDataProvider::GitLabManifest "GitLabManifest" from GitLab's OpenAPI 3 description. GitLab
     generates that description from its API source and publishes it in the same repository as the code, so
     it cannot silently lag the API; reproducing several hundred request and response fields in %Qore would
     mean finding and reproducing every upstream change by hand.

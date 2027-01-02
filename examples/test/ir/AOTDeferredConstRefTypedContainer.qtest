@@ -85,7 +85,7 @@ class AOTDeferredConstRefTypedContainerTest inherits QUnit::Test {
             env(), dir, qore_bin, script_path));
     }
 
-    #! The list-valued shape a Qorus build hit: {"service": Later} with Later declared below it.
+    #! The list-valued shape an application build hit: {"service": Later} with Later declared below it.
     testLaterSiblingConstantInTypedContainer() {
         TmpDir tmp("qore-aot-deferred-const-ref-sibling-");
         string out = compileAndUse(tmp.path, "AOTDeferredSiblingList", "%modern
@@ -123,7 +123,7 @@ printf(\"%s|%y|%y\\n\", AOTDeferredSiblingList::T::M.fullType(),
         'AOT constant path reference'.  Three units are needed: a compile never emits a reference
         into the constant it is currently writing, so base and derived must be separate objects, and
         a third has to fold the derived constant to force the reference to be read back.  This is the
-        shape that stopped a Qorus build, where the derived constant is
+        shape that stopped an application build, where the derived constant is
         `Base::Fields - "key"` in another file of the same directory module.
     */
     testDerivedClassPathReferenceAcrossUnits() {
@@ -213,7 +213,7 @@ printf(\"%y|%y|%y\\n\", AOTDeferredDerivedConst::Derived::Fields.keys(),
     }
 
     #! The same metadata read through `qcc -c -L`, which preloads a sibling object's declarations.
-    /** A Qorus incremental build takes this path for a small stale set and stopped here with
+    /** An incremental build takes this path for a small stale set and stopped here with
         "sibling .qo cross-resolution failed", naming a constant in a file the developer had not
         touched.
     */

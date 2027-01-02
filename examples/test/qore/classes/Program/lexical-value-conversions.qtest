@@ -178,10 +178,9 @@ class LexicalValueConversionsTest inherits QUnit::Test {
             expected = ((False,), (False, !legacy));
         } else if (name == "copy_hash_merge") {
             expected = (False, !legacy);
-        } else if (name == "reject_list_merge") {
-            expected = ("RUNTIME-TYPE-ERROR", (4,));
-        } else if (name == "reject_hash_merge") {
-            expected = ("RUNTIME-TYPE-ERROR", {"ok": 4});
+        } else if (name == "reject_list_merge" || name == "reject_hash_merge") {
+            # a refused += leaves a variable that had no value without one
+            expected = ("RUNTIME-TYPE-ERROR", NOTHING);
         } else if (name == "reject_hashdecl_merge") {
             expected = ("HASHDECL-KEY-ERROR", 1, !legacy);
         } else if (name == "generic_member_other_specialization") {

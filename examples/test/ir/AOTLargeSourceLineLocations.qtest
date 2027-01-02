@@ -19,7 +19,7 @@
     runtime location (exceptions reported line -1), and the source-stripped statement-location table fed them
     straight into QoreProgramLineLocation, which asserts `sline >= -1` and aborted the process in a debug build.
 
-    Qorus generates single source files well over 32767 lines, so every executable location in such a file was
+    one application generates single source files well over 32767 lines, so every executable location in such a file was
     affected.  The cases below pin the reported line for AST, JIT, plain AOT and source-stripped AOT with debugger
     support; the last is the configuration that used to abort.
 */

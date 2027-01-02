@@ -56,10 +56,10 @@ public hashdecl QueryOperatorInfo {
 #! like/contains operator
 const QUERY_OP_CONTAINS = "contains";
 
-#! like/contains operator
+#! endsWith operator
 const QUERY_OP_ENDSWITH = "endsWith";
 
-#! like/contains operator
+#! startsWith operator
 const QUERY_OP_STARTSWITH = "startsWith";
 
 #! the Query less than (<) operator for use in queries
@@ -98,14 +98,15 @@ public const QUERY_OP_EQ = "==";
 public const QUERY_OP_NOT = "!";
 
 #! to combine Query expressions with \c "or" for use in queries
-/** @see query_wquery_op_or()
+/** @see query_wop_or()
 */
 public const QUERY_OP_OR = "||";
 #/@}
 
 /** @defgroup query_op_funcs Query Operator Functions
     These are the operators that can be used in CDS queries
-    - query_op_like(): for the \c "like" operator
+    - query_op_like(): for the \c "contains" operator (alias for query_op_contains())
+    - query_op_contains(): for the \c "contains" operator
     - query_op_ge(): for the \c ">=" operator when comparing column values to immediate values
     - query_op_gt(): for the \c ">" operator when comparing column values to immediate values
     - query_op_le(): for the \c "<=" operator when comparing column values to immediate values

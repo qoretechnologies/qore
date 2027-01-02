@@ -199,13 +199,17 @@ public class DeelDataProviderBase inherits DataProvider::AbstractDataProvider {
         return doRestRequest("DELETE", path);
     }
 
-    #! Fetches all pages from a GET endpoint using offset-based pagination
+    #! Reads records from a GET endpoint using offset-based pagination
     /** @param path the API path
-        @param result_key the key in the response containing the result list (used only when
-               response.data is a hash, not a list)
+        @param result_key the list field in the \c data object, or in the response itself when
+               \c data is neither a list nor an object. A list in \c data is read directly.
         @param params optional query parameters
-        @param limit optional maximum number of results to return
-        @return a list of all result records
+        @param limit optional maximum number of records to return without a condition. Zero skips the request.
+        @param where_cond optional condition used to count matches while reading pages
+        @param search_options search options that determine how many matches to read when a condition is present
+        @return the records read, including nonmatching records on the pages read for client-side filtering
+
+        @throw PAGINATION-ERROR the server returns an empty page before the reported total
     */
     list<hash<auto>> fetchAllPages(string path, string result_key, *hash<auto> params, *int limit,
             *hash<auto> where_cond, *hash<auto> search_options) {
@@ -303,6 +307,7 @@ public class DeelDataProviderBase inherits DataProvider::AbstractDataProvider {
 
         Deel API error responses contain an "errors" array or "error" object.
 
+        @throw DEEL-ERROR the HTTP method is unsupported
         @throw DEEL-API-ERROR if the response indicates an error
     */
     private hash<auto> doRestRequest(string method, string path, auto body = NOTHING) {
@@ -637,7 +642,7 @@ public class DeelDataProviderBase inherits DataProvider::AbstractDataProvider {
         if (!r) {
             return False;
         }
-        return r.updateToken(info.token_type, info.token, info.refresh_token, info.token_expiry);
+        return r.updateToken(info.token_type, info.token, info.refresh_token, info.token_expiry, True);
     }
 }
 

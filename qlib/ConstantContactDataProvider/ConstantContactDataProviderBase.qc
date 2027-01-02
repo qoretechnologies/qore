@@ -138,7 +138,7 @@ public class ConstantContactDataProviderBase inherits DataProvider::AbstractData
         @param params optional query parameters
         @return the response body
 
-        @throw CONSTANTCONTACT-API-ERROR if the response indicates an error
+        @throw CONSTANTCONTACT-API-ERROR the response body has a nonempty \c error_key or \c error_message
     */
     hash<auto> doGet(string path, *hash<auto> params) {
         string url = path;
@@ -153,7 +153,7 @@ public class ConstantContactDataProviderBase inherits DataProvider::AbstractData
         @param body the request body
         @return the response body
 
-        @throw CONSTANTCONTACT-API-ERROR if the response indicates an error
+        @throw CONSTANTCONTACT-API-ERROR the response body has a nonempty \c error_key or \c error_message
     */
     hash<auto> doPost(string path, *hash<auto> body) {
         return doRestRequest("POST", path, body);
@@ -164,7 +164,7 @@ public class ConstantContactDataProviderBase inherits DataProvider::AbstractData
         @param body the request body
         @return the response body
 
-        @throw CONSTANTCONTACT-API-ERROR if the response indicates an error
+        @throw CONSTANTCONTACT-API-ERROR the response body has a nonempty \c error_key or \c error_message
     */
     hash<auto> doPut(string path, *hash<auto> body) {
         return doRestRequest("PUT", path, body);
@@ -175,7 +175,7 @@ public class ConstantContactDataProviderBase inherits DataProvider::AbstractData
         @param body the request body
         @return the response body
 
-        @throw CONSTANTCONTACT-API-ERROR if the response indicates an error
+        @throw CONSTANTCONTACT-API-ERROR the response body has a nonempty \c error_key or \c error_message
     */
     hash<auto> doPatch(string path, *hash<auto> body) {
         return doRestRequest("PATCH", path, body);
@@ -185,21 +185,25 @@ public class ConstantContactDataProviderBase inherits DataProvider::AbstractData
     /** @param path the API path (relative to /v3)
         @return the response body
 
-        @throw CONSTANTCONTACT-API-ERROR if the response indicates an error
+        @throw CONSTANTCONTACT-API-ERROR the response body has a nonempty \c error_key or \c error_message
     */
     hash<auto> doDelete(string path) {
         return doRestRequest("DELETE", path);
     }
 
-    #! Fetches all pages from a GET endpoint using cursor-based pagination
+    #! Reads records from a GET endpoint using cursor-based pagination
     /** Constant Contact uses <tt>_links.next.href</tt> for cursor pagination.
         The next link contains the full path with cursor query parameter.
 
         @param path the API path
         @param result_key the key in the response containing the result list
         @param params optional query parameters
-        @param limit optional maximum number of results to return
-        @return a list of all result records
+        @param limit optional maximum number of records to return without a condition. Zero skips the request.
+        @param where_cond optional condition used to count matches while reading pages
+        @param search_options search options that determine how many matches to read when a condition is present
+        @return the records read, including nonmatching records on the pages read for client-side filtering
+
+        @throw PAGINATION-CYCLE-ERROR a next page link repeats
     */
     list<hash<auto>> fetchAllPages(string path, string result_key, *hash<auto> params, *int limit,
             *hash<auto> where_cond, *hash<auto> search_options) {
@@ -425,7 +429,8 @@ public class ConstantContactDataProviderBase inherits DataProvider::AbstractData
         @param body optional request body
         @return the response body hash
 
-        @throw CONSTANTCONTACT-API-ERROR if the response indicates an error
+        @throw CONSTANTCONTACT-ERROR the HTTP method is unsupported
+        @throw CONSTANTCONTACT-API-ERROR the response body has a nonempty \c error_key or \c error_message
     */
     private hash<auto> doRestRequest(string method, string path, auto body = NOTHING) {
         int retries = 0;
@@ -527,6 +532,7 @@ public class ConstantContactDataProviderBase inherits DataProvider::AbstractData
     #! Checks if a request should be retried
     /** @param ex the exception info
         @param retries reference to retry counter
+        @param method the HTTP method used to decide whether the request can be repeated
         @return True if the request should be retried
     */
     private bool retryRequest(hash<ExceptionInfo> ex, reference<int> retries, string method) {
@@ -573,7 +579,7 @@ public class ConstantContactDataProviderBase inherits DataProvider::AbstractData
     #! Checks the Constant Contact API response for errors
     /** @param response the API response hash
 
-        @throw CONSTANTCONTACT-API-ERROR if the response contains errors
+        @throw CONSTANTCONTACT-API-ERROR the response body has a nonempty \c error_key or \c error_message
     */
     private checkResponse(hash<auto> response) {
         if (response.body.typeCode() == NT_LIST) {
@@ -631,7 +637,7 @@ public class ConstantContactDataProviderBase inherits DataProvider::AbstractData
         if (!r) {
             return False;
         }
-        return r.updateToken(info.token_type, info.token, info.refresh_token, info.token_expiry);
+        return r.updateToken(info.token_type, info.token, info.refresh_token, info.token_expiry, True);
     }
 }
 

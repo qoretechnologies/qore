@@ -332,7 +332,7 @@ public class WooCommerceRestConnection inherits RestClient::RestConnection {
                     "content": "1. Log in to your **WordPress admin panel**\n"
                         "2. Navigate to **WooCommerce > Settings > Advanced > REST API**\n"
                         "3. Click **Add key**\n"
-                        "4. Enter a description (e.g., \"Qorus Integration\")\n"
+                        "4. Enter a description (e.g., \"Qore Integration\")\n"
                         "5. Select a WordPress user and choose **Read/Write** permissions\n"
                         "6. Click **Generate API key**\n"
                         "7. Copy both the **Consumer key** (`ck_...`) and **Consumer secret** (`cs_...`)\n\n"

@@ -78,7 +78,7 @@ public class CsvWriteDataProvider inherits DataProvider::AbstractDataProvider {
                 "type": AbstractDataProviderType::get(StringType),
                 "desc": "The location for the output CSV data file; mutually exclusive with \"stream\"; the output "
                     "location is handled by a call to [FileLocationHandler::getOutputStreamForLocation()]("
-                    "https://qoretechnologies.com/manual/qorus/current/qore/modules/FileLocationHandler/html/"
+                    "https://docs.qore.org/3.0/qore/modules/FileLocationHandler/html/"
                     "class_file_location_handler_1_1_file_location_handler.html#a9d1ca411ea23126280b9d2e4b4b3ede9); "
                     "for local `file://` locations, environment variables (`$VAR`, `${VAR}`, `$(VAR)`) are "
                     "substituted with `Util::substitute_env_vars()`, where an undefined variable becomes an empty "
@@ -111,7 +111,7 @@ public class CsvWriteDataProvider inherits DataProvider::AbstractDataProvider {
                 "short_desc": "The default mask for date value output formatting",
                 "type": AbstractDataProviderType::get(StringType),
                 "desc": "The default mask for date value output formatting; see "
-                    "[Date Formatting Codes](https://qoretechnologies.com/manual/qorus/current/qore/lang/html/"
+                    "[Date Formatting Codes](https://docs.qore.org/3.0/qore/lang/html/"
                     "group__date__and__time__functions.html#date_formatting) for more information",
             },
             "encoding": <DataProviderOptionInfo>{
@@ -133,14 +133,14 @@ public class CsvWriteDataProvider inherits DataProvider::AbstractDataProvider {
                 "short_desc": "A hash describing the CSV fields to output",
                 "type": AbstractDataProviderType::get(AutoHashType),
                 "desc": "A hash describing the CSV fields to output. Keys are field names, values are "
-                    "[field types](https://qoretechnologies.com/manual/qorus/current/qore/modules/CsvUtil/html/"
+                    "[field types](https://docs.qore.org/3.0/qore/modules/CsvUtil/html/"
                     "class_csv_util_1_1_abstract_csv_iterator.html#abstractcsviterator_option_field_types) "
                     "or a hash with the following keys:\n"
-                    "- `type`: a [field type string](https://qoretechnologies.com/manual/qorus/current/qore/modules/"
+                    "- `type`: a [field type string](https://docs.qore.org/3.0/qore/modules/"
                         "CsvUtil/html/class_csv_util_1_1_abstract_csv_iterator.html"
                         "#abstractcsviterator_option_field_types)\n"
                     "- `format`: for `date` types, a "
-                        "[date format](https://qoretechnologies.com/manual/qorus/current/qore/lang/html/"
+                        "[date format](https://docs.qore.org/3.0/qore/lang/html/"
                         "group__date__and__time__functions.html#date_formatting); for `int`, `float`, or `number` "
                         "types, a number format string: "
                         "*<thousands_separator>*[*<decimal_separator>*[*<decimals>*]] "
@@ -149,7 +149,7 @@ public class CsvWriteDataProvider inherits DataProvider::AbstractDataProvider {
                         "with, such as `DD.MM.YYYY`, `hh:mm AM`, `#.##0,00` or `€#,##0.00`, so that a file is "
                         "written exactly as the mask describes and read back with the same mask as the same "
                         "values; cannot be given with `format`; see "
-                        "[ValueMask](https://qoretechnologies.com/manual/qorus/current/qore/modules/ValueMask/html/"
+                        "[ValueMask](https://docs.qore.org/3.0/qore/modules/ValueMask/html/"
                         "index.html) for the masks\n"
                     "- `timezone`: for `date` types only, the time zone region whose wall-clock time the dates of "
                         "the field are written in; overrides the `timezone` option\n"

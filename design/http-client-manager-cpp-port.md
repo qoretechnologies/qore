@@ -1,6 +1,11 @@
 # Port HttpClientConnectionManager basics to C++
 
-**Status:** design proposal — not yet implemented
+**Status:** Original proposal. Parts of this design are implemented.
+See [the native manager base](../lib/QC_HttpClientConnectionManagerBase.qpp) and
+[the native connection base](../lib/QC_HttpClientConnectionBase.qpp). The
+[Qore manager](../qlib/HttpClientIo/HttpClientConnectionManager.qc) extends the native base.
+The file layout and phases below describe the plan. Check the current sources for implemented behavior.
+
 **Branch target:** `bugfix/socket_fixes` or a dedicated feature branch
 **Supersedes:** the "sync HTTPClient dispatch via async C++ poll ops" plan
   in `design/sync-httpclient-as-async-wrapper.md`, which would have

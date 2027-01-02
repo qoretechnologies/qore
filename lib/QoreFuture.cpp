@@ -285,7 +285,7 @@ QoreValue qore_future_private::get(int64 timeout_ms, ExceptionSink* xsink) {
     // spurious wake) but state was still PENDING, the loop re-entered
     // the wait with the FULL ORIGINAL timeout — restarting the
     // countdown.  Empirically this caused HTTPCLIENT-TIMEOUT failures
-    // observed in Qorus issue 1704 (120s request_timeout failed to
+    // observed during a timeout test (120s request_timeout failed to
     // fire; thread parked in FutureImpl::get() for 30+ minutes against
     // slow-streaming LLM endpoints).  Compute an absolute deadline in
     // microseconds and recompute `remaining` per iteration so the

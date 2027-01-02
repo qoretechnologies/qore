@@ -164,7 +164,8 @@ nothing sub change_through_module(code f, object p, object d) { path_change_thro
         assertEq(one, path(provider));
         provider.updateConnectionObjects(dir(two), dir(two));
         assertEq(two, path(provider));
-        assertThrows("UPDATE-CONNECTION-ERROR", \provider.updateConnectionObjects(), (provider, provider));
+        # called by trusted code itself, not by QUnit through a method reference
+        assertThrows("UPDATE-CONNECTION-ERROR", sub () { provider.updateConnectionObjects(provider, provider); });
         assertEq(two, path(provider));
         # trusted code chose the module that makes the call
         Program host(PO_NEW_STYLE);

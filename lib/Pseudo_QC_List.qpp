@@ -61,13 +61,13 @@ int <list>::typeCode() [const;flags=CONSTANT] {
    return NT_LIST;
 }
 
-//! returns @ref True if the list has a @ref hash_complex_type, @ref False if not
+//! returns @ref True if the list has a @ref list_complex_type, @ref False if not
 /** @par Example:
     @code{.py}
 bool b = n.complexType();
     @endcode
 
-    @return @ref True if the list has a @ref hash_complex_type, @ref False if not
+    @return @ref True if the list has a @ref list_complex_type, @ref False if not
 
     @see
     - <value>::fullType()

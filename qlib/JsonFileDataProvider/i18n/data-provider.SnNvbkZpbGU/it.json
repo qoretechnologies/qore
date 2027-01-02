@@ -36,8 +36,8 @@
           "message": "Il percorso del file JSON da leggere"
         },
         "app.SnNvbkZpbGU.action.cmVhZA.option.cGF0aA.desc": {
-          "source": "The filesystem path or location URL of the JSON file to read; mutually exclusive with `stream` and `data`; resolved with a call to [FileLocationHandler::getBinaryStreamFromLocation()](https://qoretechnologies.com/manual/qorus/current/qore/modules/FileLocationHandler/html/class_file_location_handler_1_1_file_location_handler.html#a29c2338efc901a6b8f24542505e2a094)",
-          "message": "Il percorso del filesystem o l'URL della posizione del file JSON da leggere; mutuamente esclusivo con `stream` e `data`; risolto con una chiamata a [FileLocationHandler::getBinaryStreamFromLocation()](https://qoretechnologies.com/manual/qorus/current/qore/modules/FileLocationHandler/html/class_file_location_handler_1_1_file_location_handler.html#a29c2338efc901a6b8f24542505e2a094)"
+          "source": "The filesystem path or location URL of the JSON file to read; mutually exclusive with `stream` and `data`; resolved with a call to [FileLocationHandler::getBinaryStreamFromLocation()](https://docs.qore.org/3.0/qore/modules/FileLocationHandler/html/class_file_location_handler_1_1_file_location_handler.html#a29c2338efc901a6b8f24542505e2a094)",
+          "message": "Il percorso del filesystem o l'URL della posizione del file JSON da leggere; mutuamente esclusivo con `stream` e `data`; risolto con una chiamata a [FileLocationHandler::getBinaryStreamFromLocation()](https://docs.qore.org/3.0/qore/modules/FileLocationHandler/html/class_file_location_handler_1_1_file_location_handler.html#a29c2338efc901a6b8f24542505e2a094)"
         },
         "app.SnNvbkZpbGU.action.cmVhZA.option.ZW5jb2Rpbmc.display_name": {
           "source": "Encoding",
@@ -208,8 +208,8 @@
           "message": "Il percorso del file di output JSON"
         },
         "app.SnNvbkZpbGU.action.d3JpdGU.option.cGF0aA.desc": {
-          "source": "The filesystem path or location URL for the output JSON data file; mutually exclusive with `stream`; resolved with a call to [FileLocationHandler::getOutputStreamForLocation()](https://qoretechnologies.com/manual/qorus/current/qore/modules/FileLocationHandler/html/class_file_location_handler_1_1_file_location_handler.html#a9d1ca411ea23126280b9d2e4b4b3ede9)",
-          "message": "Il percorso del filesystem o l'URL della posizione per il file di dati JSON di output; mutuamente esclusivo con `stream`; risolto con una chiamata a [FileLocationHandler::getOutputStreamForLocation()](https://qoretechnologies.com/manual/qorus/current/qore/modules/FileLocationHandler/html/class_file_location_handler_1_1_file_location_handler.html#a9d1ca411ea23126280b9d2e4b4b3ede9)"
+          "source": "The filesystem path or location URL for the output JSON data file; mutually exclusive with `stream`; resolved with a call to [FileLocationHandler::getOutputStreamForLocation()](https://docs.qore.org/3.0/qore/modules/FileLocationHandler/html/class_file_location_handler_1_1_file_location_handler.html#a9d1ca411ea23126280b9d2e4b4b3ede9)",
+          "message": "Il percorso del filesystem o l'URL della posizione per il file di dati JSON di output; mutuamente esclusivo con `stream`; risolto con una chiamata a [FileLocationHandler::getOutputStreamForLocation()](https://docs.qore.org/3.0/qore/modules/FileLocationHandler/html/class_file_location_handler_1_1_file_location_handler.html#a9d1ca411ea23126280b9d2e4b4b3ede9)"
         },
         "app.SnNvbkZpbGU.action.d3JpdGU.option.ZW5jb2Rpbmc.display_name": {
           "source": "Encoding",

@@ -1,0 +1,255 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+
+/*  KatanaOffline.qtest Copyright (C) 2026 Qore Technologies, s.r.o.
+
+    Permission is hereby granted, free of charge, to any person obtaining a
+    copy of this software and associated documentation files (the "Software"),
+    to deal in the Software without restriction, including without limitation
+    the rights to use, copy, modify, merge, publish, distribute, sublicense,
+    and/or sell copies of the Software, and to permit persons to whom the
+    Software is furnished to do so, subject to the following conditions:
+
+    The above copyright notice and this permission notice shall be included in
+    all copies or substantial portions of the Software.
+
+    THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+    IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+    FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+    AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+    LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING
+    FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
+    DEALINGS IN THE SOFTWARE.
+*/
+
+%modern
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+%requires DataProvider
+%requires RestClient
+%requires RestClientIo
+%requires KatanaDataProvider
+%exec-class KatanaOfflineTest
+
+class RecordingKatanaClient inherits RestClientIo::RestClientIo {
+    public {
+        list<string> calls = ();
+        auto sent;
+        auto reply;
+        bool fail = False;
+    }
+
+    constructor() : RestClientIo({"url": "http://example.invalid"}) {}
+
+    hash<RestClient::RestResponseInfo> restPatch(string path, auto body, *hash<auto> hdr) {
+        sent = body;
+        return record("PATCH " + path);
+    }
+
+    hash<RestClient::RestResponseInfo> restGet(string path, *hash<auto> hdr) {
+        return record("GET " + path);
+    }
+
+    private hash<RestClient::RestResponseInfo> record(string call) {
+        push calls, call;
+        if (fail) {
+            throw "FIXTURE-ERROR", "synthetic request failure";
+        }
+        return <RestClient::RestResponseInfo>{"status_code": 200, "headers": {}, "body": reply};
+    }
+}
+
+public class KatanaOfflineTest inherits QUnit::Test {
+    constructor() : Test("Katana offline contracts", "1.0") {
+        addTestCase("UTC and nested bodies", \dates());
+        addTestCase("list query filters", \filters());
+        addTestCase("optional field types", \optionalFields());
+        addTestCase("purchase order schemas", \schemas());
+        addTestCase("PATCH body and errors", \patch());
+        addTestCase("incremental fetch", \fetch());
+        addTestCase("resource watches", \resources());
+        addTestCase("order events", \events());
+        set_return_value(main());
+    }
+
+    private dates() {
+        date d = date("2024-01-01T00:15:39.678+05:30");
+        assertEq("2023-12-31T18:45:39Z", KatanaDataProviderBase::formatUtcIso8601(d));
+        assertEq("2024-02-29T01:00:00Z",
+            KatanaDataProviderBase::formatUtcIso8601(date("2024-02-28T22:00:00-03:00")));
+        hash<auto> body = {"rows": ({"due": d}, False, 0, "unchanged"), "empty": {}, "tags": ()};
+        assertEq({"rows": ({"due": "2023-12-31T18:45:39Z"}, False, 0, "unchanged"), "empty": {}, "tags": ()},
+            KatanaDataProviderBase::serializeDates(body));
+        assertEq(d, body.rows[0].due);
+        assertEq(NOTHING, KatanaDataProviderBase::serializeDates(NOTHING));
+    }
+
+    private filters() {
+        assertEq({}, KatanaDataProviderBase::buildListParams(NOTHING));
+        assertEq({}, KatanaDataProviderBase::buildListParams({"id": 9, "ids": ()}));
+        assertEq({"ids": "7", "include_deleted": "true"},
+            KatanaDataProviderBase::buildListParams({"ids": 7, "include_deleted": True}));
+        date d = date("2026-03-01T01:00:00+02:00");
+        string utc = "2026-02-28T23:00:00Z";
+        hash<auto> options = {
+            "id": 5, "ids": (9, 3, 9), "page": 2, "include_deleted": False,
+            "created_at_min": d, "created_at_max": d, "updated_at_min": d, "updated_at_max": d,
+            "active": True, "archived": False, "due": d, "status": ("A", "B"), "count": 0,
+        };
+        assertEq({
+            "ids": "9,3,9", "page": 2, "include_deleted": "false",
+            "created_at_min": utc, "created_at_max": utc, "updated_at_min": utc, "updated_at_max": utc,
+            "active": "true", "archived": "false", "due": utc, "status": "A,B", "count": 0,
+        }, KatanaDataProviderBase::buildListParams(options));
+        assertEq((9, 3, 9), options.ids);
+    }
+
+    private optionalFields() {
+        assertEq({}, KatanaDataProviderBase::makeFieldsOptional({}));
+        foreach auto pair in (
+            (StringType, StringOrNothingType), (SoftStringType, SoftStringOrNothingType),
+            (IntType, IntOrNothingType), (SoftIntType, SoftIntOrNothingType),
+            (FloatType, FloatOrNothingType), (SoftFloatType, SoftFloatOrNothingType),
+            (BoolType, BoolOrNothingType), (SoftBoolType, SoftBoolOrNothingType),
+            (DateType, DateOrNothingType), (SoftDateType, SoftDateOrNothingType),
+            (DateOrNothingType, DateOrNothingType)
+        ) {
+            hash<auto> fields = {"item": {"type": pair[0], "required": True, "desc": "Item"}};
+            hash<auto> out = KatanaDataProviderBase::makeFieldsOptional(fields);
+            assertTrue(out.item.type === pair[1], pair[0].getName());
+            assertFalse(out.item.required);
+            assertEq("Item", out.item.desc);
+            assertTrue(fields.item.required);
+            assertTrue(fields.item.type === pair[0]);
+        }
+    }
+
+    private schemas() {
+        foreach *string entity in ("regular", "outsourced", "unknown", NOTHING) {
+            auto create = KatanaCreatePurchaseOrderDataProvider::buildRequestTypeForEntityType(entity).getFields();
+            auto update = KatanaUpdatePurchaseOrderDataProvider::buildRequestTypeForEntityType(entity).getFields();
+            assertEq(entity == "outsourced", create.hasKey("tracking_location_id"));
+            assertEq(entity == "outsourced", update.hasKey("tracking_location_id"));
+            assertTrue(create.hasKey("purchase_order_rows"));
+            assertFalse(update.hasKey("purchase_order_rows"));
+            assertFalse(create.hasKey("id"));
+            assertTrue(update.hasKey("id"));
+            assertTrue(update.hasKey("status"));
+            assertTrue(create.supplier_id.isMandatory());
+            assertTrue(create.location_id.isMandatory());
+            assertTrue(update.id.isMandatory());
+            assertFalse(update.supplier_id.isMandatory());
+            assertFalse(update.location_id.isMandatory());
+        }
+    }
+
+    private patch() {
+        RecordingKatanaClient client();
+        KatanaUpdatePurchaseOrderDataProvider provider(client);
+        client.reply = {"id": 8, "status": "RECEIVED"};
+        assertEq(client.reply, provider.doPatch("purchase_orders/8",
+            {"rows": ({"arrival": date("2026-02-01T02:03:04+02:00")},)}));
+        assertEq(("PATCH purchase_orders/8",), client.calls);
+        assertEq({"rows": ({"arrival": "2026-02-01T00:03:04Z"},)}, client.sent);
+        provider.doPatch("purchase_orders/9", {});
+        assertEq({}, client.sent);
+        provider.doPatch("purchase_orders/10", NOTHING);
+        assertEq(NOTHING, client.sent);
+        client.fail = True;
+        assertThrows("FIXTURE-ERROR", \provider.doPatch(), ("purchase_orders/11", {"id": 11}));
+        assertEq(4, client.calls.size());
+    }
+
+    private fetch() {
+        RecordingKatanaClient client();
+        KatanaWatchUpdatedProductsDataProvider provider(client, {});
+        date since = date("2026-03-01T00:05:00+01:00");
+        hash<auto> extra = {"status": "READY", "updated_at_min": "stale"};
+        client.reply = {"data": ({"id": 3}, {"id": 5})};
+        assertEq(client.reply.data, provider.fetchRecordsUpdatedAfter("products", since, extra));
+        assertEq(1, client.calls.size());
+        assertRegex("^GET products[?]", client.calls[0]);
+        assertRegex("[?&]status=READY(&|$)", client.calls[0]);
+        assertRegex("[?&]updated_at_min=2026-02-28T23%3A05%3A00Z(&|$)", client.calls[0]);
+        assertEq("stale", extra.updated_at_min);
+        client.reply = ();
+        assertEq((), provider.fetchRecordsUpdatedAfter("products", since));
+        assertFalse(client.calls[1].find("status=") >= 0);
+        client.fail = True;
+        assertEq((), provider.fetchRecordsUpdatedAfter("products", since));
+        assertEq(3, client.calls.size());
+    }
+
+    private checkFields(KatanaWatchDataProviderBase watch, string record, string timestamp) {
+        string label = watch.className();
+        assertEq("id", watch.getIdField(), label);
+        assertEq(timestamp, watch.getTimestampField(), label);
+        assertEq("Katana" + record + "DataType", watch.getRecordDataType().className(), label);
+    }
+
+    private checkWatch(KatanaWatchDataProviderBase watch, string record, string timestamp) {
+        checkFields(watch, record, timestamp);
+        assertEq({}, watch.getExtraFetchParams(), watch.className());
+    }
+
+    private checkEvent(KatanaWebhookEventDataProviderBase watch, string record, string timestamp, *string status) {
+        checkFields(watch, record, timestamp);
+        assertEq(status, watch.getTargetStatus(), watch.className());
+        assertEq(status ? {"status": status} : {}, watch.getExtraFetchParams(), watch.className());
+    }
+
+    private resources() {
+        RecordingKatanaClient c();
+        checkWatch(new KatanaWatchNewCustomersDataProvider(c, {}), "Customer", "created_at");
+        checkWatch(new KatanaWatchUpdatedCustomersDataProvider(c, {}), "Customer", "updated_at");
+        checkWatch(new KatanaWatchNewManufacturingOrdersDataProvider(c, {}), "ManufacturingOrder", "created_at");
+        checkWatch(new KatanaWatchUpdatedManufacturingOrdersDataProvider(c, {}), "ManufacturingOrder", "updated_at");
+        checkWatch(new KatanaWatchNewMaterialsDataProvider(c, {}), "Material", "created_at");
+        checkWatch(new KatanaWatchUpdatedMaterialsDataProvider(c, {}), "Material", "updated_at");
+        checkWatch(new KatanaWatchNewProductsDataProvider(c, {}), "Product", "created_at");
+        checkWatch(new KatanaWatchUpdatedProductsDataProvider(c, {}), "Product", "updated_at");
+        checkWatch(new KatanaWatchNewPurchaseOrdersDataProvider(c, {}), "PurchaseOrder", "created_at");
+        checkWatch(new KatanaWatchUpdatedPurchaseOrdersDataProvider(c, {}), "PurchaseOrder", "updated_at");
+        checkWatch(new KatanaWatchNewSalesOrdersDataProvider(c, {}), "SalesOrder", "created_at");
+        checkWatch(new KatanaWatchUpdatedSalesOrdersDataProvider(c, {}), "SalesOrder", "updated_at");
+        checkWatch(new KatanaWatchNewStockAdjustmentsDataProvider(c, {}), "StockAdjustment", "created_at");
+        checkWatch(new KatanaWatchNewSuppliersDataProvider(c, {}), "Supplier", "created_at");
+        checkWatch(new KatanaWatchUpdatedSuppliersDataProvider(c, {}), "Supplier", "updated_at");
+        checkWatch(new KatanaWatchInventoryUpdatedDataProvider(c, {}), "Inventory", "updated_at");
+        assertEq((), c.calls);
+    }
+
+    private events() {
+        RecordingKatanaClient c();
+        checkEvent(new KatanaWatchPurchaseOrderCreatedDataProvider(c, {}),
+            "PurchaseOrder", "created_at");
+        checkEvent(new KatanaWatchPurchaseOrderDeletedDataProvider(c, {}),
+            "PurchaseOrder", "deleted_at");
+        checkEvent(new KatanaWatchPurchaseOrderUpdatedDataProvider(c, {}),
+            "PurchaseOrder", "updated_at");
+        checkEvent(new KatanaWatchPurchaseOrderReceivedDataProvider(c, {}),
+            "PurchaseOrder", "updated_at", "RECEIVED");
+        checkEvent(new KatanaWatchPurchaseOrderPartiallyReceivedDataProvider(c, {}),
+            "PurchaseOrder", "updated_at", "PARTIALLY_RECEIVED");
+        checkEvent(new KatanaWatchPurchaseOrderRowCreatedDataProvider(c, {}),
+            "PurchaseOrderRowRecord", "created_at");
+        checkEvent(new KatanaWatchPurchaseOrderRowDeletedDataProvider(c, {}),
+            "PurchaseOrderRowRecord", "deleted_at");
+        checkEvent(new KatanaWatchPurchaseOrderRowUpdatedDataProvider(c, {}),
+            "PurchaseOrderRowRecord", "updated_at");
+        checkEvent(new KatanaWatchPurchaseOrderRowReceivedDataProvider(c, {}),
+            "PurchaseOrderRowRecord", "updated_at");
+        checkEvent(new KatanaWatchSalesOrderCreatedDataProvider(c, {}),
+            "SalesOrder", "created_at");
+        checkEvent(new KatanaWatchSalesOrderDeletedDataProvider(c, {}),
+            "SalesOrder", "deleted_at");
+        checkEvent(new KatanaWatchSalesOrderUpdatedDataProvider(c, {}),
+            "SalesOrder", "updated_at");
+        checkEvent(new KatanaWatchSalesOrderPackedDataProvider(c, {}),
+            "SalesOrder", "updated_at", "PACKED");
+        checkEvent(new KatanaWatchSalesOrderDeliveredDataProvider(c, {}),
+            "SalesOrder", "updated_at", "DELIVERED");
+        assertEq((), c.calls);
+    }
+}

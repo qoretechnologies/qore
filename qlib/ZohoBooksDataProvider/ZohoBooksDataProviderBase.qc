@@ -387,6 +387,7 @@ public class ZohoBooksDataProviderBase inherits DataProvider::AbstractDataProvid
         @param body optional request body
         @return the response body
 
+        @throw ZOHOBOOKS-ERROR if an unsupported HTTP method is requested
         @throw ZOHOBOOKS-API-ERROR if the response indicates an error
     */
     private hash<auto> doRestRequest(string method, string path, auto body = NOTHING) {
@@ -944,7 +945,7 @@ public class ZohoBooksDataProviderBase inherits DataProvider::AbstractDataProvid
         if (!r) {
             return False;
         }
-        return r.updateToken(info.token_type, info.token, info.refresh_token, info.token_expiry);
+        return r.updateToken(info.token_type, info.token, info.refresh_token, info.token_expiry, True);
     }
 }
 

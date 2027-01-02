@@ -14,7 +14,7 @@
     |!Mode|!How to select|!Primary use
     |@ref exec_mode_ast "AST"|Default for non-modern code or <tt>--exec-mode=ast</tt>|Legacy code, maximum compatibility, and predictable baseline performance
     |@ref exec_mode_ir "IR"|<tt>--exec-mode=ir</tt>|Predictable bytecode execution for modern code
-    |@ref exec_mode_jit "JIT"|<tt>--exec-mode=jit</tt>|Eager native compilation for long-running code
+    |@ref exec_mode_jit "JIT"|<tt>--exec-mode=jit</tt>|Top-level code compiles before execution. The first call queues a function for native compilation while it runs as IR.
     |@ref exec_mode_tiered "Tiered"|Default for @ref modern "%modern" code or <tt>--exec-mode=tiered</tt>|Adaptive production execution for modern workloads
     |@ref exec_mode_aot "AOT"|<tt>qcc</tt>|Precompiled executables, modules, and objects
 
@@ -40,8 +40,10 @@ qore --exec-mode=ast oldstyle.q
     IR mode lowers @ref modern "%modern" code to Qore IR and executes it with
     the IR interpreter. This avoids AST dispatch while keeping startup overhead
     lower than native compilation. Code is never compiled to native code in IR
-    mode, however often a function is called or a loop runs; only compiled
-    (AOT) modules run native code.
+    mode, however often a function is called or a loop runs. Precompiled code in
+    @ref exec_mode_aot "AOT modules" still runs natively. Functions in those modules
+    without precompiled code also use the IR interpreter when the loading Program
+    explicitly requests IR (see @ref exec_mode_child_programs).
 
     @code{.sh}
 qore --exec-mode=ir script.qr
@@ -759,7 +761,7 @@ warning: a debugger is attached while code compiled without debugging (qcc -g) i
     |\c --from-objects|Aggregate <tt>.qo</tt> inputs into a <tt>.qmod</tt> with \c -m
     |\c -a, \c --archive|Create a <tt>.qoa</tt> archive from <tt>.qo</tt> inputs
     |\c -S, \c --static|Static link single-source executables against \c libqore
-    |\c -t, \c --target=TRIPLE|Cross-compilation target triple
+    |\c -t, \c --target=TRIPLE|Cross-compilation target triple; without \c -c, emits a <tt>.o</tt> object file (appending <tt>.o</tt> unless \c -o already ends with <tt>.o</tt>) and skips host linking
     |\c --include-source|Embed Qore source text
     |\c --strip-source|Omit Qore source text
     |\c --strip-debug-info|Omit DWARF debug info
@@ -1044,8 +1046,13 @@ int result = pgm.callFunction("compute");
     created without a parent (an independent Program:
     @ref Qore::Program::constructor() "Program::constructor()" with \c independent set), and the Program of a user module
     loaded without a requesting Program (from C++ code, or from a thread with no current Program) take it, so that, for
-    example, no code of a script run with <tt>--exec-mode=ir</tt> is compiled to native code, but the functions of
-    @ref exec_mode_aot "AOT-compiled" modules that have no precompiled code, which run in JIT mode.  As for an inherited mode,
+    example, a source module loaded without a requesting Program uses IR when the process requests IR.
+
+    For an @ref exec_mode_aot "AOT-compiled module", precompiled bodies run natively in every mode.
+    For the remaining code, the module inherits an explicit AST or IR request from the loading Program
+    or, in the absence of a loading Program, from the process. Otherwise the module uses JIT mode.
+
+    As with an inherited mode,
     a Program whose parse options do not support it (one without \c %%modern for a mode other than AST) selects its
     automatic mode until they do.  A Program whose parent's mode was not requested explicitly, and, without a mode
     requested for the process, a Program without a parent, select their mode from their own parse options: tiered

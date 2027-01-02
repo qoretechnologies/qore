@@ -1,0 +1,51 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+%modern
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+%requires ../../LiveProviderTest.qm
+%requires VertexAiDataProvider
+%exec-class VertexAiRequestMetadataTest
+
+class LocalVertex inherits VertexAiDataProviderCommon {
+    constructor(RestClientIo::RestClientIo rest, *string project)
+            : VertexAiDataProviderCommon(rest, project) {
+    }
+
+    string getName() { return "local"; }
+
+    private hash<DataProviderInfo> getStaticInfoImpl() { return <DataProviderInfo>{}; }
+}
+
+class VertexAiRequestMetadataTest inherits QUnit::Test {
+    constructor() : Test("VertexAiRequestMetadata", "1.0") {
+        addTestCase("Project references belong to each provider instance", \projects());
+        addTestCase("Classify transient HTTP status and missing response metadata", \passing());
+        set_return_value(main());
+    }
+
+    projects() {
+        RestClientIo::RestClientIo rest({"url": "http://example.invalid"});
+        LocalVertex first(rest, "project-one");
+        LocalVertex second(rest, NOTHING);
+        assertEq("project-one", first.getProjectId());
+        assertEq(NOTHING, second.getProjectId());
+    }
+
+    passing() {
+        hash<ExceptionInfo> ex = <ExceptionInfo>{"err": "TEST", "desc": "synthetic"};
+        assertFalse(VertexAiGeneralRequestDataProvider::isPassingError(ex));
+        ex.arg = "unstructured";
+        assertFalse(VertexAiGeneralRequestDataProvider::isPassingError(ex));
+        foreach int status in (408, 429, 500, 503) {
+            ex.arg = {"status_code": status};
+            assertTrue(VertexAiGeneralRequestDataProvider::isPassingError(ex));
+        }
+        foreach int status in (400, 404, 499) {
+            ex.arg = {"status_code": status};
+            assertFalse(VertexAiGeneralRequestDataProvider::isPassingError(ex));
+        }
+    }
+}

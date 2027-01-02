@@ -3,7 +3,7 @@
 *************************************************
 
 see README-GIT to learn how to build qore from git sources
-see README-WINDOWS for info specific to the windows builds
+see README-WINDOWS to set up a Linux build environment on Windows with WSL 2
 
 Source revision metadata
 ------------------------
@@ -390,10 +390,18 @@ Alpine Linux: install the time zone data (apk add tzdata), which Alpine images d
 only time zone regions are UTC, Etc/UTC and GMT, any other region (such as Europe/Prague) raises an exception, and the
 tests that use one fail.  This applies to building Qore and to running it, and also to other small container images.
 
-*) FreeBSD:
-building from source - for FreeBSD up to 9.1: flex has to be installed from ports
-as long as all the prerequisite libraries are installed, cmake should set up Qore for building and installing on FreeBSD without the need for any particular options or environment variables
-note that there is a freebsd port of Qore available (http://www.freebsd.org/cgi/cvsweb.cgi/ports/lang/qore)
+*) FreeBSD and other BSD systems
+FreeBSD 15.x on amd64 is the first target for testing Qore 3 on BSD.
+Builds are experimental until the runtime, compiler and modules have been
+tested together. The former lang/qore port was removed in 2019.
+
+For a source build, check that ngtcp2 includes the OpenSSL backend
+(libngtcp2_crypto_ossl). The FreeBSD net/libngtcp2 port currently disables
+it. See the ngtcp2 and nghttp3 requirements above.
+
+Qore 3 has not been verified on NetBSD, OpenBSD or DragonFly BSD.
+Build reports and portability patches are welcome. Include the OS release,
+architecture, compiler and LLVM versions, and the failing command.
 
 *) Darwin - OS/X
 One of the main development platforms for Qore.  No particular issues with recent versions of OS/X.  Note that there is a port available for Qore in macports (https://trac.macports.org/browser/trunk/dports/lang/qore/Portfile); there are also ports for the development version and for many binary modules
@@ -406,7 +414,8 @@ Qore supported HP-UX in the past, but it has not been tested for a few years.
 Itanium should be supported better than PA-RISC.
 
 *) Windows
-A fully functional version of Qore can now be build for Windows; see README-WINDOWS for more information
+On Windows, we recommend building Qore inside WSL 2 using the Linux instructions
+for your distribution. Qore 3.0 has no native Windows build. See README-WINDOWS.
 
 CPU Support
 -----------

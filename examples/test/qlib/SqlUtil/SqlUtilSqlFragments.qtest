@@ -368,6 +368,13 @@ string sub add_field(AbstractDatasource ds, string table, string field) {
             "varchar((10))",
             "varchar(10)(20)",
             "numeric(10,2,3)",
+            "int  []",
+            "int  [1]",
+            "int[]  []",
+            "numeric(10)  []",
+            "double precision  []",
+            "int  ",
+            "int  (10)",
             "int references t_data",
             "int default 1",
             "int not null",
@@ -598,6 +605,9 @@ string sub add_field(AbstractDatasource ds, string table, string field) {
             "number(10,--2)", "number(1-0)", "int[]", "interval year to");
         map assertTrue(sqlutil_native_type_is_structured($1, "freetds"), $1), ("nvarchar(max)", "datetime2(7)",
             "varbinary(MAX)", "dbo.mytype");
+        # one space before array brackets, for PostgreSQL
+        map assertTrue(sqlutil_native_type_is_structured($1, "pgsql"), $1), ("int []", "int [1]", "int[] []",
+            "numeric(10) []", "numeric (10) []", "double precision []");
         # array brackets only at the end, for PostgreSQL
         map assertFalse(sqlutil_native_type_is_structured($1, "pgsql"), $1), ("int[1] x", "int[a]", "int[",
             "int]", "[]", "int[]x", "int[-1]", "int[1 ]");

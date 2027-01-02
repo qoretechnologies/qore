@@ -1,0 +1,27 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+%modern
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+%requires GroqDataProvider
+%exec-class GroqGenerationValidationTest
+
+class GroqGenerationValidationTest inherits QUnit::Test {
+    constructor() : Test("GroqGenerationValidation", "1.0") {
+        addTestCase("Optional sampling values and streaming requests", \sampling());
+        set_return_value(main());
+    }
+
+    sampling() {
+        GroqApiDataProvider::validateGeneration({});
+        GroqApiDataProvider::validateGeneration({"temperature": 0, "top_p": 0.5, "stream": False});
+        assertThrows("GROQ-REQUEST-ERROR", "temperature must be between",
+            \GroqApiDataProvider::validateGeneration(), ({"temperature": -0.1},));
+        assertThrows("GROQ-REQUEST-ERROR", "top_p must be between",
+            \GroqApiDataProvider::validateGeneration(), ({"top_p": 1.1},));
+        assertThrows("GROQ-REQUEST-ERROR", "streaming requires",
+            \GroqApiDataProvider::validateGeneration(), ({"stream": True},));
+    }
+}

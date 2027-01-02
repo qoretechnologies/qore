@@ -1,0 +1,460 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+
+/*  ODataOfflineHelpers.qtest Copyright (C) 2026 Qore Technologies, s.r.o.
+
+    Permission is hereby granted, free of charge, to any person obtaining a
+    copy of this software and associated documentation files (the "Software"),
+    to deal in the Software without restriction, including without limitation
+    the rights to use, copy, modify, merge, publish, distribute, sublicense,
+    and/or sell copies of the Software, and to permit persons to whom the
+    Software is furnished to do so, subject to the following conditions:
+
+    The above copyright notice and this permission notice shall be included in
+    all copies or substantial portions of the Software.
+
+    THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+    IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+    FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+    AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+    LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING
+    FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
+    DEALINGS IN THE SOFTWARE.
+*/
+
+%modern
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+%requires DataProvider
+%requires CdsRestClient
+%requires CdsRestDataProvider
+
+%exec-class ODataOfflineHelpersTest
+
+#! Offline stub client initialized only with a synthetic RFC 2606 URL; never performs I/O
+class StubCdsRestClientIo inherits CdsRestClient::CdsRestClientIo {
+    constructor() : CdsRestClientIo({
+        "url": "http://example.invalid",
+        "oauth2_client_id": "stub-client-id",
+        "oauth2_client_secret": "stub-client-secret",
+        "oauth2_grant_type": "none",
+        "tenant": "stub-tenant",
+    }) {
+    }
+}
+
+#! Concrete subclass of AbstractODataRecordIterator for offline OData query tests
+class TestODataRecordIterator inherits CdsRestDataProvider::AbstractODataRecordIterator {
+    constructor(CdsRestClient::CdsRestClientIo rest, hash<ODataRecordInfo> info, *hash<auto> search_options)
+            : AbstractODataRecordIterator(rest, info, search_options) {
+    }
+}
+
+#! Concrete subclass of AbstractODataEntityDataProvider for testing searchAcceptsForeignPath()
+class TestODataEntityDataProvider inherits CdsRestDataProvider::AbstractODataEntityDataProvider {
+    private {
+        *hash<string, bool> accepted_foreign_fields;
+    }
+
+    constructor(CdsRestClient::CdsRestClientIo rest, string name, *hash<string, bool> accepted_foreign_fields)
+            : AbstractODataEntityDataProvider(rest, name) {
+        self.accepted_foreign_fields = accepted_foreign_fields;
+    }
+
+    bool searchAcceptsForeignField(string field) {
+        return accepted_foreign_fields{field} ?? False;
+    }
+
+    private initRecordInfo() {
+        record_info.key = "id";
+    }
+
+    private string getEntityUri(*string id) {
+        return id.val() ? sprintf("%s(%s)", name, id) : name;
+    }
+
+    private AbstractDataProviderRecordIterator<hash<auto>> createRecordIterator(*hash<auto> where_cond,
+            *hash<auto> search_options) {
+        return new TestODataRecordIterator(rest, record_info, search_options);
+    }
+
+    private hash<DataProviderInfo> getStaticInfoImpl() {
+        return <DataProviderInfo>{
+            "name": name,
+            "type": "TestODataEntityDataProvider",
+            "supports_read": True,
+        };
+    }
+}
+
+public class ODataOfflineHelpersTest inherits QUnit::Test {
+    private {
+        StubCdsRestClientIo stub_rest;
+        hash<ODataRecordInfo> sample_info;
+    }
+
+    constructor() : Test("ODataOfflineHelpersTest", "1.0") {
+        stub_rest = new StubCdsRestClientIo();
+        sample_info = <ODataRecordInfo>{
+            "entity_name": "accounts",
+            "key": "accountid",
+            "record_type": {
+                "accountid": new QoreDataField("accountid", "ID", StringType),
+                "name": new QoreDataField("name", "Name", StringType),
+                "age": new QoreDataField("age", "Age", IntType),
+                "balance": new QoreDataField("balance", "Balance", FloatType),
+                "active": new QoreDataField("active", "Active", BoolType),
+                "createdon": new QoreDataField("createdon", "Created On", DateType),
+                "payload": new QoreDataField("payload", "Payload", BinaryType),
+            },
+            "field_types": {
+                "accountid": "guid",
+                "name": "string",
+                "age": "int",
+                "balance": "float",
+                "active": "bool",
+                "createdon": "datetime",
+                "payload": "binary",
+            },
+            "date_time_fields": {
+                "createdon": True,
+            },
+        };
+
+        addTestCase("query_make_op", \testQueryMakeOp());
+        addTestCase("searchAcceptsForeignPath", \testSearchAcceptsForeignPath());
+        addTestCase("checkODataStringValue", \testCheckODataStringValue());
+        addTestCase("checkODataIdentifier", \testCheckODataIdentifier());
+        addTestCase("getPropertyPath", \testGetPropertyPath());
+        addTestCase("joinQueryOptions", \testJoinQueryOptions());
+        addTestCase("formatODataValue and getArgValue", \testFormatAndArgValues());
+        addTestCase("getOrClause", \testGetOrClause());
+        addTestCase("processExpressionArg", \testProcessExpressionArg());
+        addTestCase("makeQueryOptions", \testMakeQueryOptions());
+        addTestCase("BcCompanyDataProvider::getCompanyId", \testBcCompanyGetCompanyId());
+        addTestCase("BcRestDataProvider and CdsRestDataProvider deregisterChild", \testDeregisterChild());
+
+        set_return_value(main());
+    }
+
+    private TestODataRecordIterator makeIter(*hash<ODataRecordInfo> info) {
+        return new TestODataRecordIterator(stub_rest, info ?? sample_info);
+    }
+
+    private testQueryMakeOp() {
+        hash<QueryOperatorInfo> op_eq = query_make_op(QUERY_OP_EQ, "Acme");
+        assertEq(QUERY_OP_EQ, op_eq.op);
+        assertEq("Acme", op_eq.arg);
+
+        hash<QueryOperatorInfo> op_gt = query_make_op(QUERY_OP_GT, 42);
+        assertEq(QUERY_OP_GT, op_gt.op);
+        assertEq(42, op_gt.arg);
+
+        list<hash<auto>> or_args = ({"name": "A"}, {"name": "B"});
+        hash<QueryOperatorInfo> op_or = query_make_op(QUERY_OP_OR, or_args);
+        assertEq(QUERY_OP_OR, op_or.op);
+        assertEq(or_args, op_or.arg);
+
+        hash<QueryOperatorInfo> op_nothing = query_make_op(QUERY_OP_NOT, NOTHING);
+        assertEq(QUERY_OP_NOT, op_nothing.op);
+        assertEq(NOTHING, op_nothing.arg);
+    }
+
+    private testSearchAcceptsForeignPath() {
+        TestODataEntityDataProvider dp(stub_rest, "accounts");
+        # Multi-segment paths always name a related entity field and are accepted
+        assertTrue(dp.searchAcceptsForeignPath(("primarycontactid", "fullname")));
+        assertTrue(dp.searchAcceptsForeignPath(("order", "customer", "email")));
+        # Single-segment path delegates to searchAcceptsForeignField()
+        assertFalse(dp.searchAcceptsForeignPath(("name",)));
+
+        TestODataEntityDataProvider dp_custom(stub_rest, "accounts", {"custom_lookup": True});
+        assertTrue(dp_custom.searchAcceptsForeignPath(("custom_lookup",)));
+        assertFalse(dp_custom.searchAcceptsForeignPath(("other_field",)));
+        assertTrue(dp_custom.searchAcceptsForeignPath(("other_field", "sub")));
+    }
+
+    private testCheckODataStringValue() {
+        assertEq("hello", AbstractODataRecordIterator::checkODataStringValue("hello"));
+        assertEq("café 日本語", AbstractODataRecordIterator::checkODataStringValue("café 日本語"));
+
+        # Non-UTF-8 valid string is converted to UTF-8
+        string latin1 = convert_encoding("café", "ISO-8859-1");
+        assertEq("ISO-8859-1", latin1.encoding());
+        string utf8 = AbstractODataRecordIterator::checkODataStringValue(latin1);
+        assertEq("UTF-8", utf8.encoding());
+        assertEq("café", utf8);
+
+        # NUL character is rejected
+        assertThrows("VALUE-ERROR", "NUL", \AbstractODataRecordIterator::checkODataStringValue(),
+            ("abc" + chr(0) + "def",));
+
+        # Invalid UTF-8 bytes are rejected
+        string bad_utf8 = binary_to_string(<fffe>, "UTF-8");
+        assertThrows("VALUE-ERROR", "encoding", \AbstractODataRecordIterator::checkODataStringValue(), (bad_utf8,));
+    }
+
+    private testCheckODataIdentifier() {
+        assertNothing(AbstractODataRecordIterator::checkODataIdentifier("name", "COLUMN-ERROR", "column"));
+        assertNothing(AbstractODataRecordIterator::checkODataIdentifier("_account_id_2", "COLUMN-ERROR", "column"));
+        assertNothing(AbstractODataRecordIterator::checkODataIdentifier("A", "WHERE-ERROR", "field"));
+
+        # Invalid identifiers raise the caller-specified error code with the "what" label
+        foreach string bad in (("", "123abc", "a.b", "a/b", "a b", "a-b", "a;drop")) {
+            assertThrows("CUSTOM-ERR", "myprop", \AbstractODataRecordIterator::checkODataIdentifier(),
+                (bad, "CUSTOM-ERR", "myprop"));
+        }
+
+        # NUL character raises VALUE-ERROR before identifier regex
+        assertThrows("VALUE-ERROR", "NUL", \AbstractODataRecordIterator::checkODataIdentifier(),
+            ("a" + chr(0) + "b", "CUSTOM-ERR", "myprop"));
+    }
+
+    private testGetPropertyPath() {
+        assertEq("fullname", AbstractODataRecordIterator::getPropertyPath("fullname"));
+        assertEq("primarycontactid/fullname",
+            AbstractODataRecordIterator::getPropertyPath("primarycontactid.fullname"));
+        assertEq("a/b/c", AbstractODataRecordIterator::getPropertyPath("a.b.c"));
+        # Explicit field_path takes precedence over parsing field
+        assertEq("order/customer/id",
+            AbstractODataRecordIterator::getPropertyPath("ignored", ("order", "customer", "id")));
+
+        # Negative cases: invalid segments and NUL characters
+        assertThrows("WHERE-ERROR", "cannot name", \AbstractODataRecordIterator::getPropertyPath(), ("a.1bad",));
+        assertThrows("WHERE-ERROR", "cannot name", \AbstractODataRecordIterator::getPropertyPath(), ("a/b",));
+        assertThrows("WHERE-ERROR", "cannot name", \AbstractODataRecordIterator::getPropertyPath(),
+            ("ok", ("valid", "bad-seg")));
+        assertThrows("VALUE-ERROR", "NUL", \AbstractODataRecordIterator::getPropertyPath(), ("a" + chr(0) + "b",));
+        assertThrows("VALUE-ERROR", "NUL", \AbstractODataRecordIterator::getPropertyPath(),
+            ("ok", ("valid", "x" + chr(0))));
+    }
+
+    private testJoinQueryOptions() {
+        assertEq(NOTHING, AbstractODataRecordIterator::joinQueryOptions({}));
+        assertEq("$top=10", AbstractODataRecordIterator::joinQueryOptions({"$top": "10"}));
+        assertEq("$select=id,name&$filter=name eq 'A&B'&$top=5",
+            AbstractODataRecordIterator::joinQueryOptions({
+                "$select": "id,name",
+                "$filter": "name eq 'A&B'",
+                "$top": "5",
+            }));
+    }
+
+    private testFormatAndArgValues() {
+        TestODataRecordIterator it = makeIter();
+
+        # String field (including quote doubling and numeric coercion)
+        assertEq("'O''Brien'", it.formatODataValue("name", "O'Brien"));
+        assertEq("'42'", it.formatODataValue("name", 42));
+        assertEq("'1.5'", it.formatODataValue("name", 1.5));
+        assertThrows("VALUE-ERROR", "string field", \it.formatODataValue(), ("name", True));
+
+        # Integer field
+        assertEq("7", it.formatODataValue("age", 7));
+        assertEq("1", it.formatODataValue("age", True));
+        assertEq("0", it.formatODataValue("age", False));
+        assertEq("99", it.formatODataValue("age", "99"));
+        assertThrows("VALUE-ERROR", "not an integer", \it.formatODataValue(), ("age", "12.5"));
+
+        # Float field (including special values)
+        assertEq("3.25", it.formatODataValue("balance", 3.25));
+        assertEq("NaN", it.formatODataValue("balance", @nan@));
+        assertEq("INF", it.formatODataValue("balance", @inf@));
+        assertEq("-INF", it.formatODataValue("balance", -@inf@));
+        assertThrows("VALUE-ERROR", "not a number", \it.formatODataValue(), ("balance", "abc"));
+
+        # Boolean field
+        assertEq("true", it.formatODataValue("active", True));
+        assertEq("false", it.formatODataValue("active", "false"));
+        assertEq("true", it.formatODataValue("active", "1"));
+        assertThrows("VALUE-ERROR", "not a boolean", \it.formatODataValue(), ("active", "maybe"));
+
+        # GUID field
+        string guid = "11111111-2222-3333-4444-555555555555";
+        assertEq(guid, it.formatODataValue("accountid", guid));
+        assertThrows("VALUE-ERROR", "not a GUID", \it.formatODataValue(), ("accountid", "not-a-guid"));
+
+        # DateTime field (UTC conversion and ISO string)
+        assertEq("2026-01-02T03:04:05Z", it.formatODataValue("createdon", 2026-01-02T03:04:05Z));
+        assertEq("2026-01-02", it.formatODataValue("createdon", "2026-01-02"));
+        assertThrows("VALUE-ERROR", "relative date", \it.formatODataValue(), ("createdon", 1D));
+        assertThrows("VALUE-ERROR", "not a date", \it.formatODataValue(), ("createdon", "yesterday"));
+
+        # Binary field
+        assertEq("binary'AQID'", it.formatODataValue("payload", <010203>));
+
+        # Null / nothing / field reference / untyped fallback via getArgValue()
+        assertEq("null", it.getArgValue("name", NOTHING));
+        assertEq("null", it.getArgValue("age", NULL));
+        assertEq("'Acme'", it.getArgValue("name", "Acme"));
+        assertEq("123", it.getArgValue("unknown_field", 123));
+        assertEq("true", it.getArgValue("unknown_field", True));
+        assertEq("primarycontactid/fullname", it.getArgValue("name",
+            <DataProviderFieldReference>{"field": "primarycontactid.fullname"}));
+        assertThrows("VALUE-ERROR", "hash", \it.getArgValue(), ("name", {"k": "v"}));
+        assertThrows("VALUE-ERROR", "list", \it.getArgValue(), ("name", (1, 2)));
+    }
+
+    private testGetOrClause() {
+        TestODataRecordIterator it = makeIter();
+
+        assertEq("", it.getOrClause(()));
+        assertEq("(active eq true)", it.getOrClause(({"active": True},)));
+        assertEq("(name eq 'Alice' or age gt 30)",
+            it.getOrClause(({"name": "Alice"}, {"age": query_make_op(QUERY_OP_GT, 30)})));
+
+        # Invalid operator inside arglist raises WHERE-ERROR
+        assertThrows("WHERE-ERROR", "unknown operator", \it.getOrClause(),
+            (({"name": {"op": "no_such_op", "arg": "x"}},),));
+    }
+
+    private testProcessExpressionArg() {
+        TestODataRecordIterator it = makeIter();
+
+        # Simple comparison
+        hash<DataProviderExpression> eq_exp = <DataProviderExpression>{
+            "exp": DP_SEARCH_OP_EQ,
+            "args": (<DataProviderFieldReference>{"field": "name"}, "O'Brien"),
+        };
+        assertEq("name eq 'O''Brien'", it.processExpressionArg(eq_exp));
+
+        # Comparison with dotted navigation property path
+        hash<DataProviderExpression> nav_exp = <DataProviderExpression>{
+            "exp": DP_SEARCH_OP_GT,
+            "args": (<DataProviderFieldReference>{"field": "primarycontactid.age"}, 21),
+        };
+        assertEq("primarycontactid/age gt 21", it.processExpressionArg(nav_exp));
+
+        # Logical AND / OR / NOT
+        hash<DataProviderExpression> and_exp = <DataProviderExpression>{
+            "exp": DP_OP_AND,
+            "args": (
+                eq_exp,
+                <DataProviderExpression>{
+                    "exp": DP_OP_OR,
+                    "args": (
+                        <DataProviderExpression>{
+                            "exp": DP_SEARCH_OP_GE,
+                            "args": (<DataProviderFieldReference>{"field": "age"}, 18),
+                        },
+                        <DataProviderExpression>{
+                            "exp": DP_SEARCH_OP_NOT,
+                            "args": (
+                                <DataProviderExpression>{
+                                    "exp": DP_SEARCH_OP_EQ,
+                                    "args": (<DataProviderFieldReference>{"field": "active"}, False),
+                                },
+                            ),
+                        },
+                    ),
+                },
+            ),
+        };
+        assertEq("(name eq 'O''Brien' and (age ge 18 or not (active eq false)))",
+            it.processExpressionArg(and_exp));
+
+        # Negative cases
+        assertThrows("WHERE-ERROR", "unknown operator", \it.processExpressionArg(), (
+            <DataProviderExpression>{"exp": "unknown_op", "args": ()},
+        ));
+        assertThrows("WHERE-ERROR", "NOT operator", \it.processExpressionArg(), (
+            <DataProviderExpression>{"exp": DP_SEARCH_OP_NOT, "args": ("not-an-exp",)},
+        ));
+        assertThrows("WHERE-ERROR", "field reference", \it.processExpressionArg(), (
+            <DataProviderExpression>{"exp": DP_SEARCH_OP_EQ, "args": ("not-a-field-ref", 1)},
+        ));
+    }
+
+    private testMakeQueryOptions() {
+        TestODataRecordIterator it = makeIter();
+
+        # Empty inputs
+        assertEq({}, it.makeQueryOptions());
+
+        # Legacy where_cond + columns + orderby + orderby_desc + limit
+        hash<string, string> opts = it.makeQueryOptions(
+            {"name": "Acme", "age": query_make_op(QUERY_OP_GE, 10)},
+            {"columns": ("accountid", "name"), "orderby": ("name", "age"), "orderby_desc": True, "limit": 25},
+        );
+        assertEq("accountid,name", opts."$select");
+        assertEq("name eq 'Acme' and age ge 10", opts."$filter");
+        assertEq("name desc,age desc", opts."$orderby");
+        assertEq("25", opts."$top");
+        assertFalse(exists opts."$apply");
+
+        # DataProviderExpression where_cond
+        hash<string, string> exp_opts = it.makeQueryOptions(
+            <DataProviderExpression>{
+                "exp": DP_SEARCH_OP_EQ,
+                "args": (<DataProviderFieldReference>{"field": "active"}, True),
+            },
+            {"orderby": "name"},
+        );
+        assertEq("active eq true", exp_opts."$filter");
+        assertEq("name", exp_opts."$orderby");
+
+        # groupby without where_cond
+        hash<string, string> gb_only = it.makeQueryOptions(NOTHING, {"groupby": ("name", "active")});
+        assertEq("groupby((name,active))", gb_only."$apply");
+        assertFalse(exists gb_only."$filter");
+
+        # groupby with where_cond moves $filter inside $apply
+        hash<string, string> gb_filter = it.makeQueryOptions({"active": True}, {"groupby": "name"});
+        assertEq("filter(active eq true)/groupby((name))", gb_filter."$apply");
+        assertFalse(exists gb_filter."$filter");
+
+        # Negative cases
+        assertThrows("COLUMN-ERROR", "unknown", \it.makeQueryOptions(), (NOTHING, {"orderby": "nonexistent_col"}));
+        assertThrows("COLUMN-ERROR", "cannot process column", \it.makeQueryOptions(), (NOTHING, {"columns": (123,)}));
+        assertThrows("COLUMN-ERROR", "cannot be named", \it.makeQueryOptions(), (NOTHING, {"columns": ("bad-col",)}));
+    }
+
+    private testBcCompanyGetCompanyId() {
+        BcCompanyDataProvider company(stub_rest, "company-guid-999", "Contoso Ltd");
+        assertEq("company-guid-999", company.getCompanyId());
+        assertEq("Contoso Ltd", company.getName());
+    }
+
+    private testDeregisterChild() {
+        string bc_name = "__test_bc_dyn_child_123__";
+        string cds_name = "__test_cds_dyn_child_123__";
+        code gen = AbstractDataProvider sub (string name, AbstractConnection conn) {
+            throw "NOT-CALLED", "generator should not be invoked";
+        };
+
+        on_exit {
+            # Ensure process-wide registries are always left clean
+            BcRestDataProvider::deregisterChild(bc_name, "owner-a");
+            BcRestDataProvider::deregisterChild(bc_name, "owner-cleanup");
+            CdsRestDataProvider::deregisterChild(cds_name, "owner-a");
+            CdsRestDataProvider::deregisterChild(cds_name, "owner-cleanup");
+        }
+
+        # BcRestDataProvider::deregisterChild
+        assertFalse(BcRestDataProvider::deregisterChild(bc_name, "owner-a"));
+        BcRestDataProvider::registerChild(bc_name, gen, "owner-a");
+        assertFalse(BcRestDataProvider::deregisterChild(bc_name, "owner-b"));
+        assertTrue(BcRestDataProvider::deregisterChild(bc_name, "owner-a"));
+        assertFalse(BcRestDataProvider::deregisterChild(bc_name, "owner-a"));
+
+        # Unowned registration cannot be deregistered with an arbitrary owner
+        BcRestDataProvider::registerChild(bc_name, gen);
+        assertFalse(BcRestDataProvider::deregisterChild(bc_name, "owner-a"));
+        BcRestDataProvider::registerChild(bc_name, gen, "owner-cleanup");
+        assertTrue(BcRestDataProvider::deregisterChild(bc_name, "owner-cleanup"));
+
+        # CdsRestDataProvider::deregisterChild
+        assertFalse(CdsRestDataProvider::deregisterChild(cds_name, "owner-a"));
+        CdsRestDataProvider::registerChild(cds_name, gen, "owner-a");
+        assertFalse(CdsRestDataProvider::deregisterChild(cds_name, "owner-b"));
+        assertTrue(CdsRestDataProvider::deregisterChild(cds_name, "owner-a"));
+        assertFalse(CdsRestDataProvider::deregisterChild(cds_name, "owner-a"));
+
+        # Unowned registration cannot be deregistered with an arbitrary owner
+        CdsRestDataProvider::registerChild(cds_name, gen);
+        assertFalse(CdsRestDataProvider::deregisterChild(cds_name, "owner-a"));
+        CdsRestDataProvider::registerChild(cds_name, gen, "owner-cleanup");
+        assertTrue(CdsRestDataProvider::deregisterChild(cds_name, "owner-cleanup"));
+    }
+}

@@ -403,15 +403,16 @@ public class OpenSearchIndexTableDataProvider inherits OpenSearchDataProviderBas
         return new OpenSearchRecordIterator(rest, name, index, record_type, where_cond, search_options);
     }
 
-    #! Updates a single document in the index
-    /** @param set the hash of field data to set
-        @param where_cond a hash for identifying the record(s) to be updated
-        @param search_options the search options (see \c SearchOptions) after processing by validateSearchOptions()
+    #! Updates a single document by ID
+    /** @param set partial document containing the fields to change
+        @param where_cond must contain only <tt>_id</tt>, a nonempty string
+        @param search_options recognized options are sent as query parameters
 
-        @return the number of records updated
+        @return 1 on success
 
-        @note this API will commit the row to the database unless the datasource was already in a transaction before
-        this call
+        @throw OPENSEARCH-UPDATE-ERROR the condition does not identify a document by ID alone
+        @throw PATH-ERROR the document ID is <tt>.</tt> or <tt>..</tt>
+        @throw INVALID-DOCUMENT-FIELD the partial document supplies an ID or read-only metadata
     */
     private int updateRecordsImpl(hash<auto> set, *hash<auto> where_cond, *hash<auto> search_options) {
         hash<auto> prep = SearchIndexBulkUtil::prepareDocumentRecord(set);
@@ -425,14 +426,14 @@ public class OpenSearchIndexTableDataProvider inherits OpenSearchDataProviderBas
         return 1;
     }
 
-    /**
-        @param where_cond a hash for identifying the record(s) to be deleted; can only contain the \c "_id" field
-        @param search_options the search options (see \c SearchOptions) after processing by validateSearchOptions();
-        ignored for this API call
+    #! Deletes a single document by ID
+    /** @param where_cond must contain only <tt>_id</tt>, a nonempty string
+        @param search_options recognized options are sent as query parameters
 
-        @return the number of records deleted
+        @return 1 on success
 
-        @throw INVALID-OPERATION the data provider does not support record updating
+        @throw OPENSEARCH-DELETE-ERROR the condition does not identify a document by ID alone
+        @throw PATH-ERROR the document ID is <tt>.</tt> or <tt>..</tt>
     */
     private int deleteRecordsImpl(*hash<auto> where_cond, *hash<auto> search_options) {
         # NOTE: this call will throw an exception if the delete operation fails
@@ -441,14 +442,15 @@ public class OpenSearchIndexTableDataProvider inherits OpenSearchDataProviderBas
         return 1;
     }
 
-    #! Writes the given record to the data provider
-    /** @param rec a hash representing a single input record
-        @param create_options the create options (see \c CreateOptions) after processing by validateCreateOptions()
+    #! Writes a single document to the index
+    /** @param rec document fields and an optional <tt>_id</tt>. The server assigns an ID if none is supplied.
+        @param create_options with an explicit ID, set <tt>op_type</tt> to <tt>index</tt> to allow replacement
 
-        @return the data written to the data provider plus any output (returning) variables
+        @return the document fields with the resulting <tt>_id</tt>
 
-        @note this API will commit the row to the database unless the datasource was already in a transaction before
-        this call
+        @throw INVALID-DOCUMENT-FIELD the record contains read-only metadata
+        @throw DUPLICATE-RECORD the server returns HTTP 409 for an explicit ID when replacement is disabled
+        @throw PATH-ERROR the supplied ID is empty, <tt>.</tt> or <tt>..</tt>
     */
     private *hash<auto> createRecordImpl(hash<auto> rec, *hash<auto> create_options) {
         hash<auto> prep = SearchIndexBulkUtil::prepareDocumentRecord(rec);

@@ -345,19 +345,20 @@ string str = foldl $1 + ", " + $2, (map $1.desc, get_iterator(), $1.type == Exte
     @subsection pre_increment_operator Pre-Increment Operator (++)
 
     @par Synopsis
-    Increments an lvalue and returns the incremented value; only works on integer and floating-point values.
+    Increments an lvalue and returns the incremented value; works on integer, floating-point, and arbitrary-precision numeric values.
 
     @par Syntax
     <tt>++</tt><em>lvalue</em>
 
     @par Return Type
-    @ref int_type "int" or @ref float_type "float"
+    @ref int_type "int", @ref float_type "float", or @ref number_type "number"
 
     @par Example
     @code{.py} ++i;@endcode
 
-    <b>Arguments Processed by ++ (pre-increement)</b>
+    <b>Arguments Processed by ++ (pre-increment)</b>
     |!Argument|!Processing
+    |@ref number|increments \a lvalue and returns the result
     |@ref float|increments \a lvalue and returns the result
     |@ref integer (or any other type)|First converts the value of \a lvalue to an integer if necessary, then increments \a lvalue and returns the result
 
@@ -367,7 +368,7 @@ string str = foldl $1 + ", " + $2, (map $1.desc, get_iterator(), $1.type == Exte
     @subsection post_increment_operator Integer Post-Increment Operator (++)
 
     @par Synopsis
-    Increments an integer or floating-point lvalue and returns the value before the increment; if the \a lvalue is neither a floating-point value or an integer, it will be converted to an integer
+    Increments an integer, floating-point, or arbitrary-precision numeric lvalue and returns the value before the increment; if the \a lvalue is none of those types, it will be converted to an integer.
 
     @par Syntax
     <em>lvalue</em><tt>++</tt>
@@ -380,6 +381,7 @@ string str = foldl $1 + ", " + $2, (map $1.desc, get_iterator(), $1.type == Exte
 
     <b>Arguments Processed by ++ (post-increment)</b>
     |!Argument|!Processing
+    |@ref number|saves the value of the \a lvalue as the result, then increments \a lvalue, then returns the saved original value of \a lvalue
     |@ref float|saves the value of the \a lvalue as the result, then increments \a lvalue, then returns the saved original value of \a lvalue
     |@ref integer (or any other type)|saves the value of the \a lvalue as the result, then converts the value of \a lvalue to an integer if necessary and increments it, then returns the saved original value of \a lvalue
 
@@ -389,21 +391,22 @@ string str = foldl $1 + ", " + $2, (map $1.desc, get_iterator(), $1.type == Exte
     @subsection pre_decrement_operator Integer Pre-Decrement Operator (--)
 
     @par Synopsis
-    Decrements an lvalue and returns the incremented value; only works on integer and floating-point values.
+    Decrements an lvalue and returns the decremented value; works on integer, floating-point, and arbitrary-precision numeric values.
 
     @par Syntax
     <tt>--</tt><em>lvalue</em>
 
     @par Return Type
-    @ref int_type "int" or @ref float_type "float"
+    @ref int_type "int", @ref float_type "float", or @ref number_type "number"
 
     @par Example
     @code{.py} --i;@endcode
 
     <b>Arguments Processed by -- (pre-decrement)</b>
     |!Argument|!Processing
-    |@ref float|increments \a lvalue and returns the result
-    |@ref integer (or any other type)|First converts the value of \a lvalue to an integer if necessary, then increments \a lvalue and returns the result
+    |@ref number|decrements \a lvalue and returns the result
+    |@ref float|decrements \a lvalue and returns the result
+    |@ref integer (or any other type)|First converts the value of \a lvalue to an integer if necessary, then decrements \a lvalue and returns the result
 
     This operator does not throw any exceptions.
 
@@ -411,7 +414,7 @@ string str = foldl $1 + ", " + $2, (map $1.desc, get_iterator(), $1.type == Exte
     @subsection post_decrement_operator Integer Post-Decrement Operator (--)
 
     @par Synopsis
-    Decrements an integer or floating-point lvalue and returns the value before the decrement; if the \a lvalue is neither a floating-point value or an integer, it will be converted to an integer
+    Decrements an integer, floating-point, or arbitrary-precision numeric lvalue and returns the value before the decrement; if the \a lvalue is none of those types, it will be converted to an integer.
 
     @par Syntax
     <em>lvalue</em><tt>--</tt>
@@ -420,10 +423,11 @@ string str = foldl $1 + ", " + $2, (map $1.desc, get_iterator(), $1.type == Exte
     @ref auto_type "auto"
 
     @par Example
-    i--;
+    @code{.py} i--;@endcode
 
     <b>Arguments Processed by -- (post-decrement)</b>
     |!Argument|!Processing
+    |@ref number|saves the value of the \a lvalue as the result, then decrements \a lvalue, then returns the saved original value of \a lvalue
     |@ref float|saves the value of the \a lvalue as the result, then decrements \a lvalue, then returns the saved original value of \a lvalue
     |@ref integer (or any other type)|saves the value of the \a lvalue as the result, then converts the value of \a lvalue to an integer if necessary and decrements it, then returns the saved original value of \a lvalue
 
@@ -472,7 +476,7 @@ list<int> l1 = new list<int>(2);
     |<tt>@ref object_type "object"&lt;</tt><em>@ref qore_classes "class_identifier"</em><tt>&gt;(</tt>[<em>constructor_args, ...</em>]<tt>)</tt>|same as above
     |<tt>@ref hash_type "hash"&lt;</tt><em>@ref hashdecl "hashdecl_identifier"</em><tt>&gt;(</tt>[<em>hash_initializer_arg</em>]<tt>)</tt>|The \a hashdecl_identifier must be an existing declared type-safe hash name or a namespace-prefixed path to an existing type-safe hash; if so, the operator instantiates a hash of this type (see @ref hashdecl_creation for more info).
     |<tt>@ref hash_type "hash"&lt;string, </tt><em>@ref data_type_declarations "type"</em><tt>&gt;(</tt>[<em>hash_initializer_arg</em>]<tt>)</tt>|A value of the declared hash with type-safe key values is instantiated and returned
-    |<tt>@ref list_type "list"&lt;</tt><em>@ref data_type_declarations "type"</em><tt>&gt;(</tt>[<em>list_initializer_args, ...</em>]<tt>)</tt>|A value of the declared list with type-safe key values is instantiated and returned
+    |<tt>@ref list_type "list"&lt;</tt><em>@ref data_type_declarations "type"</em><tt>&gt;(</tt>[<em>list_initializer_args, ...</em>]<tt>)</tt>|A value of the declared list with type-safe element values is instantiated and returned
 
     @note
     - When instantiating a class, see the class's documentation for possible exceptions
@@ -631,7 +635,7 @@ hash nh = remove h.("a", "b", "c");
 string nstr = remove str[1,2,5..7];
 # remove a slice of bytes from a binary object
 binary nbin = remove bin[2..4,10,12];
-# remove a slice from a list (if any of the referenced list elements are objects, they will be deleted as well)
+# remove a slice from a list
 list nlist = remove l[2,5..7,8];
     @endcode
 
@@ -803,7 +807,7 @@ if (!exists error_code)
     @par Example
     @code{.py} a = +b;@endcode
 
-    <b>Arguments Processed by + (unary minus)</b>
+    <b>Arguments Processed by + (unary plus)</b>
     |!Argument|!Processing
     |@ref float|Gives the value of its argument as a @ref float, ex: <tt>+1.1 = 1.1</tt>
     |@ref integer|Gives the value of its argument as an @ref integer, ex: <tt>+1 = 1</tt>
@@ -1029,7 +1033,7 @@ hash h = map {$1 : $1 * 2}, (1, 2, 3), $1 > 1;
 
     @par Synopsis
     Folds an operation on a list from left to right and returns the result. The result of each individual operation is used as the first argument in the foldl expression for the next element in the list. The first operation of the fold is made by executing the fold expression on the first and second elements of the list, from this point onwards, the result of each successive operation is used as the first argument for the next operation, the second argument being the next element in the list.\n<br>
-    If the second argument (\a iterator_expression) is an object inheriting the @ref Qore::AbstractIterator "AbstractIterator" class, the <b><tt>foldl</tt></b> operator iterates the object by calling @ref Qore::AbstractIterator::next() "AbstractIterator::next()", and the implicit arguments <tt>$1</tt> and <tt>$2</tt> in \a expression are the container values returned by @ref Qore::AbstractBidirectionalIterator::getValue() "AbstractBidirectionalIterator::getValue()".\n<br>
+    If the second argument (\a iterator_expression) is an object inheriting the @ref Qore::AbstractIterator "AbstractIterator" class, the <b><tt>foldl</tt></b> operator iterates the object by calling @ref Qore::AbstractIterator::next() "AbstractIterator::next()"; the first value returned by @ref Qore::AbstractIterator::getValue() "AbstractIterator::getValue()" seeds <tt>$1</tt> for the first operation, and on each step <tt>$1</tt> is the previous operation's result (or that first value on the first step) and <tt>$2</tt> is the next value returned by @ref Qore::AbstractIterator::getValue() "AbstractIterator::getValue()".\n<br>
     If there is only one element, then the element is returned as it is, without a conversion, and the <b><tt>foldl</tt></b> expression is not executed; if there is no element, then no value is returned. Convert the result if a certain type is needed: <tt>float(foldl $1 + $2, l) / 2</tt> is a @ref float_type "float" for any list of numbers.\n<br>
     If the \a iterator_expression does not evaluate to a list or an object inheriting @ref Qore::AbstractIterator "AbstractIterator", then the evaluated argument is returned immediately with no processing by the <b><tt>foldl</tt></b> expression.  A slice of a @ref buffer "buffer" that is given directly (<tt>b[0..1]</tt>) is iterated like a slice of a list; an empty one has no element.\n<br>
     If possible, \a iterator_expression is evaluated using @ref op_functional "lazy functional evaluation".
@@ -1041,7 +1045,7 @@ hash h = map {$1 : $1 * 2}, (1, 2, 3), $1 > 1;
     @ref auto_type "auto"
 
     @par Examples
-    The following returns <tt><b>foldl</b></tt> expression returns \c 5
+    The following <tt><b>foldl</b></tt> expression returns \c 5
     @code{.py}
 int result = foldl $1 - $2, (10, 4, 1);
     @endcode
@@ -1064,7 +1068,7 @@ string str = foldl $1 + ", " + $2, list;
 
     @par Synopsis
     Folds an operation on a list from right to left and returns the result. The result of each individual operation is used as the first argument in the foldr expression for the next element in the list in reverse order. The first operation of the right fold is made by executing the fold expression on the last and penultimate elements of the list, from this point onwards, the result of each successive operation is used as the first argument for the next operation, the second argument being the next element in the list in reverse order.\n<br>
-    If the second argument (\a iterator_expression) is an object inheriting the @ref Qore::AbstractBidirectionalIterator "AbstractBidirectionalIterator" class, the <b><tt>foldr</tt></b> operator iterates the object by calling @ref Qore::AbstractBidirectionalIterator::prev() "AbstractBidirectionalIterator::prev()", and the implicit arguments <tt>$1</tt> and <tt>$2</tt> in \a expression are the container values returned by @ref Qore::AbstractBidirectionalIterator::getValue() "AbstractBidirectionalIterator::getValue()".\n<br>
+    If the second argument (\a iterator_expression) is an object inheriting the @ref Qore::AbstractBidirectionalIterator "AbstractBidirectionalIterator" class, the <b><tt>foldr</tt></b> operator iterates the object by calling @ref Qore::AbstractBidirectionalIterator::prev() "AbstractBidirectionalIterator::prev()"; the first value returned by @ref Qore::AbstractBidirectionalIterator::getValue() "AbstractBidirectionalIterator::getValue()" (from the end of the iterator) seeds <tt>$1</tt> for the first operation, and on each step <tt>$1</tt> is the previous operation's result (or that first value on the first step) and <tt>$2</tt> is the next value returned by @ref Qore::AbstractBidirectionalIterator::getValue() "AbstractBidirectionalIterator::getValue()".\n<br>
     If there is only one element, then the element is returned as it is, without a conversion, and the <b><tt>foldr</tt></b> expression is not executed; if there is no element, then no value is returned. Convert the result if a certain type is needed: <tt>float(foldr $1 + $2, l) / 2</tt> is a @ref float_type "float" for any list of numbers.\n<br>
     If the \a iterator_expression does not evaluate to a list or an object inheriting @ref Qore::AbstractBidirectionalIterator "AbstractBidirectionalIterator", then the evaluated argument is returned immediately with no processing by the <b><tt>foldr</tt></b> expression.\n<br>
     If possible, \a iterator_expression is evaluated using @ref op_functional "lazy functional evaluation".
@@ -1114,11 +1118,11 @@ list evens = select (1, 2, 3, 4, 5, 6), !($1 % 2);
     <b>Arguments Processed by select</b>
     |!Argument|!Processing
     |\a iterator_expression|The list to process or an object inheriting @ref Qore::AbstractIterator "AbstractIterator"
-    |\a expression|The expression will be evaluated on each element of the list, the implicit argument <tt>$1</tt> represents current element of the list (or the iterator object itself when \a iterator_expression is an object inheriting @ref Qore::AbstractIterator "AbstractIterator"); only if the expression evaluates to @ref True "True" will the element appear in the result list
+    |\a expression|The expression will be evaluated on each element of the list, the implicit argument <tt>$1</tt> represents the current element of the list (or the value returned by @ref Qore::AbstractIterator::getValue() "AbstractIterator::getValue()" when \a iterator_expression is an object inheriting @ref Qore::AbstractIterator "AbstractIterator"); only if the expression evaluates to @ref True "True" will the element appear in the result list
 
     This operator does not throw any exceptions (however note that exceptions could be thrown by the expression executed by this operator).
 
-    @since %Qore 0.8.6.2 the map operator when used with an @ref Qore::AbstractIterator "AbstractIterator" object instantiates the value returned by @ref Qore::AbstractIterator::getValue() "AbstractIterator::getValue()" instead of the iterator itself
+    @since %Qore 0.8.6.2 the select operator when used with an @ref Qore::AbstractIterator "AbstractIterator" object instantiates the value returned by @ref Qore::AbstractIterator::getValue() "AbstractIterator::getValue()" instead of the iterator itself
 
     @note the <b><tt>select</tt></b> operator supports @ref op_functional "lazy functional evaluation" of itself and also of the \a iterator_expression
 
@@ -1468,7 +1472,7 @@ foreach string key in (keys hash)
     |@ref number_type "number"|Gives the result of multiplying its arguments; @ref integer "ints" and @ref float "floats" are converted to @ref number "numbers" if at least one of the arguments is a @ref number "number"
     |@ref float_type "float"|Gives the result of multiplying its arguments; @ref integer "ints" are converted to @ref float "floats" if at least one of the arguments is a @ref float "float"
     |@ref int_type "int"|Gives the result of multiplying its arguments
-    |any other type|Converts argument to a @ref number "number" and performs the multiplication
+    |any other type|Returns @ref nothing
 
     @anchor relative_date_multiplication
     @par Multiplying a Relative Date
@@ -1581,6 +1585,7 @@ foreach string key in (keys hash)
     |@ref float_type "float"|Gives the result of adding its arguments
     |@ref int_type "int"|Gives the result of adding its arguments
     |@ref hash_type "hash"|Gives the result of concatenating/merging its arguments. Any common keys will be overwritten by the values in the second hash (\a expression2)
+    |@ref binary_type "binary"|Gives the result of concatenating two @ref binary "binary" arguments
 
     With a @ref date_type "date" argument, a number added to the date is a number of seconds.
 
@@ -1895,8 +1900,8 @@ if (x != y)
     |@ref int_type "int"|If \a expression1 is not equal to \a expression2, returns @ref True "True", otherwise @ref False "False"
     |@ref char_type "char"|A char is compared as an @ref int_type "int" with its code point, also with a @ref bool_type "bool" (<tt>c'a' != True</tt> is @ref True "True")
     |@ref date_type "date"|If \a expression1 is not equal to \a expression2, returns @ref True "True", otherwise @ref False "False"
-    |@ref list_type "list"|If each element in the each list where order is relevant satisfies this operator, the operator returns @ref True "True", otherwise it returns @ref False "False"
-    |@ref hash_type "hash"|If the hashes have different keys or the value of each equal key in each hash satisfies this operator, the operator returns @ref True "True", otherwise it returns @ref False "False"
+    |@ref list_type "list"|If the lists have different sizes or any element at the same position satisfies this operator, the operator returns @ref True "True", otherwise it returns @ref False "False"
+    |@ref hash_type "hash"|If the hashes have different keys or the value of any equal key in each hash satisfies this operator, the operator returns @ref True "True", otherwise it returns @ref False "False"
     |@ref binary_type "binary"|If \a expression1's memory contents or size are not equal to \a expression2's, then returns @ref True "True", otherwise @ref False "False"
     |@ref object_type "object"|If \a expression1 is not a reference to the same object as \a expression2, then returns @ref True "True", otherwise @ref False "False"
     |@ref null|If either expressions is not @ref null, returns @ref True "True", otherwise returns @ref False "False"
@@ -2089,7 +2094,8 @@ if (url =~ m{https?://[\w.]+/\w+})
     See @ref qore_regex for more information about regular expression support in %Qore.
 
     @par Syntax
-    \a expression <tt>!~ [m]/</tt><em>regex</em><tt>/[isxmu]</tt>
+    \a expression <tt>!~ [m]/</tt><em>regex</em><tt>/[isxmuU]</tt><br>
+    \a expression <tt>!~ m{</tt><em>regex</em><tt>}[isxmuU]</tt>
 
     @par Return Type
     @ref bool_type "bool"
@@ -2155,7 +2161,7 @@ str =~ s{http://old\.example\.com}{https://new.example.com}g;
     \a string <tt>=~ x{</tt><em>regex_with_patterns</em><tt>}[isxmugU]</tt>
 
     @par Return Type
-    @ref list_type "list" or @ref nothing (if the \a lvalue does not hold a string or if the pattern is not matched)
+    @ref list_type "list" or @ref nothing (if the pattern is not matched)
 
     @par Example
     @code{.py}
@@ -2346,7 +2352,7 @@ if (x || y)
 
     <b>Arguments Processed by ??</b>
     |!Argument|!Processing
-    |All|If \a expression1 is evaluated to be @ref nothing or @ref null then the \a expession2 is evaluated and returned. Otherwise the value of \a expression1 is returned.
+    |All|If \a expression1 is evaluated to be @ref nothing or @ref null then the \a expression2 is evaluated and returned. Otherwise the value of \a expression1 is returned.
 
     This operator does not throw any exceptions.
 
@@ -2377,7 +2383,7 @@ if (x || y)
 
     <b>Arguments Processed by ?* and ?:</b>
     |!Argument|!Processing
-    |All|If \a expression1 is evaluated to be @ref False "False" then the \a expession2 is evaluated and returned. Otherwise the value of \a expression1 is returned.
+    |All|If \a expression1 is evaluated to be @ref False "False" then the \a expression2 is evaluated and returned. Otherwise the value of \a expression1 is returned.
 
     This operator does not throw any exceptions.
 
@@ -2422,7 +2428,7 @@ if (x || y)
 
     <b>Arguments Processed by unshift</b>
     |!Argument|!Processing
-    |All|Inserts the value of \a expression as the first element in the list given by \a lvalue. All other elements in the list are moved forward. If \a expression evaluates to a list, this list will be appended as the last element of \a lvalue. To concatenate lists, use the @ref plus_operator "plus operator".
+    |All|Inserts the value of \a expression as the first element in the list given by \a lvalue. All other elements in the list are moved forward. If \a expression evaluates to a list, this list will be inserted as the first element of \a lvalue. To concatenate lists, use the @ref plus_operator "plus operator".
 
     <hr>
     @subsection push Push Operator (push)
@@ -2497,7 +2503,7 @@ if (x || y)
     |\a lvalue (@ref list_type "list", @ref string_type "string", or @ref binary_type "binary")|If the \a lvalue is a list, list elements are processed, if it is a string, characters in the string are processed, and for binary data, bytes are processed. For any other data type, no action is taken.
     |\a offset_expression|The start element/character/byte position for removing elements/characters/bytes from the list, string, or binary data; if this value is negative, it gives the element offset from the end of the data
     |\a length_expression|The number of elements/characters/bytes to remove. If this expression is not present, then all elements/characters/bytes from the offset to the end of the list/string/binary data are removed. If this expression is present and evaluates to 0 or to no value, no characters/elements/byte are removed (the literal @ref nothing without a substitution is the same as no expression); if this value is negative, then it gives an offset from the end of the data (ie -2 means remove all elements/characters/bytes up to but not including the last two)
-    |\a substitution_expression|For list extract, an optional element or list to substitute for the removed elements; if this expression is present and has no value, @ref nothing is the element, which a list whose value type does not accept it refuses (to insert a list in a single element's position, make sure that the list to be inserted is the first and only element of another list used as the argument in this position; in other words, pass a list within a single-element list). For string splice, an optional string to substitute for the removed characters.  For binary splice, string or binary data to substitute for any removed bytes.
+    |\a substitution_expression|For list extract, an optional element or list to substitute for the removed elements; if this expression is present and has no value, @ref nothing is the element, which a list whose value type does not accept it refuses (to insert a list in a single element's position, make sure that the list to be inserted is the first and only element of another list used as the argument in this position; in other words, pass a list within a single-element list). For string extract, an optional string to substitute for the removed characters.  For binary extract, string or binary data to substitute for any removed bytes.
 
     <hr>
     @subsection assignment_operator Assignment Operator (=)
@@ -2882,7 +2888,7 @@ if (x || y)
     <b>Arguments Processed by +=</b>
     |!Argument|!Processing
     |\a lvalue (@ref list_type "list")|the expression will be evaluated and concatenated to the \a lvalue. If \a expression is a list, the lists will be concatenated, to ensure adding a single element to a list, use the @ref push "push operator"
-    |\a lvalue (@ref hash_type "hash" or (@ref object_type "object")|the \a expression will be evaluated, and, if it is a hash or object, then it's members will be added to the \a lvalue, any duplicate elements in the \a lvalue will be overridden by elements in the \a expression.
+    |\a lvalue (@ref hash_type "hash" or @ref object_type "object")|the \a expression will be evaluated, and, if it is a hash or object, then its members will be added to the \a lvalue, any duplicate elements in the \a lvalue will be overridden by elements in the \a expression.
     |\a lvalue (@ref string_type "string")|the \a expression will be evaluated and converted to a string if necessary and concatenated to the \a lvalue.
     |\a lvalue (@ref char "char")|the \a lvalue is processed as a one-character string: it is assigned the string that concatenates the \a lvalue and the \a expression converted to a string (see @ref char_plus); a \c char lvalue cannot hold the string, so the operator is a parse error with an lvalue declared as \c char
     |\a lvalue (@ref number_type "number")|the \a expression will be evaluated and converted to a number if necessary and added to the \a lvalue.
@@ -2944,8 +2950,8 @@ if (x || y)
     |\a lvalue (@ref number_type "number")|the \a expression will be evaluated and converted to a number if necessary and subtracted from the \a lvalue
     |\a lvalue (@ref float_type "float")|the \a expression will be evaluated and converted to a float if necessary and subtracted from the \a lvalue
     |\a lvalue (@ref date_type "date")|the \a expression will be evaluated and converted to a date if necessary and subtracted from the \a lvalue. A @ref timeout_type "timeout" or \c *timeout counts milliseconds. An ordinary integer counts seconds. \c INVALID-DATE is raised if the result is out of range (see @ref minus_operator "-")
-    |\a lvalue (@ref hash_type "hash" or (@ref object_type "object"), \a expression (@ref string_type "string")|the hash key represented by \a expression will be removed from the \a lvalue
-    |\a lvalue (@ref hash_type "hash" or (@ref object_type "object"), \a expression (@ref list_type "list")|each element in the list will be converted to a string (if necessary) and the key represented by each string will be removed from the hash or object
+    |\a lvalue (@ref hash_type "hash" or @ref object_type "object"), \a expression (@ref string_type "string")|the hash key represented by \a expression will be removed from the \a lvalue
+    |\a lvalue (@ref hash_type "hash" or @ref object_type "object"), \a expression (@ref list_type "list")|each element in the list will be converted to a string (if necessary) and the key represented by each string will be removed from the hash or object
     |\a lvalue (@ref nothing), \a expression (any type)|a hash lvalue is left with no value; otherwise, if the \a lvalue's type, or for an or-nothing lvalue (ex: \c *int) its plain type, has a default value, the \a lvalue first takes that value and is processed as above (ex: <tt>int i; i -= 0;</tt> gives 0); otherwise the negated \a expression will be assigned to \a lvalue; an \a expression with no value leaves the \a lvalue unchanged
     |\a lvalue (all other types)|the \a lvalue's type will be converted to an integer (if necessary), and the \a expression will be evaluated and converted to an integer (if necessary), and then the result will be subtracted from the \a lvalue; for an lvalue of an int type and a date \a expression, the \a lvalue is assigned the result of <tt>lvalue - expression</tt>, a date, which an \c int or \c *int lvalue (including an int member of a typed hash) refuses (a parse error if the \a expression has type \c date, see @ref compound_assignment_parse_checks "parse-time checks", otherwise \c RUNTIME-TYPE-ERROR) and a \c softint lvalue converts to an int; a \c timeout lvalue subtracts the date in milliseconds
 
@@ -3046,7 +3052,7 @@ if (x || y)
     <b>Arguments Processed by *=</b>
     |!Argument|!Processing
     |@ref date_type "date"|If the \a lvalue or the \a expression is a @ref date_type "date", the \a lvalue is assigned <tt>lvalue * expression</tt>, a @ref relative_dates "relative date" (see @ref relative_date_multiplication), which the \a lvalue's type must accept; an \a expression of type \c date on an \a lvalue whose type never accepts a date (ex: \c int, \c *int, \c float) is a parse error (see @ref compound_assignment_parse_checks "parse-time checks")
-    |All other types|The type precedence from highest to lowest is @ref number "number", @ref float "float" float, and @ref integer "int", other types are converted to @ref integer "int". The \a expression will be evaluated and multiplied by the \a lvalue, and the result will be saved to the \a lvalue.
+    |All other types|The type precedence from highest to lowest is @ref number "number", @ref float "float", and @ref integer "int", other types are converted to @ref integer "int". The \a expression will be evaluated and multiplied by the \a lvalue, and the result will be saved to the \a lvalue.
 
     @throw INVALID-DATE a component of a @ref relative_dates "relative date" product does not fit a signed 32-bit
     integer, or a date is multiplied by a float that is not a finite number

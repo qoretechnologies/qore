@@ -1,0 +1,53 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+%modern
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+%requires ../../LiveProviderTest.qm
+%requires GoogleCloudStorageDataProvider
+
+%exec-class GoogleCloudStorageOfflineHelpers
+
+class GoogleCloudStorageOfflineHelpers inherits QUnit::Test {
+    constructor() : Test("GoogleCloudStorage offline helpers", "1.0") {
+        addTestCase("raw bytes take precedence over decoded content", \rawBody());
+        addTestCase("only writable fields are mapped and dates use UTC", \metadata());
+        set_return_value(main());
+    }
+
+    private rawBody() {
+        assertEq(<00ff>, GoogleCloudStorageDownloadObjectDataProvider::getRawBody({
+            "response_body_raw": <00ff>, "body": {"decoded": True},
+        }));
+        assertEq(binary(), GoogleCloudStorageDownloadObjectDataProvider::getRawBody({
+            "response_body_raw": binary(), "body": "unused",
+        }));
+        assertEq(<e9>, GoogleCloudStorageDownloadObjectDataProvider::getRawBody({
+            "body": convert_encoding("é", "ISO-8859-1"),
+        }));
+        assertEq(<ff>, GoogleCloudStorageDownloadObjectDataProvider::getRawBody({"body": <ff>}));
+        assertEq(binary(), GoogleCloudStorageDownloadObjectDataProvider::getRawBody({}));
+        assertThrows("GCS-DOWNLOAD-ERROR", \GoogleCloudStorageDownloadObjectDataProvider::getRawBody(),
+            ({"body": {"parsed": True}},));
+    }
+
+    private metadata() {
+        hash<auto> req = {
+            "content_type": "text/plain", "cache_control": "no-cache", "content_disposition": "inline",
+            "content_encoding": "gzip", "content_language": "en", "metadata": {"source": "fixture"},
+            "custom_time": 2024-01-01T00:15:00+02:00, "name": "sample", "generation": 12,
+        };
+        assertEq({
+            "contentType": "text/plain", "cacheControl": "no-cache", "contentDisposition": "inline",
+            "contentEncoding": "gzip", "contentLanguage": "en", "metadata": {"source": "fixture"},
+            "customTime": "2023-12-31T22:15:00Z",
+        }, GoogleCloudStorageObjectUtil::buildMetadataBody(req));
+        assertEq(2024-01-01T00:15:00+02:00, req.custom_time);
+        assertEq({}, GoogleCloudStorageObjectUtil::buildMetadataBody({"size": 1, "content_type": NOTHING}));
+        assertEq({"metadata": {}, "contentLanguage": ""},
+            GoogleCloudStorageObjectUtil::buildMetadataBody({"metadata": {}, "content_language": ""}));
+    }
+}

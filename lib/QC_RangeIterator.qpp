@@ -71,6 +71,8 @@ qclass RangeIterator [arg=RangeIterator* i; ns=Qore; vparent=AbstractIterator<au
 RangeIterator i(start: 5, stop: 10, step: 2);
     @endcode
 
+    @throw RANGEITERATOR-ERROR this exception is thrown if \c step < 1
+
     @see xrange()
  */
 RangeIterator::constructor(int start, int stop, int step = 1) [flags=NAMED_ARGS] {
@@ -90,6 +92,8 @@ RangeIterator::constructor(int start, int stop, int step = 1) [flags=NAMED_ARGS]
     @code{.py}
 RangeIterator i(5, 10, 2, "tick");
     @endcode
+
+    @throw RANGEITERATOR-ERROR this exception is thrown if \c step < 1
 
     @see xrange()
 
@@ -134,7 +138,7 @@ RangeIterator::copy() {
 //! This method returns @ref True "True" while there are more numbers to iterate and @ref False "False" when the range has been completely iterated
 /** The iterator object should not be used after this method returns @ref False "False".
 
-    @return @ref True "True" and @ref False "False" alternately unless it has no value iterate.
+    @return @ref True "True" if there is another value in the range, @ref False "False" when the range has been completely iterated
 
     @par Example:
     @code{.py}
@@ -221,7 +225,7 @@ bool RangeIterator::valid() [flags=CONSTANT] {
 }
 
 /** @defgroup range_functions RangeIterator helper functions
-    RangeIterator helper functions allow to use RangeItartor
+    RangeIterator helper functions allow to use RangeIterator
     in easier usage in loop statements.
 
     @par Example
@@ -255,7 +259,7 @@ xrange(10, -10, 5); # 10, 5, 0, -5
     @param step the step; the default is 1; must be greater than 0; the function throws a
     \c RANGEITERATOR-ERROR exception when this argument is < 1
 
-    @retval Returns a RangeIterator containing an arithmetic progression of integers.
+    @return a RangeIterator containing an arithmetic progression of integers.
 
     @throw RANGEITERATOR-ERROR this exception is thrown if \c step < 1
 
@@ -288,7 +292,7 @@ xrange(2, 5, 1, "row"); # "row", "row", "row"
     \c RANGEITERATOR-ERROR exception when this argument is < 1
     @param value an optional value to be returned instead of the default integer value
 
-    @retval Returns a RangeIterator containing an arithmetic progression of integers.
+    @return a RangeIterator containing an arithmetic progression of integers.
 
     @throw RANGEITERATOR-ERROR this exception is thrown if \c step < 1
 
@@ -321,7 +325,7 @@ xrange(-3); # 0, -1, -2
 
     @param stop the end of the range; it is not in the result, unless @ref broken-range "%broken-range" is set
 
-    @retval Returns a RangeIterator containing an arithmetic progression of integers with start = 0 and step = 1.
+    @return a RangeIterator containing an arithmetic progression of integers with start = 0 and step = 1.
 
     @see range
 

@@ -57,7 +57,7 @@
 %requires json
 
 module RestClient {
-    version = "2.61";
+    version = "2.62";
     desc = "user module for calling REST services";
     author = "David Nichols <david@qore.org>";
     url = "http://qore.org";
@@ -517,6 +517,16 @@ auto status = rest.get("/status", NOTHING, \info, {"Authorization": NOTHING}).bo
     See @subpage restclientrelnotes "Release Notes" for the changes in each version.
 */
 /** @page restclientrelnotes Release Notes
+
+    @section restclientv2_62 RestClient v2.62
+    - added @ref RestClient::RestClient::getDiagnosticPathMasker() "RestClient::getDiagnosticPathMasker()": a client
+      derived from this client masks with the URL path mask that this client has when it is derived, and keeps it when
+      the mask of this client is changed later
+    - a method of a subclass of the client that overrides a method of @ref Qore::HTTPClient "HTTPClient" no longer
+      runs while the client holds \c origin_tls_lock
+      (<a href="https://github.com/qoretechnologies/qore/issues/10243">issue 10243</a>)
+    - @ref RestClient::RestClient::updateToken() "RestClient::updateToken()" keeps a token of the client that
+      expires later only with the new argument \a keep_newer, as a token of another sign-in can expire earlier, too
 
     @section restclientv2_61 RestClient v2.61
     - @ref RestClient::SealedOAuth2Credentials::requestToken() "SealedOAuth2Credentials::requestToken()" accepts a
@@ -1302,7 +1312,7 @@ auto status = rest.get("/status", NOTHING, \info, {"Authorization": NOTHING}).bo
     - added Kerberos/SPNEGO HTTP Negotiate authentication (the \c negotiate_auth option and related options) for
       synchronous and polling requests, @ref restclientiointro "RestClientIo" requests, SSE readers and polling
       pings
-    - <b>security</b>: a credential sent in a header with a name of its own, such as \c Qorus-Token, no longer appears
+    - <b>security</b>: a credential sent in a header with a name of its own, such as \c X-Service-Token, no longer appears
       in exception arguments, the request information (\c info) of a failed request or debug messages, nor where
       a server echoes it in an error: headers whose names contain \c token, \c secret, \c api-key or \c apikey,
       \c password or \c auth are redacted besides the known authentication headers, and a client can declare
@@ -1691,7 +1701,7 @@ public namespace RestClient {
     regard to case, as HTTP header names are case-insensitive):
     - is one of @ref SensitiveHeaders, or
     - contains \c token, \c secret, \c api-key or \c apikey, \c password or \c auth (@ref SensitiveHeaderPattern),
-      such as \c X-Custom-Token, \c Qorus-Token, \c X-Client-Secret and \c X-Auth-User, or
+      such as \c X-Custom-Token, \c X-Client-Secret and \c X-Auth-User, or
     - is declared sensitive by the client: with the \c sensitive_headers option of
       @ref RestClient::RestClient::constructor() "RestClient" and @ref restclientiointro "RestClientIo", or
       with \c addSensitiveHeaders() of either class
@@ -8596,21 +8606,24 @@ public class AbstractRestClient inherits Serializable, Qore::Thread::AbstractPoo
     #! Sets a token for authentication
     abstract setToken(string token_type, string token, *string refresh_token, *date token_expiry);
 
-    #! Gives the client a renewed token, unless it has this token or a newer one already
-    /** The clients of this module and of RestClientIo leave a token that they have already, or that expires later than
-        the one that is given here, as it is; see @ref RestClient::RestClient::updateToken().  The implementation of
-        this class calls @ref setToken() in any case.
+    #! Gives the client a renewed token, unless it has this token already
+    /** The clients of this module and of RestClientIo leave a token that they have already as it is, and with
+        \a keep_newer also one that expires later than the one that is given here; see
+        @ref RestClient::RestClient::updateToken().  The implementation of this class calls @ref setToken() in any case.
 
         @param token_type the token type (e.g. \c "Bearer")
         @param token the access token
         @param refresh_token an optional refresh token
         @param token_expiry an optional token expiry timestamp
+        @param keep_newer keep the token of the client if it expires later; see
+        @ref RestClient::RestClient::updateToken()
 
         @return @ref True if the client holds this token or a newer one
 
         @since %RestClient 2.57
     */
-    bool updateToken(string token_type, string token, *string refresh_token, *date token_expiry) {
+    bool updateToken(string token_type, string token, *string refresh_token, *date token_expiry,
+            softbool keep_newer = False) {
         setToken(token_type, token, refresh_token, token_expiry);
         return True;
     }
@@ -11221,7 +11234,7 @@ hash<auto> h = rest.getDefaultHeaders();
 
         @par Example:
         @code{.py}
-rest.addSensitiveHeaders("Qorus-Token");
+rest.addSensitiveHeaders("X-Service-Id");
         @endcode
 
         @param names the header names; matched without regard to case
@@ -11307,11 +11320,12 @@ rest.addSensitiveHeaders("Qorus-Token");
         a raw response body).
 
         Copies made with @ref copyWithUrl() have the callback of the client.  An asynchronous client created from
-        this client (from its options) masks with this client's callback through @ref maskDiagnosticPath(), when it
-        is given it with the \c url_path_mask_source constructor option of \c RestClientIo or with
+        this client (from its options) masks with the callback that this client has then, when it is given it with the
+        \c url_path_mask_source constructor option of \c RestClientIo or with
         \c RestClientIo::inheritUrlPathMaskFrom(), as the clients that the data providers of the Qore distribution
-        derive from their clients are (qoretechnologies/qore#8810); that client keeps a reference to this client while
-        it exists.  The callback itself is never given to code outside of the client.  The methods inherited from
+        derive from their clients are (qoretechnologies/qore#8810); a later change of the callback of this client does
+        not change that client.  The callback itself is never given to code outside of the client (see
+        @ref getDiagnosticPathMasker()).  The methods inherited from
         @ref Qore::HTTPClient "HTTPClient", which send requests without the REST layer, do not mask, nor do the
         native token poll operations (@ref startOAuth2PollSendRecv(), @ref startPollCustomGetToken()).  The
         exceptions chained to a masked exception (raised while the request ended, for example by an \c on_exit block)
@@ -11342,6 +11356,31 @@ rest.addSensitiveHeaders("Qorus-Token");
     bool hasUrlPathMask() {
         AutoLock al(log_mask_lock);
         return exists url_path_mask;
+    }
+
+    #! Returns code that masks a path as @ref maskDiagnosticPath() does with the URL path mask that the client has now
+    /** For a client that is derived from this one (\c RestClientIo with the \c url_path_mask_source option): a later
+        change of the mask of this client does not change what the code does, and the code keeps no reference to this
+        client.  It masks, but does not give out the callback of @ref setUrlPathMask().
+
+        @return the masking code, or @ref nothing "NOTHING" if the client has no URL path mask
+
+        @since %RestClient 2.62
+    */
+    final *code<string(string)> getDiagnosticPathMasker() {
+        *code<string(string)> mask;
+        {
+            AutoLock al(log_mask_lock);
+            mask = url_path_mask;
+        }
+        return mask ? RestClient::pathMaskerIntern(mask) : NOTHING;
+    }
+
+    #! Returns code that masks a path with a URL path mask; static, so that the code does not hold the client
+    private:internal static code<string(string)> pathMaskerIntern(code<string(string)> mask) {
+        return string sub (string path) {
+            return mask_sensitive_url_query_values(RestDiagnostics::maskUrlPath(mask, path));
+        };
     }
 
     #! Returns the logger that the validator logs into: the given logger of the client, in a RestrictedLogger if code
@@ -13305,7 +13344,8 @@ date refresh = RestClient::RestClient::getTokenRefreshTime(now_us(), now_us() + 
                         remove refresh_token;
                     }
                 } else if (updating && (rest_client_token_updates{id}.repair
-                    || keepHeldToken(token_type, token, refresh_token, token_expiry))) {
+                    || keepHeldToken(token_type, token, refresh_token, token_expiry,
+                        rest_client_token_updates{id}.keep_newer))) {
                     if (!self.token.val()) {
                         # a login failed meanwhile
                         rest_client_token_updates{id}.gone = True;
@@ -13408,13 +13448,13 @@ date refresh = RestClient::RestClient::getTokenRefreshTime(now_us(), now_us() + 
         }
     }
 
-    #! Gives the client a renewed token, unless it has this token or a newer one already
+    #! Gives the client a renewed token, unless it has this token already
     /** Unlike @ref setToken(), this method changes nothing if the client has this token already: a client that shares
-        its login goes on sharing it (see @ref restclient_shared_login), and only a later expiry is taken over.  Nothing
-        is changed either if both tokens have an expiry and that of the client is later, so a late renewal does not
-        replace a newer token.  A token that comes with another refresh token is not the same one.  In all other cases
-        the method works as @ref setToken(): a client that shared its login leaves the others, and has no refresh token
-        if none is given here.
+        its login goes on sharing it (see @ref restclient_shared_login), and only a later expiry is taken over.  With
+        \a keep_newer nothing is changed either if both tokens have an expiry and that of the client is later, so a late
+        renewal does not replace a newer token.  A token that comes with another refresh token is not the same one.  In
+        all other cases the method works as @ref setToken(): a client that shared its login leaves the others, and has
+        no refresh token if none is given here.
 
         A login that sandboxed code gives a client that it was lent is not reported to the \c update_options callback
         of the client's owner, also if that code gives it through a data provider.  For a client that a provider of
@@ -13425,21 +13465,25 @@ date refresh = RestClient::RestClient::getTokenRefreshTime(now_us(), now_us() + 
         @param token the access token
         @param refresh_token an optional refresh token
         @param token_expiry an optional token expiry timestamp
+        @param keep_newer keep the token of the client if both have an expiry and that of the client is later; only for
+        a token that is known to belong to the same sign-in as the one of the client, as a token of another sign-in can
+        expire earlier, too
 
         @return @ref True if the client holds this token or a newer one
 
         @since %RestClient 2.57
     */
-    bool updateToken(string token_type, string token, *string refresh_token, *date token_expiry) {
+    bool updateToken(string token_type, string token, *string refresh_token, *date token_expiry,
+            softbool keep_newer = False) {
         # asked here, as setToken() sees this module as its caller; a library module that calls this method, such as
         # that of a data provider, passes on a token that other code gave it, so the code that it acts for counts
         bool drop = isLoginLent() && !AbstractRestClient::isCalledByTrustedCode();
         # True if the change of the token that the client holds is only completed
         bool repair = False;
-        list<auto> args = (token_type, token, refresh_token, token_expiry);
+        list<auto> args = (token_type, token, refresh_token, token_expiry, keep_newer);
         {
             AutoLock al(login_report_lock);
-            if (keepHeldToken(token_type, token, refresh_token, token_expiry)) {
+            if (keepHeldToken(token_type, token, refresh_token, token_expiry, keep_newer)) {
                 if (token_changes_done == token_changes) {
                     return True;
                 }
@@ -13454,7 +13498,8 @@ date refresh = RestClient::RestClient::getTokenRefreshTime(now_us(), now_us() + 
         }
         string id = get_object_unique_hash(self);
         *hash<auto> outer = rest_client_token_updates{id};
-        rest_client_token_updates{id} = {} + {"active": True, "drop": drop, "repair": repair};
+        rest_client_token_updates{id} = {} + {"active": True, "drop": drop, "repair": repair,
+            "keep_newer": keep_newer};
         on_exit {
             if (outer) {
                 rest_client_token_updates{id} = outer;
@@ -13465,7 +13510,7 @@ date refresh = RestClient::RestClient::getTokenRefreshTime(now_us(), now_us() + 
         setToken(token_type, token, refresh_token, token_expiry);
         if (rest_client_token_updates{id}.gone) {
             # the token that was to be completed is not there any more, so the given one is used
-            return updateToken(args[0], args[1], args[2], args[3]);
+            return updateToken(args[0], args[1], args[2], args[3], args[4]);
         }
         # only now, as a subclass can put the token in the headers in a form of its own
         if (*int change = rest_client_token_updates{id}.change) {
@@ -13481,11 +13526,13 @@ date refresh = RestClient::RestClient::getTokenRefreshTime(now_us(), now_us() + 
     }
 
     #! Returns @ref True if updateToken() leaves the token that the client has: the same one, or a newer one
-    /** The client goes on sharing its login then (see @ref restclient_shared_login).
+    /** The client goes on sharing its login then (see @ref restclient_shared_login).  A newer one is left only if
+        \a keep_newer is @ref True: the time alone does not show that both tokens belong to the same sign-in.
 
         To be called with \c login_report_lock held
     */
-    private:internal bool keepHeldToken(string token_type, string token, *string refresh_token, *date token_expiry) {
+    private:internal bool keepHeldToken(string token_type, string token, *string refresh_token, *date token_expiry,
+            *bool keep_newer) {
         if (self.token === token && (self.token_type ?? "Bearer").lwr() == token_type.lwr()
             && (!refresh_token || refresh_token === self.refresh_token)) {
             if (token_expiry && (!oauth2_token_expiry || token_expiry > oauth2_token_expiry)) {
@@ -13493,7 +13540,8 @@ date refresh = RestClient::RestClient::getTokenRefreshTime(now_us(), now_us() + 
             }
             return True;
         }
-        return self.token.val() && oauth2_token_expiry && token_expiry && token_expiry < oauth2_token_expiry;
+        return keep_newer && self.token.val() && oauth2_token_expiry && token_expiry
+            && token_expiry < oauth2_token_expiry;
     }
 
     #! Returns the token type for any token
@@ -14850,14 +14898,15 @@ hash<auto> ans = rest.doSignedRequest("X-Signature", signer, "DELETE", "/orders/
             origin_tls_lock.unlock();
         }
         # while the client is on an origin that a server gave it, the settings of its configured origin are kept apart
+        # the methods of this class: a method of a subclass would run with origin_tls_lock held (qore#10243)
         return {
-            "url": getURL(),
+            "url": HTTPClient::getURL(),
             "proxy": HTTPClient::getProxyURL(),
             # a signed request does not use the current values: the origins that a server gave the client, on which its
             # opt-out, pin and client certificate do not apply, and its configured URL and TLS options
             "server_given": server_given_origins,
             "configured_url": saved_opts.url,
-            "tls": getTokenSignerCreationOptions() - ("url", "proxy")
+            "tls": RestClient::getTokenSignerCreationOptions() - ("url", "proxy")
                 - (connection_tls_credentials ? ClientCertificateOptions : ()),
         } + (exists configured_origin_tls
             ? {
@@ -16990,8 +17039,10 @@ hash<auto> ans = rest.doSignedRequest("X-Signature", signer, "DELETE", "/orders/
 
     #! Returns @ref True if the client has TLS settings that apply only to its configured origin
     private:internal bool hasOriginBoundTlsSettings() {
-        return getAcceptAllCertificates() || getSslPinnedCertificate()
-            || (isSslVerifyModeSet() && !(getSslVerifyMode() & SSL_VERIFY_PEER)) || hasOriginBoundClientCertificate();
+        # the methods of HTTPClient: a method of a subclass would run with origin_tls_lock held (qore#10243)
+        return HTTPClient::getAcceptAllCertificates() || HTTPClient::getSslPinnedCertificate()
+            || (HTTPClient::isSslVerifyModeSet() && !(HTTPClient::getSslVerifyMode() & SSL_VERIFY_PEER))
+            || hasOriginBoundClientCertificate();
     }
 
     #! Returns @ref True if the client has a client certificate that is not part of the TLS credentials of a connection
@@ -18591,6 +18642,69 @@ hash<auto> ans = rest.doSignedRequest("X-Signature", signer, "DELETE", "/orders/
         checkRefusedRedirectOrigin(\refused);
     }
 
+    #! Stores a received response in the information of the request, before its body is decoded
+    /** @param h the response; it gets the assumed content type if it has none
+        @param info the information of the request
+        @param assume_content_type the content type of a response without one
+    */
+    private:internal noteReceivedResponse(reference<hash<auto>> h, *reference<hash<auto>> info,
+            *string assume_content_type) {
+        info."response-code" = h.status_code;
+        # a response body is a string only when its media type carries text; any other type is binary
+        # and has no character encoding
+        debug("RestClient sent: %y received: %y (%y: %s bytes%s)",
+            info."request-uri".val() ? maskDiagnosticRequestUri(info."request-uri") : info."request-uri",
+            info."response-uri",
+            (h.body.typeCode() == NT_STRING ? h.body.encoding() : (h.body ? h.body.type() : "n/a")),
+            h.body.size(), h.body.size() && h.headers."content-type" ? (" " + h.headers."content-type") : "");
+        if (!h.headers."content-type".val() && assume_content_type.val()) {
+            debug("missing content-type from response; assuming %y", assume_content_type);
+            h.headers."content-type" = assume_content_type;
+            if (getHttpFieldsAtTopLevel()) {
+                h."content-type" = assume_content_type;
+            }
+        }
+        info."response-body-raw" = h.body;
+    }
+
+    #! Logs the error of a failed request without the values of its sensitive headers
+    /** @param ex the error
+        @param hdr the headers of the request
+        @param info the information of the request
+        @param sens the lowercase names of the headers whose values are redacted
+    */
+    private:internal logFailedRequest(hash<ExceptionInfo> ex, hash<auto> hdr, *hash<auto> info,
+            hash<string, bool> sens) {
+        # the values of the sensitive and credential-derived request headers are removed, and credentials
+        # of other shapes, such as tokens in a URL query or a response body, are masked (qore#9272, qore#9536)
+        # the error is raised with its text redacted by the on_error block, which reads the headers itself
+        *hash<auto> echo_hdr;
+        bool readable = False;
+        try {
+            echo_hdr = getEchoRequestHeaders(hdr);
+            readable = True;
+        } catch () {
+            error("RestClient: a request failed; its error is not logged, as the headers of the request could "
+                "not be read");
+        }
+        if (readable) {
+            string redacted_desc = log_get_masked_exception_desc({
+                "desc": RestDiagnostics::redact(ex.desc, echo_hdr, sens, redacted_value_headers),
+            });
+            if (url_path_mask && redacted_desc.val()) {
+                redacted_desc = maskDiagnosticText(redacted_desc);
+            }
+            error("RestClient sent: %y received: %y err: %s: %s",
+                info."request-uri".val()
+                    ? maskDiagnosticRequestUri(info."request-uri")
+                    : info."request-uri",
+                RestDiagnostics::redact(info."response-uri", echo_hdr, sens, redacted_value_headers),
+                log_get_masked_exception_code({
+                    "err": RestDiagnostics::redact(ex.err, echo_hdr, sens, redacted_value_headers),
+                }), redacted_desc);
+        }
+    }
+
     #! sends the outgoing HTTP message and recodes the response to data
     private hash<auto> sendAndDecodeResponse(*data body, string m, string path, hash<auto> hdr,
             *reference<hash<auto>> info, *softbool decode_errors, *string assume_content_type, *string shdr,
@@ -18774,22 +18888,7 @@ hash<auto> ans = rest.doSignedRequest("X-Signature", signer, "DELETE", "/orders/
                 if (response_receiver) {
                     response_receiver(h);
                 }
-                info."response-code" = h.status_code;
-                # a response body is a string only when its media type carries text; any other type is binary
-                # and has no character encoding
-                debug("RestClient sent: %y received: %y (%y: %s bytes%s)",
-                    info."request-uri".val() ? maskDiagnosticRequestUri(info."request-uri") : info."request-uri",
-                    info."response-uri",
-                    (h.body.typeCode() == NT_STRING ? h.body.encoding() : (h.body ? h.body.type() : "n/a")),
-                    h.body.size(), h.body.size() && h.headers."content-type" ? (" " + h.headers."content-type") : "");
-                if (!h.headers."content-type".val() && assume_content_type.val()) {
-                    debug("missing content-type from response; assuming %y", assume_content_type);
-                    h.headers."content-type" = assume_content_type;
-                    if (getHttpFieldsAtTopLevel()) {
-                        h."content-type" = assume_content_type;
-                    }
-                }
-                info."response-body-raw" = h.body;
+                noteReceivedResponse(\h, \info, assume_content_type);
                 if (!refused) {
                     refused = getRefusedRedirect(m, info.redirects, exists max_response_bytes);
                 }
@@ -18801,34 +18900,7 @@ hash<auto> ans = rest.doSignedRequest("X-Signature", signer, "DELETE", "/orders/
                     continue;
                 }
             } catch (hash<ExceptionInfo> ex) {
-                # the values of the sensitive and credential-derived request headers are removed, and credentials
-                # of other shapes, such as tokens in a URL query or a response body, are masked (qore#9272, qore#9536)
-                # the error is raised with its text redacted by the on_error block, which reads the headers itself
-                *hash<auto> echo_hdr;
-                bool readable = False;
-                try {
-                    echo_hdr = getEchoRequestHeaders(hdr);
-                    readable = True;
-                } catch () {
-                    error("RestClient: a request failed; its error is not logged, as the headers of the request could "
-                        "not be read");
-                }
-                if (readable) {
-                    string redacted_desc = log_get_masked_exception_desc({
-                        "desc": RestDiagnostics::redact(ex.desc, echo_hdr, sens, redacted_value_headers),
-                    });
-                    if (url_path_mask && redacted_desc.val()) {
-                        redacted_desc = maskDiagnosticText(redacted_desc);
-                    }
-                    error("RestClient sent: %y received: %y err: %s: %s",
-                        info."request-uri".val()
-                            ? maskDiagnosticRequestUri(info."request-uri")
-                            : info."request-uri",
-                        RestDiagnostics::redact(info."response-uri", echo_hdr, sens, redacted_value_headers),
-                        log_get_masked_exception_code({
-                            "err": RestDiagnostics::redact(ex.err, echo_hdr, sens, redacted_value_headers),
-                        }), redacted_desc);
-                }
+                logFailedRequest(ex, hdr, info, sens);
                 info."response-code" = info."response-headers".status_code;
                 if (!refused) {
                     refused = getRefusedRedirect(m, info.redirects, exists max_response_bytes);

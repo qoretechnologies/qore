@@ -1,0 +1,28 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+%modern
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+%requires ../../LiveProviderTest.qm
+%requires QoreLlmUtils
+%requires AzureOpenAiRestClient
+%exec-class AzureOpenAiModelBehaviorTest
+
+class AzureOpenAiModelBehaviorTest inherits QUnit::Test {
+    constructor() : Test("AzureOpenAiModelBehavior", "1.0") {
+        addTestCase("Use Azure model policy after removing the models prefix and snapshot date", \effort());
+        set_return_value(main());
+    }
+
+    effort() {
+        assertEq("none", AzureOpenAiLlmProvider::getAzureOffReasoningEffort("models/GPT-5.4-2026-03-01"));
+        assertEq("none", AzureOpenAiLlmProvider::getAzureOffReasoningEffort("gpt-6-astra"));
+        assertEq("minimal", AzureOpenAiLlmProvider::getAzureOffReasoningEffort("gpt-5-nano"));
+        assertEq("low", AzureOpenAiLlmProvider::getAzureOffReasoningEffort("o3-mini"));
+        assertEq("high", AzureOpenAiLlmProvider::getAzureOffReasoningEffort("gpt-5-pro"));
+        assertEq(NOTHING, AzureOpenAiLlmProvider::getAzureOffReasoningEffort("gpt-5.4-preview"));
+        assertEq(NOTHING, AzureOpenAiLlmProvider::getAzureOffReasoningEffort("gpt-5.4-pro"));
+    }
+}

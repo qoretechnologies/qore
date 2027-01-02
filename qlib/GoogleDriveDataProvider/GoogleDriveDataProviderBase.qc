@@ -785,7 +785,7 @@ public class GoogleDriveDataProviderBase inherits DataProvider::AbstractDataProv
             }
             return 0;
         }
-        *string last_byte = (range =~ x/^(?:bytes=)?0-(\d{1,18})$/)[0];
+        *string last_byte = (range =~ x/\A(?:bytes=)?0-(\d{1,18})\z/)[0];
         if (!exists last_byte) {
             throw "GOOGLE-DRIVE-ERROR", "Drive answered a resumable upload chunk with a Range header that is not a "
                 "range of bytes from the start of the file";

@@ -230,8 +230,10 @@ string TimeZone::region() [flags=CONSTANT] {
 }
 
 //! Returns the equivalent date in the time zone of the current object
-/** @param seconds offset are in seconds from 1970-01-01Z
-    @param microseconds offset are in microseconds from \c 1970-01-01Z
+/** @param seconds whole seconds since \c 1970-01-01Z
+    @param microseconds additional microseconds, defaulting to zero
+
+    @return the instant given by both components in the object's time zone
 
     @par Example:
     @code{.py}

@@ -171,7 +171,7 @@ binary module creates or embeds (the in-tree modules do not use the manager), an
 unchanged.
 Checked on 2026-12-06 before keeping 2.4: no binary module includes `qore/HttpClientConnectionManager.h` or uses
 `HttpClientConnectionManagerBase` or its `Options` (by value, `sizeof`, aggregate initialization or a subclass) in the
-Qorus repository or in any of the 42 `qoretechnologies` module repositories (GitHub code search and local clones): module-amqp, module-cairo, module-easyexif, module-fsevent, module-geos, module-git, module-grpc, module-imagemagick, module-jni, module-json, module-kalman, module-krb5, module-linenoise, module-magic, module-markdown, module-msgpack, module-mysql, module-nats, module-ncurses, module-odbc, module-openldap, module-oracle, module-pdf, module-pgsql, module-process, module-proj, module-python, module-sqlite3, module-ssh, module-ssh2, module-sybase, module-sysconf, module-tar, module-treesitter, module-uuid, module-v8, module-vss, module-xml, module-xmlsec, module-yaml, module-zip, module-zmq.
+embedding application checked or in any of the 42 `qoretechnologies` module repositories (GitHub code search and local clones): module-amqp, module-cairo, module-easyexif, module-fsevent, module-geos, module-git, module-grpc, module-imagemagick, module-jni, module-json, module-kalman, module-krb5, module-linenoise, module-magic, module-markdown, module-msgpack, module-mysql, module-nats, module-ncurses, module-odbc, module-openldap, module-oracle, module-pdf, module-pgsql, module-process, module-proj, module-python, module-sqlite3, module-ssh, module-ssh2, module-sybase, module-sysconf, module-tar, module-treesitter, module-uuid, module-v8, module-vss, module-xml, module-xmlsec, module-yaml, module-zip, module-zmq.
 
 `qore_pin_path()`, the `qore_pinned_path_*()` functions, the opaque type `QorePinnedPath`, the flag
 `QORE_PIN_RESOLVE_LEAF_LINK` and the inline holder `QorePinnedPathHolder` (feature macro `_QORE_HAS_PINNED_PATH`,
@@ -426,7 +426,9 @@ add exported functions under API 2.4.
 `q_sb_check_alloc()` and `q_sb_has_memory_limit()` (qore/QoreSandboxManager.h) add exported functions under API 2.4
 (#10368, #10369): a check of a request for memory against the limit of the sandbox, and whether there is one.  The
 inline read methods of `InputStream` call the first; a module built with the earlier headers keeps its own copies of
-them without the check, and works as before.
+them without the check, and works as before.  They call it through the inline `q_sb_check_large_alloc()`, which allows
+a size of up to `Q_SB_UNCHECKED_BYTES` (64 KiB) without a check, as trusted code can still have a few bytes to read in
+a call that is over its limit.
 
 `qore/QoreSandboxManager.h` declares the class `QoreSandboxManager` before its first use, so that the header compiles
 alone.  This changes nothing for a module.

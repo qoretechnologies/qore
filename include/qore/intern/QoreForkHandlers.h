@@ -341,7 +341,8 @@ private:
     LValueHelper::lockWeakWrite().
 
     A change of a container of a registered graph is made in a copy, without the lock, which is only held while the
-    copy is made and while the change is applied to the container (qore#9670, qore#9701).
+    copy is made and while the change is applied to the container (qore#9670, qore#9701).  The owner of such a container
+    takes the lock as well for a change that it makes in place (LValueHelper::lockMemberChange()).
 */
 DLLLOCAL QoreWeakWriteLock& qore_weak_write_lock();
 

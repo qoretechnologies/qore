@@ -70,6 +70,11 @@ public class AsyncApiDataProviderCommon inherits DataProvider::AbstractDataProvi
         @param transport the transport to use for message operations
 
         @throw SANDBOX-OBJECT-ACCESS-ERROR the caller is sandboxed and its sandbox did not create the provider
+        @throw SHARED-OBJECT-ERROR the provider is shared (see @ref Qore::SandboxManager::shareObject()
+        "SandboxManager::shareObject()"), and the caller may not change it
+
+        @note The transport is not compared with the mark of a sign-in: a provider that has one gets only a transport of
+        the same sign-in (see @ref DataProvider::AbstractDataProvider::setConnectionSignIn()).
     */
     setTransport(AbstractAsyncApiTransport transport) {
         SandboxManager::checkObjectOwnedByCaller(self, "change the transport of");

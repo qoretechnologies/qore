@@ -16,7 +16,7 @@
     |A @ref while "while statement"|@code{.py} while (var < 10) {}@endcode|@ref while
     |A @ref do "do while statement"|@code{.py} do {} while (True);@endcode|@ref do
     |A @ref for "for statement"|@code{.py} for (int i = 0; i < 10; ++ i) {}@endcode|@ref for
-    |A @ref foreach "foreach statement"|@code{.py} foreach softint i in (list) {}@endcode|@ref foreach
+    |A @ref foreach "foreach statement"|@code{.py} foreach softint i in (my_list) {}@endcode|@ref foreach
     |A @ref switch "switch statement"|@code{.py} switch (var) { case =~ /error/: throw "ERROR", var; default: printf("%s\n", var); }@endcode|@ref switch
     |A @ref return "return statement"|@code{.py} return val;@endcode|@ref return
     |A @ref variable_declarations "local variable declaration"|@code{.py} string var;@endcode @code{.py} my (int a, string b, bool c);@endcode|@ref variables, @ref variable_declarations
@@ -80,7 +80,14 @@
     @par Description
     %Qore if statements work like if statements in C or Java. If the result of evaluating the expression converted to a @ref boolean value is @ref True "True", then the first statement (which can also be a block) is executed. If the result is @ref False "False", and there is an <tt><b>else</b></tt> keyword after the first statement, the following statement is executed.
 
-    @note Any expression that evaluates to a non-zero integer value will be converted to a @ref boolean @ref True "True". Any expression that evaluates to zero value is interpreted as @ref False "False". This is more like C and Java's behavior and not like Perl's (where any non-null string except "0" is @ref True "True").  To simulate Perl's boolean evaluation, use <value>::val().
+    @note By default (including under @ref modern "%modern" and @ref new-style "%new-style"), %Qore uses Perl-style
+    boolean evaluation (see @ref perl-bool-eval "%perl-bool-eval"): non-empty strings other than \c "0", non-empty
+    lists and hashes, non-zero numbers, and objects evaluate to @ref True "True", while \c 0, \c "", \c "0", empty
+    lists and hashes, @ref NULL, and @ref NOTHING evaluate to @ref False "False". Under
+    @ref strict-bool-eval "%strict-bool-eval" (in legacy non-@ref modern "%modern" code), expressions are evaluated by
+    numeric conversion (any value that converts to a non-zero numeric value is @ref True "True", such as \c "1", while
+    values that convert to zero, such as \c "foo" or a list, are @ref False "False"), and
+    @ref <value>::val() "&lt;value&gt;::val()" can be used for Perl-style evaluation.
 
     <hr>
     @section for for Statements
@@ -194,7 +201,7 @@ switch (1) {
 }@endcode \n
     If no match is found and a default label has been given, then any statements after the default label will be executed. If a match is made, then the statements following that case label are executed.\n\n
     To break out of the switch statement, use the @ref break "break statement".\n\n
-    As with C and C++, if no @ref break "break" or @ref return "return" statement is encountered, program control will continue to execute through other <tt><b>case</b></tt> blocks until on of the previous statements is encountered or until the end of the <tt><b>switch</b></tt> statement.
+    As with C and C++, if no @ref break "break" or @ref return "return" statement is encountered, program control will continue to execute through other <tt><b>case</b></tt> blocks until one of the previous statements is encountered or until the end of the <tt><b>switch</b></tt> statement.
 
     @anchor switch_case_values
     A case expression that is not a value after it has been parsed, such as one that uses a constant whose initializer calls a function in the same parse, is evaluated once, when the parse is committed, after the constants have been initialized.  If code that runs during the commit, such as the initializer of a constant, executes the switch statement earlier, the case is evaluated then; if that code starts threads that execute the switch statement at the same time, the expression can be evaluated more than once, but all threads use the same value.\n\n
@@ -262,7 +269,7 @@ Skips the rest of a loop and jumps right to the evaluation of the iteration expr
     \b \c continue;
 
     @par Description
-    The <tt><b>continue</b></tt> statement affects loop processing; that is; it has an affect on @ref for "for", @ref foreach "foreach", @ref while "while", @ref do "do while", @ref context "context", @ref summarize "summarize", and @ref subcontext "subcontext" loop processing.\n\n
+    The <tt><b>continue</b></tt> statement affects loop processing; that is; it has an effect on @ref for "for", @ref foreach "foreach", @ref while "while", @ref do "do while", @ref context "context", @ref summarize "summarize", and @ref subcontext "subcontext" loop processing.\n\n
     When this statement is encountered while executing a loop, execution control jumps immediately to the evaluation of the iteration expression, skipping any other statements that might otherwise be executed.
 
     <hr>
@@ -275,7 +282,7 @@ Skips the rest of a loop and jumps right to the evaluation of the iteration expr
     \b \c break;
 
     @par Description
-    The <tt><b>break</b></tt> statement affects loop processing; that is; it has an affect on @ref for "for", @ref foreach "foreach", @ref while "while", @ref do "do while", @ref context "context", @ref summarize "summarize", and @ref subcontext "subcontext" loop processing as well as on @ref switch "switch" block processing.\n\n
+    The <tt><b>break</b></tt> statement affects loop processing; that is; it has an effect on @ref for "for", @ref foreach "foreach", @ref while "while", @ref do "do while", @ref context "context", @ref summarize "summarize", and @ref subcontext "subcontext" loop processing as well as on @ref switch "switch" block processing.\n\n
     When this statement is encountered while executing a loop, the loop is immediately exited, and execution control passes to the next statement outside the loop.
 
     <hr>
@@ -323,7 +330,7 @@ Skips the rest of a loop and jumps right to the evaluation of the iteration expr
 
     @par Synopsis
     A <tt><b>rethrow</b></tt> statement can be used to rethrow an exception in <tt><b>catch</b></tt> and
-    @ref on_error "on_error" blocks. In this case a entry tagged as a rethrow entry will be placed on the exception
+    @ref on_error "on_error" blocks. In this case an entry tagged as a rethrow entry will be placed on the exception
     call stack.
 
     @par Syntax
@@ -358,7 +365,8 @@ try {
 }
     @endcode
 
-    Note that it is an error to use the <tt><b>rethrow</b></tt> statement outside of a <tt><b>catch</b></tt> block.
+    Note that it is an error to use the <tt><b>rethrow</b></tt> statement outside of a <tt><b>catch</b></tt> or
+    @ref on_error "on_error" block.
 
     <hr>
     @section thread_exit thread_exit Statements
@@ -477,6 +485,9 @@ summarize (services)
            format_date("YYYY-MM-DD HH:mm:SS", %effective_start_date));
 }@endcode
 
+    @note The <tt><b>summarize</b></tt> statement is disabled when @ref no-summarize "%no-summarize" is set (which is
+    implied by @ref modern "%modern"); use a @ref context "context" loop with manual grouping in modern code.
+
     @see
     - @ref context_functions
     - @ref find
@@ -515,6 +526,9 @@ summarize (services)
     }
 }@endcode
 
+    @note Because <tt><b>subcontext</b></tt> is used within @ref summarize "summarize", it is only available when
+    @ref no-summarize "%no-summarize" is not set (see @ref summarize).
+
     @see
     - @ref context_functions
     - @ref find
@@ -527,13 +541,13 @@ summarize (services)
     @section return return Statements
 
     @par Synopsis
-    <tt><b>return</b></tt> statements causes the flow of execution of the function, method or program to stop immediately and return to the caller. This statement can take an optional expression to return a value to the caller as well.
+    <tt><b>return</b></tt> statements cause the flow of execution of the function, method or program to stop immediately and return to the caller. This statement can take an optional expression to return a value to the caller as well.
 
     @par Syntax
     <tt><b>return</b></tt> <em>@ref expressions "[expression]"</em>;
 
     @par Description
-    This statement causes execution of the current function, method, or program to returns to the caller, optionally with a return value.
+    This statement causes execution of the current function, method, or program to return to the caller, optionally with a return value.
 
     @par Example
     @code{.py}
@@ -627,7 +641,7 @@ int sub check(int i) {
 
     @par Description
     The <tt><b>on_exit</b></tt> statement provides a clean way to do exception-safe cleanup within %Qore code. Any
-    single statment (or statement block) after the <tt><b>on_exit</b></tt> keyword will be executed when the current
+    single statement (or statement block) after the <tt><b>on_exit</b></tt> keyword will be executed when the current
     block exits (as long as the statement itself is reached when executing - <tt><b>on_exit</b></tt> statements that
     are never reached when executing will have no effect).\n\n
     The position of the <tt><b>on_exit</b></tt> statement in the block is important, as the immediate effect of this
@@ -733,7 +747,7 @@ int sub check(int i) {
 
     @par Description
     The <tt><b>on_success</b></tt> statement provides a clean way to do block-level cleanup within %Qore code in the
-    case that no exception is thrown in the block. Any single statment (or statement block) after the
+    case that no exception is thrown in the block. Any single statement (or statement block) after the
     <tt><b>on_success</b></tt> keyword will be executed when the current block exits as long as no unhandled exception
     has been thrown (and as long as the statement itself is reached when executing - <tt><b>on_success</b></tt>
     statements that are never reached when executing will have no effect).\n\n
@@ -779,13 +793,13 @@ int sub check(int i) {
 
     @par Description
     The <tt><b>on_error</b></tt> statement provides a clean way to do block-level cleanup within %Qore code in the
-    case that an exception is thrown in the block. Any single statment (or statement block) after the
+    case that an exception is thrown in the block. Any single statement (or statement block) after the
     <tt><b>on_error</b></tt> keyword will be executed when the current block exits as long as an unhandled exception
     has been thrown (and as long as the statement itself is reached when executing - <tt><b>on_error</b></tt>
     statements that are never reached when executing will have no effect).\n\n
     The position of the <tt><b>on_error</b></tt> statement in the block is important, as the immediate effect of this
     statement is to queue its code for execution when the block is exited, meaning that <tt><b>on_error</b></tt>
-    statements (along with <tt><b>on_exit</b></tt> and <tt><b>on_error</b></tt> statements) are executed in reverse
+    statements (along with <tt><b>on_exit</b></tt> and <tt><b>on_success</b></tt> statements) are executed in reverse
     order respective their declaration when the local scope is exited for any reason, even due to an exception or a
     @ref return "return statement".  Therefore it's ideal for putting cleanup code right next to the code that
     requires the cleanup, along with @ref on_success "on_success statements", which are executed in a manner similar
@@ -806,7 +820,7 @@ int sub check(int i) {
     # here we queue a rollback in the case of an exception
     on_error {
         db.rollback();
-        # this replaces the exception error code, updated the exception description, and leaves any exception
+        # this replaces the exception error code, updates the exception description, and leaves any exception
         # argument unchanged
         rethrow "TRANSACTION-ERROR", sprintf("%s: %s", $1.err, $1.desc);
     }

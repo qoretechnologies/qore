@@ -148,7 +148,7 @@ public class LoggerBorrowerClientTest inherits QUnit::Test {
     private hash<string, Program> programs(string name) {
         hash<string, Program> rv;
         {
-            # as Qorus creates the Program of a sandboxed interface of a portable group
+            # as a host creates a sandboxed interface Program
             Program p(PO_NO_CHILD_PO_RESTRICTIONS);
             SandboxManager sm();
 %ifdef QORE_HAVE_SANDBOX_ENFORCEMENT_LEVEL

@@ -14,6 +14,8 @@
       files containing a <tt>module</tt> block as user modules (including sibling <tt>.qc</tt>/<tt>.ql</tt> files of a
       separated module) without running module \c init code or emitting spurious \c MODULE-ONLY warnings (see
       @ref cli_parse_diagnostics "Parse Diagnostics").
+    - The warning about a call that always returns a constant value names the warning switch that turns it off:
+      \c call-with-type-errors.
     - The parser accepts line breaks and comments inside the angle brackets of
       @ref data_type_declarations "built-in complex types" without including them in the type name.
     - Expressions of @ref parse_if "%if" and @ref elif "%elif" that are nested too deeply raise a parse exception
@@ -662,6 +664,9 @@
       a @ref weak_assignment_operator "weak reference" held by the lvalue designates; they raised an error or replaced
       the lvalue (<a href="https://github.com/qoretechnologies/qore/issues/7297">issue 7297</a>,
       <a href="https://github.com/qoretechnologies/qore/issues/7312">issue 7312</a>)
+    - @ref plus_equals_operator "+=" on a typed list or hash variable without a value, or on a missing hash key, leaves
+      it without a value if the operand is refused; an empty list or hash stayed there
+      (<a href="https://github.com/qoretechnologies/qore/issues/10455">issue 10455</a>)
     - the \c splice and \c extract operators and the merge of a list, a hash or an object's members (\c +=) raise
       \c LIST-ERROR or \c HASH-ERROR for a list or hash freed under a @ref weak_assignment_operator "weak reference", as
       the other changes do (<a href="https://github.com/qoretechnologies/qore/issues/7199">issue 7199</a>)
@@ -1008,6 +1013,8 @@
       @ref Qore::MD2_bin() "MD2_bin()" can use their digest when it is available, and
       @ref Qore::Option::HAVE_MDC2 "HAVE_MDC2" reports whether OpenSSL was built with MDC2 support
       (<a href="https://github.com/qoretechnologies/qore/issues/8217">issue 8217</a>)
+    - @ref mailmessage_v1_5_2 "MailMessage 1.5.2"
+      selects Base64 for a line containing a single dot, leaving other text quoted-printable by default.
 
     @section bug_fixes_3_0_dates Dates and Numbers
 
@@ -1673,6 +1680,8 @@
     - fixed the scalability of method calls and of member, global, closure-bound and by-reference variable access
       from many threads, which serialized on per-object or process-wide locks, and redundant recursive reference
       scans, including whole-graph scans by @ref remove "remove" and @ref delete "delete" of unrelated values
+    - changes of a large cycle of objects took time that grew with the square of its size (see @ref garbage_collection
+      "deterministic garbage collection")
     - fixed get_all_thread_call_stacks() reading incomplete or deleted call stacks of other threads, which could
       crash the debugger
     - fixed get_local_vars() releasing a reference it did not own for a local variable holding a weak reference
@@ -2366,6 +2375,8 @@
       (an update stored another value); a relative date raises an error there, as SQLite has no interval type (<a
       href="https://github.com/qoretechnologies/qore/issues/6715">issue 6715</a>); see
       @ref sqlite3sqlutilv12 "Sqlite3SqlUtil_1_2 Sqlite3SqlUtil Module v1.2"
+    - @ref xdbcfirebirdsqlutilbasev_0_10_1 "XdbcFirebirdSqlUtilBase 0.10.1"
+      generates \c DROP \c NOT \c NULL when making a Firebird column nullable.
 
     @section bug_fixes_3_0_data_providers Data Providers, Connections and File Locations
 
@@ -2527,6 +2538,8 @@
       and Cloud Storage), Grok, Hugging Face, LinkedIn, OneDrive, OpenAI, SendCloud, SharePoint, Tally, Unbounce and
       Vertex AI give their logger to their REST client: @ref Logger::LoggerWrapper::setLoggerAndGiveTo()
       "setLoggerAndGiveTo()" (<a href="https://github.com/qoretechnologies/qore/issues/10242">issue 10242</a>)
+    - @ref swaggerdataprovider_v1_17_1 "SwaggerDataProvider 1.17.1"
+      serializes an empty list in a URI parameter as an empty string.
 
     @section bug_fixes_3_0_modules Standard Modules
 

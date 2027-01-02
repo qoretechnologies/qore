@@ -38,7 +38,7 @@ module QoreStructuredExtraction {
     author = "Qore Technologies, s.r.o.";
     url = "http://qore.org";
     license = "MIT";
-    # the extraction pipeline starts threads for its callers (qorus#867)
+    # the extraction pipeline starts threads for its callers
     domains = "THREAD_CONTROL";
 }
 

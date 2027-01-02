@@ -1,6 +1,6 @@
 # AOT automatic function-body outlining
 
-Status: in development (2026-07)
+Status: implemented and enabled by default. Set `QORE_AOT_OUTLINE_FN=0` to disable outlining.
 
 ## Problem
 
@@ -66,7 +66,7 @@ This generalizes the existing Phase 1.5 init-expression outliner
    `unique_ptr` blocks into helper `QoreIRFunction`s and records exact
    undo information. After LLVM lowering of helpers + coordinator, the
    inverse transform restores the original object (same instruction
-   pointers, same order). `cf.debug_ir`, `extractHandlerIRs`,
+   pointers, same order). `cf.debug_ir`, handler extraction,
    `extractAOTSlotIdentities` and QORD serialization then see the
    original IR — the serialized debug IR stays interpretable (the IR
    interpreter rejects `CallAOTHelper` by design).
@@ -348,11 +348,18 @@ from), commits it instead of undoing it, and the coordinator and its
 helpers are lowered as LLVM functions of one module.
 
 - **Trigger.** A function over `QORE_JIT_MAX_IR_INSTRUCTIONS` or
-  `QORE_JIT_MAX_HANDLER_COST` (`jit_split_candidate()`), decided before
-  lowering.  A function under them whose whole lowered code, or that of
-  its batch with its callees, is over
-  `QORE_JIT_MAX_LLVM_INSTRUCTIONS`, known only after lowering, is split
-  at its next promotion attempt (qore#7994): the background thread
+  `QORE_JIT_MAX_HANDLER_COST`, or a function of at least
+  `QORE_JIT_SPLIT_TARGET_INSTS` IR instructions whose LLVM size as
+  estimated before the lowering
+  (`qore_jit_estimate_llvm_size()`, qore#10101) already
+  exceeds `QORE_JIT_MAX_LLVM_INSTRUCTIONS`, is chosen for splitting
+  before lowering (`jit_split_candidate()`), so it is split on its first
+  promotion attempt without a wasted whole-function compile.  A
+  borderline function whose estimate does not exceed the budget, or a
+  batch with its callees whose lowered code is over
+  `QORE_JIT_MAX_LLVM_INSTRUCTIONS`, known only after lowering, still
+  falls back to splitting at its next promotion attempt (qore#7994): the
+  background thread
   that holds the claim (`jit_compile_state` 1) sets `jit_split_next`
   and only then releases the claim (0) instead of failing it (2)
   (`UserVariantBase::retryJITCompilationSplit()`, with a compare-exchange:

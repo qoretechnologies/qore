@@ -132,10 +132,13 @@ public class LemlistRestClientBase {
 
     #! Returns the request path with \c version=v2 appended if not already present
     static string addVersion(string path) {
-        if (path =~ /version=v2/) {
+        int fragment = path.find("#");
+        string request = fragment < 0 ? path : path.substr(0, fragment);
+        int query = request.find("?");
+        if (query >= 0 && inlist("version=v2", request.substr(query + 1).split("&"))) {
             return path;
         }
-        return path + (path =~ /\?/ ? "&" : "?") + "version=v2";
+        return request + (query < 0 ? "?" : "&") + "version=v2" + path.substr(request.size());
     }
 
     #! Returns the request path with \c version=v2 appended if the request is one that the API has this argument for

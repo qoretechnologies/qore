@@ -26,6 +26,8 @@
 public namespace DeelDataProvider {
 
 #! Watch for reviewed (approved/rejected) time-off requests in Deel
+/** The watch uses \c updated_at and does not check whether a review caused the update.
+*/
 public class DeelWatchTimeOffReviewedDataProvider inherits DeelWatchDataProviderBase {
     public {
         #! Provider info
@@ -53,7 +55,7 @@ public class DeelWatchTimeOffReviewedDataProvider inherits DeelWatchDataProvider
         return "Watch for reviewed (approved/rejected) time-off requests in Deel";
     }
 
-    #! Fetches recently updated time-off requests with full cursor-based pagination
+    #! Reads all pages of time-off requests before the watch applies its timestamp check
     private list<hash<auto>> fetchRecords(date since) {
         # NOTE: the Deel time_offs API does not support date filtering (no dateFrom param);
         # deduplication and time-based filtering is handled by the base class pollOnce()

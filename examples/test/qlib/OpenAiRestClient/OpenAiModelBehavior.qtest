@@ -1,0 +1,126 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+%modern
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+%requires QoreLlmUtils
+%requires OpenAiRestClient
+%exec-class OpenAiModelBehaviorTest
+
+class NoWorkExecutor inherits QoreLlmUtils::LlmAsyncExecutor {
+    execute(code<nothing()> task) {
+        throw "UNEXPECTED-TASK", "No work should be queued";
+    }
+}
+
+class LocalChat inherits OpenAiLlmProvider {
+    public {
+        *hash<auto> reply;
+        *hash<ExceptionInfo> failure;
+    }
+
+    constructor() : OpenAiLlmProvider(<QoreLlmUtils::LlmBackendConfig>{
+        "mode": "http", "url": "http://example.invalid", "model": "demo",
+    }) {
+    }
+
+    private ensureRestClient() {
+        if (!reply && !failure) {
+            throw "LOCAL-SETUP-ERROR", "synthetic setup failure";
+        }
+    }
+
+    # Exercise the provider's response and error callbacks without submitting a request.
+    startRequestAsync(QoreLlmUtils::LlmAsyncOperation op, *hash<QoreLlmUtils::LlmRequestOptions> opts,
+            code<hash<QoreLlmUtils::LlmAsyncSubmission>(EventNotifier)> submit, code<nothing(auto)> success_cb,
+            code<nothing(hash<ExceptionInfo>)> error_cb) {
+        if (failure) {
+            error_cb(failure);
+        } else {
+            success_cb({"body": reply});
+        }
+    }
+}
+
+class OpenAiModelBehaviorTest inherits QUnit::Test {
+    constructor() : Test("OpenAiModelBehavior", "1.0") {
+        addTestCase("Distinguish disabled reasoning from the lowest available effort", \effort());
+        addTestCase("Use an origin absolute chat path and request usage in the stream", \routing());
+        addTestCase("Report setup failure once without a response, stream event or end callback", \setupErrors());
+        addTestCase("Parse replies and distinguish cancellation from transport errors", \completion());
+        set_return_value(main());
+    }
+
+    effort() {
+        assertEq("none", OpenAiLlmProvider::getOffReasoningEffort("MODELS/GPT-5.4-MINI-2026-03-01"));
+        assertEq("low", OpenAiLlmProvider::getOffReasoningEffort("gpt-6-astra"));
+        assertEq("minimal", OpenAiLlmProvider::getOffReasoningEffort("gpt-5"));
+        assertEq("high", OpenAiLlmProvider::getOffReasoningEffort("gpt-5-pro"));
+        assertEq("medium", OpenAiLlmProvider::getOffReasoningEffort("gpt-5.4-pro"));
+        assertEq(NOTHING, OpenAiLlmProvider::getOffReasoningEffort("gpt-5.4-mini-preview"));
+        assertEq(NOTHING, OpenAiLlmProvider::getOffReasoningEffort("other"));
+    }
+
+    routing() {
+        LocalChat provider();
+        assertEq(RestClient::RestPathMode::OriginAbsolute, provider.getChatCompletionsPathMode());
+        assertTrue(provider.streamIncludesUsage());
+    }
+
+    setupErrors() {
+        LocalChat provider();
+        list<hash<QoreLlmUtils::ChatMessage>> messages = (
+            <QoreLlmUtils::ChatMessage>{"role": "user", "content": "hello"},
+        );
+        hash<QoreLlmUtils::LlmRequestOptions> opts = <QoreLlmUtils::LlmRequestOptions>{};
+        list<string> seen;
+        code<nothing(hash<ExceptionInfo>)> failed = sub (hash<ExceptionInfo> ex) {
+            seen += ex.err;
+        };
+        QoreLlmUtils::LlmAsyncOperation chat(new NoWorkExecutor());
+        provider.startChatAsync(chat, messages, NOTHING, opts, sub (hash<QoreLlmUtils::ChatResponse> response) {
+            seen += "response";
+        }, failed);
+        assertEq(("LOCAL-SETUP-ERROR",), seen);
+        seen = ();
+        QoreLlmUtils::LlmAsyncOperation stream(new NoWorkExecutor());
+        provider.startChatStreamAsync(stream, messages, sub (hash<QoreLlmUtils::ChatStreamEvent> event) {
+            seen += "event";
+        }, NOTHING, opts, sub () { seen += "end"; }, failed);
+        assertEq(("LOCAL-SETUP-ERROR",), seen);
+    }
+
+    completion() {
+        LocalChat provider();
+        list<hash<QoreLlmUtils::ChatMessage>> messages = (
+            <QoreLlmUtils::ChatMessage>{"role": "user", "content": "hello"},
+        );
+        hash<QoreLlmUtils::LlmRequestOptions> opts = <QoreLlmUtils::LlmRequestOptions>{};
+        list<string> seen;
+        code<nothing(hash<ExceptionInfo>)> failed = sub (hash<ExceptionInfo> ex) {
+            seen += ex.err;
+        };
+        code<nothing(hash<QoreLlmUtils::ChatResponse>)> received = sub (hash<QoreLlmUtils::ChatResponse> r) {
+            seen += r.content;
+            seen += r.stop_reason;
+        };
+        provider.reply = {"model": "demo", "id": "reply", "choices": (
+            {"message": {"role": "assistant", "content": "answer"}, "finish_reason": "stop"},
+        )};
+        provider.startChatAsync(new QoreLlmUtils::LlmAsyncOperation(new NoWorkExecutor()), messages,
+            NOTHING, opts, received, failed);
+        assertEq(("answer", "end_turn"), seen);
+        seen = ();
+        provider.failure = <ExceptionInfo>{"err": "LLM-CANCELLED", "desc": "cancelled"};
+        provider.startChatAsync(new QoreLlmUtils::LlmAsyncOperation(new NoWorkExecutor()), messages,
+            NOTHING, opts, received, failed);
+        assertEq(("LLM-CANCELLED",), seen);
+        seen = ();
+        provider.failure = <ExceptionInfo>{"err": "LOCAL-ERROR", "desc": "synthetic failure"};
+        provider.startChatAsync(new QoreLlmUtils::LlmAsyncOperation(new NoWorkExecutor()), messages,
+            NOTHING, opts, received, failed);
+        assertEq(("LLM-ERROR",), seen);
+    }
+}

@@ -355,7 +355,7 @@ public const SOQL_OP_LIKE = "like";
 */
 public const SOQL_OP_IN = "in";
 
-#! the SOQL in operator for use in where clauses
+#! The SOQL NOT IN operator for use in where clauses
 /** @see soql_op_not_in()
 */
 public const SOQL_OP_NOT_IN = "not in";
@@ -396,7 +396,7 @@ public const SOQL_OP_EQ = "=";
 public const SOQL_OP_NOT = "!";
 
 #! to combine SOQL expressions with \c "or" for use in where clauses
-/** @see soql_wsoql_op_or()
+/** @see soql_wop_or()
 */
 public const SOQL_OP_OR = "||";
 
@@ -585,7 +585,7 @@ public hash<SoqlColumnOperatorInfo> sub soql_cop_count(auto column = "") {
     return soql_make_cop(SOQL_COP_COUNT, column);
 }
 
-#! returns a @ref SoqlColumnOperatorInfo hash for the \c "count_distinct" aggregate function; returns row counts
+#! returns a @ref SoqlColumnOperatorInfo hash for the \c "count_distinct" aggregate function that counts distinct column values
 /** @par Example:
     @code{.py}
 AbstractDataProviderRecordIterator i = provider.searchRecords({"IsClosed": False},
@@ -852,8 +852,8 @@ public string sub soql_escape_string(string value) {
 /** @param value the pattern to escape
     @return the escaped pattern safe for use in SOQL
 
-    \c "%" and \c "_" are wildcards; \c "\%", \c "\_" and \c "\\" in the pattern stand for the character after the
-    backslash.  Any other backslash stands for itself.
+    \c "%" and \c "_" are wildcards; a backslash before a percent sign, underscore or another backslash
+    makes the next character literal. Any other backslash stands for itself.
 
     @since %SalesforceRestDataProvider 2.8
 */

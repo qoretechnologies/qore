@@ -272,7 +272,7 @@ const MACHINE_MSB =   bool(Q_MACHINE_MSB);
 const Platform = ("OS": qore(new QoreStringNode(TARGET_OS)), "CPU": qore(new QoreStringNode(TARGET_ARCH)), "Unix": bool(Q_IS_UNIX), "Windows": bool(Q_IS_WINDOWS));
 
 //! platform-specific directory separator character string
-/** @note \c "/" on Unix-like platforms, \c "\\" on Windows
+/** @note a forward slash on Unix-like platforms and a backslash on Windows
 
     @see PathSep
  */

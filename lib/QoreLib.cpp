@@ -4292,11 +4292,53 @@ int check_const_method_lvalue(const QoreProgramLocation* loc, QoreValue n) {
     return -2;
 }
 
+const QoreTypeInfo* qore_get_read_inferred_type(const QoreValue& expr) {
+    if (!expr.hasNode()) {
+        return nullptr;
+    }
+    const AbstractQoreNode* node = expr.getInternalNode();
+    if (node->getType() == NT_VARREF) {
+        const VarRefNode* vrn = static_cast<const VarRefNode*>(node);
+        qore_var_t vtype = vrn->getType();
+        if ((vtype == VT_LOCAL || vtype == VT_CLOSURE || vtype == VT_LOCAL_TS) && vrn->ref.id) {
+            return vrn->ref.id->parseGetEffectiveNarrowedType();
+        }
+        return nullptr;
+    }
+    if (const auto* qm = dynamic_cast<const QoreQuestionMarkOperatorNode*>(node)) {
+        const QoreTypeInfo* l = qore_get_read_inferred_type(qm->getExpression(1));
+        const QoreTypeInfo* r = qore_get_read_inferred_type(qm->getExpression(2));
+        if (!l || !r) {
+            return nullptr;
+        }
+        if (l == r) {
+            return l;
+        }
+        const QoreTypeInfo* common = l;
+        return QoreTypeInfo::matchCommonType(common, r) ? common : nullptr;
+    }
+    return nullptr;
+}
+
 int check_readonly_receiver_method_call(const QoreProgramLocation* loc, const char* name,
-        const MethodVariantBase* variant, const QoreFunction* func) {
+        const MethodVariantBase* variant, const QoreFunction* func,
+        const type_vec_t* arg_types, const name_vec_t* arg_names,
+        const std::vector<bool>* args_with_value, const qore_class_private* class_ctx) {
     if (variant) {
         if (variant->isConstMethod()) {
-            return 0;
+            const MethodVariantBase* mv = func && arg_types
+                ? func->parseFindMutableRetryVariant(variant, *arg_types, arg_names, args_with_value, class_ctx,
+                    parse_get_parse_options())
+                : nullptr;
+            if (!mv) {
+                return 0;
+            }
+            parseException(*loc, "READONLY-RECEIVER-ERROR",
+                "cannot call non-const method '%s(%s)' on read-only receiver: it is called instead of '%s(%s)' if an "
+                "argument has no value or is a deleted object; declare '%s(%s)' const too",
+                name, mv->getSignature()->getSignatureText(), name, variant->getSignature()->getSignatureText(),
+                name, mv->getSignature()->getSignatureText());
+            return -1;
         }
 
         parseException(*loc, "READONLY-RECEIVER-ERROR",
@@ -4307,6 +4349,53 @@ int check_readonly_receiver_method_call(const QoreProgramLocation* loc, const ch
 
     if (!func) {
         return 0;
+    }
+
+    if (arg_types) {
+        // Check only accessible variants (including inherited ones) that can match the call's declared argument types
+        // (accounting for arguments that may have no value or may be deleted objects at run time, qore#10455)
+        QoreParseOptions po = parse_get_parse_options();
+        std::vector<const MethodVariantBase*> possible;
+        func->parseCollectMatchingMethodVariants(*arg_types, arg_names, args_with_value, class_ctx, po, possible);
+        const MethodVariantBase* first_non_const = nullptr;
+        for (const MethodVariantBase* mv : possible) {
+            if (!mv->isConstMethod()) {
+                first_non_const = mv;
+                break;
+            }
+        }
+        if (!first_non_const) {
+            return 0;
+        }
+        const AbstractFunctionSignature* first_sig = first_non_const->getSignature();
+        if (possible.size() > 1) {
+            QoreStringNode* desc = new QoreStringNodeMaker(
+                "cannot call non-const method '%s(%s)' on read-only receiver: with argument type%s (",
+                name, first_sig ? first_sig->getSignatureText() : "",
+                arg_types->size() == 1 ? "" : "s");
+            for (size_t i = 0; i < arg_types->size(); ++i) {
+                if (i) {
+                    desc->concat(", ");
+                }
+                desc->concat(QoreTypeInfo::getName((*arg_types)[i]));
+            }
+            desc->concat("), the possible variants are ");
+            for (size_t i = 0; i < possible.size(); ++i) {
+                if (i) {
+                    desc->concat(", ");
+                }
+                const AbstractFunctionSignature* psig = possible[i]->getSignature();
+                desc->sprintf("%s(%s)", name, psig ? psig->getSignatureText() : "");
+            }
+            desc->concat("; declare all possible variants const, or use arguments whose types only a const variant "
+                "accepts");
+            qore_program_private::makeParseException(getProgram(), *loc, "READONLY-RECEIVER-ERROR", desc);
+            return -1;
+        }
+        parseException(*loc, "READONLY-RECEIVER-ERROR",
+            "cannot call non-const method '%s(%s)' on read-only receiver",
+            name, first_sig ? first_sig->getSignatureText() : "");
+        return -1;
     }
 
     // every variant is checked; the time is proportional to their number (qore#9787)

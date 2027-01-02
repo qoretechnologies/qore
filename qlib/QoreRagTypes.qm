@@ -74,6 +74,13 @@ module QoreRagTypes {
     - @ref QoreRagUtils::RerankResult — reranker result
     - @ref QoreRagUtils::RetrievalHit — pipeline retrieval hit
     - @ref QoreRagUtils::RagProviderInfo — provider discovery metadata
+    - @ref QoreRagUtils::RagUsageMetrics — per-operation token and cost usage metrics
+    - @ref QoreRagUtils::RagTelemetryEvent — telemetry event payload
+    - @ref QoreRagUtils::RagTelemetryObserver — telemetry callback bundle
+    - @ref QoreRagUtils::TokenizerRequirement — tokenizer specification required by a local embedder
+    - @ref QoreRagUtils::VectorFieldSummary — vector-field statistics
+    - @ref QoreRagUtils::RerankUsage — reranker token usage
+    - @ref QoreRagUtils::RerankOutcome — rerank results paired with usage
 
     Abstract building blocks:
 
@@ -81,6 +88,7 @@ module QoreRagTypes {
     - @ref QoreRagUtils::AbstractVectorStore — persists vectors and searches
     - @ref QoreRagUtils::AbstractReranker — re-orders candidates by relevance
     - @ref QoreRagUtils::AbstractChunker — splits documents into chunks
+    - @ref QoreRagUtils::AbstractTokenizerResolver — resolves tokenizer configs on demand
     - @ref QoreRagUtils::AbstractEmbeddingCache — query embedding cache
     - @ref QoreRagUtils::EmbedderRateLimiter — process-wide requests/tokens-per-minute limiter
 
@@ -89,8 +97,9 @@ module QoreRagTypes {
     - @ref QoreRagUtils::AbstractEmbedderFactory — factory for embedders
     - @ref QoreRagUtils::AbstractRerankerFactory — factory for rerankers
     - @ref QoreRagUtils::AbstractVectorStoreFactory — factory for vector stores
+    - @ref QoreRagUtils::AbstractChunkerFactory — factory for chunkers
     - @ref QoreRagUtils::RagProviderRegistry — central registry of factories,
-      with FactoryMap lazy-load by config \c type / \c backend
+      with FactoryMap lazy-load by config \c type / \c backend / \c strategy
 
     @section qoreragtypesrelnotes Release Notes
 
@@ -1107,7 +1116,8 @@ public hashdecl RerankerConfig {
 
 #! Configuration for a chunker backend
 public hashdecl ChunkerConfig {
-    #! Strategy name: "structured" (default), "semantic", "fixed"
+    #! Strategy name (built-in: "structured" (default), "fixed", "llama-parse", "unstructured";
+    #! custom strategies such as "semantic" may be registered via @ref RagProviderRegistry::registerChunkerFactory())
     string strategy = "structured";
     #! Target token count per chunk
     int target_tokens = 512;
@@ -1153,9 +1163,9 @@ public hashdecl RagPipelineOptions {
 
     #! Optional cache for query embeddings
     /** When set, RagPipeline::retrieve() consults this cache before calling
-        @ref AbstractEmbedder::encode() and populates it on cache misses.
+        @ref AbstractEmbedder::encodeQuery() and populates it on cache misses.
         Cache keys are the exact string that would otherwise be passed to
-        \c encode() — the transformer output when a \c query_transformer is
+        \c encodeQuery() — the transformer output when a \c query_transformer is
         configured, otherwise the raw query.
     */
     *AbstractEmbeddingCache embedding_cache;
@@ -1281,8 +1291,9 @@ public hashdecl RetrievalHit {
 
 #! Static metadata describing a registered RAG provider factory
 /** Returned by @ref AbstractEmbedderFactory::getInfo(),
-    @ref AbstractRerankerFactory::getInfo(), and
-    @ref AbstractVectorStoreFactory::getInfo().
+    @ref AbstractRerankerFactory::getInfo(),
+    @ref AbstractVectorStoreFactory::getInfo(), and
+    @ref AbstractChunkerFactory::getInfo().
 */
 public hashdecl RagProviderInfo {
     #! The backend / type string used to look up this provider
@@ -1615,9 +1626,18 @@ public class AbstractEmbedder {
         @param dim the desired output dimension (@ref EmbedderConfig::dimension)
 
         @return the truncated, renormalized vector (or \a vec unchanged)
+
+        @throw RAG-CONFIG-ERROR if \a dim is <= 0
     */
     private list<float> truncateAndRenormalize(list<float> vec, *int dim) {
-        if (!dim || dim >= vec.size()) {
+        if (!exists dim) {
+            return vec;
+        }
+        if (dim <= 0) {
+            throw "RAG-CONFIG-ERROR",
+                sprintf("truncation dimension must be > 0; got %d", dim);
+        }
+        if (dim >= vec.size()) {
             return vec;
         }
         list<float> t = vec[0..(dim - 1)];
@@ -1668,6 +1688,7 @@ public class AbstractEmbedder {
         - \c arg.body — response body from the original error
         - \c arg.original_err — \c ex.err of the original exception
         - \c arg.original_desc — \c ex.desc of the original exception
+        - \c arg.attempts — attempt count (from the original error or \c 1)
 
         @param orig the original \c REST-RESPONSE-ERROR exception
         @param backend backend identifier
@@ -1818,8 +1839,8 @@ public class AbstractReranker {
     }
 
     #! Estimates reranker token usage from query + candidate document lengths
-    /** Uses the module-wide 4-byte-per-token heuristic; the same estimate the
-        RAG telemetry summaries use.  Backends without a provider-reported usage
+    /** Uses the module-wide 4-character-per-token heuristic (\c string::length());
+        the same estimate the RAG telemetry summaries use.  Backends without a provider-reported usage
         block use this so every reranker call still yields a non-zero billable
         token count for token accounting.
 
@@ -1909,7 +1930,7 @@ public class AbstractChunker {
 #! Abstract base class for query-embedding caches
 /** A RagPipeline that is wired with an AbstractEmbeddingCache will consult
     the cache for the query vector before calling
-    @ref AbstractEmbedder::encode() and will populate the cache with every
+    @ref AbstractEmbedder::encodeQuery() and will populate the cache with every
     miss.  Cache keys are the raw query strings (or transformer outputs,
     when a \c query_transformer is configured — whichever string is about
     to be encoded).
@@ -1920,7 +1941,7 @@ public class AbstractChunker {
 public class AbstractEmbeddingCache {
     #! Looks up a cached embedding for the given key
     /** @param key the cache key (the exact string that would otherwise be
-            passed to @ref AbstractEmbedder::encode())
+            passed to @ref AbstractEmbedder::encodeQuery())
 
         @return the cached embedding, or @ref NOTHING if not present
     */
@@ -2197,11 +2218,11 @@ public class AbstractChunkerFactory {
     }
 }
 
-#! Central registry of RAG provider factories (embedders, rerankers, vector stores)
+#! Central registry of RAG provider factories (embedders, rerankers, vector stores, chunkers)
 /** Mirrors the FactoryMap pattern from
     @ref DataProvider::DataProvider::registerFactory "DataProvider::DataProvider::registerFactory" and the LLM-side
-    @ref QoreLlmUtils::LlmProviderRegistry "LlmProviderRegistry".  Each of the three role-specific
-    factory maps points a backend / type string at the Qore module that
+    @ref QoreLlmUtils::LlmProviderRegistry "LlmProviderRegistry".  Each of the four role-specific
+    factory maps points a backend / type / strategy string at the Qore module that
     supplies the matching factory; the module is lazy-loaded on first lookup.
 
     Backends whose factory ships with @ref QoreRagUtils itself (e.g.
@@ -2357,7 +2378,10 @@ public class RagProviderRegistry {
     }
 
     #! Registers a reranker factory
-    /** @throw SANDBOX-REGISTRATION-ERROR code that is restricted or acts for restricted code cannot change the
+    /** @param factory the new reranker factory
+
+        @throw RAG-CONFIG-ERROR a factory for the same backend is already registered
+        @throw SANDBOX-REGISTRATION-ERROR code that is restricted or acts for restricted code cannot change the
             registry, which is process-wide (see @ref sandbox_process_wide_registries); code that a sandbox governs
             registers only values that record no sandbox provenance and run no code of a sandboxed Program (create them
             in Qore::SandboxManager::callDetached()); or the strict publication of the factory was refused because it
@@ -2414,7 +2438,10 @@ public class RagProviderRegistry {
     }
 
     #! Registers a vector-store factory
-    /** @throw SANDBOX-REGISTRATION-ERROR code that is restricted or acts for restricted code cannot change the
+    /** @param factory the new vector-store factory
+
+        @throw RAG-CONFIG-ERROR a factory for the same backend is already registered
+        @throw SANDBOX-REGISTRATION-ERROR code that is restricted or acts for restricted code cannot change the
             registry, which is process-wide (see @ref sandbox_process_wide_registries); code that a sandbox governs
             registers only values that record no sandbox provenance and run no code of a sandboxed Program (create them
             in Qore::SandboxManager::callDetached()); or the strict publication of the factory was refused because it
@@ -2657,6 +2684,10 @@ public class RagProviderRegistry {
 
     # process-wide registry getter (qore#8245)
     #! Returns the embedder factory or throws an exception
+    /** @param type embedder backend name
+        @return the matching @ref AbstractEmbedderFactory
+        @throw RAG-CONFIG-ERROR the embedder backend is unknown or its module cannot be loaded
+    */
     static AbstractEmbedderFactory getEmbedderFactoryEx(string type) {
         *AbstractEmbedderFactory f = getEmbedderFactory(type);
         if (!f) {
@@ -2670,6 +2701,10 @@ public class RagProviderRegistry {
 
     # process-wide registry getter (qore#8245)
     #! Returns the reranker factory or throws an exception
+    /** @param type reranker backend name
+        @return the matching @ref AbstractRerankerFactory
+        @throw RAG-CONFIG-ERROR the reranker backend is unknown or its module cannot be loaded
+    */
     static AbstractRerankerFactory getRerankerFactoryEx(string type) {
         *AbstractRerankerFactory f = getRerankerFactory(type);
         if (!f) {
@@ -2683,6 +2718,10 @@ public class RagProviderRegistry {
 
     # process-wide registry getter (qore#8245)
     #! Returns the vector-store factory or throws an exception
+    /** @param type vector-store backend name
+        @return the matching @ref AbstractVectorStoreFactory
+        @throw RAG-CONFIG-ERROR the vector-store backend is unknown or its module cannot be loaded
+    */
     static AbstractVectorStoreFactory getVectorStoreFactoryEx(string type) {
         *AbstractVectorStoreFactory f = getVectorStoreFactory(type);
         if (!f) {
@@ -2695,6 +2734,10 @@ public class RagProviderRegistry {
 
     # process-wide registry getter (qore#8245)
     #! Returns the chunker factory or throws an exception
+    /** @param type chunker strategy name
+        @return the matching @ref AbstractChunkerFactory
+        @throw RAG-CONFIG-ERROR the chunker strategy is unknown or its module cannot be loaded
+    */
     static AbstractChunkerFactory getChunkerFactoryEx(string type) {
         *AbstractChunkerFactory f = getChunkerFactory(type);
         if (!f) {
@@ -2727,6 +2770,10 @@ public class RagProviderRegistry {
     }
 
     #! Constructs a reranker for the given @ref RerankerConfig
+    /** @param config the reranker configuration
+        @return a concrete @ref AbstractReranker
+        @throw RAG-CONFIG-ERROR @ref RerankerConfig::backend is missing or unknown
+    */
     static AbstractReranker createReranker(hash<RerankerConfig> config) {
         if (!config.backend.val()) {
             throw "RAG-CONFIG-ERROR",
@@ -2736,6 +2783,10 @@ public class RagProviderRegistry {
     }
 
     #! Constructs a vector store for the given @ref VectorStoreConfig
+    /** @param config the vector-store configuration
+        @return a concrete @ref AbstractVectorStore
+        @throw RAG-CONFIG-ERROR @ref VectorStoreConfig::backend is missing or unknown
+    */
     static AbstractVectorStore createVectorStore(hash<VectorStoreConfig> config) {
         if (!config.backend.val()) {
             throw "RAG-CONFIG-ERROR",

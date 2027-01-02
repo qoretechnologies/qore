@@ -1,0 +1,97 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+
+/*  ZohoBooksPublicMethods.qtest Copyright 2026 Qore Technologies, s.r.o.
+
+    Permission is hereby granted, free of charge, to any person obtaining a
+    copy of this software and associated documentation files (the "Software"),
+    to deal in the Software without restriction, including without limitation
+    the rights to use, copy, modify, merge, publish, distribute, sublicense,
+    and/or sell copies of the Software, and to permit persons to whom the
+    Software is furnished to do so, subject to the following conditions:
+
+    The above copyright notice and this permission notice shall be included in
+    all copies or substantial portions of the Software.
+
+    THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+    IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+    FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+    AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+    LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING
+    FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
+    DEALINGS IN THE SOFTWARE.
+*/
+
+%modern
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+%requires DataProvider
+%requires ZohoBooksDataProvider
+
+%exec-class ZohoBooksPublicMethodsTest
+
+public class ZohoBooksPublicMethodsTest inherits QUnit::Test {
+    constructor() : Test("ZohoBooksPublicMethodsTest", "1.0", \ARGV) {
+        addTestCase("ZohoBooksDataProviderBase::getActionOptions normalizes fields and organization_id",
+            \testGetActionOptions());
+        addTestCase("ZohoBooksDataProviderBase::addOrganizationId appends and encodes org ID",
+            \testAddOrganizationId());
+        addTestCase("ZohoBooksDiscountDataType::getFloatText formats floats without exponent",
+            \testDiscountGetFloatText());
+        set_return_value(main());
+    }
+
+    testGetActionOptions() {
+        hash<auto> fields = {
+            "account_name": {
+                "type": StringType,
+                "display_name": "Account Name",
+                "short_desc": "Account",
+                "desc": "Account",
+                "required": True,
+            },
+            "discount": {
+                "type": new ZohoBooksDiscountDataType(True),
+                "display_name": "Discount",
+                "short_desc": "Discount short",
+                "desc": "Discount full",
+            },
+            "active": {
+                "type": BoolOrNothingType,
+                "display_name": "Active",
+                "short_desc": "Active",
+                "desc": "Active",
+            },
+        };
+
+        hash<string, hash<ActionOptionInfo>> opts = ZohoBooksDataProviderBase::getActionOptions(fields);
+        assertTrue(opts.hasKey("organization_id"));
+        assertTrue(opts.account_name.preselected);
+        assertNothing(opts.account_name.desc);
+        assertEq(AbstractDataProviderTypeMap."string", opts.account_name.type);
+        assertEq("Discount full", opts.discount.desc);
+        assertEq(AbstractDataProviderTypeMap."*string", opts.discount.type);
+        assertEq("*bool", opts.active.type.getName());
+    }
+
+    testAddOrganizationId() {
+        assertEq("bills", ZohoBooksDataProviderBase::addOrganizationId("bills", NOTHING));
+        assertEq("bills", ZohoBooksDataProviderBase::addOrganizationId("bills", ""));
+        assertEq("bills?organization_id=bk-9",
+            ZohoBooksDataProviderBase::addOrganizationId("bills", "bk-9"));
+        assertEq("bills?page=1&organization_id=bk-9",
+            ZohoBooksDataProviderBase::addOrganizationId("bills?page=1", "bk-9"));
+        assertEq("bills?organization_id=org%2B1",
+            ZohoBooksDataProviderBase::addOrganizationId("bills", "org+1"));
+        assertEq("bills?organization_id=already",
+            ZohoBooksDataProviderBase::addOrganizationId("bills?organization_id=already", "ignored"));
+    }
+
+    testDiscountGetFloatText() {
+        assertEq("0", ZohoBooksDiscountDataType::getFloatText(0.0));
+        assertEq("42.75", ZohoBooksDiscountDataType::getFloatText(42.75));
+        assertEq("123456789012.12", ZohoBooksDiscountDataType::getFloatText(123456789012.12));
+        assertEq("0.000001", ZohoBooksDiscountDataType::getFloatText(0.000001));
+    }
+}

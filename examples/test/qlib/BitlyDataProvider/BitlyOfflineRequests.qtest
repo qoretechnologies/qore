@@ -1,0 +1,59 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+%modern
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires RestClientIo
+%requires BitlyDataProvider
+%requires QUnit
+
+%exec-class BitlyOfflineRequestsTest
+
+class OfflineBitlyClient inherits RestClientIo::RestClientIo {
+    public {
+        string path_seen;
+        auto body_seen;
+    }
+
+    constructor() : RestClientIo({"url": "http://example.invalid"}) {
+    }
+
+    hash<RestClient::RestResponseInfo> restPatch(string path, auto body, *hash<auto> hdr) {
+        path_seen = path;
+        body_seen = body;
+        if (path == "failure") {
+            throw "FIXTURE-ERROR", "No response";
+        }
+        bool empty_body = path == "no-content";
+        return <RestClient::RestResponseInfo>{"status_code": empty_body ? 204 : 200,
+            "headers": {}, "body": empty_body ? NOTHING : {"updated": True}};
+    }
+}
+
+
+public class BitlyOfflineRequestsTest inherits QUnit::Test {
+    constructor() : Test("BitlyOfflineRequestsTest", "1.0") {
+        addTestCase("Pass the path and body to PATCH and propagate failures", \patch());
+        addTestCase("Encode every slash while preserving previously encoded text", \link());
+        set_return_value(main());
+    }
+
+    patch() {
+        OfflineBitlyClient client();
+        BitlyBitlinksDataProvider provider(client);
+        hash<auto> body = {"label": "revised", "active": False};
+        assertEq({"updated": True}, provider.doPatch("items/42", body));
+        assertEq("items/42", client.path_seen);
+        assertEq(body, client.body_seen);
+        assertEq({}, provider.doPatch("no-content", {}));
+        assertThrows("FIXTURE-ERROR", sub () { provider.doPatch("failure", body); });
+    }
+
+    link() {
+        assertEq("example.invalid%2Fa%2Fb", BitlyDataProviderBase::encodeBitlink("example.invalid/a/b"));
+        assertEq("a%2Fb", BitlyDataProviderBase::encodeBitlink("a%2Fb"));
+        assertEq("", BitlyDataProviderBase::encodeBitlink(""));
+    }
+}

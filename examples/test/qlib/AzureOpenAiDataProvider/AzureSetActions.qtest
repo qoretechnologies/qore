@@ -1,0 +1,46 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+%modern
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires ../../LiveProviderTest.qm
+%requires DataProvider
+%requires RestSchemaActions
+%requires AzureOpenAiDataProvider
+%requires QUnit
+
+%exec-class AzureSetActionsTest
+
+public class AzureSetActionsTest inherits QUnit::Test {
+    constructor() : Test("AzureSetActionsTest", "1.0") {
+        addTestCase("Preserve action order and apply included billing to model and batch reads", \billing());
+        set_return_value(main());
+    }
+
+    billing() {
+        list<string> included = ("get-batch", "get-model", "list-batches", "list-models");
+        list<string> found = ();
+        int other = 0;
+        foreach RestSchemaActions::RestSchemaActionSet group in (AzureOpenAiSchema::getActionSets()) {
+            list<hash<DataProviderActionInfo>> original = group.getActionInfoList("AzureOpenAI");
+            list<hash<DataProviderActionInfo>> actions = AzureOpenAiSchema::getSetActionInfoList(group, "AzureOpenAI");
+            assertEq(original.size(), actions.size());
+            for (int i = 0; i < actions.size(); ++i) {
+                hash<DataProviderActionInfo> action = actions[i];
+                assertEq(original[i].action, action.action);
+                assertEq(original[i].display_name, action.display_name);
+                if (inlist(action.action, included)) {
+                    assertEq("included", action.billing.model);
+                    push found, action.action;
+                } else {
+                    assertEq(original[i].billing, action.billing);
+                    ++other;
+                }
+            }
+        }
+        assertEq(included, sort(found));
+        assertTrue(other > 0);
+    }
+}

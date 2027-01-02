@@ -1,0 +1,42 @@
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Test-only offline transport module for Cin7CoreDataProvider unit tests. No service is contacted.
+
+%requires RestClient
+%requires RestClientIo
+
+module Cin7CoreRestClient {
+    version = "1.5";
+    desc = "Offline test-only transport stub for Cin7CoreDataProvider unit tests";
+    author = "Qore Technologies, s.r.o.";
+    url = "http://example.invalid";
+    license = "MIT";
+}
+
+public namespace Cin7CoreRestClient {
+    public class Cin7CoreRestClientIo inherits RestClientIo::RestClientIo {
+        constructor(hash<auto> opts) : RestClientIo::RestClientIo(opts) {
+        }
+
+        hash<RestClient::RestResponseInfo> restGet(string path, *hash<auto> hdr) {
+            throw "UNEXPECTED-NETWORK-CALL", "offline test must not issue GET " + path;
+        }
+
+        hash<RestClient::RestResponseInfo> restPost(string path, auto body, *hash<auto> hdr) {
+            throw "UNEXPECTED-NETWORK-CALL", "offline test must not issue POST " + path;
+        }
+
+        hash<RestClient::RestResponseInfo> restPut(string path, auto body, *hash<auto> hdr) {
+            throw "UNEXPECTED-NETWORK-CALL", "offline test must not issue PUT " + path;
+        }
+
+        hash<RestClient::RestResponseInfo> restDel(string path, auto body, *hash<auto> hdr) {
+            throw "UNEXPECTED-NETWORK-CALL", "offline test must not issue DELETE " + path;
+        }
+    }
+
+    public class Cin7CoreRestConnection {
+        Cin7CoreRestClientIo getAsync(bool connect = True) {
+            throw "UNEXPECTED-NETWORK-CALL", "offline test must not open connections";
+        }
+    }
+}

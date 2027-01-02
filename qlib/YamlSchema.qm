@@ -224,6 +224,7 @@ public class YamlSchemaValidator {
     #! Creates a YamlSchemaValidator from a YAML schema string
     /** @param schema_yaml the schema as a YAML (or JSON) string
 
+        @throw YAML-PARSER-ERROR if the schema text is malformed YAML
         @throw YAML-SCHEMA-ERROR if the json module >= 1.11 is not available or the schema is invalid
     */
     constructor(string schema_yaml) {
@@ -299,7 +300,9 @@ public class YamlSchemaValidator {
 
         @return a new YamlSchemaValidator
 
-        @throw YAML-SCHEMA-ERROR if the file cannot be read or schema is invalid
+        @throw YAML-PARSER-ERROR if the file contains malformed YAML
+        @throw YAML-SCHEMA-ERROR if the schema validator is unavailable or rejects the parsed schema
+        @note File read errors propagate unchanged.
 
         @throw PERMISSION-DENIED the calling code is restricted from the file system and gives a local file, also when
             the object was lent to it (see @ref sandbox_caller_domains,
@@ -315,6 +318,10 @@ public class YamlSchemaValidator {
     /** @param location the file path to the YAML schema
 
         @return a new YamlSchemaValidator
+
+        @throw YAML-PARSER-ERROR if the file contains malformed YAML
+        @throw YAML-SCHEMA-ERROR if the schema validator is unavailable or rejects the parsed schema
+        @note File read errors propagate unchanged.
 
         @throw PERMISSION-DENIED the calling code is restricted from the file system and gives a local file, also when
             the object was lent to it (see @ref sandbox_caller_domains,

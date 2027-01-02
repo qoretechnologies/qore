@@ -150,7 +150,7 @@ public class KeapDataProviderBase inherits DataProvider::AbstractDataProvider {
     #! Makes a GET request to the Keap API
     /** @param path the API path
         @param params optional query parameters
-        @return the response body
+        @return the response body, or an empty hash if there is no body
 
         @throw KEAP-API-ERROR if the response indicates an error
     */
@@ -162,7 +162,7 @@ public class KeapDataProviderBase inherits DataProvider::AbstractDataProvider {
     #! Makes a POST request to the Keap API
     /** @param path the API path
         @param body the request body
-        @return the response body
+        @return the response body, or an empty hash if there is no body
 
         @throw KEAP-API-ERROR if the response indicates an error
     */
@@ -173,7 +173,7 @@ public class KeapDataProviderBase inherits DataProvider::AbstractDataProvider {
     #! Makes a PUT request to the Keap API
     /** @param path the API path
         @param body the request body
-        @return the response body
+        @return the response body, or an empty hash if there is no body
 
         @throw KEAP-API-ERROR if the response indicates an error
     */
@@ -184,7 +184,7 @@ public class KeapDataProviderBase inherits DataProvider::AbstractDataProvider {
     #! Makes a PATCH request to the Keap API
     /** @param path the API path
         @param body the request body
-        @return the response body
+        @return the response body, or an empty hash if there is no body
 
         @throw KEAP-API-ERROR if the response indicates an error
     */
@@ -194,7 +194,7 @@ public class KeapDataProviderBase inherits DataProvider::AbstractDataProvider {
 
     #! Makes a DELETE request to the Keap API
     /** @param path the API path
-        @return the response body
+        @return the response body, or an empty hash if there is no body
 
         @throw KEAP-API-ERROR if the response indicates an error
     */
@@ -368,13 +368,14 @@ public class KeapDataProviderBase inherits DataProvider::AbstractDataProvider {
         @param body optional request body
         @param raw_headers the headers of a body that is sent as it is
 
-        @return the response body hash
+        @return the response body hash, or an empty hash if there is no body
 
         Keap API error responses contain a "message" or "error" field at the top level:
         @code
         {"message": "...", "status_code": 400}
         @endcode
 
+        @throw KEAP-ERROR for an unsupported HTTP method
         @throw KEAP-API-ERROR if the response indicates an error
     */
     private hash<auto> doRestRequest(string method, string path, auto body = NOTHING, *hash<auto> raw_headers) {
@@ -451,7 +452,7 @@ public class KeapDataProviderBase inherits DataProvider::AbstractDataProvider {
     #! Checks the Keap API response for errors
     /** @param response the API response hash
 
-        Keap returns errors as:
+        The following examples show the contents of <tt>response.body</tt>.
         @code
         {"message": "Error description", "status_code": 400}
         @endcode
@@ -460,7 +461,8 @@ public class KeapDataProviderBase inherits DataProvider::AbstractDataProvider {
         {"error": "error_type", "error_description": "..."}
         @endcode
 
-        @throw KEAP-API-ERROR if the response contains errors
+        @throw KEAP-API-ERROR if <tt>response.body.message</tt> or <tt>response.body.error</tt> is true
+        in a boolean context
     */
     private checkResponse(hash<auto> response) {
         if (response.body.message) {
@@ -682,7 +684,7 @@ public class KeapDataProviderBase inherits DataProvider::AbstractDataProvider {
         if (!r) {
             return False;
         }
-        return r.updateToken(info.token_type, info.token, info.refresh_token, info.token_expiry);
+        return r.updateToken(info.token_type, info.token, info.refresh_token, info.token_expiry, True);
     }
 }
 

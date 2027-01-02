@@ -6461,6 +6461,27 @@ bool QoreIRToLLVM::isLoweringBlockInCycle() {
     return in_cycle;
 }
 
+const QoreIRAssignedValueAnalysis* QoreIRToLLVM::getAssignedValueAnalysis(const QoreIRFunction& func) {
+    if (!assigned_value_analysis_attempted) {
+        assigned_value_analysis_attempted = true;
+        assigned_value_analysis_func = &func;
+        auto analysis = std::make_shared<QoreIRAssignedValueAnalysis>();
+        if (analysis->build(func)) {
+            assigned_value_analysis = std::move(analysis);
+        }
+    } else {
+        assert(assigned_value_analysis_func == &func);
+        assert(!assigned_value_analysis || assigned_value_analysis->getFunction() == &func);
+    }
+    return assigned_value_analysis.get();
+}
+
+bool QoreIRToLLVM::areValuesProvenAssignedAt(const QoreIRFunction& func, const QoreIRInstruction* point,
+        const std::vector<QoreIRValue>& values) {
+    const QoreIRAssignedValueAnalysis* analysis = getAssignedValueAnalysis(func);
+    return analysis && analysis->areValuesProvenAssignedAt(point, values);
+}
+
 size_t QoreIRToLLVM::getReloadChainCostBudget() {
     static constinit QoreLazyValue<size_t> budget_setting([]() -> size_t {
         constexpr size_t default_budget = 40000;
@@ -8274,6 +8295,7 @@ void QoreIRToLLVM::emitPreinstantiatedCleanup(llvm::Module& module, bool excepti
             auto* start = first ? builder->CreateConstInBoundsGEP1_32(i64_type, entries, first) : entries;
             builder->CreateCall(run_helper, {frame, start, llvm::ConstantInt::get(i32_type, end - first),
                 getCleanupFrameAotContext(), xsink_arg});
+            ++table_calls;
         };
         if (!exception_exit || !locations || locations->empty()) {
             run(0, boxed_exit_cleanup_table.size());
@@ -10286,6 +10308,468 @@ size_t QoreIRToLLVM::getExitCleanupInlineCap() {
 }
 
 // documented in QoreIRToLLVM.h
+size_t QoreIRToLLVM::estimateLLVMSize(const QoreIRFunction& func) {
+    auto add_sat = [](size_t a, size_t b) -> size_t {
+        const size_t max_val = std::numeric_limits<size_t>::max();
+        return b > max_val - a ? max_val : a + b;
+    };
+    auto mul_sat = [](size_t a, size_t b) -> size_t {
+        if (!a || !b) {
+            return 0;
+        }
+        const size_t max_val = std::numeric_limits<size_t>::max();
+        return a > max_val / b ? max_val : a * b;
+    };
+
+    const size_t inline_temps = QoreIRToLLVM::getTempReleaseInlineTemps();
+    const bool has_dbg_step = func.source_dpgm_addr != 0;
+
+    size_t code_size = 0;
+    size_t err_edges = 0;
+    size_t boxed_temps = 0;
+    size_t n_returns = 0;
+    size_t n_throws = 0;
+    size_t n_on_exit = 0;
+    size_t n_catch = 0;
+
+    // Upper bound on temp_release_budget_releases for the first inline_temps temporaries,
+    // tracking statement-level PushTempMark/DiscardTemps scopes.
+    size_t active_inline_temps = 0;
+    size_t inline_release_ub = 0;
+    std::vector<size_t> mark_depths;
+    mark_depths.reserve(8);
+
+    auto record_boxed_temp = [&]() {
+        if (boxed_temps < inline_temps) {
+            ++active_inline_temps;
+        }
+        ++boxed_temps;
+    };
+    auto record_err_edge = [&]() {
+        ++err_edges;
+        if (active_inline_temps) {
+            inline_release_ub = add_sat(inline_release_ub, active_inline_temps);
+        }
+    };
+
+    for (const auto& block : func.blocks) {
+        if (!block || block->debug_flow) {
+            continue;
+        }
+        for (const auto& inst_ptr : block->instructions) {
+            const QoreIRInstruction* inst = inst_ptr.get();
+            if (!inst) {
+                continue;
+            }
+            switch (inst->opcode) {
+                // Constants and zero-cost metadata
+                case QoreIROpcode::ConstInt:
+                case QoreIROpcode::ConstFloat:
+                case QoreIROpcode::ConstBool:
+                case QoreIROpcode::ConstBoolBoxed:
+                case QoreIROpcode::ConstNothing:
+                case QoreIROpcode::ConstNull:
+                case QoreIROpcode::ConstDate:
+                case QoreIROpcode::ConstChar:
+                case QoreIROpcode::ConstEnum:
+                case QoreIROpcode::Phi:
+                case QoreIROpcode::ScopeEnter:
+                case QoreIROpcode::ScopeExit:
+                    break;
+
+                case QoreIROpcode::PushTempMark:
+                    mark_depths.push_back(active_inline_temps);
+                    break;
+
+                case QoreIROpcode::DiscardTemps:
+                    code_size = add_sat(code_size, 5);
+                    if (!mark_depths.empty()) {
+                        const size_t base_depth = mark_depths.back();
+                        mark_depths.pop_back();
+                        if (active_inline_temps > base_depth) {
+                            inline_release_ub = add_sat(inline_release_ub, active_inline_temps - base_depth);
+                            active_inline_temps = base_depth;
+                        }
+                    } else if (active_inline_temps) {
+                        inline_release_ub = add_sat(inline_release_ub, active_inline_temps);
+                        active_inline_temps = 0;
+                    }
+                    record_err_edge();
+                    break;
+
+                case QoreIROpcode::DiscardTempsKeep:
+                case QoreIROpcode::UnwindTemps:
+                    code_size = add_sat(code_size, 2);
+                    if (active_inline_temps) {
+                        inline_release_ub = add_sat(inline_release_ub, active_inline_temps);
+                    }
+                    if (inst->opcode == QoreIROpcode::DiscardTempsKeep && !mark_depths.empty()) {
+                        const size_t base_depth = mark_depths.back();
+                        mark_depths.pop_back();
+                        if (active_inline_temps > base_depth + 1) {
+                            active_inline_temps = base_depth + 1;
+                        }
+                    }
+                    break;
+
+                case QoreIROpcode::DebugStatement: {
+                    const auto* dinst = static_cast<const QoreIRDebugStatementInstruction*>(inst);
+                    if (has_dbg_step
+                            && !(dinst->nest_flags & (QORE_IR_DEBUG_NEST_UNWIND | QORE_IR_DEBUG_NEST_END))) {
+                        code_size = add_sat(code_size, 11);
+                        record_err_edge();
+                    }
+                    break;
+                }
+                case QoreIROpcode::DebugBlock:
+                    if (has_dbg_step && inst->loc && inst->cached_start_line >= 0) {
+                        code_size = add_sat(code_size, 11);
+                        record_err_edge();
+                    }
+                    break;
+
+                case QoreIROpcode::Return:
+                    ++n_returns;
+                    code_size = add_sat(code_size, 3);
+                    break;
+                case QoreIROpcode::ReturnNothing:
+                    ++n_returns;
+                    code_size = add_sat(code_size, 1);
+                    break;
+
+                case QoreIROpcode::Throw:
+                case QoreIROpcode::Rethrow:
+                    ++n_throws;
+                    code_size = add_sat(code_size, 10);
+                    break;
+                case QoreIROpcode::ThreadExit:
+                    ++n_throws;
+                    code_size = add_sat(code_size, 6);
+                    break;
+
+                case QoreIROpcode::OnBlockExit:
+                    ++n_on_exit;
+                    code_size = add_sat(code_size, 8);
+                    break;
+
+                case QoreIROpcode::LandingPad:
+                case QoreIROpcode::CatchException:
+                case QoreIROpcode::CatchCleanup:
+                    ++n_catch;
+                    code_size = add_sat(code_size, 24);
+                    break;
+
+                case QoreIROpcode::CheckException:
+                    if (inst->release_check != QoreIRReleaseCheck::Kept) {
+                        code_size = add_sat(code_size, 5);
+                        record_err_edge();
+                    }
+                    break;
+
+                // Lightweight control / load / ref ops
+                case QoreIROpcode::Br:
+                case QoreIROpcode::BrIf:
+                case QoreIROpcode::LoadLocal:
+                case QoreIROpcode::LoadArg:
+                case QoreIROpcode::LoadImplicitArg:
+                case QoreIROpcode::LoadImplicitArgv:
+                case QoreIROpcode::LoadImplicitElement:
+                case QoreIROpcode::Incref:
+                case QoreIROpcode::Decref:
+                case QoreIROpcode::DecrefNoThrow:
+                case QoreIROpcode::UninstantiateLocal:
+                case QoreIROpcode::InstantiateLocal:
+                case QoreIROpcode::ReleaseOwnedTemp:
+                case QoreIROpcode::ListSetLength:
+                    code_size = add_sat(code_size, 1);
+                    break;
+
+                case QoreIROpcode::StoreLocal: {
+                    const auto* linst = static_cast<const QoreIRLocalInstruction*>(inst);
+                    const QoreTypeInfo* ti = linst->local ? linst->local->getTypeInfo() : nullptr;
+                    const bool native_scalar = ti == bigIntTypeInfo || ti == floatTypeInfo || ti == boolTypeInfo;
+                    if (native_scalar) {
+                        code_size = add_sat(code_size, 1);
+                    } else {
+                        code_size = add_sat(code_size, 16);
+                        record_err_edge();
+                    }
+                    break;
+                }
+
+                // Native scalar arithmetic, comparisons, and simple checks
+                case QoreIROpcode::AddInt:
+                case QoreIROpcode::SubInt:
+                case QoreIROpcode::MulInt:
+                case QoreIROpcode::DivInt:
+                case QoreIROpcode::ModInt:
+                case QoreIROpcode::AndInt:
+                case QoreIROpcode::OrInt:
+                case QoreIROpcode::XorInt:
+                case QoreIROpcode::ShlInt:
+                case QoreIROpcode::ShrInt:
+                case QoreIROpcode::UnaryMinusInt:
+                case QoreIROpcode::AddFloat:
+                case QoreIROpcode::SubFloat:
+                case QoreIROpcode::MulFloat:
+                case QoreIROpcode::DivFloat:
+                case QoreIROpcode::UnaryMinusFloat:
+                case QoreIROpcode::EqInt:
+                case QoreIROpcode::NeInt:
+                case QoreIROpcode::LtInt:
+                case QoreIROpcode::LeInt:
+                case QoreIROpcode::GtInt:
+                case QoreIROpcode::GeInt:
+                case QoreIROpcode::CmpInt:
+                case QoreIROpcode::EqFloat:
+                case QoreIROpcode::NeFloat:
+                case QoreIROpcode::LtFloat:
+                case QoreIROpcode::LeFloat:
+                case QoreIROpcode::GtFloat:
+                case QoreIROpcode::GeFloat:
+                case QoreIROpcode::CmpFloat:
+                case QoreIROpcode::Not:
+                case QoreIROpcode::IsNullOrNothing:
+                case QoreIROpcode::AddAssignInt:
+                case QoreIROpcode::SubAssignInt:
+                case QoreIROpcode::MulAssignInt:
+                case QoreIROpcode::DivAssignInt:
+                case QoreIROpcode::ModAssignInt:
+                case QoreIROpcode::AndAssignInt:
+                case QoreIROpcode::OrAssignInt:
+                case QoreIROpcode::XorAssignInt:
+                case QoreIROpcode::ShlAssignInt:
+                case QoreIROpcode::ShrAssignInt:
+                case QoreIROpcode::AddAssignFloat:
+                case QoreIROpcode::SubAssignFloat:
+                case QoreIROpcode::MulAssignFloat:
+                case QoreIROpcode::DivAssignFloat:
+                case QoreIROpcode::AddAssignLocalInt:
+                case QoreIROpcode::IncrementLocalInt:
+                case QoreIROpcode::BranchIfLtLocalInt:
+                case QoreIROpcode::ListSize:
+                case QoreIROpcode::ListGetInt:
+                case QoreIROpcode::ListGetFloat:
+                case QoreIROpcode::ListSetInt:
+                case QoreIROpcode::ListSetFloat:
+                case QoreIROpcode::ListGetValueNoRef:
+                case QoreIROpcode::ListGetValueNoRefUnchecked:
+                case QoreIROpcode::GuardInt:
+                case QoreIROpcode::GuardFloat:
+                case QoreIROpcode::GuardNotNothing:
+                case QoreIROpcode::SwitchInt:
+                    code_size = add_sat(code_size, 2);
+                    break;
+
+                // String literals, typed string comparisons, scalar coercions
+                case QoreIROpcode::ConstString:
+                case QoreIROpcode::ToInt:
+                case QoreIROpcode::ToFloat:
+                case QoreIROpcode::EqString:
+                case QoreIROpcode::NeString:
+                case QoreIROpcode::LtString:
+                case QoreIROpcode::LeString:
+                case QoreIROpcode::GtString:
+                case QoreIROpcode::GeString:
+                case QoreIROpcode::CmpString:
+                    code_size = add_sat(code_size, 3);
+                    break;
+
+                case QoreIROpcode::ToBool:
+                    code_size = add_sat(code_size, 6);
+                    record_err_edge();
+                    break;
+
+                // Dynamic arithmetic and boxed comparisons
+                case QoreIROpcode::AddAny:
+                case QoreIROpcode::SubAny:
+                case QoreIROpcode::MulAny:
+                case QoreIROpcode::DivAny:
+                case QoreIROpcode::ModAny:
+                case QoreIROpcode::AndAny:
+                case QoreIROpcode::OrAny:
+                case QoreIROpcode::XorAny:
+                case QoreIROpcode::ShlAny:
+                case QoreIROpcode::ShrAny:
+                case QoreIROpcode::UnaryPlusAny:
+                case QoreIROpcode::UnaryMinusAny:
+                case QoreIROpcode::AddString:
+                case QoreIROpcode::StringConcat:
+                case QoreIROpcode::AddNumber:
+                case QoreIROpcode::SubNumber:
+                case QoreIROpcode::MulNumber:
+                case QoreIROpcode::DivNumber:
+                case QoreIROpcode::AddTimeout:
+                case QoreIROpcode::SubTimeout:
+                case QoreIROpcode::ToString:
+                    code_size = add_sat(code_size, 18);
+                    record_boxed_temp();
+                    record_err_edge();
+                    break;
+
+                case QoreIROpcode::AddAssignAny:
+                case QoreIROpcode::SubAssignAny:
+                case QoreIROpcode::MulAssignAny:
+                case QoreIROpcode::DivAssignAny:
+                case QoreIROpcode::ModAssignAny:
+                case QoreIROpcode::AndAssignAny:
+                case QoreIROpcode::OrAssignAny:
+                case QoreIROpcode::XorAssignAny:
+                case QoreIROpcode::ShlAssignAny:
+                case QoreIROpcode::ShrAssignAny:
+                case QoreIROpcode::EqAny:
+                case QoreIROpcode::NeAny:
+                case QoreIROpcode::EqHard:
+                case QoreIROpcode::NeHard:
+                case QoreIROpcode::LtAny:
+                case QoreIROpcode::LeAny:
+                case QoreIROpcode::GtAny:
+                case QoreIROpcode::GeAny:
+                case QoreIROpcode::CmpAny:
+                    code_size = add_sat(code_size, 18);
+                    record_err_edge();
+                    break;
+
+                // Boxed hash / container / call / construction / lvalue operations
+                case QoreIROpcode::HashKeyAccess:
+                case QoreIROpcode::HashKeyAccessHash:
+                case QoreIROpcode::HashKeyAccessHashGuarded:
+                case QoreIROpcode::HashDerefDynamic:
+                case QoreIROpcode::ListIndexAccess:
+                case QoreIROpcode::ListIndexDynamic:
+                case QoreIROpcode::ListGetValue:
+                case QoreIROpcode::MakeHash:
+                case QoreIROpcode::MakeHashConstKeys:
+                case QoreIROpcode::MakeList:
+                case QoreIROpcode::NewHashDecl:
+                case QoreIROpcode::NewHashDeclFromHash:
+                case QoreIROpcode::NewComplexHash:
+                case QoreIROpcode::NewComplexList:
+                case QoreIROpcode::NewComplexBuffer:
+                case QoreIROpcode::NewObject:
+                case QoreIROpcode::Sprintf:
+                    code_size = add_sat(code_size, 24);
+                    record_boxed_temp();
+                    record_err_edge();
+                    break;
+
+                case QoreIROpcode::Call:
+                case QoreIROpcode::CallDirect:
+                case QoreIROpcode::CallMethod:
+                case QoreIROpcode::CallMethodDirect:
+                case QoreIROpcode::InvokeMethodDirect:
+                case QoreIROpcode::CallStatic:
+                case QoreIROpcode::CallStaticDirect:
+                case QoreIROpcode::DotEvalMethodDirect:
+                case QoreIROpcode::InvokeDotEvalMethodDirect:
+                case QoreIROpcode::CallClosureDirect:
+                case QoreIROpcode::Invoke:
+                case QoreIROpcode::DotEvalAny:
+                case QoreIROpcode::DotEvalString:
+                case QoreIROpcode::DotEvalDate:
+                case QoreIROpcode::DotEvalList:
+                case QoreIROpcode::DotEvalHash:
+                case QoreIROpcode::DotEvalObject: {
+                    code_size = add_sat(code_size, 24);
+                    const QoreIRValueFacts* facts = inst->result.isValid() ? func.getValueFacts(inst->result) : nullptr;
+                    if (!facts || (facts->representation != QoreIRValueRepresentation::NativeInt
+                            && facts->representation != QoreIRValueRepresentation::NativeFloat
+                            && facts->representation != QoreIRValueRepresentation::NativeBool)) {
+                        record_boxed_temp();
+                    }
+                    record_err_edge();
+                    break;
+                }
+
+                case QoreIROpcode::HashKeyAccessInt:
+                case QoreIROpcode::HashKeyStore:
+                case QoreIROpcode::HashKeyStoreDynamic:
+                case QoreIROpcode::HashSetKeyValue:
+                case QoreIROpcode::HashSetKeyValueFold:
+                case QoreIROpcode::ListIndexStore:
+                case QoreIROpcode::ListAppend:
+                case QoreIROpcode::ListAppendElement:
+                case QoreIROpcode::ListPush:
+                case QoreIROpcode::ListSetValue:
+                case QoreIROpcode::CastAny:
+                case QoreIROpcode::CastList:
+                case QoreIROpcode::CastHash:
+                case QoreIROpcode::CastObject:
+                case QoreIROpcode::CastEnum:
+                case QoreIROpcode::CastComplexHash:
+                case QoreIROpcode::LValuePathAssign:
+                case QoreIROpcode::LValuePathCompound:
+                case QoreIROpcode::LValuePathUnary:
+                case QoreIROpcode::LValuePathBinaryMut:
+                case QoreIROpcode::LValuePathTernary:
+                case QoreIROpcode::DotEvalInt:
+                case QoreIROpcode::DotEvalFloat:
+                case QoreIROpcode::RegexMatchAny:
+                case QoreIROpcode::RegexMatchBool:
+                case QoreIROpcode::RegexNMatchBool:
+                case QoreIROpcode::RegexExtractAny:
+                case QoreIROpcode::RegexExtractList:
+                case QoreIROpcode::RegexSubstAny:
+                case QoreIROpcode::RegexSubstString:
+                    code_size = add_sat(code_size, 22);
+                    record_err_edge();
+                    break;
+
+                // Iterators (create + next + cancel poll + cleanup; each emits 2 exception checks)
+                case QoreIROpcode::IteratorCreate:
+                case QoreIROpcode::IteratorCreateReverse:
+                case QoreIROpcode::IteratorCreateIterate:
+                case QoreIROpcode::IteratorNext:
+                    code_size = add_sat(code_size, 32);
+                    record_err_edge();
+                    record_err_edge();
+                    break;
+                case QoreIROpcode::IteratorRelease:
+                    code_size = add_sat(code_size, 10);
+                    break;
+
+                default:
+                    code_size = add_sat(code_size, 2);
+                    break;
+            }
+        }
+    }
+
+    // A low estimate of ExitPhiInputsAttr (excess PHI operands of inline exit cleanup in size-reference mode).
+    size_t phi_size = 0;
+    const size_t phi_budget = QoreIRToLLVM::getExitCleanupPhiInputBudget();
+    const size_t inline_cap = QoreIRToLLVM::getExitCleanupInlineCap();
+    const size_t big_fn_threshold = QoreIRToLLVM::getBigFunctionThreshold();
+    const size_t temp_code_budget = QoreIRToLLVM::getTempCodeBudget();
+    if (phi_budget && inline_cap && inline_temps && !big_fn_threshold
+            && !n_on_exit && !n_catch && !is_run_once_init_function(func.name)
+            && (!temp_code_budget || inline_release_ub <= temp_code_budget)
+            && boxed_temps > 0 && err_edges > 0) {
+        // Standard epilogue emits at most 6 cleanup calls, plus 1 per return/throw exit.
+        const size_t calls_ub = 6 + n_returns + n_throws;
+        size_t split_temps = std::min(inline_temps, boxed_temps);
+        split_temps = std::min(split_temps, inline_cap / calls_ub);
+        const size_t cleanup_phi_budget = QoreIRToLLVM::getCleanupPhiBudget();
+        if (cleanup_phi_budget) {
+            split_temps = std::min(split_temps, cleanup_phi_budget / calls_ub);
+        }
+        // 90% of the unconditional exception edges merging at the error epilogue.
+        const size_t fan_in = (err_edges * 90) / 100;
+        const size_t raw_phi = mul_sat(split_temps, fan_in);
+        if (raw_phi > phi_budget) {
+            phi_size = raw_phi - phi_budget;
+        }
+    }
+
+    return add_sat(code_size, phi_size);
+}
+
+// documented in QoreJIT.h
+size_t qore_jit_estimate_llvm_size(const QoreIRFunction& func) {
+    return QoreIRToLLVM::estimateLLVMSize(func);
+}
+
+// documented in QoreIRToLLVM.h
 QoreIRToLLVM::ExitCleanupGating QoreIRToLLVM::gateExitCleanupCalls(llvm::Function* llvm_func,
         const std::vector<ExitCleanupCall>& calls, size_t big_fn_threshold) {
     ExitCleanupGating rv;
@@ -11492,6 +11976,7 @@ void QoreIRToLLVM::emitIteratorCleanup(llvm::Module& module, bool skip_positione
     // iterator for every one of those exits.
     if (iterator_cleanup_table.active
             && iterator_cleanup_table.size() == iterator_cleanup_allocas.size()) {
+        ++table_calls;
         auto run_helper = module.getOrInsertFunction("qore_rt_iterator_cleanup_frame",
                 llvm::FunctionType::get(void_type, {ptr_type, ptr_type, i32_type}, false));
         llvm::Function* llvm_func = builder->GetInsertBlock()->getParent();
@@ -11582,7 +12067,7 @@ void QoreIRToLLVM::emitLateExitCleanup(llvm::Function* llvm_func,
 //! the most llvm.lifetime.end markers that the exits of a function have in all (see emitLifetimeAnnotations())
 static constexpr size_t MaxLifetimeEndMarkers = 4096;
 
-void QoreIRToLLVM::emitLifetimeAnnotations(llvm::Function* llvm_func) {
+size_t QoreIRToLLVM::emitLifetimeAnnotations(llvm::Function* llvm_func) {
     // Annotate entry-block alloca lifetimes so SROA/mem2reg can reason about
     // when each alloca's storage is live and promote promotable ones to SSA.
     // Without this, large functions accumulate mutually-aliasing alloca
@@ -11611,6 +12096,8 @@ void QoreIRToLLVM::emitLifetimeAnnotations(llvm::Function* llvm_func) {
         return true;
     };
 
+    // the flag of the calls that read the tables (gateExitCleanupCalls()), whose markers only this form has
+    size_t flags = 0;
     std::vector<llvm::AllocaInst*> allocas;
     allocas.reserve(32);
     for (llvm::Instruction& inst : entry) {
@@ -11618,9 +12105,12 @@ void QoreIRToLLVM::emitLifetimeAnnotations(llvm::Function* llvm_func) {
         if (!ai) continue;
         if (!isPromotable(ai->getName())) continue;
         allocas.push_back(ai);
+        if (ai->getName().starts_with("temps_held")) {
+            ++flags;
+        }
     }
     if (allocas.empty()) {
-        return;
+        return 0;
     }
 
 #if LLVM_VERSION_MAJOR < 22
@@ -11675,7 +12165,7 @@ void QoreIRToLLVM::emitLifetimeAnnotations(llvm::Function* llvm_func) {
     // alloca at each exit is a number of instructions in the product of the two: a function with thousands of
     // allocas and dozens of exits had a hundred thousand of them (qore#5989).  Past a budget the exits have none
     if (exit_terms.empty() || allocas.size() > MaxLifetimeEndMarkers / exit_terms.size()) {
-        return;
+        return flags;
     }
     llvm::IRBuilder<> end_builder(llvm_func->getContext());
     for (llvm::Instruction* term : exit_terms) {
@@ -11695,6 +12185,12 @@ void QoreIRToLLVM::emitLifetimeAnnotations(llvm::Function* llvm_func) {
 #endif
         }
     }
+    // without the tables, the slots of the cleanup frame are allocas as well, with which the exits can be over the
+    // budget and have no end markers; half of the budget, as that form can have more exits
+    if (allocas.size() + made_cleanup_frame.slots > MaxLifetimeEndMarkers / 2 / exit_terms.size()) {
+        return flags + allocas.size() * exit_terms.size();
+    }
+    return flags * (1 + exit_terms.size());
 }
 
 // documented in QoreIRToLLVM.h
@@ -25893,6 +26389,7 @@ bool QoreIRToLLVM::lowerFunctionIntern(const QoreIRFunction& func, llvm::Module&
     exit_temp_cleanup_count = 0;
     temp_release_inline_releases = 0;
     temp_release_table_releases = 0;
+    table_calls = 0;
     temp_release_budget_releases = 0;
     exit_phi_inputs = 0;
     fn_exact_scalar_stores = 0;
@@ -25976,6 +26473,9 @@ bool QoreIRToLLVM::lowerFunctionIntern(const QoreIRFunction& func, llvm::Module&
     local_reload_deferred.clear();
     block_in_cycle.clear();
     block_reachability.reset();
+    assigned_value_analysis.reset();
+    assigned_value_analysis_func = nullptr;
+    assigned_value_analysis_attempted = false;
     local_reload_epoch = nullptr;
     local_valid_epochs.clear();
     checks_user_code = qore_ir_function_may_run_user_code(func);
@@ -26998,7 +27498,7 @@ bool QoreIRToLLVM::lowerFunctionIntern(const QoreIRFunction& func, llvm::Module&
                         || element_type == anyTypeInfo) {
                     continue;
                 }
-                if (!qore_ir_values_proven_assigned_at(func,
+                if (!areValuesProvenAssignedAt(func,
                         definition->second,
                         definition->second->operands)) {
                     continue;
@@ -27036,7 +27536,7 @@ bool QoreIRToLLVM::lowerFunctionIntern(const QoreIRFunction& func, llvm::Module&
                                 && !QORE_ENV_IS_SET(
                                     "QORE_DISABLE_IR_FRESH_HASH_3_INIT")))) {
                     bool operands_assigned =
-                        qore_ir_values_proven_assigned_at(func,
+                        areValuesProvenAssignedAt(func,
                             definition->second,
                             definition->second->operands);
                     if (!operands_assigned) {
@@ -29232,7 +29732,24 @@ bool QoreIRToLLVM::lowerFunctionIntern(const QoreIRFunction& func, llvm::Module&
     // read tables that were not made
     // the calls that release the temporaries at the exits are replaced with inline sequences where that pays
     // (qore#7905), before the slots of the tables move to the cleanup frame
+    // the size of the function before a step that can add code for the tables, and the instructions that such steps
+    // added (SizeReductions::table_added_max).  The calls of the tables count as added as well, as the size reference
+    // mode replaces each call that releases temporaries with at least the releases of its slots, or removes it, and
+    // can release nothing where a call for the locals or iterators is; so does the frame, which can be left without a
+    // slot
+    const bool count_added = count_table_added && !aot_mode && !size_reference_mode;
+    size_t size_before = count_added ? static_cast<size_t>(llvm_func->getInstructionCount()) : 0;
+    size_t table_added = exit_cleanup_calls.size() + table_calls + 1;
+    auto count_growth = [llvm_func, count_added, &size_before, &table_added]() {
+        if (count_added) {
+            const size_t size = static_cast<size_t>(llvm_func->getInstructionCount());
+            if (size > size_before) {
+                table_added += size - size_before;
+            }
+        }
+    };
     inlineExitCleanupCalls(module, llvm_func);
+    count_growth();
     // the PHI operands of the inline releases at the exits over the PHI operand budget of the exits, for the JIT's
     // size budget (qore#8143)
     {
@@ -29252,9 +29769,13 @@ bool QoreIRToLLVM::lowerFunctionIntern(const QoreIRFunction& func, llvm::Module&
     // defined values in them (see emitReferenceLocalRead(), qore#8317)
     checkReferenceReadSlotWriters();
 #endif
+    if (count_added) {
+        size_before = static_cast<size_t>(llvm_func->getInstructionCount());
+    }
     if (!finalizeCleanupFrame(llvm_func, fn_name, error)) {
         return false;
     }
+    count_growth();
 
     removeRedundantRuntimeLocationStores(llvm_func);
 
@@ -29262,7 +29783,7 @@ bool QoreIRToLLVM::lowerFunctionIntern(const QoreIRFunction& func, llvm::Module&
 
     // Emit llvm.lifetime.start/end annotations for entry-block allocas.
     // Must run after all terminators are in place (we walk ret/resume sites).
-    emitLifetimeAnnotations(llvm_func);
+    table_added += emitLifetimeAnnotations(llvm_func);
 
     // drop the loads that read only the zero of a cleared slot with the releases of their values, and the stores
     // that no load reads, before LLVM promotes the slots (qore#8317)
@@ -29271,7 +29792,14 @@ bool QoreIRToLLVM::lowerFunctionIntern(const QoreIRFunction& func, llvm::Module&
     // the allocas that a merged exit of many edges reads are slots of the cleanup frame, which the optimizer does not
     // promote into PHI nodes of an incoming value for each edge (qore#8382); after the slot simplification, whose
     // work on them stays, in every mode
+    if (count_added) {
+        size_before = static_cast<size_t>(llvm_func->getInstructionCount());
+    }
     finalizeExitFrameSlots(llvm_func, fn_name);
+    count_growth();
+    if (count_added && size_reductions.table_exits) {
+        size_reductions.table_added_max = SizeReductions::addBound(size_reductions.table_added_max, table_added);
+    }
 
     if (fn_exact_scalar_stores) {
         // Tight upper bound on the *delta* in LLVM instructions and exit-cleanup PHI inputs that the
@@ -29312,6 +29840,13 @@ bool QoreIRToLLVM::lowerFunctionIntern(const QoreIRFunction& func, llvm::Module&
         const size_t delta_terms = sat_add(sat_add(slots, exit_preds), k);
         bound = sat_add(bound, sat_mul(sat_mul(2, k), delta_terms));
         size_reductions.exact_scalar_saved_max = sat_add(size_reductions.exact_scalar_saved_max, bound);
+    }
+
+    if (assigned_value_analysis && QORE_ENV_IS_SET("QORE_IR_OPT_STATS")) {
+        qore_stderr_printf("%s: assigned-value-analysis function=%s build-work=%llu query-work=%llu\n",
+            llvmStatsPrefix(), llvm_func->getName().str().c_str(),
+            static_cast<unsigned long long>(assigned_value_analysis->getBuildWorkUnits()),
+            static_cast<unsigned long long>(assigned_value_analysis->getQueryWorkUnits()));
     }
 
     if (!checkNoAotExecutableExprFallback(llvm_func, error)) {
@@ -36957,7 +37492,8 @@ bool QoreIRToLLVM::lowerInstruction(const QoreIRInstruction* inst, llvm::Functio
                     && initializer_definition != value_definitions.end()
                     && qore_ir_hashdecl_literal_values_prechecked(
                         *current_ir_func, initializer_definition->second, hd,
-                        native_initializer_values, &store_checked_values);
+                        native_initializer_values, &store_checked_values,
+                        getAssignedValueAnalysis(*current_ir_func));
                 if (values_prechecked) {
                     construct_flags |= QORE_RT_HASHDECL_VALUES_PRECHECKED;
                 }
@@ -46727,7 +47263,7 @@ bool QoreIRToLLVM::lowerInstruction(const QoreIRInstruction* inst, llvm::Functio
                 std::vector<QoreIRValue> assigned_values{
                     inst->operands[0]};
                 if (!weak_or_reference_local
-                        && qore_ir_values_proven_assigned_at(
+                        && areValuesProvenAssignedAt(
                             *current_ir_func, inst, assigned_values)) {
                     guarded_hash = false;
                     known_hash = true;
@@ -46818,7 +47354,7 @@ bool QoreIRToLLVM::lowerInstruction(const QoreIRInstruction* inst, llvm::Functio
                     std::vector<QoreIRValue> assigned_values{
                         inst->operands[0]};
                     hashdecl_base_assigned = checked_base
-                        && qore_ir_values_proven_assigned_at(
+                        && areValuesProvenAssignedAt(
                             *current_ir_func, inst, assigned_values);
                 }
                 if (QORE_ENV_IS_SET("QORE_AOT_DEBUG")) {
@@ -48350,7 +48886,8 @@ bool QoreIRToLLVM::lowerInstruction(const QoreIRInstruction* inst, llvm::Functio
                 && initializer_definition != value_definitions.end()
                 && qore_ir_hashdecl_literal_values_prechecked(
                     *current_ir_func, initializer_definition->second,
-                    nhdfh_inst->hd, native_initializer_values, &store_checked_values);
+                    nhdfh_inst->hd, native_initializer_values, &store_checked_values,
+                    getAssignedValueAnalysis(*current_ir_func));
             if (values_prechecked) {
                 construct_flags |= QORE_RT_HASHDECL_VALUES_PRECHECKED;
             }
@@ -49147,7 +49684,7 @@ bool QoreIRToLLVM::lowerInstruction(const QoreIRInstruction* inst, llvm::Functio
                         && !QORE_ENV_IS_SET(
                             "QORE_DISABLE_AOT_FIXED_HASH_AUTO_TYPE")) {
                     bool operands_assigned =
-                        qore_ir_values_proven_assigned_at(
+                        areValuesProvenAssignedAt(
                             *current_ir_func, inst, inst->operands);
                     const QoreIRValueFacts* facts0 =
                         current_ir_func->getValueFacts(inst->operands[0]);

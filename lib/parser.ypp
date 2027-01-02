@@ -5193,7 +5193,9 @@ hashdecl_member:
         }
 
         ParseNode::bindSemanticPolicy(QoreValue(new_call), @3.semantic_policy);
-        $$ = new MemberInfo($2, new HashDeclMemberInfo(loc, t, pti, new_call));
+        HashDeclMemberInfo* hmi = new HashDeclMemberInfo(loc, t, pti, new_call);
+        hmi->setRawConstructDecl();
+        $$ = new MemberInfo($2, hmi);
 
         delete $1;
     }
@@ -5220,7 +5222,9 @@ hashdecl_member:
         }
 
         ParseNode::bindSemanticPolicy(QoreValue(new_call), @2.semantic_policy);
-        $$ = new MemberInfo($2, new HashDeclMemberInfo(loc, t, pti, new_call));
+        HashDeclMemberInfo* hmi = new HashDeclMemberInfo(loc, t, pti, new_call);
+        hmi->setRawConstructDecl();
+        $$ = new MemberInfo($2, hmi);
 
         delete $1;
     }
@@ -5428,7 +5432,9 @@ classvardecl:
             }
         }
         ParseNode::bindSemanticPolicy(QoreValue(new_call), @4.semantic_policy);
-        $$ = new ClassVarInfo($3, new QoreVarInfo(loc, t, pti, new_call));
+        QoreVarInfo* qvi = new QoreVarInfo(loc, t, pti, new_call);
+        qvi->setRawConstructDecl();
+        $$ = new ClassVarInfo($3, qvi);
         delete $2;
     }
     | TOK_STATIC uncqtypedef KW_IDENTIFIER_OPENPAREN call_args ')' ';' {
@@ -5451,7 +5457,9 @@ classvardecl:
             }
         }
         ParseNode::bindSemanticPolicy(QoreValue(new_call), @3.semantic_policy);
-        $$ = new ClassVarInfo($3, new QoreVarInfo(loc, t, pti, new_call));
+        QoreVarInfo* qvi = new QoreVarInfo(loc, t, pti, new_call);
+        qvi->setRawConstructDecl();
+        $$ = new ClassVarInfo($3, qvi);
         delete $2;
     }
     ;
@@ -5495,7 +5503,9 @@ member2:
         }
 
         ParseNode::bindSemanticPolicy(QoreValue(new_call), @3.semantic_policy);
-        $$ = new MemberInfo($2, new QoreMemberInfo(loc, t, pti, new_call));
+        QoreMemberInfo* qmi = new QoreMemberInfo(loc, t, pti, new_call);
+        qmi->setRawConstructDecl();
+        $$ = new MemberInfo($2, qmi);
 
         delete $1;
         if (parse_check_parse_option(PO_ALLOW_BARE_REFS))
@@ -5536,7 +5546,9 @@ member2:
         }
 
         ParseNode::bindSemanticPolicy(QoreValue(new_call), @3.semantic_policy);
-        $$ = new MemberInfo($2, new QoreMemberInfo(loc, t, pti, new_call));
+        QoreMemberInfo* qmi = new QoreMemberInfo(loc, t, pti, new_call);
+        qmi->setRawConstructDecl();
+        $$ = new MemberInfo($2, qmi);
 
         delete $1;
         if (!parse_check_parse_option(PO_ALLOW_BARE_REFS))
@@ -5563,7 +5575,9 @@ member2:
         }
 
         ParseNode::bindSemanticPolicy(QoreValue(new_call), @2.semantic_policy);
-        $$ = new MemberInfo($2, new QoreMemberInfo(loc, t, pti, new_call));
+        QoreMemberInfo* qmi = new QoreMemberInfo(loc, t, pti, new_call);
+        qmi->setRawConstructDecl();
+        $$ = new MemberInfo($2, qmi);
 
         delete $1;
         if (!parse_check_parse_option(PO_ALLOW_BARE_REFS))

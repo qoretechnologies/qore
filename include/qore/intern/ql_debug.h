@@ -212,6 +212,12 @@ DLLLOCAL extern std::atomic<qore_dbg_weak_hash_read_hook_t> qore_dbg_weak_hash_r
 typedef void (*qore_dbg_weak_source_copy_hook_t)(const char* type_name);
 DLLLOCAL extern std::atomic<qore_dbg_weak_source_copy_hook_t> qore_dbg_weak_source_copy_hook;
 
+//! called with the lock of the changes through weak references held by a change that the owner of a registered
+//! container makes in place ("member", LValueHelper::lockMemberChange()), and by any removal with the lock held after
+//! it read the reference count of the container ("list" or "hash"); also called without the lock before a container of a
+//! registered graph is copied for a change through a weak reference ("copy"); set by dbg_hold_locked_change()
+DLLLOCAL extern std::atomic<qore_dbg_weak_source_copy_hook_t> qore_dbg_locked_change_hook;
+
 class qore_hash_private;
 //! called by qore_hash_private::dbgReleaseStep() at each step of the release of a hash (at the start of
 //! qore_hash_private::freeMembers() and of each qore_hash_private::freeNextMember() call), while the hash is marked as

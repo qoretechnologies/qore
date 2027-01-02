@@ -1,0 +1,56 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+%modern
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+%requires SharePointDataProvider
+
+%exec-class SharePointOfflineHelpers
+
+class SharePointOfflineHelpers inherits QUnit::Test {
+    constructor() : Test("SharePoint offline helpers", "1.0") {
+        addTestCase("created and updated examples represent the same file", \driveItems());
+        addTestCase("folder and file share a parent but have distinct shapes", \folderExample());
+        addTestCase("list fields remain independent across calls", \listExample());
+        set_return_value(main());
+    }
+
+    private driveItems() {
+        auto created = SharePointEventExamples::getDriveItemExample(True);
+        auto changed = SharePointEventExamples::getDriveItemExample(False);
+        assertTrue(created.id.val());
+        assertEq(created.id, changed.id);
+        assertEq(created.name, changed.name);
+        assertEq("application/pdf", created.file.mimeType);
+        assertTrue(created.size > 0);
+        assertEq(created.createdDateTime, created.lastModifiedDateTime);
+        assertEq(created.createdDateTime, changed.createdDateTime);
+        assertTrue(date(changed.lastModifiedDateTime) > date(changed.createdDateTime));
+        assertNothing(created.folder);
+    }
+
+    private folderExample() {
+        auto folder = SharePointEventExamples::getFolderExample();
+        auto item = SharePointEventExamples::getDriveItemExample(True);
+        assertEq(0, folder.folder.childCount);
+        assertNothing(folder.file);
+        assertTrue(folder.id != item.id);
+        assertTrue(folder.parentReference.driveId.val());
+        assertEq(item.parentReference, folder.parentReference);
+        assertEq(folder.createdDateTime, folder.lastModifiedDateTime);
+    }
+
+    private listExample() {
+        auto item = SharePointEventExamples::getListItemExample();
+        assertTrue(item.id.val());
+        assertTrue(item.eTag.val());
+        assertEq("Order 1001", item.fields.Title);
+        assertNothing(item.file);
+        assertNothing(item.folder);
+        item.fields.Title = "edited";
+        assertEq("Order 1001", SharePointEventExamples::getListItemExample().fields.Title);
+    }
+}

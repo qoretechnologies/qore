@@ -24,52 +24,6 @@
 #! @see ParallelToolDispatcher
 public namespace QoreAgentStrategies {
 
-#! Dispatches multiple tool calls concurrently
-/** When an LLM returns multiple tool calls in a single response, this
-    dispatcher executes them in parallel using background threads. Results
-    are collected and returned in the original order.
-
-    This dispatcher works alongside any agent strategy — any strategy can
-    use the dispatcher via the \c dispatchToolsParallel() method.
-
-    @par Limits
-    - \c max_concurrent (int): maximum parallel tool calls; default 5
-    - \c tool_timeout_ms (int): per-tool timeout; default 30000: a tool of a batch that has not returned when it
-      expires gets an \c AGENT-TIMEOUT error in its result, and the next batch is started
-    - \c max_total_time_ms (int): total time budget for all tools; default 120000
-
-    @par Closing
-    A dispatcher keeps the close contract of producers of the @ref producercloseintro "ProducerClose" module, if the
-    host offers the \c "register_producer_close" capability (@ref Qore::Thread::ThreadCapabilityScope
-    "ThreadCapabilityScope") when the dispatcher is created:
-    - each call of dispatchToolsParallel() is a run, registered with the host before a tool is called; a host that
-      is closing refuses it, and the call raises the host's error unchanged
-    - the host's close request returns at once: no tool is called after it, the call of dispatchToolsParallel() in
-      progress raises \c PARALLEL-DISPATCH-CLOSED without waiting for the tools in progress, and the run completes,
-      and the host is told so, when the last tool in progress has returned, also a tool whose result was given up
-      after its timeout
-    - close() closes the dispatcher in the same way, without a host, and waits for the tools in progress
-
-    @par Example: Dispatch three tools concurrently
-    @code{.py}
-ParallelToolDispatcher dispatcher({"max_concurrent": 5});
-
-code my_dispatch = auto sub (string name, hash<auto> args) {
-    # call the tool and return its result
-    return call_tool(name, args);
-};
-
-list<hash<auto>> results = dispatcher.dispatchToolsParallel(
-    ({"name": "search_db", "args": {"query": "revenue"}},
-     {"name": "web_search", "args": {"query": "market trends"}},
-     {"name": "get_calendar", "args": {"date": "2026-04-11"}}),
-    my_dispatch,
-);
-foreach hash<auto> r in (results) {
-    printf("Tool %s: %y\n", r.name, r.result ?? r.error);
-}
-    @endcode
-*/
 #! The state of a run of a dispatcher (qore#8815): one call of dispatchToolsParallel()
 /** The close request of the run sets only its own state, so that it stops only that run
 */
@@ -107,6 +61,53 @@ class PtdBatchResults {
     }
 }
 
+#! Dispatches multiple tool calls concurrently
+/** When an LLM returns multiple tool calls in a single response, this
+    dispatcher executes them in parallel using background threads. Results
+    are collected and returned in the original order.
+
+    This dispatcher works alongside any agent strategy — any strategy can
+    use the dispatcher via the \c dispatchToolsParallel() method.
+
+    @par Limits
+    - \c max_concurrent (int): maximum parallel tool calls; default 5
+    - \c tool_timeout_ms (int): per-tool timeout; default 30000: a tool of a batch that has not returned when it
+      expires gets an \c AGENT-TIMEOUT error in its result, and the next batch is started
+    - \c max_total_time_ms (int): total time budget for all tools; default 120000
+
+    @par Closing
+    A dispatcher keeps the close contract of producers of the @ref producercloseintro "ProducerClose" module, if the
+    host offers the \c "register_producer_close" capability (@ref Qore::Thread::ThreadCapabilityScope
+    "ThreadCapabilityScope") when the dispatcher is created:
+    - each non-empty call of dispatchToolsParallel() is a run, registered with the host before a tool is called; a host
+      that is closing refuses it, and the call raises the host's error unchanged
+    - the host's close request returns at once: no tool is called after it, the call of dispatchToolsParallel() in
+      progress raises \c PARALLEL-DISPATCH-CLOSED without waiting for the tools in progress, and the run completes,
+      and the host is told so, when the last tool in progress has returned, also a tool whose result was given up
+      after its timeout
+    - close() closes the dispatcher in the same way, without a host, and waits for the tools in progress (except for
+      runs the calling thread is currently in)
+
+    @par Example: Dispatch three tools concurrently
+    @code{.py}
+ParallelToolDispatcher dispatcher({"max_concurrent": 5});
+
+code my_dispatch = auto sub (string name, hash<auto> args) {
+    # call the tool and return its result
+    return call_tool(name, args);
+};
+
+list<hash<auto>> results = dispatcher.dispatchToolsParallel(
+    ({"name": "search_db", "args": {"query": "revenue"}},
+     {"name": "web_search", "args": {"query": "market trends"}},
+     {"name": "get_calendar", "args": {"date": "2026-04-11"}}),
+    my_dispatch,
+);
+foreach hash<auto> r in (results) {
+    printf("Tool %s: %y\n", r.name, r.result ?? r.error);
+}
+    @endcode
+*/
 public class ParallelToolDispatcher {
     public {
         #! Known constructor options
@@ -181,8 +182,12 @@ public class ParallelToolDispatcher {
     /** @param tool_calls list of {name, args} hashes to dispatch
         @param tool_dispatch the callable to invoke for each tool
 
-        @return list of {name, args, result, error, duration_ms} hashes in input order; a tool that has not returned
-        within \c tool_timeout_ms, or within the total time budget, has an \c AGENT-TIMEOUT \c error
+        @return list of {name, args, *result, *error, duration_ms} hashes in input order (\c result is set on success
+        and \c error on failure or timeout); returns an empty list immediately when \a tool_calls is empty (without
+        opening a run or checking closed state).  When \a tool_calls has one element or \c max_concurrent <= 1, tools
+        run sequentially on the calling thread without \c tool_timeout_ms or \c max_total_time_ms enforcement; in
+        parallel mode, a tool that has not returned within \c tool_timeout_ms, or within the total time budget, has an
+        \c AGENT-TIMEOUT \c error
 
         @throw AGENT-TIMEOUT if the total time budget is exceeded before a batch is started
         @throw PARALLEL-DISPATCH-CLOSED the dispatcher was closed (close()) or the host asked it to close
@@ -286,8 +291,8 @@ public class ParallelToolDispatcher {
     }
 
     #! Closes the dispatcher
-    /** No tool is called after this call: a call of dispatchToolsParallel() in progress raises
-        \c PARALLEL-DISPATCH-CLOSED, and later calls raise it at once; waits until the tools in progress have
+    /** No tool is called after this call: a non-empty call of dispatchToolsParallel() in progress raises
+        \c PARALLEL-DISPATCH-CLOSED, and later non-empty calls raise it at once; waits until the tools in progress have
         returned, also those whose results were given up after their timeout, except for the calls of
         dispatchToolsParallel() that the calling thread is in (a tool that closes its dispatcher)
 
@@ -429,7 +434,7 @@ public class ParallelToolDispatcher {
         throw "PARALLEL-DISPATCH-CLOSED", "the parallel tool dispatcher was closed";
     }
 
-    #! Dispatches tools sequentially (fallback for single tool or max_concurrent=1)
+    #! Dispatches tools sequentially (fallback for single tool or max_concurrent <= 1)
     /** Each tool is a callback of the run, called in the calling thread
     */
     private list<hash<auto>> dispatchSequential(list<hash<auto>> tool_calls,

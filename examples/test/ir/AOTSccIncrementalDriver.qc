@@ -2102,7 +2102,7 @@ class AOTSccIncrementalDriverBase inherits QUnit::Test {
     }
 
     #! A stale provider reached only over a content edge is compiled before its stale consumer.
-    /** The shape a Qorus incremental build failed on: `QonsoleReferenceScope.qc` changed a static
+    /** The shape an incremental build failed on: `QonsoleReferenceScope.qc` changed a static
         method's signature and `QorusQonsoleCore.qc` started calling the new one in the same edit.
         The consumer reached the provider only over a declaration contract -- preloaded, not
         ordered -- and was listed first, so its standalone compile preloaded the provider's previous

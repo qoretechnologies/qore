@@ -150,7 +150,6 @@ public class UnleashedWatchDataProviderBase inherits UnleashedDataProviderBase,
         return exists start_date && since == start_date;
     }
 
-    #! Performs a single polling operation
     #! The upstream feed carries no reliable per-record ordering key
     /** Records are deduplicated by ID and change and the cursor is a wall-clock poll boundary, so no ordering
         guarantee can be offered; consumers must not assume that events arrive in source order.
@@ -163,7 +162,6 @@ public class UnleashedWatchDataProviderBase inherits UnleashedDataProviderBase,
         return WSO_UNORDERED;
     }
 
-    #! Restores the poll-boundary cursor
     #! Returns the configuration that defines which scan this provider follows
     /** The lower bound decides where the feed is entered, so changing it defines a different scan
         and must start a new cursor.  The poll interval is excluded: it changes how often the same
@@ -180,6 +178,7 @@ public class UnleashedWatchDataProviderBase inherits UnleashedDataProviderBase,
         };
     }
 
+    #! Restores the poll-boundary cursor
     private restoreCheckpoint(hash<auto> checkpoint) {
         if (checkpoint.version.typeCode() != NT_INT || checkpoint.version != 1
                 || checkpoint.since.typeCode() != NT_DATE || !checkpoint.since.absolute()

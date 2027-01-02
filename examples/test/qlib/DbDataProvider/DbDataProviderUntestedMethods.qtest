@@ -1,0 +1,497 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# test-platform: macos - SQLite3 database driver and DbDataProvider method behavior
+
+%modern
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+%requires FsUtil
+%requires DataProvider
+%requires DbDataProvider
+%requires SqlUtil
+%requires Sqlite3SqlUtil
+%requires Util
+
+%try-module sqlite3
+%define NoSqlite3
+%endtry
+
+%exec-class DbDataProviderUntestedMethodsTest
+
+#! Sqlite3Database subclass that reports requiresScale() == True and custom max precision for getColumnDesc() testing
+class ScaleDatabase inherits Sqlite3SqlUtil::Sqlite3Database {
+    constructor(AbstractDatasource ds) : Sqlite3Database(ds) {
+    }
+
+    bool requiresScale() {
+        return True;
+    }
+
+    int getMaximumPrecision() {
+        return 38;
+    }
+}
+
+#! Sqlite3Database subclass that simulates materialized view support for DbMaterializedViewDataProvider testing
+class MockMatViewDatabase inherits Sqlite3SqlUtil::Sqlite3Database {
+    private {
+        list<string> mv_names;
+    }
+
+    constructor(AbstractDatasource ds, list<string> names) : Sqlite3Database(ds) {
+        mv_names = names;
+    }
+
+    bool supportsMaterializedViews() {
+        return True;
+    }
+
+    list<string> listMaterializedViews() {
+        return mv_names;
+    }
+}
+
+#! Lightweight DbMaterializedViewDataProvider helper that bypasses view existence check so getRelationKind/Names can be probed on SQLite3 too
+class ProbeMatViewProvider inherits DbDataProvider::DbMaterializedViewDataProvider {
+    constructor(AbstractDatabase db) : DbMaterializedViewDataProvider(db, new Sqlite3Table(db.getDatasource(), "items")) {
+    }
+}
+
+class DbDataProviderUntestedMethodsTest inherits QUnit::Test {
+    private {
+        *TmpDir tmp_dir;
+        *string db_path;
+        *Datasource ds;
+    }
+
+    constructor() : Test("DbDataProviderUntestedMethodsTest", "1.0", \ARGV) {
+%ifdef NoSqlite3
+        addTestCase("sqlite3 unavailable", sub () { testSkip("requires sqlite3"); });
+%else
+        addTestCase("AbstractDbRecordIterator::keepTransactionLock", \testIteratorKeepTransactionLock());
+        addTestCase("DbSelectBulkRecordInterface::keepTransactionLock", \testSelectBulkKeepTransactionLock());
+        addTestCase("DbTableBulkRecordInterface::keepTransactionLock", \testTableBulkKeepTransactionLock());
+        addTestCase("DbDataProviderBase::getColumnDesc", \testGetColumnDesc());
+        addTestCase("DbViewDataProvider::getRelationNames & getRelationKind", \testViewRelations());
+        addTestCase("DbMaterializedViewDataProvider::getRelationNames & getRelationKind", \testMatViewRelations());
+        addTestCase("DbTableDataProvider::getUpdateRecordTypeWithOptions", \testGetUpdateRecordTypeWithOptions());
+        addTestCase("DbTableDataProvider::isExactOrderableTypeName", \testIsExactOrderableTypeName());
+        addTestCase("DbTableDataProvider::isTextTypeName", \testIsTextTypeName());
+        addTestCase("DbTableDataProvider::columnTypePushClass", \testColumnTypePushClass());
+        addTestCase("DbTableDataProvider::exprCanPush", \testExprCanPush());
+        addTestCase("DbTableDataProvider::getColumnReference", \testGetColumnReference());
+        addTestCase("DbTableDataProvider::getColumnCondition", \testGetColumnCondition());
+%endif
+        set_return_value(main());
+    }
+
+%ifndef NoSqlite3
+    globalSetUp() {
+        tmp_dir = new TmpDir();
+        db_path = tmp_dir.path + "/dbdp_methods.db";
+        ds = new Datasource({"type": "sqlite3", "db": db_path});
+        ds.open();
+        on_error ds.rollback();
+        on_success ds.commit();
+        ds.execRaw("create table items (id integer primary key, name text not null, amount numeric, "
+            "score real, created timestamp, payload blob)");
+        ds.execRaw("insert into items values (1, 'alpha', 10.5, 1.25, '2026-01-01T00:00:00Z', null)");
+        ds.execRaw("insert into items values (2, 'beta', 20.5, 2.5, '2026-01-02T00:00:00Z', null)");
+        ds.execRaw("create view v_items as select id, name from items");
+    }
+
+    globalTearDown() {
+        if (ds) {
+            if (ds.inTransaction()) {
+                ds.rollback();
+            }
+            ds.close();
+            remove ds;
+        }
+        remove tmp_dir;
+    }
+
+    testIteratorKeepTransactionLock() {
+        Sqlite3Table tbl(ds, "items");
+        DbTableDataProvider prov(tbl);
+        on_exit {
+            if (ds.inTransaction()) {
+                ds.rollback();
+            }
+        }
+        assertFalse(ds.inTransaction());
+        {
+            AbstractDataProviderRecordIterator it = prov.searchRecords({"id": 1});
+            assertTrue(it instanceof AbstractDbRecordIterator);
+            assertTrue(it.next());
+            assertEq("alpha", it.getValue().name);
+            assertTrue(ds.inTransaction());
+            cast<AbstractDbRecordIterator>(it).keepTransactionLock();
+        }
+        # Because keepTransactionLock() was called, destroying the iterator must NOT release the transaction
+        assertTrue(ds.inTransaction());
+        ds.rollback();
+        assertFalse(ds.inTransaction());
+
+        # Without keepTransactionLock(), destroying the iterator releases the transaction it opened
+        {
+            AbstractDataProviderRecordIterator it = prov.searchRecords({"id": 1});
+            assertTrue(it.next());
+            assertTrue(ds.inTransaction());
+        }
+        assertFalse(ds.inTransaction());
+    }
+
+    testSelectBulkKeepTransactionLock() {
+        on_exit {
+            if (ds.inTransaction()) {
+                ds.rollback();
+            }
+        }
+        assertFalse(ds.inTransaction());
+        {
+            AbstractSQLStatement stmt = ds.getSQLStatement();
+            stmt.prepare("select id, name from items order by id");
+            stmt.exec();
+            # Use block_size = 1 over 2 rows so the cursor remains open after the first block
+            DbSelectBulkRecordInterface bulk(1, True, stmt);
+            *hash<auto> block = bulk.getValue();
+            assertEq(("alpha",), block.name);
+            assertTrue(ds.inTransaction());
+            bulk.keepTransactionLock();
+        }
+        assertTrue(ds.inTransaction());
+        ds.rollback();
+        assertFalse(ds.inTransaction());
+
+        # Without keepTransactionLock(), destructor releases the transaction
+        {
+            AbstractSQLStatement stmt = ds.getSQLStatement();
+            stmt.prepare("select id, name from items order by id");
+            stmt.exec();
+            DbSelectBulkRecordInterface bulk(1, True, stmt);
+            *hash<auto> block = bulk.getValue();
+            assertEq(("alpha",), block.name);
+            assertTrue(ds.inTransaction());
+        }
+        assertFalse(ds.inTransaction());
+    }
+
+    testTableBulkKeepTransactionLock() {
+        Sqlite3Table tbl(ds, "items");
+        on_exit {
+            if (ds.inTransaction()) {
+                ds.rollback();
+            }
+        }
+        assertFalse(ds.inTransaction());
+        {
+            # Use block_size = 1 over 2 rows so the cursor remains open after the first block
+            DbTableBulkRecordInterface bulk(1, tbl, NOTHING, {"orderby": "id"});
+            *hash<auto> block = bulk.getValue();
+            assertEq(("alpha",), block.name);
+            assertTrue(ds.inTransaction());
+            bulk.keepTransactionLock();
+        }
+        assertTrue(ds.inTransaction());
+        ds.rollback();
+        assertFalse(ds.inTransaction());
+
+        # Without keepTransactionLock(), destructor releases the transaction
+        {
+            DbTableBulkRecordInterface bulk(1, tbl, NOTHING, {"orderby": "id"});
+            *hash<auto> block = bulk.getValue();
+            assertEq(("alpha",), block.name);
+            assertTrue(ds.inTransaction());
+        }
+        assertFalse(ds.inTransaction());
+    }
+
+    testGetColumnDesc() {
+        Sqlite3Database db(ds);
+
+        # Required int field with default and description
+        QoreDataField f_int("cnt", "row counter", IntType, 7);
+        hash<GenericColumnInfo> c_int = DbDataProviderBase::getColumnDesc(db, f_int);
+        assertEq("integer", c_int.qore_type);
+        assertTrue(c_int.notnull);
+        assertEq(7, c_int.default_value);
+        assertEq("row counter", c_int.comment);
+
+        # Nullable int field
+        QoreDataField f_nint("opt_cnt", NOTHING, IntOrNothingType);
+        hash<GenericColumnInfo> c_nint = DbDataProviderBase::getColumnDesc(db, f_nint);
+        assertEq("integer", c_nint.qore_type);
+        assertFalse(c_nint.notnull);
+        assertEq(NOTHING, c_nint.comment);
+
+        # String field with string.max_size_chars option
+        QoreStringDataType sized_str({"string.max_size_chars": 64});
+        QoreDataField f_str("label", "short label", sized_str);
+        hash<GenericColumnInfo> c_str = DbDataProviderBase::getColumnDesc(db, f_str);
+        assertEq("string", c_str.qore_type);
+        assertEq(64, c_str.size);
+        assertTrue(c_str.notnull);
+        assertEq("short label", c_str.comment);
+
+        # Number field on SQLite3 (requiresScale() == False) -> no size/scale
+        QoreDataField f_num("price", "item price", NumberType);
+        hash<GenericColumnInfo> c_num_sqlite = DbDataProviderBase::getColumnDesc(db, f_num);
+        assertEq("number", c_num_sqlite.qore_type);
+        assertEq(NOTHING, c_num_sqlite.size);
+        assertEq(NOTHING, c_num_sqlite.scale);
+
+        # Number field on a database with requiresScale() == True -> size = max_prec, scale = max_prec / 3
+        ScaleDatabase sdb(ds);
+        hash<GenericColumnInfo> c_num_scale = DbDataProviderBase::getColumnDesc(sdb, f_num);
+        assertEq("number", c_num_scale.qore_type);
+        assertEq(38, c_num_scale.size);
+        assertEq(12, c_num_scale.scale);
+    }
+
+    testViewRelations() {
+        DbViewDataProvider vp({"datasource": ds, "view": "v_items"});
+        assertEq("view", vp.getRelationKind());
+        list<string> names = vp.getRelationNames();
+        assertTrue(inlist("v_items", names));
+
+        # Negative: nonexistent view throws VIEW-ERROR
+        assertThrows("VIEW-ERROR", "view \"no_such_view\" does not exist",
+            sub () { new DbViewDataProvider({"datasource": ds, "view": "no_such_view"}); });
+    }
+
+    testMatViewRelations() {
+        # SQLite3 does not support materialized views -> getRelationNames() returns () and constructor throws VIEW-ERROR
+        Sqlite3Database db(ds);
+        ProbeMatViewProvider probe_sqlite(db);
+        assertEq("materialized view", probe_sqlite.getRelationKind());
+        assertEq((), probe_sqlite.getRelationNames());
+        assertThrows("VIEW-ERROR", "materialized view \"mv_missing\" does not exist",
+            sub () { new DbMaterializedViewDataProvider({"datasource": ds, "view": "mv_missing"}); });
+
+        # Mock database supporting materialized views -> returns listMaterializedViews()
+        MockMatViewDatabase mv_db(ds, ("mv_sales", "mv_inventory"));
+        ProbeMatViewProvider probe_mv(mv_db);
+        assertEq("materialized view", probe_mv.getRelationKind());
+        assertEq(("mv_sales", "mv_inventory"), probe_mv.getRelationNames());
+    }
+
+    testGetUpdateRecordTypeWithOptions() {
+        Sqlite3Table tbl(ds, "items");
+        DbTableDataProvider prov(tbl);
+        *hash<string, AbstractDataField> fields = prov.getUpdateRecordTypeWithOptions();
+        assertTrue(exists fields);
+        assertTrue(fields.hasKey("id"));
+        assertTrue(fields.hasKey("name"));
+        assertTrue(fields.hasKey("amount"));
+
+        *hash<string, AbstractDataField> fields_with_opts = prov.getUpdateRecordTypeWithOptions({"dummy": 1}, {"limit": 5});
+        assertEq(keys fields, keys fields_with_opts);
+    }
+
+    testIsExactOrderableTypeName() {
+        # Exact integer types across drivers
+        assertTrue(DbTableDataProvider::isExactOrderableTypeName("integer", "sqlite3"));
+        assertTrue(DbTableDataProvider::isExactOrderableTypeName("  INT(11) UNSIGNED  ", "mysql"));
+        assertTrue(DbTableDataProvider::isExactOrderableTypeName("bigint", "pgsql"));
+        assertTrue(DbTableDataProvider::isExactOrderableTypeName("serial", "pgsql"));
+
+        # Exact decimal/numeric: True on non-sqlite3, False on sqlite3
+        assertTrue(DbTableDataProvider::isExactOrderableTypeName("numeric(10, 2)", "pgsql"));
+        assertTrue(DbTableDataProvider::isExactOrderableTypeName("DECIMAL(18,4) UNSIGNED", "mysql"));
+        assertTrue(DbTableDataProvider::isExactOrderableTypeName("number", "oracle"));
+        assertFalse(DbTableDataProvider::isExactOrderableTypeName("numeric", "sqlite3"));
+        assertFalse(DbTableDataProvider::isExactOrderableTypeName("decimal(10,2)", "sqlite3"));
+
+        # Date/time types: False on sqlite3, True on pgsql/oracle/mysql, timestamp False on mssql/freetds/sybase
+        assertFalse(DbTableDataProvider::isExactOrderableTypeName("date", "sqlite3"));
+        assertFalse(DbTableDataProvider::isExactOrderableTypeName("timestamp", "sqlite3"));
+        assertTrue(DbTableDataProvider::isExactOrderableTypeName("date", "pgsql"));
+        assertTrue(DbTableDataProvider::isExactOrderableTypeName("timestamp(6) with time zone", "pgsql"));
+        assertTrue(DbTableDataProvider::isExactOrderableTypeName("datetime2", "mssql"));
+        assertFalse(DbTableDataProvider::isExactOrderableTypeName("timestamp", "mssql"));
+        assertFalse(DbTableDataProvider::isExactOrderableTypeName("timestamp", "freetds"));
+        assertFalse(DbTableDataProvider::isExactOrderableTypeName("timestamp", "sybase"));
+
+        # Non-exact / empty types
+        assertFalse(DbTableDataProvider::isExactOrderableTypeName("", "pgsql"));
+        assertFalse(DbTableDataProvider::isExactOrderableTypeName("   ", "pgsql"));
+        assertFalse(DbTableDataProvider::isExactOrderableTypeName("float", "pgsql"));
+        assertFalse(DbTableDataProvider::isExactOrderableTypeName("varchar(50)", "pgsql"));
+        assertFalse(DbTableDataProvider::isExactOrderableTypeName("blob", "sqlite3"));
+    }
+
+    testIsTextTypeName() {
+        assertTrue(DbTableDataProvider::isTextTypeName("varchar(255)"));
+        assertTrue(DbTableDataProvider::isTextTypeName("  CHARACTER   VARYING (100) "));
+        assertTrue(DbTableDataProvider::isTextTypeName("TEXT"));
+        assertTrue(DbTableDataProvider::isTextTypeName("clob"));
+        assertTrue(DbTableDataProvider::isTextTypeName("nclob"));
+        assertTrue(DbTableDataProvider::isTextTypeName("nvarchar2(50)"));
+        assertTrue(DbTableDataProvider::isTextTypeName("citext"));
+        assertTrue(DbTableDataProvider::isTextTypeName("char(10)"));
+
+        assertFalse(DbTableDataProvider::isTextTypeName(""));
+        assertFalse(DbTableDataProvider::isTextTypeName("   "));
+        assertFalse(DbTableDataProvider::isTextTypeName("integer"));
+        assertFalse(DbTableDataProvider::isTextTypeName("numeric"));
+        assertFalse(DbTableDataProvider::isTextTypeName("blob"));
+        assertFalse(DbTableDataProvider::isTextTypeName("json"));
+    }
+
+    testColumnTypePushClass() {
+        assertEq("exact_num", DbTableDataProvider::columnTypePushClass("integer", "sqlite3"));
+        assertEq("exact_num", DbTableDataProvider::columnTypePushClass("decimal(10,2)", "pgsql"));
+        assertEq("exact_date", DbTableDataProvider::columnTypePushClass("date", "pgsql"));
+        assertEq("exact_date", DbTableDataProvider::columnTypePushClass("timestamp with time zone", "pgsql"));
+        assertEq("exact_time", DbTableDataProvider::columnTypePushClass("time", "pgsql"));
+        assertEq("exact_time", DbTableDataProvider::columnTypePushClass("timetz", "pgsql"));
+        assertEq("text", DbTableDataProvider::columnTypePushClass("varchar(100)", "pgsql"));
+        assertEq("text", DbTableDataProvider::columnTypePushClass("text", "sqlite3"));
+        assertEq("local", DbTableDataProvider::columnTypePushClass("numeric", "sqlite3"));
+        assertEq("local", DbTableDataProvider::columnTypePushClass("timestamp", "sqlite3"));
+        assertEq("local", DbTableDataProvider::columnTypePushClass("timestamp", "mssql"));
+        assertEq("local", DbTableDataProvider::columnTypePushClass("real", "sqlite3"));
+        assertEq("local", DbTableDataProvider::columnTypePushClass("blob", "sqlite3"));
+    }
+
+    testExprCanPush() {
+        Columns cols();
+        cols.add("id", new Sqlite3Column("id", "integer", Type::Int, False));
+        cols.add("name", new Sqlite3Column("name", "text", Type::String, False));
+        cols.add("score", new Sqlite3Column("score", "real", Type::Float, True));
+        cols.add("created", new Sqlite3Column("created", "timestamp", Type::Date, True));
+
+        bool uses_text;
+
+        # Exact int comparison pushes without text
+        uses_text = False;
+        hash<DataProviderExpression> e_int = DataProvider::parseDpqlExpression("@id == 1");
+        assertTrue(DbTableDataProvider::exprCanPush(e_int, cols, "sqlite3", False, \uses_text));
+        assertFalse(uses_text);
+
+        # Text comparison: blocked when allow_text=False, pushed with uses_text=True when allow_text=True
+        uses_text = False;
+        hash<DataProviderExpression> e_txt = DataProvider::parseDpqlExpression('@name == "alpha"');
+        assertFalse(DbTableDataProvider::exprCanPush(e_txt, cols, "sqlite3", False, \uses_text));
+        uses_text = False;
+        assertTrue(DbTableDataProvider::exprCanPush(e_txt, cols, "sqlite3", True, \uses_text));
+        assertTrue(uses_text);
+
+        # Oracle empty string literal cannot push; non-empty pushes with allow_text=True
+        uses_text = False;
+        hash<DataProviderExpression> e_empty_str = DataProvider::parseDpqlExpression('@name == ""');
+        assertFalse(DbTableDataProvider::exprCanPush(e_empty_str, cols, "oracle", True, \uses_text));
+        assertTrue(DbTableDataProvider::exprCanPush(e_empty_str, cols, "pgsql", True, \uses_text));
+
+        # Oracle text == NULL stays local
+        uses_text = False;
+        hash<DataProviderExpression> e_txt_null = <DataProviderExpression>{
+            "exp": DP_SEARCH_OP_EQ,
+            "args": (<DataProviderFieldReference>{"field": "name"}, NULL),
+        };
+        assertFalse(DbTableDataProvider::exprCanPush(e_txt_null, cols, "oracle", True, \uses_text));
+        assertTrue(DbTableDataProvider::exprCanPush(e_txt_null, cols, "pgsql", True, \uses_text));
+
+        # Local column (real) cannot push
+        uses_text = False;
+        assertFalse(DbTableDataProvider::exprCanPush(
+            DataProvider::parseDpqlExpression("@score == 1"), cols, "sqlite3", True, \uses_text));
+
+        # Number literal on sqlite3 stays local; on pgsql pushes
+        uses_text = False;
+        hash<DataProviderExpression> e_num = <DataProviderExpression>{
+            "exp": DP_SEARCH_OP_EQ,
+            "args": (<DataProviderFieldReference>{"field": "id"}, 10n),
+        };
+        assertFalse(DbTableDataProvider::exprCanPush(e_num, cols, "sqlite3", False, \uses_text));
+        assertTrue(DbTableDataProvider::exprCanPush(e_num, cols, "pgsql", False, \uses_text));
+
+        # NaN, Inf number, empty IN list, float literal, literal-only comparison, cross-class literal, unknown column
+        uses_text = False;
+        assertFalse(DbTableDataProvider::exprCanPush(<DataProviderExpression>{
+            "exp": DP_SEARCH_OP_EQ,
+            "args": (<DataProviderFieldReference>{"field": "id"}, @nan@),
+        }, cols, "pgsql", False, \uses_text));
+        assertFalse(DbTableDataProvider::exprCanPush(<DataProviderExpression>{
+            "exp": DP_SEARCH_OP_EQ,
+            "args": (<DataProviderFieldReference>{"field": "id"}, @inf@n),
+        }, cols, "pgsql", False, \uses_text));
+        assertFalse(DbTableDataProvider::exprCanPush(<DataProviderExpression>{
+            "exp": DP_SEARCH_OP_IN,
+            "args": (<DataProviderFieldReference>{"field": "id"}, ()),
+        }, cols, "pgsql", False, \uses_text));
+        assertFalse(DbTableDataProvider::exprCanPush(<DataProviderExpression>{
+            "exp": DP_SEARCH_OP_EQ,
+            "args": (<DataProviderFieldReference>{"field": "id"}, 1.5),
+        }, cols, "pgsql", False, \uses_text));
+        assertFalse(DbTableDataProvider::exprCanPush(<DataProviderExpression>{
+            "exp": DP_SEARCH_OP_EQ,
+            "args": (1, 1),
+        }, cols, "pgsql", False, \uses_text));
+        assertFalse(DbTableDataProvider::exprCanPush(<DataProviderExpression>{
+            "exp": DP_SEARCH_OP_EQ,
+            "args": (<DataProviderFieldReference>{"field": "id"}, "abc"),
+        }, cols, "pgsql", True, \uses_text));
+        assertFalse(DbTableDataProvider::exprCanPush(<DataProviderExpression>{
+            "exp": DP_SEARCH_OP_EQ,
+            "args": (<DataProviderFieldReference>{"field": "no_such_col"}, 1),
+        }, cols, "pgsql", False, \uses_text));
+
+        # Nested logical AND combining exact int + text
+        uses_text = False;
+        hash<DataProviderExpression> e_and = DataProvider::parseDpqlExpression('@id == 1 && @name == "alpha"');
+        assertFalse(DbTableDataProvider::exprCanPush(e_and, cols, "sqlite3", False, \uses_text));
+        uses_text = False;
+        assertTrue(DbTableDataProvider::exprCanPush(e_and, cols, "sqlite3", True, \uses_text));
+        assertTrue(uses_text);
+    }
+
+    testGetColumnReference() {
+        # Single-key reference succeeds
+        *hash<DataProviderFieldReference> r1 = DbTableDataProvider::getColumnReference(
+            <DataProviderFieldReference>{"field": "order_id"});
+        assertEq(<DataProviderFieldReference>{"field": "order_id"}, r1);
+
+        # Multi-key path returns NOTHING
+        assertEq(NOTHING, DbTableDataProvider::getColumnReference(
+            <DataProviderFieldReference>{"field": "customer.region"}));
+
+        # Single key containing a literal dot returns NOTHING
+        assertEq(NOTHING, DbTableDataProvider::getColumnReference(
+            <DataProviderFieldReference>{"field": "order\\.ref"}));
+
+        # Explicit field_path overrides field string
+        assertEq(<DataProviderFieldReference>{"field": "col_a"}, DbTableDataProvider::getColumnReference(
+            <DataProviderFieldReference>{"field": "ignored.path", "field_path": ("col_a",)}));
+        assertEq(NOTHING, DbTableDataProvider::getColumnReference(
+            <DataProviderFieldReference>{"field": "x", "field_path": ("a", "b")}));
+        assertEq(NOTHING, DbTableDataProvider::getColumnReference(
+            <DataProviderFieldReference>{"field": "x", "field_path": ("a.b",)}));
+    }
+
+    testGetColumnCondition() {
+        # NOTHING and plain SqlUtil hashes pass through unchanged
+        assertEq(NOTHING, DbTableDataProvider::getColumnCondition(NOTHING));
+        hash<auto> plain = {"id": 1, "name": "alpha"};
+        assertEq(plain, DbTableDataProvider::getColumnCondition(plain));
+
+        # Valid DataProviderExpression translates field references to column names
+        hash<DataProviderExpression> ok_exp = DataProvider::parseDpqlExpression('@id == 1 && @name == "alpha"');
+        *hash<auto> res = DbTableDataProvider::getColumnCondition(ok_exp);
+        assertTrue(res instanceof hash<DataProviderExpression>);
+        assertEq("id", res.args[0].args[0].field);
+        assertEq("name", res.args[1].args[0].field);
+
+        # Multi-part field path or key with dot throws UNSUPPORTED-FIELD-REFERENCE
+        hash<DataProviderExpression> bad_nested = DataProvider::parseDpqlExpression('@customer.region == "eu"');
+        assertThrows("UNSUPPORTED-FIELD-REFERENCE", "customer\\.region",
+            \DbTableDataProvider::getColumnCondition(), (bad_nested,));
+
+        hash<DataProviderExpression> bad_dot = DataProvider::parseDpqlExpression('@"order\\.ref" == 1');
+        assertThrows("UNSUPPORTED-FIELD-REFERENCE", "order\\\\\\.ref",
+            \DbTableDataProvider::getColumnCondition(), (bad_dot,));
+    }
+%endif
+}

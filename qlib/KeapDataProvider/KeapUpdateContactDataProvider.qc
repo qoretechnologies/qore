@@ -204,13 +204,15 @@ public class KeapUpdateContactDataProvider inherits KeapDataProviderBase {
         return getRecord(KeapContactsDataProvider::ListInfo, "contacts", id);
     }
 
-    #! Returns the addresses or the numbers of a contact with another value for the first one
-    /** @param entries the ones that the contact has
-        @param names the fields that a request can have; the first one has the value
-        @param value the new value
-        @param place the first place
+    #! Sets the primary email address or phone number for a contact update
+    /** @param entries the contact's current email addresses or phone numbers
+        @param names the fields to keep for the request, with the value field first
+        @param value the new email address or phone number
+        @param place the primary slot, <tt>EMAIL1</tt> or <tt>PHONE1</tt>
 
-        @return all entries; the one of the first place stays as it is if it has the value already
+        @return entries with only the requested fields. A matching primary entry keeps its position.
+        Entries in the primary slot with a different value are dropped. If no primary entry matches,
+        the new entry goes first.
     */
     private list<hash<auto>> replaceFirst(*list<auto> entries, list<string> names, string value, string place) {
         list<hash<auto>> rv = ();

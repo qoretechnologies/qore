@@ -1,0 +1,396 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+%modern
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+%requires DataProvider
+%requires RestClientIo
+%requires SalesforceRestClient
+%requires SalesforceRestDataProvider
+
+%exec-class SalesforceOfflineHelpersTest
+
+#! Offline stub SalesforceRestClientIo that records query paths without opening sockets
+class OfflineSalesforceRestClient inherits SalesforceRestClient::SalesforceRestClientIo {
+    public {
+        list<string> paths = ();
+    }
+
+    constructor() : SalesforceRestClientIo({"url": "http://127.0.0.1:1", "oauth2_grant_type": "none"}) {
+    }
+
+    SalesforceRestClient::SalesforceRestClientIo getApiClient() {
+        return self;
+    }
+
+    hash<RestClient::RestResponseInfo> restGet(string path, *hash<auto> hdr) {
+        push paths, path;
+        if (path =~ /\/describe$/) {
+            return <RestClient::RestResponseInfo>{
+                "status_code": 200,
+                "body": {
+                    "fields": (
+                        {"name": "Id", "label": "Id", "type": "id", "nillable": False},
+                        {"name": "Name", "label": "Name", "type": "string", "nillable": True},
+                        {"name": "Count", "label": "Count", "type": "int", "nillable": True},
+                        {"name": "Amount", "label": "Amount", "type": "currency", "nillable": True},
+                        {"name": "Rate", "label": "Rate", "type": "percent", "nillable": True},
+                        {"name": "Size", "label": "Size", "type": "double", "nillable": True},
+                        {"name": "Active", "label": "Active", "type": "boolean", "nillable": True},
+                        {"name": "Day", "label": "Day", "type": "date", "nillable": True},
+                        {"name": "CreatedDate", "label": "CreatedDate", "type": "datetime", "nillable": True},
+                        {"name": "StartTime", "label": "StartTime", "type": "time", "nillable": True},
+                        {"name": "Kinds", "label": "Kinds", "type": "multipicklist", "nillable": True},
+                    ),
+                },
+            };
+        }
+        return <RestClient::RestResponseInfo>{
+            "status_code": 200,
+            "body": {"records": (), "done": True},
+        };
+    }
+}
+
+#! Minimal child provider used to verify SalesforceRestDataProvider::deregisterChild()
+class DummyChildProvider inherits AbstractDataProvider {
+    string getName() {
+        return "dummy_child";
+    }
+
+    private hash<DataProviderInfo> getStaticInfoImpl() {
+        return <DataProviderInfo>{"name": "dummy_child"};
+    }
+}
+
+public class SalesforceOfflineHelpersTest inherits QUnit::Test {
+    private {
+        OfflineSalesforceRestClient client;
+        SalesforceRestObjectDataProvider obj;
+    }
+
+    constructor() : Test("SalesforceOfflineHelpersTest", "1.0", \ARGV) {
+        client = new OfflineSalesforceRestClient();
+        obj = new SalesforceRestObjectDataProvider(client, "Account", {"name": "Account", "queryable": True});
+
+        addTestCase("SOQL column operator builders", \columnOperatorsTest());
+        addTestCase("SOQL escaping and identifier/expression validators", \escapingAndValidatorsTest());
+        addTestCase("SOQL comparison and logical operator builders", \whereOperatorsTest());
+        addTestCase("SalesforceRestDataProvider::deregisterChild", \deregisterChildTest());
+        addTestCase("SalesforceRestObjectDataProvider path helpers", \objectProviderPathHelpersTest());
+        addTestCase("SalesforceRestRecordIterator value and clause helpers", \recordIteratorHelpersTest());
+        addTestCase("SalesforceRestRecordIterator::processExpressionArg", \processExpressionArgTest());
+        set_return_value(main());
+    }
+
+    private SalesforceRestRecordIterator makeIter() {
+        return cast<SalesforceRestRecordIterator>(obj.searchRecords());
+    }
+
+    columnOperatorsTest() {
+        # soql_make_cop positive and negative
+        hash<SoqlColumnOperatorInfo> c = soql_make_cop(SOQL_COP_MIN, "Amount", NOTHING);
+        assertEq(SOQL_COP_MIN, c.cop);
+        assertEq("Amount", c.column);
+        hash<SoqlColumnOperatorInfo> nested = soql_make_cop(SOQL_COP_FORMAT, soql_cop_convert_currency("Amount"),
+            NOTHING);
+        assertEq(SOQL_COP_FORMAT, nested.cop);
+        assertEq(SOQL_COP_CONVERT_CURRENCY, nested.column.cop);
+        assertThrows("MAKE-COLUMN-OPERATOR-ERROR", \soql_make_cop(), (SOQL_COP_MIN, 42, NOTHING));
+
+        # Every column operator helper + rendered SOQL
+        SalesforceRestRecordIterator it = makeIter();
+        list<hash<auto>> cases = (
+            {"fn": \soql_cop_min(), "args": ("Amount",), "cop": SOQL_COP_MIN, "soql": "min(Amount)"},
+            {"fn": \soql_cop_max(), "args": ("Amount",), "cop": SOQL_COP_MAX, "soql": "max(Amount)"},
+            {"fn": \soql_cop_avg(), "args": ("Amount",), "cop": SOQL_COP_AVG, "soql": "avg(Amount)"},
+            {"fn": \soql_cop_sum(), "args": ("Amount",), "cop": SOQL_COP_SUM, "soql": "sum(Amount)"},
+            {"fn": \soql_cop_count(), "args": (), "cop": SOQL_COP_COUNT, "soql": "count()"},
+            {"fn": \soql_cop_count(), "args": ("Id",), "cop": SOQL_COP_COUNT, "soql": "count(Id)"},
+            {"fn": \soql_cop_count_distinct(), "args": ("Name",), "cop": SOQL_COP_COUNT_DISTINCT,
+                "soql": "count_distinct(Name)"},
+            {"fn": \soql_cop_format(), "args": ("Amount",), "cop": SOQL_COP_FORMAT, "soql": "format(Amount)"},
+            {"fn": \soql_cop_convert_currency(), "args": ("Amount",), "cop": SOQL_COP_CONVERT_CURRENCY,
+                "soql": "convertCurrency(Amount)"},
+            {"fn": \soql_cop_calendar_month(), "args": ("CreatedDate",), "cop": SOQL_COP_CALENDAR_MONTH,
+                "soql": "calendar_month(CreatedDate)"},
+            {"fn": \soql_cop_calendar_quarter(), "args": ("CreatedDate",), "cop": SOQL_COP_CALENDAR_QUARTER,
+                "soql": "calendar_quarter(CreatedDate)"},
+            {"fn": \soql_cop_calendar_year(), "args": ("CreatedDate",), "cop": SOQL_COP_CALENDAR_YEAR,
+                "soql": "calendar_year(CreatedDate)"},
+            {"fn": \soql_cop_day_in_month(), "args": ("CreatedDate",), "cop": SOQL_COP_DAY_IN_MONTH,
+                "soql": "day_in_month(CreatedDate)"},
+            {"fn": \soql_cop_day_in_week(), "args": ("CreatedDate",), "cop": SOQL_COP_DAY_IN_WEEK,
+                "soql": "day_in_week(CreatedDate)"},
+            {"fn": \soql_cop_day_in_year(), "args": ("CreatedDate",), "cop": SOQL_COP_DAY_IN_YEAR,
+                "soql": "day_in_year(CreatedDate)"},
+            {"fn": \soql_cop_day_only(), "args": ("CreatedDate",), "cop": SOQL_COP_DAY_ONLY,
+                "soql": "day_only(CreatedDate)"},
+            {"fn": \soql_cop_fiscal_month(), "args": ("CreatedDate",), "cop": SOQL_COP_FISCAL_MONTH,
+                "soql": "fiscal_month(CreatedDate)"},
+            {"fn": \soql_cop_fiscal_quarter(), "args": ("CreatedDate",), "cop": SOQL_COP_FISCAL_QUARTER,
+                "soql": "fiscal_quarter(CreatedDate)"},
+            {"fn": \soql_cop_fiscal_year(), "args": ("CreatedDate",), "cop": SOQL_COP_FISCAL_YEAR,
+                "soql": "fiscal_year(CreatedDate)"},
+            {"fn": \soql_cop_hour_in_day(), "args": ("CreatedDate",), "cop": SOQL_COP_HOUR_IN_DAY,
+                "soql": "hour_in_day(CreatedDate)"},
+            {"fn": \soql_cop_week_in_month(), "args": ("CreatedDate",), "cop": SOQL_COP_WEEK_IN_MONTH,
+                "soql": "week_in_month(CreatedDate)"},
+            {"fn": \soql_cop_week_in_year(), "args": ("CreatedDate",), "cop": SOQL_COP_WEEK_IN_YEAR,
+                "soql": "week_in_year(CreatedDate)"},
+        );
+        foreach hash<auto> tc in (cases) {
+            hash<SoqlColumnOperatorInfo> op = call_function_args(tc.fn, tc.args);
+            assertEq(tc.cop, op.cop, tc.soql);
+            assertEq("select " + tc.soql + " from Account", it.makeQuery(NOTHING, {"columns": (op,)}), tc.soql);
+        }
+        # count_distinct() default empty column
+        hash<SoqlColumnOperatorInfo> cd_empty = soql_cop_count_distinct();
+        assertEq(SOQL_COP_COUNT_DISTINCT, cd_empty.cop);
+        assertEq("", cd_empty.column);
+        # nested column operator renders in SOQL
+        assertEq("select format(convertCurrency(Amount)) from Account",
+            it.makeQuery(NOTHING, {"columns": (nested,)}));
+    }
+
+    escapingAndValidatorsTest() {
+        # soql_escape_like
+        assertEq("%O\\'Brien\\%\\_\\\\x\\n\\r\\t", soql_escape_like("%O'Brien\\%\\_\\\\x\n\r\t"));
+        assertEq("a\\\\b", soql_escape_like("a\\b"));
+        assertEq("trail\\\\", soql_escape_like("trail\\"));
+        assertThrows("WHERE-ERROR", \soql_escape_like(), ("bad\x00char",));
+        assertThrows("WHERE-ERROR", \soql_escape_like(), ("bad\x07bell",));
+
+        # soql_is_object_name
+        assertTrue(soql_is_object_name("Account"));
+        assertTrue(soql_is_object_name("Custom_Object__c"));
+        assertFalse(soql_is_object_name(""));
+        assertFalse(soql_is_object_name("1Account"));
+        assertFalse(soql_is_object_name("Account.Name"));
+        assertFalse(soql_is_object_name("Account-1"));
+        assertFalse(soql_is_object_name("Account Name"));
+
+        # soql_is_field_path
+        assertTrue(soql_is_field_path("Name"));
+        assertTrue(soql_is_field_path("Account.Owner.Name"));
+        assertFalse(soql_is_field_path(""));
+        assertFalse(soql_is_field_path(".Name"));
+        assertFalse(soql_is_field_path("Name."));
+        assertFalse(soql_is_field_path("Account..Name"));
+        assertFalse(soql_is_field_path("1Name"));
+
+        # soql_is_field_expression
+        assertTrue(soql_is_field_expression("Name"));
+        assertTrue(soql_is_field_expression("Account.Name"));
+        assertTrue(soql_is_field_expression("count()"));
+        assertTrue(soql_is_field_expression("count(Id)"));
+        assertTrue(soql_is_field_expression("format(convertCurrency(Amount))"));
+        assertTrue(soql_is_field_expression("count(Id) total_cnt", True));
+        assertFalse(soql_is_field_expression("count(Id) total_cnt", False));
+        assertFalse(soql_is_field_expression("count(Id) from", True));
+        assertFalse(soql_is_field_expression("sum()"));
+        assertFalse(soql_is_field_expression("unknown_fn(Id)"));
+        assertFalse(soql_is_field_expression("Name; DROP"));
+    }
+
+    whereOperatorsTest() {
+        assertEq(<SoqlOperatorInfo>{"op": SOQL_OP_EQ, "arg": "x"}, soql_make_op(SOQL_OP_EQ, "x"));
+        assertEq(<SoqlOperatorInfo>{"op": SOQL_OP_LT, "arg": 10}, soql_op_lt(10));
+        assertEq(<SoqlOperatorInfo>{"op": SOQL_OP_LE, "arg": 10}, soql_op_le(10));
+        assertEq(<SoqlOperatorInfo>{"op": SOQL_OP_GT, "arg": 10}, soql_op_gt(10));
+        assertEq(<SoqlOperatorInfo>{"op": SOQL_OP_GE, "arg": 10}, soql_op_ge(10));
+        assertEq(<SoqlOperatorInfo>{"op": SOQL_OP_NE, "arg": "x"}, soql_op_ne("x"));
+        assertEq(<SoqlOperatorInfo>{"op": SOQL_OP_EQ, "arg": "x"}, soql_op_eq("x"));
+
+        hash<SoqlOperatorInfo> neg = soql_op_not(soql_op_eq("x"));
+        assertEq(SOQL_OP_NOT, neg.op);
+        assertEq(SOQL_OP_EQ, neg.arg.op);
+
+        hash<string, hash<SoqlOperatorInfo>> or2 = soql_wop_or({"Name": "A"}, {"Count": soql_op_gt(5)});
+        assertEq(1, or2.size());
+        string k2 = or2.firstKey();
+        assertRegex("^[0-9]+:_OR_$", k2);
+        assertEq(SOQL_OP_OR, or2{k2}.op);
+        assertEq(2, or2{k2}.arg.size());
+
+        hash<string, hash<SoqlOperatorInfo>> or3 = soql_wop_or({"Name": "A"}, {"Name": "B"}, {"Name": "C"});
+        assertEq(3, or3.firstValue().arg.size());
+
+        # Render all operators via makeQuery()
+        SalesforceRestRecordIterator it = makeIter();
+        string q = it.makeQuery({
+            "Count": soql_op_ge(1),
+            "Amount": soql_op_lt(100),
+            "Size": soql_op_le(5.5),
+            "Rate": soql_op_gt(0.25),
+            "Name": soql_op_ne("Bad"),
+            "Id": soql_op_eq("001"),
+            "Active": soql_op_not(soql_op_eq(False)),
+        } + or2, {"columns": ("Id",)});
+        assertRegex("Count >= 1", q);
+        assertRegex("Amount < 100", q);
+        assertRegex("Size <= 5.5", q);
+        assertRegex("Rate > 0.25", q);
+        assertRegex("Name != 'Bad'", q);
+        assertRegex("Id = '001'", q);
+        assertRegex("not Active = false", q);
+        assertRegex("\\(Name = 'A' or Count > 5\\)", q);
+    }
+
+    deregisterChildTest() {
+        string child_name = "pkg114_test_child_" + get_random_string(8);
+        string owner = "pkg114_owner";
+        on_exit SalesforceRestDataProvider::deregisterChild(child_name, owner);
+
+        assertFalse(SalesforceRestDataProvider::deregisterChild(child_name, owner));
+        SalesforceRestDataProvider::registerChild(child_name,
+            AbstractDataProvider sub (string n, AbstractConnection c) { return new DummyChildProvider(); }, owner);
+        assertFalse(SalesforceRestDataProvider::deregisterChild(child_name, "wrong_owner"));
+        assertTrue(SalesforceRestDataProvider::deregisterChild(child_name, owner));
+        assertFalse(SalesforceRestDataProvider::deregisterChild(child_name, owner));
+    }
+
+    objectProviderPathHelpersTest() {
+        # getPathSegment
+        assertEq("001A", SalesforceRestObjectDataProvider::getPathSegment("001A"));
+        assertEq("a%2Fb%20c", SalesforceRestObjectDataProvider::getPathSegment("a/b c"));
+        assertThrows("PATH-ERROR", \SalesforceRestObjectDataProvider::getPathSegment(), ("",));
+        assertThrows("PATH-ERROR", \SalesforceRestObjectDataProvider::getPathSegment(), (".",));
+        assertThrows("PATH-ERROR", \SalesforceRestObjectDataProvider::getPathSegment(), ("..",));
+
+        # searchAcceptsForeignPath
+        SalesforceRestObjectDataProvider obj(client, "Account", {"name": "Account", "queryable": True});
+        assertTrue(obj.searchAcceptsForeignPath(("Owner", "Name")));
+        assertTrue(obj.searchAcceptsForeignPath(("Account", "Parent", "Name")));
+        assertFalse(obj.searchAcceptsForeignPath(("Owner.Name",)));
+        assertFalse(obj.searchAcceptsForeignPath(("Name",)));
+    }
+
+    recordIteratorHelpersTest() {
+        SalesforceRestRecordIterator it = makeIter();
+
+        # getOrClause
+        assertEq("(Name = 'A' or Name = 'B')", it.getOrClause(({"Name": "A"}, {"Name": "B"})));
+        assertEq("((Name = 'A' and Count = 1) or Name = 'B')",
+            it.getOrClause(({"Name": "A", "Count": 1}, {"Name": "B"})));
+        assertThrows("WHERE-ERROR", \it.getOrClause(), ((),));
+        assertThrows("WHERE-ERROR", \it.getOrClause(), (({},),));
+        assertThrows("WHERE-ERROR", \it.getOrClause(), (("not_a_hash",),));
+
+        # getArgValue across field types
+        assertEq("42", it.getArgValue("Count", 42));
+        assertEq("0", it.getArgValue("Count", 0));
+        assertEq("-7", it.getArgValue("Count", "-7"));
+        assertEq("2026", it.getArgValue("CALENDAR_YEAR(CreatedDate)", 2026));
+        assertEq("12.5", it.getArgValue("Amount", 12.5));
+        assertEq("0", it.getArgValue("Rate", 0));
+        assertEq("true", it.getArgValue("Active", True));
+        assertEq("true", it.getArgValue("Active", 1));
+        assertEq("true", it.getArgValue("Active", "true"));
+        assertEq("false", it.getArgValue("Active", False));
+        assertEq("false", it.getArgValue("Active", 0));
+        assertEq("false", it.getArgValue("Active", "false"));
+        assertEq("2026-03-15", it.getArgValue("Day", 2026-03-15));
+        assertEq("2026-03-15T10:20:30+00:00", it.getArgValue("CreatedDate", 2026-03-15T10:20:30Z));
+        assertRegex("^09:30:00", it.getArgValue("StartTime", "09:30:00Z"));
+        assertEq("'O\\'Brien'", it.getArgValue("Name", "O'Brien"));
+        assertThrows("WHERE-ERROR", \it.getArgValue(), ("Count", "abc"));
+        assertThrows("WHERE-ERROR", \it.getArgValue(), ("Active", "yes"));
+        assertThrows("WHERE-ERROR", \it.getArgValue(), ("Day", 1D));
+        assertThrows("WHERE-ERROR", \it.getArgValue(), ("Day", "not-a-date"));
+        assertThrows("WHERE-ERROR", \it.getArgValue(), ("Name", 123));
+
+        # getLikeValue
+        assertEq("'%O\\'Brien\\%_'", it.getLikeValue("Name", "%O'Brien\\%_"));
+        assertThrows("WHERE-ERROR", \it.getLikeValue(), ("Name", 123));
+
+        # getListValue
+        assertEq("'A','B'", it.getListValue("Name", ("A", "B")));
+        assertEq("1,2", it.getListValue("Count", (1, 2)));
+        assertThrows("WHERE-ERROR", \it.getListValue(), ("Name", ()));
+        assertThrows("WHERE-ERROR", \it.getListValue(), ("Count", ("bad",)));
+
+        # getDateLiteralOperator
+        foreach string op in (("=", "!=", "<>", "<", "<=", ">", ">=")) {
+            assertEq(op, it.getDateLiteralOperator({"op": op}));
+        }
+        assertThrows("WHERE-ERROR", \it.getDateLiteralOperator(), ({"op": "LIKE"},));
+        assertThrows("WHERE-ERROR", \it.getDateLiteralOperator(), ("=",));
+
+        # getDateLiteral
+        assertEq("TODAY", it.getDateLiteral({"literal": "today"}));
+        assertEq("LAST_N_DAYS:30", it.getDateLiteral({"literal": "last_n_days:30"}));
+        assertEq("N_WEEKS_AGO:2", it.getDateLiteral({"literal": "n_weeks_ago:2"}));
+        assertThrows("WHERE-ERROR", \it.getDateLiteral(), ({"literal": "BOGUS_LITERAL"},));
+        assertThrows("WHERE-ERROR", \it.getDateLiteral(), ({"literal": "LAST_N_DAYS:-1"},));
+        assertThrows("WHERE-ERROR", \it.getDateLiteral(), ("TODAY",));
+    }
+
+    processExpressionArgTest() {
+        SalesforceRestRecordIterator it = makeIter();
+        hash<DataProviderFieldReference> f_name = <DataProviderFieldReference>{"field": "Name"};
+        hash<DataProviderFieldReference> f_cnt = <DataProviderFieldReference>{"field": "Count"};
+
+        assertEq("Name = 'Acme'", it.processExpressionArg(<DataProviderExpression>{
+            "exp": DP_SEARCH_OP_EQ,
+            "args": (f_name, "Acme"),
+        }));
+        assertEq("(Name = 'Acme' and Count > 5)", it.processExpressionArg(<DataProviderExpression>{
+            "exp": DP_OP_AND,
+            "args": (
+                <DataProviderExpression>{"exp": DP_SEARCH_OP_EQ, "args": (f_name, "Acme")},
+                <DataProviderExpression>{"exp": DP_SEARCH_OP_GT, "args": (f_cnt, 5)},
+            ),
+        }));
+        assertEq("(Name = 'A' or Name = 'B')", it.processExpressionArg(<DataProviderExpression>{
+            "exp": DP_OP_OR,
+            "args": (
+                <DataProviderExpression>{"exp": DP_SEARCH_OP_EQ, "args": (f_name, "A")},
+                <DataProviderExpression>{"exp": DP_SEARCH_OP_EQ, "args": (f_name, "B")},
+            ),
+        }));
+        assertEq("(not Name = 'A')", it.processExpressionArg(<DataProviderExpression>{
+            "exp": DP_SEARCH_OP_NOT,
+            "args": (<DataProviderExpression>{"exp": DP_SEARCH_OP_EQ, "args": (f_name, "A")},),
+        }));
+        assertEq("Name in ('A','B','C')", it.processExpressionArg(<DataProviderExpression>{
+            "exp": DP_SEARCH_OP_IN,
+            "args": (f_name, ("A", "B"), "C"),
+        }));
+        # Dotted relationship path
+        assertEq("Owner.Name = 'Alice'", it.processExpressionArg(<DataProviderExpression>{
+            "exp": DP_SEARCH_OP_EQ,
+            "args": (<DataProviderFieldReference>{"field": "Owner.Name", "field_path": ("Owner", "Name")}, "Alice"),
+        }));
+
+        # Error paths
+        assertThrows("WHERE-ERROR", \it.processExpressionArg(), (<DataProviderExpression>{
+            "exp": "no_such_op",
+            "args": (f_name, "A"),
+        },));
+        assertThrows("WHERE-ERROR", \it.processExpressionArg(), (<DataProviderExpression>{
+            "exp": DP_SEARCH_OP_NOT,
+            "args": (),
+        },));
+        assertThrows("WHERE-ERROR", \it.processExpressionArg(), (<DataProviderExpression>{
+            "exp": DP_OP_AND,
+            "args": ("not_an_exp",),
+        },));
+        assertThrows("WHERE-ERROR", \it.processExpressionArg(), (<DataProviderExpression>{
+            "exp": DP_SEARCH_OP_EQ,
+            "args": ("not_a_field_ref", "A"),
+        },));
+        assertThrows("WHERE-ERROR", \it.processExpressionArg(), (<DataProviderExpression>{
+            "exp": DP_SEARCH_OP_EQ,
+            "args": (f_name,),
+        },));
+        assertThrows("WHERE-ERROR", \it.processExpressionArg(), (<DataProviderExpression>{
+            "exp": DP_SEARCH_OP_EQ,
+            "args": (<DataProviderFieldReference>{"field": "a.b", "field_path": ("a.b",)}, "A"),
+        },));
+    }
+}

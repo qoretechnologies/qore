@@ -44,6 +44,10 @@ public namespace QoreModelRegistry {
     auto reg = new ModelRegistry({"backend": backend});
     @endcode
 
+    @note A change of the registry commits the transaction of the datasource, and a change that fails at the
+    database rolls it back. Both include work of the caller on the same datasource that is not committed yet;
+    use a datasource of its own for the registry if that work must stay separate.
+
     @since QoreModelRegistry 1.0.0
 */
 public class DatabaseBackend inherits AbstractModelRegistryBackend {
@@ -99,6 +103,20 @@ public class DatabaseBackend inherits AbstractModelRegistryBackend {
                 "name": name,
             },
         });
+
+        if (model_row && versions_table.selectRow({
+            "columns": ("versionid",),
+            "where": {
+                "tenant_id": eff_tenant,
+                "modelid": model_row.modelid,
+                "version_id": version_id,
+            },
+        })) {
+            throw "ML-REGISTRY-ERROR", sprintf("version '%s' of model '%s' exists already", version_id, name);
+        }
+
+        # a failed change leaves no open transaction
+        on_error ds.rollback();
 
         int modelid;
         if (!model_row) {
@@ -210,6 +228,9 @@ public class DatabaseBackend inherits AbstractModelRegistryBackend {
             "artifact_metadata": make_json(metadata),
             "data": artifact,
         };
+        # a failed change leaves no open transaction
+        on_error ds.rollback();
+
         if (existing) {
             blobs_table.update(values, {"blobid": existing.blobid});
         } else {
@@ -356,6 +377,9 @@ public class DatabaseBackend inherits AbstractModelRegistryBackend {
         # Parse existing tags, add new one if not present
         list<string> tags = ver_info.tags ? parse_json(ver_info.tags) : ();
         if (!tags.contains(tag_name)) {
+            # a failed change leaves no open transaction
+            on_error ds.rollback();
+
             push tags, tag_name;
             versions_table.update({"tags": make_json(tags)}, {
                 "versionid": ver_info.versionid,
@@ -380,6 +404,9 @@ public class DatabaseBackend inherits AbstractModelRegistryBackend {
                 push new_tags, t;
             }
         }
+        # a failed change leaves no open transaction
+        on_error ds.rollback();
+
         versions_table.update({"tags": make_json(new_tags)}, {
             "versionid": ver_info.versionid,
         });
@@ -414,6 +441,9 @@ public class DatabaseBackend inherits AbstractModelRegistryBackend {
         if (!version_ids_to_delete) {
             return 0;
         }
+
+        # a failed change leaves no open transaction
+        on_error ds.rollback();
 
         # Batch lookup version row IDs
         *hash<auto> model_row = models_table.selectRow({
@@ -456,6 +486,9 @@ public class DatabaseBackend inherits AbstractModelRegistryBackend {
             throw "ML-REGISTRY-ERROR", sprintf("model '%s' not found%s", name,
                 tenant_id ? sprintf(" (tenant '%s')", tenant_id) : "");
         }
+
+        # a failed change leaves no open transaction
+        on_error ds.rollback();
 
         # Get version IDs for batch blob deletion
         *list<auto> ver_rows = versions_table.selectRows({
@@ -557,6 +590,9 @@ public class DatabaseBackend inherits AbstractModelRegistryBackend {
             throw "ML-REGISTRY-ERROR",
                 sprintf("tenant '%s' not found in registry", tid);
         }
+
+        # a failed change leaves no open transaction
+        on_error ds.rollback();
 
         # Batch delete: get all version IDs for this tenant, delete blobs, versions, models
         *list<auto> ver_rows = versions_table.selectRows({
@@ -751,7 +787,7 @@ public class DatabaseBackend inherits AbstractModelRegistryBackend {
         meta.version_id = string(row.version_id);
         meta.name = name;
         meta.algorithm = string(row.algorithm);
-        meta.created = format_date("YYYY-MM-DDTHH:mm:SSZ", row.created);
+        meta.created = format_date("YYYY-MM-DDTHH:mm:SSZ", date(row.created));
         meta.description = row.description ? string(row.description) : NOTHING;
         meta.metrics = row.metrics ? parse_json(row.metrics) : NOTHING;
         meta.tags = row.tags ? parse_json(row.tags) : ();

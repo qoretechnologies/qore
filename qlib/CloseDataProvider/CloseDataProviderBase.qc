@@ -144,9 +144,7 @@ public class CloseDataProviderBase inherits DataProvider::AbstractDataProvider {
     #! Makes a GET request to the Close API
     /** @param path the API path (relative to /api/v1)
         @param params optional query parameters
-        @return the response body
-
-        @throw CLOSE-API-ERROR if the response indicates an error
+        @return the response body or an empty hash if absent. REST client exceptions propagate to the caller.
     */
     hash<auto> doGet(string path, *hash<auto> params) {
         string url = path;
@@ -159,9 +157,7 @@ public class CloseDataProviderBase inherits DataProvider::AbstractDataProvider {
     #! Makes a POST request to the Close API
     /** @param path the API path (relative to /api/v1)
         @param body the request body
-        @return the response body
-
-        @throw CLOSE-API-ERROR if the response indicates an error
+        @return the response body or an empty hash if absent. REST client exceptions propagate to the caller.
     */
     hash<auto> doPost(string path, *hash<auto> body) {
         return doRestRequest("POST", path, body);
@@ -170,9 +166,7 @@ public class CloseDataProviderBase inherits DataProvider::AbstractDataProvider {
     #! Makes a PUT request to the Close API
     /** @param path the API path (relative to /api/v1)
         @param body the request body
-        @return the response body
-
-        @throw CLOSE-API-ERROR if the response indicates an error
+        @return the response body or an empty hash if absent. REST client exceptions propagate to the caller.
     */
     hash<auto> doPut(string path, *hash<auto> body) {
         return doRestRequest("PUT", path, body);
@@ -180,21 +174,23 @@ public class CloseDataProviderBase inherits DataProvider::AbstractDataProvider {
 
     #! Makes a DELETE request to the Close API
     /** @param path the API path (relative to /api/v1)
-        @return the response body
-
-        @throw CLOSE-API-ERROR if the response indicates an error
+        @return the response body or an empty hash if absent. REST client exceptions propagate to the caller.
     */
     hash<auto> doDelete(string path) {
         return doRestRequest("DELETE", path);
     }
 
-    #! Fetches all pages from a GET endpoint using offset-based pagination
+    #! Reads records from a GET endpoint using offset-based pagination
     /** Close uses _limit/_skip with has_more for standard CRUD endpoints.
 
         @param path the API path
         @param params optional query parameters
-        @param limit optional maximum number of results to return
-        @return a list of all result records
+        @param limit optional maximum number of records to return without a condition. Zero skips the request.
+        @param where_cond optional condition used to count matches while reading pages
+        @param search_options search options that determine how many matches to read when a condition is present
+        @return the records read, including nonmatching records on the pages read for client-side filtering
+
+        @throw PAGINATION-ERROR the server reports more records but returns an empty page
     */
     list<hash<auto>> fetchAllPages(string path, *hash<auto> params, *int limit,
             *hash<auto> where_cond, *hash<auto> search_options) {
@@ -248,8 +244,12 @@ public class CloseDataProviderBase inherits DataProvider::AbstractDataProvider {
     /** Close's Event Log uses _cursor/cursor_next for pagination.
 
         @param params query parameters (must include object_type and action)
-        @param limit optional maximum number of results to return
-        @return a list of event records (in API order, latest-first)
+        @param limit optional maximum number of records to return without a condition. Zero skips the request.
+        @param where_cond optional condition used to count matches while reading pages
+        @param search_options search options that determine how many matches to read when a condition is present
+        @return events in API order, including nonmatching events on the pages read for client-side filtering
+
+        @throw PAGINATION-CYCLE-ERROR the server repeats a cursor
     */
     list<hash<auto>> fetchEventPages(hash<auto> params, *int limit,
             *hash<auto> where_cond, *hash<auto> search_options) {
@@ -299,7 +299,7 @@ public class CloseDataProviderBase inherits DataProvider::AbstractDataProvider {
         @param body optional request body
         @return the response body hash
 
-        @throw CLOSE-API-ERROR if the response indicates an error
+        @throw CLOSE-ERROR the HTTP method is unsupported
     */
     private hash<auto> doRestRequest(string method, string path, auto body = NOTHING) {
         int retries = 0;
@@ -324,6 +324,7 @@ public class CloseDataProviderBase inherits DataProvider::AbstractDataProvider {
     #! Checks if a request should be retried
     /** @param ex the exception info
         @param retries reference to retry counter
+        @param method the HTTP method used to decide whether the request can be repeated
         @return True if the request should be retried
     */
     private bool retryRequest(hash<ExceptionInfo> ex, reference<int> retries, string method) {
@@ -521,7 +522,7 @@ public class CloseDataProviderBase inherits DataProvider::AbstractDataProvider {
         if (!r) {
             return False;
         }
-        return r.updateToken(info.token_type, info.token, info.refresh_token, info.token_expiry);
+        return r.updateToken(info.token_type, info.token, info.refresh_token, info.token_expiry, True);
     }
 }
 

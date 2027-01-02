@@ -35,7 +35,7 @@
 %requires(reexport) WebSocketUtil >= 1.6
 %requires Util >= 3.19
 %requires(reexport) ConnectionProvider >= 3.43
-%requires(reexport) DataProvider >= 3.76
+%requires(reexport) DataProvider >= 3.81
 %requires(reexport) Logger >= 1.12
 %requires AsyncSocketIo >= 3.11
 %requires ProducerClose >= 1.3
@@ -50,7 +50,7 @@
 module WebSocketClient {
     # the module registers process-wide functionality (data provider factories, types, apps or callbacks)
     domains = "PROCESS_CONTROL,THREAD_CONTROL";
-    version = "2.32";
+    version = "2.33";
     desc = "user module for providing client support for the WebSocket protocol";
     author = "David Nichols <david@qore.org>";
     url = "http://qore.org";
@@ -535,6 +535,10 @@ foreach hash<DataProviderDebugInfo> debug in (info) {
 /** @page websocketclient_relnotes WebSocketClient Module Release History
 
 
+    @section wsc_v2_33 v2.33
+    - a new client is taken over only for the sign-in that the event source was made for (see
+      @ref DataProvider::AbstractDataProvider::setConnectionSignIn() "AbstractDataProvider::setConnectionSignIn()")
+
     @section wsc_v2_32 v2.32
     - the environment variables in a CA certificate location that the host permitted are also used for the clients of
       polling operations and pings that sandboxed code starts (see @ref util_env_subst_grants "the permission")
@@ -867,11 +871,9 @@ foreach hash<DataProviderDebugInfo> debug in (info) {
       (<a href="https://github.com/qoretechnologies/qore/issues/6619">issue 6619</a>)
     - declares the \c THREAD_CONTROL domain in its module header, so that its threads start for a caller restricted with
       @ref Qore::PO_NO_THREAD_CONTROL "PO_NO_THREAD_CONTROL" and run under the caller's sandbox
-      (<a href="https://github.com/qoretechnologies/qorus/issues/867">qorus issue 867</a>)
     - without the \c "start_thread" and \c "call_wrapper" options, the \c start_thread and \c call_wrapper
       capabilities of the thread that creates the client are used, as a host sets them for the code it runs with
       @ref Qore::Thread::ThreadCapabilityScope "ThreadCapabilityScope"
-      (<a href="https://github.com/qoretechnologies/qorus/issues/867">qorus issue 867</a>)
     - errors no longer contain the values of options or credentials, which can be passwords or tokens
       (<a href="https://github.com/qoretechnologies/qore/issues/6467">issue 6467</a>)
     - errors that are written to @ref Qore::stderr "stderr" as a last resort are left out when the module's code or the
@@ -2996,7 +2998,7 @@ public class WebSocketClient inherits Logger::LoggerWrapper, ConnectionProvider:
             pool threads that carry no embedding-application thread context (the
             callbacks are bound to whichever @ref Qore::Program "Program" was current when
             they were created, which on a reconnect is not necessarily the embedder's).
-            An embedder (for example a Qorus service) can supply a \c call_wrapper to
+            An embedder (for example a server that runs plugins) can supply a \c call_wrapper to
             establish — and reliably restore — thread-local context (service context,
             logging context, etc.) around every such callback.  The wrapper receives the
             callback body as its single argument and \b must execute it (typically
@@ -5585,7 +5587,7 @@ ws.setEventQueue();
             }
             start_thread = remove http_opts.start_thread;
         } else if (*code cap = get_thread_capability("start_thread")) {
-            # the capability of the code that the host runs (qorus#867)
+            # the capability of the code that the host runs
             start_thread = cap;
         }
 
@@ -5630,7 +5632,7 @@ ws.setEventQueue();
             # not an HTTPClient option; remove so it is not forwarded to the HTTP layer
             call_wrapper = remove http_opts.call_wrapper;
         } else {
-            # the capability of the code that the host runs, if any (qorus#867)
+            # the capability of the code that the host runs, if any
             call_wrapper = get_thread_capability("call_wrapper");
         }
         # neither is an HTTPClient option, also when given as NOTHING
@@ -7912,7 +7914,7 @@ ws.setEventQueue();
         @return a hash with \c run (the run) and \c state (its state); the caller releases the hold, or makes the
         connection it publishes the hold's owner (WscConnection::setRun())
 
-        @throw the host's admission exception, unchanged (\c LOCK-ERROR with Qorus): the host is closing
+        @throw the host's admission exception, unchanged (ex: \c LOCK-ERROR): the host is closing
         @throw WEBSOCKET-ERROR the host closed the run while it was being opened
         @throw WEBSOCKET-RECONNECT-SUPERSEDED an automatic reconnect whose run is closing or has ended
     */
@@ -11664,6 +11666,8 @@ public class WebSocketClientDataProviderBase inherits DataProvider::AbstractData
     #! Update any connection used by the data provider
     /** @param conn the new AbstractConnection object
         @param connobj the new connection object itself
+        @param sign_in the mark of the sign-in of the new connection; see
+        @ref DataProvider::AbstractDataProvider::updateConnectionObjects()
 
         This is useful for event-driven providers that require a connection object to generate events
 
@@ -11689,6 +11693,10 @@ public class WebSocketClientDataProviderBase inherits DataProvider::AbstractData
         @throw SANDBOX-OBJECT-ACCESS-ERROR the caller is sandboxed and its sandbox did not create the provider, its
         client and the new client, or the class of the provider is a class of sandboxed code, or its creator was
         restricted as above, and the sandbox of the provider did not create both clients; nothing was changed
+        @throw SHARED-OBJECT-ERROR the provider is shared (see @ref Qore::SandboxManager::shareObject()
+        "SandboxManager::shareObject()"), and the caller may not change it
+        @throw UPDATE-CONNECTION-UNSUPPORTED the new connection does not have the mark of the provider's sign-in;
+        nothing was changed
         @throw WEBSOCKET-ACTION-TIMEOUT the old client could not be disconnected; the provider keeps it with its
         observers; those that the new client had itself are lost if the provider had observers
 
@@ -11704,8 +11712,9 @@ public class WebSocketClientDataProviderBase inherits DataProvider::AbstractData
         - A copy never disconnects the client that it shares, also if its @ref observersReady() connects the client
           after the original has got another one.
     */
-    updateConnectionObjects(object conn, object connobj) {
+    updateConnectionObjects(object conn, object connobj, *string sign_in) {
         SandboxManager::checkObjectOwnedByCaller(self, "change the connection of");
+        checkConnectionSignIn(sign_in);
         if (!(connobj instanceof WebSocketClientWithSerialization)) {
             throw "UPDATE-CONNECTION-ERROR", sprintf("Data provider %y requires a "
                 "\"WebSocketClientWithSerialization\" object; got %y instead", self.className(), connobj.className());

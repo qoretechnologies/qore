@@ -2,11 +2,14 @@
 
     @tableofcontents
 
-    Date/time arithmetic is relatively straightforward and should normally produce the expected results. However with leap years, months with different lengths, and daylights savings time the situation can be confusing; this section will clarify how %Qore does date arithmetic considering these special cases.
+    Calendar arithmetic depends on month lengths, leap years and daylight saving time.
 
     @section date_time_arithmetic_adding_years_months Adding and Subtracting Years and Months
 
-    Adding or subtracting years and months (ex: <tt>date += 2Y + 3M</tt>) will give you the same day on the desired month in the desired year. If the target month has fewer days than the source month, then you will get the last day of the month in that year. For example:
+    Adding or subtracting years or months preserves the day of the month when possible.
+    If that day does not exist in the target month, %Qore uses its last day. For example,
+    adding \c 1M to January 15 gives February 15, while subtracting a year from February 29
+    gives February 28 in the previous year.
 
     @verbatim
 prompt% qore -X '2004-02-29Z - 1Y'
@@ -22,7 +25,9 @@ prompt% qore -X '2004-02-29T10:15:00Z - 10D'
 
     @section date_time_arithmetic_difference Finding the Difference Between Two Dates
 
-    Subtracting one @ref absolute_dates "absolute date" from another will result in a @ref relative_dates "relative date", normalized to the hour (that is, microseconds over 999,999 are converted to seconds, seconds over 59 to minutes, and minutes over 59 to hours; days, months, and years will not appear in the result as they do not indicate a fixed period of time but rather can vary in length depending on the absolute date/time starting point. For example:
+    Subtracting one @ref absolute_dates "absolute date" from another gives a
+    @ref relative_dates "relative date" expressing elapsed time. The largest unit is the
+    hour because calendar days, months and years can vary in length.
 
     @verbatim
 prompt% qore -X '2007-03-01T10:15:03.255Z - 2004-02-29T10:14:02.100Z'
@@ -74,7 +79,9 @@ False@endverbatim
     |years, months, days|calendar arithmetic|the wall-clock time of day is preserved (see @ref date_calendar_arithmetic_local_time for gaps and overlaps); the elapsed time actually represented varies
     |hours, minutes, seconds, microseconds|absolute arithmetic|a fixed elapsed duration is added
 
-    Because a day is a <b>calendar</b> component and not a synonym for 24 hours, adding \c 92D across a daylight savings time transition preserves the time of day and therefore advances the clock by 2209 hours, while adding \c 2208h advances it by exactly 2208 hours:
+    In the following example the clock moves back one hour during the 92 days.
+    Adding \c 92D preserves the local time of day, so 2209 hours elapse. Adding \c 2208h
+    advances the clock by exactly 2208 hours.
     @code{.py}
 TimeZone tz("Europe/Prague");
 date v = tz.date("20260725090739");

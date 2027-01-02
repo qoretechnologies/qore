@@ -1,0 +1,197 @@
+#!/usr/bin/env qore
+# test-platform: macos - WebSocket worker thread registration and waiting for departure
+# Copyright 2026 Qore Technologies, s.r.o.
+
+%modern
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+%requires HttpClientIo
+%requires ProducerClose
+%requires AsyncApi
+%requires DataProvider
+%requires WebSocketClient
+
+%exec-class WebSocketClientRunStateTest
+
+class Listener inherits Observer {
+    update(string event_id, hash<auto> payload) {
+    }
+}
+
+class StopClient inherits WebSocketClientWithSerialization {
+    public {
+        int calls = 0;
+    }
+
+    constructor() : WebSocketClientWithSerialization({"url": "ws://127.0.0.1"}) {
+    }
+
+    stopEvents() {
+        ++calls;
+        WebSocketClientWithSerialization::stopEvents();
+    }
+}
+
+class WebSocketClientRunStateTest inherits QUnit::Test {
+    constructor() : Test("WebSocketClientRunState", "1.0") {
+        addTestCase("failed submission releases only waiting work", \delivery());
+        addTestCase("abandonment preserves the count until departure", \threads());
+        addTestCase("wait returns after the other worker leaves", \waitTest());
+        addTestCase("a failed start releases the thread once", \failed());
+        addTestCase("enter transfers the count to the worker", \entered());
+        addTestCase("the connection releases just its own hold", \connection());
+        addTestCase("client metadata and observer lifetime", \clientState());
+        set_return_value(main());
+    }
+
+    private delivery() {
+        Counter count();
+        WscDeliveryTasks tasks(count);
+        int failed = tasks.add();
+        int running = tasks.add();
+        assertTrue(tasks.begin(running));
+        tasks.submitFailed(failed);
+        tasks.submitFailed(failed);
+        tasks.submitFailed(running);
+        assertFalse(tasks.begin(failed));
+        assertEq(1, count.getCount());
+        int pending = tasks.add();
+        tasks.close();
+        tasks.submitFailed(pending);
+        assertEq(1, count.getCount());
+        tasks.end();
+        assertEq(0, count.getCount());
+        assertEq(0, tasks.add());
+    }
+
+    private threads() {
+        WscLibraryThreads lt();
+        assertFalse(lt.isAbandoned());
+        int token = lt.starting();
+        assertTrue(lt.enter(token));
+        lt.abandonAll();
+        lt.abandonAll();
+        assertTrue(lt.isAbandoned());
+        assertEq(1, lt.getCount());
+        # The calling thread does not wait for itself, even after abandonment.
+        lt.waitOthers();
+        lt.leave(token);
+        lt.close();
+        assertEq(0, lt.getCount());
+        assertThrows("WEBSOCKET-ERROR", sub () { lt.starting(); });
+    }
+
+    private waitTest() {
+        WscLibraryThreads lt();
+        int token = lt.starting();
+        Queue ready();
+        Queue go();
+        Counter running(1);
+        background sub () {
+            on_exit running.dec();
+            lt.enter(token);
+            on_exit lt.leave(token);
+            ready.push(True);
+            go.get(10s);
+        }();
+        on_exit {
+            go.push(True);
+            running.waitForZero(15s);
+        }
+        assertTrue(ready.get(5s));
+        assertTrue(lt.hasOthers());
+        go.push(True);
+        lt.waitOthers();
+        assertEq(0, lt.getCount());
+        assertEq(0, running.waitForZero(5s));
+    }
+
+    private failed() {
+        WscLibraryThreads lt();
+        ProducerCloseRun run();
+        assertTrue(run.threadStarted());
+        int token = lt.starting();
+        WscStartTicket ticket(lt, token, NOTHING, run);
+        lt.startFailed(token);
+        run.finish();
+        assertFalse(run.isClosed());
+        ticket.failRun();
+        ticket.failRun();
+        assertEq(NOTHING, ticket.enterRun());
+        assertTrue(run.isClosed());
+        assertEq(0, lt.getCount());
+    }
+
+    private entered() {
+        WscLibraryThreads lt();
+        ProducerCloseRun first();
+        assertTrue(first.threadStarted());
+        int token = lt.starting();
+        WscStartTicket ticket(lt, token, NOTHING, first);
+        ticket.enter();
+        on_exit lt.leave(token);
+        assertEq(first, ticket.enterRun());
+        assertTrue(first.inRun());
+        ticket.failRun();
+        WscThreadRuns runs(first);
+        ProducerCloseRun second();
+        assertTrue(runs.add(second));
+        first.finish();
+        second.finish();
+        assertFalse(first.isClosed());
+        runs.endStartRun();
+        runs.endStartRun();
+        assertTrue(first.isClosed());
+        assertFalse(second.isClosed());
+        assertTrue(second.inRun());
+        runs.ended();
+        assertTrue(second.isClosed());
+    }
+
+    private connection() {
+        WscConnection c(1);
+        WscRunState state(new WscWake());
+        ProducerCloseRun run();
+        assertTrue(run.addHold());
+        assertTrue(run.addHold());
+        c.setRun(run, state);
+        assertEq(run, c.getRun());
+        run.requestClose();
+        assertTrue(c.isClosing());
+        c.releaseRun();
+        c.releaseRun();
+        assertEq(NOTHING, c.getRun());
+        assertFalse(run.isClosed());
+        run.releaseHold();
+        assertTrue(run.isClosed());
+    }
+
+    private clientState() {
+        StopClient c();
+        assertEq(WsSchemes, c.getSchemes());
+        assertTrue(c.getSchemes().hasKey("ws"));
+        assertTrue(c.isCreatedBy(new HttpClientOwnerIdentity()));
+        AsyncApi3Schema schema("events", {"asyncapi":"3.0.0", "info":{"title":"events", "version":"1"}}, NOTHING);
+        c.setAsyncApiValidator(schema, "updates");
+        assertEq(schema, c.getAsyncApiValidator());
+        c.clearAsyncApiValidator();
+        c.clearAsyncApiValidator();
+        assertEq(NOTHING, c.getAsyncApiValidator());
+        assertEq(NOTHING, c.getAsyncApiChannel());
+        assertFalse(c.isNeeded());
+        Listener listener();
+        c.registerObserver(listener);
+        assertTrue(c.isNeeded());
+        assertFalse(c.isNeeded(listener));
+        code stop = c.getStopCall();
+        stop();
+        stop();
+        assertEq(2, c.calls);
+        assertFalse(c.isOpen());
+        assertTrue(c.isNeeded());
+        hash<auto> template = {"data":"json"};
+        assertEq(template, WebSocketClientDataProviderBase::getOptionsFromTemplate(template));
+        assertEq({"data":"none"}, WebSocketClientDataProviderBase::getOptionsFromTemplate(template, {"data":"none"}));
+        assertEq("json", template.data);
+    }
+}

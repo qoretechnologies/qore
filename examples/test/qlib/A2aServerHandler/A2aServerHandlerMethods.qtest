@@ -1,0 +1,311 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+%modern
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+%requires json
+%requires Logger
+%requires ServerSentEventHandler
+%requires A2aClient
+%requires A2aServerHandler
+%exec-class A2aServerHandlerMethodsTest
+
+#! Subclass that records outgoing SSE messages without requiring a live socket
+class RecordingA2aServerConnection inherits A2aServerConnection {
+    public {
+        list<hash<SseMessageInfo>> sent = ();
+    }
+
+    constructor(A2aServerHandler handler, Socket sock, hash<auto> cx, hash<auto> hdr, string cid)
+            : A2aServerConnection(handler, sock, cx, hdr, cid) {
+    }
+
+    send(hash<SseMessageInfo> msg) {
+        sent += msg;
+    }
+}
+
+#! Subclass that records wire-encoded SSE frames passed through ServerSentEventConnection::send()
+class EncodedFrameA2aServerConnection inherits A2aServerConnection {
+    public {
+        list<string> frames = ();
+    }
+
+    constructor(A2aServerHandler handler, Socket sock, hash<auto> cx, hash<auto> hdr, string cid)
+            : A2aServerConnection(handler, sock, cx, hdr, cid) {
+    }
+
+    sendEncoded(string msg) {
+        frames += msg;
+    }
+}
+
+class A2aServerHandlerMethodsTest inherits QUnit::Test {
+    private {
+        Logger logger;
+    }
+
+    constructor() : QUnit::Test("A2aServerHandlerMethods test", "1.0") {
+        logger = new Logger("test", LoggerLevel::getLevelError());
+
+        addTestCase("A2aServerConnection getA2aVersion", \testGetA2aVersion());
+        addTestCase("A2aServerConnection sendTask*Update v0.3", \testSendTaskUpdatesV03());
+        addTestCase("A2aServerConnection sendTask*Update v1.0", \testSendTaskUpdatesV10());
+        addTestCase("A2aServerConnection sendTask*Update wire encoding", \testSendTaskUpdatesWireEncoding());
+        addTestCase("A2aServerHandler getNextRequestId", \testGetNextRequestId());
+        addTestCase("A2aServerHandler getNextIdForSession", \testGetNextIdForSession());
+
+        set_return_value(main());
+    }
+
+    private A2aServerHandler makeHandler() {
+        return new A2aServerHandler(logger, {
+            "name": "MethodsTestAgent",
+            "description": "Unit test agent",
+            "url": "http://127.0.0.1",
+            "version": "1.0",
+        });
+    }
+
+    testGetA2aVersion() {
+        A2aServerHandler handler = makeHandler();
+        Socket sock();
+
+        # Default version when no header is supplied
+        RecordingA2aServerConnection conn_default(handler, sock, {}, {}, "cid-default");
+        assertEq(A2aVersionV03, conn_default.getA2aVersion());
+
+        # Canonical header case: A2A-Version: 1.0
+        RecordingA2aServerConnection conn_v10(handler, sock, {}, {A2aVersionHeader: A2aVersionV10}, "cid-v10");
+        assertEq(A2aVersionV10, conn_v10.getA2aVersion());
+
+        # Lowercase header key: a2a-version: 1.0
+        RecordingA2aServerConnection conn_lwr(handler, sock, {}, {A2aVersionHeader.lwr(): A2aVersionV10}, "cid-lwr");
+        assertEq(A2aVersionV10, conn_lwr.getA2aVersion());
+
+        # Empty header value falls back to default v0.3
+        RecordingA2aServerConnection conn_empty(handler, sock, {}, {A2aVersionHeader: ""}, "cid-empty");
+        assertEq(A2aVersionV03, conn_empty.getA2aVersion());
+
+        # Canonical header takes precedence over lowercase if both exist
+        RecordingA2aServerConnection conn_both(handler, sock, {}, {
+            A2aVersionHeader: A2aVersionV10,
+            A2aVersionHeader.lwr(): A2aVersionV03,
+        }, "cid-both");
+        assertEq(A2aVersionV10, conn_both.getA2aVersion());
+    }
+
+    testSendTaskUpdatesV03() {
+        A2aServerHandler handler = makeHandler();
+        Socket sock();
+        RecordingA2aServerConnection conn(handler, sock, {}, {}, "cid-v03");
+        assertEq(A2aVersionV03, conn.getA2aVersion());
+
+        # 1. sendTaskStatusUpdate
+        conn.sendTaskStatusUpdate("task-42", {
+            "status": {"state": "working"},
+            "final": False,
+        });
+        assertEq(1, conn.sent.size());
+        assertEq("TaskStatusUpdateEvent", conn.sent[0].event);
+        hash<auto> p0 = parse_json(conn.sent[0].data);
+        assertEq("2.0", p0.jsonrpc);
+        assertEq("TaskStatusUpdateEvent", p0.method);
+        assertEq("task-42", p0.params.id);
+        assertEq("working", p0.params.status.state);
+        assertFalse(p0.params.final);
+
+        # 2. sendTaskArtifactUpdate
+        conn.sendTaskArtifactUpdate("task-42", {
+            "artifact": {
+                "name": "report.txt",
+                "parts": ({"type": "text", "text": "hello"},),
+            },
+        });
+        assertEq(2, conn.sent.size());
+        assertEq("TaskArtifactUpdateEvent", conn.sent[1].event);
+        hash<auto> p1 = parse_json(conn.sent[1].data);
+        assertEq("2.0", p1.jsonrpc);
+        assertEq("TaskArtifactUpdateEvent", p1.method);
+        assertEq("task-42", p1.params.id);
+        assertEq("report.txt", p1.params.artifact.name);
+
+        # 3. sendTaskMessageUpdate
+        conn.sendTaskMessageUpdate("task-42", {
+            "role": "agent",
+            "parts": ({"type": "text", "text": "partial token"},),
+            "final": False,
+        });
+        assertEq(3, conn.sent.size());
+        assertEq("TaskMessageUpdateEvent", conn.sent[2].event);
+        hash<auto> p2 = parse_json(conn.sent[2].data);
+        assertEq("2.0", p2.jsonrpc);
+        assertEq("TaskMessageUpdateEvent", p2.method);
+        assertEq("task-42", p2.params.id);
+        assertEq("agent", p2.params.role);
+        assertEq("partial token", p2.params.parts[0].text);
+    }
+
+    testSendTaskUpdatesV10() {
+        A2aServerHandler handler = makeHandler();
+        Socket sock();
+        RecordingA2aServerConnection conn(handler, sock, {}, {A2aVersionHeader: A2aVersionV10}, "cid-v10-send");
+        assertEq(A2aVersionV10, conn.getA2aVersion());
+
+        # 1. sendTaskStatusUpdate in v1.0 produces plain discriminated statusUpdate object (no SSE event field)
+        conn.sendTaskStatusUpdate("task-99", {
+            "contextId": "ctx-1",
+            "status": {"state": "working"},
+            "final": False,
+        });
+        assertEq(1, conn.sent.size());
+        assertNothing(conn.sent[0].event);
+        hash<auto> p0 = parse_json(conn.sent[0].data);
+        assertTrue(exists p0.statusUpdate);
+        assertEq("task-99", p0.statusUpdate.taskId);
+        assertEq("ctx-1", p0.statusUpdate.contextId);
+        assertEq("TASK_STATE_WORKING", p0.statusUpdate.status.state);
+
+        # 2. sendTaskArtifactUpdate in v1.0 produces plain discriminated artifactUpdate object
+        conn.sendTaskArtifactUpdate("task-99", {
+            "contextId": "ctx-1",
+            "artifact": {
+                "artifactId": "a-1",
+                "name": "out.txt",
+                "parts": ({"type": "text", "text": "done"},),
+            },
+        });
+        assertEq(2, conn.sent.size());
+        assertNothing(conn.sent[1].event);
+        hash<auto> p1 = parse_json(conn.sent[1].data);
+        assertTrue(exists p1.artifactUpdate);
+        assertEq("task-99", p1.artifactUpdate.taskId);
+        assertEq("out.txt", p1.artifactUpdate.artifact.name);
+
+        # 3. sendTaskMessageUpdate in v1.0 produces plain discriminated message object
+        conn.sendTaskMessageUpdate("task-99", {
+            "role": "agent",
+            "parts": ({"type": "text", "text": "stream-delta"},),
+        });
+        assertEq(3, conn.sent.size());
+        assertNothing(conn.sent[2].event);
+        hash<auto> p2 = parse_json(conn.sent[2].data);
+        assertTrue(exists p2.message);
+        assertEq("ROLE_AGENT", p2.message.role);
+        assertEq("stream-delta", p2.message.parts[0].text);
+    }
+
+    testSendTaskUpdatesWireEncoding() {
+        # Verify full encoding pipeline through ServerSentEventConnection::send() -> sendEncoded()
+        A2aServerHandler handler = makeHandler();
+        Socket sock();
+
+        EncodedFrameA2aServerConnection conn_v03(handler, sock, {}, {}, "cid-wire-v03");
+        conn_v03.sendTaskStatusUpdate("task-7", {"status": {"state": "completed"}, "final": True});
+        conn_v03.sendTaskArtifactUpdate("task-7", {"artifact": {"name": "a.txt", "parts": ()}});
+        conn_v03.sendTaskMessageUpdate("task-7", {"role": "agent", "parts": ()});
+
+        assertEq(3, conn_v03.frames.size());
+        assertRegex("^data: ", conn_v03.frames[0]);
+        assertRegex("\nevent: TaskStatusUpdateEvent\n", conn_v03.frames[0]);
+        assertRegex("^data: ", conn_v03.frames[1]);
+        assertRegex("\nevent: TaskArtifactUpdateEvent\n", conn_v03.frames[1]);
+        assertRegex("^data: ", conn_v03.frames[2]);
+        assertRegex("\nevent: TaskMessageUpdateEvent\n", conn_v03.frames[2]);
+
+        EncodedFrameA2aServerConnection conn_v10(handler, sock, {}, {A2aVersionHeader: A2aVersionV10}, "cid-wire-v10");
+        conn_v10.sendTaskStatusUpdate("task-7", {"status": {"state": "completed"}, "final": True});
+        conn_v10.sendTaskArtifactUpdate("task-7", {"artifact": {"name": "a.txt", "parts": ()}});
+        conn_v10.sendTaskMessageUpdate("task-7", {"role": "agent", "parts": ()});
+
+        assertEq(3, conn_v10.frames.size());
+        assertRegex("^data: ", conn_v10.frames[0]);
+        assertFalse(conn_v10.frames[0] =~ /(?:^|\n)event:/);
+        assertRegex("^data: ", conn_v10.frames[1]);
+        assertFalse(conn_v10.frames[1] =~ /(?:^|\n)event:/);
+        assertRegex("^data: ", conn_v10.frames[2]);
+        assertFalse(conn_v10.frames[2] =~ /(?:^|\n)event:/);
+
+        # Direct A2aServerConnection without an attached async SSE stream completes cleanly without throwing
+        A2aServerConnection bare_conn(handler, sock, {}, {}, "cid-bare");
+        bare_conn.sendTaskStatusUpdate("task-8", {"status": {"state": "working"}});
+        bare_conn.sendTaskArtifactUpdate("task-8", {"artifact": {"name": "b.txt"}});
+        bare_conn.sendTaskMessageUpdate("task-8", {"role": "agent", "parts": ()});
+        assertEq(A2aVersionV03, bare_conn.getA2aVersion());
+    }
+
+    testGetNextRequestId() {
+        A2aServerHandler handler = makeHandler();
+
+        # Sequential monotonic IDs starting at s0
+        assertEq("s0", handler.getNextRequestId());
+        assertEq("s1", handler.getNextRequestId());
+        assertEq("s2", handler.getNextRequestId());
+
+        # Concurrent calls produce unique IDs
+        int threads = 4;
+        int per_thread = 25;
+        Mutex mx();
+        hash<string, bool> seen = {};
+        Counter done(threads);
+
+        for (int t = 0; t < threads; ++t) {
+            background sub () {
+                on_exit done.dec();
+                list<string> local_ids = ();
+                for (int i = 0; i < per_thread; ++i) {
+                    local_ids += handler.getNextRequestId();
+                }
+                AutoLock al(mx);
+                foreach string id in (local_ids) {
+                    seen{id} = True;
+                }
+            }();
+        }
+        done.waitForZero();
+        assertEq(threads * per_thread, seen.size());
+    }
+
+    testGetNextIdForSession() {
+        A2aServerHandler handler = makeHandler();
+
+        # Independent monotonic counters per session starting at 1
+        assertEq(1, handler.getNextIdForSession("session-alpha"));
+        assertEq(2, handler.getNextIdForSession("session-alpha"));
+        assertEq(1, handler.getNextIdForSession("session-beta"));
+        assertEq(3, handler.getNextIdForSession("session-alpha"));
+        assertEq(2, handler.getNextIdForSession("session-beta"));
+
+        # Empty session key is handled independently
+        assertEq(1, handler.getNextIdForSession(""));
+        assertEq(2, handler.getNextIdForSession(""));
+
+        # Concurrent calls for the same session produce unique consecutive IDs
+        int threads = 4;
+        int per_thread = 25;
+        Mutex mx();
+        hash<string, bool> seen = {};
+        Counter done(threads);
+
+        for (int t = 0; t < threads; ++t) {
+            background sub () {
+                on_exit done.dec();
+                list<int> local_ids = ();
+                for (int i = 0; i < per_thread; ++i) {
+                    local_ids += handler.getNextIdForSession("session-concurrent");
+                }
+                AutoLock al(mx);
+                foreach int id in (local_ids) {
+                    seen{string(id)} = True;
+                }
+            }();
+        }
+        done.waitForZero();
+        assertEq(threads * per_thread, seen.size());
+        assertEq(threads * per_thread + 1, handler.getNextIdForSession("session-concurrent"));
+    }
+}

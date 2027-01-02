@@ -135,12 +135,15 @@ public class FreshsalesDataProviderBase inherits DataProvider::AbstractDataProvi
         return doRestRequest("DELETE", path);
     }
 
-    #! Fetches all pages from a GET endpoint using page-based pagination
+    #! Reads successive pages from a GET endpoint
     /** @param path the API path
         @param result_key the key in the response containing the result list
         @param params optional query parameters
-        @param limit optional maximum number of results to return
-        @return a list of all result records
+        @param limit maximum records to return without a local filter. Zero skips the request in either case.
+        @param where_cond optional local filter used to count matches while paging
+        @param search_options search options that determine how many matches to collect with a local filter
+        @return the records read. With a local filter, the caller receives whole pages, including nonmatching
+        records, through the page that reaches the target or the end of the results.
     */
     list<hash<auto>> fetchAllPages(string path, string result_key, *hash<auto> params,
             *int limit, *hash<auto> where_cond, *hash<auto> search_options) {
@@ -539,7 +542,7 @@ public class FreshsalesDataProviderBase inherits DataProvider::AbstractDataProvi
         if (!r) {
             return False;
         }
-        return r.updateToken(info.token_type, info.token, info.refresh_token, info.token_expiry);
+        return r.updateToken(info.token_type, info.token, info.refresh_token, info.token_expiry, True);
     }
 }
 

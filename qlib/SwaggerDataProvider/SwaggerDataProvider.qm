@@ -32,16 +32,16 @@
 # allow the use of the weak reference assignment operator: ':='
 %allow-weak-references
 
-%requires(reexport) DataProvider >= 3.76
+%requires(reexport) DataProvider >= 3.81
 %requires Logger >= 1.7
 %requires RestSchemaValidator >= 2.26
 %requires(reexport) Swagger >= 2.32
-%requires(reexport) RestClientIo >= 1.43
+%requires(reexport) RestClientIo >= 1.49
 
 module SwaggerDataProvider {
     # the module registers process-wide functionality (data provider factories, types, apps or callbacks)
     domains = "PROCESS_CONTROL";
-    version = "1.17";
+    version = "1.17.1";
     desc = "user module providing a data provider API for Swagger schemas";
     author = "David Nichols <david@qore.org>";
     url = "http://qore.org";
@@ -117,6 +117,9 @@ printf("request fields: %y\n", keys op.getRequestType().getFields());
     @endcode
 
     @section swaggerdataprovider_relnotes Release Notes
+
+    @subsection swaggerdataprovider_v1_17_1 SwaggerDataProvider v1.17.1
+    - An empty list in a URI parameter now produces an empty string.
 
     @subsection swaggerdataprovider_v1_17 SwaggerDataProvider v1.17
     - @ref DataProvider::AbstractDataProvider::updateConnectionObjects() "updateConnectionObjects()" raises

@@ -2192,7 +2192,7 @@ private:
     //! Removes a body from the bounds (qore#7653)
     DLLLOCAL void eraseBoundBody(int32_t stream_id);
 
-    //! Records the end of the connection's wait for its client if no body or send waits any more (qorus#1335)
+    //! Records the end of the connection's wait for its client if no body or send waits any more
     /** The send rate of the connection is told that the wait has ended, so that the time until the next wait is not
         charged; called with the session's mutex held
     */

@@ -338,6 +338,7 @@ const TypedHashDecl* hashdeclStatInfo,
     * hashdeclDatagramInfo,
     * hashdeclQuicGoawayStateInfo,
     * hashdeclLingeringCloseInfo,
+    * hashdeclPeerCredentialsInfo,
     * hashdeclPipeInfo,
     * hashdeclSSLKeyOptions,
     * hashdeclSSLCertificateOptions,
@@ -2993,6 +2994,7 @@ StaticSystemNamespace::StaticSystemNamespace() : RootQoreNamespace(new qore_root
     hashdeclDatagramInfo = init_hashdecl_DatagramInfo(qns);
     hashdeclQuicGoawayStateInfo = init_hashdecl_QuicGoawayStateInfo(qns);
     hashdeclLingeringCloseInfo = init_hashdecl_LingeringCloseInfo(qns);
+    hashdeclPeerCredentialsInfo = init_hashdecl_PeerCredentialsInfo(qns);
     preinitReadOnlyFileClass();
     preinitFileClass();
     hashdeclPipeInfo = init_hashdecl_PipeInfo(qns);
@@ -7548,7 +7550,7 @@ void QoreNamespaceMerge::Addition::prepareModuleNames(const qore_ns_private& mns
     // whenever (a) the namespace name didn't match its first contributor's
     // module name (e.g. HttpServerUtil publishing into ::HttpServer), and
     // (b) a different loaded module happened to share the namespace's name
-    // (e.g. the qorus HttpServer module).
+    // (e.g. an HttpServer module).
     for (const auto& m : mns.from_modules) {
         if (std::find(ns.from_modules.begin(), ns.from_modules.end(), m) == ns.from_modules.end()
             && std::find(module_names.begin(), module_names.end(), m) == module_names.end()) {
@@ -7775,12 +7777,12 @@ void qore_ns_private::parseAssimilate(QoreNamespace* ans) {
     // module unconditionally — even for empty intermediate namespaces routed
     // through (e.g. `OMQ` and `OMQ::UserApi` levels in a module that only declares
     // `OMQ::UserApi::Mapper::Foo`) — falsely tags host-provided namespaces (e.g.
-    // qorus-core's native `OMQ::UserApi` in the universal Java compile context)
+    // the host's native `OMQ::UserApi` in the universal Java compile context)
     // as module-owned and trips the JNI legacy `qore.<X>` rejection.  The set-based
     // contributor tracking remains useful for cases where a module declares a
     // namespace whose name matches its own module name — those still get added
     // here — and for cases where two different modules each declare the same
-    // public namespace (e.g. ::HttpServer fed by HttpServerUtil and qorus's own
+    // public namespace (e.g. ::HttpServer fed by HttpServerUtil and a host's own
     // HttpServer module): both sides set the canonical match here at parse time
     // and the contributor list is merged via copyMergeCommittedNamespace at
     // commit/import time, which is where multi-contributor cases actually arise.

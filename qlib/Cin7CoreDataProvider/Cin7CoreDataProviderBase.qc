@@ -832,7 +832,7 @@ public class Cin7CoreDataProviderBase inherits DataProvider::AbstractDataProvide
     /** @param type the unique type name of the reference data
         @param action_opts an optional hash of action options when called when working with an app action
 
-        @return a list of allowed values for this data
+        @return a list of allowed values, or @ref NOTHING for an unsupported type
     */
     private *list<hash<AllowedValueInfo>> getReferenceDataImpl(string type, *hash<auto> action_opts) {
         switch (type) {
@@ -975,7 +975,8 @@ public class Cin7CoreDataProviderBase inherits DataProvider::AbstractDataProvide
     }
 
     private bool updateConnectionTokenImpl(hash<DataProvider::ConnectionTokenInfo> info) {
-        return rest ? rest.updateToken(info.token_type, info.token, info.refresh_token, info.token_expiry) : False;
+        return rest
+            ? rest.updateToken(info.token_type, info.token, info.refresh_token, info.token_expiry, True) : False;
     }
 }
 

@@ -1,0 +1,34 @@
+#!/usr/bin/env qore
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+# SPDX-License-Identifier: MIT
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%include ReferenceDataErrorHarness.qc
+%requires LemlistDataProvider
+%requires KlaviyoDataProvider
+%requires KlaviyoRestClient
+%requires GmailDataProvider
+%requires GoogleRestClient
+%exec-class ReferenceDataErrors
+
+class ReferenceDataErrors inherits ReferenceDataErrorHarness {
+    constructor() : ReferenceDataErrorHarness("ReferenceDataErrors") {
+        registerReference("Lemlist", AbstractDataProvider sub (string url) {
+            return new LemlistDataProvider::LemlistDataProvider({
+                "lemlistrestclient_options": {"url": url + "/api"}, "apikey": "invented",
+            });
+        }, "campaigns", ());
+        registerReference("Klaviyo", AbstractDataProvider sub (string url) {
+            KlaviyoRestClientIo client({"token": "invented", "url": url});
+            return new KlaviyoDataProvider::KlaviyoDataProvider(client).getChildProviderEx("list_lists");
+        }, "klaviyo-list", {"data": ()});
+        # Lemlist and Klaviyo fetch one page. Gmail follows a nextPageToken.
+        registerReference("Gmail", AbstractDataProvider sub (string url) {
+            hash<auto!> opts = {"api_profile": "gmail", "url": url + "/", "token": "invented",
+                "oauth2_client_id": "sample", "oauth2_client_secret": "sample", "oauth2_redirect_url": url};
+            return new GmailApiDataProviderBase(new GoogleRestClientIo(opts), "users/drafts/get");
+        }, "drafts", {"drafts": ()}, NOTHING, {"drafts": ({"id": "draft", "message": {"id": "msg",
+            "threadId": "thread"}},), "nextPageToken": "more"}, "pageToken=more");
+        set_return_value(main());
+    }
+}

@@ -30,8 +30,8 @@
 # strict argument handling
 # enable all warnings
 
-%requires(reexport) DataProvider >= 3.76
-%requires RestClientIo >= 1.43
+%requires(reexport) DataProvider >= 3.81
+%requires RestClientIo >= 1.49
 %requires(reexport) CustomerIoRestClient
 # masks the request and response data in debug output
 %requires HttpServerUtil >= 1.6
@@ -1366,9 +1366,9 @@ module CustomerIoDataProvider {
 
 CustomerIoDataProvider cio({"api_key": ENV.CUSTOMERIO_APP_API_KEY});
 
-# List people
+# Find people by email
 map printf("Person: %s (Email: %s)\n", $1.id, $1.email),
-    cio.getChildProvider("people").searchRecords({"email": "user@example.com"});
+    cio.getChildProvider("people").searchRecords(NOTHING, {"email": "user@example.com"});
 
 # Create/update a customer
 hash<auto> result = cio.getChildProvider("create-update-customer").doRequest({

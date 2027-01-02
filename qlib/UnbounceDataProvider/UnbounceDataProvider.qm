@@ -30,9 +30,9 @@
 # strict argument handling
 # enable all warnings
 
-%requires(reexport) DataProvider >= 3.76
+%requires(reexport) DataProvider >= 3.81
 %requires(reexport) UnbounceRestClient
-%requires(reexport) RestClientIo >= 1.43
+%requires(reexport) RestClientIo >= 1.49
 %requires Logger >= 1.12
 
 module UnbounceDataProvider {

@@ -83,7 +83,7 @@ check_symbol_exists(gss_acquire_cred_impersonate_name "gssapi/gssapi_ext.h"
 ```
 modules/krb5/
   CMakeLists.txt
-  cmake/config.h.cmake
+  cmake/krb5-config.h.cmake
   src/
     krb5-module.cpp, krb5-module.h
     QC_GssAcceptorContext.qpp, QC_GssClientContext.qpp

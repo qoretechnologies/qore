@@ -180,7 +180,7 @@ public class DataProviderPresentation {
 
         @par Example
         A remote projection of a locally owned action can retain executable
-        app @c QorusRemote while using @c Qorus action message IDs.
+        app @c WarehouseRemote while using @c Warehouse action message IDs.
 
         @note Authorization, routing, and execution must use @c action.app;
             this value is presentation provenance only.

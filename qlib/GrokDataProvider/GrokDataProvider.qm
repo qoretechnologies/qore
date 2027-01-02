@@ -30,9 +30,9 @@
 # strict argument handling
 # enable all warnings
 
-%requires(reexport) DataProvider >= 3.76
+%requires(reexport) DataProvider >= 3.81
 %requires(reexport) GrokRestClient
-%requires RestClientIo >= 1.43
+%requires RestClientIo >= 1.49
 
 %requires json
 %requires Logger >= 1.12
@@ -306,7 +306,7 @@ hash<auto> result = chat.doRequest({
     "role": "user",
     "content": "What is the capital of France?",
 });
-printf("Response: %s\n", result.choice.message.content);
+printf("Response: %s\n", result.content);
     @endcode
 
     @subsection grokdataprovider_stream_example Streaming Responses

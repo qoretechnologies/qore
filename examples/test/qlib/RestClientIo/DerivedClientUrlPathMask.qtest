@@ -590,13 +590,36 @@ public class DerivedClientUrlPathMaskTest inherits QUnit::Test {
             assertEq("/links/<masked>/x", dst.maskDiagnosticPath(path), label + ": the mask is copied");
             assertEq("x /links/<masked>/x", dst.maskDiagnosticText("x " + path), label + ": texts are masked");
 
-            # a later change of the mask: a copy of the mask of a RestClientIo client is kept; a client derived from
-            # a RestClient client masks with its mask when it masks
+            # a later change of the mask of the client does not change the derived client
+            src.setUrlPathMask(string sub (string s) { return replace(s, "links", "LATER"); });
+            assertEq("/LATER/" + sec + "/x", src.maskDiagnosticPath(path), label + ": premise: another mask");
+            assertEq("/links/<masked>/x", dst.maskDiagnosticPath(path),
+                label + ": the derived client after the mask of the client is changed");
             src.setUrlPathMask();
             assertEq(path, src.maskDiagnosticPath(path), label + ": premise: the mask of the client is cleared");
-            assertEq(src_class == "RestClientIo" ? "/links/<masked>/x" : path, dst.maskDiagnosticPath(path),
+            assertEq("/links/<masked>/x", dst.maskDiagnosticPath(path),
                 label + ": the derived client after the mask of the client is cleared");
+            # sensitive query values are masked too, as the client does
+            assertEq("/links/<masked>/x?token=<masked>", dst.maskDiagnosticPath(path + "?token=abc"),
+                label + ": a query value");
+            # the derived client does not hold the client
+            bool gone;
+            on_exit if (!gone) {
+                delete src;
+            }
+            delete src;
+            gone = True;
+            assertEq("/links/<masked>/x", dst.maskDiagnosticPath(path), label + ": after the client is deleted");
         }
+
+        # the masking code of a synchronous client: no code without a mask, and the mask of the time of the call
+        RestClient rc = getRestClient("RestClient");
+        assertEq(NOTHING, rc.getDiagnosticPathMasker(), "no mask: no masking code");
+        rc.setUrlPathMask(getMask("text"));
+        *code<string(string)> masker = rc.getDiagnosticPathMasker();
+        rc.setUrlPathMask(string sub (string s) { throw "MASK-ERROR", s; });
+        assertEq("/links/<masked>/x", masker(path), "the mask of the time of the call");
+        assertEq("/<masked>", rc.getDiagnosticPathMasker()(path), "a mask that raises an exception fails closed");
 
         # another object has no mask
         RestClientIo dst = getRestClient("RestClientIo");
@@ -638,6 +661,29 @@ public class DerivedClientUrlPathMaskTest inherits QUnit::Test {
             # a copy has the mask without the option
             RestClientIo copy = cast<RestClientIo>(client.copyWithUrl(getUrl()));
             assertTrue(copy.hasUrlPathMask(), src_class + ": a copy has the mask");
+        }
+
+        # the mask is the one at the construction also with a connection manager that is given, and for the client of
+        # a data provider
+        {
+            HttpClientIo::HttpClientConnectionManager mgr();
+            on_exit mgr.closeAll();
+            string path = "/links/" + sec + "/x";
+            code check = sub (string label, object src, code<object(object)> derive) {
+                src.setUrlPathMask(getMask("text"));
+                object client = derive(src);
+                src.setUrlPathMask();
+                assertEq(path, src.maskDiagnosticPath(path), label + ": premise: the mask of the client is cleared");
+                assertEq("/links/<masked>/x", client.maskDiagnosticPath(path),
+                    label + ": the derived client after the mask of the client is cleared");
+            };
+            check("given manager", getRestClient("RestClient"), object sub (object src) {
+                return new RestClientIo({"url": getUrl(), "url_path_mask_source": src}, mgr);
+            });
+            check("data provider", new EmpathicBuildingRestClient({"url": getUrl(), "token": "tok"}, True),
+                object sub (object src) {
+                    return EmpathicBuildingDataProviderBase::getAsyncClient(src);
+                });
         }
 
         # a client class that keeps the options itself does not keep the option either

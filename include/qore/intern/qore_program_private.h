@@ -1596,6 +1596,11 @@ public:
     //! the write lock of the options held
     QoreParseOptions directive_compat;
 
+    //! the options that %modern implies that parse directives explicitly disabled for the whole Program and that
+    //! remain disabled; %modern is refused while they are in effect (parseCheckModernConflict()); changed and read
+    //! with the write lock of the options held
+    QoreParseOptions directive_disabled_modern_implied;
+
     //! serializes the changes of the parse options that are checked against the lock (po_locked and
     //! locked_restrictions) with the changes of the lock, so that a check and the change that it allows are one step;
     //! a leaf lock: no other lock is taken while it is held, except the write lock of the parse options
@@ -2663,15 +2668,21 @@ public:
     //! Appends the parse directives of the given options to the string, separated by ", "
     DLLLOCAL static void describeParseOptions(const QoreParseOptions& po, QoreString& str);
 
+    //! Appends the parse directives that disable options implied by %modern to the string, separated by ", "
+    DLLLOCAL static void describeDisabledModernOptions(const QoreParseOptions& po, QoreString& str);
+
     //! Appends the description of setting the options \a po in a Program with the options \a current that %modern
-    //! does not allow (\a conflict, from getModernConflict()) with the verb ("set" or "used") (issue #5682)
+    //! does not allow (\a conflict, from getModernConflict(), and \a disabled_conflict for implied options explicitly
+    //! disabled by directives) with the verb ("set" or "used") (issue #5682)
     DLLLOCAL static void describeModernSetConflict(const QoreParseOptions& current, const QoreParseOptions& po,
-            const QoreParseOptions& conflict, const char* verb, QoreString& desc);
+            const QoreParseOptions& conflict, const char* verb, QoreString& desc,
+            const QoreParseOptions& disabled_conflict = QoreParseOptions());
 
     //! Appends the description of a source file that is parsed in %modern mode by its extension while options that
-    //! %modern does not allow (\a conflict) are in effect (issue #5682)
+    //! %modern does not allow (\a conflict, and \a disabled_conflict for implied options explicitly disabled by
+    //! directives) are in effect (issue #5682)
     DLLLOCAL static void describeModernSourceDefaultConflict(const char* filename, const QoreParseOptions& conflict,
-            QoreString& desc);
+            QoreString& desc, const QoreParseOptions& disabled_conflict = QoreParseOptions());
 
     //! Returns the options of the change that %modern does not allow with the given parse options, if any
     /** While %modern is in effect, a compatibility option that changes the meaning of code cannot be set
@@ -2700,14 +2711,18 @@ public:
     /** @return -1 if the change is not allowed, with the exception raised, 0 if it is allowed
     */
     DLLLOCAL static int checkModernConflict(const QoreParseOptions& current, const QoreParseOptions& po, bool set,
-            const char* what, ExceptionSink* xsink);
+            const char* what, ExceptionSink* xsink,
+            const QoreParseOptions& own_disabled = QoreParseOptions());
 
     //! Raises the parse exception for a parse directive that %modern does not allow; see getModernConflict()
     /** @param reset the compatibility options that %modern resets with the directive (see
         qore_program_private::getModernResetOptions()); they are no conflict
+        @param own_disabled options that %modern implies that explicit parse directives disabled and that remain
+        disabled in the current scope
     */
     DLLLOCAL int parseCheckModernConflict(const QoreProgramLocation* loc, const QoreParseOptions& po, bool set,
-            const QoreParseOptions& reset = QoreParseOptions());
+            const QoreParseOptions& reset = QoreParseOptions(),
+            const QoreParseOptions& own_disabled = QoreParseOptions());
 
     //! Raises an exception if the options of a new Program request a compatibility option that %modern does not allow
     /** The Program has %modern from the options given or from its parent (issue #5682)
@@ -2869,6 +2884,7 @@ public:
         std::lock_guard<std::recursive_mutex> lg(pwo.parse_options.writeLock());
         // the options are the API's from now on
         directive_compat = QoreParseOptions();
+        directive_disabled_modern_implied = QoreParseOptions();
         storeOwnParseOptions(withImplications(po));
         noteOwnOptionsChanged();
         syncExecModeWithParseOptions();
@@ -3045,7 +3061,9 @@ public:
             const QoreParseOptions& reset = QoreParseOptions()) {
         // the execution mode follows the options; another change must not come between them
         std::lock_guard<std::recursive_mutex> lg(pwo.parse_options.writeLock());
-        storeOwnParseOptions(withImplications((pwo.parse_options.loadShared() & ~reset) | po));
+        QoreParseOptions after = withImplications((pwo.parse_options.loadShared() & ~reset) | po);
+        directive_disabled_modern_implied &= ~after;
+        storeOwnParseOptions(after);
         noteOwnOptionsChanged();
         syncExecModeWithParseOptions();
     }
@@ -6880,10 +6898,12 @@ public:
             // the check and the change are atomic
             std::lock_guard<std::recursive_mutex> lg(pwo.parse_options.writeLock());
             QoreParseOptions current = pwo.parse_options.loadShared();
-            if (checkModernSourceDefault(current, filename, xsink)) {
+            if (checkModernSourceDefault(current, filename, xsink, directive_disabled_modern_implied)) {
                 return -1;
             }
-            pwo.parse_options = withImplications(current | PO_MODERN);
+            QoreParseOptions after = withImplications(current | PO_MODERN);
+            directive_disabled_modern_implied &= ~after;
+            pwo.parse_options = after;
             noteOwnOptionsChanged();
             syncExecModeWithParseOptions();
         }
@@ -6896,7 +6916,7 @@ public:
     /** @return -1 if the exception was raised, 0 if not
     */
     DLLLOCAL static int checkModernSourceDefault(const QoreParseOptions& current, const char* filename,
-            ExceptionSink* xsink);
+            ExceptionSink* xsink, const QoreParseOptions& own_disabled = QoreParseOptions());
 
     /** @param open_path the file opened, if not \a filename, which is the name of the source and the script path: a
         module that is library code is read from the path where it was judged to be, and keeps the name it was found
@@ -7363,7 +7383,8 @@ public:
         // a change for the whole Program is checked against the Program's own options, not against the scoped
         // options of a parse in progress, which it does not change (issue #6207)
         QoreParseOptions current = pwo.parse_options.loadShared();
-        if (checkModernConflict(current, po, true, "Program::setParseOptions()", xsink)) {
+        if (checkModernConflict(current, po, true, "Program::setParseOptions()", xsink,
+                directive_disabled_modern_implied)) {
             return -1;
         }
         if ((po & PO_ALLOW_REPARSE) && !(current & PO_ALLOW_REPARSE)
@@ -7541,7 +7562,11 @@ public:
             }
             // %modern resets the compatibility options that the host application set through the API (issue #6382)
             QoreParseOptions reset = set && directive ? getModernResetOptions(po, frame) : QoreParseOptions();
-            if (parseCheckModernConflict(loc, po, set, reset)) {
+            QoreParseOptions own_disabled = directive_disabled_modern_implied;
+            if (frame) {
+                own_disabled = (own_disabled & ~frame->add) | frame->directive_disabled_modern_implied;
+            }
+            if (parseCheckModernConflict(loc, po, set, reset, own_disabled)) {
                 return -1;
             }
             if (changeIfNotLocked(po, set, frame, reset, directive)) {
@@ -7652,8 +7677,14 @@ public:
             frame->applyChange(before, after, po, set);
             if (!set) {
                 frame->directive_compat &= ~po;
-            } else if (directive) {
-                frame->directive_compat |= po & modernIncompatibleOptions();
+                if (directive) {
+                    frame->directive_disabled_modern_implied |= po & modernImpliedOptions();
+                }
+            } else {
+                frame->directive_disabled_modern_implied &= ~after;
+                if (directive) {
+                    frame->directive_compat |= po & modernIncompatibleOptions();
+                }
             }
             return false;
         }
@@ -7664,6 +7695,9 @@ public:
             }
         } else {
             disableParseOptionsIntern(po);
+            if (directive) {
+                directive_disabled_modern_implied |= po & modernImpliedOptions();
+            }
         }
         return false;
     }
@@ -8239,10 +8273,12 @@ public:
             frame.add = enclosing->add;
             frame.remove = enclosing->remove;
             frame.directive_compat = enclosing->directive_compat;
+            frame.directive_disabled_modern_implied = enclosing->directive_disabled_modern_implied;
         } else {
             frame.add = QoreParseOptions();
             frame.remove = QoreParseOptions();
             frame.directive_compat = QoreParseOptions();
+            frame.directive_disabled_modern_implied = QoreParseOptions();
         }
         frame.base = pwo.parse_options.loadShared();
         frame.link(pwo.parse_options);
@@ -9673,6 +9709,7 @@ public:
         }
         // the options that a directive set and that the replacement keeps are still the code's own (issue #6382)
         pgm.priv->directive_compat &= po;
+        pgm.priv->directive_disabled_modern_implied &= ~po;
         pgm.priv->storeOwnParseOptions(withImplications(po | keep) & ~drop);
         pgm.priv->noteOwnOptionsChanged();
         pgm.priv->syncExecModeWithParseOptions();
@@ -11725,6 +11762,8 @@ DLLLOCAL QoreDiagnosticMetadata qore_make_lvalue_type_diagnostic(const QoreValue
 
 //! Returns true only when the root variable of @a left is an auto container with a proven narrowed type
 DLLLOCAL bool qore_is_narrowed_lvalue(const QoreValue& left);
+//! Returns the root LocalVar of a non-varref lvalue if it currently uses a narrowed auto-container lvalue type
+DLLLOCAL LocalVar* qore_get_narrowed_lvalue_root_local(const QoreValue& left);
 
 class RuntimeConfig;
 //! Returns the QoreProgram a builtin call should operate on: the thread-current Program is

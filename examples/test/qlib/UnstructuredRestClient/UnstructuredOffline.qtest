@@ -1,0 +1,192 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright (C) 2026 Qore Technologies, s.r.o. MIT License - see COPYING.
+
+%modern
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+%requires json
+%requires RestClient
+%requires UnstructuredRestClient
+%exec-class UnstructuredOfflineTest
+
+class FixtureTransform inherits UnstructuredRestClient::UnstructuredRestClientIo {
+    public {
+        list<string> calls = ();
+        *data sent;
+        auto reply;
+        int status = 200;
+        hash<auto> fixture_headers = {};
+    }
+
+    constructor() : UnstructuredRestClientIo({"url": "http://example.invalid"}) {
+        setSleeper(nothing sub (timeout delay) {});
+    }
+
+    @override string getTransformUrl() {
+        return getUrl();
+    }
+
+    @override private hash<RestClient::RestResponseInfo> extractRequest(string method,
+            hash<RestClient::RestRequestTarget> target, *data body, *hash<auto> hdr, int timeout_ms,
+            *hash<auto> job_info) {
+        return record(method, target.path, body);
+    }
+
+    @override hash<RestClient::RestResponseInfo> restDoRawRequest(string method, string path, *data body,
+            *hash<auto> hdr) {
+        return record(method, path, body);
+    }
+
+    private hash<RestClient::RestResponseInfo> record(string method, string path, *data body) {
+        push calls, method + " " + path;
+        sent = body;
+        return <RestClient::RestResponseInfo>{"status_code": status, "headers": fixture_headers, "body": reply};
+    }
+}
+
+public class UnstructuredOfflineTest inherits QUnit::Test {
+    constructor() : Test("Unstructured offline helpers", "1.0") {
+        addTestCase("filenames", \filenames());
+        addTestCase("schemas", \schemas());
+        addTestCase("extractRequests", \extractRequests());
+        addTestCase("parseRequests", \parseRequests());
+        addTestCase("parseResult", \parseResult());
+        addTestCase("jobMetadata", \jobMetadata());
+        addTestCase("jobs", \jobs());
+        addTestCase("partition", \partition());
+        set_return_value(main());
+    }
+
+    private filenames() {
+        foreach auto pair in (("25504446", ".pdf"), ("89504e47", ".png"), ("ffd8ffe0", ".jpg"),
+                ("49492a00", ".tiff"), ("4d4d002a", ".tiff"), ("424d", ".bmp"), ("42", ""), ("255044", "")) {
+            assertEq("document" + pair[1], UnstructuredRestClientIo::getExtractFilename(parse_hex_string(pair[0])));
+        }
+        assertEq("document", UnstructuredRestClientIo::getExtractFilename(""));
+        assertEq("document.pdf", UnstructuredRestClientIo::getExtractFilename("%PDF-1.4"));
+    }
+
+    private schemas() {
+        hash<auto> schema = {"type": "object", "properties": {"name": {"type": "string"}}};
+        assertEq(schema, parse_json(UnstructuredRestClientIo::getExtractSchemaJson(schema)));
+        string json = " { \"type\": \"object\" } ";
+        assertEq(json, UnstructuredRestClientIo::getExtractSchemaJson(json));
+        foreach auto bad in ("{", "[]", "false", 7, ()) {
+            assertThrows("UNSTRUCTURED-EXTRACT-ERROR", \UnstructuredRestClientIo::getExtractSchemaJson(), (bad,));
+        }
+    }
+
+    private extractRequests() {
+        hash<auto> request = {"schema": {"type": "object"}, "parse_id": "p1", "prompt": "Find totals"};
+        auto json = UnstructuredRestClientIo::prepareExtractRequest(request);
+        assertEq(request, parse_json(json.body));
+        assertEq("application/json", json.hdr."Content-Type");
+        auto form = UnstructuredRestClientIo::prepareExtractRequest({"file_data": "%PDF-test",
+            "schema": "{}", "profile": "best"});
+        assertRegex("document[.]pdf", form.body.toString());
+        assertRegex("best", form.body.toString());
+        foreach hash<auto> bad in ({}, {"file_id": "u"}, {"schema": {}}, request + {"file_data": "abc"},
+                request + {"filename": "test"}, request + {"profile": "best"}, request + {"prompt": 7},
+                request + {"unknown": True}) {
+            assertThrows("UNSTRUCTURED-EXTRACT-ERROR", \UnstructuredRestClientIo::prepareExtractRequest(), (bad,));
+        }
+    }
+
+    private parseRequests() {
+        auto simple = UnstructuredRestClientIo::prepareParseRequest({"file_id": "upload-1"});
+        assertEq("/api/v2/parse", simple.path);
+        assertEq("markdown", simple.output);
+        assertRegex("upload-1", simple.body.toString());
+        auto form = UnstructuredRestClientIo::prepareParseRequest({"file_data": "text", "filename": "sample.txt",
+            "output": "elements", "include": ("coordinates", "table_html"), "advanced_options": {"mode": "X"}});
+        assertEq("/api/v2/parse?include=coordinates&include=table_html", form.path);
+        assertEq("elements", form.output);
+        assertRegex("sample[.]txt", form.body.toString());
+        assertRegex("advanced_options", form.body.toString());
+        hash<auto> doc = {"file_id": "f"};
+        foreach hash<auto> bad in ({}, {"file_id": ""}, doc + {"file_data": "x"}, doc + {"content_type": "x"},
+                doc + {"profile": "fast"}, doc + {"include": ("coordinates",)}, doc + {"output": "xml"},
+                doc + {"output": "elements", "include": ("bogus",)}, doc + {"advanced_options": 1},
+                doc + {"unknown": 1}, doc + {"filename": False}) {
+            assertThrows("UNSTRUCTURED-INVALID-REQUEST", \UnstructuredRestClientIo::prepareParseRequest(), (bad,));
+        }
+    }
+
+    private parseResult() {
+        FixtureTransform client();
+        client.reply = {"markdown": "# Report"};
+        assertEq(client.reply, client.parseData({"file_id": "doc"}));
+        assertEq(("POST /api/v2/parse",), client.calls);
+        assertRegex("doc", client.sent.toString());
+        hash<auto> request = {"file_id": "doc", "output": "elements"};
+        assertThrows("UNSTRUCTURED-EXTRACT-ERROR", \client.parseData(), (request,));
+        client.reply = {"elements": ()};
+        assertEq(client.reply, client.parseData(request));
+        assertThrows("UNSTRUCTURED-INVALID-REQUEST", \client.parseData(), ({},));
+        assertEq(3, client.calls.size());
+    }
+
+    private jobMetadata() {
+        FixtureTransform client();
+        client.reply = {"status": "completed", "result": {"markdown": "ok"}, "page_count": 3};
+        assertEq({"id": "j1", "job_id": "j1", "status": "completed", "markdown": "ok", "page_count": 3},
+            client.waitJob("j1"));
+        client.reply = {"status": "completed", "result": {"elements": ()}, "metadata": {"source": "doc"}};
+        assertEq({"id": "j2", "job_id": "j2", "status": "completed", "elements": (), "metadata": {"source": "doc"}},
+            client.waitJob("j2"));
+        client.reply = {"status": "completed", "result": "not an envelope"};
+        assertThrows("UNSTRUCTURED-EXTRACT-ERROR", \client.waitJob(), ("j3",));
+        client.reply = {"status": "completed", "id": "p4", "markdown": "inline"};
+        assertEq(client.reply + {"job_id": "j4"}, client.waitJob("j4"));
+    }
+
+    private jobs() {
+        FixtureTransform client();
+        client.reply = {"status": "processing"};
+        assertEq(client.reply, client.getJob("a-1.b"));
+        client.reply = {"status": "completed", "result": {"id": "p1", "markdown": "ok"}};
+        assertEq({"id": "p1", "job_id": "j1", "status": "completed", "markdown": "ok"}, client.waitJob("j1"));
+        client.reply = {"status": "failed", "error": {"message": "missing"}};
+        assertThrows("UNSTRUCTURED-EXTRACT-FAILED", \client.waitJob(), ("j2",));
+        client.reply = {};
+        assertThrows("UNSTRUCTURED-EXTRACT-ERROR", \client.waitJob(), ("j3",));
+        client.pingTransform();
+        client.status = 202;
+        assertEq(202, client.deleteJob("j1"));
+        client.status = 204;
+        assertEq(204, client.deleteUpload("file_2"));
+        assertEq(("GET /api/v2/jobs/a-1.b", "GET /api/v2/jobs/j1", "GET /api/v2/jobs/j2",
+            "GET /api/v2/jobs/j3", "GET /api/v2/jobs?limit=1", "DELETE /api/v2/jobs/j1",
+            "DELETE /api/v2/upload/file_2"), client.calls);
+        foreach string id in ("", "a/b", "two words") {
+            assertThrows("UNSTRUCTURED-INVALID-REQUEST", \client.getJob(), (id,));
+            assertThrows("UNSTRUCTURED-INVALID-REQUEST", \client.waitJob(), (id,));
+            assertThrows("UNSTRUCTURED-INVALID-REQUEST", \client.deleteJob(), (id,));
+            assertThrows("UNSTRUCTURED-INVALID-REQUEST", \client.deleteUpload(), (id,));
+        }
+        assertEq(7, client.calls.size());
+    }
+
+    private partition() {
+        FixtureTransform client();
+        assertFalse(client.isHosted());
+        client.reply = ({"text": "chapter"},);
+        client.fixture_headers = {"x-num-pages": "3"};
+        assertEq({"elements": client.reply, "page_count": 3},
+            client.partitionWithInfo("chapter.txt", "text/plain", "chapter", {"languages": ("eng", "deu")}));
+        assertEq(("POST /general/v0/general",), client.calls);
+        assertRegex("chapter[.]txt", client.sent.toString());
+        assertRegex("eng", client.sent.toString());
+        assertRegex("deu", client.sent.toString());
+        client.fixture_headers = {"X-Num-Pages": "invalid"};
+        client.reply = {"elt_list": ()};
+        auto empty = client.partitionTextWithInfo("Résumé");
+        assertEq((), empty.elements);
+        assertEq(NOTHING, empty.page_count);
+        assertRegex("input[.]txt", client.sent.toString());
+        assertRegex("Résumé", client.sent.toString());
+        client.reply = {"elt_list": 1};
+        assertThrows("UNSTRUCTURED-ERROR", \client.partitionTextWithInfo(), ("bad",));
+    }
+}

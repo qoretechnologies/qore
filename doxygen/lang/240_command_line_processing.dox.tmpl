@@ -111,7 +111,7 @@
     |<tt>--strip-source</tt>|n/a|Remove source code from compiled binary (for IP protection)
     |<tt>--opt-level=</tt><em>N</em>|n/a|LLVM optimization level 0-3 (default: 2)
     |<tt>--static</tt>|n/a|Static link single-source executables against \c libqore_static.a (requires static library build)
-    |<tt>--target=</tt><em>triple</em>|n/a|Cross-compilation target triple (e.g., \c x86_64-linux-gnu)
+    |<tt>--target=</tt><em>triple</em>|n/a|Cross-compilation target triple (e.g., \c x86_64-linux-gnu); without \c -c, emits a <tt>.o</tt> object file (appending <tt>.o</tt> unless \c -o already ends with <tt>.o</tt>) and skips host linking
 
     <b>\c qcc AOT Compiler Parameters</b>
 
@@ -479,7 +479,7 @@ bad.qr:8:14: error[PARSE-EXCEPTION]: function 'calculateTotl()' cannot be found;
     <b>Session Commands</b>
     |!Command|!Description
     |\c /reset|Reset the program state, clearing all defined variables, functions, and classes
-    |\c /clear|Clear pending multi-line input without executing it
+    |\c /clear|Reset input state at the primary prompt
     |\c /history|Display the command history for the current session
     |\c /timing|Toggle execution timing display; when enabled, shows how long each command takes to execute
 
@@ -504,23 +504,24 @@ bad.qr:8:14: error[PARSE-EXCEPTION]: function 'calculateTotl()' cannot be found;
     @subsection repl_multiline Multi-line Input
 
     The REPL automatically detects when more input is needed for multi-line statements. The prompt
-    changes from \c "qore>" to \c "...>" to indicate that the REPL is waiting for more input:
+    changes from \c "qore>" to \c "    >" to indicate that the REPL is waiting for more input:
 
     @code{.sh}
     qore> class Person {
-    ...>     public { string name; int age; }
-    ...>     constructor(string n, int a) {
-    ...>         name = n;
-    ...>         age = a;
-    ...>     }
-    ...> }
+        >     public { string name; int age; }
+        >     constructor(string n, int a) {
+        >         name = n;
+        >         age = a;
+        >     }
+        > }
     qore> Person p("Alice", 30)
     qore> printf("%s is %d years old\n", p.name, p.age)
     Alice is 30 years old
     => Alice is 30 years old
     @endcode
 
-    Use the \c /clear command to cancel multi-line input if you make a mistake.
+    Continuation lines are parsed as %Qore source (including lines starting with \c /). Press \c Ctrl+C to cancel
+    unfinished multi-line input if you make a mistake.
 
     @subsection repl_examples REPL Examples
 
@@ -578,7 +579,7 @@ bad.qr:8:14: error[PARSE-EXCEPTION]: function 'calculateTotl()' cannot be found;
     @subsection repl_tips Tips for Using the REPL
 
     - Use \c our to declare global variables that persist across statements
-    - Use \c sub (not \c int \c sub) for simple function definitions at the top level
+    - Both untyped (\c sub) and typed (for example, \c int \c sub) function definitions can be entered at the top level
     - Class members must be declared in \c public or \c private blocks
     - The REPL maintains state between commands, so you can build up complex programs incrementally
     - Use \c /reset to start fresh if you want to clear all definitions

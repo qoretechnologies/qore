@@ -162,6 +162,7 @@ int WhileStatement::parseInitImpl(QoreParseContext& parse_context) {
     QoreParseContextLvarHelper lh(parse_context, lvars);
 
     int err = 0;
+    const uint64_t loop_seq = parse_get_assignment_seq();
     if (cond) {
         parse_context.typeInfo = nullptr;
         err = parse_init_value(cond, parse_context);
@@ -194,6 +195,7 @@ int WhileStatement::parseInitImpl(QoreParseContext& parse_context) {
         // break and continue leave the body before its end (qore#5937)
         ash.applyChangesSinceSave();
     }
+    parse_drop_narrowed_lvalues_since(loop_seq);
 
     return err;
 }

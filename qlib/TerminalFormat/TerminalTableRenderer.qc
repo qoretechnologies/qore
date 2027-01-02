@@ -42,10 +42,10 @@ public namespace TerminalFormat {
 
     Output:
     @verbatim
-    Name         Status     ID
-    ──────────── ────────── ──
-    my-service   loaded     42
-    other-svc    unloaded   43
+    Name        Status    ID
+    ────────────────────────
+    my-service  loaded    42
+    other-svc   unloaded  43
     @endverbatim
 */
 public class TerminalTableRenderer {

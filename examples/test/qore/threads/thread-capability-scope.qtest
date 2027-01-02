@@ -36,7 +36,7 @@ class ScopeSetter {
     }
 }
 
-#! Thread capability scopes (qorus#867, design/thread-capability-scope.md)
+#! Thread capability scopes (design/thread-capability-scope.md)
 class ThreadCapabilityScopeTest inherits QUnit::Test {
     public {
         #! the threads that host_start_thread() started

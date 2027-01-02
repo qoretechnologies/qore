@@ -30,9 +30,9 @@
 # strict argument handling
 # enable all warnings
 
-%requires(reexport) DataProvider >= 3.76
+%requires(reexport) DataProvider >= 3.81
 
-%requires RestClientIo >= 1.43
+%requires RestClientIo >= 1.49
 %requires Logger >= 1.7
 %requires(reexport) WaveRestClient
 # masks the request and response data in debug output
@@ -1064,10 +1064,10 @@ module WaveDataProvider {
     Wave is a free accounting, invoicing, and receipt scanning software designed for small businesses.
     This module enables integration with Wave through its GraphQL API, supporting operations on:
     - Customers (create, read, update, delete, search)
-    - Invoices (create, approve, send, search)
+    - Invoices (create, read, approve, send, search)
     - Products (create, read, update, search)
     - Accounts (create, search)
-    - Transactions (create, search)
+    - Transactions (create)
     - Sales Taxes (create)
     - Events/Triggers (invoice created)
 
@@ -1088,7 +1088,9 @@ module WaveDataProvider {
 WaveDataProvider provider({"token": ENV.WAVE_TOKEN});
 
 # List all customers
-AbstractDataProviderRecordIterator i = provider.getChildProvider("customers").searchRecords({"businessId": business_id});
+AbstractDataProviderRecordIterator i = provider.getChildProvider("customers").searchRecords(NOTHING, {
+    "businessId": business_id,
+});
 while (i.next()) {
     printf("Customer: %s (%s)\n", i.getValue().name, i.getValue().email);
 }

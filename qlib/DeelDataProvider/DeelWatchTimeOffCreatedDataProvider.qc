@@ -53,7 +53,7 @@ public class DeelWatchTimeOffCreatedDataProvider inherits DeelWatchDataProviderB
         return "Watch for newly created time-off requests in Deel";
     }
 
-    #! Fetches new time-off requests with full cursor-based pagination
+    #! Reads all pages of time-off requests before the watch applies its timestamp check
     private list<hash<auto>> fetchRecords(date since) {
         # NOTE: the Deel time_offs API does not support date filtering (no dateFrom param);
         # deduplication and time-based filtering is handled by the base class pollOnce()

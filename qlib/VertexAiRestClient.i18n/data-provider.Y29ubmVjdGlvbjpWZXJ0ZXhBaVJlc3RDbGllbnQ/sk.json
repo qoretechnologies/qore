@@ -96,8 +96,8 @@
           "message": "Text súboru JSON s kľúčom služobného účtu"
         },
         "connection.VmVydGV4QWlSZXN0Q2xpZW50.scheme.VmVydGV4QWlSZXN0Q29ubmVjdGlvbg.option.Z2NwX3NhX2pzb24.desc": {
-          "source": "The key of a GCP service account: the whole text of the JSON key file that Google Cloud creates for the service account, pasted here.\n\n**A connection needs one of these to sign in to Google Cloud:**\n- this option\n- `gcp_sa_json_path`, the location of the key file on the server; it is ignored if this option is set\n- a login of the server itself (Application Default Credentials)\n\nThe AI features of Qorus itself, such as AI routes, read only the key's location: a connection for them needs `gcp_sa_json_path`",
-          "message": "Kľúč služobného účtu GCP: celý text súboru JSON s kľúčom, ktorý Google Cloud pre služobný účet vytvorí, vložený sem.\n\n**Spojenie potrebuje na prihlásenie do Google Cloud jednu z týchto možností:**\n- túto voľbu\n- `gcp_sa_json_path`, umiestnenie súboru s kľúčom na serveri; ignoruje sa, ak je táto voľba nastavená\n- prihlásenie samotného servera (Application Default Credentials)\n\nFunkcie AI samotného Qorusu, napríklad trasy AI, čítajú iba umiestnenie kľúča: spojenie pre ne potrebuje `gcp_sa_json_path`"
+          "source": "The key of a GCP service account: the whole text of the JSON key file that Google Cloud creates for the service account, pasted here.\n\n**A connection needs one of these to sign in to Google Cloud:**\n- this option\n- `gcp_sa_json_path`, the location of the key file on the server; it is ignored if this option is set\n- a login of the server itself (Application Default Credentials)",
+          "message": "Kľúč služobného účtu GCP: celý text súboru JSON s kľúčom, ktorý Google Cloud pre služobný účet vytvorí, vložený sem.\n\n**Spojenie potrebuje na prihlásenie do Google Cloud jednu z týchto možností:**\n- túto voľbu\n- `gcp_sa_json_path`, umiestnenie súboru s kľúčom na serveri; ignoruje sa, ak je táto voľba nastavená\n- prihlásenie samotného servera (Application Default Credentials)"
         },
         "connection.VmVydGV4QWlSZXN0Q2xpZW50.scheme.VmVydGV4QWlSZXN0Q29ubmVjdGlvbg.option.Z2NwX3NhX2pzb25fcGF0aA.display_name": {
           "source": "Service-account JSON location",
@@ -108,8 +108,8 @@
           "message": "Umiestnenie súboru s kľúčom službového účtu"
         },
         "connection.VmVydGV4QWlSZXN0Q2xpZW50.scheme.VmVydGV4QWlSZXN0Q29ubmVjdGlvbg.option.Z2NwX3NhX2pzb25fcGF0aA.desc": {
-          "source": "Location of a GCP service-account JSON file for JWT-bearer auth; processed with `FileLocationHandler::getTextFileFromLocation()`, so it may be a bare path or any registered scheme (ex: `file:///etc/gcp/sa.json`, `http(s)://`, `sftp://`); ignored if `gcp_sa_json` is set. Without both, the server needs a login of its own (Application Default Credentials).\n\nThe AI features of Qorus itself, such as AI routes, read the key only from this location",
-          "message": "Umiestnenie súboru JSON služobného účtu GCP na overenie JWT; spracúva sa pomocou `FileLocationHandler::getTextFileFromLocation()`, takže to môže byť obyčajná cesta alebo akákoľvek registrovaná schéma (napr. `file:///etc/gcp/sa.json`, `http(s)://`, `sftp://`); ignoruje sa, ak je nastavené `gcp_sa_json`. Bez oboch potrebuje server vlastné prihlásenie (Application Default Credentials).\n\nFunkcie AI samotného Qorusu, napríklad trasy AI, čítajú kľúč iba z tohto umiestnenia"
+          "source": "Location of a GCP service-account JSON file for JWT-bearer auth; processed with `FileLocationHandler::getTextFileFromLocation()`, so it may be a bare path or any registered scheme (ex: `file:///etc/gcp/sa.json`, `http(s)://`, `sftp://`); ignored if `gcp_sa_json` is set. Without both, the server needs a login of its own (Application Default Credentials).",
+          "message": "Umiestnenie súboru JSON služobného účtu GCP na overenie JWT; spracúva sa pomocou `FileLocationHandler::getTextFileFromLocation()`, takže to môže byť obyčajná cesta alebo akákoľvek registrovaná schéma (napr. `file:///etc/gcp/sa.json`, `http(s)://`, `sftp://`); ignoruje sa, ak je nastavené `gcp_sa_json`. Bez oboch potrebuje server vlastné prihlásenie (Application Default Credentials)."
         }
       }
     }

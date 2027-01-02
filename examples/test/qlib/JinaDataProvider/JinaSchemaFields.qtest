@@ -1,0 +1,41 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+%modern
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires JinaDataProvider
+%requires QUnit
+
+%exec-class JinaSchemaFieldsTest
+
+public class JinaSchemaFieldsTest inherits QUnit::Test {
+    constructor() : Test("JinaSchemaFieldsTest", "1.0") {
+        addTestCase("Distinguish embedding inputs from embedding records", \embedding());
+        addTestCase("Rerank exposes a query and documents and returns ordered results", \ranking());
+        set_return_value(main());
+    }
+
+    embedding() {
+        auto request = JinaEmbeddingRequestDataType::schemaFields();
+        assertTrue(request.hasKey("input"));
+        assertTrue(request.hasKey("model"));
+        assertFalse(request.hasKey("data"));
+        auto response = JinaEmbeddingResponseDataType::schemaFields();
+        assertTrue(response.hasKey("data"));
+        assertTrue(response.hasKey("usage"));
+        assertFalse(response.hasKey("input"));
+    }
+
+    ranking() {
+        auto request = JinaRerankRequestDataType::schemaFields();
+        assertTrue(request.hasKey("query"));
+        assertTrue(request.hasKey("documents"));
+        assertFalse(request.hasKey("results"));
+        auto response = JinaRerankResponseDataType::schemaFields();
+        assertTrue(response.hasKey("results"));
+        assertFalse(response.hasKey("query"));
+        assertFalse(response.hasKey("data"));
+    }
+}

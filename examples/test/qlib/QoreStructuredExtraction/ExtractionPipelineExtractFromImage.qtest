@@ -1,0 +1,211 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+
+/*  ExtractionPipelineExtractFromImage.qtest Copyright 2026 Qore Technologies, s.r.o.
+
+    Permission is hereby granted, free of charge, to any person obtaining a
+    copy of this software and associated documentation files (the "Software"),
+    to deal in the Software without restriction, including without limitation
+    the rights to use, copy, modify, merge, publish, distribute, sublicense,
+    and/or sell copies of the Software, and to permit persons to whom the
+    Software is furnished to do so, subject to the following conditions:
+
+    The above copyright notice and this permission notice shall be included in
+    all copies or substantial portions of the Software.
+
+    THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+    IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+    FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+    AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+    LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING
+    FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
+    DEALINGS IN THE SOFTWARE.
+*/
+
+%modern
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+%requires json
+%requires QoreLlmUtils
+%requires QoreStructuredExtraction
+
+%exec-class ExtractionPipelineExtractFromImageTest
+
+#! Mock LLM backend recording exact ChatMessage sequences passed by extractFromImage()
+class RecordingImageLlmBackend inherits QoreLlmUtils::LlmBackend {
+    public {
+        list<list<hash<QoreLlmUtils::ChatMessage>>> seen_messages = ();
+    }
+    private {
+        list<string> responses;
+        int idx = 0;
+    }
+
+    constructor(list<string> resps)
+            : QoreLlmUtils::LlmBackend(<QoreLlmUtils::LlmBackendConfig>{
+                "mode": "callback",
+                "api_callback": hash<auto> sub (string m, string p, hash<auto> b) { return {}; },
+            }) {
+        responses = resps;
+    }
+
+    hash<QoreLlmUtils::ChatResponse> chat(list<hash<QoreLlmUtils::ChatMessage>> messages,
+            *list<hash<QoreLlmUtils::ToolDefinition>> tools,
+            *hash<QoreLlmUtils::LlmRequestOptions> opts) {
+        push seen_messages, messages;
+        string content = idx < responses.size() ? responses[idx] : responses[responses.size() - 1];
+        ++idx;
+
+        if (tools) {
+            *hash<auto> parsed;
+            try {
+                parsed = parse_json(content);
+            } catch () {
+                return <QoreLlmUtils::ChatResponse>{
+                    "stop_reason": "end_turn",
+                    "content": content,
+                    "usage": {"prompt_tokens": 20, "completion_tokens": 10, "total_tokens": 30},
+                };
+            }
+            return <QoreLlmUtils::ChatResponse>{
+                "stop_reason": "tool_use",
+                "tool_calls": (<QoreLlmUtils::ChatToolCall>{
+                    "id": sprintf("img_tc_%d", idx),
+                    "name": tools[0].name,
+                    "arguments": parsed,
+                },),
+                "usage": {"prompt_tokens": 20, "completion_tokens": 10, "total_tokens": 30},
+            };
+        }
+        return <QoreLlmUtils::ChatResponse>{
+            "stop_reason": "end_turn",
+            "content": content,
+            "usage": {"prompt_tokens": 20, "completion_tokens": 10, "total_tokens": 30},
+        };
+    }
+}
+
+public class ExtractionPipelineExtractFromImageTest inherits QUnit::Test {
+    private {
+        const ReceiptSchema = <QoreStructuredExtraction::ExtractionSchemaInfo>{
+            "name": "receipt",
+            "description": "Extract vendor and total from a receipt image",
+            "fields": (
+                <QoreStructuredExtraction::ExtractionFieldDef>{
+                    "name": "vendor",
+                    "type": "string",
+                    "description": "Merchant name",
+                    "required": True,
+                },
+                <QoreStructuredExtraction::ExtractionFieldDef>{
+                    "name": "total",
+                    "type": "float",
+                    "description": "Total amount",
+                    "required": True,
+                },
+            ),
+        };
+    }
+
+    constructor() : Test("ExtractionPipelineExtractFromImageTest", "1.0", \ARGV) {
+        addTestCase("extractFromImage sends image ContentPart with default prompt",
+            \testDefaultPromptAndPayload());
+        addTestCase("extractFromImage forwards custom prompt and MIME type",
+            \testCustomPrompt());
+        addTestCase("extractFromImage retries on invalid first response and succeeds",
+            \testRetrySuccess());
+        addTestCase("extractFromImage reports invalid result when all retries fail",
+            \testAllRetriesFail());
+        set_return_value(main());
+    }
+
+    testDefaultPromptAndPayload() {
+        binary png_bytes = <89504e470d0a1a0a>;
+        RecordingImageLlmBackend mock((make_json({"vendor": "Acme Coffee", "total": 12.5}),));
+        QoreStructuredExtraction::ExtractionPipeline pipeline(mock, ReceiptSchema);
+
+        hash<QoreStructuredExtraction::ExtractionResult> res =
+            pipeline.extractFromImage(png_bytes, "image/png");
+
+        assertTrue(res.valid);
+        assertEq({"vendor": "Acme Coffee", "total": 12.5}, res.extracted);
+        assertEq((), res.validation_errors);
+        assertEq(1, res.attempt_count);
+        assertEq(1.0, res.confidence);
+        assertEq(30, res.usage.total_tokens);
+
+        assertEq(1, mock.seen_messages.size());
+        list<hash<QoreLlmUtils::ChatMessage>> sent = mock.seen_messages[0];
+        assertEq(2, sent.size());
+        assertEq("system", sent[0].role);
+        assertTrue(sent[0].content.val());
+        assertEq("user", sent[1].role);
+        assertEq(2, sent[1].content_parts.size());
+        assertEq("image", sent[1].content_parts[0].type);
+        assertEq(png_bytes, sent[1].content_parts[0].data);
+        assertEq("image/png", sent[1].content_parts[0].mime_type);
+        assertEq("text", sent[1].content_parts[1].type);
+        assertEq("Extract structured data from this image according to the schema.",
+            sent[1].content_parts[1].text);
+    }
+
+    testCustomPrompt() {
+        binary jpeg_bytes = <ffd8ffe000104a464946>;
+        RecordingImageLlmBackend mock((make_json({"vendor": "Bakery", "total": 4.25}),));
+        QoreStructuredExtraction::ExtractionPipeline pipeline(mock, ReceiptSchema);
+
+        string custom_prompt = "Read only the grand total from the bottom of this receipt.";
+        hash<QoreStructuredExtraction::ExtractionResult> res =
+            pipeline.extractFromImage(jpeg_bytes, "image/jpeg", custom_prompt);
+
+        assertTrue(res.valid);
+        assertEq("Bakery", res.extracted.vendor);
+        assertEq(4.25, res.extracted.total);
+
+        list<hash<QoreLlmUtils::ChatMessage>> sent = mock.seen_messages[0];
+        assertEq("image/jpeg", sent[1].content_parts[0].mime_type);
+        assertEq(jpeg_bytes, sent[1].content_parts[0].data);
+        assertEq(custom_prompt, sent[1].content_parts[1].text);
+    }
+
+    testRetrySuccess() {
+        binary img = <89504e47>;
+        RecordingImageLlmBackend mock((
+            make_json({"vendor": "Missing Total Only"}),
+            make_json({"vendor": "Fixed Vendor", "total": 19.99}),
+        ));
+        QoreStructuredExtraction::ExtractionPipeline pipeline(mock, ReceiptSchema,
+            <QoreStructuredExtraction::ExtractionPipelineOptions>{"max_retries": 2});
+
+        hash<QoreStructuredExtraction::ExtractionResult> res =
+            pipeline.extractFromImage(img, "image/webp");
+
+        assertTrue(res.valid);
+        assertEq(2, res.attempt_count);
+        assertEq({"vendor": "Fixed Vendor", "total": 19.99}, res.extracted);
+        assertEq(2, mock.seen_messages.size());
+        # Second attempt includes validation feedback message after the image message
+        assertEq(3, mock.seen_messages[1].size());
+        assertEq("image/webp", mock.seen_messages[1][1].content_parts[0].mime_type);
+    }
+
+    testAllRetriesFail() {
+        binary img = <89504e47>;
+        RecordingImageLlmBackend mock((
+            "not valid json",
+            "still not valid json",
+        ));
+        QoreStructuredExtraction::ExtractionPipeline pipeline(mock, ReceiptSchema,
+            <QoreStructuredExtraction::ExtractionPipelineOptions>{"max_retries": 1});
+
+        hash<QoreStructuredExtraction::ExtractionResult> res =
+            pipeline.extractFromImage(img, "image/png");
+
+        assertFalse(res.valid);
+        assertEq(2, res.attempt_count);
+        assertTrue(res.validation_errors.size() > 0);
+        assertEq(0.0, res.confidence);
+        assertEq(2, mock.seen_messages.size());
+    }
+}

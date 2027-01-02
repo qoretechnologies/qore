@@ -22,7 +22,6 @@
     DEALINGS IN THE SOFTWARE.
 */
 
-%modern
 
 %prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
 %requires QUnit
@@ -47,7 +46,9 @@ class QoreOnnxToolsTest inherits QUnit::Test {
         addTestCase("ONNX model comparison", \modelCompareTest());
         addTestCase("ONNX optimization helper", \modelOptimizationTest());
         addTestCase("ONNX profile summarization", \onnxProfileSummaryTest());
+        addTestCase("ONNX profile zero timestamp handling", \onnxProfileZeroTimestampTest());
         addTestCase("ONNX package creation", \onnxPackageCreationTest());
+        addTestCase("ONNX package manifest names", \manifestNameTest());
         addTestCase("qore-onnx CLI smoke", \qoreOnnxCliSmokeTest());
         addTestCase("Unsafe source package classification", \unsafePackageClassificationTest());
         set_return_value(main());
@@ -231,6 +232,89 @@ class QoreOnnxToolsTest inherits QUnit::Test {
         assertTrue(summary.sessions[0].total_us > 0);
     }
 
+    onnxProfileZeroTimestampTest() {
+        FsUtil::TmpDir dir("qore-onnx-tools-ts0-", "");
+        string profile_path = dir.path + DirSep + "zero_ts_profile.json";
+        list<hash<auto>> trace = (
+            # Single Node event at ts == 0
+            {
+                "cat": "Node",
+                "name": "single_zero_kernel_time",
+                "dur": 10,
+                "ts": 0,
+                "args": {"op_name": "ZeroOnlyOp", "provider": "CPUExecutionProvider"},
+            },
+            # Two Node events for the same op: first at ts == 0, second at ts == 100
+            {
+                "cat": "Node",
+                "name": "pair_zero_first_kernel_time",
+                "dur": 5,
+                "ts": 0,
+                "args": {"op_name": "PairOp", "provider": "CPUExecutionProvider"},
+            },
+            {
+                "cat": "Node",
+                "name": "pair_zero_first_kernel_time",
+                "dur": 15,
+                "ts": 100,
+                "args": {"op_name": "PairOp", "provider": "CPUExecutionProvider"},
+            },
+            # Two Session events in reverse timestamp order: ts == 50 then ts == 0
+            {
+                "cat": "Session",
+                "name": "session_rev",
+                "dur": 20,
+                "ts": 50,
+            },
+            {
+                "cat": "Session",
+                "name": "session_rev",
+                "dur": 10,
+                "ts": 0,
+            },
+            # Negative control: event without ts must leave first_ts/last_ts as NOTHING
+            {
+                "cat": "Session",
+                "name": "session_no_ts",
+                "dur": 7,
+            },
+        );
+        writeTextFile(profile_path, make_json(trace));
+
+        hash<QoreOnnxTools::OnnxProfileSummary> summary =
+            QoreOnnxTools::OnnxProfileTools::summarizeProfile(profile_path);
+
+        hash<string, hash<QoreOnnxTools::OnnxProfileAggregateInfo>> ops_by_name = {};
+        foreach hash<QoreOnnxTools::OnnxProfileAggregateInfo> op in (summary.operators) {
+            ops_by_name{op.name} = op;
+        }
+        assertTrue(exists ops_by_name{"ZeroOnlyOp"}.first_ts,
+            "single event with ts == 0 must set first_ts");
+        assertEq(0, ops_by_name{"ZeroOnlyOp"}.first_ts, "ZeroOnlyOp first_ts == 0");
+        assertTrue(exists ops_by_name{"ZeroOnlyOp"}.last_ts,
+            "single event with ts == 0 must set last_ts");
+        assertEq(0, ops_by_name{"ZeroOnlyOp"}.last_ts, "ZeroOnlyOp last_ts == 0");
+
+        assertTrue(exists ops_by_name{"PairOp"}.first_ts,
+            "pair starting at ts == 0 must keep first_ts");
+        assertEq(0, ops_by_name{"PairOp"}.first_ts, "PairOp first_ts == 0");
+        assertEq(100, ops_by_name{"PairOp"}.last_ts, "PairOp last_ts == 100");
+
+        hash<string, hash<QoreOnnxTools::OnnxProfileAggregateInfo>> sess_by_name = {};
+        foreach hash<QoreOnnxTools::OnnxProfileAggregateInfo> s in (summary.sessions) {
+            sess_by_name{s.name} = s;
+        }
+        assertTrue(exists sess_by_name{"session_rev"}.first_ts,
+            "reverse-order session ending at ts == 0 must update first_ts to 0");
+        assertEq(0, sess_by_name{"session_rev"}.first_ts, "session_rev first_ts == 0");
+        assertEq(50, sess_by_name{"session_rev"}.last_ts, "session_rev last_ts == 50");
+
+        assertNothing(sess_by_name{"session_no_ts"}.first_ts,
+            "event without ts leaves first_ts NOTHING");
+        assertNothing(sess_by_name{"session_no_ts"}.last_ts,
+            "event without ts leaves last_ts NOTHING");
+    }
+
     onnxPackageCreationTest() {
         FsUtil::TmpDir dir("qore-onnx-tools-", "");
         string src_dir = dir.path + DirSep + "src";
@@ -390,6 +474,26 @@ class QoreOnnxToolsTest inherits QUnit::Test {
 
         hash<auto> dep = runCliJsonWithExpectedRcs(("check-python", "--json"), (0, 1));
         assertTrue(dep.hasKey("available"));
+    }
+
+    manifestNameTest() {
+        FsUtil::TmpDir dir("qore-onnx-tools-", "");
+        string src_dir = dir.path + DirSep + "src";
+        string out_dir = dir.path + DirSep + "pkg";
+        mkdir_ex(src_dir, 0755, True);
+        mkdir_ex(out_dir, 0755, True);
+        writeBinaryFile(src_dir + DirSep + "pytorch_model.bin", <01>);
+        writeBinaryFile(out_dir + DirSep + "pytorch_model.bin", <02>);
+        foreach string name in ("", ".", "..", "a/b", "a\\b", "a.json\0", "a\0b") {
+            assertThrows("QORE-ONNX-TOOLS-ERROR", "invalid package artifact name",
+                \QoreOnnxTools::OnnxPackageTools::createPackage(), (src_dir, out_dir,
+                <QoreOnnxTools::OnnxPackageOptions>{"manifest_name": name, "force": True}), sprintf("%y", name));
+        }
+        assertEq(<02>, ReadOnlyFile::readBinaryFile(out_dir + DirSep + "pytorch_model.bin"), "nothing is written");
+        QoreOnnxTools::OnnxPackageTools::createPackage(src_dir, out_dir,
+            <QoreOnnxTools::OnnxPackageOptions>{"manifest_name": "a.json", "force": True});
+        assertEq(<01>, ReadOnlyFile::readBinaryFile(out_dir + DirSep + "pytorch_model.bin"));
+        assertTrue(is_file(out_dir + DirSep + "a.json"));
     }
 
     unsafePackageClassificationTest() {

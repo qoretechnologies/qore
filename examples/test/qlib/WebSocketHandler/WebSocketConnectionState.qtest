@@ -1,0 +1,203 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+%modern
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+%requires WebSocketHandler
+%requires HttpServerAsyncIo
+%requires HttpServerUtil
+%requires AsyncSocketIo
+%requires AsyncApi
+
+%exec-class WebSocketConnectionStateTest
+
+class WebSocketConnectionStateTest inherits QUnit::Test {
+    constructor() : QUnit::Test("WebSocketConnectionStateTest", "1.0", \ARGV) {
+        addTestCase("owner and listener identities", \identityTest());
+        addTestCase("async controller attachment", \controllerTest());
+        addTestCase("legacy stream accessors share one context", \streamTest());
+        addTestCase("coalesced wakeups and FIFO frames", \queueTest());
+        addTestCase("first close code and reason win", \closeInfoTest());
+        addTestCase("stream close discards pending frames", \streamCloseTest());
+        addTestCase("transport close needs an active poll operation", \transportTest());
+        addTestCase("per-connection encoding and validator removal", \encodingTest());
+        addTestCase("heartbeat and diagnostic formatting", \handlerTest());
+        addTestCase("request methods by transport", \requestTest());
+        set_return_value(main());
+    }
+
+    identityTest() {
+        WebSocketHandler h();
+        WebSocketConnection c(h);
+        WebSocketConnection other(h);
+        string owner = c.getOwnerId();
+        assertTrue(owner.size() > 0);
+        assertTrue(owner != other.getOwnerId());
+        assertEq("", c.getListenerId());
+        c.setListenerId("first");
+        assertEq("first", c.getListenerId());
+        c.setListenerId("second");
+        assertEq("second", c.getListenerId());
+        assertEq("", other.getListenerId());
+        assertEq(owner, c.getOwnerId());
+    }
+
+    controllerTest() {
+        WebSocketHandler h();
+        WebSocketConnection c(h);
+        AsyncSocketIoController ctrl();
+        assertFalse(c.isAsyncMode());
+        c.setAsyncIo(ctrl);
+        assertTrue(c.isAsyncMode());
+        assertTrue(c.getAsyncCtrl() === ctrl);
+        c.setAsyncIo(NOTHING);
+        assertFalse(c.isAsyncMode());
+        assertEq(NOTHING, c.getAsyncCtrl());
+    }
+
+    # Exercise the compatibility API directly.
+%disable-warning deprecated
+    streamTest() {
+        WebSocketHandler h();
+        WebSocketConnection c(h);
+        Socket sock();
+        Http2StreamContext h2(sock, 1, new Queue(), True);
+        Http3StreamContext h3(sock, 1, 0, NOTHING, new Queue(), True);
+        assertEq(NOTHING, c.getHttp2StreamContext());
+        assertEq(NOTHING, c.getHttp3StreamContext());
+        c.setHttp2StreamContext(h2);
+        assertTrue(c.getHttp2StreamContext() === h2);
+        assertTrue(c.getStreamContext() === h2);
+        assertEq(NOTHING, c.getHttp3StreamContext());
+        c.setHttp3StreamContext(h3);
+        assertTrue(c.getHttp3StreamContext() === h3);
+        assertTrue(c.getStreamContext() === h3);
+        assertEq(NOTHING, c.getHttp2StreamContext());
+        c.setHttp3StreamContext(NOTHING);
+        assertEq(NOTHING, c.getStreamContext());
+        c.setHttp2StreamContext(h2);
+        c.setHttp2StreamContext(NOTHING);
+        assertEq(NOTHING, c.getStreamContext());
+    }
+%enable-warning deprecated
+
+    queueTest() {
+        WebSocketHandler h();
+        WebSocketConnection c(h);
+        assertEq(NOTHING, c.pollDataImmediate());
+        assertFalse(c.waitForIoEvent(1ms));
+        c.sendEncoded(<810161>);
+        c.sendEncoded(<820100>);
+        assertTrue(c.waitForIoEvent(1ms));
+        assertFalse(c.waitForIoEvent(1ms));
+        assertEq(<810161>, c.pollDataImmediate());
+        assertEq(<820100>, c.pollData());
+        assertEq(NOTHING, c.pollData());
+        c.notifyIo();
+        assertTrue(c.waitForIoEvent(1ms));
+        assertEq(NOTHING, c.pollDataImmediate());
+    }
+
+    closeInfoTest() {
+        WebSocketHandler h();
+        WebSocketConnection c(h);
+        c.setCloseInfo(0, "ignored");
+        assertEq(0, c.getCloseCode());
+        assertEq("", c.getCloseReason());
+        c.setCloseInfo(1001, "going away");
+        c.setCloseInfo(1000, "later");
+        assertEq(1001, c.getCloseCode());
+        assertEq("going away", c.getCloseReason());
+        WebSocketConnection other(h);
+        other.setCloseInfo(1000, NOTHING);
+        assertEq(1000, other.getCloseCode());
+        assertEq("", other.getCloseReason());
+    }
+
+    streamCloseTest() {
+        WebSocketHandler h();
+        WebSocketConnection c(h);
+        c.sendEncoded(<810161>);
+        c.sendEncoded(<820100>);
+        c.noteStreamCloseSent();
+        assertTrue(c.isClosing());
+        assertEq(NOTHING, c.pollDataImmediate());
+        c.noteStreamCloseSent();
+        assertThrows("WEBSOCKET-CLOSING-ERROR", \c.sendEncoded(), (<810162>,));
+    }
+
+    transportTest() {
+        WebSocketHandler h();
+        WebSocketConnection c(h);
+        Socket sock();
+        HttpWebSocketPollOperation op(sock);
+        HttpWebSocketPollOperationHandle handle(op);
+        c.signalTransportClose();
+        assertFalse(c.isClosing());
+        c.setWsPollOp(handle);
+        c.enableDirectSend();
+        c.setWsPollOp(NOTHING);
+        c.setWsPollOp(handle);
+        c.signalTransportClose();
+        assertFalse(c.isClosing());
+        c.enableDirectSend();
+        c.signalTransportClose();
+        assertTrue(c.isClosing());
+        c.signalTransportClose();
+        assertThrows("WEBSOCKET-CLOSING-ERROR", \c.sendEncoded(), (<810161>,));
+    }
+
+    encodingTest() {
+        WebSocketHandler h();
+        WebSocketConnection c(h);
+        AsyncApi3Schema schema("inline", {"asyncapi": "3.0.0", "info": {"title": "events", "version": "1.0.0"},
+            "channels": {}, "operations": {}});
+        assertFalse(c.needsPerConnectionEncoding());
+        c.setAsyncApiValidator(schema, "events", "server");
+        assertTrue(c.getAsyncApiValidator() === schema);
+        assertEq("events", c.getAsyncApiChannel());
+        assertTrue(exists c.getAsyncApiPerspective());
+        assertTrue(c.needsPerConnectionEncoding());
+        c.clearAsyncApiValidator();
+        assertFalse(c.needsPerConnectionEncoding());
+        assertEq(NOTHING, c.getAsyncApiValidator());
+        assertEq(NOTHING, c.getAsyncApiChannel());
+        assertEq(NOTHING, c.getAsyncApiPerspective());
+        c.clearAsyncApiValidator();
+    }
+
+    handlerTest() {
+        WebSocketHandler h();
+        h.setHeartbeatMessage("alive");
+        assertEq("alive", h.getHeartbeatMessage());
+        h.setHeartbeatMessage("");
+        assertEq("", h.getHeartbeatMessage());
+        assertEq("n/a", h.getDataString(NOTHING));
+        assertEq("n/a", h.getDataString(""));
+        assertEq("type: string: \"abc\"", h.getDataString("abc"));
+        assertEq(sprintf("type: binary: %y", <ff00>), h.getDataString(<ff00>));
+    }
+
+    requestTest() {
+        WebSocketHandler h();
+        assertEq(NOTHING, h.checkRequestMethod({}, {"method": "GET"}));
+        foreach hash<auto> hdr in (({}, {"method": "POST"}, {"method": "CONNECT", ":protocol": "websocket"})) {
+            hash<auto> r = h.checkRequestMethod({}, hdr);
+            assertEq(405, r.code);
+            assertEq("GET", r.hdr.Allow);
+        }
+        foreach string proto in (("http2", "http3")) {
+            hash<auto> cx = {"header-info": {proto: True, "stream_id": 1}};
+            foreach string method in (("GET", "CONNECT")) {
+                hash<auto> r = h.checkRequestMethod(cx, {"method": method});
+                assertEq(405, r.code);
+                assertEq("CONNECT", r.hdr.Allow);
+            }
+            cx."header-info".is_extended_connect = True;
+            cx."header-info".is_websocket_connect = True;
+            assertEq(NOTHING, h.checkRequestMethod(cx, {"method": "CONNECT", ":protocol": "websocket"}));
+        }
+    }
+}

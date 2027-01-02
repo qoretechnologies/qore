@@ -1,0 +1,95 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+
+/*  XeroRecordTablesMethods.qtest Copyright 2026 Qore Technologies, s.r.o.
+
+    Permission is hereby granted, free of charge, to any person obtaining a
+    copy of this software and associated documentation files (the "Software"),
+    to deal in the Software without restriction, including without limitation
+    the rights to use, copy, modify, merge, publish, distribute, sublicense,
+    and/or sell copies of the Software, and to permit persons to whom the
+    Software is furnished to do so, subject to the following conditions:
+
+    The above copyright notice and this permission notice shall be included in
+    all copies or substantial portions of the Software.
+
+    THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+    IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+    FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+    AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+    LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING
+    FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
+    DEALINGS IN THE SOFTWARE.
+*/
+
+%modern
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+%requires XeroDataProvider
+
+%exec-class XeroRecordTablesMethodsTest
+
+public class XeroRecordTablesMethodsTest inherits QUnit::Test {
+    constructor() : Test("XeroRecordTablesMethodsTest", "1.0", \ARGV) {
+        addTestCase("XeroRecordTables::renderValue formats null, bool, date, number, Guid, and escaped strings",
+            \testRenderValue());
+        addTestCase("XeroRecordTables::getDay extracts calendar day from dates and Xero strings",
+            \testGetDay());
+        set_return_value(main());
+    }
+
+    testRenderValue() {
+        # NOTHING and NULL -> "null"
+        assertEq("null", XeroRecordTables::renderValue(NOTHING, "Status"));
+        assertEq("null", XeroRecordTables::renderValue(NULL, "Status"));
+
+        # Booleans
+        assertEq("true", XeroRecordTables::renderValue(True, "IsCustomer"));
+        assertEq("false", XeroRecordTables::renderValue(False, "IsCustomer"));
+
+        # Dates -> DateTime(y,m,d)
+        assertEq("DateTime(2026,4,5)", XeroRecordTables::renderValue(2026-04-05T14:30:00Z, "Date"));
+
+        # Numbers
+        assertEq("42", XeroRecordTables::renderValue(42, "Total"));
+        assertEq("19.95", XeroRecordTables::renderValue(19.95, "Total"));
+        assertEq("100.5", XeroRecordTables::renderValue(100.5n, "Total"));
+
+        # Non-finite float throws WHERE-ERROR
+        assertThrows("WHERE-ERROR", "Total", \XeroRecordTables::renderValue(), (@nan@, "Total"));
+        assertThrows("WHERE-ERROR", "Total", \XeroRecordTables::renderValue(), (@inf@, "Total"));
+
+        # Fields ending in "ID" with length > 2 wrap in Guid("...")
+        assertEq("Guid(\"11111111-2222-3333-4444-555555555555\")",
+            XeroRecordTables::renderValue("11111111-2222-3333-4444-555555555555", "InvoiceID"));
+        # Field literally named "ID" (length 2, not > 2) renders as quoted string
+        assertEq("\"abc\"", XeroRecordTables::renderValue("abc", "ID"));
+
+        # Strings escape backslashes and double quotes
+        assertEq("\"Acme \\\"Corp\\\" \\\\ Ltd\"",
+            XeroRecordTables::renderValue("Acme \"Corp\" \\ Ltd", "Name"));
+    }
+
+    testGetDay() {
+        # Date value strips time component to midnight of that day
+        date d1 = XeroRecordTables::getDay(2026-04-15T18:45:30Z);
+        assertEq("2026-04-15 00:00:00", d1.format("YYYY-MM-DD HH:mm:SS"));
+
+        # ISO string
+        date d2 = XeroRecordTables::getDay("2026-07-22T09:15:00Z");
+        assertEq("2026-07-22 00:00:00", d2.format("YYYY-MM-DD HH:mm:SS"));
+
+        # .NET /Date(ms+0000)/ format (1767225600000 = 2026-01-01T00:00:00Z)
+        date d3 = XeroRecordTables::getDay("/Date(1767225600000+0000)/");
+        assertEq("2026-01-01 00:00:00", d3.format("YYYY-MM-DD HH:mm:SS"));
+
+        # Non-date values pass through unchanged
+        assertEq("not-a-date", XeroRecordTables::getDay("not-a-date"));
+        assertEq("", XeroRecordTables::getDay(""));
+        assertEq(123, XeroRecordTables::getDay(123));
+        assertNothing(XeroRecordTables::getDay(NOTHING));
+        # Relative duration is not an absolute date -> passed through unchanged
+        assertEq(P2D, XeroRecordTables::getDay(P2D));
+    }
+}

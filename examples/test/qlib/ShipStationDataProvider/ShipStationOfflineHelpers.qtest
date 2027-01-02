@@ -1,0 +1,152 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+
+/*  ShipStationOfflineHelpers.qtest Copyright (C) 2026 Qore Technologies, s.r.o.
+
+    Permission is hereby granted, free of charge, to any person obtaining a
+    copy of this software and associated documentation files (the "Software"),
+    to deal in the Software without restriction, including without limitation
+    the rights to use, copy, modify, merge, publish, distribute, sublicense,
+    and/or sell copies of the Software, and to permit persons to whom the
+    Software is furnished to do so, subject to the following conditions:
+
+    The above copyright notice and this permission notice shall be included in
+    all copies or substantial portions of the Software.
+
+    THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+    IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+    FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+    AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+    LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING
+    FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
+    DEALINGS IN THE SOFTWARE.
+*/
+
+%modern
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+%requires DataProvider
+%requires ShipStationDataProvider
+
+%exec-class ShipStationOfflineHelpersTest
+
+public class ShipStationOfflineHelpersTest inherits QUnit::Test {
+    constructor() : Test("ShipStationOfflineHelpersTest", "1.0") {
+        addTestCase("ShipStationCreateLabelDataProvider::serializeLabelRequest", \testSerializeLabelRequest());
+        addTestCase("ShipStationDateType::convertConditions", \testConvertConditions());
+        addTestCase("ShipStationDateType::convertReply", \testConvertReply());
+
+        set_return_value(main());
+    }
+
+    private testSerializeLabelRequest() {
+        # Mixed-type request with a date shipDate
+        hash<auto> req = {
+            "carrierCode": "ups",
+            "serviceCode": "ups_ground",
+            "shipDate": 2026-03-15T14:30:00Z,
+            "testLabel": True,
+        };
+        hash<auto> out = ShipStationCreateLabelDataProvider::serializeLabelRequest(req);
+        assertEq("2026-03-15", out.shipDate);
+        assertEq("ups", out.carrierCode);
+        assertEq(True, out.testLabel);
+
+        # Narrowed hash<string, date> literal (regression: must widen instead of RUNTIME-TYPE-ERROR)
+        hash<auto> narrowed = ShipStationCreateLabelDataProvider::serializeLabelRequest({
+            "shipDate": 2026-04-01T00:00:00Z,
+        });
+        assertEq("2026-04-01", narrowed.shipDate);
+
+        # Already-string shipDate and missing shipDate are preserved as-is
+        assertEq({"carrierCode": "fedex", "shipDate": "2026-05-20"},
+            ShipStationCreateLabelDataProvider::serializeLabelRequest({
+                "carrierCode": "fedex",
+                "shipDate": "2026-05-20",
+            }));
+        assertEq({"carrierCode": "fedex"},
+            ShipStationCreateLabelDataProvider::serializeLabelRequest({"carrierCode": "fedex"}));
+    }
+
+    private testConvertConditions() {
+        # NOTHING and empty hash pass through
+        assertEq(NOTHING, ShipStationDateType::convertConditions(NOTHING));
+        assertEq({}, ShipStationDateType::convertConditions({}));
+
+        # Narrowed all-string operator hash on a date field (regression: must widen instead of RUNTIME-TYPE-ERROR)
+        *hash<auto> cond1 = ShipStationDateType::convertConditions({
+            "createDate": {"op": ">", "arg": "2026-01-15T10:30:00Z"},
+            "orderNumber": {"op": "=", "arg": "ORD-100"},
+            "modifyDate": "2026-01-15T10:30:00Z",
+        });
+        assertEq(NT_DATE, cond1.createDate.arg.typeCode());
+        assertEq(2026-01-15T10:30:00Z, cond1.createDate.arg);
+        # Non-date field operator untouched
+        assertEq("ORD-100", cond1.orderNumber.arg);
+        # Direct non-operator value on date field untouched
+        assertEq("2026-01-15T10:30:00Z", cond1.modifyDate);
+
+        # Offsetless string parsed in ShipStationTimeZone (America/Los_Angeles)
+        TimeZone la(ShipStationTimeZone);
+        *hash<auto> cond_la = ShipStationDateType::convertConditions({
+            "orderDate": {"op": ">=", "arg": "2026-01-15T10:30:00"},
+        });
+        assertEq(la.date("2026-01-15T10:30:00"), cond_la.orderDate.arg);
+
+        # List argument (mix of string and date) and nested operator (e.g. dp_op_not)
+        *hash<auto> cond_complex = ShipStationDateType::convertConditions({
+            "shipDate": {"op": "between", "arg": ("2026-01-01T00:00:00Z", 2026-01-31T23:59:59Z)},
+            "paymentDate": {"op": "not", "arg": {"op": "<", "arg": "2026-01-10T00:00:00Z"}},
+        });
+        assertEq(2026-01-01T00:00:00Z, cond_complex.shipDate.arg[0]);
+        assertEq(2026-01-31T23:59:59Z, cond_complex.shipDate.arg[1]);
+        assertEq(NT_DATE, cond_complex.paymentDate.arg.arg.typeCode());
+        assertEq(2026-01-10T00:00:00Z, cond_complex.paymentDate.arg.arg);
+
+        # Invalid date string in operator raises TYPE-VALUE-ERROR naming the field
+        assertThrows("TYPE-VALUE-ERROR", "createDate", \ShipStationDateType::convertConditions(), ({
+            "createDate": {"op": ">", "arg": "not-a-date"},
+        },));
+    }
+
+    private testConvertReply() {
+        TimeZone la(ShipStationTimeZone);
+
+        # Primitives pass through unchanged
+        assertEq(NOTHING, ShipStationDateType::convertReply(NOTHING));
+        assertEq(42, ShipStationDateType::convertReply(42));
+        assertEq("plain", ShipStationDateType::convertReply("plain"));
+
+        # Nested hashes and lists with date fields and non-date fields
+        hash<auto> reply = {
+            "orderId": 1001,
+            "orderNumber": "ORD-1",
+            "orderDate": "2026-01-15T10:30:00.500",
+            "createDate": "2026-01-15T18:30:00Z",
+            "voidDate": NOTHING,
+            "shipments": (
+                {
+                    "shipmentId": 55,
+                    "shipDate": "2026-01-16",
+                    "deliveryDate": "2026-01-20T12:00:00Z",
+                    "trackingNumber": "1Z999",
+                },
+            ),
+        };
+        hash<auto> converted = ShipStationDateType::convertReply(reply);
+        assertEq(1001, converted.orderId);
+        assertEq("ORD-1", converted.orderNumber);
+        assertEq(la.date("2026-01-15T10:30:00.500"), converted.orderDate);
+        assertEq(2026-01-15T18:30:00Z, converted.createDate);
+        assertEq(NOTHING, converted.voidDate);
+        assertEq(la.date("2026-01-16"), converted.shipments[0].shipDate);
+        assertEq(2026-01-20T12:00:00Z, converted.shipments[0].deliveryDate);
+        assertEq("1Z999", converted.shipments[0].trackingNumber);
+
+        # Invalid date in reply raises TYPE-VALUE-ERROR naming the field
+        assertThrows("TYPE-VALUE-ERROR", "shipDate", \ShipStationDateType::convertReply(), ({
+            "shipments": ({"shipDate": "2026-99-99"},),
+        },));
+    }
+}

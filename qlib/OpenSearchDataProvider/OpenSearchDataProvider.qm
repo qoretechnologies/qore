@@ -35,7 +35,7 @@
 %requires Logger >= 1.7
 %requires(reexport) RestClientIo
 %requires(reexport) QoreRagTypes
-%requires(reexport) SearchIndexDataProvider >= 1.5
+%requires(reexport) SearchIndexDataProvider >= 1.7
 
 %requires json
 
@@ -47,7 +47,7 @@
 module OpenSearchDataProvider {
     # the module registers process-wide functionality (data provider factories, types, apps or callbacks)
     domains = "PROCESS_CONTROL";
-    version = "1.9";
+    version = "1.10";
     desc = "user module providing a data provider API for OpenSearch instances";
     author = "David Nichols <david@qore.org>";
     url = "http://qore.org";
@@ -435,6 +435,10 @@ module OpenSearchDataProvider {
     @endverbatim
 
     @section opensearchdataprovider_relnotes Release Notes
+
+    @subsection opensearchdataprovider_v1_10 OpenSearchDataProvider v1.10
+    - Bulk updates preserve empty documents without scripts, reject missing bodies and encode
+      \c doc_as_upsert as a boolean.
 
     @subsection opensearchdataprovider_v1_9 OpenSearchDataProvider v1.9
     - added the \c highlight request parameter to

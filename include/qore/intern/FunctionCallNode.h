@@ -148,6 +148,9 @@ protected:
     //! are made at parse time, when a child class can have another variant that the call selects (the call is
     //! resolved at run time on the class of the object; see parseCommitVirtualNamedCall())
     const AbstractQoreFunctionVariant* named_bound_variant = nullptr;
+    //! true if named_bound_variant is only the first of the variants that such a call can be resolved to at run time,
+    //! as the types of its arguments do not select one at parse time
+    bool named_bound_deferred = false;
     //! the names of the arguments of such a call until the call is made resolved at run time
     name_vec_t virtual_named_names;
 
@@ -325,6 +328,26 @@ public:
     DLLLOCAL const type_vec_t& parseGetArgTypeInfo() const {
         return parsed_arg_type_info;
     }
+
+    //! Returns parsed argument types for check_readonly_receiver_method_call(), or nullptr if the call uses a
+    //! reordered positional CallArgEvalMap so all variants are checked conservatively (qore#10455)
+    DLLLOCAL const type_vec_t* parseGetReadonlyCheckArgTypes() const;
+
+    //! Populates \a out with parse_arg_always_has_value() for each argument of check_readonly_receiver_method_call()
+    //! (qore#10455)
+    DLLLOCAL void parseGetReadonlyCheckArgsWithValue(arg_value_vec_t& out) const;
+
+    //! Raises a parse error if this method call, on a read-only receiver, can run a variant that is not const
+    /** To be called after parseArgsVariant() (qore#10455)
+
+        @param loc the location of the call
+        @param name the name of the method for the error
+        @param func the variants of the method
+
+        @return 0 = OK, -1 = parse error raised
+    */
+    DLLLOCAL int parseCheckReadonlyReceiver(const QoreProgramLocation* loc, const char* name,
+            const QoreFunction* func) const;
 
     //! Returns true if the type of the call is the declared return type of its variant, whatever its arguments are
     /** not the case for a return type that names type parameters, which the arguments can give, nor for a call that

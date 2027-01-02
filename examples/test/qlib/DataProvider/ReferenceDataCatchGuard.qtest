@@ -1,0 +1,288 @@
+#!/usr/bin/env qore
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+# SPDX-License-Identifier: MIT
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+%requires Util
+%requires astparser
+%exec-class ReferenceDataCatchGuard
+
+#! Follow calls within a module, including helpers shared across class and file boundaries.
+# Resolve overloads conservatively by name. Calls chosen dynamically cannot be resolved statically.
+class ReferenceGraph {
+    private {
+        hash<string, hash<auto>> calls;
+        hash<string, list<hash<auto>>> catches;
+        hash<string, bool> roots;
+        AstParser parser();
+    }
+
+    private static string nameOf(hash<auto> n) {
+        while (n.children) {
+            n = n.children[-1];
+        }
+        return n.text ?? "";
+    }
+
+    # A marker immediately before catch permits exactly one positive status test and an
+    # unconditional rethrow for everything else. Require a vendor documentation URL.
+    private static bool documented(hash<auto> n, list<string> lines) {
+        int start = n.loc.start_line;
+        if (!start) {
+            return False;
+        }
+        *list<string> mark = lines[start - 1] =~ x/^\s*# reference-data-documented-empty: ([45]\d\d) https:\/\/\S+\s*$/;
+        if (!mark) {
+            return False;
+        }
+        string code;
+        for (int i = start; i <= n.loc.end_line; ++i) {
+            code += lines[i];
+        }
+        code =~ s/\s+//g;
+        return code == "catch(hash<ExceptionInfo>ex){if(ex.arg.status_code==" + mark[0]
+            + "){return();}rethrow;}";
+    }
+
+    # A handler that retries the request with continue and otherwise rethrows propagates the error.
+    private static bool escapes(list<auto> nodes) {
+        foreach hash<auto> node in (nodes) {
+            if (node.type =~ /^(return|break)_statement$/ || (node.children && escapes(node.children))) {
+                return True;
+            }
+        }
+        return False;
+    }
+
+    private static bool propagates(*list<auto> statements) {
+        foreach hash<auto> stmt in (statements) {
+            if (stmt.type == "rethrow_statement" || stmt.type == "throw_statement") {
+                return True;
+            }
+            if (escapes((stmt,))) {
+                break;
+            }
+        }
+        return False;
+    }
+
+    private inspect(list<auto> nodes, string method, string file, list<string> lines) {
+        foreach hash<auto> n in (nodes) {
+            if (n.type == "method_declaration" || n.type == "function_declaration") {
+                foreach hash<auto> child in (n.children) {
+                    if (child.field == "name") {
+                        string id = nameOf(child);
+                        if (id =~ /^get(Element)?ReferenceDataImpl$/) {
+                            roots{id} = True;
+                        }
+                        inspect(n.children, id, file, lines);
+                        break;
+                    }
+                }
+                continue;
+            }
+            if (method && n.type == "call_expression") {
+                calls{method}{nameOf(n.children[0])} = True;
+            }
+            if (method && n.type == "catch_clause") {
+                hash<auto> block = n.children[-1];
+                # A conditional rethrow alone still swallows errors on the other path.
+                if (!propagates(block.children) && !documented(n, lines)) {
+                    push catches{method}, {"site": file + ":" + method, "line": n.loc.start_line + 1};
+                }
+            }
+            if (n.children) {
+                inspect(n.children, method, file, lines);
+            }
+        }
+    }
+
+    add(string file, string src) {
+        inspect(parser.parseString(src).getNodesInfo(), "", file, src.split("\n"));
+    }
+
+    list<string> violations(*CatchExceptions exceptions) {
+        list<string> todo = keys roots ?? ();
+        hash<string, bool> seen;
+        list<string> rv = ();
+        while (todo) {
+            string id = pop todo;
+            if (seen{id}) {
+                continue;
+            }
+            seen{id} = True;
+            foreach auto hit in (catches{id}) {
+                if (!exceptions || !exceptions.matches(hit.site)) {
+                    push rv, sprintf("%s (line %d)", hit.site, hit.line);
+                }
+            }
+            todo += (keys calls{id}) ?? ();
+        }
+        return rv;
+    }
+}
+
+#! Only a reachable catch can account for an entry, even when its module is still pending.
+class CatchExceptions {
+    private {
+        hash<auto> reasons;
+        hash<auto> unused;
+    }
+
+    constructor(hash<auto> reasons) {
+        self.reasons = unused = reasons;
+    }
+
+    bool matches(string site) {
+        if (!reasons{site}) {
+            return False;
+        }
+        remove unused{site};
+        return True;
+    }
+
+    list<string> stale() {
+        return sort(keys unused);
+    }
+}
+
+class ReferenceDataCatchGuard inherits QUnit::Test {
+    private {
+        const NonReferenceCatches = {
+            "RestSchemaActions/RestSchemaHostRouter.qc:checkResolvedHost":
+                "An unreadable address is refused with REST-SCHEMA-HOST-ERROR.",
+            "GoogleCloudStorageDataProvider/GoogleCloudStorageDataProviderBase.qc:getApiErrorDesc":
+                "Only parsing the error text can fail here and the caller still throws the API error.",
+            "ShipStationDataProvider/ShipStationDateDataType.qc:parse":
+                "A failed date conversion results in TYPE-VALUE-ERROR.",
+        };
+
+        # Remove a module with its last fix. Equality below also rejects stale entries.
+        const Pending = (
+            "AnthropicDataProvider",
+            "ApolloDataProvider",
+            "AwsS3DataProvider",
+            "BaseLinkerDataProvider",
+            "BigCommerceDataProvider",
+            "BitlyDataProvider",
+            "ChargebeeDataProvider",
+            "Cin7CoreDataProvider",
+            "CircleDataProvider",
+            "ClickFunnelsDataProvider",
+            "CloseDataProvider",
+            "ConstantContactDataProvider",
+            "ConvertApiDataProvider",
+            "CustomerIoDataProvider",
+            "DeelDataProvider",
+            "DropboxDataProvider",
+            "EasyPostDataProvider",
+            "FreshBooksDataProvider",
+            "FreshsalesDataProvider",
+            "GoHighLevelDataProvider",
+            "GoogleCloudStorageDataProvider",
+            "GoogleDriveDataProvider",
+            "GorgiasDataProvider",
+            "HuggingFaceDataProvider",
+            "InsightlyDataProvider",
+            "InstantlyDataProvider",
+            "KatanaDataProvider",
+            "KeapDataProvider",
+            "KitDataProvider",
+            "LinkedInOrganizationsDataProvider",
+            "MailgunDataProvider",
+            "OneDriveDataProvider",
+            "PdfCoDataProvider",
+            "SegmentDataProvider",
+            "SendCloudDataProvider",
+            "SharePointDataProvider",
+            "ShipStationDataProvider",
+            "ShippoDataProvider",
+            "SmartSheetDataProvider",
+            "SquareDataProvider",
+            "SquarespaceDataProvider",
+            "SystemeIoDataProvider",
+            "TableauDataProvider",
+            "UnbounceDataProvider",
+            "UnleashedDataProvider",
+            "WooCommerceDataProvider",
+            "ZohoBooksDataProvider",
+            "ZohoInventoryDataProvider",
+            "ZohoInvoiceDataProvider",
+        );
+    }
+
+    constructor() : Test("ReferenceDataCatchGuard", "1.0", \ARGV) {
+        addTestCase("transitive calls and status exceptions", \examples());
+        addTestCase("reference errors reach the caller", \scan());
+        set_return_value(main());
+    }
+
+    private list<string> checkHandler(string handler) {
+        ReferenceGraph graph();
+        graph.add("entry.qm", "class Entry { getElementReferenceDataImpl() { other.page(); } }");
+        graph.add("page.qc", "class Helper { page() { fetch(); } fetch() { page(); try {}\n"
+            + handler + "\n} unused() { try {} catch () {} } }");
+        return graph.violations();
+    }
+
+    private examples() {
+        ReferenceGraph helpers();
+        helpers.add("module.qc", "class Provider { getReferenceDataImpl() { return getReferenceRows(); } "
+            + "getReferenceRows() { try {} catch () {} } }");
+        assertEq(1, helpers.violations().size());
+        CatchExceptions exceptions({"Sample/module.qc:getReferenceRows": "Example exception."});
+        assertEq(1, helpers.violations(exceptions).size());
+        assertEq(("Sample/module.qc:getReferenceRows",), exceptions.stale());
+        helpers.add("Sample/module.qc", "class Other { getReferenceRows() { try {} catch () {} } }");
+        assertEq(1, helpers.violations(exceptions).size());
+        assertEq((), exceptions.stale());
+        assertEq(1, checkHandler("catch () {}").size());
+        assertEq(1, checkHandler("catch (hash<ExceptionInfo> ex) { if (x) rethrow; }").size());
+        assertEq(1, checkHandler("catch () { if (x) return; rethrow; }").size());
+        assertEq((), checkHandler("catch () { rethrow; }"));
+        string mark = "# reference-data-documented-empty: 404 https://example.invalid/empty\n";
+        string narrow = "catch (hash<ExceptionInfo> ex) { if (ex.arg.status_code == 404) { return (); } rethrow; }";
+        assertEq((), checkHandler(mark + narrow));
+        assertEq(1, checkHandler(narrow).size());
+        assertEq(1, checkHandler(mark + "catch () {}").size());
+        mark =~ s/404/403/;
+        assertEq(1, checkHandler(mark + narrow).size());
+    }
+
+    private scan() {
+        string root = normalize_dir(get_script_dir() + "/../../../../qlib");
+        CatchExceptions exceptions(NonReferenceCatches);
+        list<string> found = ();
+        foreach string dir in (glob(root + "/*")) {
+            if (!is_dir(dir)) {
+                continue;
+            }
+            hash<string, string> files;
+            bool entry;
+            bool handler;
+            foreach string file in (glob(dir + "/*.q[cm]")) {
+                string src = ReadOnlyFile::readTextFile(file);
+                files{basename(file)} = src;
+                entry = entry || src =~ /get(Element)?ReferenceDataImpl/;
+                handler = handler || src =~ /\bcatch\b/;
+            }
+            if (!entry || !handler) {
+                continue;
+            }
+            ReferenceGraph graph();
+            foreach auto item in (files.pairIterator()) {
+                graph.add(basename(dir) + "/" + item.key, item.value);
+            }
+            list<string> bad = graph.violations(exceptions);
+            if (bad) {
+                push found, basename(dir);
+                if (!inlist(basename(dir), Pending)) {
+                    printf("%s %s\n", basename(dir), bad.join(", "));
+                }
+            }
+        }
+        assertEq((), exceptions.stale(), "Unmatched non-reference catches");
+        assertEq(Pending, sort(found));
+    }
+}

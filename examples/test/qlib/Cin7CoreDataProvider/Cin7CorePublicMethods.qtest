@@ -1,0 +1,506 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+
+/*  Cin7CorePublicMethods.qtest Copyright (C) 2026 Qore Technologies, s.r.o.
+
+    Permission is hereby granted, free of charge, to any person obtaining a
+    copy of this software and associated documentation files (the "Software"),
+    to deal in the Software without restriction, including without limitation
+    the rights to use, copy, modify, merge, publish, distribute, sublicense,
+    and/or sell copies of the Software, and to permit persons to whom the
+    Software is furnished to do so, subject to the following conditions:
+
+    The above copyright notice and this permission notice shall be included in
+    all copies or substantial portions of the Software.
+
+    THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+    IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+    FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+    AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+    LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING
+    FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
+    DEALINGS IN THE SOFTWARE.
+*/
+
+%modern
+
+%requires QUnit
+%requires DataProvider
+%requires RestClient
+%requires RestClientIo
+%prepend-module-path "${SCRIPT_DIR}/offline"
+%requires Cin7CoreDataProvider
+
+%exec-class Cin7CorePublicMethodsTest
+
+class StubCin7CoreSaleWatch inherits Cin7CoreDataProvider::Cin7CoreSaleWatchDataProviderBase {
+    constructor(Cin7CoreRestClient::Cin7CoreRestClientIo rest, *hash<auto> options)
+            : Cin7CoreSaleWatchDataProviderBase(rest, options) {
+    }
+
+    string getName() {
+        return "stub-sale-watch";
+    }
+
+    string getEventName() {
+        return "stub-sale-event";
+    }
+
+    DataProvider::AbstractDataProviderType getEventDataType() {
+        return new Cin7CoreDataProvider::Cin7CoreSaleDataType();
+    }
+
+    hash<auto> getFakeExampleData() {
+        return {};
+    }
+
+    private hash<auto> getListRequest() {
+        return {"path": "/saleList", "params": {}, "list": "SaleList"};
+    }
+
+    private *list<auto> getPartValues(hash<auto> sale) {
+        return ();
+    }
+
+    private list<hash<auto>> getParts(hash<auto> sale) {
+        return ();
+    }
+
+    private *list<hash<auto>> getPartsOfSale(hash<auto> sale) {
+        return ();
+    }
+
+    private hash<DataProvider::DataProviderInfo> getStaticInfoImpl() {
+        return <DataProvider::DataProviderInfo>{
+            "name": "stub-sale-watch",
+            "type": "StubCin7CoreSaleWatch",
+        };
+    }
+}
+
+public class Cin7CorePublicMethodsTest inherits QUnit::Test {
+    constructor() : Test("Cin7CoreDataProvider public methods", "1.0") {
+        addTestCase("getPack transforms pack status and BatchSN lines", \testGetPack());
+        addTestCase("getShipment deduplicates carriers and tracking numbers", \testGetShipment());
+        addTestCase("getFulfilment prefers Pack lines and falls back to Pick lines", \testGetFulfilment());
+        addTestCase("getCreditNote maps fields, filters lines, and computes tax", \testGetCreditNote());
+        addTestCase("getSaleFromList maps sale list summary fields", \testGetSaleFromList());
+        addTestCase("getSale combines order, tax mode, fulfilments, invoices, and credit notes", \testGetSale());
+        addTestCase("getStockAdjustment merges stock line buckets and normalizes fields", \testGetStockAdjustment());
+        addTestCase("Cin7CoreFindAssemblyDataProvider::getAssembly maps finished good, components, and dates",
+            \testGetAssembly());
+        addTestCase("watch providers getRecordId and getEventDataType contracts", \testWatchProviders());
+        set_return_value(main());
+    }
+
+    private testGetPack() {
+        # NOTHING pack yields empty lines and NOTHING status
+        assertEq({
+            "TaskID": "task-0",
+            "SaleID": "sale-0",
+            "Status": NOTHING,
+            "Lines": (),
+        }, Cin7CoreDataProvider::Cin7CoreDataProviderBase::getPack(NOTHING, "task-0", "sale-0"));
+
+        # Lines with BatchSN get Batch; lines without BatchSN omit Batch
+        hash<auto> pack = {
+            "Status": "AUTHORISED",
+            "Lines": (
+                {"SKU": "SKU-1", "Quantity": 2, "BatchSN": "BATCH-A", "Box": "Box 1"},
+                {"SKU": "SKU-2", "Quantity": 1, "BatchSN": ""},
+                {"SKU": "SKU-3", "Quantity": 3},
+            ),
+        };
+        hash<auto> res = Cin7CoreDataProvider::Cin7CoreDataProviderBase::getPack(pack, "task-1", "sale-1");
+        assertEq("task-1", res.TaskID);
+        assertEq("sale-1", res.SaleID);
+        assertEq("AUTHORISED", res.Status);
+        assertEq(3, res.Lines.size());
+        assertEq("BATCH-A", res.Lines[0].Batch);
+        assertEq("Box 1", res.Lines[0].Box);
+        assertFalse(res.Lines[1].hasKey("Batch"));
+        assertFalse(res.Lines[2].hasKey("Batch"));
+    }
+
+    private testGetShipment() {
+        assertEq(NOTHING, Cin7CoreDataProvider::Cin7CoreDataProviderBase::getShipment({}));
+        assertEq(NOTHING, Cin7CoreDataProvider::Cin7CoreDataProviderBase::getShipment({"Ship": {"Lines": ()}}));
+
+        hash<auto> single = {
+            "Ship": {
+                "Lines": (
+                    {"Carrier": "DHL", "TrackingNumber": "TRK-1", "ShipmentDate": "2026-02-01T00:00:00Z"},
+                ),
+            },
+        };
+        assertEq({
+            "Carrier": "DHL",
+            "TrackingNumber": "TRK-1",
+            "ShipmentDate": "2026-02-01T00:00:00Z",
+        }, Cin7CoreDataProvider::Cin7CoreDataProviderBase::getShipment(single));
+
+        # Multiple lines deduplicate carrier and join distinct tracking numbers, ignoring empty values
+        hash<auto> multi = {
+            "Ship": {
+                "Lines": (
+                    {"Carrier": "UPS", "TrackingNumber": "T-1", "ShipmentDate": "2026-02-02T00:00:00Z"},
+                    {"Carrier": "UPS", "TrackingNumber": "T-2"},
+                    {"Carrier": "", "TrackingNumber": "T-1"},
+                    {"Carrier": "FedEx", "TrackingNumber": NOTHING},
+                ),
+            },
+        };
+        hash<auto> res = Cin7CoreDataProvider::Cin7CoreDataProviderBase::getShipment(multi);
+        assertEq("UPS, FedEx", res.Carrier);
+        assertEq("T-1, T-2", res.TrackingNumber);
+        assertEq("2026-02-02T00:00:00Z", res.ShipmentDate);
+    }
+
+    private testGetFulfilment() {
+        # Prefers Pack.Lines over Pick.Lines and propagates shipment details
+        hash<auto> f_pack = {
+            "TaskID": "ful-1",
+            "FulFilmentStatus": "FULFILLED",
+            "Pick": {"Lines": ({"SKU": "PICK-SKU", "Location": "PickLoc", "Quantity": 1},)},
+            "Pack": {"Lines": ({"SKU": "PACK-SKU", "Location": "PackLoc", "Quantity": 2, "Extra": "dropped"},)},
+        };
+        hash<auto> ship = {"Carrier": "DHL", "TrackingNumber": "TRK-9", "ShipmentDate": "2026-03-01Z"};
+        hash<auto> res_pack = Cin7CoreDataProvider::Cin7CoreDataProviderBase::getFulfilment(
+            f_pack, "sale-9", "SO-9", ship);
+        assertEq("ful-1", res_pack.TaskID);
+        assertEq("sale-9", res_pack.SaleID);
+        assertEq("SO-9", res_pack.SaleOrderNumber);
+        assertEq("FULFILLED", res_pack.Status);
+        assertEq("PackLoc", res_pack.Location);
+        assertEq("DHL", res_pack.Carrier);
+        assertEq("TRK-9", res_pack.TrackingNumber);
+        assertEq("2026-03-01Z", res_pack.ShippedDate);
+        assertEq(1, res_pack.Lines.size());
+        assertEq("PACK-SKU", res_pack.Lines[0].SKU);
+        assertFalse(res_pack.Lines[0].hasKey("Extra"));
+
+        # Falls back to Pick.Lines when Pack.Lines is absent; shipment NOTHING leaves carrier fields NOTHING
+        hash<auto> f_pick = {
+            "TaskID": "ful-2",
+            "FulFilmentStatus": "PICKING",
+            "Pick": {"Lines": ({"SKU": "PICK-ONLY", "Location": "Warehouse-B", "Quantity": 5},)},
+        };
+        hash<auto> res_pick = Cin7CoreDataProvider::Cin7CoreDataProviderBase::getFulfilment(
+            f_pick, "sale-10", NOTHING, NOTHING);
+        assertEq("Warehouse-B", res_pick.Location);
+        assertEq("PICK-ONLY", res_pick.Lines[0].SKU);
+        assertEq(NOTHING, res_pick.Carrier);
+        assertEq(NOTHING, res_pick.TrackingNumber);
+        assertEq(NOTHING, res_pick.ShippedDate);
+
+        # Neither Pack nor Pick lines yields empty Lines and NOTHING Location
+        hash<auto> res_empty = Cin7CoreDataProvider::Cin7CoreDataProviderBase::getFulfilment(
+            {"TaskID": "ful-3", "FulFilmentStatus": "NOT AVAILABLE"}, "sale-11");
+        assertEq((), res_empty.Lines);
+        assertEq(NOTHING, res_empty.Location);
+    }
+
+    private testGetCreditNote() {
+        # Explicit Tax is used directly; unknown line keys are stripped
+        hash<auto> note_explicit = {
+            "TaskID": "cn-1",
+            "CreditNoteNumber": "CN-001",
+            "CreditNoteDate": "2026-03-05Z",
+            "Status": "AUTHORISED",
+            "Total": 120.0,
+            "Tax": 20.0,
+            "Lines": (
+                {"SKU": "SKU-A", "Name": "Item A", "Quantity": 1, "Price": 100.0, "Tax": 20.0, "UnknownField": 99},
+            ),
+        };
+        hash<auto> res1 = Cin7CoreDataProvider::Cin7CoreDataProviderBase::getCreditNote(
+            note_explicit, "sale-1", "Acme Corp");
+        assertEq("cn-1", res1.ID);
+        assertEq("sale-1", res1.SaleID);
+        assertEq("CN-001", res1.CreditNoteNumber);
+        assertEq("Acme Corp", res1.Customer);
+        assertEq(20.0, res1.TotalTax);
+        assertEq(1, res1.Lines.size());
+        assertEq("SKU-A", res1.Lines[0].SKU);
+        assertFalse(res1.Lines[0].hasKey("UnknownField"));
+
+        # Without top-level Tax, sums Taxes from Lines and AdditionalCharges (rounded to 4 decimals)
+        hash<auto> note_computed = {
+            "TaskID": "cn-2",
+            "CreditNoteNumber": "CN-002",
+            "Status": "DRAFT",
+            "Total": 55.3456,
+            "Lines": ({"SKU": "SKU-B", "Tax": 3.11111}, {"SKU": "SKU-C", "Tax": 1.22222}),
+            "AdditionalCharges": ({"Description": "Shipping", "Tax": 0.55555},),
+        };
+        hash<auto> res2 = Cin7CoreDataProvider::Cin7CoreDataProviderBase::getCreditNote(note_computed, "sale-2");
+        assertEq(NOTHING, res2.Customer);
+        assertEq(4.8889, res2.TotalTax);
+
+        # No tax anywhere yields NOTHING
+        hash<auto> res3 = Cin7CoreDataProvider::Cin7CoreDataProviderBase::getCreditNote(
+            {"TaskID": "cn-3", "Status": "DRAFT"}, "sale-3");
+        assertEq(NOTHING, res3.TotalTax);
+        assertEq((), res3.Lines);
+    }
+
+    private testGetSaleFromList() {
+        hash<auto> raw = {
+            "SaleID": "sale-42",
+            "OrderNumber": "SO-00042",
+            "ExternalID": "EXT-42",
+            "Status": "ORDERED",
+            "CombinedPickingStatus": "PICKED",
+            "CombinedPackingStatus": "PACKED",
+            "CombinedShippingStatus": "SHIPPED",
+            "CombinedPaymentStatus": "PAID",
+            "CombinedInvoiceStatus": "INVOICED",
+            "CustomerID": "cust-7",
+            "Customer": "Globex",
+            "OrderDate": "2026-04-01Z",
+            "ShipBy": "2026-04-05Z",
+            "CustomerCurrency": "EUR",
+            "PaidAmount": 250.5,
+            "Updated": "2026-04-02T10:00:00Z",
+        };
+        assertEq({
+            "ID": "sale-42",
+            "SaleOrderNumber": "SO-00042",
+            "ExternalID": "EXT-42",
+            "Status": "ORDERED",
+            "CombinedPickingStatus": "PICKED",
+            "CombinedPackingStatus": "PACKED",
+            "CombinedShippingStatus": "SHIPPED",
+            "CombinedPaymentStatus": "PAID",
+            "CombinedInvoiceStatus": "INVOICED",
+            "CustomerID": "cust-7",
+            "CustomerName": "Globex",
+            "Customer": "Globex",
+            "SaleOrderDate": "2026-04-01Z",
+            "ShipBy": "2026-04-05Z",
+            "Currency": "EUR",
+            "Paid": 250.5,
+            "LastModifiedOn": "2026-04-02T10:00:00Z",
+        }, Cin7CoreDataProvider::Cin7CoreDataProviderBase::getSaleFromList(raw));
+
+        hash<auto> empty = Cin7CoreDataProvider::Cin7CoreDataProviderBase::getSaleFromList({});
+        assertEq(NOTHING, empty.ID);
+        assertEq(NOTHING, empty.SaleOrderNumber);
+        assertEq(NOTHING, empty.CustomerName);
+    }
+
+    private testGetSale() {
+        hash<auto> sale = {
+            "ID": "sale-100",
+            "Customer": "Initech",
+            "CustomerCurrency": "USD",
+            "TaxCalculation": "Inclusive",
+            "Order": {
+                "SaleOrderNumber": "SO-100",
+                "Total": 110.0,
+                "TotalBeforeTax": 100.0,
+                "Tax": 10.0,
+                "Lines": ({"SKU": "W-1", "Quantity": 1},),
+            },
+            "Fulfilments": (
+                {
+                    "TaskID": "ful-100",
+                    "FulFilmentStatus": "FULFILLED",
+                    "Pack": {"Lines": ({"SKU": "W-1", "Location": "Main"},)},
+                    "Ship": {"Lines": ({"Carrier": "UPS", "TrackingNumber": "TRK-100", "ShipmentDate": "2026-05-01Z"},)},
+                },
+            ),
+            "Invoices": (
+                {"TaskID": "inv-100", "InvoiceNumber": "INV-100", "Status": "AUTHORISED", "Total": 110.0, "Paid": 50.0, "Tax": 10.0},
+            ),
+            "CreditNotes": (
+                {"TaskID": "cn-100", "CreditNoteNumber": "CN-100", "Status": "AUTHORISED", "Total": 10.0, "Tax": 1.0},
+            ),
+        };
+        hash<auto> res = Cin7CoreDataProvider::Cin7CoreDataProviderBase::getSale(sale);
+        assertEq("SO-100", res.SaleOrderNumber);
+        assertEq("Initech", res.CustomerName);
+        assertEq("USD", res.Currency);
+        assertTrue(res.TaxInclusive);
+        assertEq(110.0, res.Total);
+        assertEq(100.0, res.TotalBeforeTax);
+        assertEq(10.0, res.TaxTotal);
+        assertEq(1, res.Lines.size());
+        assertEq("UPS", res.Fulfilments[0].Carrier);
+        assertEq("TRK-100", res.Fulfilments[0].TrackingNumber);
+        assertEq(60.0, res.Invoices[0].Balance);
+        assertEq("CN-100", res.CreditNotes[0].CreditNoteNumber);
+
+        # Explicit order argument overrides sale.Order; Exclusive tax -> TaxInclusive False
+        hash<auto> res_override = Cin7CoreDataProvider::Cin7CoreDataProviderBase::getSale(
+            {"ID": "sale-101", "Customer": "Umbrella", "TaxCalculation": "Exclusive"},
+            {"SaleOrderNumber": "SO-OVERRIDE", "Total": 50.0, "TotalBeforeTax": 45.0, "Tax": 5.0});
+        assertEq("SO-OVERRIDE", res_override.SaleOrderNumber);
+        assertFalse(res_override.TaxInclusive);
+        assertEq(50.0, res_override.Total);
+
+        # Omitted TaxCalculation omits TaxInclusive key
+        hash<auto> res_minimal = Cin7CoreDataProvider::Cin7CoreDataProviderBase::getSale({"ID": "sale-102"});
+        assertFalse(res_minimal.hasKey("TaxInclusive"));
+        assertFalse(res_minimal.hasKey("CustomerName"));
+    }
+
+    private testGetStockAdjustment() {
+        hash<auto> adj = {
+            "TaskID": "adj-1",
+            "StocktakeNumber": "SA-001",
+            "Status": "COMPLETED",
+            "EffectiveDate": "2026-06-01Z",
+            "Account": "200",
+            "Comment": "Cycle count",
+            "Reference": "REF-1",
+            "ExistingStockLines": (
+                {"SKU": "EX-1", "ProductName": "Existing Item", "BatchSN": "B-1", "Adjustment": -3, "Location": "WH-1"},
+            ),
+            "NewStockLines": (
+                {"SKU": "NW-1", "ProductName": "New Item", "Quantity": 10, "Location": "WH-2"},
+            ),
+            "Lines": (
+                {"SKU": "LN-1", "ProductName": "Zero Qty Item", "Quantity": 0, "Adjustment": 5, "Location": "WH-3"},
+            ),
+        };
+        hash<auto> res = Cin7CoreDataProvider::Cin7CoreDataProviderBase::getStockAdjustment(adj);
+        assertEq("adj-1", res.TaskID);
+        assertEq("SA-001", res.AdjustmentNumber);
+        assertEq("COMPLETED", res.Status);
+        assertEq("2026-06-01Z", res.AdjustmentDate);
+        assertEq("WH-1", res.Location);
+        assertEq("200", res.Account);
+        assertEq("Cycle count", res.Reason);
+        assertEq("REF-1", res.Reference);
+        assertEq(3, res.Lines.size());
+        assertEq("Existing Item", res.Lines[0].Name);
+        assertEq("B-1", res.Lines[0].Batch);
+        assertEq(-3, res.Lines[0].Quantity);
+        assertEq("New Item", res.Lines[1].Name);
+        assertEq(10, res.Lines[1].Quantity);
+        assertFalse(res.Lines[1].hasKey("Batch"));
+        # Explicit Quantity: 0 must not fall back to Adjustment
+        assertEq(0, res.Lines[2].Quantity);
+
+        # Empty stock adjustment has empty Lines and NOTHING Location
+        hash<auto> empty = Cin7CoreDataProvider::Cin7CoreDataProviderBase::getStockAdjustment({"TaskID": "adj-empty"});
+        assertEq((), empty.Lines);
+        assertEq(NOTHING, empty.Location);
+    }
+
+    private testGetAssembly() {
+        hash<auto> asm = {
+            "TaskID": "asm-1",
+            "AssemblyNumber": "ASM-001",
+            "Status": "COMPLETED",
+            "Location": "Factory-1",
+            "Date": "2026-07-01Z",
+            "CompletionDate": "2026-07-02Z",
+            "WIPDate": "2026-07-03Z",
+            "ProductID": "prod-fg",
+            "ProductCode": "FG-001",
+            "ProductName": "Finished Widget",
+            "Quantity": 10,
+            "UnitCost": 12.5,
+            "Notes": "Batch run",
+            "OrderLines": (
+                {"ProductID": "p-1", "ProductCode": "COMP-1", "Name": "Bolt", "Quantity": 20, "WastageQuantity": 1},
+                {"ProductID": "p-2", "ProductCode": "COMP-2", "Name": "Nut", "Quantity": 20, "WastageQuantity": 0},
+            ),
+        };
+        hash<auto> res = Cin7CoreDataProvider::Cin7CoreFindAssemblyDataProvider::getAssembly(asm);
+        assertEq("asm-1", res.TaskID);
+        assertEq("ASM-001", res.AssemblyNumber);
+        assertEq("COMPLETED", res.Status);
+        assertEq("Factory-1", res.Location);
+        assertEq("2026-07-01Z", res.AssemblyDate);
+        assertEq({
+            "ProductID": "prod-fg",
+            "SKU": "FG-001",
+            "Name": "Finished Widget",
+            "Quantity": 10,
+            "UnitCost": 12.5,
+        }, res.FinishedGood);
+        assertEq((
+            {"ProductID": "p-1", "SKU": "COMP-1", "Name": "Bolt", "Quantity": 20, "Wastage": 1},
+            {"ProductID": "p-2", "SKU": "COMP-2", "Name": "Nut", "Quantity": 20, "Wastage": 0},
+        ), res.Components);
+        assertEq(10, res.Quantity);
+        assertEq("Batch run", res.Memo);
+
+        # AssemblyDate fallback chain: CompletionDate -> WIPDate -> NOTHING
+        assertEq("2026-07-02Z", Cin7CoreDataProvider::Cin7CoreFindAssemblyDataProvider::getAssembly(
+            {"TaskID": "asm-2", "CompletionDate": "2026-07-02Z", "WIPDate": "2026-07-03Z"}).AssemblyDate);
+        assertEq("2026-07-03Z", Cin7CoreDataProvider::Cin7CoreFindAssemblyDataProvider::getAssembly(
+            {"TaskID": "asm-3", "WIPDate": "2026-07-03Z"}).AssemblyDate);
+        hash<auto> minimal = Cin7CoreDataProvider::Cin7CoreFindAssemblyDataProvider::getAssembly({"TaskID": "asm-4"});
+        assertEq(NOTHING, minimal.AssemblyDate);
+        assertEq((), minimal.Components);
+    }
+
+    private testWatchProviders() {
+        Cin7CoreRestClient::Cin7CoreRestClientIo client({"url": "http://example.invalid"});
+
+        # Cin7CoreCustomerUpdatedWatchDataProvider
+        Cin7CoreDataProvider::Cin7CoreCustomerUpdatedWatchDataProvider cust_w(client);
+        assertEq("cust-1", cust_w.getRecordId({"ID": "cust-1"}));
+        assertEq("", cust_w.getRecordId({}));
+        assertEq("Cin7CoreCustomerDataType", cust_w.getEventDataType().className());
+
+        # Cin7CoreSupplierUpdatedWatchDataProvider
+        Cin7CoreDataProvider::Cin7CoreSupplierUpdatedWatchDataProvider supp_w(client);
+        assertEq("supp-1", supp_w.getRecordId({"ID": "supp-1"}));
+        assertEq("", supp_w.getRecordId({}));
+        assertEq("Cin7CoreSupplierDataType", supp_w.getEventDataType().className());
+
+        # Cin7CoreSaleVoidedWatchDataProvider
+        Cin7CoreDataProvider::Cin7CoreSaleVoidedWatchDataProvider void_w(client);
+        assertEq("sale-v1", void_w.getRecordId({"SaleID": "sale-v1"}));
+        assertEq("", void_w.getRecordId({"ID": "ignored"}));
+        assertEq("Cin7CoreSaleDataType", void_w.getEventDataType().className());
+
+        # Cin7CoreSaleWatchDataProviderBase::getRecordId (direct subclass + real concrete subclasses)
+        StubCin7CoreSaleWatch base_sale_w(client);
+        assertEq("sale-b1", base_sale_w.getRecordId({"SaleID": "sale-b1"}));
+        assertEq("", base_sale_w.getRecordId({}));
+
+        Cin7CoreDataProvider::Cin7CoreNewPaymentWatchDataProvider pay_w(client);
+        assertEq("sale-p1", pay_w.getRecordId({"SaleID": "sale-p1"}));
+        assertEq("Cin7CoreSalePaymentDataType", pay_w.getEventDataType().className());
+
+        Cin7CoreDataProvider::Cin7CoreNewSaleCreditNoteWatchDataProvider cn_w(client);
+        assertEq("sale-cn1", cn_w.getRecordId({"SaleID": "sale-cn1"}));
+        assertEq("Cin7CoreCreditNoteDataType", cn_w.getEventDataType().className());
+
+        Cin7CoreDataProvider::Cin7CoreNewSaleInvoiceWatchDataProvider inv_w(client);
+        assertEq("sale-inv1", inv_w.getRecordId({"SaleID": "sale-inv1"}));
+        assertEq("Cin7CoreInvoiceDataType", inv_w.getEventDataType().className());
+
+        Cin7CoreDataProvider::Cin7CoreSaleTrackingWatchDataProvider trk_w(client);
+        assertEq("sale-trk1", trk_w.getRecordId({"SaleID": "sale-trk1"}));
+        assertEq("Cin7CoreFulfilmentDataType", trk_w.getEventDataType().className());
+
+        # Cin7CoreStockLevelUpdateWatchDataProvider: deterministic 20-char digest over 5 composite keys
+        Cin7CoreDataProvider::Cin7CoreStockLevelUpdateWatchDataProvider stock_w(client);
+        assertEq("Cin7CoreProductAvailabilityDataType", stock_w.getEventDataType().className());
+        hash<auto> stock_rec = {
+            "ID": "prod-1",
+            "Location": "Main",
+            "Bin": "A1",
+            "Batch": "B1",
+            "ExpiryDate": "2027-12-31",
+            "OnHand": 10,
+        };
+        string digest1 = stock_w.getRecordId(stock_rec);
+        assertEq(20, digest1.size());
+        # Changing non-key fields (OnHand) does not alter the record ID
+        assertEq(digest1, stock_w.getRecordId(stock_rec + {"OnHand": 99}));
+        # Changing any of the 5 key fields alters the record ID
+        assertNeq(digest1, stock_w.getRecordId(stock_rec + {"ID": "prod-2"}));
+        assertNeq(digest1, stock_w.getRecordId(stock_rec + {"Location": "Secondary"}));
+        assertNeq(digest1, stock_w.getRecordId(stock_rec + {"Bin": "B2"}));
+        assertNeq(digest1, stock_w.getRecordId(stock_rec + {"Batch": "B2"}));
+        assertNeq(digest1, stock_w.getRecordId(stock_rec + {"ExpiryDate": "2028-01-01"}));
+    }
+}

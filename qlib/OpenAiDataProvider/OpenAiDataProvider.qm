@@ -30,9 +30,9 @@
 # strict argument handling
 # enable all warnings
 
-%requires(reexport) DataProvider >= 3.76
+%requires(reexport) DataProvider >= 3.81
 %requires(reexport) OpenAiRestClient
-%requires RestClientIo >= 1.43
+%requires RestClientIo >= 1.49
 # Mime 1.10 refuses a form-data part name, filename or content type with a line break (qore#9094)
 %requires Mime >= 1.10
 %requires FileLocationHandler
@@ -697,7 +697,7 @@ if (result.tool_calls) {
             {
                 "function_call_output": {
                     "call_id": call.call_id,
-                    "output": "{\"answer\":5}",
+                    "output": '{"answer":5}',
                 },
             },
         ),
@@ -705,9 +705,9 @@ if (result.tool_calls) {
 }
 
 # Convenience helpers for downstream use:
-list<hash<auto>> tool_calls = result.tool_calls;
-list<hash<auto>> tool_results = result.tool_results;
-string text = result.output_text;
+*list<hash<auto>> tool_calls = result.tool_calls;
+*list<hash<auto>> tool_results = result.tool_results;
+*string text = result.output_text;
     @endcode
 
     @section openaidataprovider_context_store Conversation Context Store

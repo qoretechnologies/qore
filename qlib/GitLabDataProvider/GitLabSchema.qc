@@ -69,7 +69,7 @@ public hashdecl GitLabSchemaProvenanceInfo {
 /** The schema is pruned to the exported operations and the transitive closure of everything they
     reference.  That is not only a size reduction: the full upstream document is 5.6 MiB describing 1458
     paths and 1987 operations, and parsing it takes several seconds, which is not a cost worth paying on
-    every data provider construction for an application exposing 68 of them.
+    every data provider construction when only 68 operations feed the generated actions.
 
     Only 80 of 1279 component schemas survive pruning - a much sharper reduction than Paddle's or Stripe's,
     because GitLab's description inlines most response shapes rather than referencing shared entity types.

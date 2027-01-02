@@ -130,7 +130,8 @@ public class UnbounceDataProviderBase inherits DataProvider::AbstractDataProvide
         @param params optional query parameters
         @return the response body
 
-        @throw UNBOUNCE-API-ERROR if the response indicates an error
+        @throw REST-RESPONSE-ERROR if the response indicates an error (rethrows the underlying REST client
+        exception with an enriched description)
     */
     hash<auto> doGet(string path, *hash<auto> params) {
         string url = path;
@@ -145,7 +146,8 @@ public class UnbounceDataProviderBase inherits DataProvider::AbstractDataProvide
         @param body the request body
         @return the response body
 
-        @throw UNBOUNCE-API-ERROR if the response indicates an error
+        @throw REST-RESPONSE-ERROR if the response indicates an error (rethrows the underlying REST client
+        exception with an enriched description)
     */
     hash<auto> doPost(string path, *hash<auto> body) {
         return doRestRequest("POST", path, body);
@@ -155,18 +157,29 @@ public class UnbounceDataProviderBase inherits DataProvider::AbstractDataProvide
     /** @param path the API path
         @return the response body
 
-        @throw UNBOUNCE-API-ERROR if the response indicates an error
+        @throw REST-RESPONSE-ERROR if the response indicates an error (rethrows the underlying REST client
+        exception with an enriched description)
     */
     hash<auto> doDelete(string path) {
         return doRestRequest("DELETE", path);
     }
 
-    #! Fetches all pages from a GET endpoint using offset-based pagination
+    #! Fetches pages from a GET endpoint using offset-based pagination
     /** @param path the API path
         @param result_key the key in the response containing the result list
         @param params optional query parameters
-        @param limit optional maximum number of results to return
-        @return a list of all result records
+        @param limit optional maximum number of results to return when \a where_cond is not given (also caps the page
+        size; \c 0 returns an empty list immediately)
+        @param where_cond optional local filter condition; when given, pages are fetched until at least the target
+        match count from \a search_options is met and whole fetched pages (including non-matching records) are returned
+        for caller-side filtering
+        @param search_options optional search options (such as \c limit and \c offset) used with \a where_cond to
+        compute the target matching-record count
+        @return a list of fetched records: sliced to at most \a limit when \a where_cond is not given, or whole
+        fetched pages (including non-matching records) through the page reaching the target match count when
+        \a where_cond is given
+
+        @throw PAGINATION-ERROR if the API returns an empty page while \c metadata.total_count exceeds collected records
 
         @note When the Unbounce API response does not include \c metadata.total_count, no continuation
         flag or total is provided by the service, so a short page (\c size < \c page_size) is treated
@@ -238,7 +251,9 @@ public class UnbounceDataProviderBase inherits DataProvider::AbstractDataProvide
         @param body optional request body
         @return the response body hash
 
-        @throw UNBOUNCE-API-ERROR if the response indicates an error
+        @throw UNBOUNCE-ERROR if the HTTP method is unsupported
+        @throw REST-RESPONSE-ERROR if the response indicates an error (rethrows the underlying REST client
+        exception with an enriched description)
     */
     private hash<auto> doRestRequest(string method, string path, auto body = NOTHING) {
         int retries = 0;
@@ -522,7 +537,7 @@ public class UnbounceDataProviderBase inherits DataProvider::AbstractDataProvide
         if (!r) {
             return False;
         }
-        return r.updateToken(info.token_type, info.token, info.refresh_token, info.token_expiry);
+        return r.updateToken(info.token_type, info.token, info.refresh_token, info.token_expiry, True);
     }
 }
 

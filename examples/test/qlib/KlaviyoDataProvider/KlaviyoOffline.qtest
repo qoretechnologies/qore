@@ -1,0 +1,99 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+%modern
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+%requires DataProvider
+%requires KlaviyoDataProvider
+%exec-class KlaviyoOfflineTest
+
+class KlaviyoOfflineTest inherits QUnit::Test {
+    constructor() : QUnit::Test("KlaviyoOffline", "1.0", \ARGV) {
+        addTestCase("filter round trips and malformed terms", \filters());
+        addTestCase("UTC instants, list rendering and query encoding", \rendering());
+        addTestCase("hand-written action dispatch and descriptions", \actions());
+        addTestCase("distinct request fields", \requests());
+        addTestCase("SMS consent and choices", \sms());
+        set_return_value(main());
+    }
+
+    filters() {
+        hash<auto> spec = {
+            "tags": {"operator": "any", "wire_field": "label", "list": True},
+            "live": {"operator": "equals", "wire_field": "active", "bool": True},
+            "title": {"operator": "equals", "wire_field": "name"},
+        };
+        assertEq(NOTHING, KlaviyoCodecs::buildFilter(NOTHING, spec));
+        assertEq(NOTHING, KlaviyoCodecs::buildFilter("bad", spec));
+        assertEq(NOTHING, KlaviyoCodecs::buildFilter({"tags": ("",), "title": ""}, spec));
+        assertEq("any(label,[\"one\"])", KlaviyoCodecs::buildFilter({"tags": "one"}, spec));
+        assertEq({"tags": ("one",)}, KlaviyoCodecs::parseFilter("any(label,\"one\")", spec));
+        hash<auto> input = {"tags": ("x,y", "a(b)"), "live": False, "title": "a\"b,c"};
+        string wire = "any(label,[\"x,y\",\"a(b)\"]),equals(active,false),equals(name,\"a\\\"b,c\")";
+        assertEq(wire, KlaviyoCodecs::buildFilter(input, spec));
+        assertEq(input, KlaviyoCodecs::parseFilter(wire, spec));
+        assertEq(NOTHING, KlaviyoCodecs::parseFilter(NOTHING, spec));
+        foreach string bad in ("not-a-predicate", "equals(name)", "equals(other,1)",
+                "equals(name,\"first\"),equals(other,2)") {
+            assertThrows("KLAVIYO-FILTER-ERROR", sub () { KlaviyoCodecs::parseFilter(bad, spec); });
+        }
+    }
+
+    rendering() {
+        date instant = 2025-03-01T01:02:03.456+02:00;
+        string utc = "2025-02-28T23:02:03Z";
+        assertEq(utc, KlaviyoRecordTables::renderDate(instant));
+        assertEq(utc, KlaviyoWriteUtil::toIso8601(instant));
+        assertEq("\"" + utc + "\"", KlaviyoRecordTables::renderValue(instant, "created"));
+        assertEq("[\"" + utc + "\",[0,false],\"a\\\"b\"]",
+            KlaviyoRecordTables::renderValue((instant, (0, False), "a\"b"), "created"));
+        assertEq("[]", KlaviyoRecordTables::renderValue((), "created"));
+        assertEq("", KlaviyoWatchDataProviderBase::buildQueryString({}));
+        assertEq("a%20b=x%26y%3D%2B&n=2", KlaviyoWatchDataProviderBase::buildQueryString({"a b": "x&y=+", "n": 2}));
+    }
+
+    actions() {
+        hash<string, string> expected = {
+            "create_event": "Creates a new event",
+            "subscribe_profile": "Subscribes a profile to marketing channels",
+            "unsubscribe_profile": "Unsubscribes a profile from marketing channels",
+            "add_profile_to_list": "Adds an existing profile to a list",
+            "remove_profile_from_list": "Removes a profile from a list",
+        };
+        foreach string name in (keys expected) {
+            AbstractDataProvider p = KlaviyoDataProvider::getHandWrittenProvider(name);
+            assertEq(name, p.getName());
+            assertEq(expected{name}, p.getShortDesc(), name);
+        }
+        assertEq(NOTHING, KlaviyoDataProvider::getHandWrittenProvider("not_an_action"));
+    }
+
+    requests() {
+        auto event = KlaviyoCreateEventDataProvider::buildRequestType().getFields();
+        auto subscribe = KlaviyoSubscribeProfileDataProvider::buildRequestType().getFields();
+        auto unsubscribe = KlaviyoUnsubscribeProfileDataProvider::buildRequestType().getFields();
+        assertEq(("metric", "profile", "email", "time", "value", "customId", "customProperties"), keys event);
+        assertEq("string", event.metric.getType().getName());
+        assertEq(("consentToSubscribeToChannel", "profileId", "email", "phoneNumber", "smsSubscriptionType",
+            "list"), keys subscribe);
+        assertEq(("email", "phoneNumber", "smsSubscriptionType"), keys unsubscribe);
+        assertEq("*string", subscribe.smsSubscriptionType.getType().getName());
+        assertEq("*string", unsubscribe.smsSubscriptionType.getType().getName());
+    }
+
+    sms() {
+        hash<auto> yes = {"consent": "SUBSCRIBED"};
+        hash<auto> no = {"consent": "UNSUBSCRIBED"};
+        assertEq({"marketing": yes}, KlaviyoWriteUtil::getSmsConsent(NOTHING, "SUBSCRIBED"));
+        assertEq({"marketing": no}, KlaviyoWriteUtil::getSmsConsent("marketing", "UNSUBSCRIBED"));
+        assertEq({"transactional": yes}, KlaviyoWriteUtil::getSmsConsent("transactional", "SUBSCRIBED"));
+        assertEq({"marketing": no, "transactional": no}, KlaviyoWriteUtil::getSmsConsent("both", "UNSUBSCRIBED"));
+        assertThrows("KLAVIYO-ACTION-ERROR", \KlaviyoWriteUtil::getSmsConsent(), ("unknown", "SUBSCRIBED"));
+        auto field = KlaviyoWriteUtil::getSmsTypeField("Select a channel");
+        assertEq("smsSubscriptionType", field.name);
+        assertEq("Select a channel", field.desc);
+        assertEq(("marketing", "transactional", "both"), (map $1.value, field.attr.allowed_values));
+    }
+}

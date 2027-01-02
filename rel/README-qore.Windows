@@ -1,3 +1,8 @@
+Historical instructions for native Windows packages before Qore 3.0
+
+For Qore 3.0, use Linux packages inside WSL 2. See README-WINDOWS in the
+source tree. The instructions below apply only to the old Windows ZIP.
+
 Qore for Windows
 
 homepage: http://www.qore.org

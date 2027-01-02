@@ -63,6 +63,11 @@ public class SwaggerDataProviderCommon inherits DataProvider::AbstractDataProvid
 
         @throw SANDBOX-OBJECT-ACCESS-ERROR the calling code is sandboxed, or acts for sandboxed code, and does not own
         the data provider (see @ref sandbox_object_ownership; qore#9686)
+        @throw SHARED-OBJECT-ERROR the provider is shared (see @ref Qore::SandboxManager::shareObject()
+        "SandboxManager::shareObject()"), and the caller may not change it
+
+        @note The client is not compared with the mark of a sign-in: a provider that has one gets only a client of the
+        same sign-in (see @ref DataProvider::AbstractDataProvider::setConnectionSignIn()).
     */
     setRestClient(RestClient::AbstractRestClient rest) {
         SandboxManager::checkObjectOwnedByCaller(self, "change the REST client of");
@@ -74,7 +79,8 @@ public class SwaggerDataProviderCommon inherits DataProvider::AbstractDataProvid
     }
 
     private bool updateConnectionTokenImpl(hash<DataProvider::ConnectionTokenInfo> info) {
-        return rest ? rest.updateToken(info.token_type, info.token, info.refresh_token, info.token_expiry) : False;
+        return rest
+            ? rest.updateToken(info.token_type, info.token, info.refresh_token, info.token_expiry, True) : False;
     }
 }
 }

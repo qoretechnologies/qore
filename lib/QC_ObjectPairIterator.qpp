@@ -1,5 +1,5 @@
 /* -*- mode: c++; indent-tabs-mode: nil -*- */
-/** @file QC_ObjectIterator.qpp ObjectIterator class definition */
+/** @file QC_ObjectPairIterator.qpp ObjectPairIterator class definition */
 /*
     Qore Programming Language
 
@@ -33,9 +33,9 @@
 
 extern QoreClass* QC_OBJECTITERATOR;
 
-//! This class an iterator class for objects
+//! This class is an iterator class for objects
 /** Call ObjectPairIterator::next() to iterate through the object; do not use the iterator if ObjectPairIterator::next() returns @ref False.
-    A object can be iterated in reverse order by calling ObjectPairIterator::prev() instead of ObjectPairIterator::next()
+    An object can be iterated in reverse order by calling ObjectPairIterator::prev() instead of ObjectPairIterator::next()
 
     @par Example: ObjectPairIterator basic usage
     @code{.py}
@@ -113,7 +113,7 @@ ObjectPairIterator::copy() {
 
     @par Example:
     @code{.py}
-map printf("%s: %y\n", $1.key, $1.value), object.pairIterator();
+map printf("%s: %y\n", $1.key, $1.value), obj.pairIterator();
     @endcode
 
     @throw ITERATOR-ERROR the iterator is not pointing at a valid element

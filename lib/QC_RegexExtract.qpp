@@ -123,6 +123,8 @@ RegexExtract r_global("(\\d+)", RE_Global);
     @endcode
 
     @throw ENCODING-CONVERSION-ERROR the string could not be converted to UTF-8
+    @throw INVALID-ENCODING the subject string is not valid in its encoding (see
+    @ref Qore::<string>::isEncodingValid() "<string>::isEncodingValid()")
  */
 *list<*string> RegexExtract::extractGroups(string subject) [flags=RET_VALUE_ONLY,NAMED_ARGS] {
     return r->extract(subject, xsink);
@@ -141,6 +143,8 @@ if (r.match("123-456")) {
     @endcode
 
     @throw ENCODING-CONVERSION-ERROR the string could not be converted to UTF-8
+    @throw INVALID-ENCODING the subject string is not valid in its encoding (see
+    @ref Qore::<string>::isEncodingValid() "<string>::isEncodingValid()")
  */
 bool RegexExtract::match(string subject) [flags=RET_VALUE_ONLY,NAMED_ARGS] {
     return r->match(subject, xsink);
@@ -185,6 +189,8 @@ int n = r.count("abc 123 def 456"); # returns 2
 
     @throw ENCODING-CONVERSION-ERROR this exception could be thrown if the string arguments have different
     @ref character_encoding "character encodings" and an error occurs during encoding conversion
+    @throw INVALID-ENCODING the subject string is not valid in its encoding (see
+    @ref Qore::<string>::isEncodingValid() "<string>::isEncodingValid()")
 
     @since %Qore 3.0
 */
@@ -213,6 +219,8 @@ auto h = r.extractNamedGroups("2026-04-08");
 
     @throw ENCODING-CONVERSION-ERROR this exception could be thrown if the string arguments have different
     @ref character_encoding "character encodings" and an error occurs during encoding conversion
+    @throw INVALID-ENCODING the subject string is not valid in its encoding (see
+    @ref Qore::<string>::isEncodingValid() "<string>::isEncodingValid()")
 
     @since %Qore 3.0
 */
@@ -239,6 +247,8 @@ RegexExtract r("(\\d+)", RE_Global);
 
     @throw ENCODING-CONVERSION-ERROR this exception could be thrown if the string arguments have different
     @ref character_encoding "character encodings" and an error occurs during encoding conversion
+    @throw INVALID-ENCODING the subject string is not valid in its encoding (see
+    @ref Qore::<string>::isEncodingValid() "<string>::isEncodingValid()")
 
     @since %Qore 3.0
 */

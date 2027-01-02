@@ -730,7 +730,11 @@ DLLLOCAL inline bool qore_conversion_code_refused() {
 */
 class QoreConversionCodeScope {
 public:
-    DLLLOCAL QoreConversionCodeScope() : prev(qore_conversion_probe) {
+    //! with \a active false, the scope changes nothing
+    /** A flag, not a std::optional around the scope: an optimizing compiler can test a member of an optional that holds
+        nothing before the flag of the optional, which has no effect, but which valgrind reports at each call
+    */
+    DLLLOCAL explicit QoreConversionCodeScope(bool active = true) : prev(active ? qore_conversion_probe : nullptr) {
         if (prev) [[unlikely]] {
             suspend();
         }

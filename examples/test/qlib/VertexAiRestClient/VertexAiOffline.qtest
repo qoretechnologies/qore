@@ -1,0 +1,29 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright (C) 2026 Qore Technologies, s.r.o. MIT License - see COPYING.
+
+%modern
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+%requires ../../LiveProviderTest.qm
+%requires VertexAiRestClient
+%exec-class VertexAiOfflineTest
+
+public class VertexAiOfflineTest inherits QUnit::Test {
+    constructor() : Test("VertexAi offline helpers", "1.0") {
+        addTestCase("modelLocations", \modelLocations());
+        set_return_value(main());
+    }
+
+    private modelLocations() {
+        hash<string, string> locations = {"alpha": "eu", "models/beta": "us", "models/alpha": "us"};
+        checkModelLocation({}, "alpha", "global");
+        checkModelLocation(locations, "unlisted", "global");
+        checkModelLocation(locations, "models/beta", "us");
+        assertThrows("VERTEX-AI-CONFIG-ERROR", \checkModelLocation(), (locations, "models/beta", "eu"));
+        foreach string model in ("alpha", "models/alpha", "publishers/google/models/alpha") {
+            checkModelLocation(locations, model, "eu");
+            assertThrows("VERTEX-AI-CONFIG-ERROR", \checkModelLocation(), (locations, model, "us"));
+        }
+    }
+}

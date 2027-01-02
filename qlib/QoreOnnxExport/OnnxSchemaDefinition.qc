@@ -21,7 +21,7 @@
     DEALINGS IN THE SOFTWARE.
 */
 
-#! @see OnnxSchema
+#! @see getOnnxSchema()
 public namespace QoreOnnxExport {
 
 #! ONNX protobuf schema definition (minimal subset for model export)

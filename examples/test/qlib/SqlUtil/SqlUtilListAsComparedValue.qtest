@@ -752,8 +752,17 @@ class SqlUtilListAsComparedValueTest inherits QUnit::Test {
         # lists in a list, with one row and with two, match in neither
         foreach list<auto> l in (((("x", "y"),), (("x", "y"), ("z", "w")))) {
             assertThrows("WHERE-ERROR", "column \"names\"", sub () { t.find({"id": 1, "names": l}); });
-            assertThrows("DBI:PGSQL:ARRAY-ERROR", ids, {"names": l});
-            assertThrows("DBI:PGSQL:ARRAY-ERROR", ids, {"names": op_eq(l)});
+            foreach auto cond in ((l, op_eq(l))) {
+                # the driver binds an array with two dimensions, which is not equal to one with one dimension; drivers
+                # that bind only one dimension refuse the value
+                list<auto> found = ();
+                try {
+                    found = ids({"names": cond});
+                } catch (hash<ExceptionInfo> ex) {
+                    assertEq("DBI:PGSQL:ARRAY-ERROR", ex.err);
+                }
+                assertEq((), found, "a list in a list");
+            }
         }
         assertEq((2, 3), ids({"names": op_ne((("x", "y"),))}), "op_ne() with a list in a list");
         assertEq((2,), ids({"names": op_ne((("x", "y"),)), "b": 3}), "op_ne() and another value");

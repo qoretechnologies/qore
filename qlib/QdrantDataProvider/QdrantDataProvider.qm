@@ -339,7 +339,7 @@ module QdrantDataProvider {
     </div>
     @endhtmlonly
 
-    The %QdrantDataProvider module provides a \c dataproviderintro "data provider" API for Qdrant vector database
+    The %QdrantDataProvider module provides a data provider API for Qdrant vector database
     instances.  It provides a comprehensive API for collection management, point operations (vector CRUD), similarity
     search, and cluster administration.
 
@@ -388,7 +388,7 @@ module QdrantDataProvider {
       @ref QdrantDataProvider::QdrantServiceMetricsDataProvider "metrics",
       @ref QdrantDataProvider::QdrantServiceIssuesDataProvider "issues"}</tt></b>
     - tables: <b><tt>tables/{collection-name}</tt></b> — record-based access to Qdrant collections providing
-      DPAT_FIND vector similarity search with record streaming (see
+      DPAT_FIND vector similarity search with an iterator over the returned points (see
       @ref QdrantDataProvider::QdrantCollectionTableDataProvider)
 
     @section qdrantdataprovider_factory Qdrant Data Provider Factory

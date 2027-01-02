@@ -304,7 +304,8 @@ public class YamlRpcClient inherits Qore::HTTPClient {
     #! makes a call to the YAML-RPC server using the second argument as the list of arguments to send
     /** @param method the remote method to call
         @param args the argument(s) to the call
-        @return the value returned from the server; if an error response is returned, an exception is raised
+        @return the parsed YAML response body, including any error data in that body
+        @throw YAML-PARSER-ERROR if the response body is malformed YAML
     */
     auto callArgs(string method, auto args) {
         @assert(method);
@@ -339,7 +340,8 @@ public class YamlRpcClient inherits Qore::HTTPClient {
     /** @param info a reference to a hash with technical information about the call
         @param method the remote method to call
         @param args the argument(s) to the call
-        @return the value returned from the server; if an error response is returned, an exception is raised
+        @return the parsed YAML response body, including any error data in that body
+        @throw YAML-PARSER-ERROR if the response body is malformed YAML
     */
     auto callArgsWithInfo(reference<auto> info, string method, auto args) {
         # create outgoing message in YamlRpc Call format

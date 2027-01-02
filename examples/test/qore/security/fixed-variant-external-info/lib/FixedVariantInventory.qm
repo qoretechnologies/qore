@@ -76,14 +76,21 @@ public namespace FixedVariantInventory {
         "Socket::resolveAddrInfo(*string, *softstring, softint, softint, softint, softint, timeout)": auto sub () {
             return Socket::resolveAddrInfo("127.0.0.1", "80", AF_INET, AI_NUMERICHOST, SOCK_STREAM, 0, 10s);
         },
+        # not open: a call that is not refused raises an error of its own
+        "Socket::getPeerCredentials()": auto sub () { return SocketObj.getPeerCredentials(); },
         "Program::getTempDir()": auto sub () { return ProgramObj.getTempDir(); },
     };
 
     #! a Program of the module's code, whose method is called
     our Program ProgramObj;
 
+    #! a Socket of the module's code, whose method is called
+    our Socket SocketObj;
+
     #! calls each variant for the calling code: the error of a call that raised one, else "ran"
     public hash<string, string> sub run() {
+        # not in a case: an error here must not count as the refusal of the call
+        SocketObj = new Socket();
         return map {$1.key: try_call($1.value)}, Cases.pairIterator();
     }
 

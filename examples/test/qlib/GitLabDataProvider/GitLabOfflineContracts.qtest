@@ -1,0 +1,36 @@
+#!/usr/bin/env qore
+%modern
+%requires QUnit
+%requires GitLabDataProvider
+%exec-class GitLabOfflineContracts
+
+class GitLabOfflineContracts inherits QUnit::Test {
+    constructor() : Test("GitLab action and watch metadata", "1.0") {
+        addTestCase("action summaries without a client", \testSummaries());
+        addTestCase("watch project selection without polling", \testProject());
+        set_return_value(main());
+    }
+
+    testSummaries() {
+        GitLabCreateCommitDataProvider commit(GitLabSchema::getActionSet());
+        GitLabProjectIdByUrlDataProvider lookup();
+        assertEq("Create a commit in a project", commit.getShortDesc());
+        assertEq("Resolve a GitLab project URL to the project's ID and path", lookup.getShortDesc());
+    }
+
+    testProject() {
+        GitLabNewIssueDataProvider unconfigured();
+        assertEq(NOTHING, unconfigured.getProject());
+        foreach auto project in ("", NOTHING) {
+            GitLabNewCommitDataProvider empty(NOTHING, {"project":project});
+            assertEq(NOTHING, empty.getProject());
+        }
+        GitLabNewMergeRequestDataProvider numeric(NOTHING, {"project":42});
+        assertEq("42", numeric.getProject());
+        GitLabNewIssueDataProvider nested(NOTHING, {"project":"team/subgroup/repo"});
+        assertEq("team/subgroup/repo", nested.getProject());
+        GitLabNewCommitCommentDataProvider padded(NOTHING, {"project":"0012"});
+        assertEq("0012", padded.getProject());
+        assertEq(NOTHING, unconfigured.getProject());
+    }
+}

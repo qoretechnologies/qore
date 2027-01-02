@@ -290,6 +290,8 @@ public class SquareDataProviderBase inherits DataProvider::AbstractDataProvider 
 
     #! Generates a UUID for use as an idempotency key
     /** @return a UUID string
+
+        @throw SQUARE-DEPENDENCY-ERROR if the uuid module is not available
     */
     static string generateIdempotencyKey() {
 %ifdef NoUuid
@@ -303,6 +305,7 @@ public class SquareDataProviderBase inherits DataProvider::AbstractDataProvider 
     /** @param method the HTTP method
         @param path the API path
         @param body optional request body
+        @param replay_safe whether the request is safe to replay on transient failures
         @return the response body hash
 
         Square API responses are flat JSON objects with the result data directly in the body.
@@ -311,6 +314,7 @@ public class SquareDataProviderBase inherits DataProvider::AbstractDataProvider 
         {"errors": [{"category": "...", "code": "...", "detail": "..."}]}
         @endcode
 
+        @throw SQUARE-ERROR if an unsupported HTTP method is requested
         @throw SQUARE-API-ERROR if the response indicates an error
     */
     private hash<auto> doRestRequest(string method, string path, auto body = NOTHING, bool replay_safe = False) {
@@ -748,7 +752,7 @@ public class SquareDataProviderBase inherits DataProvider::AbstractDataProvider 
         if (!r) {
             return False;
         }
-        return r.updateToken(info.token_type, info.token, info.refresh_token, info.token_expiry);
+        return r.updateToken(info.token_type, info.token, info.refresh_token, info.token_expiry, True);
     }
 }
 

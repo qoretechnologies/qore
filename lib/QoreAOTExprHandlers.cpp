@@ -385,7 +385,7 @@ static bool write_expr_func_call(AOTExprWriteCtx& ctx) {
         // inside the current scope — which found `OMQ::substitute_env_vars`
         // (the calling wrapper itself) → infinite recursion, stack
         // overflow (observed live in `qrest -h` → `substitute_env_vars`
-        // / `QorusClientBase.qmod`).  Qualified emission pins the
+        // / `ClientBase.qmod`).  Qualified emission pins the
         // resolution to the same function the parser resolved at
         // compile time.
         const char* deferred_source_function = call->getAOTDeferredSourceFunction();
@@ -1740,7 +1740,7 @@ static QoreValue read_expr_global_varref(AOTExprReadCtx& ctx) {
         // corruption: the slot must exist in the supplied globals[] array, so
         // keep that a hard error.  A "name:"-keyed reference, however, may
         // simply not be registered yet -- globals declared with `our` in the
-        // not-yet-committed target source (e.g. Qorus's `our hash Qorus`) are
+        // not-yet-committed target source (e.g. a global `our hash App`) are
         // not present in the root namespace during sibling .qo
         // cross-resolution, which only builds shells sufficient for the
         // following parseCommit().  Such references are bound when the

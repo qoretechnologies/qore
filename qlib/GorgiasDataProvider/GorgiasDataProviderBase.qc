@@ -144,6 +144,9 @@ public class GorgiasDataProviderBase inherits DataProvider::AbstractDataProvider
     /** @param path the API path
         @param params optional query parameters
         @param limit optional maximum number of results to return
+        @param where_cond optional local filter conditions; when provided, pagination stops once enough matching
+        records have been collected
+        @param search_options optional search options used with \a where_cond to determine the target record count
         @return a list of all result records
     */
     list<hash<auto>> fetchAllPages(string path, *hash<auto> params, *int limit,
@@ -460,7 +463,7 @@ public class GorgiasDataProviderBase inherits DataProvider::AbstractDataProvider
         if (!r) {
             return False;
         }
-        return r.updateToken(info.token_type, info.token, info.refresh_token, info.token_expiry);
+        return r.updateToken(info.token_type, info.token, info.refresh_token, info.token_expiry, True);
     }
 }
 

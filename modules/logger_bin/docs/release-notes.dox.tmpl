@@ -84,4 +84,9 @@
     @ref Qore::DOM_FILESYSTEM "FILESYSTEM" functional domain: code restricted from the file system cannot create an
     appender or change its file (see @ref sandbox_caller_domains;
     <a href="https://github.com/qoretechnologies/qore/issues/6980">issue 6980</a>).
+
+    @ref Qore::Logger::LoggerLevel::getNextLowerLevel() "LoggerLevel::getNextLowerLevel()" and
+    @ref Qore::Logger::LoggerLevel::getNextHigherLevel() "LoggerLevel::getNextHigherLevel()" raise \c LOGGER-ERROR
+    with the level number when the level is not found, and @ref Qore::Logger::Logger::decLevel() "Logger::decLevel()"
+    leaves a custom level unchanged instead of jumping to \c OFF.
 */

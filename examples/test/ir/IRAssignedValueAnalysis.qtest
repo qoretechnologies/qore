@@ -1,0 +1,289 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# test-exec-mode: children - its checks run in child processes that set their own execution modes and in qcc executables
+# Copyright 2026 Qore Technologies, s.r.o.
+
+%modern
+%no-child-restrictions
+
+%prepend-module-path "${SCRIPT_DIR}/../../../qlib"
+%requires QUnit
+%requires FsUtil
+%requires ../TestInterpreter.qm
+%requires ../ExecModeHarness.qm
+
+%exec-class IRAssignedValueAnalysisTest
+
+#! Regression tests for cached per-function QoreIRAssignedValueAnalysis and exit-PHI timing reporting (qore#10101)
+/** Checks that:
+    - guarded hash reads across many sequential loops and long straight-line blocks (exercising the per-function
+      dataflow cache and forward intra-block cursor) produce identical results in AST, IR, JIT, tiered and AOT modes;
+    - negative invalidation cases (unassigned local, delete/remove mid-block, reference-argument clear, closure capture
+      clear, single-branch assignment, try/catch exception entry, zero-trip loop assignment, and zero-tracked-local
+      constant hash literal) never mis-elide guards and match AST results in every mode;
+    - QORE_JIT_TIMING reports excess exit-cleanup PHI operands separately when present.
+*/
+class IRAssignedValueAnalysisTest inherits QUnit::Test {
+    private {
+        string qore_bin;
+        *string qcc_bin;
+        string libqore_dir;
+    }
+
+    constructor() : QUnit::Test("IR assigned-value analysis cache", "1.0", \ARGV) {
+        qore_bin = TestInterpreter::qore_interpreter();
+        qcc_bin = TestInterpreter::qcc_compiler();
+        libqore_dir = ENV.QORE_LIBDIR ?? dirname(qore_bin);
+        addTestCase("invalidation and edge cases match AST in every mode and AOT", \testNegativeAndEdgeCases());
+        addTestCase("many sequential loops and straight-line hash reads match AST and report excess exit PHI operands",
+            \testLoopsAndPhiTiming());
+        addTestCase("assigned-value analysis work scales linearly across loops and within a single basic block",
+            \testLinearWorkScaling());
+        set_return_value(main());
+    }
+
+    private string writeFile(TmpDir tmp, string name, string code) {
+        string path = tmp.path + DirSep + name;
+        File f();
+        f.open2(path, O_CREAT | O_TRUNC | O_WRONLY);
+        f.write(code);
+        f.close();
+        return path;
+    }
+
+    private hash<ExecModeHarness::ModeRunResult> runMode(string path, string mode, *string extra_env) {
+        string env = sprintf("LD_LIBRARY_PATH=%s QORE_LIBDIR=%s QORE_JIT_SYNC_COMPILE=1", libqore_dir, libqore_dir);
+        if (extra_env) {
+            env += " " + extra_env;
+        }
+        hash<ExecModeHarness::ModeRunResult> r = ExecModeHarness::run_command(
+            sprintf("%s %s --exec-mode=%s %s", env, qore_bin, mode, path),
+            NOTHING, ExecModeHarness::TraceEnv);
+        ExecModeHarness::check_loader_warnings(r);
+        assertEq(0, r.rc, sprintf("%s (%s): exit status: %s", basename(path), mode, r.out));
+        return r;
+    }
+
+    testNegativeAndEdgeCases() {
+        TmpDir tmp("qore-ir-assigned-val-");
+        # Build a straight-line function with 120 guarded hash reads in one basic block plus invalidation mid-block
+        string straight = "int sub straightLine(hash<auto> h, int flag) {\n    int s = 0;\n";
+        for (int i = 0; i < 60; ++i) {
+            straight += sprintf("    s += h.a + h.b;\n");
+        }
+        straight += "    delete h;\n";
+        straight += "    int after_del = (h.a === NOTHING ? 1 : 0);\n";
+        straight += "    h = (\"a\": 7, \"b\": 9);\n";
+        for (int i = 0; i < 60; ++i) {
+            straight += sprintf("    s += h.a + h.b;\n");
+        }
+        straight += "    return s * 10 + after_del + flag;\n}\n";
+
+        string code = "%modern
+
+sub clearByRef(reference<*hash<auto>> r) {
+    r = NOTHING;
+}
+
+bool sub testUnassigned() {
+    *hash<auto> h;
+    return h.k === NOTHING;
+}
+
+bool sub testDeleteMidBlock() {
+    *hash<auto> h = (\"k\": 42);
+    int v1 = h.k;
+    delete h;
+    return v1 == 42 && h.k === NOTHING;
+}
+
+bool sub testRemoveMidBlock() {
+    *hash<auto> h = (\"k\": 42);
+    int v1 = h.k;
+    remove h;
+    return v1 == 42 && h.k === NOTHING;
+}
+
+bool sub testRefArgClear() {
+    *hash<auto> h = (\"k\": 42);
+    int v1 = h.k;
+    clearByRef(\\h);
+    return v1 == 42 && h.k === NOTHING;
+}
+
+bool sub testClosureCaptureClear() {
+    *hash<auto> h = (\"k\": 42);
+    code zap = sub () { delete h; };
+    int v1 = h.k;
+    zap();
+    return v1 == 42 && h.k === NOTHING;
+}
+
+bool sub testSingleBranch(bool take) {
+    *hash<auto> h;
+    if (take) {
+        h = (\"k\": 9);
+    }
+    return take ? (h.k == 9) : (h.k === NOTHING);
+}
+
+bool sub testCatchEntry(bool throw_early) {
+    *hash<auto> h;
+    try {
+        if (throw_early) {
+            throw \"ERR\", \"boom\";
+        }
+        h = (\"k\": 5);
+        throw \"ERR\", \"late\";
+    } catch (hash<ExceptionInfo> ex) {
+        return throw_early ? (h.k === NOTHING) : (h.k == 5);
+    }
+    return False;
+}
+
+bool sub testZeroTripLoop(int n) {
+    *hash<auto> h;
+    for (int i = 0; i < n; ++i) {
+        h = (\"k\": i + 1);
+    }
+    return n == 0 ? (h.k === NOTHING) : (h.k == n);
+}
+
+int sub testZeroTrackedLocals() {
+    return (\"a\": 11, \"b\": 22).a + (\"a\": 11, \"b\": 22).b;
+}
+
+" + straight + "
+int sub main() {
+    for (int i = 0; i < 3; ++i) {
+        printf(\"%y:%y:%y:%y:%y:%y:%y:%y:%y:%y:%y:%d:%d\\n\",
+            testUnassigned(),
+            testDeleteMidBlock(),
+            testRemoveMidBlock(),
+            testRefArgClear(),
+            testClosureCaptureClear(),
+            testSingleBranch(False),
+            testSingleBranch(True),
+            testCatchEntry(True),
+            testCatchEntry(False),
+            testZeroTripLoop(0),
+            testZeroTripLoop(3),
+            testZeroTrackedLocals(),
+            straightLine((\"a\": 2, \"b\": 3), i));
+    }
+    return 0;
+}
+
+main();
+";
+        string path = writeFile(tmp, "assigned-edge.qr", code);
+        string ast = runMode(path, "ast").out;
+        foreach string mode in (("ir", "jit", "tiered")) {
+            hash<ExecModeHarness::ModeRunResult> r = runMode(path, mode,
+                "QORE_DISABLE_IR_FIXED_HASH_SCALAR_REPLACEMENT=1");
+            assertEq(ast, r.out, mode + " matches AST");
+        }
+        # Also verify with guard elision disabled vs enabled
+        hash<ExecModeHarness::ModeRunResult> r_dis = runMode(path, "jit",
+            "QORE_DISABLE_IR_FIXED_HASH_SCALAR_REPLACEMENT=1 QORE_DISABLE_IR_ASSIGNED_HASH_GUARD_ELISION=1");
+        assertEq(ast, r_dis.out, "jit (elision disabled) matches AST");
+
+        if (qcc_bin) {
+            string exe = tmp.path + DirSep + "assigned-edge-aot";
+            hash<ExecModeHarness::ModeRunResult> c = ExecModeHarness::run_command(
+                sprintf("LD_LIBRARY_PATH=%s QORE_LIBDIR=%s %s -O2 -o %s %s",
+                    libqore_dir, libqore_dir, qcc_bin, exe, path));
+            assertEq(0, c.rc, "qcc compile: " + c.out);
+            hash<ExecModeHarness::ModeRunResult> aot = ExecModeHarness::run_command(
+                sprintf("LD_LIBRARY_PATH=%s %s", libqore_dir, exe), NOTHING, "QORE_JIT_TIMING=1");
+            assertEq(0, aot.rc, "aot run: " + aot.out);
+            assertEq(ast, aot.out, "aot matches AST");
+        }
+    }
+
+    testLoopsAndPhiTiming() {
+        TmpDir tmp("qore-ir-assigned-loops-");
+        string code = "%modern\nclass Big {\n    int run(list<hash<auto>> l) {\n        int t = 0;\n";
+        for (int i = 0; i < 40; ++i) {
+            code += sprintf("        foreach hash<auto> h in (l) { if (h.a > %d) { t += h.b + %d; } "
+                "else if (h.c == \"x%d\") { t -= 1; } }\n", i, i, i);
+        }
+        code += "        return t;\n    }\n}\n"
+            "list<hash<auto>> l = map (\"a\": $1 % 50, \"b\": $1, \"c\": \"x\" + ($1 % 7)), xrange(25);\n"
+            "Big b(); int total = 0; for (int i = 0; i < 3; ++i) { total += b.run(l); }\n"
+            "printf(\"total=%d\\n\", total);\n";
+        string path = writeFile(tmp, "loops-40.qr", code);
+        string ast = runMode(path, "ast").out;
+        hash<ExecModeHarness::ModeRunResult> r = runMode(path, "tiered");
+        assertEq(ast, r.out, "tiered matches AST");
+        string trace = r.trace.join("\n");
+        # 40 loops produces excess exit-cleanup PHI operands (~15040) reported separately in QORE_JIT_TIMING
+        assertEq(1, (select r.trace, $1 =~ /^\[JIT\] size reference lowering of 'run@[^']*': [0-9]+ LLVM instructions, [0-9]+ as lowered \(module: [0-9]+, [0-9]+ as lowered\) \(includes [0-9]+ excess exit PHI operands\)$/).size(),
+            "size reference lowering separates excess exit PHI operands: " + trace);
+        assertEq(1, (select r.trace, $1 =~ /'run@[^']*' and promoted to JIT tier/).size(),
+            "promoted to JIT tier: " + trace);
+    }
+
+    #! parses the first IR-OPT-LLVM: assigned-value-analysis stats line for \a fn_name
+    private hash<string, int> getAssignedWork(string stderr, string fn_name) {
+        foreach string line in (stderr.split("\n")) {
+            *list<*string> m = line.regexExtract("^IR-OPT-LLVM: assigned-value-analysis function=" + fn_name
+                + "@[^ ]+ build-work=([0-9]+) query-work=([0-9]+)$");
+            if (m) {
+                return {"build": m[0].toInt(), "query": m[1].toInt()};
+            }
+        }
+        assertTrue(False, sprintf("missing assigned-value-analysis stats for %s in:\n%s", fn_name, stderr));
+        return {"build": 0, "query": 0};
+    }
+
+    testLinearWorkScaling() {
+        TmpDir tmp("qore-ir-assigned-scale-");
+
+        # 1. Multi-loop scaling: N=40 vs N=80 loops with 3 guarded hash reads per loop (240 queries at N=80)
+        code make_loops = string sub (int n) {
+            string code = "%modern\nint sub run_loops(int m) {\n    int t = 0;\n";
+            for (int i = 0; i < n; ++i) {
+                code += sprintf("    for (int i = 0; i < m; ++i) { hash<auto> h = (\"a\": i, \"b\": i + 1, "
+                    "\"c\": \"x%d\"); if (h.a > %d) { t += h.b + %d; } else if (h.c == \"x%d\") { t -= 1; } }\n",
+                    i, i, i, i);
+            }
+            code += "    return t;\n}\nprintf(\"%d\\n\", run_loops(5));\n";
+            return code;
+        };
+        string p40 = writeFile(tmp, "loops-40.qr", make_loops(40));
+        string p80 = writeFile(tmp, "loops-80.qr", make_loops(80));
+        string env = "QORE_IR_OPT_STATS=1 QORE_DISABLE_IR_FIXED_HASH_SCALAR_REPLACEMENT=1";
+        hash<ExecModeHarness::ModeRunResult> r40 = runMode(p40, "jit", env);
+        hash<ExecModeHarness::ModeRunResult> r80 = runMode(p80, "jit", env);
+        hash<string, int> w40 = getAssignedWork(r40.stderr, "run_loops");
+        hash<string, int> w80 = getAssignedWork(r80.stderr, "run_loops");
+        assertGt(0, w40.build, "N=40 build work positive");
+        assertGt(0, w40.query, "N=40 query work positive");
+        float loop_ratio = float(w80.build + w80.query) / (w40.build + w40.query);
+        # Quadratic uncached analysis would grow ~4.0x from N=40 to N=80; cached dense-bitset analysis is ~2.0x
+        assertTrue(loop_ratio <= 2.3, sprintf("multi-loop total work ratio N=80/N=40 is %.2f (expected <= 2.3; "
+            "w40=%y w80=%y)", loop_ratio, w40, w80));
+
+        # 2. Single-block straight-line scaling: 100 vs 200 guarded hash reads in ONE basic block
+        code make_straight = string sub (int n) {
+            string code = "%modern\nint sub run_straight() {\n    hash<auto> h = (\"a\": 1, \"b\": 2);\n    int s = 0;\n";
+            for (int i = 0; i < n; ++i) {
+                code += "    s += h.a + h.b;\n";
+            }
+            code += "    return s;\n}\nprintf(\"%d\\n\", run_straight());\n";
+            return code;
+        };
+        string s100 = writeFile(tmp, "straight-100.qr", make_straight(100));
+        string s200 = writeFile(tmp, "straight-200.qr", make_straight(200));
+        hash<ExecModeHarness::ModeRunResult> rs100 = runMode(s100, "jit", env);
+        hash<ExecModeHarness::ModeRunResult> rs200 = runMode(s200, "jit", env);
+        hash<string, int> ws100 = getAssignedWork(rs100.stderr, "run_straight");
+        hash<string, int> ws200 = getAssignedWork(rs200.stderr, "run_straight");
+        assertGt(0, ws100.query, "straight-100 query work positive");
+        float straight_ratio = float(ws200.query) / ws100.query;
+        # Without the forward intra-block cursor, single-block replay grows ~4.0x; with the cursor it is ~2.0x
+        assertTrue(straight_ratio <= 2.3, sprintf("single-block query work ratio 200/100 is %.2f (expected <= 2.3; "
+            "ws100=%y ws200=%y)", straight_ratio, ws100, ws200));
+    }
+}

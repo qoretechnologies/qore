@@ -1,0 +1,96 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+%modern
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires RestClientIo
+%requires OpenAiDataProvider
+%requires QUnit
+
+%exec-class OpenAiResponseItemsTest
+
+public class OpenAiResponseItemsTest inherits QUnit::Test {
+    constructor() : Test("OpenAiResponseItemsTest", "1.0") {
+        addTestCase("Conversation store identity and removal", \stores());
+        addTestCase("Combine message text and distinguish tool calls from results", \output());
+        addTestCase("Validate each content type", \validate());
+        addTestCase("Validate content inside a list of input items", \nested());
+        set_return_value(main());
+    }
+
+    stores() {
+        RestClientIo::RestClientIo rest({"url": "http://example.invalid"});
+        OpenAiModelCreateResponseDataProvider provider(rest);
+        OpenAiModelCreateResponseDataProvider other(rest);
+        assertNothing(provider.getConversationContextStore());
+        hash<auto> saved = {};
+        OpenAiConversationContextStoreCallbacks store(
+            *hash<auto> sub (string id) { return saved{id}; },
+            sub (string id, hash<auto> ctxt) { saved{id} = ctxt; });
+        provider.setConversationContextStore(store);
+        assertTrue(store === provider.getConversationContextStore());
+        provider.getConversationContextStore().saveContext("first", {"turn": 1});
+        assertEq({"turn": 1}, store.loadContext("first"));
+        assertNothing(other.getConversationContextStore());
+        provider.setConversationContextStore(NOTHING);
+        assertNothing(provider.getConversationContextStore());
+    }
+
+    output() {
+        RestClientIo::RestClientIo rest({"url": "http://example.invalid"});
+        OpenAiModelCreateResponseDataProvider provider(rest);
+        hash<auto> first = {"type": "tool_call", "id": "a", "arguments": {}};
+        hash<auto> second = {"type": "tool_call", "id": "b"};
+        hash<auto> result = {"type": "tool_result", "id": "a", "output": 0};
+        hash<auto> last = {"type": "tool_result", "id": "b", "output": False};
+        list<auto> items = (first, {"text": "first", "content": ({"text": "duplicate"},)}, result,
+            {"content": ({"text": "second"}, {"text": ""}, {"text": "third"})}, second, last);
+        assertEq("first\n\nsecond\n\nthird", provider.getOutputText(items));
+        assertEq((first, second), provider.getToolCalls(items));
+        assertEq((result, last), provider.getToolResults(items));
+        assertEq((), provider.getToolCalls((result,)));
+        assertEq((), provider.getToolResults(()));
+        assertNothing(provider.getOutputText((first, result)));
+    }
+
+    validate() {
+        foreach hash<auto> item in (({}, {"type": "input_text", "text": "hello"},
+                {"type": "input_file", "file_data": "YWJj"}, {"type": "input_file", "file_id": "doc"},
+                {"type": "input_audio", "audio": "YWJj", "format": "wav"})) {
+            OpenAiModelInputItemContentDataType::validateContent(item);
+        }
+        foreach string detail in (("low", "auto", "high")) {
+            OpenAiModelInputItemContentDataType::validateContent(
+                {"type": "input_image", "detail": detail, "file_id": "picture"});
+        }
+        assertThrows("INVALID-REQUEST", "unsupported input content type", sub () {
+            OpenAiModelInputItemContentDataType::validateContent({"type": "unknown"});
+        });
+        assertThrows("INVALID-REQUEST", "input_image content requires", sub () {
+            OpenAiModelInputItemContentDataType::validateContent({"type": "input_image"});
+        });
+        assertThrows("INVALID-REQUEST", "unsupported image detail", sub () {
+            OpenAiModelInputItemContentDataType::validateContent(
+                {"type": "input_image", "file_id": "picture", "detail": "medium"});
+        });
+        assertThrows("INVALID-REQUEST", "input_audio content requires", sub () {
+            OpenAiModelInputItemContentDataType::validateContent({"type": "input_audio", "format": "wav", "audio": ""});
+        });
+        assertThrows("INVALID-REQUEST", "input_file content requires", sub () {
+            OpenAiModelInputItemContentDataType::validateContent({"type": "input_file"});
+        });
+    }
+
+    nested() {
+        OpenAiModelCreateResponseDataProvider::validateInput("hello");
+        list<auto> valid = ("plain", {"message": {"content": "text"}},
+            {"message": {"content": ("plain", {"type": "input_image", "file_id": "picture"})}});
+        OpenAiModelCreateResponseDataProvider::validateInput(valid);
+        assertThrows("INVALID-REQUEST", "input_file content requires", sub () {
+            OpenAiModelCreateResponseDataProvider::validateInput(valid + {"message": {"content": (
+                {"type": "input_text", "text": "ok"}, {"type": "input_file"})}});
+        });
+    }
+}

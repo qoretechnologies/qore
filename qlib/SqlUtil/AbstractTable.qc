@@ -8266,8 +8266,6 @@ hash<SqlResultInfo> info = table.selectRowsWithInfo(sh);
           columns will be used for the \c "orderby" option automatically
         - if the \c forupdate or \c forshare @ref select_option_hash "select option" is used, then after a successful select
           operation, the calling thread will own the thread transaction lock
-
-        @since Qorus 1.7
     */
     hash<SqlResultInfo> selectRowsWithInfo(*hash<auto> select_hash, *hash<auto> opt) {
         hash<SqlResultInfo> rv();
@@ -8339,8 +8337,6 @@ hash<SqlResultInfo> info = table.selectWithInfo(sh);
           columns will be used for the \c "orderby" option automatically
         - if the \c forupdate or \c forshare @ref select_option_hash "select option" is used, then after a successful select
           operation, the calling thread will own the thread transaction lock
-
-        @since Qorus 1.7
     */
     hash<SqlResultInfo> selectWithInfo(*hash<auto> select_hash, *hash<auto> opt) {
         hash<SqlResultInfo> rv();

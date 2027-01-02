@@ -36,7 +36,7 @@
 %requires Util >= 3.19
 
 module HttpClientIo {
-    version = "1.57";
+    version = "1.58";
     desc = "Unified HTTP/1.1, HTTP/2, and HTTP/3 client I/O";
     author = "Qore Technologies, s.r.o.";
     url = "https://qore.org";
@@ -336,6 +336,12 @@ if (state == HttpClientConnectionState::Draining) {
     attempt of its own.
 
     @section httpclientio_relnotes Release Notes
+
+    @subsection httpclientio_v1_58 Version 1.58
+    - @ref HttpClientIo::HttpClientConnectionManager::addLogMaskForCreator()
+      "HttpClientConnectionManager::addLogMaskForCreator()" registers a mask for trusted code that changes a client
+      that holds the proof of the manager's creator, also when a sandbox governed the creation of the client
+      (<a href="https://github.com/qoretechnologies/qore/issues/10247">issue 10247</a>)
 
     @subsection httpclientio_v1_57 Version 1.57
     - added the \c send_once option of a request (see

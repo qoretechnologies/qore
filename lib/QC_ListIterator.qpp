@@ -44,7 +44,7 @@ QoreObject* qore_new_list_iterator_object(QoreProgram* pgm, const QoreListNode* 
     return rv;
 }
 
-//! This class an iterator class for lists
+//! This class is an iterator class for lists
 /** Call ListIterator::next() to iterate through the list; do not use the iterator if ListIterator::next() returns @ref False.
     A list can be iterated in reverse order by calling ListIterator::prev() instead of ListIterator::next()
 
@@ -232,7 +232,7 @@ int ListIterator::max() [flags=CONSTANT] {
 //! sets the new position in the list; if the position is invalid then the method returns @ref False, meaning the iterator is not valid, otherwise it returns @ref True
 /** @param position the new position for the iterator with 0 as the first element
 
-    @return @ref False, meaning the iterator is not valid, otherwise it returns @ref True
+    @return @ref False if the position is invalid (meaning the iterator is not valid), otherwise @ref True
 
     @par Example:
     @code{.py}

@@ -1,0 +1,134 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+%modern
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+%requires CdsRestClient
+%exec-class CdsRestClientMethodsTest
+
+class CdsRestClientMethodsTest inherits QUnit::Test {
+    constructor() : QUnit::Test("CdsRestClientMethods test", "1.0") {
+        addTestCase("CdsRestClientBase::raiseError", \testRaiseError());
+        addTestCase("CdsRestClientBase::getApiSettings", \testGetApiSettings());
+        addTestCase("CdsRestClientBase::checkCdsError", \testCheckCdsError());
+
+        set_return_value(main());
+    }
+
+    testRaiseError() {
+        assertThrows("CDSRESTCLIENT-ERROR", "simple error", sub () {
+            CdsRestClientBase::raiseError("simple error");
+        });
+        assertThrows("CDSRESTCLIENT-ERROR", "option \"api_profile\" invalid: 42", sub () {
+            CdsRestClientBase::raiseError("option %y invalid: %d", "api_profile", 42);
+        });
+    }
+
+    testGetApiSettings() {
+        # Default (no api_profile) uses Dynamics defaults and tenant "common"
+        hash<auto> def = CdsRestClientBase::getApiSettings({});
+        assertNothing(def.api_profile);
+        assertNothing(def.profile);
+        assertEq("common", def.tenant);
+        assertEq(CdsRestClient::DynamicsProfile.default_api_version, def.api);
+        assertEq(CdsRestClient::DynamicsProfile.uri_path_prefix, def.uri_path_pfx);
+
+        # Explicit "none" behaves like no profile, while honoring custom api and tenant
+        hash<auto> none_s = CdsRestClientBase::getApiSettings({
+            "api_profile": "none",
+            "api": "v9.1",
+            "tenant": "contoso-tenant",
+        });
+        assertEq("none", none_s.api_profile);
+        assertNothing(none_s.profile);
+        assertEq("v9.1", none_s.api);
+        assertEq("contoso-tenant", none_s.tenant);
+
+        # Known "dynamics" profile
+        hash<auto> dyn = CdsRestClientBase::getApiSettings({
+            "api_profile": "dynamics",
+            "tenant": "tenant-1",
+        });
+        assertEq("dynamics", dyn.api_profile);
+        assertEq(CdsRestClient::DynamicsProfile, dyn.profile);
+        assertEq("tenant-1", dyn.tenant);
+        assertEq(CdsRestClient::DynamicsProfile.default_api_version, dyn.api);
+        assertEq(CdsRestClient::DynamicsProfile.uri_path_prefix, dyn.uri_path_pfx);
+
+        # Business Central profile requires instance_type
+        assertThrows("CDSRESTCLIENT-ERROR", "instance_type", sub () {
+            CdsRestClientBase::getApiSettings({"api_profile": "dynamics-business-central"});
+        });
+        hash<auto> bc = CdsRestClientBase::getApiSettings({
+            "api_profile": "dynamics-business-central",
+            "instance_type": "Sandbox",
+        });
+        assertEq("dynamics-business-central", bc.api_profile);
+        assertEq(CdsRestClient::BusinessCentralProfile, bc.profile);
+        assertEq("Sandbox", bc.instance_type);
+
+        # Unknown api_profile throws CDSRESTCLIENT-ERROR
+        assertThrows("CDSRESTCLIENT-ERROR", "unknown api_profile", sub () {
+            CdsRestClientBase::getApiSettings({"api_profile": "no-such-profile"});
+        });
+    }
+
+    testCheckCdsError() {
+        hash<ExceptionInfo> base_ex = <ExceptionInfo>{
+            "err": "REST-RESPONSE-ERROR",
+            "desc": "HTTP 400",
+            "arg": {"status_code": 400},
+        };
+
+        # Non-matching body shapes do NOT throw
+        CdsRestClientBase::checkCdsError(base_ex, NOTHING);
+        CdsRestClientBase::checkCdsError(base_ex, {});
+        CdsRestClientBase::checkCdsError(base_ex, "plain error text");
+        CdsRestClientBase::checkCdsError(base_ex, {"error": {"code": "BadRequest", "message": "x"}, "extra": 1});
+        CdsRestClientBase::checkCdsError(base_ex, {"error": {"code": 123, "message": "non-string code"}});
+        CdsRestClientBase::checkCdsError(base_ex, {"error": {"code": "BadRequest", "message": 456}});
+
+        # Valid CDS error with Service-form code raises that code and merges arg + decoded_body
+        hash<auto> body_valid = {
+            "error": {
+                "code": "BadRequest",
+                "message": "invalid entity key",
+                "innererror": {"type": "ValidationException"},
+            },
+        };
+        *hash<ExceptionInfo> caught;
+        try {
+            CdsRestClientBase::checkCdsError(base_ex, body_valid);
+        } catch (hash<ExceptionInfo> ex) {
+            caught = ex;
+        }
+        assertTrue(exists caught);
+        assertEq("BadRequest", caught.err);
+        assertEq("invalid entity key", caught.desc);
+        assertEq(400, caught.arg.status_code);
+        assertEq({"type": "ValidationException"}, caught.arg.innererror);
+        assertEq(body_valid, caught.arg.decoded_body);
+
+        # Code not matching RemoteErrorCodeForm::Service falls back to CDS-REST-RESPONSE-ERROR
+        hash<auto> body_weird_code = {
+            "error": {
+                "code": "not a valid code!",
+                "message": "server failed",
+            },
+        };
+        caught = NOTHING;
+        try {
+            CdsRestClientBase::checkCdsError(base_ex, body_weird_code);
+        } catch (hash<ExceptionInfo> ex) {
+            caught = ex;
+        }
+        assertTrue(exists caught);
+        assertEq("CDS-REST-RESPONSE-ERROR", caught.err);
+        assertTrue(caught.desc.find("server failed") >= 0);
+        assertEq(body_weird_code, caught.arg.decoded_body);
+    }
+}

@@ -1,0 +1,136 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+
+/*  YamlTagHandlerParseComplex.qtest Copyright 2026 Qore Technologies, s.r.o.
+
+    Permission is hereby granted, free of charge, to any person obtaining a
+    copy of this software and associated documentation files (the "Software"),
+    to deal in the Software without restriction, including without limitation
+    the rights to use, copy, modify, merge, publish, distribute, sublicense,
+    and/or sell copies of the Software, and to permit persons to whom the
+    Software is furnished to do so, subject to the following conditions:
+
+    The above copyright notice and this permission notice shall be included in
+    all copies or substantial portions of the Software.
+
+    THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+    IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+    FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+    AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+    LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING
+    FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
+    DEALINGS IN THE SOFTWARE.
+*/
+
+%modern
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+%requires yaml
+%requires YamlTagHandler
+
+%exec-class YamlTagHandlerParseComplexTest
+
+#! Concrete handler inheriting default AbstractYamlTagHandler::parseComplex()
+class ScalarOnlyTagHandler inherits YamlTagHandler::AbstractYamlTagHandler {
+    string getTagPrefix() {
+        return "!scalaronly";
+    }
+
+    auto parseScalar(string tag, string value) {
+        return value;
+    }
+
+    bool canEmit(auto value) {
+        return False;
+    }
+
+    hash<YamlTagEmitInfo> getEmitInfo(auto value) {
+        return <YamlTagEmitInfo>{"tag": "!scalaronly", "value": string(value)};
+    }
+}
+
+#! Concrete handler overriding parseComplex() for tagged sequences and mappings
+class PointTagHandler inherits YamlTagHandler::AbstractYamlTagHandler {
+    string getTagPrefix() {
+        return "!point";
+    }
+
+    auto parseScalar(string tag, string value) {
+        list<string> parts = value.split(",");
+        if (parts.size() != 2) {
+            throw "YAML-TAG-ERROR", sprintf("invalid scalar point %y", value);
+        }
+        return {"x": parts[0].toInt(), "y": parts[1].toInt()};
+    }
+
+    bool canEmit(auto value) {
+        return value.typeCode() == NT_HASH && value.hasKey("x") && value.hasKey("y");
+    }
+
+    hash<YamlTagEmitInfo> getEmitInfo(auto value) {
+        return <YamlTagEmitInfo>{
+            "tag": "!point",
+            "value": sprintf("%d,%d", value.x, value.y),
+        };
+    }
+
+    auto parseComplex(string tag, auto value) {
+        if (value.typeCode() == NT_LIST) {
+            if (value.size() != 2) {
+                throw "YAML-TAG-ERROR", sprintf("tag '%s' expects 2-element sequence, got %d", tag, value.size());
+            }
+            return {"tag": tag, "x": int(value[0]), "y": int(value[1])};
+        }
+        if (value.typeCode() == NT_HASH && value.hasKey("x") && value.hasKey("y")) {
+            return {"tag": tag, "x": int(value.x), "y": int(value.y)};
+        }
+        throw "YAML-TAG-ERROR", sprintf("unsupported complex value for tag '%s'", tag);
+    }
+}
+
+public class YamlTagHandlerParseComplexTest inherits QUnit::Test {
+    constructor() : Test("YamlTagHandlerParseComplexTest", "1.0", \ARGV) {
+        addTestCase("default AbstractYamlTagHandler::parseComplex throws YAML-TAG-ERROR",
+            \testDefaultParseComplexThrows());
+        addTestCase("subclass overriding parseComplex transforms complex values and validates errors",
+            \testCustomParseComplex());
+        set_return_value(main());
+    }
+
+    testDefaultParseComplexThrows() {
+        ScalarOnlyTagHandler handler();
+
+        # Sequence input throws YAML-TAG-ERROR naming the handler prefix
+        assertThrows("YAML-TAG-ERROR", "!scalaronly",
+            \handler.parseComplex(), ("!scalaronly", (1, 2, 3)));
+
+        # Mapping input throws YAML-TAG-ERROR naming the handler prefix
+        assertThrows("YAML-TAG-ERROR", "!scalaronly",
+            \handler.parseComplex(), ("!scalaronly:sub", {"a": 1}));
+
+        # NOTHING input also throws YAML-TAG-ERROR
+        assertThrows("YAML-TAG-ERROR", "!scalaronly",
+            \handler.parseComplex(), ("!scalaronly", NOTHING));
+    }
+
+    testCustomParseComplex() {
+        YamlTagHandlerRegistry registry();
+        registry.register(new PointTagHandler());
+
+        *AbstractYamlTagHandler found = registry.findHandler("!point:2d");
+        assertTrue(exists found);
+
+        # Sequence complex value
+        assertEq({"tag": "!point:2d", "x": 10, "y": 20},
+            found.parseComplex("!point:2d", (10, 20)));
+
+        # Mapping complex value
+        assertEq({"tag": "!point", "x": -3, "y": 7},
+            found.parseComplex("!point", {"x": -3, "y": 7}));
+
+        # Invalid complex shapes rejected with YAML-TAG-ERROR
+        assertThrows("YAML-TAG-ERROR", \found.parseComplex(), ("!point", (1, 2, 3)));
+        assertThrows("YAML-TAG-ERROR", \found.parseComplex(), ("!point", {"x": 1}));
+    }
+}

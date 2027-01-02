@@ -1,5 +1,5 @@
 /* -*- mode: c++; indent-tabs-mode: nil -*- */
-/** @file QC_HashIterator.qpp HashIterator class definition */
+/** @file QC_ObjectIterator.qpp ObjectIterator class definition */
 /*
   Qore Programming Language
 
@@ -33,7 +33,7 @@
 
 extern QoreClass* QC_HASHITERATOR;
 
-//! This class a basic iterator class for objects
+//! This class is a basic iterator class for objects
 /** Call ObjectIterator::next() to iterate through the object; do not use the iterator if ObjectIterator::next() returns @ref False.
     An object can be iterated in reverse order by calling ObjectIterator::prev() instead of ObjectIterator::next()
 

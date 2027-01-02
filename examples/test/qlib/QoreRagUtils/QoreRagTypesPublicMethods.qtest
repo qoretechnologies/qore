@@ -1,0 +1,184 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+
+/*  QoreRagTypesPublicMethods.qtest Copyright 2026 Qore Technologies, s.r.o.
+
+    Permission is hereby granted, free of charge, to any person obtaining a
+    copy of this software and associated documentation files (the "Software"),
+    to deal in the Software without restriction, including without limitation
+    the rights to use, copy, modify, merge, publish, distribute, sublicense,
+    and/or sell copies of the Software, and to permit persons to whom the
+    Software is furnished to do so, subject to the following conditions:
+
+    The above copyright notice and this permission notice shall be included in
+    all copies or substantial portions of the Software.
+
+    THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+    IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+    FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+    AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+    LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING
+    FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
+    DEALINGS IN THE SOFTWARE.
+*/
+
+%modern
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+%requires QoreRagTypes
+
+%exec-class QoreRagTypesPublicMethodsTest
+
+class DummyEmbedder inherits QoreRagUtils::AbstractEmbedder {
+    list<float> encode(string text, *hash<auto> opts) {
+        return (1.0,);
+    }
+
+    list<list<float>> encodeBatch(list<string> texts, *hash<auto> opts) {
+        return cast<list<list<float>>>(map (1.0,), texts);
+    }
+
+    int getDimension() {
+        return 1;
+    }
+}
+
+class DummyReranker inherits QoreRagUtils::AbstractReranker {
+    list<hash<QoreRagUtils::RerankResult>> rerank(string query, list<string> documents,
+            int top_k, *hash<auto> opts) {
+        return ();
+    }
+}
+
+class DummyRerankerFactory inherits QoreRagUtils::AbstractRerankerFactory {
+    private {
+        string backend_type;
+    }
+
+    constructor(string t) {
+        backend_type = t;
+    }
+
+    string getType() {
+        return backend_type;
+    }
+
+    string getDisplayName() {
+        return "Pkg107 Dummy Reranker";
+    }
+
+    QoreRagUtils::AbstractReranker create(hash<QoreRagUtils::RerankerConfig> config) {
+        return new DummyReranker();
+    }
+}
+
+public class QoreRagTypesPublicMethodsTest inherits QUnit::Test {
+    constructor() : Test("QoreRagTypesPublicMethodsTest", "1.0", \ARGV) {
+        addTestCase("AbstractEmbedder::getTelemetryContext resolves call and config context",
+            \testGetTelemetryContext());
+        addTestCase("AbstractVectorStore::sortSummary orders by descending count then value",
+            \testSortSummary());
+        addTestCase("RagProviderRegistry::knownRerankerBackends reflects register and deregister",
+            \testKnownRerankerBackends());
+        set_return_value(main());
+    }
+
+    testGetTelemetryContext() {
+        DummyEmbedder embedder();
+        DummyReranker reranker();
+        hash<auto> cfg_ctx = {"source": "config", "tier": 1};
+        hash<auto> call_ctx = {"source": "call", "req_id": "r-107"};
+        hash<QoreRagUtils::RagTelemetryObserver> observer = <QoreRagUtils::RagTelemetryObserver>{};
+
+        # No opts -> falls back to config_context (or NOTHING if none)
+        assertEq(cfg_ctx, QoreRagUtils::AbstractEmbedder::getTelemetryContext(embedder, NOTHING, cfg_ctx));
+        assertNothing(QoreRagUtils::AbstractEmbedder::getTelemetryContext(embedder, NOTHING, NOTHING));
+        assertEq(cfg_ctx, QoreRagUtils::AbstractEmbedder::getTelemetryContext(reranker, {}, cfg_ctx));
+
+        # Explicit opts.telemetry_context overrides config_context
+        assertEq(call_ctx, QoreRagUtils::AbstractEmbedder::getTelemetryContext(
+            embedder, {"telemetry_context": call_ctx}, cfg_ctx));
+        assertEq(call_ctx, QoreRagUtils::AbstractEmbedder::getTelemetryContext(
+            reranker, {"telemetry_context": call_ctx}, NOTHING));
+
+        # Empty hash opts.telemetry_context still exists and overrides config_context
+        assertEq({}, QoreRagUtils::AbstractEmbedder::getTelemetryContext(
+            embedder, {"telemetry_context": {}}, cfg_ctx));
+
+        # Same-owner caller with telemetry_observer retains config_context
+        assertEq(cfg_ctx, QoreRagUtils::AbstractEmbedder::getTelemetryContext(
+            embedder, {"telemetry_observer": observer}, cfg_ctx));
+
+        # Explicit opts.telemetry_context wins even when telemetry_observer is also present
+        assertEq(call_ctx, QoreRagUtils::AbstractEmbedder::getTelemetryContext(
+            embedder, {"telemetry_observer": observer, "telemetry_context": call_ctx}, cfg_ctx));
+    }
+
+    testSortSummary() {
+        # Empty list
+        assertEq((), QoreRagUtils::AbstractVectorStore::sortSummary(()));
+
+        # Single element
+        date ts1 = 2026-01-01T00:00:00Z;
+        list<hash<QoreRagUtils::VectorFieldSummary>> single = (
+            <QoreRagUtils::VectorFieldSummary>{"value": "only", "count": 3, "last_write": ts1},
+        );
+        assertEq(single, QoreRagUtils::AbstractVectorStore::sortSummary(single));
+
+        # Descending count, then ascending value.toString(), with missing/NULL last on ties
+        date ts2 = 2026-01-02T12:00:00Z;
+        list<hash<QoreRagUtils::VectorFieldSummary>> unsorted = (
+            <QoreRagUtils::VectorFieldSummary>{"value": NOTHING, "count": 5},
+            <QoreRagUtils::VectorFieldSummary>{"value": "zeta", "count": 5},
+            <QoreRagUtils::VectorFieldSummary>{"value": "alpha", "count": 5, "last_write": ts2},
+            <QoreRagUtils::VectorFieldSummary>{"value": "top", "count": 10},
+            <QoreRagUtils::VectorFieldSummary>{"value": NULL, "count": 2},
+            <QoreRagUtils::VectorFieldSummary>{"value": 100, "count": 2},
+            <QoreRagUtils::VectorFieldSummary>{"value": "20", "count": 2},
+            <QoreRagUtils::VectorFieldSummary>{"value": "bottom", "count": 1},
+        );
+
+        list<hash<QoreRagUtils::VectorFieldSummary>> sorted =
+            QoreRagUtils::AbstractVectorStore::sortSummary(unsorted);
+
+        assertEq(8, sorted.size());
+        # Count 10 first
+        assertEq("top", sorted[0].value);
+        assertEq(10, sorted[0].count);
+        # Count 5: "alpha", "zeta", NOTHING
+        assertEq("alpha", sorted[1].value);
+        assertEq(ts2, sorted[1].last_write);
+        assertEq("zeta", sorted[2].value);
+        assertNothing(sorted[3].value);
+        # Count 2: "100" < "20" lexicographically via toString(), then NULL
+        assertEq(100, sorted[4].value);
+        assertEq("20", sorted[5].value);
+        assertEq(NULL, sorted[6].value);
+        # Count 1 last
+        assertEq("bottom", sorted[7].value);
+        assertEq(1, sorted[7].count);
+    }
+
+    testKnownRerankerBackends() {
+        string custom_name = "pkg107-test-reranker-backend";
+        list<string> initial = QoreRagUtils::RagProviderRegistry::knownRerankerBackends();
+        assertEq(NT_LIST, initial.typeCode());
+        assertFalse(inlist(custom_name, initial));
+
+        QoreRagUtils::RagProviderRegistry::registerRerankerFactory(new DummyRerankerFactory(custom_name));
+        on_exit {
+            QoreRagUtils::RagProviderRegistry::deregisterRerankerFactory(custom_name);
+        }
+
+        list<string> after_reg = QoreRagUtils::RagProviderRegistry::knownRerankerBackends();
+        assertTrue(inlist(custom_name, after_reg), "registered reranker backend must appear");
+        assertEq(initial.size() + 1, after_reg.size());
+
+        # Explicitly verify removal reflects immediately
+        QoreRagUtils::RagProviderRegistry::deregisterRerankerFactory(custom_name);
+        list<string> after_dereg = QoreRagUtils::RagProviderRegistry::knownRerankerBackends();
+        assertFalse(inlist(custom_name, after_dereg), "deregistered reranker backend must disappear");
+        assertEq(initial.size(), after_dereg.size());
+    }
+}

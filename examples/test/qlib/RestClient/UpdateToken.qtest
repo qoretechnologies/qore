@@ -487,21 +487,47 @@ public class UpdateTokenTest inherits QUnit::Test {
         assertTrue(a.updateToken("Bearer", "newer", "refresh-newer", now + 2h));
         assertEq("newer", getLogin(a).token);
         # an older one changes nothing
-        assertTrue(a.updateToken("Bearer", "older", "refresh-older", now + 1h));
+        assertTrue(a.updateToken("Bearer", "older", "refresh-older", now + 1h, True));
         assertEq("newer", getLogin(a).token);
         assertEq("refresh-newer", getLogin(a).oauth2_refresh_token);
+        # it is taken if it is not known to belong to the same sign-in
+        assertTrue(a.updateToken("Bearer", "other", "refresh-other", now + 1h));
+        assertEq("other", getLogin(a).token);
+        assertEq("refresh-other", getLogin(a).oauth2_refresh_token);
+        assertEq(now + 1h, getLogin(a).oauth2_token_expiry);
         # setToken() has no such rule
         a.setToken("Bearer", "older", "refresh-older", now + 1h);
         assertEq("older", getLogin(a).token);
         # the same token can come with a later expiry, which counts from then on
         assertTrue(a.updateToken("Bearer", "older", NOTHING, now + 3h));
-        assertTrue(a.updateToken("Bearer", "newer", "refresh-newer", now + 2h));
+        assertTrue(a.updateToken("Bearer", "newer", "refresh-newer", now + 2h, True));
         assertEq("older", getLogin(a).token);
         assertEq("refresh-older", getLogin(a).oauth2_refresh_token);
         h.valid = "newest";
         assertTrue(a.updateToken("Bearer", "newest", "refresh-newest", now + 4h));
         assertEq({"ok": True}, request(a));
         assertEq(("api Bearer newest|",), h.requests);
+
+        # another thread gives the client a newer token after the older one was compared, and before it is set
+        AbstractRestClient b = io
+            ? new SteppedUpdateClientIo(getOptions() + {"skip_login": True})
+            : new SteppedUpdateClient(getOptions());
+        Queue done();
+        code step = sub () {
+            background sub () {
+                on_exit done.push(True);
+                b.updateToken("Bearer", "newer", "refresh-newer", now + 2h);
+            }();
+            done.get(60s);
+        };
+        if (io) {
+            cast<SteppedUpdateClientIo>(b).before_set = step;
+        } else {
+            cast<SteppedUpdateClient>(b).before_set = step;
+        }
+        assertTrue(b.updateToken("Bearer", "older", "refresh-older", now + 1h, True));
+        assertEq("newer", getLogin(b).token);
+        assertEq("refresh-newer", getLogin(b).oauth2_refresh_token);
     }
 
     #! The header from before the login is there again, also if another thread puts the token of the login in it late
@@ -735,26 +761,31 @@ sub renewIo(object client) {
 
     #! The login of trusted code is reported, also if it gives it through a provider that was made for restricted code
     trustedProviderTest(bool io) {
-        hash<ConnectionTokenInfo> info = <ConnectionTokenInfo>{"token": "given", "refresh_token": "refresh-0"};
+        hash<ConnectionTokenInfo> info = <ConnectionTokenInfo>{"token": "given", "refresh_token": "refresh-0",
+            "sign_in": "sign-in-1"};
         Program borrower = getBorrower();
         Program trusted = getProgram();
         hash<string, code> calls = {
             "own provider": sub (object client) {
                 TokenProvider provider(client);
+                provider.setConnectionSignIn("sign-in-1");
                 assertTrue(provider.updateConnectionToken(info));
             },
             "provider of restricted code": sub (object client) {
                 object provider = borrower.callFunction("getProvider", client);
+                provider.setConnectionSignIn("sign-in-1");
                 assertTrue(provider.updateConnectionToken(info));
             },
             "provider of restricted code, other trusted Program": sub (object client) {
                 object provider = borrower.callFunction("getProvider", client);
+                provider.setConnectionSignIn("sign-in-1");
                 assertTrue(trusted.callFunction("renewThrough", provider, info));
             },
         };
         if (io) {
             calls."watch provider of restricted code" = sub (object client) {
                 object provider = borrower.callFunction("getWatchProvider", client);
+                provider.setConnectionSignIn("sign-in-1");
                 assertTrue(provider.updateConnectionToken(info));
             };
         }
@@ -772,6 +803,7 @@ sub renewIo(object client) {
         start();
         AbstractRestClient b = getClient(io);
         object borrowed = borrower.callFunction("getProvider", b);
+        borrowed.setConnectionSignIn("sign-in-1");
         code build = SandboxManager::createTrustedBuildCall(bool sub () {
             return borrowed.updateConnectionToken(info);
         });
@@ -847,11 +879,15 @@ sub act(object client) {
 }
 
 sub actOwnProvider(object client) {
-    renewThrough(getProvider(client), getInfo());
+    object provider = getProvider(client);
+    provider.setConnectionSignIn('sign-in-1');
+    renewThrough(provider, getInfo());
 }
 
 sub actOwnWatchProvider(object client) {
-    renewThrough(getWatchProvider(client), getInfo());
+    object provider = getWatchProvider(client);
+    provider.setConnectionSignIn('sign-in-1');
+    renewThrough(provider, getInfo());
 }
 
 sub actSetReference(object client) {
@@ -892,7 +928,7 @@ sub actUpdateReference(object client) {
 }
 
 hash<ConnectionTokenInfo> sub getInfo() {
-    return <ConnectionTokenInfo>{'token': 'given', 'refresh_token': 'refresh-given'};
+    return <ConnectionTokenInfo>{'token': 'given', 'refresh_token': 'refresh-given', 'sign_in': 'sign-in-1'};
 }
 
 object sub getProvider(object client) {
@@ -1079,7 +1115,7 @@ bool sub renewThrough(object provider, hash<ConnectionTokenInfo> info) {
             assertThrows("TEST-HEADER-ERROR", sub () { a.updateToken("Bearer", "given", NOTHING, now + 2h); });
             assertEq("Bearer token-old", a.getDefaultHeaders().Authorization);
             # with an older token, the client goes on with the one that it has, and sends it
-            assertTrue(a.updateToken("Bearer", newer ? "older" : "given", NOTHING, now + (newer ? 1h : 2h)));
+            assertTrue(a.updateToken("Bearer", newer ? "older" : "given", NOTHING, now + (newer ? 1h : 2h), True));
             assertEq("given", a.getToken());
             assertEq("Bearer given", a.getDefaultHeaders().Authorization);
             assertEq(now + 2h, a.getOAuth2Options().oauth2_token_expiry);
@@ -1125,7 +1161,7 @@ bool sub renewThrough(object provider, hash<ConnectionTokenInfo> info) {
             a.fail = True;
             assertThrows("TEST-STEP-ERROR", sub () { a.updateToken("Bearer", "given", "refresh-given", now + 3h); });
             assertEq("first", a.done);
-            assertTrue(a.updateToken("Bearer", newer ? "older" : "given", NOTHING, now + (newer ? 2h : 3h)));
+            assertTrue(a.updateToken("Bearer", newer ? "older" : "given", NOTHING, now + (newer ? 2h : 3h), True));
             assertEq("given", a.done);
             assertEq("given", getLogin(a).token);
             assertEq("refresh-given", getLogin(a).oauth2_refresh_token);
@@ -1263,7 +1299,7 @@ bool sub renewThrough(object provider, hash<ConnectionTokenInfo> info) {
         assertNothing(a.getToken());
         assertNothing(a.getOAuth2Options().oauth2_token_expiry);
         # so a token that expires before the one of that login is taken
-        assertTrue(a.updateToken("Bearer", "given", NOTHING, now + 30m));
+        assertTrue(a.updateToken("Bearer", "given", NOTHING, now + 30m, True));
         assertEq("given", a.getToken());
     }
 
@@ -1279,7 +1315,7 @@ bool sub renewThrough(object provider, hash<ConnectionTokenInfo> info) {
             Queue q();
             background sub () {
                 try {
-                    q.push(a.updateToken("Bearer", "late", "refresh-late", now + 1m));
+                    q.push(a.updateToken("Bearer", "late", "refresh-late", now + 1m, True));
                 } catch (hash<ExceptionInfo> ex) {
                     q.push(ex.err);
                 }

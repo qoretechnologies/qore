@@ -1,0 +1,166 @@
+#!/usr/bin/env qore
+%modern
+%requires Connect
+%requires protobuf
+%requires json
+%requires QUnit
+# Connect defines ProtobufConnectCodec only when grpc is loaded.
+%try-module grpc
+%define NoGrpc
+%endtry
+%exec-class ConnectPublicMethods
+
+class RecordingSocket inherits Socket {
+    public {
+        list<auto> sent;
+        bool fail;
+    }
+
+    bool isQuicDatagramSupported(int session) { return False; }
+
+    submitQuicDatagram(int session, int stream, binary data) {
+        if (fail) { throw "TEST-DATAGRAM", "datagram failed"; }
+        push sent, (session, stream, data);
+    }
+
+    int submitQuicStreamData(int session, int stream, binary data, bool last) {
+        if (fail) { throw "TEST-SEND", "send failed"; }
+        push sent, (session, stream, data, last);
+        return 0;
+    }
+
+    submitHttp2StreamingResponseHeaders(int stream, int status, hash<auto> headers) {
+        if (fail) { throw "TEST-SEND", "headers failed"; }
+        push sent, (stream, status, headers);
+    }
+}
+
+class InspectHandler inherits Connect::ConnectHandler {
+    *Connect::AbstractConnectCodec lookup(string name) { return m_codecs{name}; }
+    Connect::AbstractConnectCodec current() { return m_default_codec; }
+}
+
+class RecordingClient inherits Connect::ConnectClient {
+    constructor() : ConnectClient("http://127.0.0.1:0") {}
+    auto call(string service, string method, auto request, *hash<Connect::ConnectCallOptions> opts) {
+        if (!request.service) { throw "CONNECT-ERROR", "missing service"; }
+        return {"service": service, "method": method, "request": request};
+    }
+}
+
+class ConnectPublicMethods inherits QUnit::Test {
+    constructor() : Test("Connect public methods", "1.0") {
+        addTestCase("encodings and gRPC message escaping", \testEncoding());
+        addTestCase("handler codec selection", \testCodecs());
+        addTestCase("reflection requests", \testReflection());
+        addTestCase("response headers and trailing metadata", \testHeaders());
+        addTestCase("QUIC stream and datagram framing", \testStreams());
+%ifndef NoGrpc
+        addTestCase("explicit protobuf message types", \testProtobuf());
+%endif
+        set_return_value(main());
+    }
+
+    testEncoding() {
+        list<string> names = Connect::ConnectCompression::supportedEncodings();
+        assertEq(("gzip", "deflate"), names);
+        foreach string name in (names) {
+            assertTrue(Connect::ConnectCompression::isSupported(name));
+        }
+        assertFalse(Connect::ConnectCompression::isSupported("unknown"));
+        assertEq("", Connect::GrpcProtocolAdapter::encodeGrpcMessage(""));
+        assertEq(" ~%25%0D%0A%7F%C3%A9", Connect::GrpcProtocolAdapter::encodeGrpcMessage(" ~%\r\n\x7fé"));
+    }
+
+    testCodecs() {
+        InspectHandler h();
+        Connect::JsonConnectCodec first();
+        Connect::JsonConnectCodec second();
+        auto original = h.current();
+        assertEq(NOTHING, h.lookup("json"));
+        h.addCodec(first);
+        assertTrue(h.lookup("json") === first);
+        assertTrue(h.current() === original);
+        h.setDefaultCodec(second);
+        assertTrue(h.current() === second);
+        assertTrue(h.lookup("json") === first);
+        h.addCodec(second);
+        assertTrue(h.lookup("json") === second);
+        InspectHandler fresh();
+        fresh.setDefaultCodec(first);
+        assertTrue(fresh.lookup("json") === first);
+    }
+
+    testReflection() {
+        RecordingClient client();
+        Connect::ConnectReflectionClient r(client);
+        assertEq({"service":"qore.connect.reflection", "method":"GetServiceDescriptor",
+            "request":{"service":"Echo"}}, r.getServiceDescriptor("Echo"));
+        assertEq({"service":"qore.connect.reflection", "method":"GetMethodDescriptor",
+            "request":{"service":"Echo", "method":"Ping"}}, r.getMethodDescriptor("Echo", "Ping"));
+        assertThrows("CONNECT-ERROR", sub () { r.getServiceDescriptor(""); });
+        assertThrows("CONNECT-ERROR", sub () { r.getMethodDescriptor("", "Ping"); });
+    }
+
+    testHeaders() {
+        RecordingSocket sock();
+        Connect::ConnectServerStream stream(sock, new Connect::JsonConnectCodec(), 7, False, NOTHING);
+        assertEq({}, stream.getTrailingMetadata());
+        stream.setTrailingMetadata({"a":"old", "b":"kept"});
+        stream.setTrailingMetadata({"a":"new"});
+        stream.setTrailingMetadata({});
+        assertEq({"a":"new", "b":"kept"}, stream.getTrailingMetadata());
+        sock.fail = True;
+        assertThrows("TEST-SEND", sub () { stream.ensureHeadersSent(); });
+        sock.fail = False;
+        stream.ensureHeadersSent();
+        stream.ensureHeadersSent();
+        assertEq(1, sock.sent.size());
+        assertEq((7, 200, {"content-type":"application/connect+json"}), sock.sent[0]);
+    }
+
+    testStreams() {
+        RecordingSocket sock();
+        Connect::ConnectHelper::sendQuicStreamData(sock, 1, 2, binary("abc"), False);
+        Connect::ConnectHelper::sendQuicStreamData(sock, 1, 2, binary(), True);
+        assertEq((1, 2, binary("abc"), False), sock.sent[0]);
+        assertEq((1, 2, binary(), True), sock.sent[1]);
+        sock.fail = True;
+        assertThrows("TEST-SEND", sub () {
+            Connect::ConnectHelper::sendQuicStreamData(sock, 1, 2, binary("bad"), True);
+        });
+        sock.fail = False;
+        Connect::ConnectServerDatagramStream dg(sock, new Connect::JsonConnectCodec(), 5, 6);
+        # Cross the high bit and the one-byte sequence wrap.
+        for (int i = 0; i <= 256; ++i) {
+            dg.sendError(<Connect::ConnectErrorInfo>{"code":"internal", "message":"bad"});
+        }
+        assertEq(259, sock.sent.size());
+        foreach int i in (0, 1, 128, 255, 256) {
+            auto record = sock.sent[i + 2];
+            assertEq(6, record[0]);
+            assertEq(5, record[1]);
+            assertEq(Connect::CONNECT_FLAG_DATAGRAM_ERROR, record[2][0]);
+            assertEq(i % 256, record[2][1]);
+            assertEq({"code":"internal", "message":"bad"}, parse_json(record[2].substr(2).toString("UTF-8")));
+        }
+        sock.fail = True;
+        assertThrows("TEST-DATAGRAM", sub () {
+            dg.sendError(<Connect::ConnectErrorInfo>{"code":"internal", "message":"bad"});
+        });
+        assertEq(259, sock.sent.size());
+    }
+
+%ifndef NoGrpc
+    testProtobuf() {
+        Qore::Protobuf::ProtobufSchema schema("syntax = \"proto3\"; message Item { string label = 1; } "
+            "message Count { int32 n = 1; }");
+        Connect::ProtobufConnectCodec codec(schema, "Item");
+        assertEq(<0805>, codec.serializeTyped("Count", {"n":5}));
+        assertEq({"n":5}, codec.deserializeTyped("Count", <0805>));
+        assertEq(binary(), codec.serializeTyped("Count", {}));
+        assertThrows("PROTOBUF-TYPE-ERROR", sub () { codec.serializeTyped("Missing", {}); });
+        assertThrows("PROTOBUF-DECODE-ERROR", sub () { codec.deserializeTyped("Count", <08>); });
+    }
+%endif
+}

@@ -33,7 +33,7 @@
 %requires json
 
 module QoreOnnxTools {
-    version = "1.0.0";
+    version = "1.1.0";
     desc = "user module providing ONNX deployment tooling helpers";
     author = "Qore Technologies, s.r.o.";
     url = "http://qore.org";
@@ -186,6 +186,9 @@ qore-onnx quantize --method static --calibration-data calibration.json \
     @endcode
 
     @section qoreonnxtoolsrelnotes QoreOnnxTools Module Release Notes
+
+    @subsection qoreonnxtools_1_1 QoreOnnxTools Module Version 1.1
+    - the name of a package manifest that has a null character is refused before any file is written
 
     @subsection qoreonnxtools_1_0 QoreOnnxTools Module Version 1.0
     - initial release

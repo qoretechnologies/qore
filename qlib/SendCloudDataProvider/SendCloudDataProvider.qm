@@ -27,10 +27,10 @@
 # assume local scope for variables, do not use "$" signs
 %modern
 
-%requires(reexport) DataProvider >= 3.76
+%requires(reexport) DataProvider >= 3.81
 
 %requires HttpUtil >= 1.4
-%requires RestClientIo >= 1.43
+%requires RestClientIo >= 1.49
 %requires(reexport) SendCloudRestClient >= 1.1
 %requires json
 %requires Logger >= 1.12
@@ -40,7 +40,7 @@ module SendCloudDataProvider {
     # for its own code that defers thread cancellation (defer_thread_cancel()), so that the threads that wait for a
     # client that another thread makes are released also if that thread is cancelled
     domains = "PROCESS_CONTROL,THREAD_CONTROL";
-    version = "1.9";
+    version = "1.10";
     desc = "User module providing a data provider API for SendCloud shipping automation";
     author = "Qore Technologies <info@qoretechnologies.com>";
     url = "https://qore.org";
@@ -721,6 +721,9 @@ printf("Created parcel: %d\n", result.id);
     @endcode
 
     @section sendclouddataproviderrelnotes Release Notes
+
+    @subsection sendclouddataproviderv1_10 SendCloudDataProvider v1.10
+    - Parcel document requests send the Accept header for the selected PDF, PNG or ZPL format.
 
     @subsection sendclouddataproviderv1_9 SendCloudDataProvider v1.9
     - fixed a bug where the \c create-return action failed with a \c RUNTIME-TYPE-ERROR exception before the request

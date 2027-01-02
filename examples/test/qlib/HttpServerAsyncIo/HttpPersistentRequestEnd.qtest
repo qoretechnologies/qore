@@ -22,7 +22,7 @@
     FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
     DEALINGS IN THE SOFTWARE.
 
-    HttpAsyncTarget::onPersistentRequestEnd() (qorus#869): a request whose onHttpRequest() returned while its
+    HttpAsyncTarget::onPersistentRequestEnd(): a request whose onHttpRequest() returned while its
     WebSocket connection or SSE stream stays open is reported to the async target once, when that connection or
     stream ends, for any reason, over HTTP/1.1, HTTP/2 and HTTP/3, and never before the request has returned.  Since
     qore#5752 and qore#5758 a WebSocket or SSE request returns once its connection is set up, so a target that keeps

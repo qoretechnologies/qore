@@ -26,7 +26,8 @@
 public namespace DataProviderML {
 #! Pipeline processor that detects anomalous data points using Isolation Forest
 /** Accumulates records in windows and uses the ML::IsolationForest algorithm to
-    score each record for anomalousness when the window is full or on flush.
+    score each record for anomalousness when the window is full.
+    Flushing processes a partial window with at least two records and discards a lone record.
 
 */
 public class QoreIsolationForestProcessor inherits AbstractDataProviderMLProcessor {

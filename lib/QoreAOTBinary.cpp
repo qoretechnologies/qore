@@ -2624,7 +2624,7 @@ static void aot_add_constant_value_reverse_mappings_impl(AOTConstantReverseMap& 
     // the claims by namespace and class tree order, which has nothing to do with which source unit is
     // upstream: an alias whose class name sorted first took the value, and its own definer's object was left
     // referencing a constant declared in a unit that depends on it -- unresolvable from the definer alone,
-    // which is how a Qorus incremental build stopped with "cannot resolve const_ref".
+    // which is how an incremental build stopped with "cannot resolve const_ref".
     auto it = crm.find(node);
     if (it == crm.end()) {
         crm.emplace(node, AOTConstantReversePath{path, init_seq, deferred_init});
@@ -8565,7 +8565,7 @@ static bool collectItems(AOTSerializeState& state, qore_ns_private* ns, uint32_t
             // the shell — not of every item subsequently added to it.
             // A user module declaring new classes under an existing
             // namespace (e.g. `public namespace OMQ { class ThreadLocalData { ... } }`
-            // in QorusClientBase.qm) legitimately owns those classes
+            // in ClientBase.qm) legitimately owns those classes
             // even though ns->getModuleName() reflects the shell's
             // original creator.
             //
@@ -18400,10 +18400,10 @@ void QoreAOTBinaryDeserializer::rebuildBaseClassSmlOf(uint32_t i) {
 // Y whose members haven't been registered yet.
 //
 // This is the silent failure mode that caused `zctx` (member of
-// AbstractQorusClientProcess, inherited all the way up to QWf) to
+// AbstractClientProcess, inherited all the way up to QWf) to
 // be missing from QWf's `member_init_list` at construction time —
 // `initMembers` had no entry for it, `zctx` was NOTHING, and
-// AbstractQorusClientProcess::constructor's `zctx.setOption(...)`
+// AbstractClientProcess::constructor's `zctx.setOption(...)`
 // raised `<nothing>::setOption()`.
 bool QoreAOTBinaryDeserializer::importInheritedMembersPhase(std::string& error) {
     return importInheritedMembers(error);

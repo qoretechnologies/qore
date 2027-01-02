@@ -3370,7 +3370,7 @@ list<string> get_catalog_search_path(*hash<auto> opts) [flags=RET_VALUE_ONLY;dom
 
 //! Discovers native catalog JSON files for a domain and requested locale.
 /** Discovery checks \c QORE_CATALOG_DIR by default. Pass \c opts.search_path to use an explicit base path list, and
-    \c opts.override_path to append application/Qorus override paths. Returned files are ordered for direct
+    \c opts.override_path to append the override paths of an application. Returned files are ordered for direct
     MessageCatalog construction: lower precedence first, with locale files ordered \c root before more-specific
     locales.
 

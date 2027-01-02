@@ -314,13 +314,21 @@ protected:
     // initializes during parsing
     DLLLOCAL virtual int parseInitImpl(QoreValue& val, QoreParseContext& parse_context);
 
-    //! Notes in the expression being parse-initialized that the type of the variable at this read is a narrowed type
+    //! Notes in the expression being parse-initialized that the type of the variable at this use is a narrowed type
     //! (see ParseNode::hasNarrowedType())
-    DLLLOCAL void parseNoteNarrowedType() const;
+    DLLLOCAL void parseNoteNarrowedType(bool is_assignment = false) const;
 
     DLLLOCAL virtual const QoreTypeInfo* parseGetTypeInfo() const {
         if (type == VT_LOCAL || type == VT_CLOSURE || type == VT_LOCAL_TS)
             return ref.id->parseGetTypeInfo();
+        if (type == VT_GLOBAL || type == VT_THREAD_LOCAL)
+            return ref.var->parseGetTypeInfo();
+        return 0;
+    }
+
+    DLLLOCAL const QoreTypeInfo* parseGetLValueTypeInfo() const {
+        if (type == VT_LOCAL || type == VT_CLOSURE || type == VT_LOCAL_TS)
+            return ref.id->parseGetLValueTypeInfo();
         if (type == VT_GLOBAL || type == VT_THREAD_LOCAL)
             return ref.var->parseGetTypeInfo();
         return 0;

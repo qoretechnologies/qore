@@ -512,7 +512,7 @@ string sub composite() {
 
     #! a process-shared lazy value of the host that code that any manager governs needs first is built behind the
     #! barrier of a trusted build, also for a trusted (governed) manager: what it builds takes none of the caller's
-    #! sandbox, so an interrupt of that sandbox does not reach a later use of the value (qorus#1209)
+    #! sandbox, so an interrupt of that sandbox does not reach a later use of the value
     lazyFirstCallerTest() {
         foreach string mode in (("trusted", "restricting")) {
             lazy_worker = new LazySharedValue(LazyWorker sub () { return new LazyWorker(); }, True);

@@ -24,7 +24,7 @@
 
 #! Contains all public definitions in the EmpathicBuildingDataProvider module
 public namespace EmpathicBuildingDataProvider {
-#! The EmpathicBuilding data provider class
+#! Base class for EmpathicBuilding data providers
 public class EmpathicBuildingDataProviderBase inherits DataProvider::AbstractDataProvider {
     private {
         #! Default headers of a synchronous REST client that are not copied by @ref getAsyncClient()
@@ -99,8 +99,7 @@ public class EmpathicBuildingDataProviderBase inherits DataProvider::AbstractDat
         client created with the constructor options, connection path, and default headers of \a rest: an
         @ref EmpathicBuildingRestClientIo for an @ref EmpathicBuildingRestClient, otherwise a
         @ref RestClientIo::RestClientIo "RestClientIo"; the new client masks with the URL path mask of \a rest (see
-        \c RestClient::setUrlPathMask()) through the masking method of \a rest,
-        so it keeps a reference to \a rest while it or a copy of it exists (qoretechnologies/qore#8810)
+        \c RestClient::setUrlPathMask()) that \a rest has when this method is called (qoretechnologies/qore#8810)
 
         @throw EMPATHICBUILDING-CLIENT-ERROR \a rest is neither a @ref RestClientIo::RestClientIo "RestClientIo" nor a
         @ref RestClient::RestClient "RestClient" object
@@ -223,7 +222,7 @@ public class EmpathicBuildingDataProviderBase inherits DataProvider::AbstractDat
         if (!r) {
             return False;
         }
-        return r.updateToken(info.token_type, info.token, info.refresh_token, info.token_expiry);
+        return r.updateToken(info.token_type, info.token, info.refresh_token, info.token_expiry, True);
     }
 
     #! Converts a Haltian ms epoch offset to a date/time value

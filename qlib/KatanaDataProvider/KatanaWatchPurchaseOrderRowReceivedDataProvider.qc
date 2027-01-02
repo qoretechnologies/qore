@@ -6,10 +6,9 @@
 public namespace KatanaDataProvider {
 
 #! Watch provider: emits an event when a purchase-order row is received.
-/** Purchase-order rows expose a \c received_date field once received; rows that have
-    \c received_date populated and updated after \c last_check are considered received.
-    Hard mapping to a \c status field is not available at row level, so this watcher
-    filters by presence of \c received_date.
+/** The watcher requests changed rows including deletions to keep paging stable.
+    It selects rows with a \c received_date and no \c deleted_at and uses
+    \c updated_at as the event timestamp.
 */
 public class KatanaWatchPurchaseOrderRowReceivedDataProvider
         inherits KatanaWebhookEventDataProviderBase {

@@ -60,8 +60,9 @@ Sequence::constructor(softint start) [flags=NAMED_ARGS] {
    self->setPrivate(CID_SEQUENCE, new QoreSequence((int)start));
 }
 
-//! Creates a new Sequence object, not based on the original
-/** 
+//! Creates a new Sequence object initialized to the current value of the original
+/** The copied sequence starts at the original sequence's current value and increments independently thereafter.
+
     @par Example:
     @code{.py}
 Sequence s2 = seq.copy();

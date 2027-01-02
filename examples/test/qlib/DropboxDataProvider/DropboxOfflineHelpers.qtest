@@ -1,0 +1,76 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+%modern
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+%requires DropboxDataProvider
+
+%exec-class DropboxOfflineHelpers
+
+hashdecl SyntheticResponse {
+    hash<auto> body;
+}
+
+class DropboxOfflineHelpers inherits QUnit::Test {
+    constructor() : Test("Dropbox offline helpers", "1.0") {
+        addTestCase("typed, decoded and JSON error bodies", \translatedErrors());
+        addTestCase("link metadata with and without expiration", \links());
+        addTestCase("binary downloads keep original octets", \bytes());
+        set_return_value(main());
+    }
+
+    private checkError(auto arg, string reason) {
+        try {
+            throw "LOCAL-ERROR", "failed", arg;
+        } catch (hash<ExceptionInfo> ex) {
+            try {
+                DropboxDataProviderBase::throwDropboxError(ex, "/items");
+            } catch (hash<ExceptionInfo> translated) {
+                assertEq("DROPBOX-ERROR", translated.err);
+                assertEq("/items failed: " + reason, translated.desc);
+                assertEq(arg, translated.arg);
+                return;
+            }
+        }
+        fail("expected a translated provider error");
+    }
+
+    private translatedErrors() {
+        hash<SyntheticResponse> resp = <SyntheticResponse>{"body": {"error_summary": "path/not_found/"}};
+        checkError(resp, "path/not_found/");
+        checkError({"response-body": {"error_summary": "conflict"}, "body": resp.body}, "conflict");
+        checkError({"body": "{\"error_summary\":\"missing\"}"}, "missing");
+        checkError({"body": "not JSON"}, "not JSON");
+        checkError({"body": binary("missing file")}, "missing file");
+        checkError("plain", "LOCAL-ERROR: failed");
+        checkError({}, "LOCAL-ERROR: failed");
+        auto plain = DropboxDataProviderBase::getErrorArg(resp);
+        assertEq(resp.body, plain.body);
+        assertNothing(plain."response-body");
+        assertNothing(DropboxDataProviderBase::getErrorArg("text"));
+        assertNothing(DropboxDataProviderBase::getErrorArg(NOTHING));
+    }
+
+    private links() {
+        hash<auto> link = DropboxDataProviderBase::getSharedLinkInfo({
+            "id": "item-1", "name": "Notes", "path_lower": "/notes", "expires": "2024-03-01T01:00:00+01:00",
+        });
+        assertEq("item-1", link.id);
+        assertEq("Notes", link.name);
+        assertEq("/notes", link.path);
+        assertEq(2024-03-01Z, link.expires);
+        auto sparse = DropboxDataProviderBase::getSharedLinkInfo({});
+        assertNothing(sparse.path);
+        assertNothing(sparse.expires);
+    }
+
+    private bytes() {
+        assertEq(<00ff80>, DropboxDownloadFileDataProvider::getBinaryBody(<00ff80>));
+        assertEq(<e9>, DropboxDownloadFileDataProvider::getBinaryBody(convert_encoding("é", "ISO-8859-1")));
+        assertEq(binary(), DropboxDownloadFileDataProvider::getBinaryBody(NOTHING));
+        assertEq(binary(), DropboxDownloadFileDataProvider::getBinaryBody(""));
+    }
+}

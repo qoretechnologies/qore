@@ -55,8 +55,8 @@ public class FixedLengthReadDataProvider inherits DataProvider::AbstractDataProv
                 }),
                 "desc": "The path to the fixed-length data; mutually exclusive with \"stream\"; resolved with a call "
                     "to "
-                    "[FileLocationHandler::getBinaryStreamFromLocation()](https://qoretechnologies.com/manual/qorus/"
-                    "current/qore/modules/FileLocationHandler/html/"
+                    "[FileLocationHandler::getBinaryStreamFromLocation()]("
+                    "https://docs.qore.org/3.0/qore/modules/FileLocationHandler/html/"
                     "class_file_location_handler_1_1_file_location_handler.html#a29c2338efc901a6b8f24542505e2a094)",
                 "exclusive_with": ("stream",),
             },
@@ -79,7 +79,7 @@ public class FixedLengthReadDataProvider inherits DataProvider::AbstractDataProv
                 "short_desc": "The default mask for date value input parsing",
                 "type": AbstractDataProviderType::get(StringType),
                 "desc": "The default date format for parsing `date` fields; see "
-                    "[Date Mask Format](https://qoretechnologies.com/manual/qorus/current/qore/lang/html/"
+                    "[Date Mask Format](https://docs.qore.org/3.0/qore/lang/html/"
                     "group__date__and__time__functions.html#date_mask) for more information on this option "
                     "(ex: `DD/MM/YYYY HH:mm:SS`)",
                 "example_value": "DD/MM/YYYY HH:mm:SS",

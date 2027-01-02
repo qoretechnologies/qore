@@ -97,6 +97,7 @@ int QoreNullCoalescingOperatorNode::parseInitImpl(QoreValue& val, QoreParseConte
     ash.recordBranchAndRestore();
     ash.recordSavedAsImplicitBranch();
     ash.mergeAndApply();
+    ash.dropNarrowedLValuesSinceSave();
 
     parse_context.typeInfo = nullptr;
     set_coalescing_analysis_null(parse_context, left_analysis, right_analysis);

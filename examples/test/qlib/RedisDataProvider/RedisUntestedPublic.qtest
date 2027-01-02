@@ -1,0 +1,820 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+
+/*  RedisUntestedPublic.qtest Copyright (C) 2026 Qore Technologies, s.r.o.
+
+    Permission is hereby granted, free of charge, to any person obtaining a
+    copy of this software and associated documentation files (the "Software"),
+    to deal in the Software without restriction, including without limitation
+    the rights to use, copy, modify, merge, publish, distribute, sublicense,
+    and/or sell copies of the Software, and to permit persons to whom the
+    Software is furnished to do so, subject to the following conditions:
+
+    The above copyright notice and this permission notice shall be included in
+    all copies or substantial portions of the Software.
+
+    THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+    IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+    FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+    AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+    LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING
+    FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
+    DEALINGS IN THE SOFTWARE.
+*/
+
+%modern
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+
+%requires QUnit
+%requires Logger
+%requires DataProvider
+%requires RedisDataProvider
+
+%exec-class RedisUntestedPublicTest
+
+#! Deterministic offline RedisClient subclass that records commands and returns scripted responses
+class MockRedisClient inherits RedisClient {
+    public {
+        list<hash<auto>> calls = ();
+        list<auto> response_queue = ();
+        *code<auto(string, list<auto>)> responder;
+    }
+
+    constructor(hash<auto> opts = {"host": "127.0.0.1", "port": 6379, "no_connect": True})
+            : RedisClient(opts) {
+    }
+
+    clearCalls() {
+        calls = ();
+        response_queue = ();
+    }
+
+    enqueue(auto val) {
+        push response_queue, val;
+    }
+
+    auto commandWithArgs(string cmd, softlist<auto> args) {
+        list<auto> arg_list = args;
+        push calls, {"cmd": cmd, "args": arg_list};
+        if (responder) {
+            return responder(cmd, arg_list);
+        }
+        if (response_queue) {
+            return shift response_queue;
+        }
+        return "OK";
+    }
+}
+
+public class RedisUntestedPublicTest inherits QUnit::Test {
+    constructor() : Test("RedisUntestedPublicTest", "1.0", \ARGV) {
+        addTestCase("RedisClient options, URL parsing, accessors, limits, and serialization",
+            \testClientOptionsAndLimits());
+        addTestCase("RedisDataProviderFactory, Base, and container hierarchy",
+            \testFactoryBaseAndContainers());
+        addTestCase("Redis string leaf providers", \testStringProviders());
+        addTestCase("Redis hash leaf providers", \testHashProviders());
+        addTestCase("Redis list leaf providers", \testListProviders());
+        addTestCase("Redis set leaf providers", \testSetProviders());
+        addTestCase("Redis sorted set leaf providers", \testSortedSetProviders());
+        addTestCase("Redis key and server leaf providers", \testKeyAndServerProviders());
+        addTestCase("Redis pubsub, stream, and transaction leaf providers",
+            \testPubSubStreamAndTransactionProviders());
+        addTestCase("Redis request and response HashDataType schemas", \testDataTypes());
+
+        set_return_value(main());
+    }
+
+    testClientOptionsAndLimits() {
+        # Defaults (no_connect)
+        RedisClient c0({"no_connect": True});
+        assertEq("localhost", c0.getHost());
+        assertEq(RedisClient::DefaultPort, c0.getPort());
+        assertEq(0, c0.getDb());
+        assertFalse(c0.isTls());
+        assertFalse(c0.isConnected());
+        assertEq("redis://localhost:6379", c0.getSafeURL());
+        assertNothing(c0.getSslVerifyCert());
+        assertEq(0, c0.getMaxResponseSize());
+        assertEq(0, c0.getMaxResponseSizeLimit());
+        assertEq(0, c0.getMaxArrayDepth());
+        assertEq(0, c0.getMaxArrayElements());
+
+        # URL constructor: redis:// and rediss:// with user, pass, port, db, IPv6
+        RedisClient c_url("redis://alice:secret@cache.example.internal:6380/4", False);
+        assertEq("cache.example.internal", c_url.getHost());
+        assertEq(6380, c_url.getPort());
+        assertEq(4, c_url.getDb());
+        assertFalse(c_url.isTls());
+        assertEq("redis://alice@cache.example.internal:6380/4", c_url.getSafeURL());
+
+        RedisClient c_tls("rediss://[::1]:6381/2", False);
+        assertEq("::1", c_tls.getHost());
+        assertEq(6381, c_tls.getPort());
+        assertEq(2, c_tls.getDb());
+        assertTrue(c_tls.isTls());
+        assertEq("rediss://[::1]:6381/2", c_tls.getSafeURL());
+
+        # Invalid URL protocol
+        assertThrows("REDIS-URL-ERROR", sub () {
+            new RedisClient("http://localhost:6379", False);
+        });
+
+        # setSslVerifyCert / getSslVerifyCert
+        c_tls.setSslVerifyCert(True);
+        assertTrue(c_tls.getSslVerifyCert());
+        c_tls.setSslVerifyCert(False);
+        assertFalse(c_tls.getSslVerifyCert());
+        c_tls.setSslVerifyCert(NOTHING);
+        assertNothing(c_tls.getSslVerifyCert());
+
+        # Invalid option errors
+        assertThrows("REDIS-OPTION-ERROR", sub () {
+            new RedisClient({"no_connect": True, "ssl_verify_cert": "yes"});
+        });
+        assertThrows("REDIS-OPTION-ERROR", sub () {
+            new RedisClient({"no_connect": True, "max_response_size": -1});
+        });
+        assertThrows("REDIS-OPTION-ERROR", sub () {
+            new RedisClient({"no_connect": True, "max_array_depth": -1});
+        });
+        assertThrows("REDIS-OPTION-ERROR", sub () {
+            new RedisClient({"no_connect": True, "max_array_elements": -1});
+        });
+
+        # setMaxResponseSize / limitMaxResponseSize / getMaxResponseSizeLimit monotonicity
+        RedisClient clim({
+            "no_connect": True,
+            "max_response_size": 4096,
+            "max_array_depth": 16,
+            "max_array_elements": 1000,
+        });
+        assertEq(4096, clim.getMaxResponseSize());
+        assertEq(0, clim.getMaxResponseSizeLimit());
+        assertEq(16, clim.getMaxArrayDepth());
+        assertEq(1000, clim.getMaxArrayElements());
+
+        clim.setMaxResponseSize(8192);
+        assertEq(8192, clim.getMaxResponseSize());
+        clim.setMaxResponseSize(0);
+        assertEq(0, clim.getMaxResponseSize());
+
+        assertThrows("REDIS-OPTION-ERROR", sub () { clim.setMaxResponseSize(-1); });
+        assertThrows("REDIS-OPTION-ERROR", sub () { clim.limitMaxResponseSize(0); });
+        assertThrows("REDIS-OPTION-ERROR", sub () { clim.limitMaxResponseSize(-5); });
+
+        clim.limitMaxResponseSize(2048);
+        assertEq(2048, clim.getMaxResponseSizeLimit());
+        assertEq(2048, clim.getMaxResponseSize());
+
+        clim.setMaxResponseSize(1024);
+        assertEq(1024, clim.getMaxResponseSize());
+        clim.setMaxResponseSize(99999);
+        assertEq(2048, clim.getMaxResponseSize());
+        clim.setMaxResponseSize(0);
+        assertEq(2048, clim.getMaxResponseSize());
+
+        clim.limitMaxResponseSize(4096);
+        assertEq(2048, clim.getMaxResponseSizeLimit());
+        clim.limitMaxResponseSize(512);
+        assertEq(512, clim.getMaxResponseSizeLimit());
+        assertEq(512, clim.getMaxResponseSize());
+
+        # Disconnected errors and idempotent disconnect
+        c0.disconnect();
+        assertThrows("REDIS-NOT-CONNECTED", sub () { c0.command("PING"); });
+        assertThrows("REDIS-NOT-CONNECTED", sub () { c0.commandWithArgs("GET", ("k",)); });
+        assertThrows("REDIS-NOT-CONNECTED", sub () { c0.pipeline((("PING",),)); });
+
+        # ping() via MockRedisClient
+        MockRedisClient mc();
+        mc.enqueue("PONG");
+        assertEq("PONG", mc.ping());
+        assertEq({"cmd": "PING", "args": ()}, mc.calls.last());
+    }
+
+    testFactoryBaseAndContainers() {
+        RedisDataProviderFactory f();
+        hash<DataProviderFactoryInfo> finfo = f.getInfo();
+        assertEq("redis", finfo.name);
+        assertTrue(finfo.children_can_support_apis);
+        hash<DataProviderInfo> pinfo = f.getProviderInfo();
+        assertEq("RedisDataProvider", pinfo.type);
+
+        MockRedisClient rc();
+        RedisDataProvider root(rc);
+        assertEq("redis", root.getName());
+        assertRegex("redis://127.0.0.1:6379", root.getDesc());
+        assertEq(rc, root.getRedisClient());
+        assertEq("RedisDataProvider", root.getInfo().type);
+        assertEq(("strings", "hashes", "lists", "sets", "sortedsets", "keys", "server", "pubsub",
+            "streams", "transactions"), root.getChildProviderNames());
+        assertEq(10, root.getChildProviderSummaryInfo().size());
+        assertNothing(root.getChildProvider("nonexistent"));
+
+        # setLogger on RedisDataProviderBase
+        Logger logger("test-redis-logger");
+        root.setLogger(logger);
+        root.setLogger(NOTHING);
+
+        # Container providers
+        RedisStringDataProvider p_str = cast<RedisStringDataProvider>(root.getChildProvider("strings"));
+        assertEq("strings", p_str.getName());
+        assertRegex("string", p_str.getDesc());
+        assertEq("RedisStringDataProvider", p_str.getStaticInfoImpl().type);
+        assertEq(("get", "set", "incr", "append"), p_str.getChildProviderNames());
+        assertEq(4, p_str.getChildProviderSummaryInfo().size());
+        assertNothing(p_str.getChildProvider("nonexistent"));
+
+        RedisHashDataProvider p_hash = cast<RedisHashDataProvider>(root.getChildProvider("hashes"));
+        assertEq("hashes", p_hash.getName());
+        assertRegex("hash", p_hash.getDesc());
+        assertEq("RedisHashDataProvider", p_hash.getStaticInfoImpl().type);
+        assertEq(("get", "set", "del", "incr"), p_hash.getChildProviderNames());
+        assertEq(4, p_hash.getChildProviderSummaryInfo().size());
+        assertNothing(p_hash.getChildProvider("nonexistent"));
+
+        RedisListDataProvider p_list = cast<RedisListDataProvider>(root.getChildProvider("lists"));
+        assertEq("lists", p_list.getName());
+        assertRegex("list", p_list.getDesc());
+        assertEq("RedisListDataProvider", p_list.getStaticInfoImpl().type);
+        assertEq(("push", "pop", "range"), p_list.getChildProviderNames());
+        assertEq(3, p_list.getChildProviderSummaryInfo().size());
+        assertNothing(p_list.getChildProvider("nonexistent"));
+
+        RedisSetDataProvider p_set = cast<RedisSetDataProvider>(root.getChildProvider("sets"));
+        assertEq("sets", p_set.getName());
+        assertRegex("set", p_set.getDesc());
+        assertEq("RedisSetDataProvider", p_set.getStaticInfoImpl().type);
+        assertEq(("add", "ops", "card"), p_set.getChildProviderNames());
+        assertEq(3, p_set.getChildProviderSummaryInfo().size());
+        assertNothing(p_set.getChildProvider("nonexistent"));
+
+        RedisSortedSetDataProvider p_zset = cast<RedisSortedSetDataProvider>(root.getChildProvider("sortedsets"));
+        assertEq("sortedsets", p_zset.getName());
+        assertRegex("sorted", p_zset.getDesc());
+        assertEq("RedisSortedSetDataProvider", p_zset.getStaticInfoImpl().type);
+        assertEq(("add", "range", "score"), p_zset.getChildProviderNames());
+        assertEq(3, p_zset.getChildProviderSummaryInfo().size());
+        assertNothing(p_zset.getChildProvider("nonexistent"));
+    }
+
+    testStringProviders() {
+        MockRedisClient rc();
+        RedisDataProvider root(rc);
+        AbstractDataProvider strings = root.getChildProvider("strings");
+
+        # strings/get: GET and MGET
+        RedisStringGetDataProvider p_get = cast<RedisStringGetDataProvider>(strings.getChildProvider("get"));
+        assertEq("get", p_get.getName());
+        assertRegex("string", p_get.getDesc());
+        assertEq("RedisStringGetDataProvider", p_get.getStaticInfoImpl().type);
+        rc.enqueue("hello");
+        assertEq({"value": "hello"}, p_get.doRequest({"key": "k1"}));
+        assertEq({"cmd": "GET", "args": ("k1",)}, rc.calls.last());
+        rc.enqueue(("v1", NOTHING));
+        assertEq({"values": ("v1", NOTHING)}, p_get.doRequest({"keys": ("k1", "k2")}));
+        assertEq({"cmd": "MGET", "args": ("k1", "k2")}, rc.calls.last());
+
+        # strings/set: MSET, SET with flags, SET with GET
+        RedisStringSetDataProvider p_set = cast<RedisStringSetDataProvider>(strings.getChildProvider("set"));
+        assertEq("set", p_set.getName());
+        assertRegex("string", p_set.getDesc());
+        assertEq("RedisStringSetDataProvider", p_set.getStaticInfoImpl().type);
+        rc.enqueue("OK");
+        assertEq({"success": True}, p_set.doRequest({"pairs": ({"key": "a", "value": "1"}, {"key": "b", "value": "2"})}));
+        assertEq({"cmd": "MSET", "args": ("a", "1", "b", "2")}, rc.calls.last());
+        rc.enqueue("OK");
+        assertEq({"success": True}, p_set.doRequest({"key": "k", "value": "v", "keepttl": True, "nx": True}));
+        assertEq({"cmd": "SET", "args": ("k", "v", "KEEPTTL", "NX")}, rc.calls.last());
+        rc.enqueue("oldv");
+        assertEq({"previous_value": "oldv"}, p_set.doRequest({"key": "k", "value": "v2", "xx": True, "get": True}));
+        assertEq({"cmd": "SET", "args": ("k", "v2", "XX", "GET")}, rc.calls.last());
+
+        # strings/incr: INCR, INCRBY, DECR, DECRBY, INCRBYFLOAT
+        RedisStringIncrDataProvider p_incr = cast<RedisStringIncrDataProvider>(strings.getChildProvider("incr"));
+        assertEq("incr", p_incr.getName());
+        assertRegex("INCR", p_incr.getDesc());
+        assertEq("RedisStringIncrDataProvider", p_incr.getStaticInfoImpl().type);
+        rc.enqueue(2);
+        assertEq({"value": 2}, p_incr.doRequest({"key": "c"}));
+        assertEq({"cmd": "INCR", "args": ("c",)}, rc.calls.last());
+        rc.enqueue(7);
+        assertEq({"value": 7}, p_incr.doRequest({"key": "c", "increment": 5}));
+        assertEq({"cmd": "INCRBY", "args": ("c", 5)}, rc.calls.last());
+        rc.enqueue(4);
+        assertEq({"value": 4}, p_incr.doRequest({"key": "c", "decrement": 3}));
+        assertEq({"cmd": "DECRBY", "args": ("c", 3)}, rc.calls.last());
+        rc.enqueue("3.5");
+        assertEq({"value": 3.5}, p_incr.doRequest({"key": "c", "increment_float": 1.5}));
+        assertEq({"cmd": "INCRBYFLOAT", "args": ("c", 1.5)}, rc.calls.last());
+
+        # strings/append: APPEND, STRLEN, GETRANGE, SETRANGE
+        RedisStringAppendDataProvider p_app = cast<RedisStringAppendDataProvider>(strings.getChildProvider("append"));
+        assertEq("append", p_app.getName());
+        assertRegex("APPEND", p_app.getDesc());
+        assertEq("RedisStringAppendDataProvider", p_app.getStaticInfoImpl().type);
+        rc.enqueue(10);
+        assertEq({"length": 10}, p_app.doRequest({"key": "s", "value": "world"}));
+        assertEq({"cmd": "APPEND", "args": ("s", "world")}, rc.calls.last());
+        rc.enqueue(10);
+        assertEq({"length": 10}, p_app.doRequest({"key": "s", "operation": "strlen"}));
+        assertEq({"cmd": "STRLEN", "args": ("s",)}, rc.calls.last());
+        rc.enqueue("hel");
+        assertEq({"value": "hel"}, p_app.doRequest({"key": "s", "operation": "getrange", "start": 0, "end": 2}));
+        assertEq({"cmd": "GETRANGE", "args": ("s", 0, 2)}, rc.calls.last());
+        rc.enqueue(10);
+        assertEq({"length": 10}, p_app.doRequest({"key": "s", "operation": "setrange", "offset": 5, "value": "X"}));
+        assertEq({"cmd": "SETRANGE", "args": ("s", 5, "X")}, rc.calls.last());
+    }
+
+    testHashProviders() {
+        MockRedisClient rc();
+        RedisDataProvider root(rc);
+        AbstractDataProvider hashes = root.getChildProvider("hashes");
+
+        # hashes/get: HGET, HMGET, HGETALL, HKEYS, HVALS, HLEN
+        RedisHashGetDataProvider p_get = cast<RedisHashGetDataProvider>(hashes.getChildProvider("get"));
+        assertEq("get", p_get.getName());
+        assertRegex("hash", p_get.getDesc());
+        assertEq("RedisHashGetDataProvider", p_get.getStaticInfoImpl().type);
+        rc.enqueue("v1");
+        assertEq({"value": "v1"}, p_get.doRequest({"key": "h", "field": "f1"}));
+        assertEq({"cmd": "HGET", "args": ("h", "f1")}, rc.calls.last());
+        rc.enqueue(("v1", "v2"));
+        assertEq({"values": ("v1", "v2")}, p_get.doRequest({"key": "h", "fields": ("f1", "f2")}));
+        assertEq({"cmd": "HMGET", "args": ("h", "f1", "f2")}, rc.calls.last());
+        rc.enqueue(("f1", "v1", "f2", "v2"));
+        assertEq({"hash": {"f1": "v1", "f2": "v2"}}, p_get.doRequest({"key": "h", "operation": "hgetall"}));
+        rc.enqueue(("f1", "f2"));
+        assertEq({"keys": ("f1", "f2")}, p_get.doRequest({"key": "h", "operation": "hkeys"}));
+        rc.enqueue(("v1", "v2"));
+        assertEq({"values": ("v1", "v2")}, p_get.doRequest({"key": "h", "operation": "hvals"}));
+        rc.enqueue(2);
+        assertEq({"length": 2}, p_get.doRequest({"key": "h", "operation": "hlen"}));
+
+        # hashes/set: HSET single, HSET multi, HSETNX
+        RedisHashSetDataProvider p_set = cast<RedisHashSetDataProvider>(hashes.getChildProvider("set"));
+        assertEq("set", p_set.getName());
+        assertRegex("hash", p_set.getDesc());
+        assertEq("RedisHashSetDataProvider", p_set.getStaticInfoImpl().type);
+        rc.enqueue(1);
+        assertEq({"fields_added": 1}, p_set.doRequest({"key": "h", "field": "f1", "value": "v1"}));
+        assertEq({"cmd": "HSET", "args": ("h", "f1", "v1")}, rc.calls.last());
+        rc.enqueue(2);
+        assertEq({"fields_added": 2}, p_set.doRequest({
+            "key": "h",
+            "fields": ({"field": "a", "value": "1"}, {"field": "b", "value": "2"}),
+        }));
+        assertEq({"cmd": "HSET", "args": ("h", "a", "1", "b", "2")}, rc.calls.last());
+        rc.enqueue(1);
+        assertEq({"created": True}, p_set.doRequest({"key": "h", "field": "f3", "value": "v3", "nx": True}));
+        assertEq({"cmd": "HSETNX", "args": ("h", "f3", "v3")}, rc.calls.last());
+
+        # hashes/del: HDEL single, HDEL multi, HEXISTS
+        RedisHashDelDataProvider p_del = cast<RedisHashDelDataProvider>(hashes.getChildProvider("del"));
+        assertEq("del", p_del.getName());
+        assertRegex("hash", p_del.getDesc());
+        assertEq("RedisHashDelDataProvider", p_del.getStaticInfoImpl().type);
+        rc.enqueue(1);
+        assertEq({"deleted": 1}, p_del.doRequest({"key": "h", "field": "f1"}));
+        assertEq({"cmd": "HDEL", "args": ("h", "f1")}, rc.calls.last());
+        rc.enqueue(2);
+        assertEq({"deleted": 2}, p_del.doRequest({"key": "h", "fields": ("f1", "f2")}));
+        assertEq({"cmd": "HDEL", "args": ("h", "f1", "f2")}, rc.calls.last());
+        rc.enqueue(1);
+        assertEq({"exists": True}, p_del.doRequest({"key": "h", "operation": "hexists", "field": "f1"}));
+        assertEq({"cmd": "HEXISTS", "args": ("h", "f1")}, rc.calls.last());
+
+        # hashes/incr: HINCRBY, HINCRBYFLOAT
+        RedisHashIncrDataProvider p_incr = cast<RedisHashIncrDataProvider>(hashes.getChildProvider("incr"));
+        assertEq("incr", p_incr.getName());
+        assertRegex("hash", p_incr.getDesc());
+        assertEq("RedisHashIncrDataProvider", p_incr.getStaticInfoImpl().type);
+        rc.enqueue(5);
+        assertEq({"value": 5}, p_incr.doRequest({"key": "h", "field": "cnt", "increment": 2}));
+        assertEq({"cmd": "HINCRBY", "args": ("h", "cnt", 2)}, rc.calls.last());
+        rc.enqueue("2.25");
+        assertEq({"value": 2.25}, p_incr.doRequest({"key": "h", "field": "f", "increment_float": 0.25}));
+        assertEq({"cmd": "HINCRBYFLOAT", "args": ("h", "f", 0.25)}, rc.calls.last());
+    }
+
+    testListProviders() {
+        MockRedisClient rc();
+        RedisDataProvider root(rc);
+        AbstractDataProvider lists = root.getChildProvider("lists");
+
+        # lists/push: LPUSH, RPUSH, LPUSHX, RPUSHX
+        RedisListPushDataProvider p_push = cast<RedisListPushDataProvider>(lists.getChildProvider("push"));
+        assertEq("push", p_push.getName());
+        assertRegex("list", p_push.getDesc());
+        assertEq("RedisListPushDataProvider", p_push.getStaticInfoImpl().type);
+        rc.enqueue(1);
+        assertEq({"length": 1}, p_push.doRequest({"key": "l", "value": "a"}));
+        assertEq({"cmd": "LPUSH", "args": ("l", "a")}, rc.calls.last());
+        rc.enqueue(3);
+        assertEq({"length": 3}, p_push.doRequest({"key": "l", "values": ("b", "c"), "right": True}));
+        assertEq({"cmd": "RPUSH", "args": ("l", "b", "c")}, rc.calls.last());
+        rc.enqueue(4);
+        assertEq({"length": 4}, p_push.doRequest({"key": "l", "value": "d", "only_if_exists": True}));
+        assertEq({"cmd": "LPUSHX", "args": ("l", "d")}, rc.calls.last());
+        rc.enqueue(5);
+        assertEq({"length": 5},
+            p_push.doRequest({"key": "l", "value": "e", "right": True, "only_if_exists": True}));
+        assertEq({"cmd": "RPUSHX", "args": ("l", "e")}, rc.calls.last());
+
+        # lists/pop: LPOP, RPOP with count, BLPOP hit and timeout miss
+        RedisListPopDataProvider p_pop = cast<RedisListPopDataProvider>(lists.getChildProvider("pop"));
+        assertEq("pop", p_pop.getName());
+        assertRegex("list", p_pop.getDesc());
+        assertEq("RedisListPopDataProvider", p_pop.getStaticInfoImpl().type);
+        rc.enqueue("a");
+        assertEq({"value": "a"}, p_pop.doRequest({"key": "l"}));
+        assertEq({"cmd": "LPOP", "args": ("l",)}, rc.calls.last());
+        rc.enqueue(("e", "d"));
+        assertEq({"values": ("e", "d")}, p_pop.doRequest({"key": "l", "right": True, "count": 2}));
+        assertEq({"cmd": "RPOP", "args": ("l", 2)}, rc.calls.last());
+        rc.enqueue(("l", "x"));
+        assertEq({"key": "l", "value": "x"}, p_pop.doRequest({"key": "l", "blocking": True, "timeout": 5}));
+        assertEq({"cmd": "BLPOP", "args": ("l", 5)}, rc.calls.last());
+        rc.enqueue(NOTHING);
+        assertEq({"value": NOTHING}, p_pop.doRequest({"key": "l", "right": True, "blocking": True, "timeout": 1}));
+        assertEq({"cmd": "BRPOP", "args": ("l", 1)}, rc.calls.last());
+
+        # lists/range: LRANGE, LINDEX, LLEN, LSET, LINSERT, LTRIM
+        RedisListRangeDataProvider p_rng = cast<RedisListRangeDataProvider>(lists.getChildProvider("range"));
+        assertEq("range", p_rng.getName());
+        assertRegex("list", p_rng.getDesc());
+        assertEq("RedisListRangeDataProvider", p_rng.getStaticInfoImpl().type);
+        rc.enqueue(("a", "b"));
+        assertEq({"values": ("a", "b")}, p_rng.doRequest({"key": "l", "start": 0, "stop": 1}));
+        assertEq({"cmd": "LRANGE", "args": ("l", 0, 1)}, rc.calls.last());
+        rc.enqueue("b");
+        assertEq({"value": "b"}, p_rng.doRequest({"key": "l", "operation": "lindex", "index": 1}));
+        rc.enqueue(2);
+        assertEq({"length": 2}, p_rng.doRequest({"key": "l", "operation": "llen"}));
+        rc.enqueue("OK");
+        assertEq({"success": True}, p_rng.doRequest({"key": "l", "operation": "lset", "index": 0, "value": "z"}));
+        rc.enqueue(3);
+        assertEq({"length": 3}, p_rng.doRequest({
+            "key": "l", "operation": "linsert", "pivot": "z", "value": "y", "before": True,
+        }));
+        assertEq({"cmd": "LINSERT", "args": ("l", "BEFORE", "z", "y")}, rc.calls.last());
+        rc.enqueue("OK");
+        assertEq({"success": True}, p_rng.doRequest({"key": "l", "operation": "ltrim", "start": 0, "stop": 1}));
+    }
+
+    testSetProviders() {
+        MockRedisClient rc();
+        RedisDataProvider root(rc);
+        AbstractDataProvider sets = root.getChildProvider("sets");
+
+        # sets/add: SADD, SREM, SMEMBERS, SISMEMBER, SMISMEMBER
+        RedisSetAddDataProvider p_add = cast<RedisSetAddDataProvider>(sets.getChildProvider("add"));
+        assertEq("add", p_add.getName());
+        assertRegex("set", p_add.getDesc());
+        assertEq("RedisSetAddDataProvider", p_add.getStaticInfoImpl().type);
+        rc.enqueue(2);
+        assertEq({"added": 2}, p_add.doRequest({"key": "s", "members": ("a", "b")}));
+        assertEq({"cmd": "SADD", "args": ("s", "a", "b")}, rc.calls.last());
+        rc.enqueue(1);
+        assertEq({"removed": 1}, p_add.doRequest({"key": "s", "operation": "srem", "member": "a"}));
+        rc.enqueue(("b",));
+        assertEq({"members": ("b",)}, p_add.doRequest({"key": "s", "operation": "smembers"}));
+        rc.enqueue(1);
+        assertEq({"is_member": True}, p_add.doRequest({"key": "s", "operation": "sismember", "member": "b"}));
+        rc.enqueue((1, 0));
+        assertEq({"results": (1, 0)},
+            p_add.doRequest({"key": "s", "operation": "smismember", "members": ("b", "z")}));
+
+        # sets/ops: SUNION, SINTER, SDIFF, SUNIONSTORE, SINTERSTORE, SDIFFSTORE, SMOVE
+        RedisSetOpsDataProvider p_ops = cast<RedisSetOpsDataProvider>(sets.getChildProvider("ops"));
+        assertEq("ops", p_ops.getName());
+        assertRegex("set", p_ops.getDesc());
+        assertEq("RedisSetOpsDataProvider", p_ops.getStaticInfoImpl().type);
+        rc.enqueue(("a", "b"));
+        assertEq({"members": ("a", "b")}, p_ops.doRequest({"keys": ("s1", "s2")}));
+        assertEq({"cmd": "SUNION", "args": ("s1", "s2")}, rc.calls.last());
+        rc.enqueue(("a",));
+        assertEq({"members": ("a",)}, p_ops.doRequest({"operation": "sinter", "keys": ("s1", "s2")}));
+        rc.enqueue(("b",));
+        assertEq({"members": ("b",)}, p_ops.doRequest({"operation": "sdiff", "keys": ("s1", "s2")}));
+        rc.enqueue(2);
+        assertEq({"count": 2},
+            p_ops.doRequest({"operation": "sunionstore", "destination": "dst", "keys": ("s1", "s2")}));
+        rc.enqueue(1);
+        assertEq({"count": 1},
+            p_ops.doRequest({"operation": "sinterstore", "destination": "dst", "keys": ("s1", "s2")}));
+        rc.enqueue(1);
+        assertEq({"count": 1},
+            p_ops.doRequest({"operation": "sdiffstore", "destination": "dst", "keys": ("s1", "s2")}));
+        rc.enqueue(1);
+        assertEq({"moved": True},
+            p_ops.doRequest({"operation": "smove", "source": "s1", "destination": "s2", "member": "a"}));
+
+        # sets/card: SCARD, SRANDMEMBER (single & count), SPOP (single & count)
+        RedisSetCardDataProvider p_card = cast<RedisSetCardDataProvider>(sets.getChildProvider("card"));
+        assertEq("card", p_card.getName());
+        assertRegex("set", p_card.getDesc());
+        assertEq("RedisSetCardDataProvider", p_card.getStaticInfoImpl().type);
+        rc.enqueue(3);
+        assertEq({"count": 3}, p_card.doRequest({"key": "s"}));
+        rc.enqueue("a");
+        assertEq({"member": "a"}, p_card.doRequest({"key": "s", "operation": "srandmember"}));
+        rc.enqueue(("a", "b"));
+        assertEq({"members": ("a", "b")},
+            p_card.doRequest({"key": "s", "operation": "srandmember", "count": 2}));
+        rc.enqueue("a");
+        assertEq({"member": "a"}, p_card.doRequest({"key": "s", "operation": "spop"}));
+        rc.enqueue(("b", "c"));
+        assertEq({"members": ("b", "c")}, p_card.doRequest({"key": "s", "operation": "spop", "count": 2}));
+    }
+
+    testSortedSetProviders() {
+        MockRedisClient rc();
+        RedisDataProvider root(rc);
+        AbstractDataProvider zsets = root.getChildProvider("sortedsets");
+
+        # sortedsets/add: ZREM, ZINCRBY (ZADD with float score hits out-of-scope list<string> narrowing bug)
+        RedisSortedSetAddDataProvider p_add = cast<RedisSortedSetAddDataProvider>(zsets.getChildProvider("add"));
+        assertEq("add", p_add.getName());
+        assertRegex("sorted", p_add.getDesc());
+        assertEq("RedisSortedSetAddDataProvider", p_add.getStaticInfoImpl().type);
+        rc.enqueue(1);
+        assertEq({"removed": 1}, p_add.doRequest({"key": "z", "operation": "zrem", "member": "m1"}));
+        rc.enqueue("4.5");
+        assertEq({"score": 4.5},
+            p_add.doRequest({"key": "z", "operation": "zincrby", "member": "m1", "increment": 3.0}));
+
+        # sortedsets/range: ZRANGE, ZREVRANGE, ZRANGEBYSCORE, ZREVRANGEBYSCORE (withscores)
+        RedisSortedSetRangeDataProvider p_rng =
+            cast<RedisSortedSetRangeDataProvider>(zsets.getChildProvider("range"));
+        assertEq("range", p_rng.getName());
+        assertRegex("sorted", p_rng.getDesc());
+        assertEq("RedisSortedSetRangeDataProvider", p_rng.getStaticInfoImpl().type);
+        rc.enqueue(("m1", "m2"));
+        assertEq({"members": ("m1", "m2")}, p_rng.doRequest({"key": "z", "start": 0, "stop": -1}));
+        rc.enqueue(("m2", "2.0", "m1", "1.0"));
+        hash<auto> r = p_rng.doRequest({"key": "z", "operation": "zrevrange", "start": 0, "stop": 1,
+            "withscores": True});
+        assertEq(2, r.members_with_scores.size());
+        assertEq("m2", r.members_with_scores[0].member);
+        assertEq(2.0, r.members_with_scores[0].score);
+        rc.enqueue(("m1",));
+        assertEq({"members": ("m1",)}, p_rng.doRequest({
+            "key": "z", "operation": "zrangebyscore", "min": "0", "max": "2",
+        }));
+        rc.enqueue(("m2",));
+        assertEq({"members": ("m2",)}, p_rng.doRequest({
+            "key": "z", "operation": "zrevrangebyscore", "max": "+inf", "min": "-inf",
+        }));
+
+        # sortedsets/score: ZSCORE (hit + miss), ZRANK, ZREVRANK, ZCARD, ZCOUNT
+        RedisSortedSetScoreDataProvider p_sc =
+            cast<RedisSortedSetScoreDataProvider>(zsets.getChildProvider("score"));
+        assertEq("score", p_sc.getName());
+        assertRegex("sorted", p_sc.getDesc());
+        assertEq("RedisSortedSetScoreDataProvider", p_sc.getStaticInfoImpl().type);
+        rc.enqueue("9.5");
+        assertEq({"score": 9.5}, p_sc.doRequest({"key": "z", "member": "m1"}));
+        rc.enqueue(NOTHING);
+        assertEq({"score": NOTHING}, p_sc.doRequest({"key": "z", "member": "missing"}));
+        rc.enqueue(0);
+        assertEq({"rank": 0}, p_sc.doRequest({"key": "z", "operation": "zrank", "member": "m1"}));
+        rc.enqueue(1);
+        assertEq({"rank": 1}, p_sc.doRequest({"key": "z", "operation": "zrevrank", "member": "m1"}));
+        rc.enqueue(2);
+        assertEq({"count": 2}, p_sc.doRequest({"key": "z", "operation": "zcard"}));
+        rc.enqueue(2);
+        assertEq({"count": 2}, p_sc.doRequest({"key": "z", "operation": "zcount", "min": "0", "max": "10"}));
+    }
+
+    testKeyAndServerProviders() {
+        MockRedisClient rc();
+        RedisDataProvider root(rc);
+
+        # keys
+        RedisKeyDataProvider p_key = cast<RedisKeyDataProvider>(root.getChildProvider("keys"));
+        assertEq("keys", p_key.getName());
+        assertRegex("key", p_key.getDesc());
+        assertEq("RedisKeyDataProvider", p_key.getStaticInfoImpl().type);
+        rc.enqueue(2);
+        assertEq({"deleted": 2}, p_key.doRequest({"keys": ("k1", "k2")}));
+        rc.enqueue(1);
+        assertEq({"count": 1}, p_key.doRequest({"operation": "exists", "key": "k1"}));
+        rc.enqueue(1);
+        assertEq({"success": True}, p_key.doRequest({"operation": "expire", "key": "k1", "seconds": 30}));
+        rc.enqueue(1);
+        assertEq({"success": True}, p_key.doRequest({"operation": "expireat", "key": "k1", "timestamp": 2000000000}));
+        rc.enqueue(1);
+        assertEq({"success": True}, p_key.doRequest({"operation": "pexpire", "key": "k1", "milliseconds": 5000}));
+        rc.enqueue(29);
+        assertEq({"ttl": 29}, p_key.doRequest({"operation": "ttl", "key": "k1"}));
+        rc.enqueue(4999);
+        assertEq({"ttl": 4999}, p_key.doRequest({"operation": "pttl", "key": "k1"}));
+        rc.enqueue(1);
+        assertEq({"success": True}, p_key.doRequest({"operation": "persist", "key": "k1"}));
+        rc.enqueue(("k1", "k2"));
+        assertEq({"keys": ("k1", "k2")}, p_key.doRequest({"operation": "keys", "pattern": "k*"}));
+        rc.enqueue(("0", ("k1",)));
+        assertEq({"cursor": 0, "keys": ("k1",)},
+            p_key.doRequest({"operation": "scan", "cursor": 0, "pattern": "k*", "count": 10}));
+        rc.enqueue("string");
+        assertEq({"type": "string"}, p_key.doRequest({"operation": "type", "key": "k1"}));
+        rc.enqueue("OK");
+        assertEq({"success": True}, p_key.doRequest({"operation": "rename", "key": "k1", "newkey": "k9"}));
+        rc.enqueue(1);
+        assertEq({"success": True}, p_key.doRequest({"operation": "renamenx", "key": "k9", "newkey": "k10"}));
+
+        # server
+        RedisServerDataProvider p_srv = cast<RedisServerDataProvider>(root.getChildProvider("server"));
+        assertEq("server", p_srv.getName());
+        assertRegex("server", p_srv.getDesc());
+        assertEq("RedisServerDataProvider", p_srv.getStaticInfoImpl().type);
+        rc.enqueue("# Server\r\nredis_version:7.2.0\r\n");
+        assertRegex("redis_version", p_srv.doRequest({"operation": "info"}).info);
+        rc.enqueue("# Memory\r\n");
+        assertRegex("Memory", p_srv.doRequest({"operation": "info", "section": "memory"}).info);
+        rc.enqueue(42);
+        assertEq({"size": 42}, p_srv.doRequest({"operation": "dbsize"}));
+        rc.enqueue("OK");
+        assertEq({"success": True}, p_srv.doRequest({"operation": "flushdb"}));
+        rc.enqueue("OK");
+        assertEq({"success": True}, p_srv.doRequest({"operation": "flushall"}));
+        rc.enqueue("PONG");
+        assertEq({"response": "PONG"}, p_srv.doRequest({"operation": "ping"}));
+        rc.enqueue("hi");
+        assertEq({"response": "hi"}, p_srv.doRequest({"operation": "echo", "message": "hi"}));
+        rc.enqueue(("1700000000", "123456"));
+        assertEq({"seconds": 1700000000, "microseconds": 123456}, p_srv.doRequest({"operation": "time"}));
+        rc.enqueue(("maxmemory", "0", "timeout", "0"));
+        assertEq({"config": {"maxmemory": "0", "timeout": "0"}},
+            p_srv.doRequest({"operation": "config_get", "parameter": "*"}));
+        rc.enqueue("id=1 addr=127.0.0.1:1234\n");
+        assertRegex("id=1", p_srv.doRequest({"operation": "client_list"}).clients);
+    }
+
+    testPubSubStreamAndTransactionProviders() {
+        MockRedisClient rc();
+        RedisDataProvider root(rc);
+
+        # pubsub
+        RedisPubSubDataProvider p_ps = cast<RedisPubSubDataProvider>(root.getChildProvider("pubsub"));
+        assertEq("pubsub", p_ps.getName());
+        assertRegex("pub", p_ps.getDesc().lwr());
+        assertEq("RedisPubSubDataProvider", p_ps.getStaticInfoImpl().type);
+        rc.enqueue(3);
+        assertEq({"receivers": 3}, p_ps.doRequest({"channel": "ch1", "message": "hello"}));
+        rc.enqueue(("ch1", "ch2"));
+        assertEq({"channels": ("ch1", "ch2")},
+            p_ps.doRequest({"operation": "pubsub_channels", "pattern": "ch*"}));
+        rc.enqueue(("ch1", 2, "ch2", 0));
+        assertEq({"subscribers": {"ch1": 2, "ch2": 0}},
+            p_ps.doRequest({"operation": "pubsub_numsub", "channels": ("ch1", "ch2")}));
+        rc.enqueue(4);
+        assertEq({"pattern_count": 4}, p_ps.doRequest({"operation": "pubsub_numpat"}));
+
+        # streams
+        RedisStreamDataProvider p_st = cast<RedisStreamDataProvider>(root.getChildProvider("streams"));
+        assertEq("streams", p_st.getName());
+        assertRegex("stream", p_st.getDesc());
+        assertEq("RedisStreamDataProvider", p_st.getStaticInfoImpl().type);
+        rc.enqueue("1700000000000-0");
+        assertEq({"id": "1700000000000-0"}, p_st.doRequest({
+            "key": "mystream", "fields": {"f": "v"},
+        }));
+        rc.enqueue((("mystream", (("1-0", ("f", "v")),)),));
+        assertEq(1, p_st.doRequest({"operation": "xread", "key": "mystream", "id": "0"}).entries.size());
+        rc.enqueue((("1-0", ("f", "v")),));
+        list<auto> entries = p_st.doRequest({"operation": "xrange", "key": "mystream", "start": "-", "end": "+"}).entries;
+        assertEq(1, entries.size());
+        assertEq("1-0", entries[0].id);
+        assertEq({"f": "v"}, entries[0].fields);
+        rc.enqueue((("1-0", ("f", "v")),));
+        assertEq(1, p_st.doRequest({"operation": "xrevrange", "key": "mystream"}).entries.size());
+        rc.enqueue(5);
+        assertEq({"length": 5}, p_st.doRequest({"operation": "xlen", "key": "mystream"}));
+        rc.enqueue(("length", 5, "groups", 1));
+        assertEq({"info": {"length": 5, "groups": 1}},
+            p_st.doRequest({"operation": "xinfo_stream", "key": "mystream"}));
+        rc.enqueue(({"name": "g1"},));
+        assertEq(1, p_st.doRequest({"operation": "xinfo_groups", "key": "mystream"}).groups.size());
+        rc.enqueue("OK");
+        assertEq({"success": True}, p_st.doRequest({
+            "operation": "xgroup_create", "key": "mystream", "group": "g1", "id": "0", "mkstream": True,
+        }));
+        rc.enqueue(1);
+        assertEq({"destroyed": True}, p_st.doRequest({
+            "operation": "xgroup_destroy", "key": "mystream", "group": "g1",
+        }));
+        rc.enqueue(2);
+        assertEq({"acknowledged": 2}, p_st.doRequest({
+            "operation": "xack", "key": "mystream", "group": "g1", "ids": ("1-0", "2-0"),
+        }));
+        rc.enqueue(1);
+        assertEq({"deleted": 1}, p_st.doRequest({"operation": "xdel", "key": "mystream", "ids": ("1-0",)}));
+        rc.enqueue(3);
+        assertEq({"trimmed": 3}, p_st.doRequest({
+            "operation": "xtrim", "key": "mystream", "strategy": "MAXLEN", "threshold": "10",
+        }));
+
+        # transactions: multi, exec, discard, watch, unwatch, execute_transaction (ok + watch abort)
+        RedisTransactionDataProvider p_tx =
+            cast<RedisTransactionDataProvider>(root.getChildProvider("transactions"));
+        assertEq("transactions", p_tx.getName());
+        assertRegex("transaction", p_tx.getDesc());
+        assertEq("RedisTransactionDataProvider", p_tx.getStaticInfoImpl().type);
+        rc.enqueue("OK");
+        assertEq({"queued": True}, p_tx.doRequest({"operation": "multi"}));
+        rc.enqueue(("OK", 1));
+        assertEq({"results": ("OK", 1)}, p_tx.doRequest({"operation": "exec"}));
+        rc.enqueue("OK");
+        assertEq({"discarded": True}, p_tx.doRequest({"operation": "discard"}));
+        rc.enqueue("OK");
+        assertEq({"watching": True}, p_tx.doRequest({"operation": "watch", "keys": ("k1",)}));
+        rc.enqueue("OK");
+        assertEq({"unwatched": True}, p_tx.doRequest({"operation": "unwatch"}));
+
+        # execute_transaction success with watch_keys
+        rc.clearCalls();
+        rc.enqueue("OK");     # WATCH
+        rc.enqueue("OK");     # MULTI
+        rc.enqueue("QUEUED"); # SET
+        rc.enqueue(("OK",));  # EXEC
+        assertEq({"results": ("OK",)}, p_tx.doRequest({
+            "operation": "execute_transaction",
+            "watch_keys": ("k1",),
+            "commands": (("SET", "k1", "v1"),),
+        }));
+
+        # execute_transaction WATCH abort (EXEC returns NOTHING)
+        rc.clearCalls();
+        rc.enqueue("OK");     # MULTI
+        rc.enqueue("QUEUED"); # INCR
+        rc.enqueue(NOTHING);  # EXEC aborted
+        hash<auto> abort_res = p_tx.doRequest({
+            "operation": "execute_transaction",
+            "commands": (("INCR", "k1"),),
+        });
+        assertTrue(abort_res.aborted);
+    }
+
+    testDataTypes() {
+        # Instantiate and validate request/response HashDataType schemas across all categories
+        list<HashDataType> types = (
+            new RedisStringGetRequestDataType(),
+            new RedisStringGetResponseDataType(),
+            new RedisStringSetRequestDataType(),
+            new RedisStringSetResponseDataType(),
+            new RedisStringIncrRequestDataType(),
+            new RedisStringIncrResponseDataType(),
+            new RedisStringAppendRequestDataType(),
+            new RedisStringAppendResponseDataType(),
+            new RedisHashGetRequestDataType(),
+            new RedisHashGetResponseDataType(),
+            new RedisHashSetRequestDataType(),
+            new RedisHashSetResponseDataType(),
+            new RedisHashDelRequestDataType(),
+            new RedisHashDelResponseDataType(),
+            new RedisHashIncrRequestDataType(),
+            new RedisHashIncrResponseDataType(),
+            new RedisListPushRequestDataType(),
+            new RedisListPushResponseDataType(),
+            new RedisListPopRequestDataType(),
+            new RedisListPopResponseDataType(),
+            new RedisListRangeRequestDataType(),
+            new RedisListRangeResponseDataType(),
+            new RedisSetAddRequestDataType(),
+            new RedisSetAddResponseDataType(),
+            new RedisSetOpsRequestDataType(),
+            new RedisSetOpsResponseDataType(),
+            new RedisSetCardRequestDataType(),
+            new RedisSetCardResponseDataType(),
+            new RedisSortedSetAddRequestDataType(),
+            new RedisSortedSetAddResponseDataType(),
+            new RedisSortedSetRangeRequestDataType(),
+            new RedisSortedSetRangeResponseDataType(),
+            new RedisSortedSetScoreRequestDataType(),
+            new RedisSortedSetScoreResponseDataType(),
+            new RedisKeyRequestDataType(),
+            new RedisKeyResponseDataType(),
+            new RedisServerRequestDataType(),
+            new RedisServerResponseDataType(),
+            new RedisPubSubRequestDataType(),
+            new RedisPubSubResponseDataType(),
+            new RedisStreamRequestDataType(),
+            new RedisStreamResponseDataType(),
+            new RedisTransactionRequestDataType(),
+            new RedisTransactionResponseDataType(),
+        );
+        assertEq(44, types.size());
+        foreach HashDataType t in (types) {
+            assertTrue(t.getFields().size() > 0);
+        }
+
+        # Negative validation on HashDataType::acceptsValue()
+        RedisStringGetRequestDataType t_get();
+        assertEq({"key": "k1"}, t_get.acceptsValue({"key": "k1"}));
+        assertThrows("TYPE-VALUE-ERROR", sub () { t_get.acceptsValue("not-a-hash"); });
+    }
+}

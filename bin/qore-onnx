@@ -459,8 +459,12 @@ class QoreOnnxCli {
         printf("  qore-onnx package [OPTIONS] INPUT.onnx|PACKAGE_DIR OUTPUT_DIR\n");
         printf("  qore-onnx quantize [OPTIONS] INPUT.onnx OUTPUT.onnx\n\n");
         printf("Common options:\n");
+        printf("  -i, --input PATH                 Input model/profile path (alternative to positional arg)\n");
+        printf("  -o, --output PATH                Output/candidate path (alternative to positional arg)\n");
         printf("  --session-config PATH            JSON OnnxSessionConfig hash\n");
-        printf("  --json                           Emit JSON output\n\n");
+        printf("  -J, --json                       Emit JSON output\n");
+        printf("  -V, --version                    Show version information\n");
+        printf("  -h, --help                       Show this help message\n\n");
         printf("Benchmark options:\n");
         printf("  --runs N                         Timed inference runs, default 10\n");
         printf("  --warmup-runs N                  Warmup inference runs, default 1\n");
@@ -479,7 +483,7 @@ class QoreOnnxCli {
         printf("  --top-limit N                    Maximum node/session rows, default 20\n\n");
         printf("Optimize options:\n");
         printf("  --ort-format                     Save optimized artifact in ORT format\n");
-        printf("  --force                          Overwrite output file\n");
+        printf("  -f, --force                      Overwrite output file\n");
         printf("  --no-validate                    Skip loading the output model after optimization\n\n");
         printf("Package options:\n");
         printf("  --task NAME                     Store an ONNX task in the package manifest\n");
@@ -494,13 +498,14 @@ class QoreOnnxCli {
         printf("  --no-manifest                    Do not write a package manifest\n");
         printf("  --no-include-companions          Skip tokenizer/config companion files\n");
         printf("  --no-include-external-data       Skip common ONNX external-data files\n");
-        printf("  --force                          Allow existing output directory files\n");
+        printf("  -f, --force                      Allow existing output directory files\n");
         printf("  --no-validate                    Skip ONNX package validation\n\n");
         printf("Quantize options:\n");
-        printf("  --method dynamic|static          Quantization method, default dynamic\n");
+        printf("  -m, --method dynamic|static      Quantization method, default dynamic\n");
         printf("  --python PATH                    Python executable, default QORE_ONNX_PYTHON or python3\n");
         printf("  --weight-type QInt8|QUInt8       Quantized weight type, default QInt8\n");
         printf("  --activation-type QInt8|QUInt8   Static activation type, default QUInt8\n");
+        printf("  --calibration-method METHOD      MinMax|Entropy|Percentile, default MinMax\n");
         printf("  --calibration-data PATH          Static calibration JSON records\n");
         printf("  --extra-options PATH             ONNX Runtime extra_options JSON object\n");
         printf("  --op-types CSV                   Restrict quantization to ONNX op types\n");
@@ -509,7 +514,7 @@ class QoreOnnxCli {
         printf("  --per-channel                    Enable per-channel quantization\n");
         printf("  --reduce-range                   Enable reduced-range quantization\n");
         printf("  --dry-run                        Print the execution plan only\n");
-        printf("  --force                          Overwrite output file\n");
+        printf("  -f, --force                      Overwrite output file\n");
         printf("  --no-validate                    Skip loading the output model after quantization\n");
         exit(rc);
     }

@@ -1,0 +1,155 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+# Unchanged container-type and compatibility tests for inferred local container types (qore#10455)
+
+%modern
+%no-child-restrictions
+
+%requires QUnit
+
+%exec-class InferredContainerNowAstTest
+
+hashdecl HD {
+    int a = 1;
+    string b = "x";
+}
+
+class Holder {
+    public {
+        hash<auto> member_h = {"k": 1};
+    }
+}
+
+int sub take_hd_only(hash<HD> x) {
+    return x.a;
+}
+
+hash<HD> sub return_hd_var() {
+    hash<auto> h = <HD>{"a": 7, "b": "ok"};
+    return h;
+}
+
+hash<HD> sub return_hd_ternary(bool flag) {
+    hash<auto> h1 = <HD>{"a": 1, "b": "one"};
+    hash<auto> h2 = <HD>{"a": 2, "b": "two"};
+    return flag ? h1 : h2;
+}
+
+# Control only: ?? never has a parse-time type (QoreNullCoalescingOperatorNode.cpp:100),
+# so this passes without the inferred-type change as well.
+hash<HD> sub return_hd_coalesce_control(bool use_first) {
+    *hash<auto> h1 = use_first ? <HD>{"a": 3, "b": "three"} : NOTHING;
+    hash<auto> h2 = <HD>{"a": 4, "b": "four"};
+    return h1 ?? h2;
+}
+
+int sub take_hash_param(hash<auto> p) {
+    return p.size();
+}
+
+sub write_through_ref(reference<int> r) {
+    r = 99;
+}
+
+public class InferredContainerNowAstTest inherits QUnit::Test {
+    constructor() : Test("InferredContainerNowAstTest", "1.0", \ARGV) {
+        addTestCase("unchanged HD in hash<auto>: assign, single-variant call, +=, return, c ? h1 : h2, ?? control",
+            \testUnchangedHd());
+        addTestCase("unchanged forms: *hash<auto>, hash<auto!>, param hash<auto>, member hash<auto>",
+            \testUnchangedContainerForms());
+        addTestCase("%broken-narrowed-types: no parse error, RUNTIME-TYPE-ERROR on wrong write",
+            \testBrokenNarrowedTypes());
+        addTestCase("write of element through reference with same element type",
+            \testWriteThroughRefSameType());
+        set_return_value(main());
+    }
+
+    # hash<auto> h = <HD>{...}, never changed afterwards; assigned to hash<HD>,
+    # given to f(hash<HD>) (one variant), += on list<hash<HD>>, returned as variable,
+    # and c ? h1 : h2 (two hash<auto> locals so ?: has the same type on both sides),
+    # plus ?? with *hash<auto> as a control.
+    testUnchangedHd() {
+        hash<auto> h = <HD>{"a": 10, "b": "hi"};
+        hash<auto> h2 = <HD>{"a": 20, "b": "yo"};
+
+        hash<HD> x = h;
+        assertEq(10, x.a);
+        assertEq("hi", x.b);
+
+        # c ? h1 : h2 with two hash<auto> locals (actually tests ?: with identical branch types)
+        bool cond = True;
+        hash<HD> x_tern = cond ? h : h2;
+        assertEq(10, x_tern.a);
+
+        assertEq(10, take_hd_only(h));
+        assertEq(10, take_hd_only(cond ? h : h2));
+        assertEq(20, take_hd_only(!cond ? h : h2));
+
+        list<hash<HD>> l = ();
+        l += h;
+        l += (cond ? h : h2);
+        l += (!cond ? h : h2);
+        assertEq(3, l.size());
+        assertEq(10, l[0].a);
+        assertEq(10, l[1].a);
+        assertEq(20, l[2].a);
+
+        hash<HD> r1 = return_hd_var();
+        assertEq(7, r1.a);
+        hash<HD> r2 = return_hd_ternary(True);
+        assertEq(1, r2.a);
+        hash<HD> r2b = return_hd_ternary(False);
+        assertEq(2, r2b.a);
+
+        # Control: ?? never has a parse-time type; passes without #10455 too
+        *hash<auto> oh = h;
+        hash<HD> x_coal = oh ?? h2;
+        assertEq(10, x_coal.a);
+        assertEq(10, take_hd_only(oh ?? h2));
+        hash<HD> r3 = return_hd_coalesce_control(False);
+        assertEq(4, r3.a);
+    }
+
+    # unchanged behavior when nothing changes the variable
+    testUnchangedContainerForms() {
+        *hash<auto> opt_h = {"k": 1};
+        assertEq(1, opt_h.k);
+
+        hash<auto!> plain_h = {"k": 1};
+        assertEq(1, plain_h.k);
+
+        assertEq(2, take_hash_param({"a": 1, "b": "two"}));
+
+        Holder obj();
+        assertEq(1, obj.member_h.k);
+    }
+
+    # %broken-narrowed-types: no parse error, but a RUNTIME-TYPE-ERROR for the write
+    # %modern and %broken-narrowed-types are mutually exclusive (PARSE-OPTION-ERROR); without
+    # %modern the child Program runs in ast in every execution mode.
+    testBrokenNarrowedTypes() {
+        Program p(PO_NEW_STYLE | PO_REQUIRE_TYPES | PO_STRICT_ARGS);
+        p.parse("
+%broken-narrowed-types
+sub run_broken() {
+    hash<auto> h = {'k': 1};
+    h.k = 'bad';
+}
+", "broken-narrowed-types-10455");
+        p.run();
+        assertThrows("RUNTIME-TYPE-ERROR", \p.callFunction(), ("run_broken",));
+    }
+
+    # write of an element through a reference, the element type stays the same
+    testWriteThroughRefSameType() {
+        hash<auto> h = {"k": 1};
+        write_through_ref(\h.k);
+        assertEq(99, h.k);
+
+        list<auto> l = (1, 2);
+        write_through_ref(\l[0]);
+        assertEq(99, l[0]);
+    }
+}

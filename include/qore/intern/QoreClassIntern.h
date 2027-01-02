@@ -1917,6 +1917,8 @@ protected:
     bool instance_initializer = false;
     //! true if the initialization expression needs an object (see QoreParseObjectUseRecorder, qore#8987)
     bool init_needs_object = false;
+    //! true if declared with raw constructor-call syntax (Cls m(...))
+    bool raw_construct_decl = false;
 
 public:
     //! the base declarations of the mortal derived types of the initializer expression, which the declaration names,
@@ -1929,6 +1931,7 @@ protected:
             initializer_policy(old.initializer_policy), decl_cls(old.decl_cls),
             instance_initializer(old.instance_initializer),
             init_needs_object(copy_initializer && old.init_needs_object),
+            raw_construct_decl(old.raw_construct_decl),
             init_base_owners(copy_initializer ? old.init_base_owners : std::vector<QoreTypeOwner*>()),
             loc(old.loc), parseTypeInfo(copy_initializer && old.parseTypeInfo
                 ? new QoreParseTypeInfo(*old.parseTypeInfo) : nullptr),
@@ -1945,6 +1948,10 @@ public:
     DLLLOCAL void bindDeclarationParseOptions(const ParseWarnOptions& pwo) {
         decl_pwo = pwo;
         has_decl_po = true;
+    }
+
+    DLLLOCAL void setRawConstructDecl() {
+        raw_construct_decl = true;
     }
 
     //! the parse options and warnings of the code that declares the member, which its initializer is initialized and
@@ -2436,6 +2443,28 @@ DLLLOCAL extern std::atomic<void (*)(const void*)> qore_static_var_copy_hook;
 */
 DLLLOCAL extern std::atomic<void (*)(const void*, int)> qore_static_var_init_hook;
 #endif
+
+class QoreVarInfo;
+
+//! Marks a static variable while the current thread runs its initializer (qore#7876)
+/** The scopes of a thread form a stack: an initializer can read other variables, whose initializers then run in the
+    same thread.  An initializer that reads its own variable reads its current value instead of running again.
+*/
+class StaticVarInitScope {
+public:
+    DLLLOCAL explicit StaticVarInitScope(const QoreVarInfo* var);
+    DLLLOCAL ~StaticVarInitScope();
+
+    StaticVarInitScope(const StaticVarInitScope&) = delete;
+    StaticVarInitScope& operator=(const StaticVarInitScope&) = delete;
+
+    //! returns true if the current thread is running the initializer of \a var
+    DLLLOCAL static bool running(const QoreVarInfo* var);
+
+private:
+    const QoreVarInfo* var;
+    const StaticVarInitScope* next;
+};
 
 class QoreVarInfo : public QoreMemberInfoBaseAccess {
 public:
@@ -5386,6 +5415,12 @@ public:
     //! true while the class holds references to the constants and static variables of each of its parent classes, and
     //! each of these does too; see holdParentData(); under the lock of the registry of ancestries
     mutable bool parent_data_held = false;
+    //! true once the data of an ancestor was found to be released, so the class never holds that of its parent classes;
+    //! see holdParentData(); under the lock of the registry of ancestries
+    /** holdParentData() never raises a count that is zero, so another search of the hierarchy, for each Program that
+        takes the class, would end in the same way
+    */
+    mutable bool parent_data_lost = false;
 
     unsigned num_methods, num_user_methods, num_static_methods, num_static_user_methods;
 
@@ -6203,7 +6238,8 @@ public:
     /** Not recursive, and allocates nothing.  The caller references the class, whose list of ancestors references the
         other ones.
 
-        @param release called with each class without a lock; it can run code
+        @param release called with each class without a lock; it can run code, and must not throw: the classes that are
+        still in the list would keep their references to the data of their parent classes
     */
     template <typename F>
     DLLLOCAL void releaseConstantCascade(F release) {

@@ -1,5 +1,5 @@
 /* -*- mode: c++; indent-tabs-mode: nil -*- */
-/** @file QC_ListHashIterator.qpp ListHashIterator class definition */
+/** @file QC_ListHashReverseIterator.qpp ListHashReverseIterator class definition */
 /*
     Qore Programming Language
 
@@ -58,9 +58,9 @@ public:
    }
 };
 
-//! This class a reverse iterator class for lists of hashes as returned by Qore::SQL::Datasource::selectRows() and Qore::SQL::DatasourcePool::selectRows(), both of which return hashes with keys giving column names where the key values are lists of column values
-/** Call ListHashReverseIterator::next() to iterate through the lists of column values assigned to each hash key in reverse order; do not use the iterator if ListHashReverseIterator::next() returns @ref False.
-    A result list can be iterated in reverse order by calling ListHashReverseIterator::prev() instead of ListHashReverseIterator::next()
+//! This class is a reverse iterator class for lists of hashes as returned by Qore::SQL::Datasource::selectRows() and Qore::SQL::DatasourcePool::selectRows(), both of which return lists of rows where each list entry is a hash of the current column values
+/** Call ListHashReverseIterator::next() to iterate through the list of row hashes in reverse order; do not use the iterator if ListHashReverseIterator::next() returns @ref False.
+    A result list can be iterated in forward order by calling ListHashReverseIterator::prev() instead of ListHashReverseIterator::next()
 
     @par Example: ListHashReverseIterator basic usage
     @code{.py}
@@ -84,7 +84,7 @@ public:
       such methods in threads other than the thread where the constructor was called will cause an \c ITERATOR-THREAD-ERROR to be thrown.
     - ListHashReverseIterator is functionally equivalent to ListHashIterator, but the effect of ListHashReverseIterator::next() and ListHashReverseIterator::prev()
       are the opposite of ListHashIterator::next() and ListHashIterator::prev(); that is ListHashReverseIterator::next() will
-      iterate through the hash in reverse order, while ListHashReverseIterator::prev() iterates in forward order.
+      iterate through the list in reverse order, while ListHashReverseIterator::prev() iterates in forward order.
       Additionally the meanings of the return values for ListHashReverseIterator::first() and ListHashReverseIterator::last()
       are swapped in respect to ListHashIterator::first() and ListHashIterator::last().
 
@@ -116,7 +116,7 @@ ListHashReverseIterator::copy() {
    self->setPrivate(CID_LISTHASHREVERSEITERATOR, new QoreListHashReverseIterator(*i));
 }
 
-//! Moves the current position to the next element in the result list; returns @ref False if there are no more elements; if the iterator is not pointing at a valid element before this call, the iterator will be positioned on the first element in the list if the list is not empty
+//! Moves the current position to the previous element in the result list (next in reverse order); returns @ref False if there are no more elements; if the iterator is not pointing at a valid element before this call, the iterator will be positioned on the last element in the list if the list is not empty
 /** This method will return @ref True again after it returns @ref False once if list is not empty, otherwise it will always return @ref False.
     The iterator object should not be used after this method returns @ref False
 
@@ -137,7 +137,7 @@ bool ListHashReverseIterator::next() {
    return i->prev();
 }
 
-//! Moves the current position to the previous element in the result list; returns @ref False if there are no more elements; if the iterator is not pointing at a valid element before this call, the iterator will be positioned on the last element in the list if the list is not empty
+//! Moves the current position to the next element in the result list (previous in reverse order); returns @ref False if there are no more elements; if the iterator is not pointing at a valid element before this call, the iterator will be positioned on the first element in the list if the list is not empty
 /** This method will return @ref True again after it returns @ref False once if the list is not empty, otherwise it will always return @ref False.
     The iterator object should not be used after this method returns @ref False
 

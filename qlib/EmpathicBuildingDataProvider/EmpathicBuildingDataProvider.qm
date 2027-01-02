@@ -30,8 +30,8 @@
 # strict argument handling
 # enable all warnings
 
-%requires(reexport) DataProvider >= 3.76
-%requires(reexport) RestClientIo >= 1.48
+%requires(reexport) DataProvider >= 3.81
+%requires(reexport) RestClientIo >= 1.49
 %requires RestClient >= 2.58
 %requires json
 %requires Logger >= 1.12
@@ -184,7 +184,7 @@ module EmpathicBuildingDataProvider {
     These examples are with \c qdp, the command-line interface to the Data Provider API.
 
     @par API Example: Post A Measurement
-    @verbatim qdp 'empathicbuilding{url=https://eu-api.haltian.com,token=xxxx}'/measurements/create dor type=reservation,vendor_id=Qorus-Dev,name="Conference room 1 reservation calendar",events='{start=2023-08-30T10:00:00,end=2023-08-30T11:00:00,subject="weekly meeting"}'
+    @verbatim qdp 'empathicbuilding{url=https://eu-api.haltian.com,token=xxxx}'/measurements/create dor type=reservation,vendor_id=example-vendor,name="Conference room 1 reservation calendar",events='{start=2023-08-30T10:00:00,end=2023-08-30T11:00:00,subject="weekly meeting"}'
     @endverbatim
 
     @par Event Example: Watch For Sensor Events

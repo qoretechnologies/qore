@@ -122,10 +122,10 @@ public:
     DLLLOCAL static QoreLoggerLevel* getRefStaticLevel(QoreLoggerLevel* const& static_lvl);
 
     //! Returns closest lower logger level
-    DLLLOCAL static QoreObject* getNextLowerLevel(int64 level);
+    DLLLOCAL static QoreObject* getNextLowerLevel(ExceptionSink* xsink, int64 level, bool* found = nullptr);
 
     //! Returns closest higher logger level
-    DLLLOCAL static QoreObject* getNextHigherLevel(int64 level);
+    DLLLOCAL static QoreObject* getNextHigherLevel(ExceptionSink* xsink, int64 level, bool* found = nullptr);
 
     //! Returns an OFF Level
     DLLLOCAL static QoreObject* getLevelOff(ExceptionSink* xsink);

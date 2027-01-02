@@ -27,9 +27,9 @@
 # assume local scope for variables, do not use "$" signs
 %modern
 
-%requires(reexport) DataProvider >= 3.76
+%requires(reexport) DataProvider >= 3.81
 %requires(reexport) AftershipRestClient
-%requires RestClientIo >= 1.43
+%requires RestClientIo >= 1.49
 %requires Logger >= 1.12
 
 module AftershipDataProvider {

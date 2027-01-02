@@ -70,7 +70,7 @@ public class HttpGatewayReranker inherits AbstractReranker, HttpClientIo::Abstra
     #! Creates the reranker
     /** @param config reranker configuration; \c url must be set
 
-        @throw RERANKER-CONFIG-ERROR if required fields are missing
+        @throw RERANKER-CONFIG-ERROR if required fields are missing or \c batch_size < 1
     */
     constructor(hash<RerankerConfig> config) {
         if (!config.url.val()) {
@@ -93,14 +93,24 @@ public class HttpGatewayReranker inherits AbstractReranker, HttpClientIo::Abstra
         request body so the upstream gateway sees vendor-specific options
         (e.g. \c max_chunks_per_doc, \c rank_fields, \c truncation) without
         the gateway client having to know about them; reserved keys
-        (\c query, \c documents, \c top_k, \c model) cannot be overridden
-        from \c opts
+        (\c query, \c documents, \c top_k, and \c model when configured on the
+        reranker) cannot be overridden from \c opts
+
+        @throw RERANKER-ERROR if the gateway returns an out-of-range document index
     */
     list<hash<RerankResult>> rerank(string query, list<string> documents, int top_k,
             *hash<auto> opts) {
         return doRerank(query, documents, top_k, opts).results;
     }
 
+    #! Re-ranks a list of documents and returns both ranked results and usage
+    /** @param query the search query
+        @param documents the texts to rank
+        @param top_k the maximum number of results to return
+        @param opts optional vendor-specific parameters forwarded into the request body
+        @return ranked results paired with usage metrics
+        @throw RERANKER-ERROR if the gateway returns an out-of-range document index
+    */
     hash<RerankOutcome> rerankEx(string query, list<string> documents, int top_k,
             *hash<auto> opts) {
         return doRerank(query, documents, top_k, opts);

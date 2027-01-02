@@ -225,6 +225,9 @@ public class SquarespaceDataProviderBase inherits DataProvider::AbstractDataProv
         @param result_key the key in the response containing the result list
         @param params optional query parameters (used only on the first request)
         @param limit optional maximum number of results to return
+        @param where_cond optional local filter conditions; when provided, pagination stops once enough matching
+        records have been collected
+        @param search_options optional search options used with \a where_cond to determine the target record count
         @return a list of all result records
 
         @note Squarespace pagination: the cursor is in @c response.pagination.nextPageCursor.
@@ -362,6 +365,7 @@ public class SquarespaceDataProviderBase inherits DataProvider::AbstractDataProv
         @endcode
 
         @throw SQUARESPACE-API-ERROR if the response indicates an error
+        @throw SQUARESPACE-ERROR if the HTTP method is not supported
     */
     private hash<auto> doRestRequest(string method, string path, auto body = NOTHING, *hash<auto> hdr) {
         int retries = 0;
@@ -589,7 +593,7 @@ public class SquarespaceDataProviderBase inherits DataProvider::AbstractDataProv
         if (!r) {
             return False;
         }
-        return r.updateToken(info.token_type, info.token, info.refresh_token, info.token_expiry);
+        return r.updateToken(info.token_type, info.token, info.refresh_token, info.token_expiry, True);
     }
 }
 

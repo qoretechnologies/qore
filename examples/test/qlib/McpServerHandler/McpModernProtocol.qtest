@@ -1015,7 +1015,11 @@ public class McpModernProtocolTest inherits QUnit::Test {
         assertTrue(after.body.result.error.message =~ /THREAD-CANCELLED/,
             sprintf("failed task error must mention THREAD-CANCELLED: %y", after.body.result.error));
 
-        hash<auto> status_notif = next_sub_msg();
+        # the stream reports all tasks: one of an earlier test case can end only now
+        hash<auto> status_notif;
+        do {
+            status_notif = next_sub_msg();
+        } while (status_notif.method == "notifications/tasks" && status_notif.params.taskId != task_id);
         assertEq("notifications/tasks", status_notif.method,
             "subscribed stream receives tasksStatus notification on thread cancel");
         assertEq(task_id, status_notif.params.taskId);

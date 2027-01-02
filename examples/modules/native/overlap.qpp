@@ -1,0 +1,22 @@
+// SPDX-License-Identifier: MIT
+#include <qore/Qore.h>
+#include <algorithm>
+
+/** @defgroup minuteoverlap Intersection of two intervals on the same day
+*/
+///@{
+namespace Qore::MinuteOverlap;
+//! Returns the number of minutes shared by two half-open intervals.
+/** Endpoints count minutes from midnight. An end of 1440 means the next midnight.
+    @throw INTERVAL-ERROR A range is reversed or outside the day.
+*/
+int shared_minutes(int start1, int end1, int start2, int end2) {
+    if (start1 < 0 || start2 < 0 || end1 > 1440 || end2 > 1440 || end1 < start1 || end2 < start2) {
+        xsink->raiseException("INTERVAL-ERROR", "expected ordered endpoints between 0 and 1440");
+        return 0;
+    }
+    auto start = std::max(start1, start2);
+    auto end = std::min(end1, end2);
+    return end > start ? end - start : 0;
+}
+///@}

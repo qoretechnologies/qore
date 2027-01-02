@@ -83,7 +83,7 @@ its overlay, not by module code).
       `--update-source-tree`, `--rekey-source-tree` without `--dry-run`) records the Qore that ran it, version and
       git hash, under `qore-data-provider-i18n` in `.qore-generator.json` in each catalog directory it writes (the
       directory of the catalog domains: `qlib/<Module>/i18n` or `qlib/<Module>.i18n`), keeping the entries of other
-      generators (the shape Qorus's catalog generators write, so one reader reads both). **Commit the record with
+      generators. **Commit the record with
       the catalogs**; it is not a catalog and is not installed. When a newer Qore generates the same catalogs, record
       it without writing a catalog with `--record-qore` and a check, for the whole tree:
       ```
@@ -134,7 +134,7 @@ its overlay, not by module code).
 ### App Info
 - [ ] `display_name` is user-friendly ("Zoho Books" not "zohobooks")
 - [ ] `short_desc` under 80 chars, **plain text** (no markdown formatting)
-- [ ] `desc` is **markdown-formatted** text explaining what the service is (see [Markdown in Descriptions](#markdown-in-descriptions))
+- [ ] `desc` is **markdown-formatted** text explaining what the service is (see [Markdown in Descriptions](#16-markdown-in-descriptions))
 - [ ] Logo provided with correct MIME type
 - [ ] **Logo stored as a separate file** (e.g., `square-logo.svg`) and loaded at module level (see [App Icon Convention](#app-icon-convention))
 
@@ -157,7 +157,7 @@ See [Action Path Resolution](data-provider-development-guide.md#action-path-reso
 ### All Actions
 - [ ] Each action has `display_name`, `short_desc`, `desc`
 - [ ] `short_desc` is **plain text** (no markdown)
-- [ ] `desc` is **markdown-formatted** (see [Markdown in Descriptions](#markdown-in-descriptions))
+- [ ] `desc` is **markdown-formatted** (see [Markdown in Descriptions](#16-markdown-in-descriptions))
 - [ ] `groups` organizes actions logically
 - [ ] Each option has `display_name` and `short_desc`
 - [ ] Complex options have `desc` explaining format/structure (**markdown-formatted**)
@@ -177,7 +177,7 @@ See [Action Path Resolution](data-provider-development-guide.md#action-path-reso
 - [ ] `ProviderInfo` includes `"search_options": SearchOptions`
 - [ ] `searchRecordsImpl()` handles all `SearchOptions`
 - [ ] DPAT_FIND_SINGLE points to collection provider (e.g., `/items`, not `/items/get`)
-- [ ] **`getRecordTypeImpl()` returns `*hash<string, AbstractDataField>`** — call `.getFields()` on the data type instance; returning the type object directly (`new XxxDataType()`) causes `RUNTIME-TYPE-ERROR` when the action catalog acquires the type description. See [pitfall #15](#15-wrong-getrecordtypeimpl-return-type).
+- [ ] **`getRecordTypeImpl()` returns `*hash<string, AbstractDataField>`** — call `.getFields()` on the data type instance; returning the type object directly (`new XxxDataType()`) causes `RUNTIME-TYPE-ERROR` when the action catalog acquires the type description. See [pitfall #15](data-provider-development-guide.md#15-wrong-getrecordtypeimpl-return-type).
 
 ### Field Ordering in Request Types
 - [ ] Fields with `required_groups` are declared first in the `Fields` constant
@@ -371,7 +371,7 @@ When a ref_data dropdown depends on the value of another field (e.g., applied ta
 - [ ] Event provider constructor options are optional (values come from context)
 - [ ] Request type classes declare `const Fields` in a `public {}` block (enables `ClassName::Fields` in action registration)
 - [ ] Type classes are declared **inside** the `public namespace ModuleName { ... }` block (not outside it — class constants are unresolvable from `.qm` if outside)
-- [ ] **`HashDataType` subclass constructors register fields via `addQoreFields(Fields)` from inside the constructor body, NOT by passing `Fields` as the second positional arg to `HashDataType("Name", Fields)`.** The parent's `(string name, *hash<auto> options, ...)` overload matches first and silently absorbs `Fields` as `options` — the type ends up with the right name but no registered fields. The same happens with a type that is created with a plain hash of fields, as in `new HashDataType("Name", {"id": {"type": StringType}})`; use `new HashDataType("Name").addQoreFields({...})`. If the type is the request type of an action, the action cannot work: an application passes the option values to a request type with fields only, so none of them is sent. A test that calls `doRequest()` directly does not find this, as the data still flows there; test an action with its options as an application passes them (see `InvoicingAppRequests.qc`). For other types, every typed list/hash in the UI renders as a generic `hash` because the schema is empty. `ActionRequestFields.qtest` checks the sources of all modules for both forms and the request types of all actions for fields.
+- [ ] **`HashDataType` subclass constructors register fields via `addQoreFields(Fields)` from inside the constructor body, NOT by passing `Fields` as the second positional arg to `HashDataType("Name", Fields)`.** The parent's `(string name, *hash<auto> options, ...)` overload matches first and silently absorbs `Fields` as `options` — the type ends up with the right name but no registered fields. The same happens with a type that is created with a plain hash of fields, as in `new HashDataType("Name", {"id": {"type": StringType}})`; use `new HashDataType("Name").addQoreFields({...})`. If the type is the request type of an action, the action cannot work: an application passes the option values to a request type with fields only, so none of them is sent. A test that calls `doRequest()` directly does not find this, as the data still flows there; test an action with its options as an application passes them (see `InvoicingAppRequests.qc`). For other types, every typed list/hash in the UI renders as a generic `hash` because the schema is empty. `ActionRequestFields-*.qtest` check the sources of all modules for both forms and the request types of all actions for fields.
 - [ ] Data provider classes declare `static ... ResponseType()` and `static ... RequestType()` in `public {}` blocks
 - [ ] **Every `AutoHashType`/`AutoHashOrNothingType` field verified against API spec** — never assume a field is freeform without checking. Fields named `extra`, `options`, `config`, `settings` often have well-defined schemas. Must look up API docs and either create a typed sub-type (if 2+ defined keys) or confirm freeform with evidence.
 - [ ] **String fields carrying a known format use a semantic string type** — `EmailType`/`UriType`/`UuidType`/`HostnameType`/`Ipv4Type`/`Ipv6Type`/`PhoneType` (and their `*OrNothing` siblings, or `AbstractDataProviderTypeMap."*email"` etc.). These are string-backed — `getBaseTypeName()` is `"string"`, so the wire representation, mappers, and serialization are unchanged — but they carry a `qore.external_name` tag a UI keys off to render an email/URL/phone control instead of a bare text box. See `design/data-provider-semantic-string-types.md`.

@@ -125,7 +125,7 @@ class SwappingObservableProvider inherits DataProvider::AbstractDataProvider, Da
         if (!rest) {
             return False;
         }
-        return rest.updateToken(info.token_type, info.token, info.refresh_token, info.token_expiry);
+        return rest.updateToken(info.token_type, info.token, info.refresh_token, info.token_expiry, True);
     }
 }
 
@@ -156,6 +156,7 @@ public class UpdateConnectionObjectsTest inherits QUnit::Test {
         assertEq("client", UCUR_CLIENT);
         assertEq("position", UCUR_POSITION);
         assertEq("webhook", UCUR_WEBHOOK);
+        assertEq("sign-in", UCUR_SIGN_IN);
 
         assertNothing(AbstractDataProvider::selectUpdateConnectionUnsupportedReason(()));
         assertNothing(AbstractDataProvider::selectUpdateConnectionUnsupportedReason((NOTHING,)));
@@ -168,6 +169,10 @@ public class UpdateConnectionObjectsTest inherits QUnit::Test {
             AbstractDataProvider::selectUpdateConnectionUnsupportedReason((UCUR_CLIENT, UCUR_POSITION, UCUR_WEBHOOK)));
         assertEq(UCUR_WEBHOOK,
             AbstractDataProvider::selectUpdateConnectionUnsupportedReason((UCUR_WEBHOOK, UCUR_POSITION, UCUR_CLIENT)));
+        assertEq(UCUR_SIGN_IN, AbstractDataProvider::selectUpdateConnectionUnsupportedReason((UCUR_CLIENT, UCUR_WEBHOOK,
+            UCUR_POSITION, UCUR_SIGN_IN)));
+        assertEq(UCUR_SIGN_IN,
+            AbstractDataProvider::selectUpdateConnectionUnsupportedReason((UCUR_SIGN_IN, UCUR_WEBHOOK)));
     }
 
     testDefaultRefusalAndOptIn() {
@@ -226,11 +231,13 @@ public class UpdateConnectionObjectsTest inherits QUnit::Test {
         # Opting-in Observable swaps cleanly and validates client type
         RestClientIo::RestClientIo rcio({"url": "http://127.0.0.1:1", "token": "initial-tok"});
         SwappingObservableProvider sw(c1, rcio);
-        sw.updateConnectionObjects(c2, c2);
+        sw.setConnectionSignIn("sign-in-1");
+        sw.updateConnectionObjects(c2, c2, "sign-in-1");
         assertEq("c2", sw.client.name);
-        assertThrows("UPDATE-CONNECTION-ERROR", \sw.updateConnectionObjects(), (nc, nc));
+        assertThrows("UPDATE-CONNECTION-ERROR", \sw.updateConnectionObjects(), (nc, nc, "sign-in-1"));
         assertEq("c2", sw.client.name);
         assertTrue(sw.updateConnectionToken(<ConnectionTokenInfo>{
+            "sign_in": "sign-in-1",
             "token": "renewed-tok",
             "refresh_token": "renewed-refresh",
             "token_expiry": now_us() + 1h,
@@ -276,7 +283,7 @@ class LentSwap inherits DataProvider::AbstractDataProvider, DataProvider::Delaye
         rest = cast<RestClientIo::RestClientIo>(connobj);
     }
     private bool updateConnectionTokenImpl(hash<DataProvider::ConnectionTokenInfo> info) {
-        return rest.updateToken(info.token_type, info.token, info.refresh_token, info.token_expiry);
+        return rest.updateToken(info.token_type, info.token, info.refresh_token, info.token_expiry, True);
     }
 }
 
@@ -431,7 +438,7 @@ string sub try_update_tok(object prov) {
             assertEq("t3", rc_copy.getToken());
         }
 
-        # 3. Monotonic expiry: older token never replaces a newer one; returns True; nothing changes
+        # 3. Monotonic expiry: with keep_newer an older token never replaces a newer one; returns True; nothing changes
         {
             date t_old = now_us() + 30m;
             date t_cur = now_us() + 1h;
@@ -444,7 +451,7 @@ string sub try_update_tok(object prov) {
                     "oauth2_refresh_token": "ref-cur", "oauth2_token_expiry": t_cur}),
             )) {
                 # Older expiry -> ignored, returns True
-                assertTrue(c.updateToken("Bearer", "tok-old", "ref-old", t_old));
+                assertTrue(c.updateToken("Bearer", "tok-old", "ref-old", t_old, True));
                 assertEq("tok-cur", c.getToken());
                 assertEq("ref-cur", c.getOAuth2Options().oauth2_refresh_token);
                 assertEq(t_cur, c.getOAuth2Options().oauth2_token_expiry);

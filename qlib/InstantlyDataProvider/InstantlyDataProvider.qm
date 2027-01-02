@@ -30,8 +30,8 @@
 # strict argument handling
 # enable all warnings
 
-%requires(reexport) DataProvider >= 3.76
-%requires RestClientIo >= 1.43
+%requires(reexport) DataProvider >= 3.81
+%requires RestClientIo >= 1.49
 %requires Logger >= 1.7
 %requires(reexport) InstantlyRestClient
 %requires json
@@ -39,7 +39,7 @@
 module InstantlyDataProvider {
     # the module registers process-wide functionality (data provider factories, types, apps or callbacks)
     domains = "PROCESS_CONTROL";
-    version = "1.9";
+    version = "1.10";
     desc = "User module providing a data provider API for Instantly email outreach and sales automation";
     author = "Qore Technologies <info@qoretechnologies.com>";
     url = "https://qore.org";
@@ -2093,21 +2093,24 @@ module InstantlyDataProvider {
 
 InstantlyDataProvider instantly({"apikey": ENV.INSTANTLY_API_KEY});
 
-# List campaigns
+# List active campaigns
 map printf("Campaign: %s (Status: %d)\n", $1.name, $1.status),
-    instantly.getChildProvider("campaigns").searchRecords({"status": 1});
+    instantly.getChildProvider("campaigns").searchRecords(NOTHING, {"status": 1});
 
 # Create a lead
 hash<auto> result = instantly.getChildProvider("create-lead").doRequest({
     "email": "test@example.com",
     "first_name": "John",
     "last_name": "Doe",
-    "campaign_id": "your-campaign-uuid",
+    "campaign": "your-campaign-uuid",
 });
 printf("Created lead: %s\n", result.id);
     @endcode
 
     @section instantlydataproviderrelnotes Release Notes
+
+    @subsection instantlydataproviderv1_10 InstantlyDataProvider v1.10
+    - Paginated GET and POST requests propagate errors on later pages instead of returning partial results.
 
     @subsection instantlydataproviderv1_9 InstantlyDataProvider v1.9
     - @ref DataProvider::AbstractDataProvider::updateConnectionObjects() "updateConnectionObjects()" of a trigger

@@ -1,0 +1,7 @@
+missing key: RUNTIME-TYPE-ERROR: cannot convert lvalue declared as int to a list: {a: 7}
+existing key: RUNTIME-TYPE-ERROR: cannot convert lvalue declared as int to a list: {a: 7}
+dynamic index: RUNTIME-TYPE-ERROR: cannot convert lvalue declared as int to a list: {a: 7}
+compound assignment: RUNTIME-TYPE-ERROR: cannot convert lvalue declared as int to a list: {a: 7}
+two keys: RUNTIME-TYPE-ERROR: cannot convert lvalue declared as int to a list: {m: {a: 7}}
+hashdecl member: RUNTIME-TYPE-ERROR: cannot convert lvalue declared as int to a list: {num: 3}
+control: {a: [1, 8]}

@@ -1,4 +1,5 @@
 #!/usr/bin/env qore
+# Copyright (C) 2026 Qore Technologies, s.r.o.
 # -*- mode: qore; indent-tabs-mode: nil -*-
 
 %modern
@@ -37,8 +38,23 @@ class SortTest inherits QUnit::Test {
         addTestCase("stability of every size (qore#9332)", \stabilityBySizeTest());
         addTestCase("comparator that throws at every comparison (qore#9332)", \throwEveryComparisonTest());
 
+        addTestCase("descending compatibility functions and equal ranks", \legacyDescending());
         set_return_value(main());
     }
+
+%disable-warning deprecated
+    private legacyDescending() {
+        assertEq((), sortDescending(()));
+        assertEq((), sortDescendingStable(()));
+        assertEq((3, 0, -2), sortDescending((0, -2, 3)));
+        assertEq((3, 0, -2), sortDescendingStable((0, -2, 3)));
+        code by_size = int sub (string a, string b) { return a.size() <=> b.size(); };
+        assertEq(("ccc", "bb", "a"), sortDescending(("bb", "a", "ccc"), by_size));
+        list<string> words = ("a", "bb", "c", "dd");
+        assertEq(("bb", "dd", "a", "c"), sortDescendingStable(words, by_size));
+        assertEq(("a", "bb", "c", "dd"), words);
+    }
+%enable-warning deprecated
 
     sortTest() {
         assertEq(list(), sort(list()));

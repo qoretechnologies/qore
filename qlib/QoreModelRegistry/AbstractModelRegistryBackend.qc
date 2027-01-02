@@ -329,7 +329,9 @@ public class AbstractModelRegistryBackend {
 
         @return the version ID string
 
-        @throw ML-REGISTRY-ERROR on failure
+        @throw ML-REGISTRY-ERROR the model has a version with this ID already, or the version cannot be registered
+
+        @note Since QoreModelRegistry 1.5, @ref FilesystemBackend refuses an ID that the model has already
     */
     abstract string registerVersion(string name, binary artifact,
         hash<ModelVersionInfo> metadata);

@@ -1,0 +1,121 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+%modern
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires ../../LiveProviderTest.qm
+%requires RestClient
+%try-module xml >= 1.3
+%define NoXml
+%endtry
+%requires AwsS3DataProvider
+%requires QUnit
+
+%exec-class S3ObjectPayloadsTest
+
+public class S3ObjectPayloadsTest inherits QUnit::Test {
+    constructor() : Test("S3ObjectPayloadsTest", "1.0") {
+        addTestCase("Handle absent, singleton and repeated elements", \elementLists());
+        addTestCase("Read XML text and bytes and reject malformed input", \xmlBodies());
+        addTestCase("Serialize quoted ETags in part order", \multipart());
+        addTestCase("Normalize a typed response without losing body or headers", \response());
+        addTestCase("Report S3 errors and preserve the original argument", \s3Failures());
+        addTestCase("Use explicit and inferred media types and metadata", \headers());
+        set_return_value(main());
+    }
+
+    elementLists() {
+        hash<auto> item = {"Name": "item"};
+        assertNothing(AwsS3DataProviderBase::parseXml(""));
+        assertNothing(AwsS3DataProviderBase::parseXml(NOTHING));
+        assertEq(item, AwsS3DataProviderBase::parseXml(item));
+        assertEq((), AwsS3DataProviderBase::forceList(NOTHING));
+        assertEq((item,), AwsS3DataProviderBase::forceList(item));
+        assertEq((0,), AwsS3DataProviderBase::forceList(0));
+        assertEq((), AwsS3DataProviderBase::forceList(()));
+        assertEq((item, item), AwsS3DataProviderBase::forceList((item, item)));
+    }
+
+    xmlBodies() {
+        string xml = "<List><Item><Name>A &amp; B</Name></Item><Item><Name>two</Name></Item></List>";
+%ifdef NoXml
+        assertThrows("S3-XML-UNAVAILABLE", sub () { AwsS3DataProviderBase::parseXml(xml); });
+%else
+        hash<auto> parsed = AwsS3DataProviderBase::parseXml(xml);
+        assertEq(({"Name": "A & B"}, {"Name": "two"}), parsed.List.Item);
+        assertEq(parsed, AwsS3DataProviderBase::parseXml(binary(xml)));
+        assertThrows("PARSE-XML-EXCEPTION", sub () { AwsS3DataProviderBase::parseXml("<Broken>"); });
+%endif
+    }
+
+    multipart() {
+        assertNothing(AwsS3ListObjectsDataProvider::stripEtag(NOTHING));
+        assertNothing(AwsS3ListObjectsDataProvider::stripEtag(""));
+        assertEq("abc-2", AwsS3ListObjectsDataProvider::stripEtag('"abc-2"'));
+        assertEq("abc", AwsS3ListObjectsDataProvider::stripEtag("abc"));
+        assertEq('a"b', AwsS3ListObjectsDataProvider::stripEtag('"a"b"'));
+        string start = '<?xml version="1.0" encoding="UTF-8"?><CompleteMultipartUpload>';
+        assertEq(start + "</CompleteMultipartUpload>", AwsS3DataProviderBase::getCompleteBody(()));
+        string body = AwsS3DataProviderBase::getCompleteBody((
+            {"number": 1, "etag": "a&b<c"}, {"number": 3, "etag": "last"}));
+        assertEq(start + "<Part><PartNumber>1</PartNumber><ETag>&quot;a&amp;b&lt;c&quot;</ETag></Part>"
+            "<Part><PartNumber>3</PartNumber><ETag>&quot;last&quot;</ETag></Part></CompleteMultipartUpload>", body);
+%ifndef NoXml
+        list<auto> parts = AwsS3DataProviderBase::parseXml(body).CompleteMultipartUpload.Part;
+        assertEq("a&b<c", AwsS3ListObjectsDataProvider::stripEtag(parts[0].ETag));
+        assertEq("last", AwsS3ListObjectsDataProvider::stripEtag(parts[1].ETag));
+%endif
+    }
+
+    response() {
+        hash<RestClient::RestResponseInfo> resp = <RestClient::RestResponseInfo>{
+            "status_code": 206, "headers": {"ETag": "abc"}, "body": <00FF>, "content_type": "image/png",
+        };
+        assertEq({"status_code": 206, "hdr": {"ETag": "abc"}, "body": <00FF>},
+            AwsS3DataProviderBase::normalizeResponse(resp));
+        resp.status_code = 204;
+        resp.body = NOTHING;
+        assertNothing(AwsS3DataProviderBase::normalizeResponse(resp).body);
+    }
+
+    checkFailure(auto arg, string expected, *string bucket, *string object_name) {
+        try {
+            throw "REQUEST-ERROR", "Missing", arg;
+        } catch (hash<ExceptionInfo> original) {
+            try {
+                AwsS3DataProviderBase::rethrowS3Error(original, "GET", bucket, object_name);
+            } catch (hash<ExceptionInfo> reported) {
+                assertEq("S3-API-ERROR", reported.err);
+                assertEq(expected, reported.desc);
+                assertEq(arg, reported.arg);
+                return;
+            }
+        }
+        fail("Expected an S3 exception");
+    }
+
+    s3Failures() {
+        hash<auto> body = {"Error": {"Code": "NoSuchKey", "Message": "Gone"}};
+        checkFailure({"response-body": body}, "GET archive/report failed: NoSuchKey: Gone", "archive", "report");
+        checkFailure({"body": {"Error": {"Code": "NoSuchBucket"}}},
+            "GET archive failed: NoSuchBucket: Missing", "archive");
+%ifndef NoXml
+        checkFailure({"response_body_raw": binary("<Error><Code>NotFound</Code><Message>Gone</Message></Error>")},
+            "GET archive failed: NotFound: Gone", "archive");
+%endif
+        checkFailure({"body": "<broken>"}, "GET the S3 endpoint failed: REQUEST-ERROR: Missing");
+        checkFailure("unstructured", "GET the S3 endpoint failed: REQUEST-ERROR: Missing");
+    }
+
+    headers() {
+        assertEq({"Content-Type": "text/plain", "x-amz-meta-count": "3", "x-amz-meta-title": "book"},
+            AwsS3UploadFileDataProvider::getUploadHeaders({"metadata": {"count": 3, "title": "book"}},
+                "text/plain", "report.pdf"));
+        assertEq({"Content-Type": "image/png"},
+            AwsS3UploadFileDataProvider::getUploadHeaders({}, "auto", "image.png"));
+        assertEq({"Content-Type": "application/octet-stream"},
+            AwsS3UploadFileDataProvider::getUploadHeaders({}, NOTHING, "noextension"));
+    }
+}

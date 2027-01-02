@@ -1,0 +1,104 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+
+%modern
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires json
+%requires QoreVisionExtraction
+%requires QUnit
+
+%exec-class VisionExtractionCallsTest
+
+public class VisionExtractionCallsTest inherits QUnit::Test {
+    constructor() : Test("VisionExtractionCallsTest", "1.0") {
+        addTestCase("Table extraction sends the image without tools", \table());
+        addTestCase("Structured extraction sends the schema and reads tool arguments", \structured());
+        addTestCase("Text fallback without a tool call", \fallback());
+        addTestCase("Backend errors reach both callers", \backendErrors());
+        set_return_value(main());
+    }
+
+    table() {
+        hash<auto> request;
+        string table = "| Qty |\n| --- |\n| 12 |";
+        VisionLlmClient client(<VisionLlmConfig>{
+            "mode": "callback",
+            "api_callback": hash<auto> sub (string method, string path, hash<auto> body) {
+                request = body;
+                return {
+                    "choices": ({"message": {"content": table}, "finish_reason": "stop"},),
+                    "usage": {"total_tokens": 7},
+                };
+            },
+        });
+        hash<VisionExtractionResult> result = client.extractTable(<696D67>, "image/png");
+        assertEq("markdown_table", result.format);
+        assertEq(table, result.text);
+        assertEq(NOTHING, result.structured);
+        assertEq(7, result.usage.total_tokens);
+        assertEq(NOTHING, request.tools);
+        assertEq("system", request.messages[0].role);
+        assertTrue(request.messages[0].content =~ /markdown/i);
+        assertEq("user", request.messages[1].role);
+        assertEq("data:image/png;base64,aW1n", request.messages[1].content[0].image_url.url);
+        assertTrue(request.messages[1].content[1].text =~ /table/i);
+    }
+
+    structured() {
+        hash<auto> schema = {"name": "count_items", "type": "object",
+            "properties": {"qty": {"type": "integer"}}};
+        hash<auto> request;
+        VisionLlmClient client(<VisionLlmConfig>{
+            "mode": "callback",
+            "system_prompt": "Count inventory",
+            "api_callback": hash<auto> sub (string method, string path, hash<auto> body) {
+                request = body;
+                return {"choices": ({"message": {"content": "ignore", "tool_calls": (
+                    {"id": "call1", "type": "function", "function": {
+                        "name": "count_items", "arguments": make_json({"qty": 0})}},
+                )}, "finish_reason": "tool_calls"},)};
+            },
+        });
+        hash<VisionExtractionResult> result = client.extractStructured(<00FF>, "image/jpeg", schema, "How many?");
+        assertEq("structured", result.format);
+        assertEq({"qty": 0}, result.structured);
+        assertEq(result.structured, parse_json(result.text));
+        assertEq("Count inventory", request.messages[0].content);
+        assertEq("How many?", request.messages[1].content[1].text);
+        assertEq("data:image/jpeg;base64,AP8=", request.messages[1].content[0].image_url.url);
+        assertEq(1, request.tools.size());
+        assertEq("function", request.tools[0].type);
+        assertEq("count_items", request.tools[0].function.name);
+        assertEq(schema, request.tools[0].function.parameters);
+    }
+
+    fallback() {
+        hash<auto> request;
+        VisionLlmClient client(<VisionLlmConfig>{
+            "mode": "callback",
+            "api_callback": hash<auto> sub (string method, string path, hash<auto> body) {
+                request = body;
+                return {"choices": ({"message": {"content": "unclear"}, "finish_reason": "stop"},)};
+            },
+        });
+        hash<VisionExtractionResult> result = client.extractStructured(<01>, "image/png", {"type": "object"});
+        assertEq("extract", request.tools[0].function.name);
+        assertTrue(request.messages[1].content[1].text =~ /schema/i);
+        assertEq("structured", result.format);
+        assertEq("unclear", result.text);
+        assertEq(NOTHING, result.structured);
+    }
+
+    backendErrors() {
+        VisionLlmClient client(<VisionLlmConfig>{
+            "mode": "callback",
+            "api_callback": hash<auto> sub (string method, string path, hash<auto> body) {
+                throw "OFFLINE-ERROR", "No result";
+            },
+        });
+        assertThrows("LLM-ERROR", "No result", sub () { client.extractTable(<01>, "image/png"); });
+        assertThrows("LLM-ERROR", "No result", sub () {
+            client.extractStructured(<01>, "image/png", {"type": "object"});
+        });
+    }
+}

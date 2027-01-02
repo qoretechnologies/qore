@@ -289,7 +289,7 @@ public class ShipStationDataProviderBase inherits DataProvider::AbstractDataProv
 
     #! Returns information on supported reference data
     /** @return a hash of supported reference data; keys in the hash returned are supported in calls to
-        @ref getReferenceData()
+        @ref DataProvider::AbstractDataProvider::getReferenceData() "getReferenceData()"
     */
     *hash<string, bool> getSupportedReferenceData() {
         return {
@@ -491,7 +491,8 @@ public class ShipStationDataProviderBase inherits DataProvider::AbstractDataProv
     }
 
     private bool updateConnectionTokenImpl(hash<DataProvider::ConnectionTokenInfo> info) {
-        return rest ? rest.updateToken(info.token_type, info.token, info.refresh_token, info.token_expiry) : False;
+        return rest
+            ? rest.updateToken(info.token_type, info.token, info.refresh_token, info.token_expiry, True) : False;
     }
 }
 

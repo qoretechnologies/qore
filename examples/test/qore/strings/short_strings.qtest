@@ -107,7 +107,7 @@ class ShortStringTest inherits QUnit::Test {
     }
 
     private testContainers() {
-        # this is exactly the shape that crashed qorus-core: a short string reached C++ code as a
+        # this is exactly the shape that crashed the server: a short string reached C++ code as a
         # hash value, where get<QoreStringNode>() returned nullptr
         hash<auto> h = {"version": dbg_make_short_string("1.0")};
         assertTrue(dbg_is_short_string(h.version), "a short string stays inline inside a hash");

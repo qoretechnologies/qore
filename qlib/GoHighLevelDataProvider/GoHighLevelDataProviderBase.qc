@@ -332,6 +332,8 @@ public class GoHighLevelDataProviderBase inherits DataProvider::AbstractDataProv
 
     #! Generates a UUID for use as an idempotency key
     /** @return a UUID string
+
+        @throw GOHIGHLEVEL-DEPENDENCY-ERROR if the \c uuid module is not available
     */
     static string generateIdempotencyKey() {
 %ifdef NoUuid
@@ -354,6 +356,7 @@ public class GoHighLevelDataProviderBase inherits DataProvider::AbstractDataProv
         @endcode
 
         @throw GOHIGHLEVEL-API-ERROR if the response indicates an error
+        @throw GOHIGHLEVEL-ERROR if the HTTP method is not supported
     */
     private hash<auto> doRestRequest(string method, string path, auto body = NOTHING) {
         int retries = 0;
@@ -380,6 +383,8 @@ public class GoHighLevelDataProviderBase inherits DataProvider::AbstractDataProv
     #! Checks if a request should be retried
     /** @param ex the exception info
         @param retries reference to retry counter
+        @param method the HTTP method
+        @param read_only True if the request is safe to repeat (for example, a read-only POST search)
         @return True if the request should be retried
     */
     private bool retryRequest(hash<ExceptionInfo> ex, reference<int> retries, string method,
@@ -642,7 +647,7 @@ public class GoHighLevelDataProviderBase inherits DataProvider::AbstractDataProv
         if (!r) {
             return False;
         }
-        return r.updateToken(info.token_type, info.token, info.refresh_token, info.token_expiry);
+        return r.updateToken(info.token_type, info.token, info.refresh_token, info.token_expiry, True);
     }
 }
 

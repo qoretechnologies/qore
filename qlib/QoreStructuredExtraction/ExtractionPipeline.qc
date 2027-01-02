@@ -189,7 +189,7 @@ public class ExtractionPipeline {
         max_retries = options.max_retries ?? 2;
         user_prompt_template = options.user_prompt_template;
         batch_parallel = options.batch_parallel ?? 1;
-        # without the option, the capability of the code that the host runs, if any (qorus#867)
+        # without the option, the capability of the code that the host runs, if any
         start_thread = exists options.start_thread ? options.start_thread : get_thread_capability("start_thread");
         # the host's registration of producers, if any, as for the start_thread capability (qore#8815)
         close_ctl = new ProducerClose::ProducerCloseControl();

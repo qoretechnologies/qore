@@ -32,7 +32,7 @@
 %exec-class CallbackWorkerStarvationTest
 
 #! Regression tests for flushCallbacksByOwner() when the callback worker pool is starved
-/** Field report (qorus-core, 2026-09-09): a Creator WebSocket action ran on an HTTP
+/** Field report (the server, 2026-09-09): a Creator WebSocket action ran on an HTTP
     handler-pool thread, held the connection's process mutex across its whole frame
     dispatch, and made an outbound LLM call.  Every callback worker in the shared
     dispatcher pool piled up on that same process mutex delivering further stream data.

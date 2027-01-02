@@ -168,6 +168,7 @@ object sub make_detached(code factory) {
         addTestCase("objects that destructors create while a Program is deleted", \teardownTest());
         addTestCase("fails closed: sandboxed code that no manager governs", \unmanagedTest());
         addTestCase("fails closed: an object owned by a sandbox", \ownerTest());
+        addTestCase("objects that a sandbox owns", \hasOwnerTest());
         addTestCase("parse restrictions without a sandbox", \parseRestrictionTest());
         addTestCase("callers that a sandbox governs", \callerTest());
         set_return_value(main());
@@ -180,6 +181,13 @@ object sub make_detached(code factory) {
         defined = True;
 %endif
         assertTrue(defined, "the parse define");
+
+        assertEq(True, Option::HAVE_SANDBOX_OBJECT_OWNER_QUERY);
+        bool owner_defined;
+%ifdef HAVE_SANDBOX_OBJECT_OWNER_QUERY
+        owner_defined = True;
+%endif
+        assertTrue(owner_defined, "the parse define for hasSandboxOwner()");
     }
 
     hostTest() {
@@ -366,8 +374,39 @@ object sub make_detached(code factory) {
         p.parse(Source, "owner");
         Local l();
         assertFalse(SandboxManager::isGovernedObject(l), "before the transfer");
+        assertFalse(SandboxManager::hasSandboxOwner(l), "no owner before the transfer");
         SandboxManager::transferObjectToProgram(l, p);
         assertTrue(SandboxManager::isGovernedObject(l), "after the transfer");
+        assertTrue(SandboxManager::hasSandboxOwner(l), "an owner after the transfer");
+        assertTrue(SandboxManager::hasSandboxOwner(l), "the answer does not change");
+    }
+
+    #! SandboxManager::hasSandboxOwner(): an object that a sandbox governs has an owner only if it is the sandbox's
+    hasOwnerTest() {
+        SandboxManager sm();
+        sm.setEnforcementLevel(QSEL_TENANT_ISOLATION);
+        Program p(PO_NO_CHILD_PO_RESTRICTIONS);
+        p.importFunction("host_make");
+        p.setSandboxManager(sm);
+        p.parse(Source + "
+bool sub has_owner(object o) { return SandboxManager::hasSandboxOwner(o); }
+", "has-owner");
+        assertFalse(SandboxManager::hasSandboxOwner(new Local()), "an object of the host");
+        assertTrue(SandboxManager::hasSandboxOwner(p.callFunction("make")), "an object of sandboxed code");
+        object o = p.callFunction("make_host");
+        assertTrue(SandboxManager::isGovernedObject(o), "made by the host for sandboxed code: governed");
+        assertFalse(SandboxManager::hasSandboxOwner(o), "made by the host for sandboxed code: no owner");
+        object t;
+        p.callFunction("make_with", object sub () {
+            t = new Local();
+            SandboxManager::transferObjectToCaller(t);
+            return t;
+        });
+        assertTrue(SandboxManager::hasSandboxOwner(t), "handed to the calling code");
+        # the answer does not depend on the code that asks
+        assertFalse(p.callFunction("has_owner", new Local()), "asked by sandboxed code: an object of the host");
+        assertFalse(p.callFunction("has_owner", o), "asked by sandboxed code: made by the host");
+        assertTrue(p.callFunction("has_owner", t), "asked by sandboxed code: its own");
     }
 
     parseRestrictionTest() {

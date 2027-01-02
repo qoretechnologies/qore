@@ -1975,7 +1975,7 @@ DLLLOCAL qore_program_id_t runtime_get_sandboxed_call_app_id(ThreadData* td, con
 //! or in a trusted build (see QoreModuleInitSandboxBarrierHelper), unless a lift applies
 DLLLOCAL bool qore_runtime_under_library_init_barrier();
 
-//! Enters a capability scope of the current thread (qorus#867, design/thread-capability-scope.md)
+//! Enters a capability scope of the current thread (design/thread-capability-scope.md)
 /** The thread's set becomes \a caps merged over the current set, or \a caps only with \a replace.
 
     @param level set to the level of the scope, for thread_pop_capability_scope()

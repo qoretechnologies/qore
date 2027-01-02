@@ -35,7 +35,7 @@
 %requires NdjsonDataProvider
 
 module SearchIndexDataProvider {
-    version = "1.6";
+    version = "1.7";
     desc = "user module providing common data provider helpers for REST search-index backends";
     author = "David Nichols <david@qore.org>";
     url = "http://qore.org";
@@ -61,6 +61,10 @@ module SearchIndexDataProvider {
     - O(n) newline-delimited JSON formatting for bulk document operations
 
     @section searchindexdataprovider_relnotes Release Notes
+
+    @subsection searchindexdataprovider_v1_7 SearchIndexDataProvider v1.7
+    - Bulk updates preserve empty documents without scripts, reject missing bodies and encode
+      \c doc_as_upsert as a boolean.
 
     @subsection searchindexdataprovider_v1_6 SearchIndexDataProvider v1.6
     - fixed a \c RUNTIME-TYPE-ERROR exception in bulk writes with the numeric options \c if_seq_no,

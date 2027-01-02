@@ -7,14 +7,14 @@ with the provider-module bound result of `get_ds_string_ex()` of qore#8361).  Th
 
 ## Need
 
-Qorus drops `PO_NO_NETWORK | PO_NO_DATABASE` from its sandbox parse options (qorus#1519), so that sandboxed interfaces
-can import the qlib modules that use those domains (a prerequisite of qore#8287).  Qorus keeps its contract (#856):
+A host drops `PO_NO_NETWORK | PO_NO_DATABASE` from its sandbox parse options, so that sandboxed interfaces
+can import the qlib modules that use those domains (a prerequisite of qore#8287).  The host still enforces the following rule:
 sandboxed code may **use** the datasources and pools that its host or group provides, but may **not** connect to a
 target of its own (a DSN, a connection string, an option hash, a setter or an option that changes the target of a
 datasource it was given).  Today the only Qore-side guard is the caller's `PO_NO_DATABASE`
 (`SandboxManager::isCallerRestricted(DOM_DATABASE)` in SqlUtil, DbDataProvider and ConnectionProvider), which the
-parse-option change removes.  Qorus needs a guard that does not depend on the parse options, and a constant to detect
-it, so that #1519 is enabled only on an SDK that has it.
+parse-option change removes.  The host needs a guard that does not depend on the parse options, and a constant to detect
+it, so that the change is enabled only on an SDK that has it.
 
 Qore 3.0 is the first version with `SandboxManager` (no released version has it).  The one change that code without
 a sandbox can see is that a datasource whose chooser is restricted by `PO_NO_DATABASE` is refused at open (also when
@@ -179,12 +179,12 @@ Sites that create a **host-chosen** target for sandboxed code:
   a pool or a snapshot is safe).  A proof constructed by sandboxed code captures the sandboxed record and is refused at
   open (tested).  The host passes the proof only a target that it chose: one that it resolved, or one that sandboxed
   code proposed and the host approved and holds in its own state, as a validated registration of a tenant's datasource
-  (qore#8667, decided by David for Qorus #1688): the host creates the snapshot from its own registration only (it
+  (qore#8667): the host creates the snapshot from its own registration only (it
   refuses unregistered and stale configurations and ones given in a request or message) and constructs the pool in the
   tenant's sandbox context, so that the tenant's destination policy governs every open.  Never a target that untrusted
   code chose at run time.
 - The `Datasource` and `DatasourcePool` constructors that take a `DatasourceCreatorSnapshot` (qore#8539): a host's own
-  subclass (Qorus's `QorusDatasourcePool`, with an event queue) cannot be made by `newPool()`, which creates only the
+  subclass (for example, one with an event queue) cannot be made by `newPool()`, which creates only the
   base class; its constructor passes a snapshot of the host's proof to the base constructor, which creates the object
   as `DatasourceCreatorSnapshot::newDatasource()` does (the snapshot's record is the chooser source; the running code's
   policy manager governs the destinations).  A snapshot that sandboxed code made, directly or with its own proof, is
@@ -280,7 +280,7 @@ as its own Program (the release-note compatibility item covers the library code)
 - Several governing sandboxes: each counted chooser's managers are resolved as for the network check; the open is
   refused if any denies (AND), mirroring `getUncontrolledApiPolicy()` (an empty composition denies).
 - Independent of the network policy: an allowed target is still checked against the destination policies.
-- qore#8287 phase 1: once `PO_NO_DATABASE` leaves the Qorus sandbox options, the #8287 import check no longer refuses
+- qore#8287 phase 1: once `PO_NO_DATABASE` leaves the host's sandbox options, the #8287 import check no longer refuses
   database modules to sandboxed interfaces; this policy is the runtime boundary.
 
 ### Liveness and trust
@@ -294,13 +294,13 @@ of the Program runs, and that a system-policy barrier deliberately lends trust.
 
 ### Feature detection
 
-- `Option::HAVE_SANDBOX_RAW_DATASOURCE_POLICY` (`lib/qc_option.qpp`) and the parse define of the same name; Qorus tests
-  `HAVE_SANDBOX_RAW_DATASOURCE_POLICY` (winnah's draft uses the placeholder `QORE_HAVE_SANDBOX_RAW_DATASOURCE_POLICY`).
+- `Option::HAVE_SANDBOX_RAW_DATASOURCE_POLICY` (`lib/qc_option.qpp`) and the parse define of the same name; the host tests
+  `HAVE_SANDBOX_RAW_DATASOURCE_POLICY`.
 - `_QORE_HAS_SANDBOX_RAW_DATASOURCE_POLICY` and `QDBI_OPT_DESTINATION` (with `_QORE_HAS_DBI_OPT_DESTINATION`) for C++
   modules.
 - `Option::HAVE_DATASOURCE_SNAPSHOT_CONSTRUCTORS` (`lib/qc_option.qpp`) and the parse define of the same name: the
   `Datasource` and `DatasourcePool` constructors that take a `DatasourceCreatorSnapshot`, and
-  `DatasourceConnection::getCreatorSnapshot()` (qore#8539); Qorus guards its host datasource subclasses with it.
+  `DatasourceConnection::getCreatorSnapshot()` (qore#8539); the host guards its datasource subclasses with it.
 
 ### Docs and tests
 

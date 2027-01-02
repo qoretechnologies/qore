@@ -2142,6 +2142,29 @@ static uint64_t qore_jit_exit_phi_inputs(const llvm::Function& f) {
     return value;
 }
 
+//! Total excess exit-cleanup PHI operands across all defined functions in \a module (qore#10101)
+static uint64_t qore_jit_module_exit_phi_inputs(const llvm::Module& module) {
+    uint64_t total = 0;
+    for (const llvm::Function& f : module) {
+        if (f.isDeclaration()) {
+            continue;
+        }
+        const uint64_t phi = qore_jit_exit_phi_inputs(f);
+        total = phi > std::numeric_limits<uint64_t>::max() - total ? std::numeric_limits<uint64_t>::max() : total + phi;
+    }
+    return total;
+}
+
+//! The size of a lowered function for the budget: its instructions and the PHI operands that its exits add (qore#8143)
+/** Saturating: a size that no budget admits
+*/
+static uint64_t qore_jit_lowered_size(const llvm::Function& f) {
+    const uint64_t count = static_cast<uint64_t>(f.getInstructionCount());
+    const uint64_t phi_inputs = qore_jit_exit_phi_inputs(f);
+    return phi_inputs > std::numeric_limits<uint64_t>::max() - count ? std::numeric_limits<uint64_t>::max()
+        : count + phi_inputs;
+}
+
 //! The sizes of the defined functions of a module (qore#8296)
 /** \a added gives the instructions to add to each function by name, exactly
     (QoreIRToLLVM::SizeReductions::slot_saved, qore#8317), if not null.  The size of a function includes the PHI
@@ -2158,11 +2181,7 @@ static std::vector<uint64_t> qore_jit_module_sizes(const llvm::Module& module, s
         if (f.isDeclaration()) {
             continue;
         }
-        uint64_t count = static_cast<uint64_t>(f.getInstructionCount());
-        // saturating: a size that no budget admits
-        const uint64_t phi_inputs = qore_jit_exit_phi_inputs(f);
-        count = phi_inputs > std::numeric_limits<uint64_t>::max() - count ? std::numeric_limits<uint64_t>::max()
-            : count + phi_inputs;
+        uint64_t count = qore_jit_lowered_size(f);
         if (added) {
             auto it = added->find(f.getName().str());
             if (it != added->end()) {
@@ -2238,6 +2257,64 @@ bool qore_jit_budget_check_sizes(const std::vector<uint64_t>& sizes, int opt_lev
     return !budget || cost <= qore_jit_function_cost(budget, k);
 }
 
+//! Returns false when the parts of a split function that are lowered so far are over its budget (qore#10101)
+/** \a sizes has the sizes of the parts counted (qore_jit_lowered_size()), and \a functions is the number of all
+    functions of the split.  The cost of a split is the sum of the costs of its functions, so the other parts only add
+    to it; the size reported is a lower bound of the size of the whole split
+*/
+static bool jit_check_split_parts(const std::string& func_name, const std::vector<uint64_t>& sizes, size_t functions,
+        int opt_level, uint64_t budget, std::string& error) {
+    uint64_t effective = 0;
+    bool in_range = false;
+    if (qore_jit_budget_check_sizes(sizes, opt_level, budget, effective, in_range)) {
+        return true;
+    }
+    const std::string size = in_range ? "at least " + std::to_string(effective)
+        : "more than " + std::to_string(QORE_JIT_MAX_BUDGET);
+    error = "function '" + func_name + "' is too large for native compilation (" + size + " LLVM instructions of "
+        "compile cost in its split; limit " + std::to_string(budget) + "); it remains on the IR tier";
+    if (QORE_ENV_IS_SET("QORE_JIT_TIMING")) {
+        qore_stderr_printf("[JIT] skipped native compilation of '%s' (LLVM budget exceeded; %s LLVM instructions in "
+            "its split; limit %llu) after %zu counted of its %zu functions\n", func_name.c_str(), size.c_str(),
+            static_cast<unsigned long long>(budget), sizes.size(), functions);
+    }
+    printd(2, "QoreJIT: %s\n", error.c_str());
+    return false;
+}
+
+//! Checks that no part of a split was counted with more than its size in the size reference mode (qore#10101)
+/** In debug builds for each split lowered in that mode, and in all builds with QORE_JIT_CHECK_SIZE_REFERENCE, which
+    with QORE_JIT_TIMING reports the result
+
+    @param func_name the function that was split
+    @param reference the module of the size reference mode
+    @param names the parts counted
+    @param sizes their sizes as counted
+    @param report true to report the result
+*/
+static void jit_check_part_bounds(const std::string& func_name, const llvm::Module& reference,
+        const std::vector<std::string>& names, const std::vector<uint64_t>& sizes, bool report) {
+#ifndef DEBUG
+    if (!report) {
+        return;
+    }
+#endif
+    assert(names.size() == sizes.size());
+    size_t over = 0;
+    for (size_t i = 0; i < names.size(); ++i) {
+        // not a cancellation point: bounded by the number of parts
+        const llvm::Function* f = reference.getFunction(names[i]);
+        if (!f || sizes[i] > qore_jit_lowered_size(*f)) {
+            ++over;
+        }
+    }
+    if (report && !names.empty() && QORE_ENV_IS_SET("QORE_JIT_TIMING")) {
+        qore_stderr_printf("[JIT] split part check of '%s': %zu parts counted, %zu over their reference size\n",
+            func_name.c_str(), names.size(), over);
+    }
+    assert(!over);
+}
+
 //! Returns false when the compile cost of the lowered \a module is over QoreJIT::getMaxJITLLVMInstructions() of its
 //! optimization level (qore#7174, qore#6379, qore#8296)
 /** Checked before the module is optimized, which with the code generation takes nearly all the time of a
@@ -2282,9 +2359,17 @@ static bool jit_check_llvm_budget(const std::string& func_name, const llvm::Modu
         + (helpers ? " of compile cost in its split" : "") + "; limit " + std::to_string(budget)
         + "); it remains on the IR tier";
     if (timing) {
-        qore_stderr_printf("[JIT] skipped native compilation of '%s' (LLVM budget exceeded; %s LLVM instructions%s; "
-            "limit %llu)\n", func_name.c_str(), size.c_str(), helpers ? " in its split" : "",
-            static_cast<unsigned long long>(budget));
+        const uint64_t phi_total = qore_jit_module_exit_phi_inputs(module);
+        if (phi_total) {
+            qore_stderr_printf("[JIT] skipped native compilation of '%s' (LLVM budget exceeded; %s LLVM instructions%s; "
+                "limit %llu) (includes %llu excess exit PHI operands)\n", func_name.c_str(), size.c_str(),
+                helpers ? " in its split" : "", static_cast<unsigned long long>(budget),
+                static_cast<unsigned long long>(phi_total));
+        } else {
+            qore_stderr_printf("[JIT] skipped native compilation of '%s' (LLVM budget exceeded; %s LLVM instructions%s; "
+                "limit %llu)\n", func_name.c_str(), size.c_str(), helpers ? " in its split" : "",
+                static_cast<unsigned long long>(budget));
+        }
     }
     printd(2, "QoreJIT: %s\n", error.c_str());
     return false;
@@ -2506,12 +2591,23 @@ static const llvm::Module* qore_jit_budget_module(const std::string& func_name, 
                 slot_total += count;
             }
         }
-        qore_stderr_printf("[JIT] size reference lowering of '%s': %s LLVM instructions, %s as lowered (module: %zu, "
-            "%zu as lowered)\n", func_name.c_str(),
-            qore_jit_effective_size_text(qore_jit_module_cost(*ref.module, k), k).c_str(),
-            qore_jit_effective_size_text(qore_jit_module_cost(module, k, 0, slot_saved), k).c_str(),
-            static_cast<size_t>(ref.module->getInstructionCount()),
-            static_cast<size_t>(module.getInstructionCount()) + slot_total);
+        const uint64_t ref_phi_total = qore_jit_module_exit_phi_inputs(*ref.module);
+        if (ref_phi_total) {
+            qore_stderr_printf("[JIT] size reference lowering of '%s': %s LLVM instructions, %s as lowered "
+                "(module: %zu, %zu as lowered) (includes %llu excess exit PHI operands)\n", func_name.c_str(),
+                qore_jit_effective_size_text(qore_jit_module_cost(*ref.module, k), k).c_str(),
+                qore_jit_effective_size_text(qore_jit_module_cost(module, k, 0, slot_saved), k).c_str(),
+                static_cast<size_t>(ref.module->getInstructionCount()),
+                static_cast<size_t>(module.getInstructionCount()) + slot_total,
+                static_cast<unsigned long long>(ref_phi_total));
+        } else {
+            qore_stderr_printf("[JIT] size reference lowering of '%s': %s LLVM instructions, %s as lowered "
+                "(module: %zu, %zu as lowered)\n", func_name.c_str(),
+                qore_jit_effective_size_text(qore_jit_module_cost(*ref.module, k), k).c_str(),
+                qore_jit_effective_size_text(qore_jit_module_cost(module, k, 0, slot_saved), k).c_str(),
+                static_cast<size_t>(ref.module->getInstructionCount()),
+                static_cast<size_t>(module.getInstructionCount()) + slot_total);
+        }
     }
     return ref.module.get();
 }
@@ -2978,6 +3074,20 @@ bool QoreJIT::compileFunctionInternal(const QoreIRFunction& source, std::string&
     // the reference module differs from the module only by the reductions of its size
     const bool emit_debug_info = qore_jit_emit_debug_info();
 
+    // the optimization level is read from the Program while the lowering phase lasts; the size budget depends on it
+    // (qore#8296)
+    const int opt_level = getEffectiveJITOptLevel(func.pgm);
+
+    // the parts of a split function are checked while they are lowered (qore#10101): a split whose first parts are
+    // over the budget already is refused without the lowering of the other parts and without the one in the size
+    // reference mode.  The decision is the one of the whole split: a part is counted with a size that it has in the
+    // size reference mode at least
+    const uint64_t part_budget = split_helper_count ? getMaxJITLLVMInstructions(opt_level) : 0;
+    const bool check_reference = QORE_ENV_IS_SET("QORE_JIT_CHECK_SIZE_REFERENCE");
+    // the parts counted and their sizes, by name
+    std::vector<std::string> part_names;
+    std::vector<uint64_t> part_sizes;
+
     // the lowering of the function into a module, also in the size reference mode (see qore_jit_budget_module())
     auto lower = [&](llvm::LLVMContext& lctx, llvm::Module& lmodule, bool reference,
             QoreIRToLLVM::SizeReductions& reductions, std::string& lerror) -> bool {
@@ -2987,6 +3097,7 @@ bool QoreJIT::compileFunctionInternal(const QoreIRFunction& source, std::string&
             // the lowering is destroyed before the module goes to the JIT, as for the coordinator below
             QoreIRToLLVM lowering(lctx);
             lowering.setSizeReferenceMode(reference);
+            lowering.setCountTableAdded(part_budget != 0);
             // debug information only with QORE_JIT_DEBUG_INFO set, as for the coordinator (qore#8142, qore#8323)
             lowering.setEmitDebugInfo(emit_debug_info);
             if (!lowering.lowerFunction(*helper, lmodule, lerror)) {
@@ -2995,6 +3106,21 @@ bool QoreJIT::compileFunctionInternal(const QoreIRFunction& source, std::string&
             reductions.add(lowering.getSizeReductions());
             if (llvm::Function* f = lmodule.getFunction(helper->name)) {
                 f->addFnAttr(llvm::Attribute::NoInline);
+                // the code as lowered can be larger than that of the size reference mode with shared catch helpers
+                // (see qore_jit_budget_module()), and a part that has them is not counted here, and by the code that
+                // the cleanup tables add, which is not counted; nor are the PHI operands of a part with tables, as the
+                // size reference mode can keep calls where the part has inline releases
+                const QoreIRToLLVM::SizeReductions& part = lowering.getSizeReductions();
+                if (part_budget && !reference && !part.catch_saved_max) {
+                    const uint64_t size = part.table_exits ? static_cast<uint64_t>(f->getInstructionCount())
+                        : qore_jit_lowered_size(*f);
+                    part_names.push_back(helper->name);
+                    part_sizes.push_back(size - std::min(size, static_cast<uint64_t>(part.table_added_max)));
+                    if (!check_reference && !jit_check_split_parts(func_name, part_sizes, split_helper_count + 1,
+                            opt_level, part_budget, lerror)) {
+                        return false;
+                    }
+                }
             }
         }
 
@@ -3025,15 +3151,14 @@ bool QoreJIT::compileFunctionInternal(const QoreIRFunction& source, std::string&
         return false;
     }
 
-    // the optimization level is read from the Program while the lowering phase lasts; the size budget depends on it
-    // (qore#8296)
-    const int opt_level = getEffectiveJITOptLevel(func.pgm);
-
     // the module that the size budget is checked on, lowered while the lowering phase lasts (qore#8186)
     QoreJITReferenceModule reference;
     const std::map<std::string, size_t>* budget_added = nullptr;
     const llvm::Module* budget_module = qore_jit_budget_module(func_name, *module, split_helper_count, opt_level,
         reductions, jit->getDataLayout(), lower, reference, budget_added, error);
+    if (reference.module) {
+        jit_check_part_bounds(func_name, *reference.module, part_names, part_sizes, check_reference);
+    }
 
     // From here on, the compile works on the self-contained module only, and a background compile can be detached by
     // the teardown of a Program that it refers to (see bgEndLowering()): nothing below reads func or any other data of

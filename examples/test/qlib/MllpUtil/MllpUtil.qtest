@@ -218,7 +218,7 @@ class MllpUtilTest inherits QUnit::Test {
     }
 
     #! Tests listeners in a sandboxed Program whose network policy blocks private networks
-    /** Regression test: a Qorus service in a sandboxed (portable) group could not start an MLLP listener on
+    /** Regression test: a service in a sandboxed (portable) group could not start an MLLP listener on
         \c "localhost:0": the policy denied the loopback bind, and the listener reported the denial as
         "could not bind MLLP listener to localhost:0: Success".  A loopback address can only be reached from the
         local host, so the bind is allowed, and a bind that the policy denies is reported with its cause.

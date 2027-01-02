@@ -91,9 +91,8 @@ public class GitLabProjectIdByUrlResponseDataType inherits HashDataType {
 }
 
 #! Resolves a GitLab project URL to the project it names, as a hand-written action
-/** Every other action in this application is generated from GitLab's own OpenAPI 3 description.  This one
-    cannot be: no GitLab endpoint takes a URL.  What the action does before it calls GitLab - recovering a
-    project path from a URL - is the whole point of it, and a schema cannot describe that.
+/** This action and commit creation have their own providers. Project lookup recovers the project path
+    from the URL before calling GitLab. The OpenAPI description does not describe that step.
 
     It exists because the application this module replaces exported it, under this same action ID, and
     workflows call it: it is the bridge from a URL a person pastes to the ID or path every other action

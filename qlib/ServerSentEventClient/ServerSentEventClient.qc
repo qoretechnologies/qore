@@ -903,7 +903,7 @@ sse.connect();
         reads the current one), or the client was closed while it was connecting: the host's close request or
         disconnect() was made before or during the HTTP request of the connect, which it ends at once (the error of
         the ended request is the exception's argument)
-        @throw LOCK-ERROR (with Qorus; any exception of the host's registration) the host is closing and refuses the
+        @throw LOCK-ERROR (for example; any exception of the host's registration) the host is closing and refuses the
         run
     */
     hash<auto> connect(*hash<auto> opts, *reference<hash<auto>> info) {
@@ -1554,7 +1554,7 @@ sse.setEventQueue();
             }
             start_thread = remove opts.start_thread;
         } else if (*code cap = get_thread_capability("start_thread")) {
-            # the capability of the code that the host runs (qorus#867)
+            # the capability of the code that the host runs
             start_thread = cap;
         }
         # the host's registration of producers, if any, as for the start_thread capability (qore#8815)

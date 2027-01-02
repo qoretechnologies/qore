@@ -1348,12 +1348,27 @@ public class BitlyAppResponsesTest inherits QUnit::Test {
             new BitlyDataProvider::BitlyDataProvider({"bogus_ctor_opt": True});
         }, NOTHING, "invalid constructor option rejected");
 
+        # a provider without the mark of a sign-in takes no renewed token
+        *string held = rest.getToken();
+        assertFalse(opt_dp.updateConnectionToken(<ConnectionTokenInfo>{
+            "token_type": "Bearer",
+            "token": "unmarked-test-token",
+        }), "updateConnectionToken without a sign-in");
+        opt_dp.setConnectionSignIn("test-sign-in");
+        assertFalse(opt_dp.updateConnectionToken(<ConnectionTokenInfo>{
+            "token_type": "Bearer",
+            "token": "other-test-token",
+            "sign_in": "other-test-sign-in",
+        }), "updateConnectionToken with the token of another sign-in");
+        assertEq(held, rest.getToken(), "the client keeps its token");
+
         assertThrows("UPDATE-CONNECTION-UNSUPPORTED", "client", sub () {
-            opt_dp.updateConnectionObjects(opt_dp, rest);
+            opt_dp.updateConnectionObjects(opt_dp, rest, "test-sign-in");
         }, NOTHING, "updateConnectionObjects raises UPDATE-CONNECTION-UNSUPPORTED (client)");
         assertTrue(opt_dp.updateConnectionToken(<ConnectionTokenInfo>{
             "token_type": "Bearer",
             "token": "rotated-test-token-0002",
+            "sign_in": "test-sign-in",
         }), "updateConnectionToken succeeds");
 
         Logger test_logger("BitlyLoggerTest", LoggerLevel::getLevelFatal());
@@ -1367,6 +1382,7 @@ public class BitlyAppResponsesTest inherits QUnit::Test {
         assertTrue(opt_dp.updateConnectionToken(<ConnectionTokenInfo>{
             "token_type": "Bearer",
             "token": TestApiKey,
+            "sign_in": "test-sign-in",
         }), "restored TestApiKey");
     }
 }

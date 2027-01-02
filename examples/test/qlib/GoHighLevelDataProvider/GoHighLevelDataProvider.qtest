@@ -332,7 +332,7 @@ public class GoHighLevelDataProviderTest inherits QUnit::Test {
 
     #! Sets up the GoHighLevel client for integration tests
     private setupConnection() {
-        # Try to use a connection from Qorus if specified
+        # Try to use a configured connection if specified
         *string conn_name = LiveProvider::get("gohighlevel", "GHL_CONNECTION", m_options.conn);
         if (conn_name) {
             if (m_options.verbose) {
@@ -371,7 +371,7 @@ public class GoHighLevelDataProviderTest inherits QUnit::Test {
         if (!client_id || !client_secret) {
             if (m_options.verbose) {
                 printf("Missing GoHighLevel credentials. Required:\n");
-                printf("  - GHL_CONNECTION or -c option (Qorus connection name)\n");
+                printf("  - GHL_CONNECTION or -c option (configured connection name)\n");
                 printf("Or:\n");
                 printf("  - GHL_TOKEN + GHL_LOCATION_ID (pre-obtained Bearer token)\n");
                 printf("Or:\n");

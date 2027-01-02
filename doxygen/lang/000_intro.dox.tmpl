@@ -8,6 +8,16 @@
 
     Flexible @ref character_encoding "character encoding support" is also built-in to %Qore strings, and automatic character encoding conversions are supported, enabling correct behavior when working in an environment with mixed character encoding requirements (see @ref character_encoding).
 
+    @par Platform availability
+    Linux and macOS are the main development platforms. FreeBSD 15.x on amd64 is the first target for
+    experimental BSD support. Testing is pending. %Qore 3 has not been verified on NetBSD, OpenBSD or
+    DragonFly BSD.
+
+    On Windows, we recommend Windows Subsystem for Linux 2 (WSL 2). Install the Linux packages for your
+    distribution inside WSL 2. %Qore 3.0 has no native Windows release. See the
+    <a href="https://github.com/qoretechnologies/qore/blob/develop/README-WINDOWS">Windows setup guide</a>
+    and @ref porting_3_0_windows "migration notes".
+
     %Qore includes the following design points:
 
     <b>Support for Embedded Logic</b>\n

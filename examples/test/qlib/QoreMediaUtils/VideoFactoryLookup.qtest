@@ -1,0 +1,46 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+
+%modern
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QoreMediaUtils
+%requires QUnit
+
+%exec-class VideoFactoryLookupTest
+
+class OfflineVideoFactory inherits AbstractVideoGeneratorFactory {
+    string getMode() {
+        return "qunit-video-lookup";
+    }
+
+    string getDisplayName() {
+        return "Offline video";
+    }
+
+    AbstractVideoGenerator create(hash<VideoGeneratorConfig> config) {
+        throw "UNEXPECTED-CREATE", "Lookup must not instantiate a generator";
+    }
+}
+
+public class VideoFactoryLookupTest inherits QUnit::Test {
+    constructor() : Test("VideoFactoryLookupTest", "1.0") {
+        addTestCase("Video lookup preserves the registered factory until removal", \lookup());
+        set_return_value(main());
+    }
+
+    lookup() {
+        string mode = "qunit-video-lookup";
+        assertEq(NOTHING, MediaProviderRegistry::getVideoGeneratorFactory(mode));
+        OfflineVideoFactory factory();
+        MediaProviderRegistry::registerVideoGeneratorFactory(factory);
+        on_exit MediaProviderRegistry::deregisterVideoGeneratorFactory(mode);
+        assertTrue(factory === MediaProviderRegistry::getVideoGeneratorFactory(mode));
+        assertEq(NOTHING, MediaProviderRegistry::getVideoGeneratorFactory(mode.upr()));
+        assertThrows("MEDIA-CONFIG-ERROR", sub () {
+            MediaProviderRegistry::registerVideoGeneratorFactory(new OfflineVideoFactory());
+        });
+        assertTrue(factory === MediaProviderRegistry::getVideoGeneratorFactory(mode));
+        MediaProviderRegistry::deregisterVideoGeneratorFactory(mode);
+        assertEq(NOTHING, MediaProviderRegistry::getVideoGeneratorFactory(mode));
+    }
+}

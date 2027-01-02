@@ -34,6 +34,7 @@
     |a value compares equal to both a real value and "missing"|@ref NULL is not @ref NOTHING; <tt>exists NULL</tt> is @ref True|@ref null
     |a method override is silently ignored|another branch of the <tt>inherits</tt> clause is listed first|@ref multiple_inheritance_order
     |a bare name in a subclass cannot be resolved to a parent member|the member is <tt>private:internal</tt> and is invisible to subclasses|@ref pitfalls_private_internal
+    |a server receives \c \%2520 for a space (or \c \%2526 for an ampersand) in a request path|the value was encoded with @ref Qore::encode_url() "encode_url()", and @ref Qore::HTTPClient "HTTPClient" or @ref RestClient::RestClient "RestClient" encoded the \c \% characters again|@ref pitfalls_url_encoding
     |an interval drifts by an hour, or exceeds a remote limit only in some time zones|\c D and \c M are calendar components, not fixed durations|@ref date_time_arithmetic_calendar_components
     |<tt>PARSE-EXCEPTION: hard keyword 'enum' cannot be used after '.'</tt>|a dot member name collided with a @ref keywords "hard keyword"|@ref pitfalls_keywords
     |<tt>PARSE-EXCEPTION: 'C()' names class 'C', not a function</tt>|an object constructor was written without \c new|@ref pitfalls_new
@@ -116,6 +117,22 @@
     repeat the string.  Use @ref Qore::strmul() "strmul()" to repeat a string. The strict
     @ref warning-language-traps "language-traps" warning reports a string value known at parse time multiplied by
     a statically numeric expression.
+
+    @anchor pitfalls_url_encoding
+    @subsection pitfalls_url_encoding_twice HTTPClient and RestClient encode the request path themselves
+    @ref Qore::HTTPClient "HTTPClient" and @ref RestClient::RestClient "RestClient" percent-encode the request path
+    that they are given, including any \c \% character in it, so a value that was already encoded is encoded twice.
+    They cannot know which \c & or \c = belongs to a value, so a value from outside must be encoded before it is put
+    in the path.  Encode each value with <tt>encode_url(value, True)</tt> and set the client's \c pre_encoded_urls
+    option to @ref True, which makes the client send the path as it is:
+    @code{.py}
+HTTPClient client({"url": "http://localhost:8000", "pre_encoded_urls": True});
+# requests /temp?city=New%20York
+client.get("/temp?city=" + encode_url("New York", True));
+    @endcode
+    @ref RestClientIo::RestClientIo "RestClientIo" keeps percent-encoded parts of a path as they are, also without the
+    option.  See @ref Qore::HTTPClient::constructor() "HTTPClient::constructor()" and
+    @ref Qore::encode_url() "encode_url()".
 
     @section pitfalls_dates Dates and Intervals
 

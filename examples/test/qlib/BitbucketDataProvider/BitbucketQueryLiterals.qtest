@@ -1,0 +1,28 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+%modern
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+%requires BitbucketDataProvider
+%exec-class BitbucketQueryLiteralsTest
+
+class BitbucketQueryLiteralsTest inherits QUnit::Test {
+    constructor() : Test("BitbucketQueryLiterals", "1.0") {
+        addTestCase("Render typed literals and escape quotes and backslashes", \literals());
+        set_return_value(main());
+    }
+
+    literals() {
+        assertEq("null", BitbucketRecordTables::renderValue(NULL, "name"));
+        assertEq("null", BitbucketRecordTables::renderValue(NOTHING, "name"));
+        assertEq("true", BitbucketRecordTables::renderValue(True, "active"));
+        assertEq("false", BitbucketRecordTables::renderValue(False, "active"));
+        assertEq("-12", BitbucketRecordTables::renderValue(-12, "id"));
+        assertEq("1.5", BitbucketRecordTables::renderValue(1.5, "score"));
+        assertEq("\"a\\\\b\\\"c\"", BitbucketRecordTables::renderValue("a\\b\"c", "name"));
+        assertEq("2024-03-01T00:00:00+00:00", BitbucketRecordTables::renderValue(2024-03-01Z, "created"));
+        assertThrows("WHERE-ERROR", "not finite", \BitbucketRecordTables::renderValue(), (@nan@, "score"));
+    }
+}

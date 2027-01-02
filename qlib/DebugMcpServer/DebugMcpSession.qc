@@ -97,7 +97,8 @@ public class DebugMcpSession inherits DebugCmdLine::DebugCommandLine {
         @param wait_timeout the time that a command that resumes a thread waits for a thread to pause, in
         milliseconds, if not the default
 
-        @return the report; see makeReport()
+        @return the report, including any command failure (see makeReport())
+        @throw DEBUG-MCP-ERROR a negative wait timeout was supplied
     */
     public hash<auto> execute(softlist<string> cmds, *int wait_timeout) {
         int old_timeout = waitTimeout;
@@ -259,9 +260,10 @@ public class DebugMcpSession inherits DebugCmdLine::DebugCommandLine {
     #! Returns the call stack of a thread, without the frames of the debugger
     /** @param tid the thread; the current thread if not given
 
-        @return the frames from the top, each with its \c frame number, the \c function, the \c file, \c line and
-        \c column (counted in characters from 1) of its statement, and \c current for the frame whose variables the
-        other tools use by default
+        @return the frames from the top, each with a zero-based \c frame number and a \c function.
+        A frame can omit its \c file, \c line or \c column when the location is unavailable.
+        A mapped source supplies the file and adjusted line without a column. When present, the column
+        counts characters from 1. Only the current frame has \c current set to @ref True.
     */
     public list<hash<auto>> getStack(*int tid) {
         return getFrames(selectThread(tid));
@@ -302,7 +304,7 @@ public class DebugMcpSession inherits DebugCmdLine::DebugCommandLine {
     /** A pause stops a thread wherever it is, as in a loop that does not end, so its report tells where it is
 
         @return \c frames: the call stack of the current thread, as getStack() gives it, at most
-        @ref MaxDetailFrames frames from the top, with \c framesOmitted, the number of the frames below them, and
+        @ref MaxDetailFrames frames from the top, with \c framesOmitted giving the count only when frames are omitted, and
         \c variables: the local variables of its top frame, as getVariables() gives them; nothing if the current
         thread is not paused, or \c detailsError if they could not be read, as when the thread ended meanwhile
     */
@@ -568,7 +570,8 @@ public class DebugMcpSession inherits DebugCmdLine::DebugCommandLine {
     #! Returns the reason of an interrupt event of the debugger for a report
     /** @return \c "start" (the start of the program), \c "thread start", \c "breakpoint", \c "step", \c "pause" (a
         pause that was requested, as when the time of a command passed), \c "function entry", \c "function exit",
-        \c "exception", \c "end of code", \c "thread end" or \c "data breakpoint"
+        \c "exception", \c "end of code", \c "thread end" or \c "data breakpoint". For other events the result is \c d.func,
+        falling back to \c "stop" when absent.
     */
     static string getStopReason(hash<auto> d) {
         switch (d.func) {

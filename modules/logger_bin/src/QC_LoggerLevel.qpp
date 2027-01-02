@@ -148,23 +148,23 @@ static LoggerLevel LoggerLevel::getLevel(string level_str, *LoggerLevel[QoreLogg
 //! Returns closest lower logger level
 /**
     @param level the logger level
-    @return \c Loggerlevel or \c NOTHING if there is no lower level
+    @return \c LoggerLevel or \c NOTHING if there is no lower level
 
     @throw LOGGER-ERROR if level not found
 */
 static *LoggerLevel LoggerLevel::getNextLowerLevel(int level) {
-    return QoreLoggerLevel::getNextLowerLevel(level);
+    return QoreLoggerLevel::getNextLowerLevel(xsink, level);
 }
 
 //! Returns closest higher logger level
 /**
     @param level the logger level
-    @return \c Loggerlevel or \c NOTHING if there is no higher level
+    @return \c LoggerLevel or \c NOTHING if there is no higher level
 
     @throw LOGGER-ERROR if level not found
 */
 static *LoggerLevel LoggerLevel::getNextHigherLevel(int level) {
-    return QoreLoggerLevel::getNextHigherLevel(level);
+    return QoreLoggerLevel::getNextHigherLevel(xsink, level);
 }
 
 //! Returns an OFF Level

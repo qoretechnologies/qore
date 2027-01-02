@@ -1020,23 +1020,26 @@ printf("%y\n", result.extracted_data[0].data);
                 job_info + {"status": final_status.status, "error": err};
         }
         # a job's result is the result envelope; a location that returns the envelope itself is accepted as well
-        auto result = exists final_status.extracted_data || exists final_status.elements || exists final_status.markdown
+        auto payload = exists final_status.extracted_data || exists final_status.elements || exists final_status.markdown
             ? final_status : final_status.result;
-        if (result.typeCode() == NT_HASH) {
-            # A parse result can have an ID of its own. Preserve it separately from the accepted job.
-            if (exists job_id) {
-                result.job_id = job_id;
-                if (!exists result.id) {
-                    result.id = job_id;
-                }
-            }
-            foreach string key in (("source", "metadata", "page_count", "warnings", "failed_pages", "degraded_pages")) {
-                if (!exists result{key} && exists final_status{key}) {
-                    result{key} = final_status{key};
-                }
+        if (payload.typeCode() != NT_HASH) {
+            return UnstructuredRestClientIo::checkTransformResult(payload, job_info, prepared.output);
+        }
+        # A result containing only markdown or elements can have a narrower value type than its job metadata.
+        hash<auto!> result = payload;
+        # A parse result can have an ID of its own. Preserve it separately from the accepted job.
+        if (exists job_id) {
+            result.job_id = job_id;
+            if (!exists result.id) {
+                result.id = job_id;
             }
         }
-        if (result.typeCode() == NT_HASH && !exists result.status) {
+        foreach string key in (("source", "metadata", "page_count", "warnings", "failed_pages", "degraded_pages")) {
+            if (!exists result{key} && exists final_status{key}) {
+                result{key} = final_status{key};
+            }
+        }
+        if (!exists result.status) {
             result.status = final_status.status;
         }
         return UnstructuredRestClientIo::checkTransformResult(result, job_info, prepared.output);

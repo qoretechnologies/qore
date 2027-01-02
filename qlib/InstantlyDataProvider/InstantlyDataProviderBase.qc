@@ -160,7 +160,7 @@ public class InstantlyDataProviderBase inherits DataProvider::AbstractDataProvid
 
     #! Makes a POST request to the Instantly API
     /** @param path the API path
-        @param body the request body
+        @param body optional request body
         @return the response data
 
         @throw INSTANTLY-API-ERROR if the response indicates an error
@@ -175,7 +175,7 @@ public class InstantlyDataProviderBase inherits DataProvider::AbstractDataProvid
 
     #! Makes a PATCH request to the Instantly API
     /** @param path the API path
-        @param body the request body
+        @param body optional request body
         @return the response data
 
         @throw INSTANTLY-API-ERROR if the response indicates an error
@@ -203,11 +203,15 @@ public class InstantlyDataProviderBase inherits DataProvider::AbstractDataProvid
         }
     }
 
-    #! Makes a paginated GET request and returns all items
+    #! Collects items from successive GET requests
     /** @param path the API path
         @param params optional query parameters
         @param data_key the key in the response containing the items list (default: "items")
-        @return a list of all items across all pages
+        @param where_cond optional condition used to count matching records during pagination
+        @param search_options optional search settings used to determine when to stop fetching pages
+
+        @return the items collected before pagination stops, including any nonmatching items on those pages.
+        An error on any page propagates to the caller.
     */
     list<auto> doPaginatedGet(string path, *hash<auto> params, string data_key = "items",
             *hash<auto> where_cond, *hash<auto> search_options) {
@@ -225,16 +229,7 @@ public class InstantlyDataProviderBase inherits DataProvider::AbstractDataProvid
         hash<string, bool> seen_tokens = {};
         int page_num = 0;
         while (True) {
-            auto response;
-            try {
-                response = doGet(path, req_params);
-            } catch (hash<ExceptionInfo> ex) {
-                # If we already have items, return them; otherwise rethrow
-                if (all_items) {
-                    break;
-                }
-                rethrow;
-            }
+            auto response = doGet(path, req_params);
             if (response.typeCode() == NT_HASH) {
                 auto items = response{data_key};
                 if (items.typeCode() == NT_LIST && items.size() > 0) {
@@ -268,11 +263,15 @@ public class InstantlyDataProviderBase inherits DataProvider::AbstractDataProvid
         return all_items;
     }
 
-    #! Makes a paginated POST request and returns all items
+    #! Collects items from successive POST requests
     /** @param path the API path
-        @param body the request body
+        @param body optional request body
         @param data_key the key in the response containing the items list (default: "items")
-        @return a list of all items across all pages
+        @param where_cond optional condition used to count matching records during pagination
+        @param search_options optional search settings used to determine when to stop fetching pages
+
+        @return the items collected before pagination stops, including any nonmatching items on those pages.
+        An error on any page propagates to the caller.
     */
     list<auto> doPaginatedPost(string path, *hash<auto> body, string data_key = "items",
             *hash<auto> where_cond, *hash<auto> search_options) {
@@ -290,16 +289,7 @@ public class InstantlyDataProviderBase inherits DataProvider::AbstractDataProvid
         hash<string, bool> seen_tokens = {};
         int page_num = 0;
         while (True) {
-            auto response;
-            try {
-                response = doPost(path, req_body);
-            } catch (hash<ExceptionInfo> ex) {
-                # If we already have items, return them; otherwise rethrow
-                if (all_items) {
-                    break;
-                }
-                rethrow;
-            }
+            auto response = doPost(path, req_body);
             if (response.typeCode() == NT_HASH) {
                 auto items = response{data_key};
                 if (items.typeCode() == NT_LIST && items.size() > 0) {
@@ -336,7 +326,7 @@ public class InstantlyDataProviderBase inherits DataProvider::AbstractDataProvid
     #! Returns supported reference data types
     /** @return a hash of supported reference data types
 
-        @see @ref getReferenceData()
+        @see @ref DataProvider::AbstractDataProvider::getReferenceData() "getReferenceData()"
     */
     *hash<string, bool> getSupportedReferenceData() {
         return {
@@ -350,7 +340,7 @@ public class InstantlyDataProviderBase inherits DataProvider::AbstractDataProvid
     /** @param type the unique type name of the reference data
         @param action_opts an optional hash of action options when called when working with an app action
 
-        @return a list of allowed values for this data
+        @return a list of allowed values, or @ref NOTHING for an unsupported reference data type
     */
     private *list<hash<AllowedValueInfo>> getReferenceDataImpl(string type, *hash<auto> action_opts) {
         switch (type) {
@@ -449,7 +439,8 @@ public class InstantlyDataProviderBase inherits DataProvider::AbstractDataProvid
     }
 
     private bool updateConnectionTokenImpl(hash<DataProvider::ConnectionTokenInfo> info) {
-        return rest ? rest.updateToken(info.token_type, info.token, info.refresh_token, info.token_expiry) : False;
+        return rest
+            ? rest.updateToken(info.token_type, info.token, info.refresh_token, info.token_expiry, True) : False;
     }
 }
 

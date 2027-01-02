@@ -31,7 +31,7 @@ public namespace XeroDataProvider {
     exactly one action set, and Xero has two - one per document, because a set binds one schema and the
     request URI takes its prefix from that schema's base path.  So this root composes them: it merges the
     action IDs of every set into one list of children and resolves each name against the set that exports
-    it, alongside the hand-written employee actions and the polling event providers.
+    it, alongside the hand-written employee actions, the record-based tables, and the polling event providers.
 
     Action IDs are unique across the whole application, which is what makes the merge unambiguous.  A
     collision would mean one action shadowing another, so it is reported rather than resolved by order.
@@ -138,7 +138,7 @@ public class XeroDataProvider inherits DataProvider::AbstractDataProvider {
         return "Xero data provider";
     }
 
-    #! Returns the action IDs of every set, plus the employee actions and the events container
+    #! Returns the action IDs of every set, plus the employee actions and the events and tables containers
     private *list<string> getChildProviderNamesImpl() {
         return (keys action_owner) + XeroEmployeesDataProvider::ActionNames
             + (EventsChildName, TablesChildName);

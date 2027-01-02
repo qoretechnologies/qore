@@ -438,8 +438,7 @@ auto result = p.callFunction("main");
     that restricted code created, see @ref Qore::SandboxManager::isFromRestrictedProgram()
     "SandboxManager::isFromRestrictedProgram()").  When several managers govern the code together (the manager of a
     %Program and that of the code that created it, for example), the code is restricted if any of them is restricting.
-    A Qorus server, for example, gives its trusted interfaces a trusted manager and the interfaces of portable groups a
-    restricting one.  Fails closed: code whose governing sandbox cannot be resolved is restricted.
+    A server, for example, can give its own code a trusted manager and the code of its customers a restricting one.  Fails closed: code whose governing sandbox cannot be resolved is restricted.
 
     The governance of trusted code by a trusted manager is cooperative: it bounds runaway trusted code (its
     interrupts, force-termination, limits and I/O policy apply), but it does not contain it, as the code is trusted:
@@ -2049,6 +2048,8 @@ code read_sheet = SandboxManager::createSystemPolicyCall(\read_sheet(), DOM_UNCO
     its members or the %Program of its class, and it fails closed: an object owned by a sandbox, one created in a
     detached call, a copy that governed code made, and one that the code of a sandboxed %Program created when no sandbox
     manager governed it count as governed.
+    @ref Qore::SandboxManager::hasSandboxOwner() "SandboxManager::hasSandboxOwner()" tells whether a sandbox owns the
+    object, and did not only govern its creation.
 
     @anchor sandbox_logger_restricted
     A host gives code that may not change a logger (sandboxed code, another tenant's code) a
@@ -2589,7 +2590,9 @@ tenant.callFunction("setLogger", new RestrictedLogger(logger));
     otherwise.
     A write through the
     owner itself (the member or the variable) keeps the containers that it changes, as for an owner that is not
-    registered: earlier weak references still designate the owner's value and see the change.  A container that
+    registered: earlier weak references still designate the owner's value and see the change.  A change made through a
+    weak reference that was computed before the owner changed the same container is refused in the same way (changed
+    meanwhile); the owner can then hold a copy, so that the weak reference becomes empty and must be taken again.  A container that
     another value holds as well is copied (copy on write), and an assignment of a new value replaces it.  When the
     write must wait for a lock (see above), it is refused (\c SANDBOX-REGISTRATION-ERROR, changed meanwhile) if a
     change of such a container made through a weak reference was committed in the meantime.
@@ -3564,8 +3567,7 @@ SandboxManager::checkPublishedObjects({"entry": h});
     Restricted and sandboxed code works with its own connections and their clients, and with what trusted code lends
     it: code that may not receive the host's secrets (sandboxed code, and code restricted from external information)
     gets connections by name only from the modules that resolve names for it
-    (<a href="https://github.com/qoretechnologies/qore/issues/6844">issue 6844</a>; in Qorus, the connections of its
-    own group), and the other restricted code is trusted with the host's registered connections.
+    (<a href="https://github.com/qoretechnologies/qore/issues/6844">issue 6844</a>), and the other restricted code is trusted with the host's registered connections.
 
     Lending an object gives the code that it is lent to (the borrower) everything that the object holds: a connection,
     a client, a connection manager, a data provider, and a table, database, mapper, bulk operation or schema object of
@@ -4755,9 +4757,8 @@ c();               # the host's user name: a closure that the host's code handed
     application sets before it initializes the library).  A directory added to the process-wide module path later,
     with an unquoted \c %append-module-path directive or by the embedding application, is searched for modules but
     does not hold library code: an application whose modules must be library code adds their directories before it
-    initializes the library, in \c QORE_MODULE_DIR or with the embedding API (Qorus, for example, adds
-    \c $OMQ_DIR/qlib and \c $OMQ_DIR/user/modules with \c ModuleManager::addModuleDir() before it initializes the
-    library; its own unquoted directives only repeat them as a fallback).  Code that is not trusted, and a %Program that is sandboxed
+    initializes the library, in \c QORE_MODULE_DIR or with the embedding API (\c ModuleManager::addModuleDir(),
+    called before the library is initialized).  Code that is not trusted, and a %Program that is sandboxed
     or restricted when it is parsed, cannot extend the process-wide module path: an unquoted
     \c %append-module-path directive is a parse error there (a quoted path adds a directory to the %Program's own
     module path), and the embedding API that adds directories ignores such a caller.  The source of a library module
@@ -6496,14 +6497,16 @@ foreach hash<SandboxCallCpuInfo> call in (sm.getCallCPUTimes()) {
     - <b>Large results are refused in advance.</b>  Where the size of a result is known or can be estimated before it is
       made, \c SANDBOX-MEMORY-LIMIT is raised before the memory is allocated.  Formatting, \c join() and similar
       operations do this only for a large result, such as one of more than 64 KiB, so that code that goes on after the
-      limit can finish its cleanup; a small result counts when it is there.  For \c join() of a
+      limit can finish its cleanup; a small result counts when it is there.  A large one is refused also in code that
+      @ref Qore::defer_thread_cancel() "defer_thread_cancel()" runs.  For \c join() of a
       <tt>list<int></tt> with a format, compiled code uses an estimate and interpreted code the real size, so only
       compiled code can refuse a result that just fits.
     - <b>Received data.</b>  Data read from a socket counts toward the sandbox's memory limit when the sandboxed code
       takes it, and data written to a @ref Qore::BinaryOutputStream "BinaryOutputStream" or a
-      @ref Qore::StringOutputStream "StringOutputStream" when the receiving method returns.  A size to receive that is
-      larger than what is left of the limit is refused in advance; a call that receives without a size is not stopped
-      by the limit while it runs, so set a maximum size for the socket or the client as well.
+      @ref Qore::StringOutputStream "StringOutputStream" when the receiving method returns.  A size to receive of
+      more than 64 KiB that is larger than what is left of the limit is refused in advance; a call that receives
+      without a size is not stopped by the limit while it runs, so set a maximum size for the socket or the client as
+      well.
     - <b>Data that arrives in the background.</b>  Data that an asynchronous operation puts in a
       @ref Qore::Thread::Queue "Queue", a @ref Qore::Thread::Promise "Promise" or a
       @ref Qore::Thread::Channel "Channel", such as server-sent events, event-stream messages, WebSocket

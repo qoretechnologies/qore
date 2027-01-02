@@ -991,7 +991,7 @@ string text = ValueMask::formatDate(2026-11-02T14:05:00-05:00, "MM/DD/YYYY hh:mm
 
     #! True if a mask's affix is a currency: one currency symbol, or a 3-letter upper-case code
     static bool isCurrency(string text) {
-        return text =~ /^(\p{Sc}|[A-Z]{3})$/u;
+        return text =~ /\A(\p{Sc}|[A-Z]{3})\z/u;
     }
 
     #! Parses the number of a number mask: grouping, decimal mark and decimals

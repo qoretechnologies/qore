@@ -236,7 +236,7 @@ public class CustomerIoDataProviderBase inherits DataProvider::AbstractDataProvi
 
     #! Makes a POST request to the Customer.io App API
     /** @param path the API path
-        @param body the request body
+        @param body optional request body
         @return the response data
 
         @throw CUSTOMERIO-API-ERROR if the response indicates an error
@@ -253,7 +253,7 @@ public class CustomerIoDataProviderBase inherits DataProvider::AbstractDataProvi
 
     #! Makes a PUT request to the Customer.io App API
     /** @param path the API path
-        @param body the request body
+        @param body optional request body
         @return the response data
 
         @throw CUSTOMERIO-API-ERROR if the response indicates an error
@@ -320,7 +320,7 @@ public class CustomerIoDataProviderBase inherits DataProvider::AbstractDataProvi
 
     #! Makes a POST request to the Customer.io Track API
     /** @param path the API path
-        @param body the request body
+        @param body optional request body
         @return the response data
 
         @throw CUSTOMERIO-API-ERROR if the response indicates an error
@@ -337,7 +337,7 @@ public class CustomerIoDataProviderBase inherits DataProvider::AbstractDataProvi
 
     #! Makes a PUT request to the Customer.io Track API
     /** @param path the API path
-        @param body the request body
+        @param body optional request body
         @return the response data
 
         @throw CUSTOMERIO-API-ERROR if the response indicates an error
@@ -615,7 +615,8 @@ public class CustomerIoDataProviderBase inherits DataProvider::AbstractDataProvi
     }
 
     private bool updateConnectionTokenImpl(hash<DataProvider::ConnectionTokenInfo> info) {
-        return rest ? rest.updateToken(info.token_type, info.token, info.refresh_token, info.token_expiry) : False;
+        return rest
+            ? rest.updateToken(info.token_type, info.token, info.refresh_token, info.token_expiry, True) : False;
     }
 }
 

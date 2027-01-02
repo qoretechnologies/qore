@@ -267,8 +267,8 @@ public class LinkedInDataProviderBase inherits DataProvider::AbstractDataProvide
 
         @return the REST response
 
-        @throw LINKEDIN-API-ERROR the request failed; the LinkedIn error message is included when
-        the response carried one
+        @throw REST-RESPONSE-ERROR the request failed (rethrows the underlying REST client exception; the LinkedIn
+        error message is included in the description when the response carried one)
     */
     private hash<auto> doLinkedInRequest(string method, string path, auto body, *hash<auto> hdr) {
         int retries = 0;

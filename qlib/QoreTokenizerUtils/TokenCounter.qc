@@ -27,7 +27,7 @@ public namespace QoreTokenizerUtils {
 #! Token counting and context window management for LLM applications
 /** Counts tokens using a HuggingFace tokenizer and provides utilities for
     managing LLM context windows — checking whether text fits, and truncating
-    text to a token limit while preserving word boundaries.
+    text to a token limit at a clean token boundary.
 
     Typical use cases:
     - Checking if a prompt fits in the model's context window before sending
@@ -114,12 +114,14 @@ if (tc.fitsInContext(prompt, 4096)) {
     #! Truncates text to fit within a token limit
     /** Uses the tokenizer's truncation support to cut text at a token boundary.
         The returned text is decoded from the truncated token IDs, so it will
-        end at a clean token boundary (not in the middle of a word).
+        end at a clean token boundary.
 
         @param text the text to truncate
         @param max_tokens the maximum number of tokens in the output
         @param add_special_tokens whether to include special tokens
-        @return the truncated text, or the original text if it already fits
+        @return the decoded text truncated to at most \a max_tokens tokens (or
+        an empty string if \a text is empty); non-empty inputs are always
+        round-tripped through encode/decode even when they already fit
 
         @par Example:
         @code{.py}

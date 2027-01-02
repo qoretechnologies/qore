@@ -1820,7 +1820,8 @@ static constexpr std::chrono::seconds QORE_TYPE_SCAN_PAUSE_MAX(60);
     scans that run one after another is therefore bounded on average, however many are left; every scan that begins
     during a burst is full, also when many threads scan at once, and only one of them counts.  The first \c old ones
     are not examined in a pause; the ones before \c mark join them when \c aged reaches QORE_TYPE_SCAN_PAUSE_RATE.  A
-    retirement appends to the list and changes nothing here
+    retirement appends to the list and changes nothing here.  A pause also ends when the list is twice as long as at its
+    start, as its scans free no new cycles; the new declarations pay for the full scans then
 */
 struct QoreTypeScanState {
     size_t old = 0;
@@ -1828,6 +1829,8 @@ struct QoreTypeScanState {
     size_t aged = 0;
     //! the scans left in the pause
     size_t pause = 0;
+    //! the number of retired declarations when the pause started
+    size_t pause_size = 0;
     //! the full scans left in the burst; 0 = in a pause
     unsigned burst = QORE_TYPE_SCAN_BURST;
     //! changes when a burst starts and when a scan counts for it
@@ -1879,7 +1882,7 @@ static void type_owner_scan_begin(QoreTypeScanPlan& plan, bool drain_all) {
     }
     if (!st.burst) {
         bool timed = st.pause && std::chrono::steady_clock::now() - st.pause_start >= QORE_TYPE_SCAN_PAUSE_MAX;
-        if (st.pause && !timed) {
+        if (st.pause && !timed && n / 2 < st.pause_size) {
             --st.pause;
             if (++st.aged >= QORE_TYPE_SCAN_PAUSE_RATE) {
                 st.aged = 0;
@@ -1923,7 +1926,7 @@ static void type_owner_scan_end(const QoreTypeScanPlan& plan, size_t freed) {
         return;
     }
     st.pause = n / QORE_TYPE_SCAN_PAUSE_RATE;
-    st.old = st.mark = n;
+    st.old = st.mark = st.pause_size = n;
     st.aged = 0;
     st.pause_start = std::chrono::steady_clock::now();
 }
@@ -20405,4 +20408,16 @@ bool qore_arith_may_give_nothing(const QoreValue& left, const QoreTypeInfo* lti,
             || qore_parse_hash_literal_value_may_be_nothing(left))
         && (right_hidden || QoreTypeInfo::parseReturns(rti, NT_NOTHING) != QTI_NOT_EQUAL
             || qore_parse_hash_literal_value_may_be_nothing(right));
+}
+
+const QoreTypeInfo* qore_resolve_raw_construct_type(const QoreTypeInfo* ti) {
+    if (!ti || QoreTypeInfo::getParameterizedClassType(ti)) {
+        return ti;
+    }
+    const QoreClass* qc = QoreTypeInfo::getUniqueReturnClass(ti);
+    if (!qc || !qc->hasTypeParameters() || !qore_class_private::get(*qc)->rawConstructionDefaultsToAuto()) {
+        return ti;
+    }
+    type_vec_t auto_args(qc->getTypeParameterCount(), autoTypeInfo);
+    return qc->getTypeInfo(auto_args, QoreTypeInfo::parseAcceptsReturns(ti, NT_NOTHING));
 }

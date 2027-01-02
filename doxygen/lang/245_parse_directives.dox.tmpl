@@ -152,7 +152,7 @@
     |@ref no-top-level "%no-top-level"|Disallows any further top level code; equivalent to parse option @ref Qore::PO_NO_TOP_LEVEL_STATEMENTS and the <tt>-</tt><tt>-no-top-level</tt> command line option
     |@ref no-transient "%no-transient"|Removes the @ref transient keyword for backwards-compatibility; equivalent to parse option @ref Qore::PO_NO_TRANSIENT
     |@ref no-uncontrolled-apis "%no-uncontrolled-apis"|Disallows access to uncontrolled APIs such as external language bindings or direct generic system call APIs that could bypass %Qore's sandboxing controls
-    |@ref perl-bool-eval "%perl-bool-eval"|Set to mimic perl's boolean evaluation; this is the default with qore >= 0.8.6; prior to this version, by default qore used strict mathematic boolean evaluation, where any value converted to 0 is @ref False "False" and otherwise it's is @ref True "True". <br/><br/>As of %Qore 0.8.6+, this parse option is only needed if @ref strict-bool-eval "%strict-bool-eval" is set. <br/><br/>When this option is set, boolean evaluation follows the same rules as <value>::val(); see also @ref strict-bool-eval "%strict-bool-eval"<br/><br/>Since %Qore 0.8.6
+    |@ref perl-bool-eval "%perl-bool-eval"|Set to mimic perl's boolean evaluation; this is the default with qore >= 0.8.6; prior to this version, by default qore used strict mathematic boolean evaluation, where any value converted to 0 is @ref False "False" and otherwise it is @ref True "True". <br/><br/>As of %Qore 0.8.6+, this parse option is only needed if @ref strict-bool-eval "%strict-bool-eval" is set. <br/><br/>When this option is set, boolean evaluation follows the same rules as <value>::val(); see also @ref strict-bool-eval "%strict-bool-eval"<br/><br/>Since %Qore 0.8.6
     |@ref push-parse-options "%push-parse-options"|Stores parse options so that they will be restored when the current file is done parsing; use in include files to ensure parse options are set appropriately for the file being parsed
     |@ref require-dollar "%require-dollar"|Resets the default %Qore behavior where the use of the \c "$" character in variable names, method calls, and object member references is required; use after @ref allow-bare-refs "%allow-bare-refs" to reset the default parsing behavior <br/><br/>Since %Qore 0.8.4
     |@ref require-our "%require-our"|Requires global variables to be declared with @ref our "our" prior to use (like perl's <tt>use strict vars</tt> pragma); equivalent to parse option @ref Qore::PO_REQUIRE_OUR and the <tt>-</tt><tt>-require-our</tt> command line option
@@ -161,7 +161,7 @@
     |@ref requires "%requires"<tt>[(reexport)] <em>feature</em> [\<\|\<=\|=\|\>=\|\> <em>version</em>]</tt>|If the named feature is not already present in %Qore, then the \c QORE_MODULE_DIR environment variable is used to provide a list of directories to seach for a module with the same name (<em>feature</em><tt>[-api-</tt><em>x</em><tt>.</tt><em>y</em><tt>].qmod</tt> for binary modules or <em>feature</em><tt>.qm</tt> for user modules). If the module is not found, then the qore default module directory is checked unless \c QORE_MODULE_DIR_ONLY is set.<br/><br/>This directive must be used to load modules providing parse support (i.e. modules providing classes, constants, functions, etc that are resolved at parse time).<br/><br/>If version information is provided, then it is compared with the module's version information, and if it does not match a parse exception is raised. <br/><br/>See also @ref Qore::load_module() for a function providing run-time module loading and @ref try-module "%try-module" and @ref try-reexport-module "%try-reexport-module" for a similar parse directive that allows module loading errors to be handled at runtime
     |@ref set-time-zone "%set-time-zone"|Sets the time zone for the current program from a UTC offset (with format \c "+/-[00[:00[:00]]"; \c ":" characters are optional) or a time zone region name (ex: \c "Europe/Prague") <br/><br/>Since %Qore 0.8.3
     |@ref strict-args "%strict-args"|Prohibits access to builtin functions and methods flagged with @ref NOOP or @ref RUNTIME_NOOP and also causes errors to be raised if excess arguments are given to functions that do not access excess arguments and if a non-list lvalue is passed to the @ref push, @ref pop, or @ref shift <br/><br/>Since %Qore 0.8.0
-    |@ref strict-bool-eval "%strict-bool-eval"|Sets qore's default strict mathematic boolean evaluation mode, where any value converted to 0 is @ref False "False" and otherwise it's is @ref True "True"; this was how qore behaved by default prior to v0.8.6. <br/><br/>Equivalent to parse option @ref Qore::PO_STRICT_BOOLEAN_EVAL and the <tt>-pstrict-bool-eval</tt> command line option. <br/><br/>See also @ref perl-bool-eval "%perl-bool-eval"<br/><br/>Since %Qore 0.8.6
+    |@ref strict-bool-eval "%strict-bool-eval"|Sets qore's default strict mathematic boolean evaluation mode, where any value converted to 0 is @ref False "False" and otherwise it is @ref True "True"; this was how qore behaved by default prior to v0.8.6. <br/><br/>Equivalent to parse option @ref Qore::PO_STRICT_BOOLEAN_EVAL and the <tt>-pstrict-bool-eval</tt> command line option. <br/><br/>See also @ref perl-bool-eval "%perl-bool-eval"<br/><br/>Since %Qore 0.8.6
     |@ref strict-parse-errors "%strict-parse-errors"|Raises the errors that the parser can prove as parse errors, such as a local variable that cannot have been assigned where its value is given to a type that does not accept @ref nothing "NOTHING"; implied by @ref modern "%modern". Set programmatically via the string \c "strict-parse-errors" on @ref Qore::ParseOptions<br/><br/>Since %Qore 3.0
     |@ref strict-types "%strict-types"|Deprecated: support removed in %Qore 3.0; this directive has no effect
     |@ref strong-encapsulation "%strong-encapsulation"|Disallows out-of-line class and namespace declarations. <br/><br/>Since %Qore 0.8.13
@@ -175,7 +175,7 @@
     <tt>%%allow-bare-refs</tt>
 
     @par Command Line:
-    <tt>--allow-bare-refs, -B</tt>
+    <tt>-</tt><tt>-allow-bare-refs</tt>
 
     @par Parse Option Constant:
     @ref Qore::PO_ALLOW_BARE_REFS
@@ -198,7 +198,7 @@
 
     @note
     - when using this option (or @ref new-style "%new-style") the lack of \c "$" characters in variable names makes it necessary to declare local variables before using them
-    - ref implicit_arguments "implicit arguments" are still referenced with the \c "$" character even when this parse option is set.
+    - @ref implicit_arguments "implicit arguments" are still referenced with the \c "$" character even when this parse option is set.
 
     @since %Qore 0.8.1
 
@@ -720,7 +720,7 @@
     <tt>%%broken-loop-statement</tt>
 
     @par Command Line:
-    <tt>-</tt><tt>-broken-loop-statement</tt>
+    <tt>-pbroken-loop-statement</tt>
 
     @par Parse Option Constant:
     @ref Qore::PO_BROKEN_LOOP_STATEMENT
@@ -751,6 +751,39 @@
     When this option is set, the compiler will not narrow variable types based on assignments, and type
     checking will be deferred to runtime.  (Global, \c thread_local, top-level, closure-captured, and
     reference-bound variables are never narrowed at parse time.)
+
+    Without this option, a variable declared \c hash<auto> or \c list<auto> has its declared type wherever it is
+    read. If it holds a more exact value, such as a typed hash, and a function has several variants that could take
+    a value of the declared type, the variant is chosen by the value when the call is made. This applies to every
+    argument with such a declared type, also to parameters, members and global variables. Two calls that cannot be
+    left to the run time are errors when the code is parsed:
+    - \c NAMED-CALL-NOT-SUPPORTED: a constructor or pseudo-method call with named arguments that the possible variants
+      have at different positions; pass the arguments by position, or use arguments that always have a value of a type
+      that only one of the variants accepts. For a variable declared \c hash<auto> or \c list<auto>, declare its exact
+      type, such as \c hash<MyHash>, if only one variant accepts it
+    - \c READONLY-RECEIVER-ERROR: a call on a read-only object with a possible variant that is not \c const, also if
+      that variant is only called for an argument without a value or for a deleted object. In that case, declare that
+      variant \c const too: arguments of another type do not help. If several variants are possible because of the types
+      of the arguments, declare all of them \c const, or use arguments whose types only a \c const variant accepts. An
+      exact type of the variable alone is not enough if a value can still select another variant
+
+    Element writes to such local variables use the inferred element type in straight-line code and defer to run-time
+    checks inside delayed or repeated constructs (loops, \c on_exit / \c on_success / \c on_error, \c catch,
+    \c context, \c summarize, \c map / \c select / \c foldl / \c foldr / streaming operators), when a right-hand side
+    mutates or references the variable, and after constructs that may have assigned or changed the variable until the
+    next plain assignment.  Declare the variable with an explicit type (such as `hash<string, int>`, \c list<int>,
+    or \c hash<MyHash>) when every parse-time error should be kept.
+
+    |!Operation after element type can have changed|!Run-time behavior
+    |`=`, list `=`, `*=`, `/=`, `++`, `--`, `unshift`, `splice`, `extract`, writes through a scalar element (`h.k.x = 1`, `h.k[0] = 1`), unknown `hashdecl` member writes|Checked at run time; incompatible values raise an error (`RUNTIME-TYPE-ERROR`, `INVALID-MEMBER`, `UNSHIFT-ERROR`, `EXTRACT-ERROR`, or `DIVISION-BY-ZERO`)
+    |`%=`, `&=`, `\|=`, `^=`, `<<=`, `>>=` on `float` or `number` elements|Passes at run time: computes with integer values and converts the result back to `float` or `number` (all other incompatible types raise `RUNTIME-TYPE-ERROR`)
+    |`-=` with a `NOTHING` right-hand side on a non-numeric element|Passes at run time with no change (non-`NOTHING` right-hand side raises `RUNTIME-TYPE-ERROR`)
+    |`+=` on a missing hash key (`*T`, except `enum` and `*list<T>`) with `NOTHING`, or with a value of a type `T` that has no default value|Passes at run time (key stays absent for `NOTHING`, or stores the value when `T` has no default); present incompatible elements raise `RUNTIME-TYPE-ERROR`
+    |`push` on a non-list element|Raises `PUSH-ERROR` under `%strict-args` / `%modern`; passes as a no-op returning `NOTHING` under `%no-strict-args`
+
+    The type is dropped for a right-hand side that changes the variable itself only for \c = and \c +=. The other
+    operators that change a value, such as \c -=, \c *=, \c push and \c splice, still check such a write with the type
+    that the variable had before.
 
     This option is provided for backwards compatibility with code that relies on the old behavior where
     container variables declared with \c auto could be assigned values of different types without parse-time
@@ -829,7 +862,7 @@ i+ =4;
     <tt>%%broken-range</tt>
 
     @par Command Line:
-    <tt>-</tt><tt>-pbroken-range</tt>
+    <tt>-pbroken-range</tt>
 
     @par Parse Option Constant:
     @ref Qore::PO_BROKEN_RANGE
@@ -850,7 +883,7 @@ i+ =4;
     <tt>%%broken-references</tt>
 
     @par Command Line:
-    <tt>-</tt><tt>-pbroken-references</tt>
+    <tt>-pbroken-references</tt>
 
     @par Parse Option Constant:
     @ref Qore::PO_BROKEN_REFERENCES
@@ -869,7 +902,7 @@ i+ =4;
     <tt>%%broken-soft-types</tt>
 
     @par Command Line:
-    <tt>-</tt><tt>-pbroken-soft-types</tt>
+    <tt>-pbroken-soft-types</tt>
 
     @par Parse Option Constant:
     @ref QoreParseOptions::BROKEN_SOFT_TYPES
@@ -897,7 +930,7 @@ i+ =4;
     <tt>%%broken-sprintf</tt>
 
     @par Command Line:
-    <tt>-</tt><tt>-pbroken-sprintf</tt>
+    <tt>-pbroken-sprintf</tt>
 
     @par Parse Option Constant:
     @ref Qore::PO_BROKEN_SPRINTF
@@ -918,7 +951,7 @@ i+ =4;
     <tt>%%broken-varargs</tt>
 
     @par Command Line:
-    <tt>-</tt><tt>-pbroken-varargs</tt>
+    <tt>-pbroken-varargs</tt>
 
     @par Parse Option Constant:
     @ref Qore::PO_BROKEN_VARARGS
@@ -1233,7 +1266,7 @@ i+ =4;
     <tt>%%disable-all-warnings</tt>
 
     @par Command Line:
-    n/a, warnings are disabled by default
+    n/a (warnings are disabled by default in legacy <tt>.q</tt> files and enabled by default in @ref modern "%modern" mode)
 
     @par Parse Option Constant:
     n/a
@@ -1248,7 +1281,7 @@ i+ =4;
     <tt>%%disable-warning</tt>
 
     @par Command Line:
-    n/a, warnings are disabled by default
+    n/a (warnings are disabled by default in legacy <tt>.q</tt> files and enabled by default in @ref modern "%modern" mode)
 
     @par Parse Option Constant:
     n/a
@@ -1269,7 +1302,7 @@ i+ =4;
     n/a
 
     @par Description:
-    Provides else-if functionality in a @ref conditional_parsing "conditionally-parsed" block started by @ref parse_if "%if". The expression uses the same syntax as @ref parse_if "%if", supporting \c defined(SYMBOL), \c !, \c &&, \c ||, and <tt>()</tt> operators.
+    Provides else-if functionality in a @ref conditional_parsing "conditionally-parsed" block started by @ref parse_if "%if", @ref ifdef "%ifdef", or @ref ifndef "%ifndef". The expression uses the same syntax as @ref parse_if "%if", supporting \c defined(SYMBOL), \c !, \c &&, \c ||, and <tt>()</tt> operators.
 
     @par Example:
     @code{.py}
@@ -1652,7 +1685,7 @@ int sub validate_input(int value, int max_value) {
     If the first character of the include target is \c '$', then environment variable substitution is performed on the leading environment variable.\n
     A file that cannot be found is a parse error (\c PARSE-EXCEPTION) at the location of the directive
 
-    @note The \c %include directive is deprecated for Qore user modules in this
+    @note The \c %%include directive is deprecated for Qore user modules in this
     repository. Prefer module layout and dependencies over using \c %include.
 
     @since
@@ -1721,7 +1754,7 @@ int sub validate_input(int value, int max_value) {
     @par Description:
     Reverts the effect of the @ref strict-args "%strict-args" parse option.
 
-    @see @ref loose-args "%loose-args"
+    @see @ref strict-args "%strict-args"
 
     <hr>
     @section loose-types %loose-types
@@ -1735,7 +1768,7 @@ int sub validate_input(int value, int max_value) {
     @par Description:
     Deprecated: support removed in %Qore 3.0; this directive has no effect
 
-    @see strict-types "%strict-types"
+    @see @ref strict-types "%strict-types"
 
     @since %Qore 0.9.4
 
@@ -1746,7 +1779,7 @@ int sub validate_input(int value, int max_value) {
     <tt>%%modern</tt>
 
     @par Command Line:
-    <tt>-</tt><tt>-set-parse-option=modern, -M</tt>
+    <tt>-</tt><tt>-modern, -M, </tt><tt>-</tt><tt>-set-parse-option=modern</tt>
 
     @par Parse Option Constant:
     @ref Qore::PO_MODERN
@@ -2715,7 +2748,7 @@ binary b = <102030>[-2..-1];        # <2030>
     @par Description:
     Clears @ref negative-offsets "%negative-offsets" in the current parse context, for a source file that depends on legacy negative-index behavior, for example expecting list and binary single indexes below zero to return @ref nothing instead of addressing from the end.
 
-    This directive cannot be used while @ref modern "%modern" is in effect, which implies @ref negative-offsets "%negative-offsets": it raises a \c PARSE-OPTION-ERROR parse exception there (see @ref modern_option_consistency); legacy code that depends on it is parsed without @ref modern "%modern" (as a <tt>.q</tt> file, or after @ref old-style "%old-style").
+    This directive cannot be used while @ref modern "%modern" is in effect, which implies @ref negative-offsets "%negative-offsets": it raises a \c PARSE-OPTION-ERROR parse exception there (see @ref modern_option_consistency); legacy code that depends on it is parsed without @ref modern "%modern" (as a <tt>.q</tt> file, or after @ref old-style "%old-style").  Likewise, enabling @ref modern "%modern" after <tt>%%no-negative-offsets</tt> (by directive, by file extension, or through @ref Qore::Program::setParseOptions() "Program::setParseOptions()" / @ref Qore::Program::applySourceDefaults() "Program::applySourceDefaults()") raises the same conflict error, unless @ref negative-offsets "%negative-offsets" re-enabled the option or the directive was in a @ref push-parse-options "%push-parse-options" scope that has ended; an option that the application disabled through the API does not count.
 
     @par Example:
     @code{.py}
@@ -3107,7 +3140,7 @@ sub legacy() {
     n/a
 
     @par Description:
-    Set to mimic perl's (and Python's) boolean evaluation; this is now the default (as of qore version 0.8.6); prior to this version, by default qore used @ref strict-bool-eval "strict mathematic boolean evaluation", where any value converted to 0 is @ref False "False" and otherwise it's is @ref True "True".\n\n
+    Set to mimic perl's (and Python's) boolean evaluation; this is now the default (as of qore version 0.8.6); prior to this version, by default qore used @ref strict-bool-eval "strict mathematic boolean evaluation", where any value converted to 0 is @ref False "False" and otherwise it is @ref True "True".\n\n
     As of %Qore 0.8.6+, <tt>%%perl-bool-eval</tt> is the default behavior and therefore only needs to be set if @ref strict-bool-eval "%strict-bool-eval" was set first.\n\n
     When this option is set, boolean evaluation follows the same rules as <value>::val(); for example:\n
     @code{.py}
@@ -3425,11 +3458,11 @@ int sub get() {
     Deprecated: support removed in %Qore 3.0; this directive has no effect. The @ref Qore::PO_STRICT_TYPES constant
     remains defined as 0 for backward compatibility; code referencing it will compile but the option has no effect.
 
-    The %strict-types functionality was intended to prepare for JIT compilation by enforcing stricter typing and
+    The %%strict-types functionality was intended to prepare for JIT compilation by enforcing stricter typing and
     automatically initializing typed variables with default values. However, the NaN-boxing optimization for
     \c QoreValue addressed JIT requirements more effectively without requiring behavioral changes.
 
-    @see loose-types "%loose-types"
+    @see @ref loose-types "%loose-types"
 
     @since %Qore 0.9.4
 
@@ -3515,7 +3548,7 @@ module SalesforceRestDataProvider {
 
     @par Description:
     Loads a %Qore module immediately; if an error occurs loading the module, then the @ref variable_declarations "variable" declared in parentheses after <tt>%%try-module</tt> is instantiated with the exception information, and the code up to the @ref endtry "%endtry" parse declaration is parsed into the program, allowing for the qore script/program to handle module loading errors at parse time for modules that must be loaded at parse time.\n\n
-    A comparison operator (one of <tt>\<, \<=, =, \>=, or \></tt>) and version information can be optionally given after the module name as well. Version numbers are compared via integer comparisons of each element, where elements are separated by a \c ".". If one of the versions does not have as many elements as another, the missing elements are assumed to be \c "0" (i.e. version \c "1.0" compared with version \c "1.0.1" will be extended to \c "1.0.0").  Version errors are handled in the same was as any other module loading error.\n\n
+    A comparison operator (one of <tt>\<, \<=, =, \>=, or \></tt>) and version information can be optionally given after the module name as well. Version numbers are compared via integer comparisons of each element, where elements are separated by a \c ".". If one of the versions does not have as many elements as another, the missing elements are assumed to be \c "0" (i.e. version \c "1.0" compared with version \c "1.0.1" will be extended to \c "1.0.0").  Version errors are handled in the same way as any other module loading error.\n\n
     For example:\n
     @code{.py}
 %try-module (ex) some_module > 2.0
@@ -3565,7 +3598,7 @@ module SalesforceRestDataProvider {
 
     @par Description:
     Loads a %Qore module immediately; if an error occurs loading the module, then the @ref variable_declarations "variable" declared in parentheses after <tt>%%try-module</tt> is instantiated with the exception information, and the code up to the @ref endtry "%endtry" parse declaration is parsed into the program, allowing for the qore script/program to handle module loading errors at parse time for modules that must be loaded at parse time.\n\n
-    A comparison operator (one of <tt>\<, \<=, =, \>=, or \></tt>) and version information can be optionally given after the module name as well. Version numbers are compared via integer comparisons of each element, where elements are separated by a \c ".". If one of the versions does not have as many elements as another, the missing elements are assumed to be \c "0" (i.e. version \c "1.0" compared with version \c "1.0.1" will be extended to \c "1.0.0").  Version errors are handled in the same was as any other module loading error.\n\n
+    A comparison operator (one of <tt>\<, \<=, =, \>=, or \></tt>) and version information can be optionally given after the module name as well. Version numbers are compared via integer comparisons of each element, where elements are separated by a \c ".". If one of the versions does not have as many elements as another, the missing elements are assumed to be \c "0" (i.e. version \c "1.0" compared with version \c "1.0.1" will be extended to \c "1.0.0").  Version errors are handled in the same way as any other module loading error.\n\n
     If the module is successfully loaded in a @ref user_modules "user module", then the module is also reexported to any
     code that requires the importing module.\n\n
     For example:\n

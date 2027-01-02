@@ -43,6 +43,7 @@
 #include <dirent.h>
 
 class MethodVariantBase;
+class qore_class_private;
 class ExceptionSink;
 class qore_enum_decl_private;
 class RuntimeConfig;
@@ -1141,6 +1142,10 @@ DLLLOCAL void qore_dbg_weak_source_unique_point(const AbstractQoreNode* n);
 //! qore_weak_source_designate_copy()); runs the hook of dbg_hold_weak_source_copy() ("designating list" or
 //! "designating hash", qore#9615)
 DLLLOCAL void qore_dbg_weak_source_designating_point(const AbstractQoreNode* n);
+//! the points of a change made with the lock of the changes through weak references held, and the one before a
+//! container of a registered graph is copied with it; runs the hook of dbg_hold_locked_change() ("member", "list",
+//! "hash" or "copy")
+DLLLOCAL void qore_dbg_locked_change_point(const char* point);
 //! returns the weak_holders word of the list or hash \a n (QoreWeakSourceWord): the count of the weak references that
 //! designate it and the marks; for dbg_weak_source_word() (qore#9615)
 DLLLOCAL unsigned qore_dbg_weak_source_word(const AbstractQoreNode* n);
@@ -2488,8 +2493,14 @@ DLLLOCAL qore_background_lvalue_e parse_check_background_lvalue(QoreValue n);
 /** @param what the description of the place of the lvalue, as in the error messages of the operator */
 DLLLOCAL void parse_raise_background_lvalue_error(const QoreProgramLocation* loc, qore_background_lvalue_e kind,
         const char* what);
+//! Returns the effective inferred type of a read expression (a hash<auto>/list<auto> local variable, or a
+//! ternary c ? h1 : h2 of two such locals) for the read compatibility rule, or nullptr (qore#10455)
+DLLLOCAL const QoreTypeInfo* qore_get_read_inferred_type(const QoreValue& expr);
+
 DLLLOCAL int check_readonly_receiver_method_call(const QoreProgramLocation* loc, const char* name,
-        const MethodVariantBase* variant, const QoreFunction* func = nullptr);
+        const MethodVariantBase* variant, const QoreFunction* func = nullptr,
+        const type_vec_t* arg_types = nullptr, const name_vec_t* arg_names = nullptr,
+        const std::vector<bool>* args_with_value = nullptr, const qore_class_private* class_ctx = nullptr);
 //! returns true if an lvalue of the given soft type does not hold a value of the type that an operator computes, but
 //! converts it when it is assigned, as for an assignment (ex: a softstring or softbool lvalue and an integer result)
 /** the operator then takes the generic path that converts the value, and its result type follows the lvalue's type
@@ -3327,6 +3338,24 @@ DLLLOCAL inline int qore_move_internal_descriptor(int fd) {
     @return 0 on success; -1 with errno set and no descriptor open on failure
 */
 DLLLOCAL int qore_pipe_cloexec(int (&fds)[2], bool nonblock);
+
+#endif
+
+// declared on every platform: the method Socket::socketpair() calls it without a platform guard; Windows has a
+// stub that fails with ENOTSUP (lib/QoreFile.cpp)
+//! Creates a connected pair of \c AF_UNIX stream sockets that are close-on-exec and non-blocking, for Socket::socketpair()
+//! (qore#9151); the ends never take a standard descriptor number (qore#8540)
+/** With \c SOCK_CLOEXEC and \c SOCK_NONBLOCK in the \c socketpair() call where the system has them, else (macOS) the flags are
+    set right after the call, within the close-on-exec window (see QoreCloexecWindowSpawnHelper).  The sockets of the
+    library are always non-blocking (see qore_socket_cloexec_nonblock()).  The ends are given to Qore code, so they
+    move off the standard descriptor numbers as the sockets of qore_socket_cloexec() do.
+
+    @param fds the two connected ends
+
+    @return 0 on success; -1 with errno set and no descriptor open on failure
+*/
+DLLLOCAL int qore_socketpair_cloexec_nonblock(int (&fds)[2]);
+#ifndef _Q_WINDOWS
 
 //! Holds the close-on-exec window exclusively while the library starts a program (qore#8595, qore#8844)
 /** Where the system has no pipe2() (macOS before 27), qore_pipe_cloexec() makes the ends of a pipe close-on-exec
@@ -4379,7 +4408,23 @@ public:
             if (!QoreTypeInfo::parseAccepts(listTypeInfo, parse_context.typeInfo)) {
                 singleTypeInfo = parse_context.typeInfo;
             }
+            single_val = n;
         }
+    }
+
+    //! Returns the RHS value at position \a idx (or NOTHING if out of range) for read compatibility checks (qore#10455)
+    DLLLOCAL QoreValue getCurrentValue(int idx) const {
+        if (idx < 0) {
+            return QoreValue();
+        }
+        size_t i = static_cast<size_t>(idx);
+        if (pl) {
+            return i < pl->size() ? pl->get(i) : QoreValue();
+        }
+        if (l) {
+            return i < l->size() ? l->retrieveEntry(i) : QoreValue();
+        }
+        return i == 0 ? single_val : QoreValue();
     }
 
     DLLLOCAL bool noArgument() const {
@@ -4416,6 +4461,7 @@ public:
 private:
     QoreListNode* l = nullptr;
     QoreParseListNode* pl = nullptr;
+    QoreValue single_val{};
     bool finished = true;
     size_t pos = -1;
     const QoreTypeInfo* singleTypeInfo = nullptr;

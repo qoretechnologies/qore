@@ -50,6 +50,11 @@ class ModelRegistryFormatsTest inherits QUnit::Test {
         addTestCase("the file of the metadata", \metadataFileTest());
         addTestCase("the name of the directory", \directoryNameTest());
         addTestCase("null characters", \nullTest());
+        addTestCase("a version ID that exists", \existingIdTest());
+        addTestCase("a version ID that exists, at the same time", \existingIdThreadTest());
+        addTestCase("a failed registration", \failedRegistrationTest());
+        addTestCase("a version ID that exists in the database", \existingIdDatabaseTest());
+        addTestCase("failed changes of the database", \failedDatabaseChangeTest());
         set_return_value(main());
     }
 
@@ -237,15 +242,11 @@ class ModelRegistryFormatsTest inherits QUnit::Test {
         assertEq(meta, ReadOnlyFile::readTextFile(file));
 
         # the file of the metadata is not taken for an artifact, and prune() leaves it
+        assertEq(2, backend.prune("m", <PruneOptions>{"keep_latest": 0}));
+        backend.registerVersion("m", <00>, version("a", "json"));
         backend.registerVersion("m", <02>, version("a.meta", "ort",
             (<ModelArtifactInfo>{"name": "config", "format": "json"},)));
-        unlink(tmp.path + "/m/v_a.meta.onnx");
         backend.tag("m", "a", "keep");
-        changeIndex(tmp.path, hash<auto> sub (hash<auto> index) {
-            # only the second registration of the ID
-            index.versions = (index.versions[0], index.versions[2]);
-            return index;
-        });
         assertEq(<02>, backend.loadArtifact("m", "a.meta"));
         assertThrows("ML-REGISTRY-ERROR", "not found", \backend.loadNamedArtifact(), ("m", "a.meta", "config"));
         assertThrows("ML-REGISTRY-ERROR", "not found", \backend.loadArtifact(), ("m", "b.meta"));
@@ -281,5 +282,187 @@ class ModelRegistryFormatsTest inherits QUnit::Test {
         assertThrows("ML-REGISTRY-ERROR", "invalid model name", \backend.listVersions(), "m\0");
         assertThrows("ML-REGISTRY-ERROR", "invalid version_id", \backend.loadArtifact(), ("m", "v1\0"));
         assertThrows("ML-REGISTRY-ERROR", "invalid tenant_id", \backend.deleteTenantStorage(), "t\0");
+    }
+
+    existingIdTest() {
+        TmpDir tmp();
+        FilesystemBackend backend(tmp.path);
+        backend.registerVersion("m", <00>, version("v1", "onnx"));
+        string meta = ReadOnlyFile::readTextFile(tmp.path + "/m/v_v1.meta.json");
+        list<string> before = tree(tmp.path);
+        foreach string format in ("onnx", "qml", "ort") {
+            assertThrows("ML-REGISTRY-ERROR", "version 'v1' of model 'm' exists already", \backend.registerVersion(),
+                ("m", <01>, version("v1", format)), format);
+        }
+        assertEq(before, tree(tmp.path), "nothing is written");
+        assertEq(meta, ReadOnlyFile::readTextFile(tmp.path + "/m/v_v1.meta.json"));
+        assertEq(<00>, backend.loadArtifact("m", "v1"));
+        assertEq(("v1",), (map $1.version_id, backend.listVersions("m")));
+
+        # another model can have a version with the same ID
+        backend.registerVersion("n", <02>, version("v1"));
+        assertEq(<02>, backend.loadArtifact("n", "v1"));
+
+        # an entry without files still has its ID
+        map unlink(tmp.path + "/m/" + $1), ("v_v1.meta.json", "v_v1.onnx");
+        assertThrows("ML-REGISTRY-ERROR", "exists already", \backend.registerVersion(), ("m", <01>, version("v1")));
+        assertFalse(is_file(tmp.path + "/m/v_v1.meta.json"));
+
+        # the ID of a version that was removed is free
+        assertEq(1, backend.prune("m", <PruneOptions>{"keep_latest": 0}));
+        backend.registerVersion("m", <03>, version("v1"));
+        assertEq(<03>, backend.loadArtifact("m", "v1"));
+    }
+
+    existingIdThreadTest() {
+        const int Threads = 8;
+        TmpDir tmp();
+        # a backend of its own for each thread, as in several processes
+        list<FilesystemBackend> backends = map new FilesystemBackend(tmp.path), xrange(Threads);
+        mkdir(tmp.path + "/m", 0755);
+        Counter ready(Threads);
+        Counter done(Threads);
+        Queue results();
+        for (int i = 0; i < Threads; ++i) {
+            background sub (int n) {
+                on_exit done.dec();
+                ready.dec();
+                ready.waitForZero();
+                try {
+                    backends[n].registerVersion("m", binary(n.toString()), version("v1", "f" + n));
+                    results.push({"n": n});
+                } catch (hash<ExceptionInfo> ex) {
+                    results.push({"err": ex.err, "desc": ex.desc});
+                }
+            }(i);
+        }
+        done.waitForZero();
+        list<auto> all = map results.get(-1), xrange(Threads);
+        list<auto> won = select all, exists $1.n;
+        assertEq(1, won.size(), sprintf("%y", all));
+        foreach hash<auto> h in (select all, !exists $1.n) {
+            assertEq("ML-REGISTRY-ERROR", h.err, h.desc);
+            assertRegex("exists already", h.desc);
+        }
+        assertEq(binary(won[0].n.toString()), backends[0].loadArtifact("m", "v1"));
+        assertEq(1, backends[0].listVersions("m").size());
+        assertEq(("registry.json", "v_v1", "v_v1/manifest.json", "v_v1.f" + won[0].n, "v_v1.meta.json"),
+            tree(tmp.path + "/m"));
+    }
+
+    failedRegistrationTest() {
+        TmpDir tmp();
+        FilesystemBackend backend(tmp.path);
+        backend.registerVersion("m", <00>, version("v0"));
+        list<string> before = tree(tmp.path);
+        # the artifact cannot be written, as its file name is that of a directory
+        string dir = tmp.path + "/m/v_v1.qml";
+        mkdir(dir, 0755);
+        bool failed = False;
+        try {
+            backend.registerVersion("m", <01>, version("v1"));
+        } catch (hash<ExceptionInfo> ex) {
+            failed = True;
+        }
+        assertTrue(failed, "the registration fails");
+        rmdir(dir);
+        assertEq(before, tree(tmp.path), "no file is left");
+        assertEq("v1", backend.registerVersion("m", <01>, version("v1")));
+        assertEq(<01>, backend.loadArtifact("m", "v1"));
+        assertEq(("v0", "v1"), (map $1.version_id, backend.listVersions("m")));
+    }
+
+    #! Creates the tables of a registry with the constraints of DatabaseBackend::getTableDefinitions()
+    private static createTables(Datasource ds) {
+        ds.exec("create table ml_models (modelid integer primary key autoincrement, tenant_id text not null, "
+            "name text not null, algorithm text, created text, modified text, unique (tenant_id, name))");
+        ds.exec("create table ml_versions (versionid integer primary key autoincrement, tenant_id text not null, "
+            "modelid integer not null, version_id text not null, algorithm text, format text, artifact_size integer, "
+            "metrics text, tags text, training_data_hash text, description text, config text, metadata text, "
+            "created text, unique (tenant_id, modelid, version_id))");
+        ds.exec("create table ml_blobs (blobid integer primary key autoincrement, tenant_id text not null, "
+            "versionid integer not null, data blob, artifact_name text not null, artifact_metadata text, "
+            "unique (tenant_id, versionid, artifact_name), check (artifact_name <> 'refused'))");
+        ds.commit();
+    }
+
+    existingIdDatabaseTest() {
+%ifdef NoSqlite3
+        testSkip("the sqlite3 module is not available");
+%endif
+        TmpDir db();
+        string dsn = "sqlite3:@" + db.path + "/models.db";
+        Datasource ds(dsn);
+        on_exit ds.close();
+        DatabaseBackend backend(ds);
+        createTables(ds);
+        backend.registerVersion("m", <00>, version("v1", "onnx"));
+        foreach string format in ("onnx", "qml") {
+            assertThrows("ML-REGISTRY-ERROR", "version 'v1' of model 'm' exists already", \backend.registerVersion(),
+                ("m", <01>, version("v1", format)), format);
+        }
+        assertEq(<00>, backend.loadArtifact("m", "v1"));
+        assertEq(1, ds.selectRow("select count(1) as cnt from ml_versions").cnt);
+        backend.registerVersion("n", <02>, version("v1"));
+        assertEq(<02>, backend.loadArtifact("n", "v1"));
+
+        # nothing of a registration that the database refuses stays, and no transaction is left open
+        bool failed = False;
+        try {
+            backend.registerVersion("o", <03>, version("v1", "qml", (<ModelArtifactInfo>{"name": "refused"},)));
+        } catch (hash<ExceptionInfo> ex) {
+            failed = True;
+        }
+        assertTrue(failed, "the registration fails");
+        assertFalse(ds.inTransaction());
+        ds.commit();
+        assertEq(("m", "n"), backend.listModels());
+        assertEq("v1", backend.registerVersion("o", <03>, version("v1")));
+    }
+
+    failedDatabaseChangeTest() {
+%ifdef NoSqlite3
+        testSkip("the sqlite3 module is not available");
+%endif
+        TmpDir db();
+        Datasource ds("sqlite3:@" + db.path + "/models.db");
+        on_exit ds.close();
+        createTables(ds);
+        DatabaseBackend backend(ds, {"tenant_id": "t"});
+        map backend.registerVersion("m", <00>, version($1)), ("v1", "v2");
+        backend.tag("m", "v2", "old");
+        # the driver returns dates as strings
+        assertEq(now().format("YYYY-MM"), backend.getVersionMetadata("m", "v1").created.substr(0, 7));
+        # the database refuses each change of a version
+        foreach string op in ("update", "delete") {
+            ds.exec("create trigger no_" + op + " before " + op + " on ml_versions begin "
+                "select raise(abort, 'refused'); end");
+        }
+        ds.commit();
+        hash<string, code<auto()>> changes = {
+            "registerNamedArtifact": auto sub () {
+                backend.registerNamedArtifact("m", "v1", "x", <01>, <ModelArtifactInfo>{"name": "x"});
+            },
+            "tag": auto sub () { backend.tag("m", "v1", "new"); },
+            "untag": auto sub () { backend.untag("m", "v2", "old"); },
+            "prune": auto sub () { backend.prune("m", <PruneOptions>{"keep_latest": 0, "keep_tagged": False}); },
+            "deleteModel": auto sub () { backend.deleteModel("m"); },
+            "deleteTenantStorage": auto sub () { backend.deleteTenantStorage("t"); },
+        };
+        foreach hash<auto> i in (changes.pairIterator()) {
+            bool failed = False;
+            try {
+                call_function(i.value);
+            } catch (hash<ExceptionInfo> ex) {
+                failed = True;
+                assertRegex("refused", ex.desc, i.key);
+            }
+            assertTrue(failed, i.key);
+            assertFalse(ds.inTransaction(), i.key);
+            # a later commit of the caller stores nothing of the failed change
+            ds.commit();
+            assertEq(2, ds.selectRow("select count(1) as cnt from ml_blobs").cnt, i.key);
+            assertEq(((), ("old",)), (map $1.tags, backend.listVersions("m")), i.key);
+        }
     }
 }

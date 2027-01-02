@@ -322,6 +322,9 @@ int HashDeclMemberInfo::parseInit(const char* name, bool priv) {
 #ifdef DEBUG
     else assert(!parseTypeInfo);
 #endif
+    if (raw_construct_decl) {
+        typeInfo = qore_resolve_raw_construct_type(typeInfo);
+    }
     refreshInitializationFilter();
 
     // Warn under QP_WARN_LANGUAGE_TRAPS when a hashdecl declares a code member with the same name as a built-in hash
@@ -2563,10 +2566,7 @@ QORE_INTERN_ALWAYS_INLINE int typed_hash_decl_private::initMembersImpl(QoreHashN
             }
             // the probes of the store are suspended for the code of an initializer only: the value of a constant one is
             // converted for the member's type as any other value of the store
-            std::optional<QoreConversionCodeScope> code_scope;
-            if (qore_conversion_probe && i.second->initIsCode()) [[unlikely]] {
-                code_scope.emplace();
-            }
+            QoreConversionCodeScope code_scope(qore_conversion_probe && i.second->initIsCode());
             qore_hash_private* h_priv = qore_hash_private::get(*h);
             QoreValue& v = h_priv->getValueRef(i.first);
             assert(v.isNothing());
@@ -2704,16 +2704,11 @@ int typed_hash_decl_private::initMembersInPlaceIntern(QoreHashNode* h, Exception
         }
 
         // as in initMembersImpl() (qore#9670)
-        [[maybe_unused]] std::conditional_t<InStore, std::optional<QoreConversionCodeScope>, std::monostate>
-            code_scope;
-        if constexpr (InStore) {
-            if (i.second->initIsCode()) {
-                if (qore_conversion_code_refused()) {
-                    return qore_refuse_conversion_code(xsink);
-                }
-                code_scope.emplace();
-            }
+        const bool code_in_store = InStore && i.second->initIsCode();
+        if (code_in_store && qore_conversion_code_refused()) {
+            return qore_refuse_conversion_code(xsink);
         }
+        QoreConversionCodeScope code_scope(code_in_store);
         if (enumMemberValueRefusesInit(*i.second, xsink)) [[unlikely]] {
             return -1;
         }

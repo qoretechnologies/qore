@@ -73,7 +73,7 @@ upstream — see below.
 
 It has to be *completion* order and not declaration order. Constant initializers
 are resolved lazily, so an entry is created when its declaration is parsed —
-which can be long before the constant its initializer reads exists. Qorus
+which can be long before the constant its initializer reads exists. One application
 declares
 
 ```qore
@@ -82,7 +82,7 @@ class MapperFieldCodeTypeHelper {
 }
 ```
 
-115 sources ahead of the `lib/qorus.ql` that declares `MapperProgram::JavaTypeMap`
+115 sources ahead of the library source that declares `MapperProgram::JavaTypeMap`
 (source 275) in the same batch, so by creation order the alias comes first and
 takes the value — the very failure this rule exists to prevent. Completion order
 cannot be fooled that way: the alias cannot finish until the definer has.
@@ -108,7 +108,7 @@ reaches the new base's nodes, but the derived constant still has its earlier
 preload initialization sequence. Building the reverse map from that materialized
 view therefore gives the derived constant ownership of the base's value. The base
 object then references its own consumer. On the third compile, the reference can
-be unresolved or cyclic; the Qorus case failed while serializing
+be unresolved or cyclic; the application build failed while serializing
 `ObjectOptionsRestClassV7::InterfaceSystemOptions["stack-size"]`.
 
 `ConstantEntry::getAOTOwnershipValue()` returns an owned reference to the stored
@@ -134,19 +134,19 @@ consequence:
 
 An alias serializes its value as a `VT_CONST_REF` naming the owner's constant,
 not as a copy, so a consumer that preloads the alias and not the owner has
-nothing to resolve it against and the whole compile stops:
+nothing to resolve it against and the whole compile stops. For example, with simplified class names:
 
 ```
 error: sibling .qo cross-resolution failed: AOT cannot deserialize value for
-  class constant 'QorusTypeInfoRestClass::QorusDataTypeInfo': cannot resolve
-  const_ref 'QorusDataTypeCatalogue::Info' in the current program
+  class constant 'TypeInfoRestClass::DataTypeInfo': cannot resolve
+  const_ref 'DataTypeCatalogue::Info' in the current program
 ```
 
 `qore_aot_resolve_constant_path_value()` can defer a constant it can *see* but
 whose value is not ready yet; it cannot defer one the program does not declare at
 all, so this is fatal rather than deferred.
 
-Two things carry the obligation, and a Qorus incremental build failed because
+Two things carry the obligation, and an incremental build failed because
 neither did:
 
 1. **The fold must be recorded as a dependency.** A folded constant leaves no
@@ -227,7 +227,7 @@ nodes ranked in opposite directions. Three failed rules, in order:
   encodes shorter *despite* the extra subscript:
   `ObjectOptionsRestClass::OptionInfo["system"]["stack-size"]` encodes 3 bytes
   shorter than `ObjectOptionsRestClass::InterfaceSystemOptions["stack-size"]`,
-  so the container won its own holder's interior. That was the reported Qorus
+  so the container won its own holder's interior. That was the reported
   build failure.
 - **path depth.** Containment shifts every node of the held constant down by the
   same amount, so preferring the shallowest path does make the owner win —
@@ -251,7 +251,7 @@ nodes ranked in opposite directions. Three failed rules, in order:
   claimed the value its own definer declares, and `MapperProgram`'s object was
   written referencing a constant declared in a unit that *depends* on it. A
   consumer is preloaded with a unit's predecessors, and the alias is not one, so
-  nothing could resolve that reference: the Qorus incremental build stopped with
+  nothing could resolve that reference: the incremental build stopped with
   `sibling .qo cross-resolution failed: … cannot resolve const_ref`.
 
 Initialization order keeps claim order's freedom from path-shape cycles and adds

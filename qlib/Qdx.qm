@@ -283,13 +283,14 @@ while (!tok.atEnd()) {
             len = input.size();
         }
 
-        #! Returns True if at end of input
+        #! Returns True when the input is exhausted and the token cache is empty
         bool atEnd() {
             return !peeked && pos >= len;
         }
 
-        #! Returns the next token without consuming it
-        /** @return the next token, or a TOK_EOF token if at end of input
+        #! Caches the next token for next(). Scanning advances the input position.
+        /** Even a cached TOK_EOF keeps atEnd() false until next() consumes the token.
+            @return the next token, or a TOK_EOF token if at end of input
         */
         hash<TokenInfo> peek() {
             if (!peeked) {
@@ -298,7 +299,7 @@ while (!tok.atEnd()) {
             return peeked;
         }
 
-        #! Returns the next token and advances the position
+        #! Returns the cached token if present, otherwise scans the next token
         /** @return the next token, or a TOK_EOF token if at end of input
         */
         hash<TokenInfo> next() {
@@ -310,7 +311,7 @@ while (!tok.atEnd()) {
             return scanToken();
         }
 
-        #! Skips tokens until a matching close brace is found
+        #! Skips tokens through the matching close brace or the end of input
         /** Starts with brace count of 1 (assumes we just passed an open brace).
             Correctly handles nested braces and skips braces inside strings,
             comments, and regex patterns.
@@ -1989,7 +1990,8 @@ string html = highlighter.process(File::readTextFile("index.html"));
             map printf("+ %y\n", i.getLine()), i;
             @endcode
 
-            @return the current line in the data or throws an \c ITERATOR-ERROR exception if the iterator is invalid
+            @return the processed line. With highlighting enabled, a %Qore code fragment can consume
+            several input lines and return them together.
 
             @throw ITERATOR-ERROR the iterator is not pointing at a valid element
             @throw ITERATOR-THREAD-ERROR this exception is thrown if this method is called from any thread other than
@@ -2007,7 +2009,8 @@ string html = highlighter.process(File::readTextFile("index.html"));
             map printf("+ %y\n", i.getValue()), i;
             @endcode
 
-            @return the current line in the data or throws an \c ITERATOR-ERROR exception if the iterator is invalid
+            @return the processed line. With highlighting enabled, a %Qore code fragment can consume
+            several input lines and return them together.
 
             @throw ITERATOR-ERROR the iterator is not pointing at a valid element
             @throw ITERATOR-THREAD-ERROR this exception is thrown if this method is called from any thread other than
@@ -2385,13 +2388,11 @@ code = add_doxygen_namespaces(code, ("Qore", "Qore::Logger"));
 
     #! Strips conditional compilation directives from source code
     /** Removes \c %ifdef, \c %ifndef, \c %if, \c %elif, \c %else, and \c %endif
-        lines from the source while preserving line numbers (lines are replaced
-        with empty strings).
+        lines that start in the first column. The \c %if and \c %elif forms require a space
+        after the directive. Indented directives are left in place.
 
-        This is needed for the tree-sitter backend where conditional directives are
-        handled as extras and cause code between \c %ifdef and \c %else / \c %endif
-        to be invisible to the parser. Stripping these directives ensures all code
-        branches are parsed.
+        Empty lines preserve the source line numbers while exposing the bodies of the
+        conditional branches to the tree-sitter parser.
 
         @param source the Qore source code
         @return the source with conditional directive lines replaced by empty lines
@@ -3202,7 +3203,7 @@ string doxygen_output = proc.process();
 
             @param param the assignment of the value to the declaration of the parameter
 
-            @return the value
+            @return the formatted default expression or <tt>...</tt> if unavailable or unsafe for doxygen
         */
         private string formatDefaultValue(hash<auto> param) {
             const string Unknown = "...";

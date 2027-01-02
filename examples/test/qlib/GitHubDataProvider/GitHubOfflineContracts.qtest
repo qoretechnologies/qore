@@ -1,0 +1,106 @@
+#!/usr/bin/env qore
+%modern
+%requires QUnit
+%requires GitHubDataProvider
+%exec-class GitHubOfflineContracts
+
+class GitHubOfflineContracts inherits QUnit::Test {
+    constructor() : Test("GitHub event and record contracts", "1.0") {
+        addTestCase("issue and review deliveries", \testIssues());
+        addTestCase("repository deliveries", \testRepository());
+        addTestCase("common fields and component lookup", \testComponents());
+        addTestCase("custom payload fields", \testPayload());
+        addTestCase("preserve explicit changes on the wire", \testWire());
+        addTestCase("serialize timestamp predicates", \testTimestamp());
+        set_return_value(main());
+    }
+
+    private checkEvent(string id, string event, *string action, string description, string name,
+            list<string> expected) {
+        GitHubEventsDataProvider events();
+        auto provider = events.getChildProvider(id);
+        assertTrue(exists provider, id);
+        assertEq(id, provider.getEventId(), id);
+        assertEq(event, provider.getGitHubEvent(), id);
+        assertEq(action, provider.getEventAction(), id);
+        assertTrue(provider.getEventDesc().startsWith(description), id);
+        auto payload = provider.getEventType();
+        assertEq(name, payload.getName(), id);
+        auto fields = payload.getFields();
+        assertEq(expected + ("repository", "sender"), keys fields, id);
+        assertEq("repository", fields.repository.getType().getName(), id);
+        assertEq("simple-user", fields.sender.getType().getName(), id);
+    }
+
+    testIssues() {
+        checkEvent("new_repository_issue", "issues", "opened", "Fires when an issue is opened.",
+            "github-issue-event", ("action", "issue"));
+        checkEvent("new_pull_request", "pull_request", "opened", "Fires when a pull request is opened.",
+            "github-pull-request-event", ("action", "number", "pull_request"));
+        checkEvent("new_review_request", "pull_request_review", "submitted",
+            "Fires when someone submits a review on a pull request.", "github-pull-request-review-event",
+            ("action", "review", "pull_request"));
+    }
+
+    testRepository() {
+        checkEvent("new_commit", "push", NOTHING, "Fires on every push to the repository.", "github-push-event",
+            ("ref", "before", "after", "created", "deleted", "forced", "compare", "commits", "head_commit", "pusher"));
+        checkEvent("new_repository_branch", "create", NOTHING, "Fires when a branch is created.",
+            "github-create-event", ("ref", "ref_type", "master_branch", "description", "pusher_type"));
+        checkEvent("new_release", "release", "published", "Fires when a release is published.",
+            "github-release-event", ("action", "release"));
+        checkEvent("new_commit_comment", "commit_comment", "created", "Fires when a comment is made directly on a commit.",
+            "github-commit-comment-event", ("action", "comment"));
+        GitHubEventsDataProvider events();
+        assertEq(NOTHING, events.getChildProvider("unknown_event"));
+    }
+
+    testComponents() {
+        auto common = GitHubEventDataType::getCommonFields();
+        assertEq(("repository", "sender"), map $1.name, common);
+        assertEq(("repository", "simple-user"), map $1.component, common);
+        auto repo = GitHubEventDataType::getComponentType("repository");
+        assertTrue(repo.isMandatory());
+        assertTrue(exists repo.getFields().id);
+        assertFalse(GitHubEventDataType::getComponentType("repository", False).isMandatory());
+        auto fallback = GitHubEventDataType::getComponentType("no-such-event-component");
+        assertEq("hash<auto>", fallback.getName());
+        assertTrue(fallback.isMandatory());
+        assertFalse(GitHubEventDataType::getComponentType("no-such-event-component", False).isMandatory());
+    }
+
+    testPayload() {
+        auto payload = GitHubEventDataType::getPayloadType("fixture", (
+            {"name":"event", "desc":"Event name", "type":"string"},
+            {"name":"note", "desc":"Optional note", "type":"string", "optional":True},
+            {"name":"owner", "desc":"Owner", "component":"simple-user", "optional":True}
+        ));
+        assertEq("fixture", payload.getName());
+        auto fields = payload.getFields();
+        assertEq(("event", "note", "owner"), keys fields);
+        assertTrue(fields.event.getType().isMandatory());
+        assertFalse(fields.note.getType().isMandatory());
+        assertFalse(fields.owner.getType().isMandatory());
+        assertTrue(exists fields.owner.getType().getFields().login);
+        assertEq(0, GitHubEventDataType::getPayloadType("empty", ()).getFields().size());
+    }
+
+    testWire() {
+        hash<auto> record = {"title":"", "body":NOTHING, "labels":(), "closed":False, "count":0,
+            "note":" ", "details":{}, "tags":("a", "b")};
+        auto wire = GitHubRecordTables::toWire(record);
+        assertEq({"closed":False, "count":0, "note":" ", "details":{}, "tags":("a", "b")}, wire);
+        assertEq("", record.title);
+        assertEq((), record.labels);
+        assertEq({}, GitHubRecordTables::toWire({}));
+        assertEq(wire, GitHubRecordTables::toWire(wire));
+    }
+
+    testTimestamp() {
+        assertEq("2025-01-02T03:04:05+00:00", GitHubRecordTables::toTimestamp(2025-01-02T03:04:05Z));
+        string timestamp = "2024-02-29T04:05:06.123Z";
+        assertEq(timestamp, GitHubRecordTables::toTimestamp(timestamp));
+        assertEq(NOTHING, GitHubRecordTables::toTimestamp(NOTHING));
+        assertEq(0, GitHubRecordTables::toTimestamp(0));
+    }
+}

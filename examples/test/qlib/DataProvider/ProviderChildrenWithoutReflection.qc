@@ -95,6 +95,7 @@ const ModuleOptions = {
 
 #! The modules that are not tested, with the reason; the list may only shrink: a listed module that works is an error
 const Exceptions = {
+    "ConnectDataProvider": "it has the services of the server as children",
     "DataProvider": "the base module: its class is no data provider",
     "DbDataProvider": "it has the tables of a database as children",
     "GoogleCalendarDataProvider": "it is created for a calendar by GoogleDataProvider",

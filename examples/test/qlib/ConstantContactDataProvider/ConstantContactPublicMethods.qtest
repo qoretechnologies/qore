@@ -1,0 +1,99 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+
+/*  ConstantContactPublicMethods.qtest Copyright 2026 Qore Technologies, s.r.o.
+
+    Permission is hereby granted, free of charge, to any person obtaining a
+    copy of this software and associated documentation files (the "Software"),
+    to deal in the Software without restriction, including without limitation
+    the rights to use, copy, modify, merge, publish, distribute, sublicense,
+    and/or sell copies of the Software, and to permit persons to whom the
+    Software is furnished to do so, subject to the following conditions:
+
+    The above copyright notice and this permission notice shall be included in
+    all copies or substantial portions of the Software.
+
+    THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+    IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+    FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+    AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+    LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING
+    FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
+    DEALINGS IN THE SOFTWARE.
+*/
+
+%modern
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+%requires RestClient
+%requires RestClientIo
+%requires ConstantContactDataProvider
+
+%exec-class ConstantContactPublicMethodsTest
+
+class StubConstantContactRestClientIo inherits RestClientIo::RestClientIo {
+    public {
+        list<hash<auto>> seen_patches = ();
+        hash<auto> next_body = {};
+    }
+
+    constructor() : RestClientIo::RestClientIo({"url": "http://example.invalid"}) {
+    }
+
+    hash<RestClient::RestResponseInfo> restPatch(string path, auto body, *hash<auto> hdr) {
+        push seen_patches, {"path": path, "body": body};
+        return <RestClient::RestResponseInfo>{
+            "status_code": 200,
+            "body": next_body,
+        };
+    }
+}
+
+class StubConstantContactProvider inherits ConstantContactDataProvider::ConstantContactDataProviderBase {
+    constructor(RestClientIo::RestClientIo rest) : ConstantContactDataProviderBase(rest) {
+    }
+
+    string getName() {
+        return "stub-cc";
+    }
+
+    private hash<DataProviderInfo> getStaticInfoImpl() {
+        return <DataProviderInfo>{"name": getName()};
+    }
+}
+
+public class ConstantContactPublicMethodsTest inherits QUnit::Test {
+    constructor() : Test("ConstantContactPublicMethodsTest", "1.0", \ARGV) {
+        addTestCase("ConstantContactDataProviderBase::doPatch sends PATCH and checks response errors",
+            \testDoPatch());
+        addTestCase("ConstantContactDataProviderBase::formatDateTime formats ISO-8601 timestamps",
+            \testFormatDateTime());
+        set_return_value(main());
+    }
+
+    testDoPatch() {
+        StubConstantContactRestClientIo rest();
+        StubConstantContactProvider prov(rest);
+
+        rest.next_body = {"contact_id": "cc-1", "first_name": "Grace"};
+        hash<auto> res = prov.doPatch("contacts/cc-1", {"first_name": "Grace"});
+        assertEq({"contact_id": "cc-1", "first_name": "Grace"}, res);
+        assertEq(1, rest.seen_patches.size());
+        assertEq("contacts/cc-1", rest.seen_patches[0].path);
+        assertEq({"first_name": "Grace"}, rest.seen_patches[0].body);
+
+        # NOTHING body returns empty hash when response.body is NOTHING
+        rest.next_body = {};
+        assertEq({}, prov.doPatch("contacts/cc-2", NOTHING));
+        assertEq(2, rest.seen_patches.size());
+        assertNothing(rest.seen_patches[1].body);
+    }
+
+    testFormatDateTime() {
+        assertEq("2026-09-21T16:45:00.250+00:00",
+            ConstantContactDataProviderBase::formatDateTime(2026-09-21T16:45:00.250Z));
+        assertEq("2026-01-01T00:00:00.000+03:00",
+            ConstantContactDataProviderBase::formatDateTime(2026-01-01T00:00:00+03:00));
+    }
+}

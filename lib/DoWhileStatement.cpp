@@ -153,6 +153,7 @@ int DoWhileStatement::parseInitImpl(QoreParseContext& parse_context) {
     QoreParseContextLvarHelper lh(parse_context, lvars);
 
     int err = 0;
+    const uint64_t loop_seq = parse_get_assignment_seq();
 
     if (code) {
         // Breaks can skip later body statements and the condition, so do not
@@ -200,6 +201,7 @@ int DoWhileStatement::parseInitImpl(QoreParseContext& parse_context) {
         }
         // FIXME: raise a parse warning if cond cannot be converted to a bool (i.e. always false)
     }
+    parse_drop_narrowed_lvalues_since(loop_seq);
 
     return err;
 }

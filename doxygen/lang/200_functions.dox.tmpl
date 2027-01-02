@@ -9,7 +9,7 @@
     <tt>[@ref mod_public "public"] [@ref synchronized "synchronized"] [@ref deprecated "deprecated"]</tt> <em>@ref data_type_declarations "[return_type]"</em> <tt><b>sub</b></tt> <em>function_name</em><tt>(</tt><em>@ref data_type_declarations "[param_type]"</em> <em>var_name</em> ...<tt>])</tt> <em>@ref function_domains "[[dom=domain,...]]"</em> <tt>{</tt>\n
     &nbsp;&nbsp;&nbsp;&nbsp;<em>@ref statements "statement(s)..."</em>\n
     }\n\n
-    or the deprecated alternate syntax with the <tt><b>returns</b></tt> keyword:\n
+    With @ref allow-returns "%allow-returns", the deprecated alternate syntax puts <tt><b>returns</b></tt> after the parameter list:\n
     <tt>[@ref mod_public "public"] [@ref synchronized "synchronized"] [@ref deprecated "deprecated"]</tt> <tt><b>sub</b></tt> <em>function_name</em><tt>(</tt><em>@ref data_type_declarations "[param_type]"</em> <em>var_name</em> ...<tt>]) \b returns</tt> <em>@ref data_type_declarations "return_type"</em> <tt>{</tt>\n
     &nbsp;&nbsp;&nbsp;&nbsp;<em>@ref statements "statement(s)..."</em>\n
     }\n
@@ -29,7 +29,7 @@
     is called @ref overloading "overloading" the function.
 
     @subsubsection readonly_function_parameters Read-Only Function Parameters
-    A parameter can be prefixed with \c const to make the parameter binding read-only inside the function, method, constructor, closure, or catch block where it is declared:
+    Prefix a parameter with \c const to make its binding read-only inside a function, method, constructor, or closure.
     @code{.py}
 int sub clamp(const int value, const int min_value, const int max_value) {
     if (value < min_value) {
@@ -53,9 +53,8 @@ sub handle(const auto payload, const *string request_id = NOTHING) {
 
     Variables passed as function arguments are passed by value by default, unless the caller places a
     <tt>&quot;\\&quot;</tt> character before an lvalue in the argument list in the function call. In this case the
-    function must have a parameter defined to accept the variable passed by reference. Any changes to the local
-    variable will be reflected in the original variable for variables passed by reference. Also note that it is
-    illegal to pass a local variable by reference in a @ref background "background" expression.
+    function must have a parameter that accepts a reference. Assigning through the reference changes the caller's
+    variable. A @ref background "background" call can also take a reference to a local variable.
 
     @subsubsection function_param_default_values Default Values of Parameters
     A parameter can declare a default value (ex: <tt>int timeout = 30</tt>), which it is given when the call gives no
@@ -82,8 +81,9 @@ sub handle(const auto payload, const *string request_id = NOTHING) {
 
     @subsubsection function_param_varargs Ellipses For Variable Arguments
 
-    Ellipses (\c "...") may be provided as the only or last parameter, indicating the the function takes a variable
-    number of arguments.
+    An ellipsis (\c "...") as the only or last parameter lets the function take a variable number of arguments.
+    The local variable \c argv holds the arguments after the named parameters, or @ref nothing "NOTHING" when
+    there are no extra arguments.
 
     This is most important with @ref abstract "abstract" class methods.
 
@@ -103,10 +103,9 @@ string s = identity(value: "ready");         # named calls also infer T
 string explicit = identity<string>("done");  # explicit call type argument
     @endcode
 
-    Explicit generic call type arguments are written after the function name
-    and before the normal argument list. Explicit type arguments take precedence
-    over inference and are required when the call has no arguments from which a
-    type parameter can be inferred:
+    Explicit type arguments go between the function name and the argument list and take precedence over inference.
+    When no argument supplies a type for a type parameter, %Qore uses its declared default, then its upper bound
+    if there is no default, and finally @ref auto_type "auto" if neither is declared.
 
     @code{.py}
 T sub make<T = int>() {
@@ -162,10 +161,8 @@ string explicit_method_value = c.echo<string>(value: "four");
 string static_value = Chooser::choose<int, string>(1, "one");
     @endcode
 
-    If inference cannot choose one unique type argument, or if an explicit type
-    argument violates a bound, parsing raises \c PARSE-TYPE-ERROR. Functions
-    or methods without type parameters cannot be called with generic call type
-    arguments.
+    Conflicting inferences for the same type parameter can raise \c PARSE-TYPE-ERROR. An explicit type argument
+    must satisfy the corresponding bound of at least one generic variant.
 
     @subsection function_named_arguments Named Arguments
     Function, method, constructor, and base-constructor calls can pass arguments by parameter name using
@@ -400,13 +397,15 @@ str = Label::format(label: l, count: n);
     break callers that use named arguments even when positional callers are unaffected.
 
     @note At a call site, <tt>f(a: 1)</tt> is a named-argument call. To pass a paren-form hash as one positional
-    argument, keep the extra parentheses: <tt>f((a: 1))</tt>.
+    argument, keep the extra parentheses and quote the key: <tt>f(("a": 1))</tt>.
 
     @subsection function_return_types Function Return Type Declarations
-    The return type of the function can be given by placing a type declaration before the <tt><b>sub</b></tt> keyword (the older syntax with the <tt><b>returns</b></tt> keyword after the parameter list is still accepted as well).
+    Place the return type before <tt><b>sub</b></tt>. The deprecated <tt><b>returns</b></tt> syntax requires
+    @ref allow-returns "%allow-returns".
 
-    @note Parameter and return types are required when the @ref Qore::PO_REQUIRE_TYPES or @ref Qore::PO_REQUIRE_PROTOTYPES parse options are set.
-    @note If the return type is missing, it is assumed to be of type @ref auto_type "auto" (not @ref any_type "any", which would strip complex type information). In case @ref Qore::PO_REQUIRE_TYPES or @ref Qore::PO_REQUIRE_PROTOTYPES parse options are set, and the return type is missing from function's declaration, it is assumed to be of type @ref nothing.
+    With @ref Qore::PO_REQUIRE_TYPES or @ref Qore::PO_REQUIRE_PROTOTYPES, parameters require type declarations
+    and an omitted return type means @ref nothing "nothing". Without either option, a function can return
+    a value without declaring a return type. Declare @ref auto_type "auto" explicitly to preserve complex type information.
 
     Functions use the @ref return "return statement" to provide a return value to the caller; when the declared return
     type does not accept @ref nothing "NOTHING", a function whose end can be reached without a \c return statement,
@@ -420,9 +419,10 @@ str = Label::format(label: l, count: n);
 int sub print_string(string text) {
     printf("%s\n", text);
     return 1;
-}@endcode
+}
+    @endcode
 
-    Functions may also be recursive. Here is an example of a recursive %Qore function computing the Fibonacci number at a nonnegative index:
+    The following recursive function computes the Fibonacci number at a nonnegative index, starting at index zero.
     @code{.py}
 int sub fibonacci(int num) {
     if (num < 2) {
@@ -431,7 +431,8 @@ int sub fibonacci(int num) {
     return fibonacci(num - 1) + fibonacci(num - 2);
 }
 
-printf("%d\n", fibonacci(5));  # 5@endcode
+printf("%d\n", fibonacci(5));  # 5
+    @endcode
 
     @note Function names are resolved during the second parse pass; therefore functions do not need to be declared before being referenced. This allows an easy definition of 2 or more self-referencing functions.
 

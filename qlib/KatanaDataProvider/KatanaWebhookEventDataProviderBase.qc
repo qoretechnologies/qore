@@ -11,9 +11,9 @@ public namespace KatanaDataProvider {
 #! Base class for native Katana webhook-style events implemented via polling.
 /** Katana documents webhook event types (sales_order.packed, purchase_order.received, etc.)
     but real-time delivery requires registering a webhook endpoint. For data-provider
-    triggers we approximate the same events by polling the list endpoint with a
-    \c status query parameter equal to the target status, plus \c updated_at_min set
-    to the last check. Subclasses provide the target status via \c getTargetStatus().
+    triggers the default fetch polls the list endpoint with \c updated_at_min and
+    adds \c status when \c getTargetStatus() supplies a value. Subclasses can
+    override \c fetchRecords() to select records by other fields.
 */
 public class KatanaWebhookEventDataProviderBase inherits KatanaWatchDataProviderBase {
     #! Creates the object with an async REST client and options
@@ -32,8 +32,7 @@ public class KatanaWebhookEventDataProviderBase inherits KatanaWatchDataProvider
     }
 
     #! Returns the target status code that defines this event (e.g. \c PACKED, \c RECEIVED).
-    /** Subclasses must override. Return \c NOTHING for an event that fires on any update
-        (in that case the base \c KatanaWatchDataProviderBase behavior is used unchanged).
+    /** Subclasses must override. Return \c NOTHING to omit the status filter.
     */
     abstract *string getTargetStatus();
 }

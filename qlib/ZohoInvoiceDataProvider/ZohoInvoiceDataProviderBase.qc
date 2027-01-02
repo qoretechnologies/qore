@@ -400,6 +400,7 @@ public class ZohoInvoiceDataProviderBase inherits DataProvider::AbstractDataProv
         @param body optional request body
         @return the response body
 
+        @throw ZOHOINVOICE-ERROR if an unsupported HTTP method is requested
         @throw ZOHOINVOICE-API-ERROR if the response indicates an error
     */
     private hash<auto> doRestRequest(string method, string path, auto body) {
@@ -859,7 +860,7 @@ public class ZohoInvoiceDataProviderBase inherits DataProvider::AbstractDataProv
         if (!r) {
             return False;
         }
-        return r.updateToken(info.token_type, info.token, info.refresh_token, info.token_expiry);
+        return r.updateToken(info.token_type, info.token, info.refresh_token, info.token_expiry, True);
     }
 }
 

@@ -830,6 +830,21 @@ function(QORE_QCC_LOAD_MODULE_TARGET_DEPS _out_var)
     set(${_out_var} ${_qore_qcc_load_module_target_deps} PARENT_SCOPE)
 endfunction()
 
+# Set QORE_QCC_TIMINGS=ON to collect optional Python 3.7+ measurements under
+# <build>/qcc-timings/<run_id>.jsonl. Each wrapper invocation writes one shard,
+# one line per compiler attempt (numbered from 1), including retries. A rule
+# without a compile has one line with null compiler fields. The wrapper and
+# build-relative output identify the object or batch stamp. qcc_rc and rule_rc
+# are shell statuses. qcc_start_ns, qcc_exit_ns and rule_end_ns are monotonic
+# offsets from rule entry. wall_start_ns is Unix time in nanoseconds.
+# qcc renames objects internally, so publish_ns stays null. output_ctime and
+# output_mtime are Unix nanoseconds sampled after qcc exits. For a batch both
+# come from the group object with the latest ctime (mtime breaks ties). Each
+# field predating the attempt or missing is null. A metadata change alone can
+# update ctime. The outcome is retry for a superseded attempt, failed for
+# an error, observed for a fresh timestamp, or unchanged otherwise.
+# Logging failures leave rule status alone.
+#
 # Compile a source group through one shared parse. BOOTSTRAP_AGGREGATE_OUTPUT
 # and BOOTSTRAP_AGGREGATE_SYMBOL optionally emit a script aggregate during the
 # initial batch build; CONTEXT and MANIFEST_INPUTS let its later standalone
@@ -886,6 +901,31 @@ function(QORE_QCC_COMPILE_OBJECTS _out_var)
     QORE_QCC_HELPER_PATH(_qore_qcc_source_order_helper qore-qo-source-order)
     QORE_QCC_HELPER_PATH(_qore_qcc_batch_bootstrap_helper qore-qo-batch-bootstrap)
     QORE_QCC_HELPER_PATH(_qore_qcc_incremental_plan_helper qore-qo-incremental-plan)
+    set(_qore_qcc_compile "'${_qore_qcc_command}'")
+    set(_qore_qcc_incremental_rule "${_qore_qcc_incremental_helper}")
+    set(_qore_qcc_batch_bootstrap_rule "${_qore_qcc_batch_bootstrap_helper}")
+    if (QORE_QCC_TIMINGS)
+        # The planner needs executable paths. Leave the helpers in place so their
+        # lock re-execs and sibling lookups still use the original tools directory.
+        get_filename_component(_timing_dir "${_qore_qcc_incremental_helper}" DIRECTORY)
+        set(_timer "${_timing_dir}/qore-qo-timing")
+        if (NOT EXISTS "${_timer}")
+            QORE_QCC_HELPER_PATH(_timer qore-qo-timing)
+        endif()
+        set(_qore_qcc_compile "'${_timer}' compile ${_qore_qcc_compile}")
+        foreach(_kind batch_bootstrap incremental)
+            string(REPLACE "_" "-" _name "qore-qo-${_kind}")
+            set(_rule "${_QORE_QCO_SCRIPT_DIR}/timed-${_name}")
+            set(_script "#!/bin/sh\n")
+            if (_kind STREQUAL "incremental")
+                string(APPEND _script "export QORE_QCC_BATCH_BOOTSTRAP_HELPER='${_qore_qcc_batch_bootstrap_rule}'\n")
+            endif()
+            string(APPEND _script "exec '${_timer}' '${CMAKE_BINARY_DIR}' ${_name} '${_qore_qcc_${_kind}_helper}' \"\$@\"\n")
+            QORE_WRITE_IF_CHANGED("${_rule}" "${_script}")
+            file(CHMOD "${_rule}" PERMISSIONS OWNER_READ OWNER_WRITE OWNER_EXECUTE GROUP_READ GROUP_EXECUTE WORLD_READ WORLD_EXECUTE)
+            set(_qore_qcc_${_kind}_rule "${_rule}")
+        endforeach()
+    endif()
     set(_qore_qcc_source_order_command ${_qore_qcc_source_order_helper})
     if (DEFINED QORE_EXECUTABLE AND EXISTS "${QORE_EXECUTABLE}")
         set(_qore_qcc_source_order_command
@@ -1142,7 +1182,7 @@ function(QORE_QCC_COMPILE_OBJECTS _out_var)
     endif ()
 
     set(_qore_qcc_single_script "${_QORE_QCO_SCRIPT_DIR}/qcc-single.sh")
-    set(_qore_qcc_single_cmd "#!/bin/sh\nset -e\nsrc=$1\nout=$2\npreload_dir=$3\nif [ -z \"$preload_dir\" ]; then\n    preload_dir='${_QORE_QCO_OUTPUT_DIR}'\nfi\nextra_parse_define_file=\${QORE_QCC_SOURCE_PARSE_DEFINE_FILE:-}\nmanifest_input_file=\${QORE_QCC_SOURCE_MANIFEST_INPUT_FILE:-}\nset --\nif [ -n \"$extra_parse_define_file\" ] && [ -f \"$extra_parse_define_file\" ]; then\n    set -- \"$@\" \"--manifest-input=$extra_parse_define_file\"\n    while IFS= read -r def; do\n        [ -n \"$def\" ] || continue\n        set -- \"$@\" \"--define=$def\"\n    done < \"$extra_parse_define_file\"\nfi\nif [ -n \"$manifest_input_file\" ] && [ -f \"$manifest_input_file\" ]; then\n    while IFS= read -r dep; do\n        [ -n \"$dep\" ] || continue\n        set -- \"$@\" \"--manifest-input=$dep\"\n    done < \"$manifest_input_file\"\nfi\nQORE_INCLUDE_DIR='${_QORE_QCO_INCLUDE_DIR}' QORE_MODULE_DIR='${_QORE_QCO_MODULE_DIR}' '${_qore_qcc_command}'")
+    set(_qore_qcc_single_cmd "#!/bin/sh\nset -e\nsrc=$1\nout=$2\npreload_dir=$3\nif [ -z \"$preload_dir\" ]; then\n    preload_dir='${_QORE_QCO_OUTPUT_DIR}'\nfi\nextra_parse_define_file=\${QORE_QCC_SOURCE_PARSE_DEFINE_FILE:-}\nmanifest_input_file=\${QORE_QCC_SOURCE_MANIFEST_INPUT_FILE:-}\nset --\nif [ -n \"$extra_parse_define_file\" ] && [ -f \"$extra_parse_define_file\" ]; then\n    set -- \"$@\" \"--manifest-input=$extra_parse_define_file\"\n    while IFS= read -r def; do\n        [ -n \"$def\" ] || continue\n        set -- \"$@\" \"--define=$def\"\n    done < \"$extra_parse_define_file\"\nfi\nif [ -n \"$manifest_input_file\" ] && [ -f \"$manifest_input_file\" ]; then\n    while IFS= read -r dep; do\n        [ -n \"$dep\" ] || continue\n        set -- \"$@\" \"--manifest-input=$dep\"\n    done < \"$manifest_input_file\"\nfi\nQORE_INCLUDE_DIR='${_QORE_QCO_INCLUDE_DIR}' QORE_MODULE_DIR='${_QORE_QCO_MODULE_DIR}' ${_qore_qcc_compile}")
     foreach(_qore_qcc_arg
             ${_qore_qcc_warning_flags}
             ${_qore_qcc_stub_flags}
@@ -1223,7 +1263,7 @@ function(QORE_QCC_COMPILE_OBJECTS _out_var)
             COMMENT "Checking ${_QORE_QCO_GROUP} build inputs from outside the group"
             VERBATIM)
         set(_qore_qcc_batch_script "${_QORE_QCO_SCRIPT_DIR}/qcc-batch.sh")
-        set(_qore_qcc_batch_cmd "#!/bin/sh\nset -e\nQORE_INCLUDE_DIR='${_QORE_QCO_INCLUDE_DIR}' QORE_MODULE_DIR='${_QORE_QCO_MODULE_DIR}' exec '${_qore_qcc_command}'")
+        set(_qore_qcc_batch_cmd "#!/bin/sh\nset -e\nQORE_INCLUDE_DIR='${_QORE_QCO_INCLUDE_DIR}' QORE_MODULE_DIR='${_QORE_QCO_MODULE_DIR}' exec ${_qore_qcc_compile}")
         foreach(_qore_qcc_arg
                 ${_qore_qcc_warning_flags}
                 ${_qore_qcc_stub_flags}
@@ -1261,7 +1301,7 @@ function(QORE_QCC_COMPILE_OBJECTS _out_var)
         # depfile and the bootstrap aggregate describe the WHOLE group, and a
         # partial parse cannot honestly rewrite either.
         set(_qore_qcc_subset_script "${_QORE_QCO_SCRIPT_DIR}/qcc-subset.sh")
-        set(_qore_qcc_subset_cmd "#!/bin/sh\nset -e\npreload_dir=$1\nshift\nQORE_INCLUDE_DIR='${_QORE_QCO_INCLUDE_DIR}' QORE_MODULE_DIR='${_QORE_QCO_MODULE_DIR}' exec '${_qore_qcc_command}'")
+        set(_qore_qcc_subset_cmd "#!/bin/sh\nset -e\npreload_dir=$1\nshift\nQORE_INCLUDE_DIR='${_QORE_QCO_INCLUDE_DIR}' QORE_MODULE_DIR='${_QORE_QCO_MODULE_DIR}' exec ${_qore_qcc_compile}")
         foreach(_qore_qcc_arg
                 ${_qore_qcc_warning_flags}
                 ${_qore_qcc_stub_flags}
@@ -1297,7 +1337,7 @@ function(QORE_QCC_COMPILE_OBJECTS _out_var)
             COMMAND ${CMAKE_COMMAND} -E env
                 "QORE_QCC_QORE_EXECUTABLE=${QORE_EXECUTABLE}"
                 ${_qore_qcc_bootstrap_date_back}
-                ${_qore_qcc_batch_bootstrap_helper}
+                ${_qore_qcc_batch_bootstrap_rule}
                     ${_qore_qcc_context_path}
                     ${_qore_qcc_bootstrap_stamp}
                     ${_qore_qcc_batch_script}
@@ -1360,8 +1400,8 @@ function(QORE_QCC_COMPILE_OBJECTS _out_var)
                     ${_qore_qcc_batch_script}
                     ${_qore_qcc_single_script}
                     ${_qore_qcc_source_order_helper}
-                    ${_qore_qcc_incremental_helper}
-                    ${_qore_qcc_batch_bootstrap_helper}
+                    ${_qore_qcc_incremental_rule}
+                    ${_qore_qcc_batch_bootstrap_rule}
             DEPENDS
                 ${_qore_qcc_source_content_stamp}
                 ${_qore_qcc_source_content_digests}
@@ -1488,7 +1528,7 @@ function(QORE_QCC_COMPILE_OBJECTS _out_var)
                     "QORE_QCC_QORE_EXECUTABLE=${QORE_EXECUTABLE}"
                     "QORE_QCC_GRAPH_SNAPSHOT=${_qore_qcc_graph_snapshot}"
                     "QORE_QCC_PLAN_TOOL=${_qore_qcc_command}"
-                    ${_qore_qcc_incremental_helper}
+                    ${_qore_qcc_incremental_rule}
                         ${_qore_qcc_output}
                         ${_qore_qcc_source}
                         ${_qore_qcc_single_script}

@@ -11,8 +11,20 @@ class WordReadersTest inherits QUnit::Test {
     constructor() : QUnit::Test("Word readers", "1.0", \ARGV) {
         addTestCase("byte order on text and binary data", \byteOrder());
         addTestCase("incomplete words and invalid offsets", \bounds());
+        addTestCase("camel-case 32-bit reader on text and binary data", \legacyWord());
         set_return_value(main());
     }
+
+%disable-warning deprecated
+    private legacyWord() {
+        assertEq(0x41424344, getWord32("ABCD"));
+        assertEq(0x00ff0102, getWord32(<00ff0102>));
+        assertNothing(getWord32(""));
+        assertNothing(getWord32(<010203>));
+        assertNothing(getWord32("ABCD", -1));
+        assertNothing(getWord32(<01020304>, 4));
+    }
+%enable-warning deprecated
 
     private byteOrder() {
         string text = "ABCDEFGH";

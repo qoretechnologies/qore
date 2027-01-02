@@ -27,7 +27,7 @@
 %modern
 
 module QoreCrypto {
-    version = "1.3";
+    version = "1.4";
     desc = "user module providing generic envelope encryption helpers";
     author = "Qore Technologies, s.r.o.";
     url = "http://qore.org";
@@ -225,6 +225,11 @@ string plaintext = cipher.decryptToString(
     management systems must be assessed individually.
 
     @section qorecrypto_relnotes QoreCrypto Module Release Notes
+
+    @subsection qorecrypto_1_4 QoreCrypto Module Version 1.4
+    - @ref QoreCrypto::BlindIndex::parseToken() "BlindIndex::parseToken()" and
+      @ref QoreCrypto::BlindIndex::matches() "BlindIndex::matches()" accept a token only as it is produced: a separator
+      after the index, and a version with leading zeros or a line break after it, are errors
 
     @subsection qorecrypto_1_3 QoreCrypto Module Version 1.3
     - only the trial call of a half-open circuit of a @ref QoreCrypto::ResilientKeyProvider "ResilientKeyProvider"

@@ -1029,7 +1029,7 @@ private:
         + op completion, and flushCallbacks() is documented to drain pending
         onComplete/abort *callbacks* only.  Counting continuePoll here let a
         blocked ping continuePoll wedge HttpServer::stop()->flushCallbacks()
-        forever (qorus-core shutdown deadlock). */
+        forever (server shutdown deadlock). */
     int active_continue_poll = 0;
     //! Number of workers whose callback waits in waitForIdle()
     /** Subset of @ref active_processing less @ref active_continue_poll.  waitForIdle() does not wait for them: each

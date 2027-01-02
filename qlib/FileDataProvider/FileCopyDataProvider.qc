@@ -63,11 +63,13 @@ public class FileCopyDataProvider inherits FileDataProviderBase {
     }
 
     #! Makes a request and returns the response
-    /** @param req req the request info
+    /** @param req the request info
         @param request_options the request options; will be processed by validateRequestOptions()
 
         @return the response to the request
 
+        @throws SAME-FILE-ERROR If both paths point to the same file
+        @throws FILE-STAT-ERROR If the source file cannot be inspected
         @throws SAME-DIR-ERROR If both paths point to the same directory
         @throws PATH-OVERLAP-ERROR If the target is in the source, or the source in the target that it would replace
         (see @ref FsUtil::copy_path() "copy_path()")

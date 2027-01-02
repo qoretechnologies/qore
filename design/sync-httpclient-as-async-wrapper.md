@@ -1,6 +1,9 @@
 # Sync HTTPClient dispatch via async C++ poll ops
 
-**Status:** design proposal — not yet implemented
+**Status:** Superseded by the [connection manager design](http-client-manager-cpp-port.md).
+The discussion of pure Qore classes below describes the earlier implementation.
+The manager and connection now inherit from native base classes.
+
 **Branch:** `bugfix/socket_fixes`
 **Previous version:** an earlier draft proposed composing an internal
 `HttpClientConnection` inside `QoreHttpClientObject`. That draft was

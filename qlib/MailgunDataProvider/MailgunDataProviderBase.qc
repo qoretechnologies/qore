@@ -230,13 +230,20 @@ public class MailgunDataProviderBase inherits DataProvider::AbstractDataProvider
 
         @param conn the new connection
         @param connobj the new REST client
+        @param sign_in the mark of the sign-in of the new connection; see
+        @ref DataProvider::AbstractDataProvider::updateConnectionObjects()
 
         @throw SANDBOX-OBJECT-ACCESS-ERROR the caller is sandboxed and its sandbox did not create the provider
+        @throw SHARED-OBJECT-ERROR the provider is shared (see @ref Qore::SandboxManager::shareObject()
+        "SandboxManager::shareObject()"), and the caller may not change it
         @throw UPDATE-CONNECTION-ERROR \a connobj is not a
         @ref MailgunRestClient::MailgunRestClientIo "MailgunRestClientIo" object; nothing is changed
+        @throw UPDATE-CONNECTION-UNSUPPORTED the new connection does not have the mark of the provider's sign-in;
+        nothing was changed
     */
-    updateConnectionObjects(object conn, object connobj) {
+    updateConnectionObjects(object conn, object connobj, *string sign_in) {
         SandboxManager::checkObjectOwnedByCaller(self, "change the connection of");
+        checkConnectionSignIn(sign_in);
         if (!(connobj instanceof MailgunRestClient::MailgunRestClientIo)) {
             throw "UPDATE-CONNECTION-ERROR", sprintf("Data provider %y requires a \"MailgunRestClientIo\" object; got "
                 "%y instead", self.className(), connobj.className());
@@ -730,7 +737,8 @@ public class MailgunDataProviderBase inherits DataProvider::AbstractDataProvider
     }
 
     private bool updateConnectionTokenImpl(hash<DataProvider::ConnectionTokenInfo> info) {
-        return rest ? rest.updateToken(info.token_type, info.token, info.refresh_token, info.token_expiry) : False;
+        return rest
+            ? rest.updateToken(info.token_type, info.token, info.refresh_token, info.token_expiry, True) : False;
     }
 }
 

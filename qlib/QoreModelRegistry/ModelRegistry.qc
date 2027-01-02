@@ -955,7 +955,7 @@ public class ModelRegistry {
 
         @return parsed JSON hash
 
-        @throw ML-REGISTRY-ERROR if the artifact is not a JSON artifact or cannot be parsed
+        @throw ML-REGISTRY-ERROR if parsing the artifact content as JSON fails
 
         @since QoreModelRegistry 1.0.0
     */
@@ -979,7 +979,7 @@ public class ModelRegistry {
         @param name the model name
         @param version_id the version ID, or NOTHING/"latest"
         @param artifact_name optional tokenizer artifact name; defaults to the
-            manifest tokenizer entry
+            manifest tokenizer entry, then to the first artifact with role \c "tokenizer"
 
         @return parsed tokenizer.json hash
 

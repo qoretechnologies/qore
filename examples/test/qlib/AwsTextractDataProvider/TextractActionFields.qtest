@@ -1,0 +1,54 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+%modern
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires ../../LiveProviderTest.qm
+%requires AwsTextractDataProvider
+%requires QUnit
+
+%exec-class TextractActionFieldsTest
+
+public class TextractActionFieldsTest inherits QUnit::Test {
+    constructor() : Test("TextractActionFieldsTest", "1.0") {
+        addTestCase("Separate text detection and structured document analysis", \legacy());
+        addTestCase("Exclude legacy actions and expose adapter dependencies and billing", \nativeActions());
+        set_return_value(main());
+    }
+
+    legacy() {
+        auto detect = AwsTextractSchema::getLegacyRequestType("detect-document-text").getFields();
+        assertTrue(detect.hasKey("document_bytes"));
+        assertFalse(detect.hasKey("feature_types"));
+        auto analyze = AwsTextractSchema::getLegacyRequestType("analyze-document").getFields();
+        assertTrue(analyze.hasKey("feature_types"));
+        assertTrue(analyze.hasKey("human_loop_config"));
+        assertTrue(analyze.hasKey("adapters_config"));
+        assertThrows("AWS-TEXTRACT-SCHEMA-ERROR", "unknown document action", sub () {
+            AwsTextractSchema::getLegacyRequestType("analyze-expense");
+        });
+    }
+
+    nativeActions() {
+        hash<auto> actions = {};
+        foreach auto action in (AwsTextractActions::getNativeActionInfoList()) {
+            assertFalse(actions.hasKey(action.action));
+            assertEq("/" + action.action, action.path);
+            actions{action.action} = action;
+        }
+        assertFalse(actions.hasKey("analyze-document"));
+        assertFalse(actions.hasKey("detect-document-text"));
+        assertEq("page", actions{"analyze-expense"}.billing.unit);
+        assertFalse(actions{"analyze-expense"}.mutates_state);
+        assertTrue(actions{"start-document-analysis"}.mutates_state);
+        assertEq("included", actions{"list-adapters"}.billing.model);
+        auto options = actions{"get-adapter-version"}.options;
+        assertEq("adapters", options.AdapterId.ref_data);
+        assertTrue(options.AdapterId.has_dependents);
+        assertEq(("refetch",), options.AdapterId.on_change);
+        assertEq(("AdapterId",), options.AdapterVersion.depends_on);
+        assertEq("adapter-versions", options.AdapterVersion.ref_data);
+    }
+}

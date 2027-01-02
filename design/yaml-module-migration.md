@@ -29,7 +29,7 @@ broken bundled module cannot turn its coverage into successful skips. REST
 schema imports directly select `YAML::ParseCoreSchema`; the public
 `yamlCoreSchemaSupported()` compatibility method always returns `True`.
 
-qore-test-base and Qorus remove YAML from external module build/bootstrap
+qore-test-base and downstream builds remove YAML from external module build/bootstrap
 lists, retain LibYAML development packages, and resolve documentation tags from
 Qore's documentation. Runtime load lists retain the name yaml. The two-pass
 external-module build remains necessary for other external dependencies.

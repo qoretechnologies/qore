@@ -54,6 +54,7 @@ class TypeRetirementManyScansTest inherits QUnit::Test {
         addTestCase("an old cycle and an old group are freed by later full scans", \oldOnesFreedInBurst());
         addTestCase("a value released in a pause frees its cycle in the next full scans", \blockerReleasedInPause());
         addTestCase("the time limit ends a pause", \pauseEndedByTime());
+        addTestCase("a pause ends when the number of retired declarations has doubled", \pauseEndedByGrowth());
         addTestCase("a scan that fails does not count for the full scans", \failedScanDoesNotCount());
         addTestCase("two threads that scan at the same time", \twoThreads());
         addTestCase("all are freed when nothing keeps them", \allFreedAtTheEnd());
@@ -309,6 +310,47 @@ class TypeRetirementManyScansTest inherits QUnit::Test {
             TypeRetirementManyScansTest::bound());
         assertEq(TypeRetirementManyScansTest::retired() / PauseRate, TypeRetirementManyScansTest::partial() - p);
         assertEq(before."timed scan bursts" + 1, TypeRetirementManyScansTest::info()."timed scan bursts");
+    }
+
+    #! retires \a n pairs of hashdecls of one deleted Program that name each other
+    private static retireCycles(int n, string label) {
+        string src = "%modern\n";
+        for (int i = 0; i < n; ++i) {
+            src += sprintf("hashdecl N%d { *list<hash<C%d>> children; }\nhashdecl C%d inherits N%d { int x = 1; }\n",
+                i, i, i, i);
+        }
+        TypeRetirementManyScansTest::load(src, label);
+    }
+
+    pauseEndedByGrowth() {
+        toPause();
+        hash<auto> before = TypeRetirementManyScansTest::info();
+        int f = TypeRetirementManyScansTest::full();
+        int n = TypeRetirementManyScansTest::retired();
+
+        # fewer than as many again: the pause goes on
+        int few = n / 4;
+        TypeRetirementManyScansTest::retireCycles(few, "growth-1");
+        assertEq(n + 2 * few, TypeRetirementManyScansTest::retired());
+        TypeRetirementManyScansTest::wait();
+        assertEq(f, TypeRetirementManyScansTest::full(), "still in the pause");
+
+        # twice as many as at the start of the pause: the next scan is full
+        TypeRetirementManyScansTest::retireCycles(few + 2, "growth-2");
+        assertGe(2 * n, TypeRetirementManyScansTest::retired());
+        int p = TypeRetirementManyScansTest::partial();
+        TypeRetirementManyScansTest::wait();
+        assertEq(f + 1, TypeRetirementManyScansTest::full(), "the pause has ended");
+        int count = 2 * (few + few + 2);
+        scansUntil(bool sub () {
+            return TypeRetirementManyScansTest::info()."freed declarations"
+                >= before."freed declarations" + count;
+        }, 2 * Burst);
+        assertEq(before."freed declarations" + count, TypeRetirementManyScansTest::info()."freed declarations",
+            "the full scans free the cycles");
+        assertEq(p, TypeRetirementManyScansTest::partial(), "without another pause");
+        assertEq(before."timed scan bursts", TypeRetirementManyScansTest::info()."timed scan bursts");
+        assertEq(n, TypeRetirementManyScansTest::retired());
     }
 
     failedScanDoesNotCount() {

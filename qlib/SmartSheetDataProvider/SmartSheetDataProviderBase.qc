@@ -180,7 +180,7 @@ public class SmartSheetDataProviderBase inherits DataProvider::AbstractDataProvi
         }
     }
 
-    #! Fetches all pages from a GET endpoint using offset-based pagination
+    #! Fetches all pages from a GET endpoint using page-based pagination
     /** @param path the API path
         @param result_key the key in the response containing the result list
         @param params optional query parameters
@@ -318,7 +318,7 @@ public class SmartSheetDataProviderBase inherits DataProvider::AbstractDataProvi
 
     #! Builds a query string from a hash of parameters
     static string buildQueryString(hash<auto> params) {
-        list<string> parts;
+        list<string> parts = ();
         foreach string key in (keys params) {
             auto val = params{key};
             if (exists val) {
@@ -504,7 +504,8 @@ public class SmartSheetDataProviderBase inherits DataProvider::AbstractDataProvi
     }
 
     private bool updateConnectionTokenImpl(hash<DataProvider::ConnectionTokenInfo> info) {
-        return rest ? rest.updateToken(info.token_type, info.token, info.refresh_token, info.token_expiry) : False;
+        return rest
+            ? rest.updateToken(info.token_type, info.token, info.refresh_token, info.token_expiry, True) : False;
     }
 }
 

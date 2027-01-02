@@ -1,0 +1,115 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+%modern
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+%requires ../../LiveProviderTest.qm
+%requires QoreLlmUtils
+%requires BedrockRestClient
+%exec-class BedrockModelBehaviorTest
+
+class BedrockModelBehaviorTest inherits QUnit::Test {
+    constructor() : Test("BedrockModelBehavior", "1.0") {
+        addTestCase("Normalize model and profile identifiers before matching capabilities", \models());
+        addTestCase("Keep model identifiers within a single Converse path segment", \paths());
+        addTestCase("Round trip reasoning text and opaque redacted content", \reasoning());
+        addTestCase("Choose output names and close nested schema objects without changing the source", \schemas());
+        addTestCase("Discard the preamble only when the structured tool starts and emit its JSON as text", \stream());
+        set_return_value(main());
+    }
+
+    models() {
+        string id = "US.Anthropic.Claude-Opus-4-7-v1:0";
+        string profile = "arn:aws:bedrock:us-east-1:123456789012:inference-profile/" + id;
+        assertEq(id.lwr(), BedrockLlmProvider::capabilityModelId(profile));
+        assertEq("claude-opus-4-7", BedrockLlmProvider::claudeModelId(profile));
+        assertTrue(BedrockLlmProvider::rejectsTemperature(profile));
+        assertTrue(BedrockLlmProvider::supportsNativeStructuredOutput(profile));
+        string other = "arn:aws:bedrock:us-east-1:123456789012:custom-model/" + id;
+        assertEq(other.lwr(), BedrockLlmProvider::capabilityModelId(other));
+        assertEq(NOTHING, BedrockLlmProvider::claudeModelId(other));
+        assertFalse(BedrockLlmProvider::supportsNativeStructuredOutput(other));
+        assertFalse(BedrockLlmProvider::rejectsTemperature("vendor.other"));
+        assertFalse(BedrockLlmProvider::rejectsTemperature("anthropic.claude-sonnet-4-6"));
+        assertTrue(BedrockLlmProvider::rejectsTemperature("anthropic.claude-sonnet-5"));
+        assertTrue(BedrockLlmProvider::rejectsTemperature("anthropic.claude-mythos-preview"));
+    }
+
+    paths() {
+        assertEq("/model/demo/converse", BedrockRestClientIo::conversePath("demo"));
+        assertEq("/model/a%2Fb%3Ac%20d/converse", BedrockRestClientIo::conversePath("a/b:c d"));
+    }
+
+    reasoning() {
+        hash<auto> text = {"type": "thinking", "thinking": "draft"};
+        hash<auto> hidden = {"type": "redacted_thinking", "data": "opaque"};
+        assertEq({"reasoningContent": {"reasoningText": {"text": "draft"}}},
+            BedrockLlmProvider::toConverseReasoning(text));
+        assertEq({"reasoningContent": {"redactedContent": "opaque"}},
+            BedrockLlmProvider::toConverseReasoning(hidden));
+        foreach hash<auto> block in (text, hidden) {
+            hash<auto> raw = BedrockLlmProvider::toConverseReasoning(block);
+            assertEq(block, BedrockLlmProvider::fromConverseReasoning(raw.reasoningContent));
+        }
+        assertEq(NOTHING, BedrockLlmProvider::fromConverseReasoning(NOTHING));
+        assertEq(NOTHING, BedrockLlmProvider::fromConverseReasoning({"reasoningText": "invalid"}));
+        assertEq(NOTHING, BedrockLlmProvider::toConverseReasoning("text"));
+        assertEq(NOTHING, BedrockLlmProvider::toConverseReasoning({"type": "redacted_thinking"}));
+    }
+
+    schemas() {
+        assertEq("Result_1", BedrockLlmProvider::getStructuredOutputName({"title": "Result_1", "name": "b"}));
+        assertEq("result-v2", BedrockLlmProvider::getStructuredOutputName({"name": "result-v2"}));
+        assertEq("structured_output", BedrockLlmProvider::getStructuredOutputName({"title": "bad name"}));
+        assertEq("structured_output", BedrockLlmProvider::getStructuredOutputName({}));
+        string model = "anthropic.claude-sonnet-4-6";
+        hash<auto> child = {"type": "object", "properties": {"n": {"type": "integer"}}, "required": ("n",)};
+        hash<auto> schema = {"type": "object", "properties": {"row": child}, "required": ("row",)};
+        hash<auto> closed = BedrockLlmProvider::getNativeStructuredOutputSchema(model, schema);
+        assertEq(False, closed.additionalProperties);
+        assertEq(False, closed.properties.row.additionalProperties);
+        assertEq("integer", closed.properties.row.properties.n.type);
+        assertFalse(schema.properties.row.hasKey("additionalProperties"));
+        assertEq(NOTHING, BedrockLlmProvider::getNativeStructuredOutputSchema("other", schema));
+        assertEq(NOTHING, BedrockLlmProvider::getNativeStructuredOutputSchema(model,
+            {"$ref": "other.json"}));
+    }
+
+    stream() {
+        hash<auto!> state;
+        hash<QoreLlmUtils::ChatStreamEvent> pre = <QoreLlmUtils::ChatStreamEvent>{"raw": {"contentBlockDelta": {
+            "contentBlockIndex": 0, "delta": {"text": "intro"}}}, "delta": "intro"};
+        hash<QoreLlmUtils::ChatStreamEvent> stop = <QoreLlmUtils::ChatStreamEvent>{
+            "raw": {"messageStop": {"stopReason": "tool_use"}},
+        };
+        assertEq((), BedrockLlmProvider::streamStructuredOutput("result", \state, pre));
+        assertEq((pre, stop), BedrockLlmProvider::streamStructuredOutput("result", \state, stop));
+        assertFalse(state.hasKey("held"));
+        assertEq((), BedrockLlmProvider::streamStructuredOutput("result", \state, pre));
+        hash<QoreLlmUtils::ChatStreamEvent> start = <QoreLlmUtils::ChatStreamEvent>{"raw": {"contentBlockStart": {
+            "contentBlockIndex": 1, "start": {"toolUse": {"name": "result"}}}}};
+        assertEq((), BedrockLlmProvider::streamStructuredOutput("result", \state, start));
+        hash<QoreLlmUtils::ChatStreamEvent> part = <QoreLlmUtils::ChatStreamEvent>{"raw": {"contentBlockDelta": {
+            "contentBlockIndex": 1, "delta": {"toolUse": {"input": "{}"}}}}};
+        list<hash<QoreLlmUtils::ChatStreamEvent>> out
+            = BedrockLlmProvider::streamStructuredOutput("result", \state, part);
+        assertEq(1, out.size());
+        assertEq("{}", out[0].delta);
+        assertEq({"contentBlockIndex": 1, "delta": {"text": "{}"}}, out[0].raw.contentBlockDelta);
+        out = BedrockLlmProvider::streamStructuredOutput("result", \state, stop);
+        assertEq(1, out.size());
+        assertEq("end_turn", out[0].raw.messageStop.stopReason);
+        assertEq("tool_use", stop.raw.messageStop.stopReason);
+
+        # An ordinary tool still requires the caller to handle a tool-use stop.
+        hash<QoreLlmUtils::ChatStreamEvent> other = <QoreLlmUtils::ChatStreamEvent>{"raw": {"contentBlockStart": {
+            "contentBlockIndex": 2, "start": {"toolUse": {"name": "lookup"}}}}};
+        state = {};
+        assertEq((other,), BedrockLlmProvider::streamStructuredOutput("result", \state, other));
+        assertEq((), BedrockLlmProvider::streamStructuredOutput("result", \state, start));
+        assertEq((pre,), BedrockLlmProvider::streamStructuredOutput("result", \state, pre));
+        assertEq((stop,), BedrockLlmProvider::streamStructuredOutput("result", \state, stop));
+    }
+}

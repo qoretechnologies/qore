@@ -51,6 +51,15 @@
 #include "qore/QoreSSLPrivateKey.h"
 #include "qore/intern/QoreObjectIntern.h"
 
+#include <sys/types.h>
+#if !defined(_Q_WINDOWS)
+#include <sys/socket.h>
+#include <unistd.h>
+#endif
+#if defined(__APPLE__)
+#include <sys/ucred.h>
+#include <sys/un.h>
+#endif
 #include <cerrno>
 #include <atomic>
 #include <cstdlib>
@@ -1051,7 +1060,7 @@ static QoreValue socket_exec_recv_value(QoreObject* self, QoreSocketObject* s, i
             return QoreValue();
         }
         // exactly this size is received, and it is the I/O thread that allocates it
-        if (qore_sb_check_alloc(static_cast<size_t>(size), xsink, to_string ? "Socket::recv()"
+        if (qore_sb_check_large_alloc(static_cast<size_t>(size), xsink, to_string ? "Socket::recv()"
                 : "Socket::recvBinary()")) {
             s->deref(xsink);
             return QoreValue();
@@ -2017,6 +2026,130 @@ int qore_socket_get_data_body_node(const QoreValue& body, ValueHolder& holder, c
     return -1;
 }
 
+// the credentials of the other end of a local socket, see Socket::getPeerCredentials(); -1: not given by the system
+struct SocketPeerCredentials {
+    int64 pid = -1;
+    int64 uid = -1;
+    int64 gid = -1;
+};
+
+#if defined(__linux__) || defined(__APPLE__) || defined(__FreeBSD__) || defined(__NetBSD__) || defined(__OpenBSD__) \
+    || defined(__DragonFly__)
+#define QORE_HAVE_PEER_CREDENTIALS 1
+
+// returns 0 for OK, -1 with errno set for an error
+static int socket_read_peer_credentials(int fd, SocketPeerCredentials& cred) {
+#if defined(__linux__)
+    // SO_PEERCRED gives the values of the process itself for a listening socket, and no error for an unconnected one
+    struct sockaddr_storage addr;
+    socklen_t len = sizeof addr;
+    if (getpeername(fd, reinterpret_cast<struct sockaddr*>(&addr), &len)) {
+        return -1;
+    }
+    struct ucred uc;
+    len = sizeof uc;
+    if (getsockopt(fd, SOL_SOCKET, SO_PEERCRED, &uc, &len)) {
+        return -1;
+    }
+    if (uc.uid == static_cast<uid_t>(-1)) {
+        // nothing was recorded for the connection
+        errno = ENOTCONN;
+        return -1;
+    }
+    // 0: the process is in a PID namespace that this process cannot see
+    if (uc.pid > 0) {
+        cred.pid = uc.pid;
+    }
+    cred.uid = uc.uid;
+    if (uc.gid != static_cast<gid_t>(-1)) {
+        cred.gid = uc.gid;
+    }
+#elif defined(__APPLE__)
+    struct xucred xc;
+    socklen_t len = sizeof xc;
+    if (getsockopt(fd, SOL_LOCAL, LOCAL_PEERCRED, &xc, &len)) {
+        return -1;
+    }
+    if (xc.cr_version != XUCRED_VERSION) {
+        errno = EINVAL;
+        return -1;
+    }
+    cred.uid = xc.cr_uid;
+    if (xc.cr_ngroups > 0) {
+        cred.gid = xc.cr_groups[0];
+    }
+    // fails once the other end is closed, when the user and group IDs are still there
+    pid_t pid = 0;
+    len = sizeof pid;
+    if (!getsockopt(fd, SOL_LOCAL, LOCAL_PEERPID, &pid, &len) && pid > 0) {
+        cred.pid = pid;
+    }
+#else
+    uid_t uid;
+    gid_t gid;
+    if (getpeereid(fd, &uid, &gid)) {
+        return -1;
+    }
+    cred.uid = uid;
+    cred.gid = gid;
+#endif
+    return 0;
+}
+#endif
+
+static QoreHashNode* socket_get_peer_credentials([[maybe_unused]] QoreSocketObject* s, ExceptionSink* xsink) {
+#ifdef QORE_HAVE_PEER_CREDENTIALS
+    SocketPeerCredentials cred;
+    {
+        my_socket_priv* priv = my_socket_priv::getPriv(*s);
+        // the descriptor is not closed while the lock is held
+        AutoLocker al(priv->m);
+        if (priv->checkValid(xsink)) {
+            return nullptr;
+        }
+        const int fd = qore_socket_private::get(*priv->socket)->sock;
+        if (fd == QORE_INVALID_SOCKET) {
+            se_not_open("Socket", "getPeerCredentials", xsink);
+            return nullptr;
+        }
+        struct sockaddr_storage addr;
+        socklen_t len = sizeof addr;
+        if (getsockname(fd, reinterpret_cast<struct sockaddr*>(&addr), &len)) {
+            qore_socket_error(xsink, "SOCKET-GETPEERCREDENTIALS-ERROR", "error in getsockname()");
+            return nullptr;
+        }
+        if (addr.ss_family != AF_UNIX) {
+            xsink->raiseException("SOCKET-GETPEERCREDENTIALS-ERROR", "Socket::getPeerCredentials() needs a connected "
+                "local (UNIX domain) socket; this socket has another address family");
+            return nullptr;
+        }
+        if (socket_read_peer_credentials(fd, cred)) {
+            qore_socket_error(xsink, "SOCKET-GETPEERCREDENTIALS-ERROR",
+                "cannot get the credentials of the other end of the socket");
+            return nullptr;
+        }
+    }
+    ReferenceHolder<QoreHashNode> h(new QoreHashNode(hashdeclPeerCredentialsInfo, xsink), xsink);
+    if (*xsink) {
+        return nullptr;
+    }
+    qore_hash_private* ph = qore_hash_private::get(**h);
+    if (cred.pid >= 0) {
+        ph->setKeyValueIntern("pid", cred.pid);
+    }
+    if (cred.uid >= 0) {
+        ph->setKeyValueIntern("uid", cred.uid);
+    }
+    if (cred.gid >= 0) {
+        ph->setKeyValueIntern("gid", cred.gid);
+    }
+    return h.release();
+#else
+    xsink->raiseException("MISSING-FEATURE-ERROR", "Socket::getPeerCredentials() is not supported on this platform");
+    return nullptr;
+#endif
+}
+
 //! Server-sent event hash
 /**
 */
@@ -2181,6 +2314,23 @@ hashdecl Qore::LingeringCloseInfo {
 
     //! True if the socket was closed because the maximum number of bytes to discard was reached
     bool max_discard_reached = False;
+}
+
+//! The credentials of the process at the other end of a local socket
+/** Returned by @ref Qore::Socket::getPeerCredentials() "Socket::getPeerCredentials()", which tells which process the
+    values are those of.  A value that the system does not give is @ref nothing.
+
+    @since %Qore 3.0
+*/
+hashdecl Qore::PeerCredentialsInfo {
+    //! The process ID
+    *int pid;
+
+    //! The effective user ID
+    *int uid;
+
+    //! The effective group ID
+    *int gid;
 }
 
 /** @defgroup socket_poll_constants Socket Poll Constants
@@ -3020,6 +3170,76 @@ static Socket Socket::forHttpClientHandshake(*SSLCertificate[QoreSSLCertificate]
     priv->http_handshake_cert = certificate.release();
     priv->http_handshake_key = private_key.release();
     return new QoreObject(QC_SOCKET, getProgram(), sock.release());
+}
+
+//! Creates two connected sockets that talk to each other, without a listening socket, a port or a file system path
+/** Both sockets are connected \c AF_UNIX stream sockets (see @ref Qore::AF_UNIX "AF_UNIX") made with the system call
+    \c socketpair(2); each one is a fully featured Socket object: timeouts, events, Socket::close(), non-blocking and
+    interruptible I/O work as for a connected socket, and either one can negotiate a TLS/SSL session with
+    Socket::upgradeClientToSSL() on one end and Socket::upgradeServerToSSL() on the other, which lets two endpoints in
+    the same process run a real TLS handshake against each other.  Data written to one socket is read from the other;
+    when one socket is closed, the other reads the data still in transit and then end of file (Socket::recv() with no
+    size returns an empty value; a read of a positive size raises \c SOCKET-CLOSED).
+
+    The sockets are close-on-exec, so a program that the process starts does not inherit them.  Both have the default
+    character encoding.  The sockets have no address of their own: Socket::getSocketInfo() and Socket::getPeerInfo()
+    of either one report the family \c AF_UNIX and the address \c "<anonymous unix socket>".
+
+    @par Example:
+    @code{.py}
+list<Socket> pair = Socket::socketpair();
+Socket client = pair[0];
+Socket server = pair[1];
+client.send("hello");
+assert(server.recv(5) == "hello");
+    @endcode
+
+    @return a list of the two connected Socket objects
+
+    @throw SOCKET-SOCKETPAIR-ERROR the system could not create the socket pair (ex: the process has no more file descriptors available); the error text has the system error message
+
+    @note The class is in the network functional domain (\c QDOM_NETWORK) like every method of the class, although the pair opens no network connection and reaches no file system path: code that is not allowed to use the \c NETWORK domain (see @ref Qore::Program::setParseOptions "Program::setParseOptions()") cannot call this method, and no socket pair can be made inside such a sandbox. Because nothing outside the process is reached, no @ref Qore::SandboxManager "SandboxManager" network address policy check is applied, so a policy that denies all network addresses still allows creating a socket pair. Each call consumes two operating system file descriptors.
+
+    @note UNIX domain sockets are not available on native Windows ports: there the method always throws \c SOCKET-SOCKETPAIR-ERROR
+
+    @since %Qore 3.0
+*/
+static list<Socket> Socket::socketpair() {
+    int fds[2];
+    if (qore_socketpair_cloexec_nonblock(fds)) {
+        xsink->raiseErrnoException("SOCKET-SOCKETPAIR-ERROR", errno, "cannot create a socket pair");
+        return QoreValue();
+    }
+    // the library owns each descriptor from the call of createConnected() on (it closes it if it throws), and a
+    // holder owns each socket object until the list has taken its Socket object
+    ReferenceHolder<QoreSocketObject> so0(xsink), so1(xsink);
+    ReferenceHolder<QoreSocketObject>* so[2] = {&so0, &so1};
+    try {
+        for (int i = 0; i < 2; ++i) {
+            int fd = fds[i];
+            fds[i] = -1;
+            so[i]->getRef() = qore_socket_object_private::createConnected(fd, AF_UNIX, SOCK_STREAM, 0);
+        }
+    } catch (...) {
+        // an end that was not given to the library yet is closed here
+        for (int i = 0; i < 2; ++i) {
+            if (fds[i] >= 0) {
+                ::close(fds[i]);
+            }
+        }
+        throw;
+    }
+    ReferenceHolder<QoreListNode> rv(new QoreListNode(QC_SOCKET->getTypeInfo()), xsink);
+    for (int i = 0; i < 2; ++i) {
+        // the Socket object takes the socket object when it is created, and the list takes the Socket object when
+        // it is pushed; each holder keeps what it owns until then
+        ReferenceHolder<QoreObject> obj(new QoreObject(QC_SOCKET, getProgram(), **so[i]), xsink);
+        // the Socket object owns the socket object now
+        so[i]->getRef() = nullptr;
+        // the list owns the Socket object whatever the outcome of the push (a failed push releases it)
+        rv->push(obj.release(), xsink);
+    }
+    return rv.release();
 }
 
 //! Creates a new Socket object, not based on the source being copied
@@ -8347,6 +8567,55 @@ hash<auto> h = sock.getPeerInfo();
 */
 hash<auto> Socket::getPeerInfo(bool host_lookup = True) [guard=none; flags=NAMED_ARGS] {
     return s->getPeerInfo(xsink, host_lookup);
+}
+
+//! Returns the credentials of the process at the other end of a connected local (UNIX domain) socket
+/** The system records the user and group IDs when the connection is made, and they do not change later: on the socket
+    of an accepted connection they are the effective IDs that the client had when it connected, also after it has ended
+    and when another process uses its end of the connection.
+
+    The process ID depends on the system:
+    |!System|!Process ID|!After the other end is closed
+    |Linux|the process that connected; recorded with the user and group IDs, it does not change|the same process ID
+    |macOS|the process that used the other end last: the one that connected, until another process that inherited or \
+        received its descriptor sends or receives data with it|@ref nothing
+    |others|@ref nothing|@ref nothing
+
+    On Linux, the process ID is also @ref nothing if the process is in a PID namespace that the caller cannot see, as
+    with a client in another container.
+
+    @par Example:
+    @code{.py}
+Socket client = listener.accept();
+hash<PeerCredentialsInfo> peer = client.getPeerCredentials();
+if (peer.uid != geteuid()) {
+    throw "ACCESS-ERROR", sprintf("user %d is not allowed to connect", peer.uid);
+}
+    @endcode
+
+    @return the credentials
+
+    @throw SOCKET-NOT-OPEN the socket is not open
+    @throw SOCKET-GETPEERCREDENTIALS-ERROR the socket is not a local socket or is not connected, or the system could
+    not give the credentials
+    @throw MISSING-FEATURE-ERROR the system does not give the credentials of the other end of a local socket
+
+    @note
+    - Decide access with the user ID.  The process ID tells which process to look at, but it is no proof of identity:
+      the process can have ended, and the system can have given its number to another one.  A program that needs it
+      should call this method directly after it accepts the connection, before it reads any data.
+    - On the client's side of a connection, the values are those of the server: on Linux, of the process that called
+      @ref Qore::Socket::listen() "Socket::listen()", with the IDs that it had then.
+    - The socket of an @ref Qore::HTTPClient "HTTPClient" object is not available with this method.
+
+    @see
+    - @ref Qore::Socket::getPeerInfo() "Socket::getPeerInfo()" for the address of the other end
+    - @ref Qore::geteuid() "geteuid()" and @ref Qore::getpid() "getpid()"
+
+    @since %Qore 3.0
+*/
+hash<PeerCredentialsInfo> Socket::getPeerCredentials() [dom=EXTERNAL_INFO] {
+    return socket_get_peer_credentials(s, xsink);
 }
 
 //! Returns information about the local socket as a hash

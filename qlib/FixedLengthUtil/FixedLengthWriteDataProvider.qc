@@ -74,7 +74,7 @@ public class FixedLengthWriteDataProvider inherits DataProvider::AbstractDataPro
                 "type": AbstractDataProviderType::get(StringType),
                 "desc": "The path to the fixed-length data; mutually exclusive with \"stream\"; the output location "
                     "is handled by a call to [FileLocationHandler::getOutputStreamForLocation()]("
-                    "https://qoretechnologies.com/manual/qorus/current/qore/modules/FileLocationHandler/html/"
+                    "https://docs.qore.org/3.0/qore/modules/FileLocationHandler/html/"
                     "class_file_location_handler_1_1_file_location_handler.html#a9d1ca411ea23126280b9d2e4b4b3ede9",
                 "exclusive_with": ("stream",),
             },
@@ -97,7 +97,7 @@ public class FixedLengthWriteDataProvider inherits DataProvider::AbstractDataPro
                 "short_desc": "The default mask for date value output formatting",
                 "type": AbstractDataProviderType::get(StringType),
                 "desc": "The default mask for `date` value output formatting; see "
-                    "[Date Formatting Codes](https://qoretechnologies.com/manual/qorus/current/qore/lang/html/"
+                    "[Date Formatting Codes](https://docs.qore.org/3.0/qore/lang/html/"
                     "group__date__and__time__functions.html#date_formatting) for more information",
                 "example_value": "YYYY-MM-DD HH:mm:SS.xx",
             },

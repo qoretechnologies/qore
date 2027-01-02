@@ -18,7 +18,7 @@
 # The IR function of each on_block_exit handler was named from a process-wide counter, and the IR serialized into an
 # object carries that name: a handler was numbered after the count of handlers the process had lowered before it, so
 # the objects of a batch differed between a serial compile and a parallel one, and between two parallel compiles (7 of
-# 262 objects of a Qorus batch).  A handler is now numbered within the function it belongs to.
+# 262 objects of an application batch).  A handler is now numbered within the function it belongs to.
 #
 # The test compiles units with many on_exit, on_error and on_success handlers serially, with 4 workers, and with 4
 # workers again, and requires every object to be byte-identical across the three compiles.

@@ -30,8 +30,8 @@
 # strict argument handling
 # enable all warnings
 
-%requires(reexport) DataProvider >= 3.76
-%requires RestClientIo >= 1.43
+%requires(reexport) DataProvider >= 3.81
+%requires RestClientIo >= 1.49
 %requires Logger >= 1.7
 %requires(reexport) LinearRestClient
 # masks the request and response data in debug output
@@ -817,7 +817,7 @@ module LinearDataProvider {
     - Teams (read, search)
     - Projects (create, read, update, archive, search)
     - Cycles/Sprints (create, read, update, archive, search)
-    - Labels (create, read, update, archive, search)
+    - Labels (create, read, update, delete, search)
     - Comments (create, read, update, delete)
 
     To use this module, use \c "%requires LinearDataProvider" in your code.

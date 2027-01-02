@@ -514,8 +514,7 @@ public class DbDataProviderBase inherits AbstractDataProvider {
             return lookup(ds_string);
         }
         # a connection string opens a connection of its own: code restricted from the DATABASE domain uses only the
-        # datasources that the host provides, also through other module code, a closure or a callback (qorus#856,
-        # qore#6257)
+        # datasources that the host provides, also through other module code, a closure or a callback (qore#6257)
         if (SandboxManager::isCallerRestricted(DOM_DATABASE)) {
             throw "PERMISSION-DENIED", "code that is restricted from the DATABASE domain cannot open a database "
                 "connection from a connection string or configuration; use a datasource that the host provides";

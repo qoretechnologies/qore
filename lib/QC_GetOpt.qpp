@@ -693,7 +693,7 @@ static hash<auto> GetOpt::parse(hash<auto> options, reference<list<string>> argu
     return g->parse(l, true, xsink);
 }
 
-//! Parses the given options and returns a hash of the parsed options and throws and exception if there are any errors
+//! Returns the parsed options as a hash and throws an exception on a parsing error
 /** @par Example:
     @code{.py}
 const Opts = {

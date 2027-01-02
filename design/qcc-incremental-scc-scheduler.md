@@ -1839,7 +1839,7 @@ epoch rather than removed when a run that published nothing found none (qore#772
 
 ## Tests
 
-- `examples/test/ir/AOTSccGeneration.qtest` — decomposition and generation identity,
+- `examples/test/ir/AOTSccGeneration-*.qtest` — decomposition and generation identity,
   including that a generation follows a predecessor's declaration contract and not its
   compile contract, that a consumer watches only the body-contract rows it baked, that
   `--scc-convex-set` leaves out what a preloaded object stands between (and keeps the
@@ -1874,7 +1874,7 @@ epoch rather than removed when a run that published nothing found none (qore#772
   the next pass, a preload failure on the default path falling back to the group's
   parse, and a preload closing over load requirements transitively without them becoming
   ordering edges
-- `examples/test/ir/AOTSymbolIndex.qtest` — the symbol index and the source-symbol
+- `examples/test/ir/AOTSymbolIndex-*.qtest` — the symbol index and the source-symbol
   manifest, including a subset parse resolving a provider it compiles itself
 - `examples/test/ir/AOTQoLock.qtest` — the lock helper: status passthrough (including the
   75/76 the build acts on), the observed contention flag, that two holders do not overlap,

@@ -210,16 +210,17 @@ public class SimpleAgentStrategy inherits AbstractAgentStrategy {
     #! Streaming variant of @ref execute() that surfaces per-chunk events
     /** Mirrors the @ref execute() loop but uses
         @ref AbstractAgentStrategy::callChatStream() so each LLM iteration
-        emits its content deltas, tool-call deltas, and per-iteration
-        terminal event to @a on_event in real time.  Terminal \c done
-        events from intermediate iterations are SUPPRESSED so the
-        caller's wire-level SSE stream sees a continuous conversation
+        emits its content deltas and tool-call deltas to @a on_event in real
+        time.  Terminal \c done events from upstream iterations are SUPPRESSED
+        so the caller's wire-level SSE stream sees a continuous conversation
         across tool dispatches — a single terminal \c done is emitted
         after the loop exits.
 
-        Tool-dispatch progress is surfaced via the @ref AgentEvent
-        callback (\c tool_dispatched / \c tool_completed) so clients
-        can render dispatch indicators between LLM bursts.
+        During sequential tool dispatch, tool-dispatch progress is surfaced
+        via the @ref AgentEvent callback (\c tool_dispatched / \c tool_completed
+        / \c error) so clients can render dispatch indicators between LLM
+        bursts (not emitted when \c parallel_dispatch runs multiple tools
+        concurrently).
 
         @param ctx the agent context
         @param on_event called once per @ref QoreLlmUtils::ChatStreamEvent reaching the
@@ -449,19 +450,43 @@ audit.recordTurn(res);
     private list<hash<auto>> dispatchTools(hash<AgentContext> ctx,
             list<hash<QoreLlmUtils::ChatToolCall>> tool_calls) {
         if (parallel_dispatcher && tool_calls.size() > 1 && ctx.tool_dispatch) {
-            # Build dispatch list
+            # Build dispatch list and emit tool_dispatched events matching sequential mode
             list<hash<auto>> tc_list = ();
             foreach hash<QoreLlmUtils::ChatToolCall> tc in (tool_calls) {
+                emitEvent(<AgentEvent>{
+                    "event_type": "tool_dispatched",
+                    "strategy": "simple",
+                    "tool_name": tc.name,
+                    "tool_args": tc.arguments,
+                    "timestamp": now_us(),
+                });
                 push tc_list, {"name": tc.name, "args": tc.arguments ?? {}};
             }
             list<hash<auto>> results =
                 parallel_dispatcher.dispatchToolsParallel(tc_list, ctx.tool_dispatch);
 
-            # Add tool call IDs and reasoning signatures to results
+            # Add tool call IDs and reasoning signatures, and emit completion/error events
             for (int i = 0; i < results.size(); ++i) {
                 results[i].id = tool_calls[i].id;
                 if (tool_calls[i].thought_signature.val()) {
                     results[i].thought_signature = tool_calls[i].thought_signature;
+                }
+                if (results[i].error.val()) {
+                    emitEvent(<AgentEvent>{
+                        "event_type": "error",
+                        "strategy": "simple",
+                        "tool_name": results[i].name,
+                        "error": results[i].error,
+                        "timestamp": now_us(),
+                    });
+                } else {
+                    emitEvent(<AgentEvent>{
+                        "event_type": "tool_completed",
+                        "strategy": "simple",
+                        "tool_name": results[i].name,
+                        "tool_result": results[i].result,
+                        "timestamp": now_us(),
+                    });
                 }
             }
             return results;

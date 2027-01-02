@@ -23,7 +23,7 @@
 
 #! contains all public definitions in the FtpClientDataProvider module
 public namespace FtpClientDataProvider {
-#! Data type for FTP client get file request calls
+#! Data type for FTP client move file request calls
 public class FtpClientMoveRequestDataType inherits HashDataType {
     private {
         #! Field descriptions

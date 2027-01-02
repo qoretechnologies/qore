@@ -1,0 +1,63 @@
+#!/usr/bin/env qore
+# SPDX-License-Identifier: MIT
+# test-exec-mode: children - the example tests each run in AST and IR child interpreters
+
+%requires FsUtil
+%requires ../ExecModeHarness.qm
+%requires ./CMakeBuildHelpersTestBase.qm
+%exec-class ContributorModules
+
+class ContributorModules inherits CMakeBuildHelpersTestBase::CMakeBuildTest {
+    private { string examples = realpath(get_script_dir() + "/../../modules"); }
+
+    constructor() : CMakeBuildTest("ContributorModules", "1.0", \ARGV) {
+        addTestCase("Qore module", \userModule());
+        addTestCase("Installed native and mixed modules", \nativeModules());
+        set_return_value(main());
+    }
+
+    # The first case needs only the interpreter. Check the SDK in the second case.
+    setUp() {
+    }
+
+    userModule() {
+        checkExample("user/clock.qtest");
+    }
+
+    nativeModules() {
+        if (!cmake || !qore_dir) {
+            testSkip("CMake or the matching Qore SDK (QoreConfig.cmake) is unavailable");
+        }
+        if (!trim(backquote("command -v \"${CXX%% *}\" || command -v c++ || command -v g++ || command -v clang++"))) {
+            testSkip("no C++ compiler found in PATH");
+        }
+        CMakeBuildTest::setUp();
+        TmpDir tmp("qore-contributor-modules-", NOTHING, cmakeTmpBase());
+        string build = shellQuote(tmp.path + "/build");
+        string stage = tmp.path + "/stage";
+        buildStep(sprintf("%s -S %s -B %s -DQore_DIR=%s -DQORE_MODULE_DIR=lib/qore-modules",
+            shellQuote(cmake), shellQuote(examples + "/native"), build, shellQuote(qore_dir)));
+        buildStep(sprintf("%s --build %s", shellQuote(cmake), build));
+        buildStep(sprintf("DESTDIR=%s %s --install %s --prefix /example", shellQuote(stage), shellQuote(cmake), build));
+        string modules = stage + "/example/lib/qore-modules";
+        assertTrue(!!glob(modules + "/minuteoverlap-api-*.qmod"));
+        checkExample("native/overlap.qtest", modules);
+        checkExample("mixed/office.qtest", modules);
+    }
+
+    private buildStep(string command) {
+        int rc;
+        string output = backquote(command + " 2>&1", \rc);
+        assertEq(0, rc, command + "\n" + output);
+    }
+
+    private checkExample(string path, *string modules) {
+        string prefix = modules ? "QORE_MODULE_DIR=" + shellQuote(modules) + "${QORE_MODULE_DIR:+:\"$QORE_MODULE_DIR\"} " : "";
+        foreach string mode in ("ast", "ir") {
+            string cmd = sprintf("%s%s --enable-debug --exec-mode=%s %s", prefix, shellQuote(qore_bin),
+                mode, shellQuote(examples + "/" + path));
+            string output = ExecModeHarness::run_stdout(cmd);
+            assertTrue(output.find("1 succeeded") >= 0, cmd + "\n" + output);
+        }
+    }
+}

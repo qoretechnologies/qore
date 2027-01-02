@@ -43,8 +43,9 @@ public namespace QoreRagUtils {
     @par Laziness
 
     The underlying ONNX model is instantiated on first use; construction is
-    cheap and validation of the model file is deferred until the first
-    @ref encode() / @ref encodeBatch() call.
+    cheap and validation of the model file is deferred until the first call
+    that requires the model (@ref encode(), @ref encodeBatch(),
+    @ref getDimension(), or @ref getContentIdentity()).
 */
 public class LocalOnnxEmbedder inherits AbstractEmbedder, HttpClientIo::AbstractOwnedObjects {
     private {

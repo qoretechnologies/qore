@@ -1,0 +1,92 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+%modern
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+
+%try-module mongodb
+%define MissingDependency
+%endtry
+
+%ifdef MissingDependency
+%exec-class MissingModuleTest
+
+class MissingModuleTest inherits QUnit::Test {
+    constructor() : Test("MongoFieldTranslation", "1.0") {
+        addTestCase("mongodb unavailable", sub () { testSkip("requires mongodb"); });
+        set_return_value(main());
+    }
+}
+%else
+%requires MongoDbDataProvider
+%requires QoreRagUtils
+
+%exec-class MongoFieldTranslationTest
+
+class MongoFieldTranslationTest inherits QUnit::Test {
+    constructor() : Test("MongoFieldTranslation", "1.0") {
+        addTestCase("top-level fields and paths", \fieldsTest());
+        addTestCase("literal comparison types", \literalTest());
+        addTestCase("translate supported expressions without partial pushdown", \translationTest());
+        addTestCase("payload field prefix", \payloadTest());
+        set_return_value(main());
+    }
+
+    fieldsTest() {
+        assertTrue(MongoDbCollectionDataProvider::isPushableMongoField("title"));
+        foreach string field in (("", "a.b", "$name", "a\0b")) {
+            assertFalse(MongoDbCollectionDataProvider::isPushableMongoField(field));
+        }
+        assertEq("title", MongoDbCollectionDataProvider::resolvePushableMongoField(
+            <DataProviderFieldReference>{"field": "title"}));
+        assertEq(NOTHING, MongoDbCollectionDataProvider::resolvePushableMongoField(
+            <DataProviderFieldReference>{"field": "title", "field_path": ("a", "b")}));
+        assertEq("label", MongoDbCollectionDataProvider::resolvePushableMongoField(
+            <DataProviderFieldReference>{"field": "title", "field_path": ("label",)}));
+    }
+
+    literalTest() {
+        code bson = \MongoDbCollectionDataProvider::mongoLiteralBsonType();
+        assertEq("bool", bson(False, False));
+        assertEq("string", bson("x", True));
+        assertEq(NOTHING, bson("x", False));
+        assertEq("date", bson(2026-03-01, False));
+        assertEq("number", bson(9007199254740992, False));
+        assertEq("number", bson(-9007199254740992, False));
+        foreach auto v in ((9007199254740993, -9007199254740993, 1.5, 3n, NULL, (1, 2))) {
+            assertEq(NOTHING, bson(v, True));
+        }
+    }
+
+    translationTest() {
+        bool text = False;
+        hash<DataProviderFieldReference> ref = <DataProviderFieldReference>{"field": "name"};
+        hash<DataProviderExpression> eq = <DataProviderExpression>{"exp": DP_SEARCH_OP_EQ, "args": (ref, "Ada")};
+        assertEq(NOTHING, MongoDbCollectionDataProvider::translateDpqlToMongo(eq, False, \text));
+        assertFalse(text);
+        assertEq({"name": {"$eq": "Ada", "$type": "string", "$not": {"$type": "array"}}},
+            MongoDbCollectionDataProvider::translateDpqlToMongo(eq, True, \text));
+        assertTrue(text);
+        hash<DataProviderExpression> present = <DataProviderExpression>{"exp": DP_OP_EXISTS, "args": (ref,)};
+        hash<DataProviderExpression> both = <DataProviderExpression>{"exp": DP_OP_AND, "args": (present, eq)};
+        assertEq(NOTHING, MongoDbCollectionDataProvider::translateDpqlToMongo(both, False, \text));
+        auto filter = MongoDbCollectionDataProvider::translateDpqlToMongo(both, True, \text);
+        assertEq({"name": {"$exists": True}}, filter."$and"[0]);
+        assertEq("Ada", filter."$and"[1].name."$eq");
+    }
+
+    payloadTest() {
+        # Only the path builder is exercised. No database or collection is opened.
+        QoreRagUtils::MongoAtlasVectorStore store(<QoreRagUtils::VectorStoreConfig>{
+            "url": "offline", "collection": "books",
+            "options": {"database": "catalog", "index_name": "title", "payload_field": "metadata"},
+        });
+        assertEq("metadata.title", store.payloadPath("title"));
+        foreach string bad in (("", "a.b", "$field")) {
+            assertThrows("MONGO-ATLAS-VECTOR-STORE-ERROR", \store.payloadPath(), (bad,));
+        }
+    }
+}
+%endif

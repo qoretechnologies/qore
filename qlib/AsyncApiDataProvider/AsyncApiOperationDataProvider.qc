@@ -220,6 +220,8 @@ public class AsyncApiOperationDataProvider inherits AsyncApiDataProviderBase, Da
     #! Starts observing inbound messages for receive operations
     /** If a subscription is already registered but the transport is disconnected (for example after connection loss),
         reconnects the transport while keeping the existing subscription handle.
+
+        @throw TRANSPORT-ERROR no transport is configured for this receive operation
     */
     observersReady() {
         if (!isClientReceive()) {
@@ -518,26 +520,64 @@ public class AsyncApiOperationDataProvider inherits AsyncApiDataProviderBase, Da
 
     #! Sends a typed AsyncAPI message by message id
     /** @param message_id the message id selected by the data-provider message API
-        @param msg the already type-validated message payload
-        @param send_message_options optional transport headers/options
+        @param msg the already type-validated message payload; it is checked with the schema of this message only
+        @param send_message_options optional transport headers/options; the \c headers are checked with the schema of
+        the message's headers.  The transport gets the other options and \a message_id as headers, too; they are checked
+        only if the schema names them.  A header \c message_id of the caller is kept.  A header or an option without a
+        value counts as not given.
 
+        @throw SCHEMA-VALIDATION-ERROR the payload or the headers do not match the schemas of the message
         @throw TRANSPORT-ERROR if no transport is configured or the transport send fails
     */
     private sendMessageImpl(string message_id, auto msg, *hash<auto> send_message_options) {
-        hash<auto> headers = send_message_options && send_message_options.headers
-            ? send_message_options.headers : {};
-        if (send_message_options) {
-            headers += send_message_options - "headers";
+        # a header or an option without a value is not given
+        hash<auto> given = map {$1.key: $1.value}, send_message_options.headers.pairIterator(), exists $1.value;
+        # a hash of the caller can have values of one type only
+        hash<auto!> headers = given;
+        headers += map {$1.key: $1.value}, (send_message_options - "headers").pairIterator(), exists $1.value;
+        # the message that the caller names is checked, and no other one
+        *AsyncApi::MessageObject message = getMessage(message_id);
+        if (!message) {
+            headers.message_id = message_id;
+            sendOperationMessage(msg, headers);
+            return;
         }
-        headers.message_id = message_id;
-        sendOperationMessage(msg, headers);
+        checkTransport();
+        message.validatePayload(channel_name, operation_id, \msg);
+
+        # a header of the caller is never replaced with the message ID
+        bool case_sensitive = message.hasCaseSensitiveHeaders();
+        if (!(select keys headers, $1 == "message_id" || (!case_sensitive && $1.lwr() == "message_id"))) {
+            headers.message_id = message_id;
+        }
+        # the message ID and the options are for the transport: they are headers of the document only if it names them
+        hash<auto!> checked = map {$1.key: $1.value}, headers.pairIterator(),
+            given.hasKey($1.key) || message.namesHeader($1.key);
+        message.validateHeaders(channel_name, operation_id, \checked);
+        transport.send(channel_name, msg, headers + checked);
     }
 
-    #! Validates and sends an outbound operation message through the configured transport
-    private sendOperationMessage(auto msg, *hash<auto> options) {
+    #! Returns the message with the given ID, if any; see getMessageTypesImpl()
+    private *AsyncApi::MessageObject getMessage(string message_id) {
+        # the type of the last message with the ID is the one that getMessageTypesImpl() gives
+        return (select op.messages, ($1.name ?? operation_id) == message_id).last();
+    }
+
+    #! Raises an exception if there is no transport
+    private checkTransport() {
         if (!transport) {
             throw "TRANSPORT-ERROR", "No transport configured; cannot send message";
         }
+    }
+
+    #! Validates and sends an outbound operation message through the configured transport
+    /** @param msg the outbound message to send
+        @param options optional send options
+
+        @throw TRANSPORT-ERROR no transport is configured
+    */
+    private sendOperationMessage(auto msg, *hash<auto> options) {
+        checkTransport();
 
         # validate the message
         hash<auto> headers = options ? options : {};

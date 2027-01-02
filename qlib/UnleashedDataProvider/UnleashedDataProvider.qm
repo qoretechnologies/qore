@@ -30,9 +30,9 @@
 # strict argument handling
 # enable all warnings
 
-%requires(reexport) DataProvider >= 3.76
+%requires(reexport) DataProvider >= 3.81
 
-%requires RestClientIo >= 1.43
+%requires RestClientIo >= 1.49
 %requires(reexport) UnleashedRestClient
 # masks the request and response data in debug output
 %requires HttpServerUtil >= 1.6
@@ -566,7 +566,7 @@ UnleashedDataProvider unleashed({
 });
 
 # Search for customers
-list<hash<auto>> customers = unleashed.getChildProvider("customers").searchRecords({}, {
+list<hash<auto>> customers = map $1, unleashed.getChildProvider("customers").searchRecords({}, {
     "pageSize": 10,
 });
 printf("Found %d customers\n", customers.size());

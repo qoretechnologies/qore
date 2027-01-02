@@ -1,0 +1,197 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+
+/*  JotformPublicMethods.qtest Copyright 2026 Qore Technologies, s.r.o.
+
+    Permission is hereby granted, free of charge, to any person obtaining a
+    copy of this software and associated documentation files (the "Software"),
+    to deal in the Software without restriction, including without limitation
+    the rights to use, copy, modify, merge, publish, distribute, sublicense,
+    and/or sell copies of the Software, and to permit persons to whom the
+    Software is furnished to do so, subject to the following conditions:
+
+    The above copyright notice and this permission notice shall be included in
+    all copies or substantial portions of the Software.
+
+    THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+    IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+    FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+    AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+    LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING
+    FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
+    DEALINGS IN THE SOFTWARE.
+*/
+
+%modern
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+%requires DataProvider
+%requires JotformDataProvider
+
+%exec-class JotformPublicMethodsTest
+
+#! Offline subclass of JotformDataProviderBase serving canned question metadata in memory
+class StubJotformDataProvider inherits JotformDataProvider::JotformDataProviderBase {
+    public {
+        list<string> seen_paths = ();
+    }
+    private {
+        hash<string, hash<auto>> responses;
+    }
+
+    constructor(hash<string, hash<auto>> resps = {}) : JotformDataProviderBase() {
+        responses = resps;
+    }
+
+    string getName() {
+        return "stub-jotform";
+    }
+
+    private hash<DataProviderInfo> getStaticInfoImpl() {
+        return <DataProviderInfo>{"name": getName()};
+    }
+
+    hash<auto> doGet(string path, *hash<auto> params) {
+        push seen_paths, path;
+        return responses{path} ?? {};
+    }
+}
+
+public class JotformPublicMethodsTest inherits QUnit::Test {
+    constructor() : Test("JotformPublicMethodsTest", "1.0", \ARGV) {
+        addTestCase("JotformDataProviderBase::getFieldTypeForQuestion maps all control types",
+            \testGetFieldTypeForQuestion());
+        addTestCase("JotformDataProviderBase::getFormQuestionsType builds dynamic HashDataType",
+            \testGetFormQuestionsType());
+        addTestCase("JotformDataProviderBase::transformSubmissionData maps named, composite, qN, and unknown keys",
+            \testTransformSubmissionData());
+        set_return_value(main());
+    }
+
+    testGetFieldTypeForQuestion() {
+        # Numeric controls -> *int
+        foreach string ctl in (("control_number", "control_spinner", "control_scale", "control_rating")) {
+            assertEq(AbstractDataProviderTypeMap."*int",
+                JotformDataProviderBase::getFieldTypeForQuestion({"type": ctl}), ctl);
+        }
+
+        # Checkbox -> optional softlist of strings, Yes/No -> *bool
+        AbstractDataProviderType cb_type =
+            JotformDataProviderBase::getFieldTypeForQuestion({"type": "control_checkbox"});
+        assertTrue(cb_type instanceof SoftListDataType);
+        assertTrue(cb_type.isOrNothingType());
+        assertEq("string", cb_type.getElementType().getName());
+        assertNothing(cb_type.acceptsValue(NOTHING));
+        assertEq(("optA",), cb_type.acceptsValue("optA"));
+        assertEq(("optA", "optB"), cb_type.acceptsValue(("optA", "optB")));
+        assertEq(AbstractDataProviderTypeMap."*bool",
+            JotformDataProviderBase::getFieldTypeForQuestion({"type": "control_yesno"}));
+
+        # Structured complex types
+        assertTrue(JotformDataProviderBase::getFieldTypeForQuestion({"type": "control_fullname"})
+            instanceof JotformFullNameDataType);
+        assertTrue(JotformDataProviderBase::getFieldTypeForQuestion({"type": "control_address"})
+            instanceof JotformAddressDataType);
+        assertTrue(JotformDataProviderBase::getFieldTypeForQuestion({"type": "control_phone"})
+            instanceof JotformPhoneDataType);
+        assertTrue(JotformDataProviderBase::getFieldTypeForQuestion({"type": "control_datetime"})
+            instanceof JotformDateTimeDataType);
+        assertTrue(JotformDataProviderBase::getFieldTypeForQuestion({"type": "control_birthdate"})
+            instanceof JotformBirthDateDataType);
+        assertTrue(JotformDataProviderBase::getFieldTypeForQuestion({"type": "control_time"})
+            instanceof JotformTimeDataType);
+        assertTrue(JotformDataProviderBase::getFieldTypeForQuestion({"type": "control_signature"})
+            instanceof JotformSignatureDataType);
+        assertTrue(JotformDataProviderBase::getFieldTypeForQuestion({"type": "control_payment"})
+            instanceof JotformPaymentDataType);
+        assertTrue(JotformDataProviderBase::getFieldTypeForQuestion({"type": "control_matrix"})
+            instanceof JotformMatrixDataType);
+
+        # Email: confirmation enabled -> JotformEmailDataType, otherwise -> *string
+        assertTrue(JotformDataProviderBase::getFieldTypeForQuestion(
+            {"type": "control_email", "confirmEmail": "Yes"}) instanceof JotformEmailDataType);
+        assertEq(AbstractDataProviderTypeMap."*string",
+            JotformDataProviderBase::getFieldTypeForQuestion({"type": "control_email"}));
+        assertEq(AbstractDataProviderTypeMap."*string",
+            JotformDataProviderBase::getFieldTypeForQuestion({"type": "control_email", "confirmEmail": "No"}));
+
+        # String controls & default/missing type
+        foreach string ctl in (("control_fileupload", "control_dropdown", "control_radio", "control_textbox",
+                "control_unknown")) {
+            assertEq(AbstractDataProviderTypeMap."*string",
+                JotformDataProviderBase::getFieldTypeForQuestion({"type": ctl}), ctl);
+        }
+        assertEq(AbstractDataProviderTypeMap."*string",
+            JotformDataProviderBase::getFieldTypeForQuestion({}));
+    }
+
+    testGetFormQuestionsType() {
+        StubJotformDataProvider prov({
+            "/form/12345/questions": {
+                "content": {
+                    "3": {"name": "fullName", "text": "Your Name", "type": "control_fullname"},
+                    "4": {"name": "age", "text": "Your Age", "type": "control_number"},
+                    "5": {"type": "control_yesno"},
+                },
+            },
+            "/form/empty/questions": {},
+        });
+
+        # Missing/empty formID returns generic hash type without calling doGet()
+        assertEq(AbstractDataProviderTypeMap."hash", prov.getFormQuestionsType(NOTHING));
+        assertEq(AbstractDataProviderTypeMap."hash", prov.getFormQuestionsType(""));
+        assertEq(0, prov.seen_paths.size());
+
+        # Empty response.content falls back to generic hash type
+        assertEq(AbstractDataProviderTypeMap."hash", prov.getFormQuestionsType("empty"));
+        assertEq(("/form/empty/questions",), prov.seen_paths);
+
+        # Populated questions build a SubmissionData HashDataType with mapped field types
+        AbstractDataProviderType qtype = prov.getFormQuestionsType("12345");
+        assertEq("SubmissionData", qtype.getName());
+        *hash<string, AbstractDataField> fields = qtype.getFields();
+        assertEq(3, fields.size());
+        assertTrue(fields.fullName.getType() instanceof JotformFullNameDataType);
+        assertEq("Your Name", fields.fullName.getDisplayName());
+        assertEq(AbstractDataProviderTypeMap."*int", fields.age.getType());
+        # Question without name falls back to qid as both field name and display name
+        assertEq(AbstractDataProviderTypeMap."*bool", fields."5".getType());
+        assertEq("5", fields."5".getDisplayName());
+    }
+
+    testTransformSubmissionData() {
+        StubJotformDataProvider prov({
+            "/form/900/questions": {
+                "content": {
+                    "1": {"name": "email", "type": "control_email"},
+                    "2": {"name": "fullName", "type": "control_fullname"},
+                },
+            },
+            "/form/none/questions": {},
+        });
+
+        # When response has no content, returns original data unchanged
+        hash<auto> raw = {"email": "a@example.invalid"};
+        assertEq(raw, prov.transformSubmissionData(raw, "none"));
+
+        # Maps named simple field, composite hash field, q{N}_ fallback pattern, and unknown passthrough
+        hash<auto> transformed = prov.transformSubmissionData({
+            "email": "user@example.invalid",
+            "fullName": {"first": "Ada", "last": "Lovelace"},
+            "q7_phone": {"area": "555", "phone": "0100"},
+            "q8_note": "priority",
+            "custom_extra": "kept",
+        }, "900");
+
+        assertEq({
+            "submission[1]": "user@example.invalid",
+            "submission[2_first]": "Ada",
+            "submission[2_last]": "Lovelace",
+            "submission[7_area]": "555",
+            "submission[7_phone]": "0100",
+            "submission[8]": "priority",
+            "submission[custom_extra]": "kept",
+        }, transformed);
+    }
+}

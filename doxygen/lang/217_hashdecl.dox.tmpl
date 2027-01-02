@@ -13,7 +13,8 @@
     &nbsp;&nbsp;&nbsp;&nbsp;[...] \n
     <tt>}</tt>
 
-    At least one member must be defined in the hashdecl or inherited from a parent; it's not possible to declare an empty type-safe hash.
+    Each \c hashdecl must declare at least one member of its own. An empty body is a parse error
+    even when the parent declares members.
 
     @par Example
     @code{.py}
@@ -315,8 +316,10 @@ printf("x: %d\n", p.x);  # Prints: x: 1
     @note The reverse is not true: assigning a parent hashdecl value to a child hashdecl variable requires an
     explicit cast.
 
-    The sum of a parent and a child hashdecl value (<tt>p + c</tt> or <tt>c + p</tt>) is a hash of the child
-    hashdecl; see @ref plus_operator.
+    At run time, adding a parent value and a child value in either order gives a hash of the child
+    hashdecl. When the operands have different declared hashdecl types, the parser gives the expression
+    the type <tt>hash&lt;auto&gt;</tt>. Use <tt>auto</tt> for the result or cast it explicitly before assigning
+    it to a variable of the child type. See @ref plus_operator.
 
     @section hashdecl_object_comparison Comparison of Type-Safe Hashes and Objects
 

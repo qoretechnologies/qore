@@ -27,7 +27,7 @@ discovery-isolation mode.
 2. Seeded routing is supported. Already-logical names, including optional known
    factories not installed on this host, remain names. Exact loaded artifact
    paths are migrated through the registry. Unresolved explicit paths are rejected.
-   Qorus will seed its explicitly loaded providers by their declared module names.
+   The host seeds its explicitly loaded providers by their declared module names.
 3. Existing index readers already accept names through `load_module()`. Preserve
    legacy path loading for compatibility; rebuilding migrates those references.
    Loaded-module filtering recognizes exact registered names and physical paths,
@@ -41,11 +41,11 @@ discovery-isolation mode.
 5. Preserve native serialization and atomic file publication. No timestamps,
    examples, schemas, or dependency identities are omitted by downstream equality
    checks. A genuinely different named dependency or authored value remains drift.
-6. Full Qorus acceptance exposed AOT preflight importing private dependencies into
+6. Application acceptance testing exposed AOT preflight importing private dependencies into
    the host Program. Register these providers globally with the caller's resolution
    context, then let AOT initialization import them into the module's own Program.
    Preserve explicit reexports and genuine collision errors. Test against source
-   loading without excluding compiled Qorus modules or suppressing fallback warnings.
+   loading without excluding compiled application modules or suppressing fallback warnings.
 7. Provider-owned illustrative samples must also be stable at their source. Mews
    order-item/payment search ranges use January 2024 UTC boundaries (start before
    end), and FilePoller timestamp examples use the fixed UTC sample. These edits
@@ -62,15 +62,10 @@ discovery-isolation mode.
   name-based loading prefers the compiled form but both generate identical index
   dependencies and semantic metadata. Verify the normal lazy reader loads named
   dependencies and still accepts old explicit-path indexes.
-- Audit all changed files with `audit-changes`, commit to primary `develop`, and
-  push Qore with CI enabled. Monitor the exact pushed commit's pipeline to green;
-  any corrective commit receives its own audit.
-- Qorus: use named seeds, require the new native builder, retain strict comparison,
+- In the host application, use named seeds, require the new native builder, retain strict comparison,
   and test named dependency changes plus authored date/example changes. Rebuild,
   install, restart, reconcile the live index, and verify independent discovery
-  twice. No Qorus test changes module search paths.
-- Audit Qorus, fetch/merge `origin/develop` after committing, and push with
-  `git push -o ci.skip`. Preserve unrelated files in both primary repositories.
+  twice. Keep module search paths unchanged in host tests.
 
 Reference population follows successful native agreement: compare each producer's
 actual inputs, stage only affected collections, verify content/retrieval and swap

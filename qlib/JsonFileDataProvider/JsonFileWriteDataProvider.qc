@@ -86,7 +86,7 @@ public class JsonFileWriteDataProvider inherits DataProvider::AbstractDataProvid
                 "desc": "The filesystem path or location URL for the output JSON data file; mutually "
                     "exclusive with `stream`; resolved with a call to "
                     "[FileLocationHandler::getOutputStreamForLocation()]("
-                    "https://qoretechnologies.com/manual/qorus/current/qore/modules/FileLocationHandler/html/"
+                    "https://docs.qore.org/3.0/qore/modules/FileLocationHandler/html/"
                     "class_file_location_handler_1_1_file_location_handler.html"
                     "#a9d1ca411ea23126280b9d2e4b4b3ede9)",
                 "example_value": "/tmp/output.json",

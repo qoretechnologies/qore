@@ -2966,7 +2966,7 @@ bool expand_module_path_macros(const std::string& in, std::string& out, std::str
                 // same as SCRIPT_DIR for the top-level program, but in a module (.qm/.qc) it
                 // yields the parent program's script_dir.  We walk up via the thread-local
                 // getProgram() chain isn't stable here, so approximate with script_dir —
-                // this matches user intent in the Qorus case because the entrypoint directive
+                // this matches user intent in this case because the entrypoint directive
                 // fires during the top-level parse.  (Future work: thread a parent pointer
                 // through qore_program_private to distinguish the two.)
                 if (pp.script_dir.empty()) {
@@ -8492,12 +8492,32 @@ void qore_program_private_base::describeParseOptions(const QoreParseOptions& po,
     }
 }
 
+void qore_program_private_base::describeDisabledModernOptions(const QoreParseOptions& po, QoreString& str) {
+    // %no-negative-offsets is currently the only directive that disables an option that %modern implies
+    static const QoreModernOptionName names[] = {
+        {&QoreParseOptions::NEGATIVE_OFFSETS, 0, "%no-negative-offsets"},
+    };
+    bool first = true;
+    for (const auto& n : names) {
+        QoreParseOptions o = n.option ? *n.option : QoreParseOptions(n.legacy_option);
+        if (!(po & o)) {
+            continue;
+        }
+        if (!first) {
+            str.concat(", ");
+        }
+        first = false;
+        str.concat(n.directive);
+    }
+}
+
 //! The reason that ends the descriptions of the conflicts between %modern and the options it does not allow
 static constexpr const char* qore_modern_conflict_reason = ": the option changes the meaning of code, and %modern "
     "guarantees a consistent set of parse options";
 
 void qore_program_private_base::describeModernSetConflict(const QoreParseOptions& current, const QoreParseOptions& po,
-        const QoreParseOptions& conflict, const char* verb, QoreString& desc) {
+        const QoreParseOptions& conflict, const char* verb, QoreString& desc,
+        const QoreParseOptions& disabled_conflict) {
     if (isModern(current)) {
         // an option that %modern does not allow is set while %modern is in effect
         describeParseOptions(conflict & po, desc);
@@ -8511,14 +8531,30 @@ void qore_program_private_base::describeModernSetConflict(const QoreParseOptions
             desc.concat(" and ");
             describeParseOptions(with, desc);
             desc.sprintf(" cannot be %s together", verb);
-            if (in_effect) {
+            if (in_effect || disabled_conflict) {
                 desc.concat(", nor while ");
-                describeParseOptions(in_effect, desc);
+                if (in_effect) {
+                    describeParseOptions(in_effect, desc);
+                    if (disabled_conflict) {
+                        desc.concat(", ");
+                    }
+                }
+                if (disabled_conflict) {
+                    describeDisabledModernOptions(disabled_conflict, desc);
+                }
                 desc.concat(" is in effect");
             }
         } else {
             desc.sprintf(" cannot be %s while ", verb);
-            describeParseOptions(in_effect, desc);
+            if (in_effect) {
+                describeParseOptions(in_effect, desc);
+                if (disabled_conflict) {
+                    desc.concat(", ");
+                }
+            }
+            if (disabled_conflict) {
+                describeDisabledModernOptions(disabled_conflict, desc);
+            }
             desc.concat(" is in effect");
         }
     }
@@ -8526,24 +8562,35 @@ void qore_program_private_base::describeModernSetConflict(const QoreParseOptions
 }
 
 void qore_program_private_base::describeModernSourceDefaultConflict(const char* filename,
-        const QoreParseOptions& conflict, QoreString& desc) {
+        const QoreParseOptions& conflict, QoreString& desc, const QoreParseOptions& disabled_conflict) {
     desc.sprintf("'%s' is parsed in %%modern mode by its extension, which cannot be used while ",
         qore_msg_path(filename).c_str());
-    describeParseOptions(conflict, desc);
+    if (conflict) {
+        describeParseOptions(conflict, desc);
+        if (disabled_conflict) {
+            desc.concat(", ");
+        }
+    }
+    if (disabled_conflict) {
+        describeDisabledModernOptions(disabled_conflict, desc);
+    }
     desc.concat(" is in effect");
     desc.concat(qore_modern_conflict_reason);
     desc.concat("; parse the code as a .q file, or without the option");
 }
 
 int qore_program_private_base::checkModernConflict(const QoreParseOptions& current, const QoreParseOptions& po, bool set,
-        const char* what, ExceptionSink* xsink) {
+        const char* what, ExceptionSink* xsink, const QoreParseOptions& own_disabled) {
     QoreParseOptions conflict = getModernConflict(current, po, set);
-    if (!conflict) {
+    QoreParseOptions all = current | po;
+    QoreParseOptions disabled_conflict = (set && isModern(all))
+        ? (own_disabled & modernImpliedOptions() & ~all) : QoreParseOptions();
+    if (!conflict && !disabled_conflict) {
         return 0;
     }
     QoreStringNode* desc = new QoreStringNodeMaker("%s: ", what);
     if (set) {
-        describeModernSetConflict(current, po, conflict, "set", *desc);
+        describeModernSetConflict(current, po, conflict, "set", *desc, disabled_conflict);
     } else {
         describeParseOptions(conflict, *desc);
         desc->concat(" cannot be disabled while %modern is in effect, which implies the option and guarantees a "
@@ -8554,18 +8601,20 @@ int qore_program_private_base::checkModernConflict(const QoreParseOptions& curre
 }
 
 int qore_program_private_base::parseCheckModernConflict(const QoreProgramLocation* loc, const QoreParseOptions& po,
-        bool set, const QoreParseOptions& reset) {
+        bool set, const QoreParseOptions& reset, const QoreParseOptions& own_disabled) {
     QoreParseOptions current = pwo.parse_options.load() & ~reset;
     QoreParseOptions conflict = getModernConflict(current, po, set);
-    if (!conflict) {
+    QoreParseOptions all = current | po;
+    QoreParseOptions disabled_conflict = (set && isModern(all))
+        ? (own_disabled & modernImpliedOptions() & ~all) : QoreParseOptions();
+    if (!conflict && !disabled_conflict) {
         return 0;
     }
     QoreStringNode* desc = new QoreStringNode;
     if (set) {
-        describeModernSetConflict(current, po, conflict, "used", *desc);
+        describeModernSetConflict(current, po, conflict, "used", *desc, disabled_conflict);
         // %modern is complete only with the restrictions that a module parse option mask added to the Program of the
         // module: the error names them, as the user did not write %modern (issue #5682)
-        QoreParseOptions all = current | po;
         if (module_mask_added && isModern(all) && !isModern(all & ~module_mask_added)) {
             desc->concat("; %modern is complete only with ");
             describeParseOptions(module_mask_added, *desc);
@@ -8598,13 +8647,14 @@ int qore_program_private_base::parseCheckModernConflict(const QoreProgramLocatio
 }
 
 int qore_program_private::checkModernSourceDefault(const QoreParseOptions& current, const char* filename,
-        ExceptionSink* xsink) {
+        ExceptionSink* xsink, const QoreParseOptions& own_disabled) {
     QoreParseOptions conflict = current & modernIncompatibleOptions();
-    if (!conflict) {
+    QoreParseOptions disabled_conflict = own_disabled & modernImpliedOptions() & ~current;
+    if (!conflict && !disabled_conflict) {
         return 0;
     }
     QoreStringNode* desc = new QoreStringNode;
-    describeModernSourceDefaultConflict(filename, conflict, *desc);
+    describeModernSourceDefaultConflict(filename, conflict, *desc, disabled_conflict);
     xsink->raiseException("PARSE-OPTION-ERROR", desc);
     return -1;
 }

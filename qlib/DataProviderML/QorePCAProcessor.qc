@@ -26,8 +26,8 @@
 public namespace DataProviderML {
 #! Pipeline processor that reduces data dimensionality using Principal Component Analysis
 /** Accumulates records in windows and uses the ML::PCA algorithm to
-    transform each record into principal components when the window is full
-    or on flush.
+    transform each record into principal components when the window is full.
+    Flushing processes a partial window with at least two records and discards a lone record.
 
 */
 public class QorePCAProcessor inherits AbstractDataProviderMLProcessor {

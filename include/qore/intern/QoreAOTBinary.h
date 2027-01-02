@@ -118,7 +118,7 @@ bool qore_aot_constant_path_belongs_to_fqns(const std::string& path, const std::
     into the constants that are still being initialized, and each constant initializer needs that less its own
     constant; the filtered maps used to be full copies, made for every initializer and kept until the object was
     written, so a unit with many constant initializers held one copy of the program's map per initializer (over
-    300 MiB of a 500 MiB unit of a Qorus batch).  A view keeps only the exclusions; lookups apply them, so it
+    300 MiB of a 500 MiB unit of an application batch).  A view keeps only the exclusions; lookups apply them, so it
     gives exactly what the copy gave.
 
     Invariant: a view must not outlive the map it filters, unless that map is owned by a std::shared_ptr, which
@@ -3033,7 +3033,7 @@ private:
 
 //! Serializes a source line number in the current wire format.
 /** Source line numbers were originally written as u16, which silently truncated any file with more than 65535 lines
-    and made lines 32768 - 65535 deserialize as negative numbers (Qorus generates single source files well over
+    and made lines 32768 - 65535 deserialize as negative numbers (one application generates single source files well over
     32767 lines). Version 11 and later use u32; the legacy encoding is retained when reading older blobs.
 
     -1 (unknown location) round-trips in both encodings.

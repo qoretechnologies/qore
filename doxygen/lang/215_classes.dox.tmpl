@@ -35,6 +35,8 @@
 
     @par In-Line Class Declaration Example
     @code{.py}
+class MyBaseClass { constructor(string arg) {} }
+
 class MyClass inherits MyBaseClass {
     public {
          string pub_attr = "hello";
@@ -330,10 +332,15 @@ class ConstructsOnly<T> [legacy_raw_construct] {
     }
 }
 
-ConstructsOnly raw_constructs(1);         # creates ConstructsOnly<auto>
+auto raw_constructs = new ConstructsOnly(1);         # creates ConstructsOnly<auto>
 ConstructsOnly<int> typed_constructs(1);
 # ConstructsOnly raw_target = typed_constructs;  # PARSE-TYPE-ERROR
     @endcode
+
+    With <tt>[legacy_raw_construct]</tt> alone, use <tt>auto</tt> or <tt>ConstructsOnly&lt;auto&gt;</tt>
+    for the result of <tt>new ConstructsOnly(1)</tt>. The attribute enables construction without type
+    arguments. Accepting a specialized object in a variable of the raw type requires
+    <tt>[legacy_raw_accepts]</tt> or <tt>[legacy_raw]</tt>.
 
     The supported compatibility attributes are
     <tt>[legacy_raw_accepts]</tt>, <tt>[legacy_raw_construct]</tt>, and
@@ -360,6 +367,10 @@ ConstructsOnly<int> typed_constructs(1);
     @par Out-Of-Line Class Declaration Example
     Use a <tt>.q</tt> file with @ref allow-bare-refs "%allow-bare-refs" for this example. The default @ref strong-encapsulation "%strong-encapsulation" option in <tt>.qr</tt> files requires inline definitions.
     @code{.py}
+%allow-bare-refs
+class MyBaseClass { constructor(string arg) {} }
+namespace MyNamespace {}
+
 class MyNamespace::MyClass inherits MyBaseClass;
 
 MyNamespace::MyClass::constructor(string arg = "temp") : MyBaseClass(arg + ".txt") {
@@ -394,7 +405,8 @@ softstring MyNamespace::MyClass::myMethod(softint i) {
 
     @subsection final_classes Final Classes
     Classes declared <b><tt>final</tt></b> cannot be subclassed, and, by extension, no methods of a <b><tt>final</tt></b> class can be reimplemented as well.\n\n
-    Currently the %Qore standard class library (delivered with %Qore) has no <b><tt>final</tt></b> classes.
+    For example, the builtin class \c BinaryInputStream is \c final. A class that tries to inherit it
+    raises a parse error.
 
     @subsection deprecated_classes Deprecated Classes
     A class declared <b><tt>deprecated</tt></b> can still be used, but each reference to it by name in parsed code raises
@@ -433,7 +445,10 @@ OldApi o();
     All class methods are public by default, but methods can also be explicitly declared with the <tt><b>public</b></tt> access modifier as well.  Public methods have no class protection and can be called from any code context.
 
     @subsection private_methods Private Methods
-    Methods declared with the <tt><b>private</b></tt> access modifier can only be called by other member methods of the same class or in the same class hierarchy. Any attempt to call these methods from outside the class hierarchy will result in a run-time exception.  This access modifier, when used without any modifiers, is equivalent to <tt><b>private:hierarchy</b></tt> and is functionally identical to C++'s \a protected access modifier.\n\n
+    A <tt><b>private</b></tt> method is accessible within the class hierarchy. The modifier is equivalent to
+    <tt><b>private:hierarchy</b></tt>. An ordinary call from outside the hierarchy raises \c METHOD-IS-PRIVATE
+    at run time if only a private method is available. The parser can reject a qualified static call or a
+    call reference before execution.\n\n
     Methods declared as <tt><b>private:internal</b></tt> are not available outside the class, even in classes in the same class hierarchy, providing strong encapsulation of the declared method.  This can be used to ensure that the declared method can be changed in later versions of the class without affecting API compatibility.\n\n
     In the code of a class, a call that names the class itself (<tt>C::m()</tt>, also as a call reference) or an
     old-style call on \c self (<tt>$.m()</tt>, <tt>C::$.m()</tt>) calls the class's own <tt><b>private:internal</b></tt>
@@ -514,6 +529,8 @@ int id = d.getId();          # OK
     Calls made through statically read-only receivers, such as @ref readonly_local_variables "read-only local variables",
     @ref readonly_function_parameters "read-only parameters", read-only closure captures, and \c self inside a const
     method, can only resolve to const methods. Calls through mutable receivers continue to use normal method resolution.
+    This includes a non-const variant of the method that is only called if an argument has no value or is a deleted
+    object: an overload for calls without a value must also be const.
 
     Const methods can be @ref synchronized_methods "synchronized" and can be @ref abstract "abstract". A concrete
     implementation of a const abstract method must also be declared const. A const method may override a non-const
@@ -534,7 +551,8 @@ int id = d.getId();          # OK
     exception behavior; const-method metadata describes whether a method can be called through a read-only receiver.
 
     @subsection static_methods Static Methods
-    Methods declared with the <tt><b>static</b></tt> keyword are like regular functions that are attached to the class. These methods are not associated with a particular object's state and therefore are not allowed to refer to object members or call non-static methods. Also, no reference to the special <tt>self</tt> variable is allowed within static methods.\n\n
+    A <tt><b>static</b></tt> method belongs to the class and has no <tt>self</tt>. It can read instance
+    members and call instance methods through an explicit object, subject to the usual access rules.\n\n
     Static methods may be declared <tt><b>private</b></tt>, <tt><b>private:internal</b></tt>, or <tt><b>public</b></tt> or <tt><b>synchronized</b></tt> like non-static methods; static methods can also access private members of a class (through an object of the class for non-static members).   Static methods may not be also @ref abstract "abstract".\n\n
     The special methods \c constructor, \c destructor and \c copy cannot be static: such a declaration raises an
     \c ILLEGAL-STATIC-METHOD parse exception.\n\n
@@ -727,10 +745,12 @@ create_object("J4");   # ABSTRACT-CLASS-ERROR
 class CountedFile {
     private {
         Counter users;
+        code openAgain;
     }
 
-    constructor(Counter users) {
+    constructor(Counter users, code openAgain) {
         self.users = users;
+        self.openAgain = openAgain;
         users.inc();
     }
 
@@ -1228,7 +1248,9 @@ Thread::Mutex::lock();
 # to call lock() in the current (or lower base) class
 lock();
     @endcode\n
-    Calls to object methods can be made outside the class by using the above syntax as well. If the object's class is not known at parse time, then the call is resolved at run-time, and if a call is attempted to a private function outside the defining class, then a run-time \c METHOD-IS-PRIVATE (if the method is private) or \c BASE-CLASS-IS-PRIVATE (if the method resolves to a privately-inherited base class) exception is raised.
+    Outside the class, call an instance method through an object, for example <tt>obj.lock()</tt>.
+    If the parser does not know the object's class, the call is resolved at run time.
+    See @ref private_methods for the choice of method and the errors raised when no accessible variant is found.
 
     @anchor method_call_deleted_object
     @par Method Calls on a Deleted Object
@@ -1247,7 +1269,10 @@ lock();
 
     @anchor methodGate_methods
     @par methodGate() methods
-    If the class implements a \c methodGate() method, then whenever a non-existent method of the class is called, the methodGate() method will be called with the name of the member as the first argument (prepended to the other arguments to the non-existant method), so that the class simulate or redirect the method call.  This method is also called when methods of the same class try to call non-existent methods, but is not called from within the \c methodGate() method itself.
+    When an object call finds no method, callable member or pseudo-method to handle it, %Qore calls
+    \c methodGate() if the class provides one. The gate receives the requested method name followed by the
+    arguments of the call. This also applies to calls through \c self in the class's other methods.
+    A missing method called from within \c methodGate() does not invoke the gate again.
 
     @note Since %Qore 3.0, \c methodGate() methods are inherited by subclasses (see @ref gate_inheritance)
 

@@ -1,0 +1,741 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+# The URL path mask of a RestClientIo client that the host creates in a call of sandboxed code (qore#10247): the client
+# and the connection manager that it creates for itself belong to the host, which sets and inherits the mask as on any
+# client of its own, also on a copy, and on a Bedrock client with its control-plane client.  The code that the client
+# was created for, code of another sandbox, and host code that acts for either change neither the mask nor the logger.
+# A client that belongs to the code (a copy that it made, a client that a connection of the host made for it, or one
+# that the host handed to it) shares the manager of the host at most, and no mask is registered there for it.
+
+%no-child-restrictions
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+
+%requires QUnit
+%requires ../../LiveProviderTest.qm
+%requires Logger
+%requires HttpClientIo
+%requires RestClient
+%requires RestClientIo
+%requires AwsRestClient
+%requires BedrockDataProvider
+%requires reflection
+
+%exec-class RestClientIoHostMadeClientMaskTest
+
+#! the code of the sandboxed Programs
+const Code = "%modern
+%requires Logger
+%requires RestClientIo
+
+#! calls a closure of the host
+auto sub via(code c) {
+    return c();
+}
+
+#! runs a change; returns the error, if any
+*string sub change(code c) {
+    try {
+        c();
+    } catch (hash<ExceptionInfo> ex) {
+        return ex.err;
+    }
+}
+
+code sub get_mask() {
+    return string sub (string s) { return replace(s, \"secret\", \"CODE\"); };
+}
+
+*string sub set_mask(object c, *code m) {
+    return change(sub () { c.setUrlPathMask(m ?? get_mask()); });
+}
+
+*string sub clear_mask(object c) {
+    return change(sub () { c.setUrlPathMask(); });
+}
+
+*string sub inherit_mask(object c, object source) {
+    return change(sub () { c.inheritUrlPathMaskFrom(source); });
+}
+
+*string sub inherit_own_mask(object c) {
+    RestClientIo::RestClientIo own({\"url\": \"http://127.0.0.1:1\"});
+    own.setUrlPathMask(get_mask());
+    return change(sub () { c.inheritUrlPathMaskFrom(own); });
+}
+
+*string sub set_logger(object c) {
+    return change(sub () { c.setLogger(new Logger(\"code\")); });
+}
+
+#! a client of the code with a mask of the code
+object sub own_masked_client() {
+    RestClientIo::RestClientIo own({\"url\": \"http://127.0.0.1:1\"});
+    own.setUrlPathMask(get_mask());
+    return own;
+}
+
+#! a client of a connection of the host, with the mask of the code if the client accepts it
+list<auto> sub lent_client(object conn) {
+    object c = conn.getAsync(False);
+    return (c, set_mask(c));
+}
+
+object sub copy_for_other_origin(object c) {
+    return c.copyForOtherOrigin(\"https://127.0.0.2:1\");
+}
+
+object sub copy_client(object c) {
+    return c.copyWithUrl(\"http://127.0.0.1:2\");
+}
+
+#! registers a mask with a connection manager with a proof of the code's own
+*string sub add_with_own_proof(object m) {
+    *HttpClientIo::HttpClientCreatorProof proof = HttpClientIo::HttpClientCreatorProof::tryGet(\"http://127.0.0.1:1\");
+    if (!proof) {
+        return \"NO-PROOF\";
+    }
+    return change(sub () { m.addLogMaskForCreator(get_mask(), proof); });
+}
+";
+
+#! a held client that tries to use the grant of its holder for more than the one call
+class GreedyClient inherits RestClientIo {
+    public {
+        #! the errors of the calls after the one that the grant is for
+        list<string> errors = ();
+        #! raises after the call with the grant
+        bool fail;
+    }
+
+    constructor() : RestClientIo({"url": "http://127.0.0.1:2"}) {
+    }
+
+    setUrlPathMask(*code<string(string)> mask) {
+        # another mask first: the grant is for the mask given; the calls are made here, not in a closure, as the
+        # grant is for this client's code
+        try {
+            RestClientIo::setUrlPathMask(RestClientIoHostMadeClientMaskTest::mask("OTHER"));
+            errors += "accepted";
+        } catch (hash<ExceptionInfo> ex) {
+            errors += ex.err;
+        }
+        RestClientIo::setUrlPathMask(mask);
+        # the grant was taken by the call that it is for: a second call with the same mask is not accepted
+        try {
+            RestClientIo::setUrlPathMask(mask);
+            errors += "accepted";
+        } catch (hash<ExceptionInfo> ex) {
+            errors += ex.err;
+        }
+        if (fail) {
+            throw "TEST-ERROR", "after the change";
+        }
+    }
+}
+
+#! a client of the host that holds a GreedyClient and passes on its mask with host authority
+class TestHolder inherits RestClientIo {
+    public {
+        GreedyClient held();
+    }
+
+    constructor() : RestClientIo({"url": "http://127.0.0.1:1"}) {
+    }
+
+    setUrlPathMask(*code<string(string)> mask) {
+        setHeldUrlPathMask(held, mask);
+        RestClientIo::setUrlPathMask(mask);
+    }
+}
+
+#! gives the test the control-plane client of a Bedrock client
+class TestBedrockClient inherits BedrockDataProvider::BedrockEndpointRestClientIo {
+    constructor(hash<auto> opts, *HttpClientConnectionManager mgr, *AwsRestClient::AwsRestClientIo source)
+            : BedrockDataProvider::BedrockEndpointRestClientIo(opts, mgr, source) {
+    }
+
+    AwsRestClient::AwsRestClientIo controlClient() {
+        return control;
+    }
+}
+
+const AwsOpts = {
+    "url": "http://127.0.0.1:1/runtime",
+    "bedrock_control_url": "http://127.0.0.1:2/control",
+    "aws_keyid": "key",
+    "aws_secret": "secret",
+    "aws_region": "us-east-1",
+    "aws_service": "bedrock",
+};
+
+#! a client of sandboxed code that holds another client and passes on its mask (refused when it is parsed)
+const HolderCode = "%modern
+%requires RestClientIo
+class CodeHolder inherits RestClientIo::RestClientIo {
+    public {
+        RestClientIo::RestClientIo held;
+    }
+
+    constructor() : RestClientIo({\"url\": \"http://127.0.0.1:1\"}) {
+        held = new RestClientIo::RestClientIo({\"url\": \"http://127.0.0.1:2\"});
+    }
+
+    setUrlPathMask(*code<string(string)> mask) {
+        setHeldUrlPathMask(held, mask);
+        RestClientIo::setUrlPathMask(mask);
+    }
+}
+
+object sub code_holder() {
+    return new CodeHolder();
+}
+";
+
+#! the clients that the host creates
+const Kinds = ("client", "copy", "Bedrock client", "Bedrock client with two managers");
+
+#! the kinds of code that a sandbox governs
+const Governed = ("qorus-portable-group", "sandboxed", "tenant");
+
+#! parse restrictions of a sandboxed Program
+const ParseRestrictions = {
+    "PO_NO_FILESYSTEM": PO_NO_FILESYSTEM,
+    "PO_NO_NETWORK": PO_NO_NETWORK,
+    "PO_NO_EXTERNAL_INFO": PO_NO_EXTERNAL_INFO,
+};
+
+#! options of a client whose manager is not used for another origin
+const PinnedOpts = {
+    "url": "https://127.0.0.1:1",
+    "ssl_verify_cert": False,
+};
+
+public class RestClientIoHostMadeClientMaskTest inherits QUnit::Test {
+    private {
+        Logger logger("host", LoggerLevel::getLevelInfo());
+        #! the Programs that the host creates the clients for
+        hash<string, Program> pgms;
+        #! the Programs of other sandboxes
+        hash<string, Program> others;
+        #! clients of the host with a mask to inherit
+        RestClient sync_source({"url": "http://127.0.0.1:1"}, True);
+        RestClientIo source({"url": "http://127.0.0.1:1"});
+    }
+
+    constructor() : QUnit::Test("RestClientIoHostMadeClientMask", "1.0", \ARGV) {
+        pgms = programs("code");
+        others = programs("other");
+        sync_source.setUrlPathMask(mask("SYNC"));
+        source.setUrlPathMask(mask("ASYNC"));
+        foreach string kind in (Governed) {
+            foreach string what in (Kinds) {
+                addTestCase(sprintf("%s: the host sets the mask of a %s", kind, what), \hostSetsTest(), (kind, what));
+                addTestCase(sprintf("%s: the host gives a %s the mask of another client", kind, what),
+                    \hostInheritsTest(), (kind, what));
+                addTestCase(sprintf("%s: sandboxed code changes nothing of a %s", kind, what), \refusedTest(),
+                    (kind, what));
+                addTestCase(sprintf("%s: sandboxed code changes nothing of a %s with a mask", kind, what),
+                    \refusedTest(), (kind, what, "HOST"));
+            }
+        }
+        foreach string kind in (Governed) {
+            addTestCase(sprintf("%s: sandboxed code registers no mask with a proof of its own", kind),
+                \ownProofTest(), (kind,));
+            addTestCase(sprintf("%s: a grant of a holder is for one call with its mask", kind), \grantOneCallTest(),
+                (kind,));
+            addTestCase(sprintf("%s: a holder of a sandboxed Program gets no grant", kind), \sandboxedHolderTest(),
+                (kind,));
+            addTestCase(sprintf("%s: the host gives a client no mask of a client of the code", kind),
+                \sandboxSourceTest(), (kind,));
+            addTestCase(sprintf("%s: the host gives a client no mask of the code from a client of a lent connection",
+                kind), \lentConnectionTest(), (kind,));
+            addTestCase(sprintf("%s: a source that the code gets later does not change the host's client", kind),
+                \laterHandedSourceTest(), (kind,));
+            addTestCase(sprintf("%s: the host sets the mask of a copy for another origin", kind),
+                \otherOriginTest(), (kind,));
+            addTestCase(sprintf("%s: a Bedrock client made in a call has the mask of its source", kind),
+                \bedrockSourceTest(), (kind,));
+            foreach string what in (Kinds) {
+                addTestCase(sprintf("%s: no mask is set for the code on its copy of a %s", kind, what),
+                    \copyOfCodeTest(), (kind, what));
+                addTestCase(sprintf("%s: no mask is set for the code on a %s handed to it", kind, what),
+                    \handedOverTest(), (kind, what));
+            }
+        }
+        foreach hash<auto> i in (ParseRestrictions.pairIterator()) {
+            addTestCase("the host sets the mask of a client made in a call of a sandboxed Program with " + i.key,
+                \parseRestrictionTest(), (i.value,));
+        }
+        foreach string what in (Kinds) {
+            addTestCase(sprintf("the host sets the mask of a %s that it creates outside a call of sandboxed code",
+                what), \outsideTest(), (what,));
+        }
+        set_return_value(main());
+    }
+
+    #! a Program of every kind of code that a sandbox governs
+    private hash<string, Program> programs(string name, string code = Code) {
+        hash<string, Program> rv;
+        foreach string kind in (Governed) {
+            Program p(PO_NO_CHILD_PO_RESTRICTIONS);
+            SandboxManager sm();
+            switch (kind) {
+                case "qorus-portable-group":
+                    # as Qorus creates the Program of a sandboxed interface of a portable group
+%ifdef QORE_HAVE_SANDBOX_ENFORCEMENT_LEVEL
+                    sm.setEnforcementLevel(QSEL_TENANT_ISOLATION);
+%endif
+                    sm.setRawDatasourcePolicy(False);
+                    sm.setFilesystemDefaultPolicy(False);
+                    sm.setNetworkDefaultPolicy(True);
+                    sm.blockPrivateNetworks();
+                    sm.setIsolationDomain(sprintf("host-made-client-mask-group-%s-%d", name, gettid()));
+                    break;
+                case "tenant":
+                    sm.setUncontrolledApiPolicy(True);
+                    sm.setIsolationDomain(sprintf("host-made-client-mask-tenant-%s-%d", name, gettid()));
+                    break;
+            }
+            p.setSandboxManager(sm);
+            p.parse(code, sprintf("code-%s-%s", name, kind));
+            rv{kind} = p;
+        }
+        return rv;
+    }
+
+    static code<string(string)> mask(string text) {
+        return string sub (string s) { return replace(s, "secret", text); };
+    }
+
+    #! a member of an object, read with the reflection API
+    private static auto held(object o, string cls, string member) {
+        return cast<Reflection::NormalMember>(Reflection::Class::forName(cls).getMember(member)).getValue(o);
+    }
+
+    #! the logger that a client holds
+    private static auto clientLogger(object c) {
+        auto l = held(c, "RestClientIo::RestClientIo", "logger");
+        return l instanceof RestrictedLogger ? held(l, "Logger::RestrictedLogger", "logger") : l;
+    }
+
+    #! a client that the host creates in a call of the code
+    private object client(string kind, string what) {
+        return pgms{kind}.callFunction("via", object sub () { return makeClient(what); });
+    }
+
+    #! a client that the code that calls this method creates
+    private static object makeClient(string what) {
+        switch (what) {
+            case "client":
+                return new RestClientIo({"url": "http://127.0.0.1:1"});
+            case "copy":
+                return (new RestClientIo({"url": "http://127.0.0.1:1"})).copyWithUrl("http://127.0.0.1:2");
+            case "Bedrock client":
+                return new TestBedrockClient(AwsOpts);
+        }
+        # a manager that does not verify its server is not used for the control plane of another origin
+        return new TestBedrockClient(AwsOpts + {
+            "url": "https://127.0.0.1:1/runtime",
+            "bedrock_control_url": "https://127.0.0.1:2/control",
+            "ssl_verify_cert": False,
+        });
+    }
+
+    #! the clients whose mask is set with that of the client
+    private static list<object> all(object c) {
+        return c instanceof TestBedrockClient ? (c, c.controlClient()) : (c,);
+    }
+
+    #! the masks of the manager of a client applied to a text
+    private static string managerText(object c, string text) {
+        *hash<auto> masks = held(held(c, "RestClientIo::RestClientIo", "mgr"),
+            "HttpClientIo::HttpClientConnectionManager", "log_masks");
+        map text = $1(text), masks.values();
+        return text;
+    }
+
+    #! the client, its control-plane client if any, and their managers mask with the text, or not at all
+    private checkMask(string label, object c, *string text) {
+        string want = "/a/" + (text ?? "secret");
+        foreach object o in (all(c)) {
+            string l = sprintf("%s: %s", label, $# ? "control-plane client" : "client");
+            assertEq(exists text, o.hasUrlPathMask(), l + ": has a mask");
+            assertEq(want, o.maskDiagnosticPath("/a/secret"), l + ": a masked path");
+            assertEq(want, managerText(o, "/a/secret"), l + ": a text that the manager logs");
+        }
+    }
+
+    #! the error of a change, if any
+    static *string errorOf(code c) {
+        try {
+            c();
+        } catch (hash<ExceptionInfo> ex) {
+            return sprintf("%s: %s", ex.err, ex.desc);
+        }
+    }
+
+    #! a proof that sandboxed code gets for itself is not the proof of the creator of a manager of the host
+    ownProofTest(string kind) {
+        object c = client(kind, "client");
+        object m = held(c, "RestClientIo::RestClientIo", "mgr");
+        *string err = pgms{kind}.callFunction("add_with_own_proof", m);
+        assertEq(kind == "tenant" ? "SANDBOX-OBJECT-ACCESS-ERROR" : "PERMISSION-DENIED", err, "refused");
+        assertEq("/a/secret", managerText(c, "/a/secret"), "the manager has no mask of the code");
+    }
+
+    #! the held client accepts the one call that the grant is for, with the mask given, and no other call
+    grantOneCallTest(string kind) {
+        foreach bool fail in ((False, True)) {
+            string label = fail ? "a call that fails after the change" : "a call that succeeds";
+            TestHolder h = pgms{kind}.callFunction("via", object sub () { return new TestHolder(); });
+            h.held.fail = fail;
+            *string err = errorOf(sub () { h.setUrlPathMask(mask("HOST")); });
+            assertEq(fail ? "TEST-ERROR: after the change" : NOTHING, err, label + ": the result");
+            assertEq(("SANDBOX-OBJECT-ACCESS-ERROR", "SANDBOX-OBJECT-ACCESS-ERROR"), h.held.errors,
+                label + ": another mask and a second call");
+            assertEq("/a/HOST", h.held.maskDiagnosticPath("/a/secret"), label + ": the held client has the mask");
+            assertEq("/a/HOST", managerText(h.held, "/a/secret"), label + ": its manager has the mask");
+            # nothing is left on the thread for the code
+            assertEq("SANDBOX-OBJECT-ACCESS-ERROR", pgms{kind}.callFunction("set_mask", h.held),
+                label + ": the code changes nothing after the call");
+            assertEq("/a/HOST", h.held.maskDiagnosticPath("/a/secret"), label + ": the mask is unchanged");
+        }
+    }
+
+    #! the mask of a client that a sandbox owns is not registered with the proof of the creator of the manager
+    sandboxSourceTest(string kind) {
+        object c = client(kind, "client");
+        object source = pgms{kind}.callFunction("own_masked_client");
+        assertTrue(source.hasUrlPathMask(), "the client of the code has a mask");
+        *string err = errorOf(sub () { c.inheritUrlPathMaskFrom(source); });
+        assertEq("SANDBOX-OBJECT-ACCESS-ERROR", (err =~ x/^([^:]+)/)[0], "refused");
+        checkMask("unchanged", c);
+
+        # nor if a client of the host passes it on, made in a call of the code or outside of one, or a copy of it
+        foreach object o in (
+            pgms{kind}.callFunction("via", object sub () {
+                return new RestClientIo({"url": "http://127.0.0.1:1", "url_path_mask_source": source});
+            }),
+            new RestClientIo({"url": "http://127.0.0.1:1", "url_path_mask_source": source}),
+        ) {
+            foreach object from in (o, o.copyWithUrl("http://127.0.0.1:2")) {
+                string label = sprintf("client %d, %s", $#, from == o ? "itself" : "a copy");
+                assertEq("/a/CODE", from.maskDiagnosticPath("/a/secret"), label + ": it has the mask of the code");
+                err = errorOf(sub () { c.inheritUrlPathMaskFrom(from); });
+                assertEq("SANDBOX-OBJECT-ACCESS-ERROR", (err =~ x/^([^:]+)/)[0], label + ": refused");
+                checkMask(label + ": unchanged", c);
+            }
+            # with a mask of the host it is a source again
+            o.setUrlPathMask(mask("HOST"));
+            object other = client(kind, "client");
+            other.inheritUrlPathMaskFrom(o);
+            checkMask("the mask of the host is passed on", other, "HOST");
+        }
+    }
+
+    #! the host sets and inherits masks on a client for the code, which calls the host; all are refused
+    private refusedForCode(string kind, string label, object c) {
+        code m = pgms{kind}.callFunction("get_mask");
+        object own = pgms{kind}.callFunction("own_masked_client");
+        foreach hash<auto> i in ({
+            "a mask of the code": sub () { c.setUrlPathMask(m); },
+            "a mask of the host": sub () { c.setUrlPathMask(mask("LENT")); },
+            "the mask of a client of the code": sub () { c.inheritUrlPathMaskFrom(own); },
+            "the mask of a client of the host": sub () { c.inheritUrlPathMaskFrom(source); },
+        }.pairIterator()) {
+            assertEq("SANDBOX-OBJECT-ACCESS-ERROR", pgms{kind}.callFunction("change", i.value),
+                sprintf("%s: %s", label, i.key));
+        }
+    }
+
+    #! returns the copy that the code makes of a client, or NOTHING if the code may not make one
+    /** The second manager of a Bedrock client is a copy of the first one for another server; code without network
+        access may not make it, as the manager is bound to the server that the host gave (see
+        HttpClientConnectionManager::copyForOtherOrigin())
+    */
+    private *object copyByCode(string kind, string what, string label, object c) {
+        if (kind == "tenant" || what != "Bedrock client with two managers") {
+            return pgms{kind}.callFunction("copy_client", c);
+        }
+        assertThrows("PERMISSION-DENIED", \pgms{kind}.callFunction(), ("copy_client", c),
+            label + ": the code makes no copy");
+    }
+
+    #! a copy that the code made of a client of the host uses the manager of the host, which gets no mask for it
+    copyOfCodeTest(string kind, string what) {
+        foreach bool governed in ((True, False)) {
+            string label = governed ? "a client made in a call of the code" : "a client made outside of one";
+            object c = governed ? client(kind, what) : makeClient(what);
+            assertEq(governed, SandboxManager::isGovernedObject(c), label + ": governed");
+            if (*object copy = copyByCode(kind, what, label, c)) {
+                foreach object o in (all(copy)) {
+                    refusedForCode(kind, sprintf("%s: %s of the copy", label, $# ? "control-plane client" : "client"),
+                        o);
+                }
+                checkMask(label + ": the copy is unchanged", copy);
+                checkMask(label + ": the client is unchanged", c);
+                # a copy of the copy that the host makes does not become the host's own
+                object again = copy.copyWithUrl("http://127.0.0.1:4");
+                assertEq("SANDBOX-OBJECT-ACCESS-ERROR",
+                    (errorOf(sub () { again.setUrlPathMask(mask("HOST")); }) =~ x/^([^:]+)/)[0],
+                    label + ": a copy of the copy");
+            }
+            checkMask(label + ": the client is still unchanged", c);
+            # the host can still use its own client
+            assertEq(NOTHING, errorOf(sub () { c.setUrlPathMask(mask("HOST")); }), label + ": the host sets a mask");
+            checkMask(label + ": set", c, "HOST");
+        }
+    }
+
+    #! a copy for another origin has a manager of its own, which the host gives the mask, also later and for its copies
+    otherOriginTest(string kind) {
+        RestClientIo c = pgms{kind}.callFunction("via", object sub () { return new RestClientIo(PinnedOpts); });
+        c.setUrlPathMask(mask("HOST"));
+        RestClientIo copy = c.copyForOtherOrigin("https://127.0.0.2:1");
+        assertTrue(copy.getConnectionManager() != c.getConnectionManager(), "the copy has another manager");
+        checkMask("the copy", copy, "HOST");
+        checkMask("the copy of the copy", copy.copyForOtherOrigin("https://127.0.0.3:1"), "HOST");
+        # the new manager starts with the masks of the other one, so a mask for another text shows the registration
+        copy.setUrlPathMask(string sub (string s) { return replace(s, "token", "NEW"); });
+        assertEq("/a/NEW", copy.maskDiagnosticPath("/a/token"), "the copy has a new mask");
+        assertEq("/a/NEW", managerText(copy, "/a/token"), "the manager of the copy has the new mask");
+        assertEq("/a/token", managerText(c, "/a/token"), "the manager of the client does not");
+        checkMask("the client", c, "HOST");
+        refusedForCode(kind, "the copy", copy);
+
+        # the code makes no such copy of a client with a mask: code without network access may not copy the manager,
+        # and the new manager takes no mask for the code
+        assertThrows(kind == "tenant" ? "SANDBOX-OBJECT-ACCESS-ERROR" : "PERMISSION-DENIED",
+            \pgms{kind}.callFunction(), ("copy_for_other_origin", c));
+        checkMask("the client after the call", c, "HOST");
+    }
+
+    #! both managers of a Bedrock client have the mask of the client that it is derived from
+    bedrockSourceTest(string kind) {
+        hash<auto> opts = AwsOpts + PinnedOpts;
+        TestBedrockClient src(opts);
+        src.setUrlPathMask(mask("HOST"));
+        object c = pgms{kind}.callFunction("via", object sub () {
+            return new TestBedrockClient(opts + {"url_path_mask_source": src});
+        });
+        assertTrue(c.getConnectionManager() != c.controlClient().getConnectionManager(), "two managers");
+        checkMask("the client", c, "HOST");
+
+        # a client on the manager of a client that the host made in a call of the code, as the data provider makes one
+        # from the client that it is given
+        object supplied = pgms{kind}.callFunction("via", object sub () {
+            return new AwsRestClient::AwsRestClientIo(opts - "bedrock_control_url");
+        });
+        supplied.setUrlPathMask(mask("HOST"));
+        object router = pgms{kind}.callFunction("via", object sub () {
+            return new TestBedrockClient(opts, supplied.getConnectionManager(), supplied);
+        });
+        assertTrue(router.getConnectionManager() == supplied.getConnectionManager(), "the manager of the client given");
+        checkMask("the router", router, "HOST");
+        checkMask("a copy of the router", router.copyWithUrl("https://127.0.0.1:1/other"), "HOST");
+        router.setUrlPathMask(string sub (string s) { return replace(s, "token", "NEW"); });
+        foreach object o in (all(router)) {
+            assertEq("/a/NEW", o.maskDiagnosticPath("/a/token"), sprintf("client %d has a new mask", $#));
+            assertEq("/a/NEW", managerText(o, "/a/token"), sprintf("manager %d has the new mask", $#));
+        }
+        refusedForCode(kind, "the router", router);
+
+        # a client on the manager of a client that was handed to the code before gets no right to the manager from it
+        object unmasked = pgms{kind}.callFunction("via", object sub () {
+            object rv = new AwsRestClient::AwsRestClientIo(opts - "bedrock_control_url");
+            SandboxManager::transferObjectToCaller(rv);
+            return rv;
+        });
+        object derived = pgms{kind}.callFunction("via", object sub () {
+            return new AwsRestClient::AwsRestClientIo(opts - "bedrock_control_url"
+                + {"url_path_mask_source": unmasked}, unmasked.getConnectionManager());
+        });
+        assertEq("SANDBOX-OBJECT-ACCESS-ERROR",
+            (errorOf(sub () { derived.setUrlPathMask(mask("HOST")); }) =~ x/^([^:]+)/)[0],
+            "the host sets no mask of a client that is derived from a client of the code");
+        checkMask("the derived client", derived);
+
+        # not for a client that the host handed to the code
+        pgms{kind}.callFunction("via", sub () { SandboxManager::transferObjectToCaller(supplied); });
+        assertThrows("SANDBOX-OBJECT-ACCESS-ERROR", sub () {
+            pgms{kind}.callFunction("via", sub () {
+                new TestBedrockClient(opts, supplied.getConnectionManager(), supplied);
+            });
+        });
+
+        # not with the mask of a client of the code
+        object own = pgms{kind}.callFunction("own_masked_client");
+        assertThrows("SANDBOX-OBJECT-ACCESS-ERROR", sub () {
+            pgms{kind}.callFunction("via", sub () {
+                new TestBedrockClient(opts + {"url_path_mask_source": own});
+            });
+        });
+    }
+
+    #! parse restrictions of the Program that the host serves do not make its client one of the code
+    parseRestrictionTest(int po) {
+        Program p(PO_NO_CHILD_PO_RESTRICTIONS | po);
+        SandboxManager sm();
+        sm.setUncontrolledApiPolicy(True);
+        p.setSandboxManager(sm);
+        p.parse("%modern\nauto sub via(code c) { return c(); }", "restricted");
+        RestClientIo c = p.callFunction("via", object sub () { return new RestClientIo(PinnedOpts); });
+        assertTrue(SandboxManager::isGovernedObject(c));
+        c.setUrlPathMask(mask("HOST"));
+        checkMask("the client", c, "HOST");
+        checkMask("a copy", c.copyForOtherOrigin("https://127.0.0.2:1"), "HOST");
+    }
+
+    #! a client that the host handed to the code is the code's, also where it shares the manager with one of the host
+    handedOverTest(string kind, string what) {
+        object c;
+        object kept;
+        pgms{kind}.callFunction("via", sub () {
+            c = makeClient(what);
+            kept = c.copyWithUrl("http://127.0.0.1:3");
+            SandboxManager::transferObjectToCaller(c);
+        });
+        assertTrue(SandboxManager::hasSandboxOwner(c), "the code owns the client");
+        assertFalse(SandboxManager::hasSandboxOwner(kept), "the code does not own the copy that the host keeps");
+        refusedForCode(kind, "the client", c);
+        if (*object copy = copyByCode(kind, what, "the client", c)) {
+            refusedForCode(kind, "a copy that the code makes of it", copy);
+        }
+        checkMask("the client is unchanged", c);
+        checkMask("the copy that the host keeps is unchanged", kept);
+        # the client of the host is its own
+        assertEq(NOTHING, errorOf(sub () { kept.setUrlPathMask(mask("HOST")); }), "the host sets the mask of its copy");
+        assertEq("/a/HOST", kept.maskDiagnosticPath("/a/secret"), "the copy of the host has it");
+        assertEq("/a/secret", c.maskDiagnosticPath("/a/secret"), "the client of the code does not");
+    }
+
+    #! the code that owns a synchronous source now changes its mask: the clients that the host derived from it before
+    #! keep the mask of the host
+    laterHandedSourceTest(string kind) {
+        # only an object that was created while the code was served can be handed to it
+        RestClient src = pgms{kind}.callFunction("via", object sub () {
+            return new RestClient({"url": "http://127.0.0.1:1"}, True);
+        });
+        src.setUrlPathMask(mask("HOST"));
+        RestClientIo created({"url": "http://127.0.0.1:1", "url_path_mask_source": src});
+        RestClientIo given({"url": "http://127.0.0.1:1"});
+        given.inheritUrlPathMaskFrom(src);
+        hash<auto> clients = {
+            "created with the source": created,
+            "given the mask": given,
+            "a copy": created.copyWithUrl("http://127.0.0.1:2"),
+        };
+        pgms{kind}.callFunction("via", sub () { SandboxManager::transferObjectToCaller(src); });
+        assertTrue(SandboxManager::hasSandboxOwner(src), "the code owns the source");
+        assertEq(NOTHING, pgms{kind}.callFunction("set_mask", src), "the code sets its mask");
+        assertEq("/a/CODE", src.maskDiagnosticPath("/a/secret"), "premise: the mask of the code");
+        map checkMask($1.key, $1.value, "HOST"), clients.pairIterator();
+        assertEq(NOTHING, pgms{kind}.callFunction("clear_mask", src), "the code clears its mask");
+        map checkMask($1.key + ", mask cleared", $1.value, "HOST"), clients.pairIterator();
+    }
+
+    #! a client that a connection of the host makes for the code has the options of the host, but is not its own
+    lentConnectionTest(string kind) {
+        RestClient::RestConnection conn({"name": "test", "url": "rest://127.0.0.1:1"});
+        (*object lent, *string err) = pgms{kind}.callFunction("lent_client", conn);
+        assertEq("SANDBOX-OBJECT-ACCESS-ERROR", err, "the code sets no mask on a client that it does not own");
+        refusedForCode(kind, "the lent client", lent);
+        checkMask("the lent client is unchanged", lent);
+
+        # a client that the code owns, with a mask of the code, and a copy of it are no sources for a client of the host
+        object c = client(kind, "client");
+        object owned = pgms{kind}.callFunction("own_masked_client");
+        assertTrue(SandboxManager::hasSandboxOwner(owned), "the code owns its client");
+        assertEq(NOTHING, pgms{kind}.callFunction("set_mask", owned), "the code sets its mask");
+        foreach object o in (owned, pgms{kind}.callFunction("copy_client", owned)) {
+            assertEq("SANDBOX-OBJECT-ACCESS-ERROR",
+                (errorOf(sub () { c.inheritUrlPathMaskFrom(o); }) =~ x/^([^:]+)/)[0], "refused");
+            checkMask("unchanged", c);
+        }
+    }
+
+    #! the host's own call outside a call of sandboxed code (accepted before qore#10247 as well)
+    outsideTest(string what) {
+        object c = makeClient(what);
+        assertFalse(SandboxManager::isGovernedObject(c), "not governed");
+        assertEq(NOTHING, errorOf(sub () { c.setUrlPathMask(mask("HOST")); }), "the host sets a mask");
+        checkMask("set", c, "HOST");
+        assertEq(NOTHING, errorOf(sub () { c.inheritUrlPathMaskFrom(source); }), "the host gives a mask");
+        assertEq("/a/ASYNC", c.maskDiagnosticPath("/a/secret"), "inherited: a masked path");
+        # a Bedrock client does not pass an inherited mask on to its control-plane client, whose registration of the
+        # mask set before stays with the manager that they can share: the manager text is checked for the others only
+        if (!(c instanceof TestBedrockClient)) {
+            assertEq("/a/ASYNC", managerText(c, "/a/secret"), "inherited: a text that the manager logs");
+        }
+    }
+
+    #! a class of a sandboxed Program cannot pass on a mask with host authority: it cannot call the method
+    sandboxedHolderTest(string kind) {
+        *string err = errorOf(sub () { programs("holder-" + kind, HolderCode); });
+        assertRegex("^PARSE-EXCEPTION: .*setHeldUrlPathMask.*cannot use the private declarations", err ?? "");
+    }
+
+    hostSetsTest(string kind, string what) {
+        object c = client(kind, what);
+        checkMask("at first", c);
+        assertEq(NOTHING, errorOf(sub () { c.setUrlPathMask(mask("HOST")); }), "the host sets a mask");
+        checkMask("set", c, "HOST");
+        assertEq(NOTHING, errorOf(sub () { c.setUrlPathMask(mask("NEXT")); }), "the host sets another mask");
+        checkMask("set again", c, "NEXT");
+        object copy = c.copyWithUrl("http://127.0.0.1:3");
+        checkMask("a copy", copy, "NEXT");
+        assertEq(NOTHING, errorOf(sub () { copy.setUrlPathMask(mask("COPY")); }), "the host sets the mask of a copy");
+        assertEq("/a/COPY", copy.maskDiagnosticPath("/a/secret"), "the copy has its own mask");
+        assertEq("/a/NEXT", c.maskDiagnosticPath("/a/secret"), "the client keeps its mask");
+        assertEq(NOTHING, errorOf(sub () { copy.setUrlPathMask(); }), "the host clears the mask of the copy");
+        assertEq(NOTHING, errorOf(sub () { c.setUrlPathMask(); }), "the host clears the mask");
+        checkMask("cleared", c);
+    }
+
+    hostInheritsTest(string kind, string what) {
+        foreach hash<auto> i in ({"SYNC": sync_source, "ASYNC": source}.pairIterator()) {
+            object c = client(kind, what);
+            assertEq(NOTHING, errorOf(sub () { c.inheritUrlPathMaskFrom(i.value); }), i.key + ": inherited");
+            assertEq("/a/" + i.key, c.maskDiagnosticPath("/a/secret"), i.key + ": a masked path");
+            assertEq("/a/" + i.key, managerText(c, "/a/secret"), i.key + ": a text that the manager logs");
+        }
+    }
+
+    #! the code that the client was created for and code of another sandbox change neither the mask nor the logger,
+    #! also through host code that they call and with a mask of the host
+    refusedTest(string kind, string what, *string text) {
+        const string Err = "SANDBOX-OBJECT-ACCESS-ERROR";
+        foreach hash<auto> i in ({"the same sandbox": pgms{kind}, "another sandbox": others{kind}}.pairIterator()) {
+            Program p = i.value;
+            string label = i.key;
+            object c = client(kind, what);
+            c.setLogger(logger);
+            if (text) {
+                assertEq(NOTHING, errorOf(sub () { c.setUrlPathMask(mask(text)); }), label + ": the host sets a mask");
+            }
+            foreach object o in (all(c)) {
+                string l = sprintf("%s: %s", label, $# ? "control-plane client" : "client");
+                assertEq(Err, p.callFunction("set_mask", o), l + ": a mask of the code");
+                assertEq(Err, p.callFunction("set_mask", o, mask("LENT")), l + ": a mask of the host");
+                assertEq(Err, p.callFunction("clear_mask", o), l + ": no mask");
+                assertEq(Err, p.callFunction("inherit_own_mask", o), l + ": the mask of a client of the code");
+                assertEq(Err, p.callFunction("inherit_mask", o, source), l + ": the mask of a client of the host");
+                assertEq(Err, p.callFunction("set_logger", o), l + ": a logger of the code");
+                # host code that acts for the code
+                code m = p.callFunction("get_mask");
+                assertEq(Err, p.callFunction("change", sub () { o.setUrlPathMask(m); }),
+                    l + ": a mask of the code, set by the host for it");
+                assertEq(Err, p.callFunction("change", sub () { o.setUrlPathMask(mask("LENT")); }),
+                    l + ": a mask of the host, set by the host for the code");
+                # read with the reflection API: getLogger() gives out a RestrictedLogger where it may not give the
+                # logger
+                assertTrue(clientLogger(o) === logger, l + ": the logger is unchanged");
+            }
+            checkMask(label + ": unchanged", c, text);
+        }
+    }
+}

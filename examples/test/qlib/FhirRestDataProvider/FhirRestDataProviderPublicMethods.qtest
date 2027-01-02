@@ -1,0 +1,287 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+
+/*  FhirRestDataProviderPublicMethods.qtest Copyright (C) 2026 Qore Technologies, s.r.o.
+
+    Permission is hereby granted, free of charge, to any person obtaining a
+    copy of this software and associated documentation files (the "Software"),
+    to deal in the Software without restriction, including without limitation
+    the rights to use, copy, modify, merge, publish, distribute, sublicense,
+    and/or sell copies of the Software, and to permit persons to whom the
+    Software is furnished to do so, subject to the following conditions:
+
+    The above copyright notice and this permission notice shall be included in
+    all copies or substantial portions of the Software.
+
+    THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+    IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+    FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+    AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+    LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING
+    FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
+    DEALINGS IN THE SOFTWARE.
+*/
+
+%modern
+
+%requires QUnit
+%requires DataProvider
+%requires RestClient
+%requires FhirRestClient
+%requires FhirRestDataProvider
+
+%exec-class FhirRestDataProviderPublicMethodsTest
+
+class StubFhirRestClientIo inherits FhirRestClient::FhirRestClientIo {
+    private {
+        list<string> advertised_types;
+    }
+
+    constructor(list<string> types) : FhirRestClientIo({"url": "http://127.0.0.1:1", "skip_login": True}) {
+        advertised_types = types;
+    }
+
+    hash<auto> getCapabilityStatement() {
+        list<hash<auto>> resources = ();
+        foreach string t in (advertised_types) {
+            push resources, {"type": t};
+        }
+        return {
+            "resourceType": "CapabilityStatement",
+            "status": "active",
+            "fhirVersion": "4.0.1",
+            "rest": (
+                {
+                    "mode": "server",
+                    "resource": resources,
+                },
+            ),
+        };
+    }
+}
+
+class StubFhirProvider inherits FhirRestDataProvider::FhirRestDataProviderBase {
+    constructor(FhirRestClient::FhirRestClientIo client) : FhirRestDataProviderBase(client) {}
+
+    string getName() {
+        return "stub-fhir";
+    }
+
+    private hash<DataProvider::DataProviderInfo> getStaticInfoImpl() {
+        return <DataProvider::DataProviderInfo>{"name": "stub-fhir", "type": "StubFhirProvider"};
+    }
+}
+
+public class FhirRestDataProviderPublicMethodsTest inherits QUnit::Test {
+    constructor() : Test("FhirRestDataProvider public methods", "1.0") {
+        addTestCase("generated request field builders", \testGeneratedRequestFields());
+        addTestCase("assertFhirR4ResourceType and getResourceMetadata", \testResourceTypeAndMetadata());
+        addTestCase("FhirR4ResourceActionDataProviderBase accessors", \testActionProviderBase());
+        addTestCase("server resource assertions and supported path names", \testServerResourceChecks());
+        addTestCase("getSearchParams mapping and conflict errors", \testGetSearchParams());
+        addTestCase("getFhirClientFromConnection and getResponseData", \testConnectionAndResponseData());
+        addTestCase("FhirRestDataProviderFactory info and desc", \testFactoryMethods());
+        set_return_value(main());
+    }
+
+    private testGeneratedRequestFields() {
+        hash<auto> read_f = FhirRestDataProvider::getFhirR4GeneratedReadResourceRequestFields();
+        assertFalse(read_f.hasKey("resource_type"));
+        assertTrue(read_f.hasKey("id"));
+
+        hash<auto> search_f = FhirRestDataProvider::getFhirR4GeneratedSearchResourcesRequestFields();
+        assertFalse(search_f.hasKey("resource_type"));
+        assertTrue(search_f.hasKey("params"));
+        assertTrue(search_f.hasKey("count"));
+
+        hash<auto> search_all_f = FhirRestDataProvider::getFhirR4GeneratedSearchAllResourcesRequestFields();
+        assertFalse(search_all_f.hasKey("resource_type"));
+        assertTrue(search_all_f.hasKey("max_pages"));
+        assertTrue(search_all_f.hasKey("params"));
+
+        hash<auto> patch_f = FhirRestDataProvider::getFhirR4GeneratedPatchResourceRequestFields();
+        assertFalse(patch_f.hasKey("resource_type"));
+        assertTrue(patch_f.hasKey("id"));
+        assertTrue(patch_f.hasKey("patch"));
+
+        hash<auto> del_f = FhirRestDataProvider::getFhirR4GeneratedDeleteResourceRequestFields();
+        assertFalse(del_f.hasKey("resource_type"));
+        assertTrue(del_f.hasKey("id"));
+        assertTrue(del_f.hasKey("etag"));
+
+        hash<auto> create_f = FhirRestDataProvider::getFhirR4GeneratedCreateResourceRequestFields("Patient");
+        assertFalse(create_f.hasKey("resource_type"));
+        assertTrue(create_f.resource.type === FhirRestDataProvider::FhirR4PatientDataType);
+        assertEq("Resource", create_f.resource.display_name);
+        assertEq("FHIR resource body", create_f.resource.short_desc);
+        assertRegex("Patient", create_f.resource.desc);
+        assertThrows("FHIR-RESOURCE-TYPE-ERROR",
+            \FhirRestDataProvider::getFhirR4GeneratedCreateResourceRequestFields(), ("NotGenerated",));
+
+        hash<auto> update_f = FhirRestDataProvider::getFhirR4GeneratedUpdateResourceRequestFields("Observation");
+        assertFalse(update_f.hasKey("resource_type"));
+        assertTrue(update_f.hasKey("id"));
+        assertTrue(update_f.resource.type === FhirRestDataProvider::FhirR4ObservationDataType);
+        assertRegex("Observation", update_f.resource.desc);
+        assertThrows("FHIR-RESOURCE-TYPE-ERROR",
+            \FhirRestDataProvider::getFhirR4GeneratedUpdateResourceRequestFields(), ("NotGenerated",));
+
+        hash<auto> cond_f = FhirRestDataProvider::getFhirR4GeneratedConditionalUpdateResourceRequestFields("Patient");
+        assertFalse(cond_f.hasKey("resource_type"));
+        assertTrue(cond_f.hasKey("search_params"));
+        assertTrue(cond_f.resource.type === FhirRestDataProvider::FhirR4PatientDataType);
+        assertRegex("Patient", cond_f.resource.desc);
+        assertThrows("FHIR-RESOURCE-TYPE-ERROR",
+            \FhirRestDataProvider::getFhirR4GeneratedConditionalUpdateResourceRequestFields(), ("NotGenerated",));
+
+        hash<auto> val_f = FhirRestDataProvider::getFhirR4GeneratedValidateResourceRequestFields("Bundle");
+        assertFalse(val_f.hasKey("resource_type"));
+        assertTrue(val_f.resource.type === FhirRestDataProvider::FhirR4BundleDataType);
+        assertRegex("Bundle", val_f.resource.desc);
+        assertThrows("FHIR-RESOURCE-TYPE-ERROR",
+            \FhirRestDataProvider::getFhirR4GeneratedValidateResourceRequestFields(), ("NotGenerated",));
+    }
+
+    private testResourceTypeAndMetadata() {
+        assertEq("Patient", FhirRestDataProvider::assertFhirR4ResourceType("Patient"));
+        assertEq("Observation", FhirRestDataProvider::assertFhirR4ResourceType("Observation"));
+        assertEq("Bundle", FhirRestDataProvider::assertFhirR4ResourceType("Bundle"));
+        foreach string bad in ("", "patient", "NonExistentResource") {
+            assertThrows("FHIR-RESOURCE-TYPE-ERROR", \FhirRestDataProvider::assertFhirR4ResourceType(), (bad,));
+        }
+
+        hash<auto> pmeta = FhirRestDataProvider::FhirR4PatientDataType.getResourceMetadata();
+        assertEq("Patient", pmeta.resource_type);
+        assertEq("Patient", pmeta.name);
+        assertEq("4.0.1", pmeta.version);
+        assertEq("http://hl7.org/fhir/StructureDefinition/Patient", pmeta.url);
+        assertTrue(pmeta.fields.size() > 0);
+
+        hash<auto> ometa = FhirRestDataProvider::FhirR4ObservationDataType.getResourceMetadata();
+        assertEq("Observation", ometa.resource_type);
+        assertEq("4.0.1", ometa.version);
+        assertEq("http://hl7.org/fhir/StructureDefinition/Observation", ometa.url);
+        assertTrue(ometa.fields.size() > 0);
+
+        hash<auto> bmeta = FhirRestDataProvider::FhirR4BundleDataType.getResourceMetadata();
+        assertEq("Bundle", bmeta.resource_type);
+        assertEq("4.0.1", bmeta.version);
+        assertEq("http://hl7.org/fhir/StructureDefinition/Bundle", bmeta.url);
+        assertTrue(bmeta.fields.size() > 0);
+    }
+
+    private testActionProviderBase() {
+        StubFhirRestClientIo client(("Patient", "Observation"));
+        FhirRestDataProvider::FhirR4ReadResourceDataProvider read_p(client, "Patient");
+        assertEq("Patient", read_p.getResourceType());
+        assertTrue(read_p.getResourceDataType() === FhirRestDataProvider::FhirR4PatientDataType);
+
+        FhirRestDataProvider::FhirR4CreateResourceDataProvider create_o(client, "Observation");
+        assertEq("Observation", create_o.getResourceType());
+        assertTrue(create_o.getResourceDataType() === FhirRestDataProvider::FhirR4ObservationDataType);
+    }
+
+    private testServerResourceChecks() {
+        StubFhirRestClientIo client(("Patient", "Bundle"));
+        StubFhirProvider provider(client);
+
+        assertEq("Patient", provider.assertServerResourceType("Patient"));
+        assertEq("Bundle", provider.assertServerResourceType("Bundle"));
+        assertThrows("FHIR-RESOURCE-TYPE-ERROR", \provider.assertServerResourceType(), ("NotAFhirType",));
+        assertThrows("FHIR-CAPABILITY-RESOURCE-ERROR", \provider.assertServerResourceType(), ("Observation",));
+
+        assertEq("Patient", provider.assertServerResourceRequestType("Patient"));
+        assertEq("Patient", provider.assertServerResourceRequestType("Patient", {"resourceType": "Patient"}));
+        assertThrows("FHIR-RESOURCE-TYPE-ERROR", \provider.assertServerResourceRequestType(),
+            ("Patient", {"id": "missing-type"}));
+        assertThrows("FHIR-RESOURCE-TYPE-ERROR", \provider.assertServerResourceRequestType(),
+            ("Patient", {"resourceType": 123}));
+        assertThrows("FHIR-RESOURCE-TYPE-ERROR", \provider.assertServerResourceRequestType(),
+            ("Patient", {"resourceType": "Observation"}));
+        assertThrows("FHIR-CAPABILITY-RESOURCE-ERROR", \provider.assertServerResourceRequestType(),
+            ("Observation", {"resourceType": "Observation"}));
+
+        assertEq(("bundle", "patient"), provider.getSupportedGeneratedResourcePathNames());
+    }
+
+    private testGetSearchParams() {
+        StubFhirRestClientIo client(("Patient",));
+        StubFhirProvider provider(client);
+
+        assertEq({}, provider.getSearchParams({}));
+        hash<auto> all_typed = provider.getSearchParams({
+            "params": {"family": "Doe"},
+            "id": "p-1",
+            "last_updated": "ge2026-01-01",
+            "tag": "vip",
+            "profile": "http://example.org/profile",
+            "security": "R",
+            "text": "chest",
+            "content": "fever",
+            "count": 25,
+            "sort": "-_lastUpdated",
+            "include": "Patient:organization",
+            "revinclude": "Observation:patient",
+        });
+        assertEq({
+            "family": "Doe",
+            "_id": "p-1",
+            "_lastUpdated": "ge2026-01-01",
+            "_tag": "vip",
+            "_profile": "http://example.org/profile",
+            "_security": "R",
+            "_text": "chest",
+            "_content": "fever",
+            "_count": 25,
+            "_sort": "-_lastUpdated",
+            "_include": "Patient:organization",
+            "_revinclude": "Observation:patient",
+        }, all_typed);
+
+        assertThrows("FHIR-SEARCH-PARAM-ERROR", \provider.getSearchParams(),
+            ({"id": "p-1", "params": {"_id": "p-2"}},));
+        assertThrows("FHIR-SEARCH-PARAM-ERROR", \provider.getSearchParams(),
+            ({"count": 10, "params": {"_count": 20}},));
+    }
+
+    private testConnectionAndResponseData() {
+        assertEq(NOTHING, FhirRestDataProvider::FhirRestDataProviderBase::getFhirClientFromConnection(NOTHING));
+        assertEq(NOTHING, FhirRestDataProvider::FhirRestDataProviderBase::getFhirClientFromConnection({}));
+        assertEq(NOTHING, FhirRestDataProvider::FhirRestDataProviderBase::getFhirClientFromConnection(
+            {"url": "http://127.0.0.1:1"}));
+        assertEq(NOTHING, FhirRestDataProvider::FhirRestDataProviderBase::getFhirClientFromConnection(
+            {"fhirconnection": ""}));
+        assertThrows("CONNECTION-ERROR",
+            \FhirRestDataProvider::FhirRestDataProviderBase::getFhirClientFromConnection(),
+            ({"fhirconnection": "nonexistent-fhir-connection-pkg113"},));
+
+        hash<RestClient::RestResponseInfo> resp = <RestClient::RestResponseInfo>{
+            "status_code": 201,
+            "headers": {"etag": "W/\"1\"", "content-type": "application/fhir+json"},
+            "body": {"resourceType": "Patient", "id": "p-99"},
+        };
+        assertEq({
+            "status_code": 201,
+            "headers": {"etag": "W/\"1\"", "content-type": "application/fhir+json"},
+            "body": {"resourceType": "Patient", "id": "p-99"},
+        }, FhirRestDataProvider::FhirRestDataProviderBase::getResponseData(resp));
+
+        hash<RestClient::RestResponseInfo> empty_resp = <RestClient::RestResponseInfo>{
+            "status_code": 204,
+            "headers": {},
+        };
+        assertEq({
+            "status_code": 204,
+            "headers": {},
+            "body": NOTHING,
+        }, FhirRestDataProvider::FhirRestDataProviderBase::getResponseData(empty_resp));
+    }
+
+    private testFactoryMethods() {
+        FhirRestDataProvider::FhirRestDataProviderFactory factory();
+        assertEq(FhirRestDataProvider::FhirRestDataProviderFactory::FactoryInfo.desc, factory.getDescImpl());
+        assertEq(FhirRestDataProvider::FhirRestDataProvider::ProviderInfo, factory.getInfoAsDataImpl({}, False));
+        assertEq(FhirRestDataProvider::FhirRestDataProvider::ProviderInfo,
+            factory.getInfoAsDataImpl({"url": "http://127.0.0.1:0"}, True));
+    }
+}

@@ -1,0 +1,24 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+%modern
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires GoHighLevelDataProvider
+%requires QUnit
+
+%exec-class GoHighLevelDateTimeTest
+
+public class GoHighLevelDateTimeTest inherits QUnit::Test {
+    constructor() : Test("GoHighLevelDateTimeTest", "1.0") {
+        addTestCase("Convert to UTC across midnight and omit fractional seconds", \utc());
+        set_return_value(main());
+    }
+
+    utc() {
+        assertEq("2025-12-31T23:30:10Z", GoHighLevelDataProviderBase::formatDateTimeGHL(2026-01-01T01:30:10.456+02:00));
+        assertEq("1970-01-01T00:00:00Z", GoHighLevelDataProviderBase::formatDateTimeGHL(1970-01-01T00:00:00Z));
+        assertEq("2024-03-01T01:00:00Z", GoHighLevelDataProviderBase::formatDateTimeGHL(2024-02-29T23:00:00-02:00));
+    }
+}

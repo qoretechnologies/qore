@@ -354,14 +354,21 @@ public class OverloadTest inherits QUnit::Test {
     }
 
     issue3441() {
-        # Function-local hash<auto> h = <StatInfo>{} narrows to hash<StatInfo>, catching the mismatch at parse time;
-        # top-level locals are shared with functions/methods (issue #10450), so top-level checks at runtime.
+        # a variable with the type of the value: the mismatch is an error at parse time
         {
             Program p(PO_NEW_STYLE);
             assertThrows("PARSE-TYPE-ERROR", sub() {
-                p.parse("sub t(hash<string, bool> h) {} sub t(int x) {} sub f() { hash<auto> h = <StatInfo>{}; t(h); }", "");
+                p.parse("sub t(hash<string, bool> h) {} sub t(int x) {} sub f() { hash<StatInfo> h = <StatInfo>{}; t(h); }", "");
             });
         }
+        # a variable declared "hash<auto>" is read with its declared type: the variant is chosen at run time (issue
+        # #10455)
+        {
+            Program p(PO_NEW_STYLE);
+            p.parse("sub t(hash<string, bool> h) {} sub t(int x) {} sub f() { hash<auto> h = <StatInfo>{}; t(h); }", "");
+            assertThrows("RUNTIME-OVERLOAD-ERROR", \p.callFunction(), "f");
+        }
+        # also at the top level, whose variables are shared with functions and methods (issue #10450)
         {
             Program p(PO_NEW_STYLE);
             p.parse("sub t(hash<string, bool> h) {} sub t(int x) {} hash<auto> h = <StatInfo>{}; t(h);", "");

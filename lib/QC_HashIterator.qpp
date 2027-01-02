@@ -82,7 +82,7 @@ hashdecl Qore::KeyValueInfo<V> {
     V value;
 }
 
-//! This class an iterator class for hashes
+//! This class is an iterator class for hashes
 /** Call HashIterator::next() to iterate through the hash; do not use the iterator if HashIterator::next() returns @ref False.
     A hash can be iterated in reverse order by calling HashIterator::prev() instead of HashIterator::next()
 
@@ -297,8 +297,8 @@ hash<KeyValueInfo<V>> HashIterator::getValuePair() [flags=RET_VALUE_ONLY] {
    return i->getReferencedInheritedValuePair(xsink);
 }
 
-//! returns the current key value or throws an \c ITERATOR-ERROR exception if the iterator is invalid
-/** @return the current key value or throws an \c ITERATOR-ERROR exception if the iterator is invalid
+//! returns the current key name or throws an \c ITERATOR-ERROR exception if the iterator is invalid
+/** @return the current key name or throws an \c ITERATOR-ERROR exception if the iterator is invalid
 
     @par Example:
     @code{.py}

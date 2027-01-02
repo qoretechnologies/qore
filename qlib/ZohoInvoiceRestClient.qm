@@ -257,10 +257,30 @@ public class ZohoInvoiceRestClientBase {
         @since ZohoInvoiceRestClient 1.2
     */
     static string getOrganizationPath(string path, *string org_id) {
-        if (!org_id.val() || path =~ /[?&]organization_id=/ || path =~ /(^|\/)organizations($|\?)/) {
+        int fragment = path.find("#");
+        string request = fragment < 0 ? path : path.substr(0, fragment);
+        int query = request.find("?");
+        string resource = query < 0 ? request : request.substr(0, query);
+        if (!org_id.val() || resource =~ /(^|\/)organizations$/
+                || exists ZohoInvoiceRestClientBase::organizationArgument(request)) {
             return path;
         }
-        return path + (path =~ /\?/ ? "&" : "?") + "organization_id=" + org_id;
+        return request + (query < 0 ? "?" : "&") + "organization_id=" + org_id + path.substr(request.size());
+    }
+
+    # Keep an empty argument distinct from a missing one. Only the first question mark starts the query.
+    private static *string organizationArgument(string path) {
+        int fragment = path.find("#");
+        string request = fragment < 0 ? path : path.substr(0, fragment);
+        int query = request.find("?");
+        if (query >= 0) {
+            foreach string field in (request.substr(query + 1).split("&")) {
+                if (field =~ /^organization_id=/) {
+                    return field.substr("organization_id=".size());
+                }
+            }
+        }
+        return NOTHING;
     }
 
     #! Returns the request headers with the organization ID of the request path
@@ -279,7 +299,7 @@ public class ZohoInvoiceRestClientBase {
         @since ZohoInvoiceRestClient 1.2
     */
     static *hash<auto> getOrganizationHeaders(string path, *hash<auto> hdr) {
-        *string org_id = (path =~ x/[?&]organization_id=([^&#]*)/)[0];
+        *string org_id = ZohoInvoiceRestClientBase::organizationArgument(path);
         if (!org_id.val()) {
             return hdr;
         }

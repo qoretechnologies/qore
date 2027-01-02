@@ -1,0 +1,79 @@
+#!/usr/bin/env qore
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+# MIT License
+
+%modern
+%requires QUnit
+%requires tokenizer
+%exec-class SpecialTokenIdsTest
+
+class SpecialTokenIdsTest inherits QUnit::Test {
+    constructor() : QUnit::Test("SpecialTokenIds", "1.0", \ARGV) {
+        addTestCase("missing special tokens and explicit IDs", \missing());
+        addTestCase("added tokens use their IDs, including zero", \added());
+        addTestCase("partial config changes only the specified roles", \overrides());
+        set_return_value(main());
+    }
+
+    private Tokenizer::HFTokenizer tokenizer(bool with_specials) {
+        hash<auto!> config = {
+            "model": {
+                "type": "WordPiece",
+                "vocab": {"start": 0, "end": 1, "other": 2, "word": 3},
+                "unk_token": "other",
+            },
+        };
+        if (with_specials) {
+            config.added_tokens = (
+                {"id": 6, "content": "[SEP]", "special": True},
+                {"id": 4, "content": "[CLS]", "special": True},
+                {"id": 5, "content": "[UNK]", "special": True},
+                {"id": 7, "content": "[PAD]", "special": True},
+            );
+        }
+        return new Tokenizer::HFTokenizer(config);
+    }
+
+    missing() {
+        auto tok = tokenizer(False);
+        assertEq(-1, tok.getClsTokenId());
+        assertEq(-1, tok.getSepTokenId());
+        assertEq(-1, tok.getPadTokenId());
+        tok.loadConfig({"cls_token": "start", "sep_token": {"content": "end"}, "unk_token": "other"});
+        assertEq(0, tok.getClsTokenId());
+        assertEq(1, tok.getSepTokenId());
+        assertEq(2, tok.getUnkTokenId());
+    }
+
+    added() {
+        auto tok = new Tokenizer::HFTokenizer({
+            "model": {"type": "WordPiece", "vocab": {"[CLS]": 0, "<unk>": 1, "[SEP]": 2}, "unk_token": "<unk>"},
+            "added_tokens": (
+                {"id": 2, "content": "[SEP]", "special": True},
+                {"id": 0, "content": "[CLS]", "special": True},
+                {"id": 1, "content": "<unk>", "special": True},
+            ),
+        });
+        assertEq(0, tok.getClsTokenId());
+        assertEq(2, tok.getSepTokenId());
+        assertEq(1, tok.getUnkTokenId());
+    }
+
+    overrides() {
+        auto tok = tokenizer(True);
+        assertEq(4, tok.getClsTokenId());
+        assertEq(6, tok.getSepTokenId());
+        assertEq(5, tok.getUnkTokenId());
+        assertEq(7, tok.getPadTokenId());
+        tok.loadConfig({"cls_token": {"content": "start"}, "unk_token": {"content": "other"}});
+        assertEq(0, tok.getClsTokenId());
+        assertEq(6, tok.getSepTokenId());
+        assertEq(2, tok.getUnkTokenId());
+        tok.loadConfig({"sep_token": "end"});
+        assertEq(1, tok.getSepTokenId());
+        assertEq(0, tok.getClsTokenId());
+        assertEq(2, tok.getUnkTokenId());
+        assertEq(7, tok.getPadTokenId());
+        assertEq(4, tok.tokenToId("[CLS]"));
+    }
+}

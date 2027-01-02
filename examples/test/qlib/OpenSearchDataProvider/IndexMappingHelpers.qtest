@@ -1,0 +1,72 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+%modern
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+
+%try-module json
+%define MissingDependency
+%endtry
+
+%ifdef MissingDependency
+%exec-class MissingModuleTest
+
+class MissingModuleTest inherits QUnit::Test {
+    constructor() : Test("IndexMappingHelpers", "1.0") {
+        addTestCase("json unavailable", sub () { testSkip("requires json"); });
+        set_return_value(main());
+    }
+}
+%else
+%requires OpenSearchDataProvider
+%requires ElasticSearchDataProvider
+
+%exec-class IndexMappingHelpersTest
+
+class IndexMappingHelpersTest inherits QUnit::Test {
+    constructor() : Test("IndexMappingHelpers", "1.0") {
+        addTestCase("property mappings", \mappingTest());
+        addTestCase("single path segment", \pathTest());
+        addTestCase("query argument selection", \queryTest());
+        set_return_value(main());
+    }
+
+    mappingTest() {
+        RestClient::RestClient local({}, True);
+        OpenSearchIndexTableDataProvider table(local, "books", {"mappings": {"properties": {}}});
+        foreach code lookup in ((\table.getTypeForProperty(), \ElasticSearchIndexTableDataProvider::getTypeForProperty())) {
+            assertEq(AbstractDataProviderTypeMap."string", lookup("title", {"type": "keyword"}));
+            assertEq(AbstractDataProviderTypeMap."any", lookup("other", {"type": "not_mapped"}));
+            auto nested = lookup("book", {"properties": {"details": {"properties": {
+                "available": {"type": "boolean"},
+            }}}});
+            assertEq(AbstractDataProviderTypeMap."boolean",
+                nested.getField("details").getType().getField("available").getType());
+        }
+    }
+
+    pathTest() {
+        foreach code segment in ((\OpenSearchIndexTableDataProvider::getPathSegment(),
+                \ElasticSearchIndexTableDataProvider::getPathSegment())) {
+            assertEq("A%2FB%3FC", segment("A/B?C"));
+            assertEq("x.y", segment("x.y"));
+            foreach string bad in (("", ".", "..")) {
+                assertThrows("PATH-ERROR", segment, (bad,));
+            }
+        }
+    }
+
+    queryTest() {
+        foreach code query in ((\OpenSearchIndexTableDataProvider::getQueryOptions(),
+                \ElasticSearchIndexTableDataProvider::getQueryOptions())) {
+            hash<auto> opts = {"sort": "one/two", "mode": "short", "extra": 7};
+            assertEq("books?mode=short&sort=one%2Ftwo", query("books", opts, ("mode", "absent", "sort")));
+            assertEq("books?p=1&mode=short", query("books?p=1", opts, ("mode",)));
+            assertEq("books", query("books", opts, ()));
+            assertEq(3, opts.size());
+        }
+    }
+}
+%endif

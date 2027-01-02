@@ -1,4 +1,5 @@
 #!/usr/bin/env qore
+# Copyright (C) 2026 Qore Technologies, s.r.o.
 # -*- mode: qore; indent-tabs-mode: nil -*-
 
 %modern
@@ -24,9 +25,43 @@ public class DigestTest inherits QUnit::Test {
         addTestCase("Test SHA1 Digest", \sha1Test());
         addTestCase("Test RIPEMD160 Digest", \ripemd160Test());
         addTestCase("Test MDC2 Digest", \mdc2Test());
+        addTestCase("unavailable DSS digest functions", \dssUnavailable());
+        addTestCase("SHA-2 text and byte results for empty and UTF-8 input", \sha2Values());
 
         # Return for compatibility with test harness that checks return value.
         set_return_value(main());
+    }
+
+    private dssUnavailable() {
+        assertThrows("MISSING-FEATURE-ERROR", \DSS(), ("",));
+        assertThrows("MISSING-FEATURE-ERROR", \DSS1(), ("abc",));
+        assertThrows("MISSING-FEATURE-ERROR", \DSS_bin(), (binary(),));
+        assertThrows("MISSING-FEATURE-ERROR", \DSS1_bin(), (<00ff>,));
+    }
+
+    private sha2Values() {
+        assertEq(<d14a028c2a3a2bc9476102bb288234c415a2b01f828ea62ac5b3e42f>, SHA224_bin(""));
+        string hex224Empty = "d14a028c2a3a2bc9476102bb288234c415a2b01f828ea62ac5b3e42f";
+        assertEq(hex224Empty, SHA224(binary("")));
+        assertEq(hex224Empty, "".toSHA224());
+        assertEq(hex224Empty, binary("").toSHA224());
+        assertEq(<38b060a751ac96384cd9327eb1b1e36a21fdb71114be07434c0cc7bf63f6e1da274edebfe76f65fbd51ad2f14898b95b>, SHA384_bin(""));
+        string hex384Empty = "38b060a751ac96384cd9327eb1b1e36a21fdb71114be07434c0cc7bf63f6e1da274edebfe76f65fbd51ad2f14898b95b";
+        assertEq(hex384Empty, SHA384(binary("")));
+        assertEq(hex384Empty, "".toSHA384());
+        assertEq(hex384Empty, binary("").toSHA384());
+        assertEq(<cf83e1357eefb8bdf1542850d66d8007d620e4050b5715dc83f4a921d36ce9ce47d0d13c5d85f2b0ff8318d2877eec2f63b931bd47417a81a538327af927da3e>, SHA512_bin(""));
+        assertEq(<33dd9448e5538d16ddc6df32dd7f16240cac6cb5238c1c22cb33ae66>, SHA224_bin("é"));
+        string hex224Utf8 = "33dd9448e5538d16ddc6df32dd7f16240cac6cb5238c1c22cb33ae66";
+        assertEq(hex224Utf8, SHA224(binary("é")));
+        assertEq(hex224Utf8, "é".toSHA224());
+        assertEq(hex224Utf8, binary("é").toSHA224());
+        assertEq(<41a2ddb34dca0b400fa9b73a368307acbed758e85ce50527d1655a263a10e20eefa18f8116767a128877a97c11160a26>, SHA384_bin("é"));
+        string hex384Utf8 = "41a2ddb34dca0b400fa9b73a368307acbed758e85ce50527d1655a263a10e20eefa18f8116767a128877a97c11160a26";
+        assertEq(hex384Utf8, SHA384(binary("é")));
+        assertEq(hex384Utf8, "é".toSHA384());
+        assertEq(hex384Utf8, binary("é").toSHA384());
+        assertEq(<9e2ad28633f24451bd4f3c1cb20586a21a44c3aeedbdc01b9cc8fa72917ea7bd689c82b8bf1fef89b911cf8cc46fa2c1ccc10087b2094fd4d3350ecd88526a2c>, SHA512_bin("é"));
     }
 
     digestTest() {
@@ -131,6 +166,7 @@ public class DigestTest inherits QUnit::Test {
     md4Test() {
         testAssertion("MD4 digest", \MD4(), (str,), new TestResultValue("675d84fbf5d63e0d68c04577c3298fdc"));
 
+        assertEq(<675d84fbf5d63e0d68c04577c3298fdc>, MD4_bin(str));
         assertEq(<675d84fbf5d63e0d68c04577c3298fdc>, digest("md4", str));
     }
 
@@ -149,6 +185,7 @@ public class DigestTest inherits QUnit::Test {
     ripemd160Test() {
         testAssertion("RIPEMD-160 digest", \RIPEMD160(), (str,), new TestResultValue("8f32702e0146d5db6145f36271a4ddf249c087ae"));
 
+        assertEq(<8f32702e0146d5db6145f36271a4ddf249c087ae>, RIPEMD160_binary(str));
         assertEq(<8f32702e0146d5db6145f36271a4ddf249c087ae>, digest("ripemd160", str));
     }
 

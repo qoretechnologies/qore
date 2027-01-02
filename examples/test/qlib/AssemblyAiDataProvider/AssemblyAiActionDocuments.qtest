@@ -1,0 +1,27 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+%modern
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires AssemblyAiDataProvider
+%requires QUnit
+
+%exec-class AssemblyAiActionDocumentsTest
+
+public class AssemblyAiActionDocumentsTest inherits QUnit::Test {
+    constructor() : Test("AssemblyAiActionDocumentsTest", "1.0") {
+        addTestCase("Select the owning document by exact action name", \documents());
+        set_return_value(main());
+    }
+
+    documents() {
+        assertEq("transcripts", AssemblyAiSchema::findDocument("list-transcripts"));
+        assertEq("agents", AssemblyAiSchema::findDocument("list-agents"));
+        assertEq("webhooks", AssemblyAiSchema::findDocument("list-webhooks"));
+        assertEq("dictation", AssemblyAiSchema::findDocument("transcribe-dictation"));
+        assertNothing(AssemblyAiSchema::findDocument("LIST-AGENTS"));
+        assertNothing(AssemblyAiSchema::findDocument(""));
+    }
+}

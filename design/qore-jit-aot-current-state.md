@@ -993,7 +993,7 @@ symbol-equivalent to the single-object build.
 - The fixed partition count made split modules independent of the threads; it did not
   cover the objects of a batch compile (`qcc -c` with several sources), which still
   differed with the number of batch workers and between two parallel runs (7 of 262
-  objects of a Qorus batch): the IR of each `on_block_exit` handler was named from a
+  objects of an application batch): the IR of each `on_block_exit` handler was named from a
   process-wide counter, and the IR serialized into the object carries that name.  A
   handler is now named `handler_<n>@<function>`, numbered within the function it belongs
   to (`qore_ir_next_handler_name()` in `lib/QoreIRLowering.cpp`), and
@@ -1159,7 +1159,7 @@ be what the AST operator returns:
   accept and return an integer (`check_lvalue_int()`), which store the integer computed as
   it is, so they return the value they compute.
 
-`examples/test/ir/CompoundAssignmentMatrix.qtest` checks every operator on every kind of
+`examples/test/ir/CompoundAssignmentMatrix-*.qtest` check every operator on every kind of
 lvalue, with typed and `auto` lvalues and operands, against the AST interpreter's output.
 
 ## IR Analysis And Optimization

@@ -4068,6 +4068,50 @@ static bool SandboxManager::isGovernedObject(object obj) [flags=RET_VALUE_ONLY] 
     return qore_object_is_sandbox_governed(*obj);
 }
 
+//! Returns @ref True if a sandbox owns the given object
+/** Trusted code that does something for an object with the authority of the host, such as registering a callback of the
+    object with an object that the host shares, uses it to leave out the objects that belong to sandboxed code: an owner
+    check of such an object (checkObjectOwnedByCaller()) accepts sandboxed code and host code that acts for it.
+
+    A sandbox owns an object that its code created, that trusted class code created in a method of an object that the
+    sandbox owns, or that trusted code handed to it (transferObjectToCaller(), transferObjectToProgram()); see
+    @ref sandbox_object_ownership.  The owner is set once and never changes.  If the owner could not be recorded, the
+    answer is @ref True.
+
+    @ref False does not mean that the object is the host's own.  These objects have no owner, but isGovernedObject()
+    returns @ref True for them:
+    - an object that trusted code created while it served sandboxed code
+    - a copy that sandboxed code made of an object that no sandbox owns
+    - an object that the code of a sandboxed %Program created when no sandbox manager governed it
+
+    It does not say which sandbox owns the object, and does not depend on the calling code; restricted and sandboxed
+    code may call it.
+
+    Use @ref Qore::Option::HAVE_SANDBOX_OBJECT_OWNER_QUERY "HAVE_SANDBOX_OBJECT_OWNER_QUERY" to check for this method
+    (\c %ifdef HAVE_SANDBOX_OBJECT_OWNER_QUERY).
+
+    @param obj the object
+
+    @return @ref True if a sandbox owns the object
+
+    @par Example:
+    @code{.py}
+# a client that was handed to sandboxed code must not register its callback with the shared manager of the host
+if (SandboxManager::hasSandboxOwner(client)) {
+    throw "CLIENT-ERROR", "the client belongs to sandboxed code";
+}
+    @endcode
+
+    @see
+    - isGovernedObject()
+    - isObjectOwnedByCaller()
+
+    @since %Qore 3.0
+*/
+static bool SandboxManager::hasSandboxOwner(object obj) [flags=RET_VALUE_ONLY] {
+    return qore_object_private::get(*obj)->getSandboxOwner();
+}
+
 //! Returns the restriction epoch of the process (qore#7303)
 /** A number, never 0, that changes before and after every change of state that can make code restricted: a policy of
     a sandbox tightened (setUncontrolledApiPolicy()), a sandbox set for or removed from a %Program

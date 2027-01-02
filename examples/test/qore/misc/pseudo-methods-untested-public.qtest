@@ -1,0 +1,142 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+%modern
+%requires QUnit
+%exec-class PublicPseudoMethods
+
+class PublicPseudoMethods inherits QUnit::Test {
+    constructor() : QUnit::Test("PublicPseudoMethods", "1.0") {
+        addTestCase("SHA-224 and SHA-384 on text and raw bytes", \digests());
+        addTestCase("printable ASCII boundaries", \asciiBounds());
+        addTestCase("path component boundaries", \pathBounds());
+        addTestCase("hex array line breaks", \hexLines());
+        addTestCase("little endian widths and overflow", \littleEndian());
+        addTestCase("absolute values preserve numeric type", \absoluteValues());
+        addTestCase("fractional seconds and ISO week year", \dateParts());
+        addTestCase("range replacement and missing iterators", \ranges());
+        addTestCase("ordered keys and false values", \keyComparison());
+        addTestCase("boolean conversions through a call reference", \boolRef());
+        set_return_value(main());
+    }
+
+    private nothing digests() {
+        # Standard abc vectors and raw bytes checked independently with Python hashlib.
+        string text = "abc";
+        assertEq("23097d223405d8228642a477bda255b32aadbce4bda0b3f7e36c9da7", text.toSHA224());
+        assertEq("cb00753f45a35e8bb5a03d699ac65007272c32ab0eded163"
+            + "1a8b605a43ff5bed8086072ba1e7cc2358baeca134c825a7", text.toSHA384());
+        binary data = <00ff80>;
+        assertEq("5f2e5957c8cba48b56e2b6389a05f4ffa9cfa9eac9aea77efbca162e", data.toSHA224());
+        assertEq("27bdb9f846f6e0abad8bcf5d687b9cb0c321311f8abfb129"
+            + "e025293723d3fd4c21f959bfef15a94d2197d7edeebd8fda", data.toSHA384());
+    }
+
+    private nothing asciiBounds() {
+        foreach string text in ("", " ~") {
+            assertTrue(text.isDataAscii());
+            assertTrue(text.isDataPrintableAscii());
+        }
+        foreach string text in ("x\u001f", "\u007fy") {
+            assertTrue(text.isDataAscii());
+            assertFalse(text.isDataPrintableAscii());
+        }
+        string high = "a\u0080";
+        assertFalse(high.isDataAscii());
+        assertFalse(high.isDataPrintableAscii());
+    }
+
+    private nothing pathBounds() {
+        string prefix = "/caf\u00e9";
+        foreach string suffix in ("", "/", "/item", "?x=1") {
+            assertTrue((prefix + suffix).equalPartialPath(prefix));
+        }
+        foreach string suffix in ("s", "#fragment", "%2Fitem") {
+            assertFalse((prefix + suffix).equalPartialPath(prefix));
+        }
+        assertFalse(prefix.equalPartialPath(prefix + "/"));
+    }
+
+    private nothing hexLines() {
+        binary data = <000aff>;
+        assertEq("[00][0a]|[ff]", data.toHexArray("[", "]", 2, "|"));
+        assertEq("00\n0a\nff", data.toHexArray(NOTHING, NOTHING, 1));
+        assertEq("000aff", data.toHexArray(NOTHING, NOTHING, 3, "|"));
+        assertEq("", binary().toHexArray("[", "]", 1, "|"));
+    }
+
+    private nothing littleEndian() {
+        int n = 0x1234;
+        assertEq(<3412>, n.encodeLsb(2));
+        assertEq(<34120000>, n.encodeLsb());
+        assertEq(<0807060504030201>, (0x0102030405060708).encodeLsb(8));
+        assertEq(<ff>, (255).encodeLsb(1));
+        assertThrows("SIZE-ERROR", sub (int i) { i.encodeLsb(1); }, 256);
+        assertThrows("SIZE-ERROR", sub (int i) { i.encodeLsb(3); }, 0);
+    }
+
+    private nothing absoluteValues() {
+        foreach auto n in (-17, -2.125, -123456789012345678901.125n) {
+            auto magnitude = n.abs();
+            assertEq(n.typeCode(), magnitude.typeCode());
+            assertEq(-n, magnitude);
+            assertEq(magnitude, magnitude.abs());
+        }
+    }
+
+    private nothing dateParts() {
+        date span = microseconds(2125000);
+        assertEq(125, span.milliseconds());
+        assertEq(2125, span.durationMilliseconds());
+        assertEq(2.125, span.durationSecondsFloat());
+        # Friday 1 January belongs to the last ISO week of the previous year.
+        date instant = 2021-01-01T12:00:00.987654Z;
+        assertEq(987, instant.milliseconds());
+        assertEq(987654, instant.microseconds());
+        assertEq("2020-W53-5", instant.isoWeekString());
+        assertEq(5, instant.isoDayOfWeek());
+    }
+
+    private nothing ranges() {
+        list<int> data = (42, 42, -1);
+        list<auto> result = ();
+        foreach auto item in (data.rangeIterator(False)) {
+            result += item;
+        }
+        assertEq((False, False, False), result);
+        auto missing = NOTHING;
+        assertFalse(missing.rangeIterator().next());
+        assertFalse(missing.keyIterator().next());
+        assertFalse(missing.pairIterator().next());
+        assertFalse(missing.contextIterator().next());
+    }
+
+    private nothing keyComparison() {
+        hash<auto> h = {"x": False, "y": NOTHING};
+        assertTrue(h.compareKeys({"x": 1, "y": 2}));
+        assertFalse(h.compareKeys({"y": 2, "x": 1}));
+        assertFalse(h.compareKeys({"x": 1}));
+        assertTrue(h.hasKeyValue("x"));
+        assertTrue(h.hasKey("y"));
+        assertFalse(h.hasKeyValue("y"));
+        assertFalse(h.hasKeyValue("z"));
+    }
+
+    public int asInteger(bool flag) {
+        return flag.toInt();
+    }
+
+    private nothing boolRef() {
+        assertFalse(self.isSystem());
+        assertTrue(stdin.isSystem());
+        code convert = self.getCallReference("asInteger");
+        assertTrue(convert.callp());
+        foreach bool flag in (False, True) {
+            assertEq(flag, flag.val());
+            assertTrue(flag.intp());
+            assertTrue(flag.strp());
+            assertEq(flag ? 1 : 0, convert.exec(flag));
+        }
+    }
+}

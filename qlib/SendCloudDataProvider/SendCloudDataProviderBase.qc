@@ -234,9 +234,10 @@ public class SendCloudDataProviderBase inherits DataProvider::AbstractDataProvid
     #! Makes a GET request to the SendCloud API
     /** @param path the API path (no leading slash)
         @param params optional query parameters
-        @return the response body hash
+        @return the response body hash, or an empty hash if the response has no body
 
-        @throw SENDCLOUD-API-ERROR if the response indicates an error
+        @note Errors from the underlying REST client are rethrown with their original exception code and an enriched
+        error description from @ref getApiErrorDesc().
     */
     hash<auto> doGet(string path, *hash<auto> params) {
         string url = path;
@@ -555,7 +556,7 @@ public class SendCloudDataProviderBase inherits DataProvider::AbstractDataProvid
                 }
             }
         });
-        return rest.updateToken(info.token_type, info.token, info.refresh_token, info.token_expiry);
+        return rest.updateToken(info.token_type, info.token, info.refresh_token, info.token_expiry, True);
     }
 
     #! Stores the client of a base URL, which setLogger() gives a new logger from then on
@@ -568,9 +569,10 @@ public class SendCloudDataProviderBase inherits DataProvider::AbstractDataProvid
     #! Fetches raw bytes from an endpoint (for PDF/binary downloads)
     /** @param path the API path
         @param params optional query parameters
-        @param accept optional Accept header value
+        @param accept optional Accept header value and fallback content type
 
-        @return a hash with keys: body (binary), content_type (string)
+        @return a hash with keys: \c body (binary), \c content_type (string; defaults to the requested type or
+        \c "application/pdf" when the response omits it)
     */
     hash<auto> doGetBytes(string path, *hash<auto> params, *string accept) {
         string url = path;
@@ -578,12 +580,12 @@ public class SendCloudDataProviderBase inherits DataProvider::AbstractDataProvid
             url += "?" + buildQueryString(params);
         }
         try {
-            hash<auto> response = rest.restGet(url);
+            hash<auto> response = rest.restGet(url, accept ? {"Accept": accept} : NOTHING);
             return {
                 "body": response.body,
                 "content_type": response.content_type
                     ?? response.headers."content-type"
-                    ?? "application/pdf",
+                    ?? accept ?? "application/pdf",
             };
         } catch (hash<ExceptionInfo> ex) {
             rethrow ex.err, getApiErrorDesc(ex), ex.arg;
@@ -949,7 +951,7 @@ public class SendCloudDataProviderBase inherits DataProvider::AbstractDataProvid
         return rv;
     }
 
-    #! Formats a date as an ISO-8601 UTC datetime string for SendCloud query parameters
+    #! Formats a date as an ISO-8601 datetime string with its UTC offset (e.g. \c "2026-05-10T14:25:36+00:00") for SendCloud query parameters
     static string formatDateTime(date dt) {
         return dt.format("YYYY-MM-DDTHH:mm:SSZ");
     }

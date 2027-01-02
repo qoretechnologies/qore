@@ -2240,6 +2240,87 @@ int qore_pipe_cloexec(int (&fds)[2], bool nonblock) {
     }
     return 0;
 }
+
+//! makes both ends of a socket pair close-on-exec and non-blocking, holding the close-on-exec window shared while
+//! the pair is created and its flags are set (qore#8844, qore#9151); returns 0, or -1 with errno set and nothing open
+/** A leaf: nothing is allocated, no exception is raised and no other lock is taken while the window is held */
+static int q_socketpair_cloexec_fallback(int (&fds)[2]) {
+    int lrc = pthread_rwlock_rdlock(&qore_cloexec_window);
+    if (lrc) {
+        // EAGAIN: too many shared holders; nothing is created
+        errno = lrc;
+        return -1;
+    }
+    int rc = ::socketpair(AF_UNIX, SOCK_STREAM, 0, fds);
+    if (!rc) {
+#ifdef DEBUG
+        if (void (*hook)(const int*) = qore_dbg_cloexec_window_hook.load(std::memory_order_acquire)) {
+            hook(fds);
+        }
+#endif
+        for (int i = 0; i < 2; ++i) {
+            int fl = fcntl(fds[i], F_GETFL, 0);
+            if (fcntl(fds[i], F_SETFD, FD_CLOEXEC) < 0 || fl < 0 || fcntl(fds[i], F_SETFL, fl | O_NONBLOCK) < 0) {
+                int err = errno;
+                ::close(fds[0]);
+                ::close(fds[1]);
+                errno = err;
+                rc = -1;
+                break;
+            }
+        }
+    }
+    int err = errno;
+    pthread_rwlock_unlock(&qore_cloexec_window);
+    errno = err;
+    return rc;
+}
+
+int qore_socketpair_cloexec_nonblock(int (&fds)[2]) {
+    int rc = -1;
+#if defined(SOCK_CLOEXEC) && defined(SOCK_NONBLOCK)
+    bool fallback = false;
+#ifdef DEBUG
+    fallback = qore_dbg_sock_cloexec_fallback.load(std::memory_order_relaxed);
+#endif
+    if (!fallback) {
+        rc = ::socketpair(AF_UNIX, SOCK_STREAM | SOCK_CLOEXEC | SOCK_NONBLOCK, 0, fds);
+        // a kernel without SOCK_CLOEXEC / SOCK_NONBLOCK
+        if (rc && errno != EINVAL) {
+            return -1;
+        }
+    }
+    if (rc)
+#endif
+    {
+        rc = q_socketpair_cloexec_fallback(fds);
+        if (rc) {
+            return -1;
+        }
+    }
+    // the ends are given to Qore code: never on a standard descriptor number (qore#8540)
+    for (int i = 0; i < 2; ++i) {
+        int nfd = qore_move_from_standard_descriptor(fds[i]);
+        if (nfd < 0) {
+            int err = errno;
+            // the end that failed is closed already
+            ::close(fds[1 - i]);
+            errno = err;
+            return -1;
+        }
+        fds[i] = nfd;
+    }
+    return 0;
+}
+#endif
+
+#ifdef _Q_WINDOWS
+int qore_socketpair_cloexec_nonblock(int (&fds)[2]) {
+    // a socket pair of connected stream sockets is not available on Windows (qore#9151)
+    fds[0] = fds[1] = -1;
+    errno = ENOTSUP;
+    return -1;
+}
 #endif
 
 #ifndef _Q_WINDOWS

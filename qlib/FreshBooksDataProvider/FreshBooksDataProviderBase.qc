@@ -322,6 +322,7 @@ public class FreshBooksDataProviderBase inherits DataProvider::AbstractDataProvi
         For endpoints that do not use the envelope (e.g., /auth/api/v1/...), the
         raw response body is returned.
 
+        @throw FRESHBOOKS-ERROR if an unsupported HTTP method is requested
         @throw FRESHBOOKS-API-ERROR if the response indicates an error
     */
     private hash<auto> doRestRequest(string method, string path, auto body = NOTHING) {
@@ -854,7 +855,7 @@ public class FreshBooksDataProviderBase inherits DataProvider::AbstractDataProvi
         if (!r) {
             return False;
         }
-        return r.updateToken(info.token_type, info.token, info.refresh_token, info.token_expiry);
+        return r.updateToken(info.token_type, info.token, info.refresh_token, info.token_expiry, True);
     }
 }
 

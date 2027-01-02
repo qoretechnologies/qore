@@ -333,7 +333,7 @@ const QoreTypeInfo* RegexMatchIterator::getElementType() const {
 //! Lazily iterates over matches of a compiled regular expression.
 /** Direct accessor methods expose the current match without building a
     @ref Qore::RegexMatchInfo "RegexMatchInfo" hash. The generic getValue()
-    method materializes one hash for compatibility with c foreach and
+    method materializes one hash for compatibility with \c foreach and
     functional iterator operators.
 
     @since %Qore 3.0
@@ -355,8 +355,9 @@ RegexMatchIterator::constructor(Regex[QoreRegexClass] pattern, string subject) [
     self->setPrivate(CID_REGEXMATCHITERATOR, iterator.release());
 }
 
-//! Creates a fresh iterator over the same subject and pattern.
-/** @return a new iterator positioned before the first match */
+//! Creates a fresh iterator over the same subject and pattern, positioned before the first match.
+/** Creates a new iterator over the same subject and pattern positioned before the first match.
+ */
 RegexMatchIterator::copy() {
     self->setPrivate(CID_REGEXMATCHITERATOR, new RegexMatchIterator(*i, xsink));
 }

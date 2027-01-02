@@ -1154,10 +1154,8 @@ Preferred alternatives:
 - Split optional features into separate modules rather than `%include`ing extra
   files conditionally.
 
-Current usages to migrate:
-
-- `qlib/QoreRepl.qm` (includes core and WebSocket implementation files)
-- `qlib/QUnit.qm` (commented examples only)
+See [QoreRepl](../qlib/QoreRepl/) for a directory module with a `.qm` module definition
+and separate `.qc` class files.
 
 ## Tests
 

@@ -1,0 +1,132 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+
+/*  ClosePublicMethods.qtest Copyright 2026 Qore Technologies, s.r.o.
+
+    Permission is hereby granted, free of charge, to any person obtaining a
+    copy of this software and associated documentation files (the "Software"),
+    to deal in the Software without restriction, including without limitation
+    the rights to use, copy, modify, merge, publish, distribute, sublicense,
+    and/or sell copies of the Software, and to permit persons to whom the
+    Software is furnished to do so, subject to the following conditions:
+
+    The above copyright notice and this permission notice shall be included in
+    all copies or substantial portions of the Software.
+
+    THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+    IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+    FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+    AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+    LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING
+    FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
+    DEALINGS IN THE SOFTWARE.
+*/
+
+%modern
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+%requires RestClient
+%requires CloseRestClient
+%requires CloseDataProvider
+
+%exec-class ClosePublicMethodsTest
+
+class StubCloseRestClientIo inherits CloseRestClient::CloseRestClientIo {
+    public {
+        list<string> seen_paths = ();
+        list<hash<auto>> queued_bodies = ();
+    }
+
+    constructor() : CloseRestClient::CloseRestClientIo({"url": "http://example.invalid"}) {
+    }
+
+    hash<RestClient::RestResponseInfo> restGet(string path, *hash<auto> hdr) {
+        return restDoRequest("GET", path, NOTHING, hdr);
+    }
+
+    hash<RestClient::RestResponseInfo> restDoRequest(string method, string path, auto body, *hash<auto> hdr) {
+        push seen_paths, path;
+        hash<auto> resp_body = queued_bodies ? shift queued_bodies : {};
+        return <RestClient::RestResponseInfo>{
+            "status_code": 200,
+            "body": resp_body,
+        };
+    }
+}
+
+class StubCloseProvider inherits CloseDataProvider::CloseDataProviderBase {
+    constructor(CloseRestClient::CloseRestClientIo rest) : CloseDataProviderBase(rest) {
+    }
+
+    string getName() {
+        return "stub-close";
+    }
+
+    private hash<DataProviderInfo> getStaticInfoImpl() {
+        return <DataProviderInfo>{"name": getName()};
+    }
+}
+
+public class ClosePublicMethodsTest inherits QUnit::Test {
+    constructor() : Test("ClosePublicMethodsTest", "1.0", \ARGV) {
+        addTestCase("CloseDataProviderBase::fetchEventPages paginates cursors, limits, and detects loops",
+            \testFetchEventPages());
+        addTestCase("CloseDataProviderBase::formatDateTime formats ISO-8601 timestamps",
+            \testFormatDateTime());
+        set_return_value(main());
+    }
+
+    testFetchEventPages() {
+        StubCloseRestClientIo rest();
+        StubCloseProvider prov(rest);
+
+        # limit == 0 short-circuits without calling doGet
+        assertEq((), prov.fetchEventPages({"object_type": "lead"}, 0));
+        assertEq(0, rest.seen_paths.size());
+
+        # Cursor pagination across 2 pages
+        rest.queued_bodies = (
+            {"data": ({"id": "ev1"}, {"id": "ev2"}), "cursor_next": "cur_2"},
+            {"data": ({"id": "ev3"},), "cursor_next": NOTHING},
+        );
+        list<hash<auto>> events = prov.fetchEventPages({"object_type": "lead"});
+        assertEq(({"id": "ev1"}, {"id": "ev2"}, {"id": "ev3"}), events);
+        assertEq(2, rest.seen_paths.size());
+        assertRegex("_cursor=cur_2", rest.seen_paths[1]);
+
+        # Explicit limit stops and slices cleanly
+        rest.seen_paths = ();
+        rest.queued_bodies = (
+            {"data": ({"id": "e1"}, {"id": "e2"}, {"id": "e3"}), "cursor_next": "cur_more"},
+        );
+        list<hash<auto>> limited = prov.fetchEventPages({}, 2);
+        assertEq(({"id": "e1"}, {"id": "e2"}), limited);
+        assertEq(1, rest.seen_paths.size());
+
+        # where_cond + search_options limit stops once enough matching records arrive
+        rest.seen_paths = ();
+        rest.queued_bodies = (
+            {"data": ({"id": "x1", "kind": "skip"}, {"id": "x2", "kind": "want"}), "cursor_next": "cur_w2"},
+            {"data": ({"id": "x3", "kind": "want"},), "cursor_next": "cur_w3"},
+        );
+        list<hash<auto>> filtered = prov.fetchEventPages({}, NOTHING, {"kind": "want"}, {"limit": 2});
+        assertEq(3, filtered.size());
+        assertEq(2, rest.seen_paths.size());
+
+        # Repeating cursor raises pagination loop error
+        rest.seen_paths = ();
+        rest.queued_bodies = (
+            {"data": ({"id": "r1"},), "cursor_next": "stuck"},
+            {"data": ({"id": "r2"},), "cursor_next": "stuck"},
+        );
+        assertThrows("PAGINATION-CYCLE-ERROR", \prov.fetchEventPages(), ({},));
+    }
+
+    testFormatDateTime() {
+        assertEq("2026-06-15T08:09:10.321+00:00",
+            CloseDataProviderBase::formatDateTime(2026-06-15T08:09:10.321Z));
+        assertEq("2026-01-01T00:00:00.000-04:00",
+            CloseDataProviderBase::formatDateTime(2026-01-01T00:00:00-04:00));
+    }
+}

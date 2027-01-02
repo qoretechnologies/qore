@@ -241,8 +241,8 @@ public class BigCommerceDataProviderBase inherits DataProvider::AbstractDataProv
     */
     hash<auto> doCreateSingleV3(string path, hash<auto> body) {
         hash<auto> response = doPostV3(path, (body,));
-        if (response.data.typeCode() == NT_LIST && response.data.size() > 0) {
-            return response.data[0];
+        if (response.data.typeCode() == NT_LIST) {
+            return response.data.size() > 0 ? response.data[0] : {};
         }
         return response.data ?? {};
     }
@@ -254,8 +254,8 @@ public class BigCommerceDataProviderBase inherits DataProvider::AbstractDataProv
     */
     hash<auto> doUpdateSingleV3(string path, hash<auto> body) {
         hash<auto> response = doPutV3(path, (body,));
-        if (response.data.typeCode() == NT_LIST && response.data.size() > 0) {
-            return response.data[0];
+        if (response.data.typeCode() == NT_LIST) {
+            return response.data.size() > 0 ? response.data[0] : {};
         }
         return response.data ?? {};
     }
@@ -268,6 +268,8 @@ public class BigCommerceDataProviderBase inherits DataProvider::AbstractDataProv
         @param path the API path (relative to /v3, without leading slash)
         @param params optional query parameters
         @param limit optional maximum number of results to return
+        @param where_cond optional local filter expression used for early-stop record counting
+        @param search_options optional search options used with @a where_cond to determine the target record count
         @return a list of all result records
     */
     list<hash<auto>> fetchAllPagesV3(string path, *hash<auto> params, *int limit,
@@ -329,6 +331,8 @@ public class BigCommerceDataProviderBase inherits DataProvider::AbstractDataProv
         @param path the API path (relative to /v2, without leading slash)
         @param params optional query parameters
         @param limit optional maximum number of results to return
+        @param where_cond optional local filter expression used for early-stop record counting
+        @param search_options optional search options used with @a where_cond to determine the target record count
         @return a list of all result records
     */
     list<hash<auto>> fetchAllPagesV2(string path, *hash<auto> params, *int limit,
@@ -385,13 +389,14 @@ public class BigCommerceDataProviderBase inherits DataProvider::AbstractDataProv
     /** @param method the HTTP method
         @param path the full API path (e.g., "v3/customers" or "v2/orders")
         @param body optional request body
-        @return the response body hash
+        @return the response body (hash, list, or an empty hash if the response has no body)
 
         BigCommerce V3 error responses:
         @code
         {"status": 422, "title": "...", "type": "...", "errors": {"field": "message"}}
         @endcode
 
+        @throw BIGCOMMERCE-ERROR if the HTTP method is unsupported
         @throw BIGCOMMERCE-API-ERROR if the response indicates an error
     */
     private auto doRestRequest(string method, string path, auto body = NOTHING) {
@@ -418,6 +423,7 @@ public class BigCommerceDataProviderBase inherits DataProvider::AbstractDataProv
     #! Checks if a request should be retried
     /** @param ex the exception info
         @param retries reference to retry counter
+        @param method the HTTP method of the request
         @return True if the request should be retried
     */
     private bool retryRequest(hash<ExceptionInfo> ex, reference<int> retries, string method) {
@@ -741,7 +747,7 @@ public class BigCommerceDataProviderBase inherits DataProvider::AbstractDataProv
         if (!r) {
             return False;
         }
-        return r.updateToken(info.token_type, info.token, info.refresh_token, info.token_expiry);
+        return r.updateToken(info.token_type, info.token, info.refresh_token, info.token_expiry, True);
     }
 }
 

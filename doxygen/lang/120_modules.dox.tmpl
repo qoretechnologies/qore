@@ -56,9 +56,9 @@
     @endcode \n
 
     @anchor separated_modules
-    Module implementation could be separated to multiple files and stored as a directory named with the same name as the module. To require them use @ref requires "%requires ModuleName" without ".qm" extension. All files with the extenstion *qc, *ql (e.g. functions and classes) inside the directory will be automatically included at program parse time.
+    Module implementation could be separated to multiple files and stored as a directory named with the same name as the module. To require them use @ref requires "%requires ModuleName" without ".qm" extension. All files with the extension *.qc, *.ql (e.g. functions and classes) inside the directory will be automatically included at program parse time.
 
-    Examlpe of such separated module:
+    Example of such separated module:
     @code{.py}
 ModuleName/
     |-ModuleName.qm         # typical "qore" module file with the exception that implementation of classes and functions that it is used is stored separately
@@ -1894,7 +1894,7 @@ xcrun notarytool submit MyModule.zip --keychain-profile my-notary-profile --wait
       the module do not end it: a cancellation, an interrupt or a time limit is raised in that code after the module is
       initialized, and nothing ends a closure that waits without end.  This does not apply to a module that sandboxed
       code loads by its path from outside the module path, which only that sandbox uses.  Since %Qore 3.0
-    - Unhandled exceptions in the \c init and \c del closures are displayed on @ref Qore::stdout "stdout"
+    - Unhandled exceptions in the \c init and \c del closures are displayed on @ref Qore::stderr "stderr"
     - \c init and \c del closures are parsed with restricted capabilities; they are parsed with
       @ref Qore::PO_LOCKDOWN "PO_LOCKDOWN" permissions except that
       @ref Qore::PO_NO_REFLECTION "PO_NO_REFLECTION" is not set, and that the domains given with \c domains are not
@@ -1907,9 +1907,10 @@ xcrun notarytool submit MyModule.zip --keychain-profile my-notary-profile --wait
     @anchor user_module_exit_hooks
     A module's \c del closure runs after the library has waited for every background thread of the process to end, so a
     thread that a module starts and that runs until it is told to stop, such as a worker waiting on a queue, would keep
-    the process from ending.  The module's \c init closure registers an exit hook with register_exit_hook() that tells
-    the thread to stop: the hooks run before the library waits for the threads, and the \c del closure then releases
-    what is left:
+    the process from ending.  During initialization, the module calls a helper method (such as \c Worker::start(), since
+    the \c init closure itself is parsed under @ref Qore::PO_LOCKDOWN "PO_LOCKDOWN") that registers an exit hook with
+    register_exit_hook() to tell the thread to stop: the hooks run before the library waits for the threads, and the
+    \c del closure then releases what is left:
     @code{.py}
 module MyWorkerModule {
     version = "1.0";
@@ -1918,12 +1919,15 @@ module MyWorkerModule {
     license = "MIT";
     init = sub () {
         MyWorkerModule::Worker::start();
-        register_exit_hook(\MyWorkerModule::Worker::stop());
     };
     del = sub () {
         MyWorkerModule::Worker::release();
     };
 }
+
+# Inside MyWorkerModule::Worker::start():
+#   background Worker::run();
+#   register_exit_hook(\Worker::stop());
     @endcode
     Exit hooks run in the reverse order of their registration, each in the Program of the code that registered it; a
     Program that is deleted runs the hooks that its code registered before it waits for its own threads.  Sandboxed
@@ -1949,7 +1953,7 @@ module MyWorkerModule {
     The <b><tt>public</tt></b> keyword also affects inheritance in child @ref Qore::Program "Program" objects as well as controlling exported symbols from user modules.
 
     The <b><tt>public</tt></b> keyword must be used with the following declarations in the module to export them:
-    - @ref qore_namespaces "namespaces": namespaces themselves must be declared <b><tt>public</tt></b> in order for any of their contents also to be exported (it is an error to try to declare public members of a module-private namespace). ex: @code{.py}
+    - @ref qore_namespaces "namespaces": namespaces themselves must be declared <b><tt>public</tt></b> in order for any of their contents also to be exported (public members declared inside a module-private namespace are parsed without error, but are not exported). ex: @code{.py}
 public namespace MyNamespace { ... }@endcode
     - @ref qore_classes "classes": classes not declared <b><tt>public</tt></b> will not be exported; there is no way to export part of a class; either the entire class is exported or it is not. ex: @code{.py}
 public namespace MyNamespace {
@@ -2303,7 +2307,7 @@ printf("%Y\n", get_module_hash().MyBase."child-modules");
 
     @since %Qore 3.0
 
-    @subsection User Module Example
+    @subsection user_module_example User Module Example
 
     Here is an example declaring user module \c "foo" version \c "1.0":
     @code{.py}
@@ -2316,11 +2320,11 @@ module foo {
 
     init = sub () {
         Foo::initialized = True;
-	Bar::OurBool = False;
+        Bar::OurBool = False;
     };
 
     del = sub () {
-        print("goodbye, cruel world!\n");
+        Foo::initialized = False;
     };
 }
 
@@ -2364,7 +2368,7 @@ public namespace Bar {
 
     When using the @ref exec-class "%exec-class" parse directive, the application object will go out of scope as soon as the
     constructor terminates (unless there are valid scope-extending references to the application object, such as making an
-    assignment of <tt>self</tt> to a global variable in the contructor).
+    assignment of <tt>self</tt> to a global variable in the constructor).
 
     Therefore when using a module that provides services in its own threads (such as, for example, the
     @ref httpserverintro "HttpServer" module), it's important to make sure that the application

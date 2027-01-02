@@ -96,8 +96,8 @@
           "message": "서비스 계정 JSON 키 파일의 텍스트"
         },
         "connection.VmVydGV4QWlSZXN0Q2xpZW50.scheme.VmVydGV4QWlSZXN0Q29ubmVjdGlvbg.option.Z2NwX3NhX2pzb24.desc": {
-          "source": "The key of a GCP service account: the whole text of the JSON key file that Google Cloud creates for the service account, pasted here.\n\n**A connection needs one of these to sign in to Google Cloud:**\n- this option\n- `gcp_sa_json_path`, the location of the key file on the server; it is ignored if this option is set\n- a login of the server itself (Application Default Credentials)\n\nThe AI features of Qorus itself, such as AI routes, read only the key's location: a connection for them needs `gcp_sa_json_path`",
-          "message": "GCP 서비스 계정의 키: Google Cloud가 서비스 계정용으로 만드는 JSON 키 파일의 전체 텍스트를 여기에 붙여넣습니다.\n\n**연결이 Google Cloud에 로그인하려면 다음 중 하나가 필요합니다:**\n- 이 옵션\n- `gcp_sa_json_path`(서버에 있는 키 파일의 위치). 이 옵션을 설정하면 무시됩니다\n- 서버 자체의 로그인(Application Default Credentials)\n\nAI 경로와 같은 Qorus 자체의 AI 기능은 키의 위치만 읽으므로 이러한 기능에 사용할 연결에는 `gcp_sa_json_path`가 필요합니다"
+          "source": "The key of a GCP service account: the whole text of the JSON key file that Google Cloud creates for the service account, pasted here.\n\n**A connection needs one of these to sign in to Google Cloud:**\n- this option\n- `gcp_sa_json_path`, the location of the key file on the server; it is ignored if this option is set\n- a login of the server itself (Application Default Credentials)",
+          "message": "GCP 서비스 계정의 키: Google Cloud가 서비스 계정용으로 만드는 JSON 키 파일의 전체 텍스트를 여기에 붙여넣습니다.\n\n**연결이 Google Cloud에 로그인하려면 다음 중 하나가 필요합니다:**\n- 이 옵션\n- `gcp_sa_json_path`(서버에 있는 키 파일의 위치). 이 옵션을 설정하면 무시됩니다\n- 서버 자체의 로그인(Application Default Credentials)"
         },
         "connection.VmVydGV4QWlSZXN0Q2xpZW50.scheme.VmVydGV4QWlSZXN0Q29ubmVjdGlvbg.option.Z2NwX3NhX2pzb25fcGF0aA.display_name": {
           "source": "Service-account JSON location",
@@ -108,8 +108,8 @@
           "message": "서비스 계정 JSON 키 파일의 위치"
         },
         "connection.VmVydGV4QWlSZXN0Q2xpZW50.scheme.VmVydGV4QWlSZXN0Q29ubmVjdGlvbg.option.Z2NwX3NhX2pzb25fcGF0aA.desc": {
-          "source": "Location of a GCP service-account JSON file for JWT-bearer auth; processed with `FileLocationHandler::getTextFileFromLocation()`, so it may be a bare path or any registered scheme (ex: `file:///etc/gcp/sa.json`, `http(s)://`, `sftp://`); ignored if `gcp_sa_json` is set. Without both, the server needs a login of its own (Application Default Credentials).\n\nThe AI features of Qorus itself, such as AI routes, read the key only from this location",
-          "message": "JWT 베어러 인증을 위한 GCP 서비스 계정 JSON 파일의 위치; `FileLocationHandler::getTextFileFromLocation()`로 처리되므로 단순 경로 또는 등록된 모든 스키마(예: `file:///etc/gcp/sa.json`, `http(s)://`, `sftp://`)일 수 있습니다. `gcp_sa_json`이 설정되어 있으면 무시됩니다. 둘 다 없으면 서버 자체의 로그인(Application Default Credentials)이 필요합니다.\n\nAI 경로와 같은 Qorus 자체의 AI 기능은 이 위치에서만 키를 읽습니다"
+          "source": "Location of a GCP service-account JSON file for JWT-bearer auth; processed with `FileLocationHandler::getTextFileFromLocation()`, so it may be a bare path or any registered scheme (ex: `file:///etc/gcp/sa.json`, `http(s)://`, `sftp://`); ignored if `gcp_sa_json` is set. Without both, the server needs a login of its own (Application Default Credentials).",
+          "message": "JWT 베어러 인증을 위한 GCP 서비스 계정 JSON 파일의 위치; `FileLocationHandler::getTextFileFromLocation()`로 처리되므로 단순 경로 또는 등록된 모든 스키마(예: `file:///etc/gcp/sa.json`, `http(s)://`, `sftp://`)일 수 있습니다. `gcp_sa_json`이 설정되어 있으면 무시됩니다. 둘 다 없으면 서버 자체의 로그인(Application Default Credentials)이 필요합니다."
         }
       }
     }

@@ -361,7 +361,7 @@ public class RawHttp2Client {
             case FrameData:
                 # the data is credited back to the connection, also the data of the frame that ends its stream (whose
                 # stream needs no more credit): otherwise each stream would use up part of the connection's window
-                # for good (qorus#1335)
+                # for good
                 if (f.payload.size() && credit_data) {
                     bool ends = (f.flags & FlagEndStream).toBool();
                     binary credit = frame(FrameWindowUpdate, 0, 0, u32(f.payload.size()));

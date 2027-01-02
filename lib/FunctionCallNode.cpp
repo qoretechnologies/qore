@@ -768,6 +768,60 @@ bool FunctionCallBase::parseTypeIsDeclaredReturnType(const QoreTypeInfo* ti) con
         && !qore_type_contains_type_parameter(ti);
 }
 
+const type_vec_t* FunctionCallBase::parseGetReadonlyCheckArgTypes() const {
+    return (args && qore_list_private::get(*args)->hasCallArgEvalMap()) ? nullptr : &parsed_arg_type_info;
+}
+
+void FunctionCallBase::parseGetReadonlyCheckArgsWithValue(arg_value_vec_t& out) const {
+    out.clear();
+    if (!args || qore_list_private::get(*args)->hasCallArgEvalMap()) {
+        return;
+    }
+    out.reserve(args->size());
+    for (size_t i = 0, e = args->size(); i < e; ++i) {
+        out.push_back(parse_arg_always_has_value(args->retrieveEntry(i)));
+    }
+}
+
+int FunctionCallBase::parseCheckReadonlyReceiver(const QoreProgramLocation* loc, const char* name,
+        const QoreFunction* func) const {
+    const MethodVariantBase* mv = static_cast<const MethodVariantBase*>(getParseCheckVariant());
+    const type_vec_t* arg_types = parseGetReadonlyCheckArgTypes();
+    const name_vec_t* arg_names = runtime_arg_names;
+    if (!arg_names && named_bound_variant) {
+        arg_names = &virtual_named_names;
+    }
+    arg_value_vec_t args_with_value;
+    parseGetReadonlyCheckArgsWithValue(args_with_value);
+    type_vec_t param_types;
+    if (mv && !arg_types) {
+        // a named call bound at parse time passes its arguments by position, in the order of the parameters of its
+        // variant; a parameter without an argument gets no value
+        const qore_list_private* l = qore_list_private::get(*args);
+        const std::vector<size_t>& source_to_param = *l->getCallArgEvalMap();
+        param_types.assign(l->getCallArgEvalResultSize(), nothingTypeInfo);
+        args_with_value.assign(param_types.size(), false);
+        for (size_t i = 0, e = source_to_param.size(); i < e; ++i) {
+            const size_t pi = source_to_param[i];
+            if (pi < param_types.size() && i < parsed_arg_type_info.size() && i < args->size()) {
+                param_types[pi] = parsed_arg_type_info[i];
+                args_with_value[pi] = parse_arg_always_has_value(args->retrieveEntry(i));
+            }
+        }
+        arg_types = &param_types;
+        arg_names = nullptr;
+    }
+    const qore_class_private* class_ctx = parse_get_class_priv();
+    if (check_readonly_receiver_method_call(loc, name, mv, func, arg_types, arg_names, &args_with_value, class_ctx)) {
+        return -1;
+    }
+    // the variant above is only the first one that a named call resolved at run time can select
+    return mv && named_bound_deferred
+        ? check_readonly_receiver_method_call(loc, name, nullptr, func, arg_types, arg_names, &args_with_value,
+            class_ctx)
+        : 0;
+}
+
 const QoreTypeInfo* FunctionCallBase::getCallReturnTypeInfo(QoreFunction* func) const {
     const QoreTypeInfo* rv = variant
         ? variant->parseGetReturnTypeInfo()
@@ -1261,13 +1315,84 @@ int FunctionCallBase::parseFindCallVariant(const QoreProgramLocation* loc, QoreP
         // the return type of a call whose variant is resolved at run time only because another variant could match
         const QoreTypeInfo* deferred_rt = nullptr;
         const AbstractQoreFunctionVariant* candidate = nullptr;
-        variant = named_args
-            ? func->parseFindVariantNamed(loc, argTypeInfo, arg_names, class_ctx, err, named_binding,
-                receiver_type_info, &type_param_instantiation, has_explicit_type_args ? &explicit_type_args : nullptr,
-                &args_with_value, &deferred_rt, allow_runtime_arg_names)
-            : func->parseFindVariant(loc, argTypeInfo, class_ctx, err, receiver_type_info,
-                &type_param_instantiation, has_explicit_type_args ? &explicit_type_args : nullptr,
-                &args_with_value, &deferred_rt, false, &candidate);
+        // Read compatibility rule (qore#10455): when an argument is a hash<auto>/list<auto> local (or c ? h1 : h2 of
+        // two such locals) and no variant accepts the declared argument types, retry with the effective inferred types
+        // while keeping parsed_arg_type_info as the declared types and checking other possible variants against the
+        // declared types so the runtime checks and dispatches the actual value.
+        bool used_narrowed_compat = false;
+        type_vec_t compat_arg_types;
+        if (args && args->size() == argTypeInfo.size()) {
+            bool has_inferred = false;
+            for (size_t i = 0, e = args->size(); i < e; ++i) {
+                const QoreTypeInfo* inferred = qore_get_read_inferred_type(args->retrieveEntry(i));
+                if (inferred && inferred != argTypeInfo[i]) {
+                    if (!has_inferred) {
+                        compat_arg_types = argTypeInfo;
+                        has_inferred = true;
+                    }
+                    compat_arg_types[i] = inferred;
+                }
+            }
+            if (has_inferred) {
+                if (named_args) {
+                    if (!func->parseHasNamedVariantMatch(argTypeInfo, arg_names, class_ctx, receiver_type_info,
+                            has_explicit_type_args ? &explicit_type_args : nullptr)
+                        && func->parseHasNamedVariantMatch(compat_arg_types, arg_names, class_ctx, receiver_type_info,
+                            has_explicit_type_args ? &explicit_type_args : nullptr)) {
+                        used_narrowed_compat = true;
+                    }
+                } else {
+                    bool declared_runtime_possible = false;
+                    const AbstractQoreFunctionVariant* declared_v = func->parseFindVariantNoDiagnostics(argTypeInfo,
+                        class_ctx, receiver_type_info, nullptr,
+                        has_explicit_type_args ? &explicit_type_args : nullptr, &declared_runtime_possible);
+                    if (!declared_v && !declared_runtime_possible) {
+                        bool compat_runtime_possible = false;
+                        const AbstractQoreFunctionVariant* compat_v = func->parseFindVariantNoDiagnostics(
+                            compat_arg_types, class_ctx, receiver_type_info, nullptr,
+                            has_explicit_type_args ? &explicit_type_args : nullptr, &compat_runtime_possible);
+                        if (compat_v || compat_runtime_possible) {
+                            used_narrowed_compat = true;
+                        }
+                    }
+                }
+            }
+        }
+        if (used_narrowed_compat) {
+            ParseNarrowedTypeScope::note();
+            variant = named_args
+                ? func->parseFindVariantNamed(loc, compat_arg_types, arg_names, class_ctx, err, named_binding,
+                    receiver_type_info, &type_param_instantiation,
+                    has_explicit_type_args ? &explicit_type_args : nullptr, &args_with_value, &deferred_rt,
+                    allow_runtime_arg_names, &argTypeInfo)
+                : func->parseFindVariant(loc, compat_arg_types, class_ctx, err, receiver_type_info,
+                    &type_param_instantiation, has_explicit_type_args ? &explicit_type_args : nullptr,
+                    &args_with_value, &deferred_rt, false, &candidate);
+            // For positional calls resolved via inferred types, defer to runtime if another accessible variant could
+            // match a runtime value of the declared argument types (e.g. f(hash<HD>)/f(hash<HD2>))
+            if (!named_args && variant) {
+                const QoreTypeInfo* union_rt = qore_substitute_type_params_if_needed(
+                    variant->parseGetReturnTypeInfo(), receiver_type_info, &type_param_instantiation);
+                if (qore_type_contains_type_parameter(union_rt)) {
+                    union_rt = nullptr;
+                }
+                if (func->parseOtherVariantMayMatch(variant, receiver_type_info, &type_param_instantiation,
+                        argTypeInfo, class_ctx, parse_get_parse_options(), &args_with_value, nullptr, &union_rt)) {
+                    deferred_rt = union_rt;
+                    variant = nullptr;
+                    type_param_instantiation.clear();
+                }
+            }
+        } else {
+            variant = named_args
+                ? func->parseFindVariantNamed(loc, argTypeInfo, arg_names, class_ctx, err, named_binding,
+                    receiver_type_info, &type_param_instantiation,
+                    has_explicit_type_args ? &explicit_type_args : nullptr, &args_with_value, &deferred_rt,
+                    allow_runtime_arg_names)
+                : func->parseFindVariant(loc, argTypeInfo, class_ctx, err, receiver_type_info,
+                    &type_param_instantiation, has_explicit_type_args ? &explicit_type_args : nullptr,
+                    &args_with_value, &deferred_rt, false, &candidate);
+        }
 
         if (named_args) {
             // a call whose variant is resolved at run time keeps the binding of its arguments (see
@@ -1282,6 +1407,7 @@ int FunctionCallBase::parseFindCallVariant(const QoreProgramLocation* loc, QoreP
                     && (dispatch_on_receiver
                         || named_call_may_call_override(func, variant ? variant : named_binding.variant))) {
                 named_bound_variant = variant ? variant : named_binding.variant;
+                named_bound_deferred = !variant;
                 virtual_named_names = std::move(arg_names);
             } else if (named_binding.runtime_names) {
                 // the variant is resolved at run time by binding the arguments by name to each candidate variant
@@ -1424,7 +1550,8 @@ int FunctionCallBase::parseFindCallVariant(const QoreProgramLocation* loc, QoreP
                     class_ctx, receiver_type_info)) {
             variant = candidate;
         }
-        variant_may_change = variant && qore_call_args_may_change_variant(func, parse_args, args);
+        variant_may_change = variant && (used_narrowed_compat
+            || qore_call_args_may_change_variant(func, parse_args, args));
 #ifdef DEBUG
         if (variant_may_change) {
             func->dbg_variant_may_change = true;
@@ -1866,14 +1993,9 @@ int SelfFunctionCallNode::parseInitCallResolved(QoreParseContext& parse_context,
             if (!err) {
                 err = -1;
             }
-        } else if (getParseCheckVariant()
-            && check_readonly_receiver_method_call(loc, getName(),
-                static_cast<const MethodVariantBase*>(getParseCheckVariant()))
-            && !err) {
-            err = -1;
-        } else if (!getParseCheckVariant() && method
-            && check_readonly_receiver_method_call(loc, getName(), nullptr,
-                qore_method_private::get(*method)->getFunction())
+        } else if ((getParseCheckVariant() || method)
+            && parseCheckReadonlyReceiver(loc, getName(),
+                method ? qore_method_private::get(*method)->getFunction() : nullptr)
             && !err) {
             err = -1;
         }

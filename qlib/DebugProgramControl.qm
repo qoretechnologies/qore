@@ -1816,7 +1816,11 @@ public namespace DebugProgramControl {
 
         #! Returns the statement that a stopped thread jumps to: the statement with the given ID, or the first statement
         #! of the line (and column) that the thread can jump to (qore#5566)
-        /** @throw DEBUG-JUMP-ERROR no statement of the line can be jumped to; the message gives the reasons
+        /** @return the supplied statement ID, or the first allowed statement on the given line
+                whose starting column matches the requested column, if supplied
+            @throw DEBUG-HANDLER-ERROR neither ID nor line is given, or the file cannot be inferred
+                from the stop and was not supplied for a line
+            @throw DEBUG-JUMP-ERROR the line has no statement or no allowed target matches the request
         */
         private int resolveJumpTarget(ProgramControl pgm, int tid, *int statementId, *hash<auto> value) {
             if (exists value.id) {
@@ -2028,7 +2032,10 @@ public namespace DebugProgramControl {
             exceptions, \c "uncaught" for exceptions that no try statement of debuggable code catches (in any case),
             and exception codes, such as \c "FILE-OPEN-ERROR", for the exceptions with the code; an empty list for none
 
-            @throw DEBUG-HANDLER-ERROR the value is not a list of filters
+            @return the distinct filters in input order, with keywords in lowercase and exception codes
+                unchanged. An absent value gives an empty list.
+            @throw DEBUG-HANDLER-ERROR a supplied value is not a list, or an element is not a nonempty
+                string without whitespace
         */
         static list<string> checkExceptionFilters(auto value) {
             if (exists value && value.typeCode() != NT_LIST) {

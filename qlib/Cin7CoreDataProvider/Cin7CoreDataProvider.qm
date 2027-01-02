@@ -30,9 +30,9 @@
 # strict argument handling
 # enable all warnings
 
-%requires(reexport) DataProvider >= 3.76
+%requires(reexport) DataProvider >= 3.81
 
-%requires RestClientIo >= 1.43
+%requires RestClientIo >= 1.49
 %requires(reexport) Cin7CoreRestClient
 # masks the request and response data in debug output
 %requires HttpServerUtil >= 1.6
@@ -852,6 +852,7 @@ module Cin7CoreDataProvider {
     @code{.py}
 #!/usr/bin/env qore
 
+%modern
 %requires Cin7CoreDataProvider
 
 Cin7CoreDataProvider cin7core({
@@ -860,10 +861,13 @@ Cin7CoreDataProvider cin7core({
 });
 
 # Search for customers
-list<hash<auto>> customers = cin7core.getChildProvider("customers").searchRecords({}, {
+int count = 0;
+foreach auto customer in (cin7core.getChildProvider("customers").searchRecords({}, {
     "Limit": 10,
-});
-printf("Found %d customers\n", customers.size());
+})) {
+    ++count;
+}
+printf("Found %d customers\n", count);
 
 # Create a new customer
 hash<auto> new_customer = cin7core.getChildProvider("create-customer").doRequest({

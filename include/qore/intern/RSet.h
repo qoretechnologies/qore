@@ -953,8 +953,11 @@ private:
     RObject& obj;
 };
 
-// use a vector set for performance
-typedef vector_set_t<RObject*> rset_t;
+//! Members of recursive sets, each once
+/** The code that adds a member knows that it is a new one: no member is searched for, as that would make the time of a
+    scan grow with the square of the size of a set
+*/
+typedef std::vector<RObject*> rset_t;
 
 //! Keeps the other cycle members alive until the initiating object's teardown finishes, then releases them
 class RSetDerefHelper {
@@ -1300,9 +1303,9 @@ public:
     //! Marks the set as not closed, so that scans started outside it enter it again
     DLLLOCAL void clearClosed();
 
-    DLLLOCAL void insert(RObject* o) {
-        assert(set.find(o) == set.end());
-        set.insert(o);
+    //! Adds a member, which the set must not have yet; see rset_t
+    DLLLOCAL void add(RObject* o) {
+        set.push_back(o);
     }
 
     //! Adds a list, hash, closure or reference in the recursive set before the set is assigned
@@ -1324,10 +1327,6 @@ public:
 
     DLLLOCAL rset_t::iterator end() {
         return set.end();
-    }
-
-    DLLLOCAL rset_t::iterator find(RObject* o) {
-        return set.find(o);
     }
 
     DLLLOCAL size_t size() const {
@@ -1420,7 +1419,8 @@ protected:
 };
 
 typedef std::vector<RObject*> rvec_t;
-typedef vector_set_t<RSet*> rs_set_t;
+//! The sets that a scan replaces; they can be as many as the objects scanned, if it joins small sets to a large one
+typedef std::unordered_set<RSet*> rs_set_t;
 
 inline bool RObject::removeInvalidateRSetInternIfNotValid() {
     assert(rml.checkRSectionExclusive());

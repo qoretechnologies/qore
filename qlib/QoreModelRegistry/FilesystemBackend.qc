@@ -124,6 +124,24 @@ public class FilesystemBackend inherits AbstractModelRegistryBackend {
                 "of the directory '%s'", version_id, version_dir);
         }
 
+        # an ID that has an entry is refused also if its files are missing
+        foreach hash<auto> v in (loadIndex(model_dir).versions) {
+            if (v.version_id == version_id) {
+                FilesystemBackend::throwVersionExists(name, version_id);
+            }
+        }
+        # only one registration of an ID can create the file of its metadata, also if several run at the same time
+        string meta_file = FilesystemBackend::getMetadataFile(model_dir, version_id);
+        {
+            File f();
+            if (f.open(meta_file, O_CREAT | O_EXCL | O_WRONLY, 0644)) {
+                if (is_file(meta_file)) {
+                    FilesystemBackend::throwVersionExists(name, version_id);
+                }
+                throw "ML-REGISTRY-ERROR", sprintf("cannot create the metadata file '%s': %s", meta_file, strerror());
+            }
+        }
+
         # Save artifact to file (extension matches format)
         string artifact_file = getPrimaryFile(model_dir, version_id, ext);
         try {
@@ -135,16 +153,17 @@ public class FilesystemBackend inherits AbstractModelRegistryBackend {
 
             # Save metadata file
             writeVersionMetadataFiles(model_dir, version_id, metadata);
+
+            # Update registry index
+            updateIndex(model_dir, metadata);
         } catch (hash<ExceptionInfo> ex) {
-            # Clean up orphaned files on error
+            # Clean up orphaned files on error, so that the version can be registered again
             if (is_file(artifact_file)) {
                 unlink(artifact_file);
             }
+            unlink(meta_file);
             rethrow;
         }
-
-        # Update registry index
-        updateIndex(model_dir, metadata);
 
         return version_id;
     }
@@ -685,7 +704,7 @@ public class FilesystemBackend inherits AbstractModelRegistryBackend {
     #! Private: writes metadata and package manifest files
     private nothing writeVersionMetadataFiles(string model_dir, string version_id,
             hash<ModelVersionInfo> metadata) {
-        string meta_file = model_dir + DirSep + "v_" + version_id + ".meta.json";
+        string meta_file = FilesystemBackend::getMetadataFile(model_dir, version_id);
         {
             File f();
             f.open(meta_file, O_CREAT | O_WRONLY | O_TRUNC, 0644);
@@ -717,6 +736,17 @@ public class FilesystemBackend inherits AbstractModelRegistryBackend {
         AbstractModelRegistryBackend::validateVersionId(version_id);
         AbstractModelRegistryBackend::validateFormat(format);
         return model_dir + DirSep + "v_" + version_id + "." + format;
+    }
+
+    #! Private: returns the path of the metadata of a version
+    private static string getMetadataFile(string model_dir, string version_id) {
+        AbstractModelRegistryBackend::validateVersionId(version_id);
+        return model_dir + DirSep + "v_" + version_id + ".meta.json";
+    }
+
+    #! Private: throws the exception for a version ID that is registered already
+    private static nothing throwVersionExists(string name, string version_id) {
+        throw "ML-REGISTRY-ERROR", sprintf("version '%s' of model '%s' exists already", version_id, name);
     }
 
     #! Private: returns the package directory for a version

@@ -39,6 +39,7 @@
 #include "qore/intern/RuntimeConfig.h"
 #include "qore/intern/qore_debug_narrowing.h"
 
+#include <algorithm>
 #include <cassert>
 #include <atomic>
 #include <bit>
@@ -2164,7 +2165,16 @@ thread_local std::vector<std::pair<const LValueHelper*, LValueHelper::WeakRegist
 
 //! the locks of the changes through weak references (see LValueHelper::lockWeakWrite()) that the helpers of this thread
 //! hold, by helper; innermost last
-static thread_local std::vector<std::pair<const LValueHelper*, QoreWeakWriteLock*>> weak_write_table;
+namespace {
+//! a lock of the changes through weak references that a lvalue helper of the thread holds
+struct WeakWriteEntry {
+    const LValueHelper* lvh;
+    QoreWeakWriteLock* m;
+    //! taken for a change that the owner of a registered container makes in place (LValueHelper::lockMemberChange())
+    bool member;
+};
+}
+static thread_local std::vector<WeakWriteEntry> weak_write_table;
 
 namespace {
 //! a release handed over to the end of the lock (see qore_weak_defer_release())
@@ -3405,8 +3415,19 @@ QoreListNode* LValueHelper::lockWeakList() {
     if (refuseRegisteredWeakWrite()) {
         return nullptr;
     }
-    QoreListNode* l = getValue().get<WeakListReferenceNode>()->lock();
-    // a list of a registered graph: the rule of its owner, which the write does not resolve (qore#8936)
+    const WeakListReferenceNode* ref = getValue().get<WeakListReferenceNode>();
+    // a list of a registered graph: the reference is taken and the copy made in one hold of the lock, as the owner can
+    // hold the lock for a change (see lockMemberChange()): it would leave a list that is referenced for a copy, and
+    // this change would be made in the list that it has left.  The mark is kept while the weak reference exists
+    if (qore_list_private::isWeakRegistered(*ref->borrow())) [[unlikely]] {
+#ifdef DEBUG
+        qore_dbg_locked_change_point("copy");
+#endif
+        QoreWeakReadGuard guard(true);
+        return static_cast<QoreListNode*>(weakRegisteredTarget(ref->lock()));
+    }
+    QoreListNode* l = ref->lock();
+    // registered meanwhile: the rule of its owner, which the write does not resolve (qore#8936)
     if (qore_list_private::isWeakRegistered(*l)) [[unlikely]] {
         return static_cast<QoreListNode*>(weakRegisteredTarget(l));
     }
@@ -3847,6 +3868,11 @@ void LValueHelper::noteOwnerCommit(const OwnerCopies* c, const QoreValue& old) n
     }
 }
 
+bool LValueHelper::changesMember() const noexcept {
+    return std::any_of(weak_write_table.begin(), weak_write_table.end(),
+        [this](const WeakWriteEntry& e) { return e.lvh == this && e.member; });
+}
+
 namespace {
 //! returns true if the copy \a c of the list or hash \a o still has the type of the original, whose contents can then
 //! be replaced with those of the copy
@@ -4235,8 +4261,19 @@ QoreHashNode* LValueHelper::lockWeakHash() {
     if (refuseRegisteredWeakWrite()) {
         return nullptr;
     }
-    QoreHashNode* h = getValue().get<WeakHashReferenceNode>()->lock();
-    // a hash of a registered graph: the rule of its owner, which the write does not resolve (qore#8936)
+    const WeakHashReferenceNode* ref = getValue().get<WeakHashReferenceNode>();
+    // a hash of a registered graph: the reference is taken and the copy made in one hold of the lock, as the owner can
+    // hold the lock for a change (see lockMemberChange()): it would leave a hash that is referenced for a copy, and
+    // this change would be made in the hash that it has left.  The mark is kept while the weak reference exists
+    if (qore_hash_private::isWeakRegistered(*ref->borrow())) [[unlikely]] {
+#ifdef DEBUG
+        qore_dbg_locked_change_point("copy");
+#endif
+        QoreWeakReadGuard guard(true);
+        return static_cast<QoreHashNode*>(weakRegisteredTarget(ref->lock()));
+    }
+    QoreHashNode* h = ref->lock();
+    // registered meanwhile: the rule of its owner, which the write does not resolve (qore#8936)
     if (qore_hash_private::isWeakRegistered(*h)) [[unlikely]] {
         return static_cast<QoreHashNode*>(weakRegisteredTarget(h));
     }
@@ -4318,9 +4355,36 @@ void LValueHelper::holdWeakLock(AbstractQoreNode* n) {
     cold_flags |= ColdHoldsWeakLocks;
 }
 
+#ifndef NDEBUG
+//! returns true if the thread changes a container of a registered object in place (LValueHelper::lockMemberChange())
+static bool weak_thread_changes_member() {
+    return std::any_of(weak_write_table.begin(), weak_write_table.end(),
+        [](const WeakWriteEntry& e) { return e.member; });
+}
+
+bool qore_list_private::weakChangeAllowed() const {
+    return weak_change.load(std::memory_order_relaxed) > 0
+        || (weak_thread_changes_member()
+            && (weak_holders.load(std::memory_order_relaxed) & QoreWeakSourceWord::Pinned));
+}
+
+bool qore_hash_private::weakChangeAllowed() const {
+    return weak_change.load(std::memory_order_relaxed) > 0
+        || (weak_thread_changes_member()
+            && (weak_holders.load(std::memory_order_relaxed) & QoreWeakSourceWord::Pinned));
+}
+#endif
+
 #ifdef DEBUG
 bool qore_thread_holds_weak_write() noexcept {
     return qore_weak_lock_depth;
+}
+
+void qore_dbg_locked_change_point(const char* point) {
+    // see dbg_hold_locked_change()
+    if (qore_dbg_weak_source_copy_hook_t hook = qore_dbg_locked_change_hook.load()) [[unlikely]] {
+        hook(point);
+    }
 }
 #endif
 
@@ -4397,8 +4461,21 @@ void LValueHelper::lockWeakWrite() {
     // holds it already
     m.lock();
     ++qore_weak_lock_depth;
-    weak_write_table.emplace_back(this, &m);
+    weak_write_table.push_back(WeakWriteEntry{this, &m, false});
     cold_flags |= ColdWeakWriteLocked;
+}
+
+void LValueHelper::lockMemberChangeIntern() {
+    // a member with another value holds no container that a weak reference can designate
+    qore_type_t t = getType();
+    if (t != NT_LIST && t != NT_HASH) {
+        return;
+    }
+    lockWeakWrite();
+    weak_write_table.back().member = true;
+#ifdef DEBUG
+    qore_dbg_locked_change_point("member");
+#endif
 }
 
 void LValueHelper::leaveWeakContainer() {
@@ -4457,9 +4534,9 @@ void LValueHelper::releaseWeakWriteLocked() noexcept {
     assert(cold_flags & ColdWeakWriteLocked);
     // the helper holds more than one if its path crossed several containers changed through weak references
     for (size_t i = weak_write_table.size(); i-- > 0;) {
-        if (weak_write_table[i].first == this) {
-            QoreWeakWriteLock* m = weak_write_table[i].second;
-            // a pair of pointers is moved without an exception
+        if (weak_write_table[i].lvh == this) {
+            QoreWeakWriteLock* m = weak_write_table[i].m;
+            // an entry is moved without an exception
             weak_write_table.erase(weak_write_table.begin() + i);
             --qore_weak_lock_depth;
             m->unlock();
@@ -4620,6 +4697,21 @@ void LValueHelper::copyOnWriteNode(AbstractQoreNode* current_value, QoreWeakSour
     // the copy of a container of a registered graph that a weak reference changes (qore#8936): a pinned container in
     // it is recorded, so that the change is applied to the original (see WeakRegisteredWrite)
     bool record = (cold_flags & ColdWeakRegistered) && reserveWeakRegisteredCopy(current_value);
+    // the owner of a registered container leaves it for a copy, which it changes (see lockMemberChange()): a change
+    // through a weak reference that another thread has computed, but not made, holds references to the container, and
+    // is refused, as it would be made in the container that the owner has left (see commitWeakRegistered())
+    if (weak_lock && !record && !path_has_weak_step && changesMember()) [[unlikely]] {
+        weak_registered_note_commit(current_value);
+        // not for the change of this helper itself, whose path went through the same container before (w.o.owner.hv.k
+        // with w := owner.hv)
+        if (cold_flags & ColdWeakRegistered) {
+            for (WeakRegisteredWrite::Entry& e : weakRegistered()->entries) {
+                if (e.orig == current_value) {
+                    ++e.commits;
+                }
+            }
+        }
+    }
     // the copy of a container of the value that a write of a registered member or captured variable changes: recorded,
     // so that the original keeps its place if a weak reference designates it (see OwnerCopies; qore#9052)
     OwnerCopies** owner = nullptr;
@@ -7851,11 +7943,10 @@ int LValueHelper::navigatePath(const LVPathStep* steps, uint32_t num_steps, bool
                         return -1;
                     }
                     if (!QoreTypeInfo::parseAcceptsReturns(typeInfo, NT_LIST)) {
-                        if (QoreTypeInfo::isRefused(typeInfo)) {
-                            return var_type_err(typeInfo, "list", vl.xsink);
-                        }
-                        vl.xsink->raiseException("LVALUE-ERROR",
-                            "cannot convert to list for index access");
+                        // the lvalue is released, so that the entries created on the way are rolled back, as
+                        // doListLValue() does
+                        var_type_err(typeInfo, "list", vl.xsink);
+                        clearPtr();
                         return -1;
                     }
                     l = vivifyList(static_cast<size_t>(idx));
@@ -11435,7 +11526,7 @@ void LValueRemoveHelper::doRemove(const QoreSquareBracketsRangeOperatorNode* op)
             if (!l) {
                 return;
             }
-            assert(weak_list || l->reference_count() == 1);
+            assert(weak_list || l->reference_count() == 1 || qore_list_private::get(*l)->weakChangeAllowed());
             assert(start >= 0 && stop >= start);
             size_t orig_size = l->size();
             // the list of a weak reference is shared with its owners
@@ -12047,6 +12138,7 @@ std::atomic<qore_dbg_closure_var_decide_hook_t> qore_dbg_closure_var_decide_hook
 std::atomic<qore_dbg_closure_var_release_hook_t> qore_dbg_closure_var_release_hook{nullptr};
 std::atomic<qore_dbg_reference_lvalue_hook_t> qore_dbg_reference_lvalue_hook{nullptr};
 std::atomic<qore_dbg_weak_source_copy_hook_t> qore_dbg_weak_source_copy_hook{nullptr};
+std::atomic<qore_dbg_weak_source_copy_hook_t> qore_dbg_locked_change_hook{nullptr};
 std::atomic<qore_dbg_closure_var_collect_hook_t> qore_dbg_closure_var_collect_hook{nullptr};
 std::atomic<qore_dbg_closure_var_collect_hook_t> qore_dbg_closure_var_collect_decided_hook{nullptr};
 std::atomic<qore_dbg_closure_var_collect_hook_t> qore_dbg_closure_var_collected_hook{nullptr};
@@ -12383,6 +12475,7 @@ void LocalVar::parseSetNarrowedType(const QoreTypeInfo* ti, const QoreProgramLoc
     if (!is_auto_type || no_narrowing || is_top_level || closure_use) {
         return;
     }
+    narrowed_lvalue_dropped = false;
 
     // the type is kept for the code that follows, which can change the value without narrowing it again (a compound
     // assignment such as += does not): a date has no subtype at run time (issue #5722)

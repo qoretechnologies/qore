@@ -165,12 +165,17 @@ public class KitDataProviderBase inherits DataProvider::AbstractDataProvider {
         return doRestRequest("DELETE", path);
     }
 
-    #! Fetches all pages from a GET endpoint using cursor-based pagination
+    #! Reads records from a GET endpoint using cursor-based pagination
     /** @param path the API path
         @param result_key the key in the response containing the result list
         @param params optional query parameters
-        @param limit optional maximum number of results to return
-        @return a list of all result records
+        @param limit optional maximum number of records to return without a condition. Zero skips the request.
+        @param where_cond optional condition used to count matches while reading pages
+        @param search_options search options that determine how many matches to read when a condition is present
+        @return the records read, including nonmatching records on the pages read for client-side filtering
+
+        @throw PAGINATION-ERROR the server reports another page without a usable cursor
+        @throw PAGINATION-CYCLE-ERROR the server repeats a cursor
     */
     list<hash<auto>> fetchAllPages(string path, string result_key, *hash<auto> params,
             *int limit, *hash<auto> where_cond, *hash<auto> search_options) {
@@ -528,7 +533,7 @@ public class KitDataProviderBase inherits DataProvider::AbstractDataProvider {
         if (!r) {
             return False;
         }
-        return r.updateToken(info.token_type, info.token, info.refresh_token, info.token_expiry);
+        return r.updateToken(info.token_type, info.token, info.refresh_token, info.token_expiry, True);
     }
 }
 

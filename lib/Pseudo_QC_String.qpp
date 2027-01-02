@@ -1640,25 +1640,26 @@ bool <string>::contains(string substring) [const;flags=RET_VALUE_ONLY,NAMED_ARGS
     return *xsink ? QoreValue() : QoreValue(rv);
 }
 
-//! returns a string for the next line in the string buffer starting at the given offset (or at the beginning if no offset is given)
+//! Returns the next line starting at a byte offset in the string
 /** @par Example:
     @code{.py}
-*string line = string.getLine(pos);
+string text = "first\nsecond";
+*string line = text.getLine(6);  # "second"
     @endcode
 
-    @param offset the offset in bytes from the beginning of the string; negative numbers give an offset from the end
-    of the string
-    @param line_separator the optional end of line character(s) to use to detect lines in the buffer; if this string is not
-    passed, then the end of line character(s) are detected automatically, and can be either \c "\n", \c "\r", or
-    \c "\r\n"; if this string is passed and has a different @ref character_encoding "character encoding" from this
-    object's (as determined by the \c encoding parameter), then it will be converted to the string's
-    @ref character_encoding "character encoding"
-    @param trim_line if @ref True the string return values for the lines iterated will be trimmed of the eol bytes
-    @param byte_count an optional reference to an integer that returns the number of bytes in the line including the end of
-    line characters
+    @param offset the starting byte offset, defaulting to zero. Negative offsets count from the end.
+    An offset before the beginning starts at the first byte.
+    @param line_separator the separator to find, converted to the string's encoding. An empty separator
+    matches at the starting offset. With no separator, the method detects LF, CR or CRLF.
+    @param trim_line omit the separator from the result by default. Pass @ref False to keep it.
+    @param byte_count an optional reference set to the number of bytes consumed, including the separator
+    even when it is trimmed
 
-    @return the line found or @ref nothing if no end of line character(s) were found or no data was found after the
-    offset
+    @return the line, including any remaining text when the scan finds no separator. Returns @ref nothing
+    for an empty string, an offset at or beyond the end, or an encoded separator longer than the entire
+    string.
+
+    @throw UNSUPPORTED-ENCODING automatic line detection cannot encode CR or LF in the string's encoding
 
     @since %Qore 0.8.9
  */
@@ -1782,10 +1783,10 @@ bool <string>::contains(string substring) [const;flags=RET_VALUE_ONLY,NAMED_ARGS
     return rv.release();
 }
 
-//! returns a string based on the string value with encodings as per the \a code argument
+//! Encodes the string according to \a encoding_flags
 /** @par
     @code{.py}
-string ns = string.getEncoded(CE_XML);
+string ns = "a&b".getEncoded();  # "a&amp;b"
     @endcode
 
     @param encoding_flags an encoding bitfield argument; see @ref StringConcatEncoding for more information
@@ -1799,10 +1800,10 @@ string <string>::getEncoded(int encoding_flags = CE_XHTML) [const;flags=RET_VALU
     return rv->concatEncode(xsink, *str, encoding_flags) ? nullptr : rv.release();
 }
 
-//! returns a string based on the string value, decoded as per the \a code argument
+//! Decodes the string according to \a decoding_flags
 /** @par
     @code{.py}
-string ns = string.getDecoded(CE_XML);
+string ns = "a&amp;b".getDecoded();  # "a&b"
     @endcode
 
     @param decoding_flags a decoding bitfield argument; see @ref StringConcatDecoding for more information

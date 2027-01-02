@@ -1,0 +1,49 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+%modern
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires ../../LiveProviderTest.qm
+%requires AzureDocumentIntelligenceDataProvider
+%requires QUnit
+
+%exec-class AnalysisOptionChecksTest
+
+public class AnalysisOptionChecksTest inherits QUnit::Test {
+    constructor() : Test("AnalysisOptionChecksTest", "1.0") {
+        addTestCase("Check retired models and output compatibility", \models());
+        addTestCase("Require the named query feature when fields are supplied", \features());
+        set_return_value(main());
+    }
+
+    models() {
+        AzureDocumentIntelligenceReferences::validateAnalysisOptions({"model_id": "prebuilt-read", "output": ("pdf",)});
+        AzureDocumentIntelligenceReferences::validateAnalysisOptions(
+            {"model_id": "prebuilt-layout", "output": ("figures",)});
+        foreach string model in (("prebuilt-document", "prebuilt-businessCard")) {
+            assertThrows("AZURE-DOCUMENT-INTELLIGENCE-CONFIG-ERROR", "retired", sub () {
+                AzureDocumentIntelligenceReferences::validateAnalysisOptions({"model_id": model});
+            });
+        }
+        assertThrows("AZURE-DOCUMENT-INTELLIGENCE-CONFIG-ERROR", "requires prebuilt-read", sub () {
+            AzureDocumentIntelligenceReferences::validateAnalysisOptions(
+                {"model_id": "prebuilt-layout", "output": ("pdf",)});
+        });
+        assertThrows("AZURE-DOCUMENT-INTELLIGENCE-CONFIG-ERROR", "requires prebuilt-layout", sub () {
+            AzureDocumentIntelligenceReferences::validateAnalysisOptions(
+                {"model_id": "prebuilt-read", "output": ("pdf", "figures")});
+        });
+    }
+
+    features() {
+        hash<auto> query = {"queryFields": ("invoice",)};
+        AzureDocumentIntelligenceReferences::validateAnalysisOptions(query + {"features": ("queryFields",)});
+        foreach hash<auto> options in ((query, query + {"features": ("languages",)})) {
+            assertThrows("AZURE-DOCUMENT-INTELLIGENCE-CONFIG-ERROR", "queryFields feature", sub () {
+                AzureDocumentIntelligenceReferences::validateAnalysisOptions(options);
+            });
+        }
+    }
+}

@@ -34,8 +34,11 @@
 
 #include "qore/intern/qore_program_private.h"
 #include "qore/intern/QoreProgramObjectLockOps.h"
+#include "qore/intern/ParseNode.h"
 
 #include <optional>
+#include <utility>
+#include <vector>
 
 // never destroyed: code run at exit can use it (qore#8458)
 static QoreNeverDestroyed<QoreString> QoreListAssignmentOperatorNode_op_str_storage(
@@ -77,6 +80,10 @@ int QoreListAssignmentOperatorNode::parseInitIntern(QoreParseContext& parse_cont
     QorePossibleListNodeParseInitHelper ri(right, parse_context);
 
     int err = li.hasError() || ri.hasError() ? -1 : 0;
+
+    // Collect direct auto-local narrowing updates and apply them only after all LHS/RHS elements have been parsed,
+    // so no later element sees a new narrowed type before the list assignment has run (qore#10455).
+    std::vector<std::pair<LocalVar*, const QoreTypeInfo*>> pending_narrowing;
 
     const QoreTypeInfo* argInfo;
     while (li.next()) {
@@ -124,7 +131,26 @@ int QoreListAssignmentOperatorNode::parseInitIntern(QoreParseContext& parse_cont
         ri.parseInit(parse_context);
         argInfo = parse_context.typeInfo;
 
+        // For direct assignment to an auto-typed variable (e.g. (h, dummy) = ({"k": "la"}, 2)), check against the
+        // variable's declared type and update its narrowed type for local variables after the loop (qore#10455)
+        LocalVar* direct_auto_lvar = nullptr;
+        if (v.getType() == NT_VARREF) {
+            VarRefNode* vrn = v.get<VarRefNode>();
+            qore_var_t vtype = vrn->getType();
+            if ((vtype == VT_LOCAL || vtype == VT_CLOSURE || vtype == VT_LOCAL_TS) && vrn->ref.id
+                    && vrn->ref.id->isAutoType()) {
+                prototypeInfo = vrn->ref.id->getTypeInfo();
+                if (vtype == VT_LOCAL) {
+                    direct_auto_lvar = vrn->ref.id;
+                }
+            } else if ((vtype == VT_GLOBAL || vtype == VT_THREAD_LOCAL) && vrn->ref.var
+                    && vrn->ref.var->isAutoType()) {
+                prototypeInfo = vrn->ref.var->getTypeInfo();
+            }
+        }
+
         // a NOTHING element is not assigned, so any value is accepted for it (issue #6480)
+        bool elem_err = false;
         if (QoreTypeInfo::hasType(prototypeInfo) && !v.isNothing()) {
             bool may_not_match = false;
             bool may_need_filter = false;
@@ -133,6 +159,19 @@ int QoreListAssignmentOperatorNode::parseInitIntern(QoreParseContext& parse_cont
             bool initial_assignment = (v.getType() == NT_VARREF && v.get<VarRefNode>()->parseIsDecl());
             qore_type_result_e res = QoreTypeInfo::parseAccepts(prototypeInfo, argInfo, may_not_match,
                 may_need_filter, max_result, initial_assignment);
+            // Read compatibility rule (qore#10455)
+            if (!res && !ri.hasError()) {
+                if (const QoreTypeInfo* inferred_arg = qore_get_read_inferred_type(ri.getCurrentValue(li.index()))) {
+                    bool compat_mnm = false;
+                    bool compat_mnf = false;
+                    qore_type_result_e compat_max = QTI_NOT_EQUAL;
+                    if (QoreTypeInfo::parseAccepts(prototypeInfo, inferred_arg, compat_mnm, compat_mnf, compat_max,
+                            initial_assignment)) {
+                        res = QTI_AMBIGUOUS;
+                        ParseNarrowedTypeScope::note();
+                    }
+                }
+            }
             //printd(5, "QoreListAssignmentOperatorNode::parseInitImpl() proto: %s <- %s: %d\n",
             //    QoreTypeInfo::getName(prototypeInfo), QoreTypeInfo::getName(argInfo), res);
             if (!res && !ri.hasError()) {
@@ -142,16 +181,32 @@ int QoreListAssignmentOperatorNode::parseInitIntern(QoreParseContext& parse_cont
                     edesc->sprintf("%d of list ListAssignment expects ", li.index() + 1);
                     QoreTypeInfo::describeTypeComparison(*edesc, prototypeInfo, ", but right-hand side is ", argInfo);
                     qore_program_private::makeParseException(parse_context.pgm, *loc, "PARSE-TYPE-ERROR", edesc);
+                    elem_err = true;
                     if (!err) {
                         err = -1;
                     }
                 }
             }
         }
+        if (direct_auto_lvar) {
+            // Drop left-side narrowing immediately so a later LHS element targeting the same variable (e.g.
+            // (h, h.a) = ({"a": 1}, 2)) does not parse with stale pre-assignment narrowing
+            direct_auto_lvar->parseDropNarrowedLValue();
+            if (!elem_err && !ri.hasError()) {
+                pending_narrowing.emplace_back(direct_auto_lvar, argInfo);
+            }
+        }
     }
 
     while (ri.next()) {
         ri.parseInit(parse_context);
+    }
+
+    // Apply collected narrowing updates after the entire list assignment has been parsed; when the RHS is a single
+    // list-returning expression with unknown element types, argInfo is nullptr and parseSetNarrowedType() resets
+    // narrowing for that variable (qore#10455)
+    for (const auto& entry : pending_narrowing) {
+        entry.first->parseSetNarrowedType(entry.second, loc);
     }
 
     // the value of the expression is its right-hand side, not the last value assigned (issue #5704: a list

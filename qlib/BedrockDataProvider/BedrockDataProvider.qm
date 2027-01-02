@@ -28,7 +28,7 @@
 %requires(reexport) DataProvider >= 3.31
 %requires(reexport) AwsRestClient >= 1.5
 %requires(reexport) BedrockRestClient >= 1.7.0
-%requires RestClientIo >= 1.48
+%requires RestClientIo >= 1.49
 %requires RestSchemaActions >= 1.21
 %requires OpenApi3
 %requires json
@@ -37,7 +37,7 @@
 module BedrockDataProvider {
     # the module registers process-wide functionality (data provider factories, types, apps or callbacks)
     domains = "PROCESS_CONTROL";
-    version = "1.13";
+    version = "1.14";
     desc = "typed AWS Bedrock inference, guardrail, model, evaluation, and administration actions";
     author = "Qore Technologies, s.r.o.";
     url = "https://qore.org";
@@ -193,6 +193,11 @@ qdp 'bedrock{aws_region=us-east-1}/converse' \
     @endcode
 
     @section bedrockdataproviderrelnotes Release Notes
+
+    @subsection bedrockdataprovider_v1_14 BedrockDataProvider v1.14
+    - the URL path mask of a Bedrock client that the host created in a call of sandboxed code applies to its
+      control-plane client as well; requires RestClientIo 1.49
+      (<a href="https://github.com/qoretechnologies/qore/issues/10247">issue 10247</a>)
 
     @subsection bedrockdataprovider_v1_13 BedrockDataProvider v1.13
     - a limit set with @ref RestClientIo::RestClientIo::limitMaxResponseBodySize() on the client that routes requests

@@ -1,0 +1,128 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+
+/*  LoggerSemanticSearchPublicMethods.qtest Copyright (C) 2026 Qore Technologies, s.r.o.
+
+    Permission is hereby granted, free of charge, to any person obtaining a
+    copy of this software and associated documentation files (the "Software"),
+    to deal in the Software without restriction, including without limitation
+    the rights to use, copy, modify, merge, publish, distribute, sublicense,
+    and/or sell copies of the Software, and to permit persons to whom the
+    Software is furnished to do so, subject to the following conditions:
+
+    The above copyright notice and this permission notice shall be included in
+    all copies or substantial portions of the Software.
+
+    THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+    IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+    FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+    AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+    LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING
+    FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
+    DEALINGS IN THE SOFTWARE.
+*/
+
+%modern
+
+%requires QUnit
+%requires QoreRagTypes
+%requires LoggerSemanticSearch
+
+%exec-class LoggerSemanticSearchPublicMethodsTest
+
+class StubEmbedder inherits QoreRagUtils::AbstractEmbedder {
+    list<float> encode(string text, *hash<auto> opts) {
+        float n = float(text.size());
+        return (n, 1.0, 0.5);
+    }
+
+    list<list<float>> encodeBatch(list<string> texts, *hash<auto> opts) {
+        return map encode($1, opts), texts;
+    }
+
+    int getDimension() {
+        return 3;
+    }
+
+    string getModel() {
+        return "stub-embedder-v1";
+    }
+}
+
+class StubVectorStore inherits QoreRagUtils::AbstractVectorStore {
+    private {
+        hash<string, hash<QoreRagUtils::VectorRecord>> records = {};
+    }
+
+    nothing upsert(list<hash<QoreRagUtils::VectorRecord>> recs) {
+        foreach hash<QoreRagUtils::VectorRecord> r in (recs) {
+            records{r.id} = r;
+        }
+    }
+
+    list<hash<QoreRagUtils::VectorSearchResult>> search(list<float> query_vector, int top_k, *hash<auto> filter) {
+        list<hash<QoreRagUtils::VectorSearchResult>> out = ();
+        foreach hash<QoreRagUtils::VectorRecord> r in (records.iterator()) {
+            push out, <QoreRagUtils::VectorSearchResult>{
+                "id": r.id,
+                "score": 1.0,
+                "payload": r.payload,
+            };
+        }
+        return out.size() > top_k ? out[0 .. top_k - 1] : out;
+    }
+
+    nothing deleteByIds(list<string> ids) {
+        foreach string id in (ids) {
+            delete records{id};
+        }
+    }
+
+    int deleteByFilter(hash<auto> filter) {
+        int n = records.size();
+        records = {};
+        return n;
+    }
+
+    int countByFilter(*hash<auto> filter) {
+        return records.size();
+    }
+
+    list<hash<QoreRagUtils::VectorFieldSummary>> summarizeBy(string field, *hash<auto> filter,
+            *string timestamp_field) {
+        return ();
+    }
+
+    int getDimension() {
+        return 3;
+    }
+
+    string getCollection() {
+        return "stub-logs";
+    }
+}
+
+public class LoggerSemanticSearchPublicMethodsTest inherits QUnit::Test {
+    constructor() : Test("LoggerSemanticSearch public methods", "1.0") {
+        addTestCase("getEmbedder returns configured embedder instance", \testGetEmbedder());
+        set_return_value(main());
+    }
+
+    private testGetEmbedder() {
+        StubEmbedder embedder();
+        StubVectorStore store();
+        LoggerSemanticSearch::LoggerSemanticSearchIndex index(embedder, store);
+
+        QoreRagUtils::AbstractEmbedder returned = index.getEmbedder();
+        assertTrue(returned === embedder);
+        assertEq("stub-embedder-v1", returned.getModel());
+        assertEq(3, returned.getDimension());
+        assertEq((5.0, 1.0, 0.5), returned.encode("hello"));
+
+        # Distinct index instances preserve their own embedder instances
+        StubEmbedder second_embedder();
+        LoggerSemanticSearch::LoggerSemanticSearchIndex second_index(second_embedder, store);
+        assertTrue(second_index.getEmbedder() === second_embedder);
+        assertFalse(second_index.getEmbedder() === index.getEmbedder());
+    }
+}

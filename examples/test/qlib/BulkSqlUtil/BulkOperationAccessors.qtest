@@ -1,0 +1,105 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# test-platform: macos - SQLite3 database driver and BulkSqlUtil AbstractBulkOperation accessors
+
+%modern
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+%requires FsUtil
+%requires SqlUtil
+%requires Sqlite3SqlUtil
+%requires BulkSqlUtil
+%requires Util
+
+%try-module sqlite3
+%define NoSqlite3
+%endtry
+
+%exec-class BulkOperationAccessorsTest
+
+class BulkOperationAccessorsTest inherits QUnit::Test {
+    private {
+        *TmpDir tmp_dir;
+        *string db_path;
+        *Datasource ds;
+    }
+
+    constructor() : Test("BulkOperationAccessorsTest", "1.0", \ARGV) {
+%ifdef NoSqlite3
+        addTestCase("sqlite3 unavailable", sub () { testSkip("requires sqlite3"); });
+%else
+        addTestCase("BulkInsertOperation getOperationName/getTableName/getRowCount", \testBulkInsertAccessors());
+        addTestCase("BulkUpsertOperation getOperationName/getTableName/getRowCount", \testBulkUpsertAccessors());
+%endif
+        set_return_value(main());
+    }
+
+%ifndef NoSqlite3
+    globalSetUp() {
+        tmp_dir = new TmpDir();
+        db_path = tmp_dir.path + "/bulk_accessors.db";
+        ds = new Datasource({"type": "sqlite3", "db": db_path});
+        ds.open();
+        on_error ds.rollback();
+        on_success ds.commit();
+        ds.execRaw("create table bulk_items (id integer primary key, name text not null)");
+    }
+
+    globalTearDown() {
+        if (ds) {
+            if (ds.inTransaction()) {
+                ds.rollback();
+            }
+            ds.close();
+            remove ds;
+        }
+        remove tmp_dir;
+    }
+
+    testBulkInsertAccessors() {
+        Sqlite3Table tbl(ds, "bulk_items");
+        BulkInsertOperation ins(tbl, {"block_size": 2});
+        on_error ins.discard();
+        on_success {
+            ins.flush();
+            ds.commit();
+        }
+
+        assertEq("insert", ins.getOperationName());
+        assertEq(tbl.getSqlName(), ins.getTableName());
+        assertEq("bulk_items", ins.getTableName());
+        assertEq(0, ins.getRowCount());
+
+        ins.queueData({"id": 1, "name": "one"});
+        ins.queueData({"id": 2, "name": "two"});
+        # block_size == 2 flushes automatically on the 2nd row
+        assertEq(2, ins.getRowCount());
+
+        ins.queueData({"id": 3, "name": "three"});
+        ins.flush();
+        assertEq(3, ins.getRowCount());
+    }
+
+    testBulkUpsertAccessors() {
+        Sqlite3Table tbl(ds, "bulk_items");
+        BulkUpsertOperation ups(tbl, {"block_size": 2});
+        on_error ups.discard();
+        on_success {
+            ups.flush();
+            ds.commit();
+        }
+
+        assertEq("upsert", ups.getOperationName());
+        assertEq(tbl.getSqlName(), ups.getTableName());
+        assertEq(0, ups.getRowCount());
+
+        ups.queueData({"id": 1, "name": "one-updated"});
+        ups.queueData({"id": 4, "name": "four"});
+        ups.flush();
+        assertEq(2, ups.getRowCount());
+
+        assertEq(4, tbl.rowCount());
+    }
+%endif
+}

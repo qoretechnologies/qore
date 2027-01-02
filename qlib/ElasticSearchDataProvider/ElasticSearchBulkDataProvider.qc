@@ -117,6 +117,8 @@ public class ElasticSearchBulkDataProvider inherits ElasticSearchDataProviderBas
     #! Formats the operations list as NDJSON
     /** @param operations list of operation hashes
         @return NDJSON string for the bulk request
+        @throw ELASTICSEARCH-BULK-ERROR unknown action, an index or create action without a document,
+            or an update with neither a document nor a script
 
         @note uses @ref NdjsonDataProvider::NdjsonStringWriter "NdjsonStringWriter" — backed
             by a @ref Qore::StringOutputStream "StringOutputStream" with geometric-growth
@@ -125,75 +127,7 @@ public class ElasticSearchBulkDataProvider inherits ElasticSearchDataProviderBas
             concatenation
     */
     private string formatOperations(list<hash<auto>> operations) {
-        NdjsonDataProvider::NdjsonStringWriter writer();
-
-        foreach hash<auto> op in (operations) {
-            string action = op.action;
-            if (action !~ /^(index|create|update|delete)$/) {
-                throw "ELASTICSEARCH-BULK-ERROR", sprintf("Invalid action type '%s'; must be one of: index, create, "
-                    "update, delete", action);
-            }
-
-            # Validate that doc is provided for index/create operations
-            if ((action == "index" || action == "create") && !op.doc) {
-                throw "ELASTICSEARCH-BULK-ERROR", sprintf("Missing 'doc' field for '%s' operation; a document is "
-                    "required for index and create actions", action);
-            }
-            if (action == "update" && !exists op.doc && !op.script) {
-                throw "ELASTICSEARCH-BULK-ERROR", "Missing 'doc' or 'script' field for 'update' operation; an update "
-                    "needs one of them";
-            }
-
-            # Build action metadata
-            hash<auto> action_meta = {};
-            if (op._index) {
-                action_meta._index = op._index;
-            }
-            if (op._id) {
-                action_meta._id = op._id;
-            }
-            if (op.routing) {
-                action_meta.routing = op.routing;
-            }
-            if (op.pipeline) {
-                action_meta.pipeline = op.pipeline;
-            }
-            if (op.if_seq_no.typeCode() != NT_NOTHING) {
-                action_meta.if_seq_no = op.if_seq_no;
-            }
-            if (op.if_primary_term.typeCode() != NT_NOTHING) {
-                action_meta.if_primary_term = op.if_primary_term;
-            }
-
-            # Append action line
-            writer.write({action: action_meta});
-
-            # Append the line after the action: every operation but a delete has one, or the API takes the next action
-            # for it
-            if (action == "update") {
-                hash<auto> update_body = {};
-                # the API refuses a document with a script, so an empty one is given only without
-                if (op.doc || (exists op.doc && !op.script)) {
-                    update_body.doc = op.doc;
-                }
-                # the type of this field gives a text
-                if (exists op.doc_as_upsert) {
-                    update_body.doc_as_upsert = op.doc_as_upsert == "true";
-                }
-                if (op.script) {
-                    update_body.script = op.script;
-                }
-                # a script can fill an empty document
-                if (exists op.upsert) {
-                    update_body.upsert = op.upsert;
-                }
-                writer.write(update_body);
-            } else if (action != "delete") {
-                writer.write(op.doc);
-            }
-        }
-
-        return writer.getString();
+        return SearchIndexDataProvider::SearchIndexBulkUtil::formatOperations(operations, "ELASTICSEARCH-BULK-ERROR");
     }
 
     #! Returns the description of a successful request message, if any

@@ -2554,7 +2554,7 @@ QoreObject* qore_sandbox_grant_network_lease(const QoreObject* receiver, QoreSan
     if (qore_sandbox_network_lease_check_caller(what, xsink)) {
         return nullptr;
     }
-    // every member of the fixture must be given (qorus#1741)
+    // every member of the fixture must be given
     QoreValue address = fixture->getKeyValue("address");
     QoreValue port = fixture->getKeyValue("port");
     QoreValue proto = fixture->getKeyValue("proto");

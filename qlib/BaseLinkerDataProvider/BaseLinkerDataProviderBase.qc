@@ -29,7 +29,7 @@ public namespace BaseLinkerDataProvider {
 /** All data-provider REST traffic is dispatched through @ref callMethod() which
     wraps BaseLinker's single-endpoint RPC-over-HTTP protocol: every operation
     is a POST to <tt>/connector.php</tt> with a form-encoded body of the shape
-    <tt>method=&lt;name&gt;¶meters=&lt;URL-encoded JSON&gt;</tt>. Responses are always HTTP 200;
+    <tt>method=&lt;encoded-name&gt;&amp;parameters=&lt;URL-encoded JSON&gt;</tt>. Responses are always HTTP 200;
     success/failure is signalled by the JSON body's <tt>status</tt> field.
 */
 public class BaseLinkerDataProviderBase inherits DataProvider::AbstractDataProvider {
@@ -113,12 +113,13 @@ public class BaseLinkerDataProviderBase inherits DataProvider::AbstractDataProvi
         BaseLinker API. It serializes <tt>parameters</tt> as JSON, pre-escapes <tt>+</tt> to
         <tt>&#37;2B</tt> (so BaseLinker's form decoder does not convert <tt>+</tt> back to space —
         this matters for base64 payloads), URL-encodes the JSON, builds the
-        form-encoded body <tt>method=&lt;name&gt;¶meters=&lt;encoded-json&gt;</tt>, and POSTs to
+        form-encoded body <tt>method=&lt;encoded-name&gt;&amp;parameters=&lt;encoded-json&gt;</tt>, and POSTs to
         the root endpoint. The parsed JSON response body is then validated by
         @ref checkResponse(); on API errors a <tt>BASELINKER-API-ERROR</tt> is thrown.
 
         @param method BaseLinker API method name, e.g. <tt>"getOrders"</tt>
-        @param parameters hash of method parameters (may be <tt>NOTHING</tt> / empty)
+        @param parameters hash of method parameters. An empty hash or <tt>NOTHING</tt> sends an empty
+        <tt>parameters</tt> value.
 
         @return the successful response body hash
         @throw BASELINKER-API-ERROR if the response body indicates an error
@@ -208,7 +209,7 @@ public class BaseLinkerDataProviderBase inherits DataProvider::AbstractDataProvi
     }
 
     #! Validates a BaseLinker response body and converts API errors to Qore exceptions
-    /** @param method the API method name (included in exception arg/desc for debugging)
+    /** @param method the API method name included in both error descriptions and in the API error argument
         @param body the parsed response body
 
         @return the body unchanged on success (<tt>status == "SUCCESS"</tt> or no error indicator)
@@ -299,8 +300,9 @@ public class BaseLinkerDataProviderBase inherits DataProvider::AbstractDataProvi
     }
 
     #! Converts create-request fields into optional fields for matching update-request types
-    /** Removes <tt>required: True</tt>, swaps strict types for their <tt>*OrNothing</tt> counterparts
-        where available, and leaves every other attribute intact. Used by <tt>set*</tt> and
+    /** Sets <tt>required</tt> to <tt>False</tt> on every field. String names for string, int, float,
+        bool, date and their soft variants become the corresponding <tt>*OrNothing</tt> types.
+        Type objects and other names stay unchanged. Used by <tt>set*</tt> and
         <tt>update*</tt> request types to avoid duplicating the full field hash.
     */
     static hash<auto> makeFieldsOptional(hash<auto> fields) {
@@ -616,7 +618,8 @@ public class BaseLinkerDataProviderBase inherits DataProvider::AbstractDataProvi
     }
 
     private bool updateConnectionTokenImpl(hash<DataProvider::ConnectionTokenInfo> info) {
-        return rest ? rest.updateToken(info.token_type, info.token, info.refresh_token, info.token_expiry) : False;
+        return rest
+            ? rest.updateToken(info.token_type, info.token, info.refresh_token, info.token_expiry, True) : False;
     }
 }
 

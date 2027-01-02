@@ -2744,7 +2744,7 @@ QORE_INTERN_ALWAYS_INLINE void CodeEvaluationHelper::initImplTd(const QoreFuncti
     // constructor, in the CALLING context) and the variant + functional-domain (dom=...) check were
     // resolved against the CALLING Program's parse options.  Now switch to the called Program's options
     // for body execution.  This implements the cross-Program privilege model: a trusted caller (e.g. a
-    // Qorus UserApi method with privileged options) can invoke a privileged builtin (e.g.
+    // host API method with privileged options) can invoke a privileged builtin (e.g.
     // set_save_object_callback(), dom=PROCESS) on a sandboxed target Program, while the body itself still
     // runs under the called Program's options (so e.g. load_module() registers into the target with the
     // target's options).
@@ -5537,6 +5537,145 @@ static const QoreTypeInfo* qore_variant_match_arg_type(const QoreTypeInfo* param
     return QoreTypeInfo::isDateSubtypeMismatch(param, arg) ? QoreTypeInfo::getRuntimeValueType(arg) : arg;
 }
 
+//! Returns true if \a ti can directly hold an auto-hash (hash<auto>, *hash<auto>, hash<auto!>, *hash<auto!>, or a
+//! union containing one) that can hold a typed hash (hashdecl) value at run time (qore#10455)
+static bool qore_is_auto_hash_type(const QoreTypeInfo* ti) {
+    if (!ti) {
+        return false;
+    }
+    if (ti == autoHashTypeInfo || ti == autoHashOrNothingTypeInfo
+            || ti == autoNoNarrowHashTypeInfo || ti == autoNoNarrowHashOrNothingTypeInfo) {
+        return true;
+    }
+    if (const QoreUnionTypeInfo* u = QoreTypeInfo::getUnionType(ti)) {
+        for (const QoreTypeInfo* m : u->getMemberTypes()) {
+            if (qore_is_auto_hash_type(m)) {
+                return true;
+            }
+        }
+    }
+    return false;
+}
+
+//! Returns true if \a ti is or contains an auto-hash type directly, in a union, or inside a complex list/hash
+//! (qore#10455)
+static bool qore_type_contains_auto_hash(const QoreTypeInfo* ti) {
+    if (!ti) {
+        return false;
+    }
+    if (qore_is_auto_hash_type(ti)) {
+        return true;
+    }
+    if (const QoreUnionTypeInfo* u = QoreTypeInfo::getUnionType(ti)) {
+        for (const QoreTypeInfo* m : u->getMemberTypes()) {
+            if (qore_type_contains_auto_hash(m)) {
+                return true;
+            }
+        }
+        return false;
+    }
+    const QoreTypeInfo* elem = QoreTypeInfo::getReturnComplexListOrNothing(ti);
+    if (!elem) {
+        elem = QoreTypeInfo::getReturnComplexSoftListOrNothing(ti);
+    }
+    if (!elem) {
+        elem = QoreTypeInfo::getReturnComplexHashOrNothing(ti);
+    }
+    return elem && elem != autoTypeInfo && qore_type_contains_auto_hash(elem);
+}
+
+//! Returns true if \a ti is a hashdecl type (hash<HD>, *hash<HD>), a softlist of one, which takes a single value as a
+//! list with one element, or a union containing one of these (qore#10455)
+static bool qore_param_has_hashdecl(const QoreTypeInfo* ti) {
+    if (!ti) {
+        return false;
+    }
+    if (QoreTypeInfo::getTypedHash(ti)) {
+        return true;
+    }
+    if (const QoreUnionTypeInfo* u = QoreTypeInfo::getUnionType(ti)) {
+        for (const QoreTypeInfo* m : u->getMemberTypes()) {
+            if (qore_param_has_hashdecl(m)) {
+                return true;
+            }
+        }
+    }
+    if (const QoreTypeInfo* elem = QoreTypeInfo::getReturnComplexSoftListOrNothing(ti)) {
+        return qore_param_has_hashdecl(elem);
+    }
+    return false;
+}
+
+//! Returns true if a runtime value of \a arg can match \a param because an auto-hash (directly, in a union, or inside
+//! matching list/hash containers) holds a hashdecl at run time (qore#10455)
+static bool qore_auto_hash_may_match_hashdecl(const QoreTypeInfo* param, const QoreTypeInfo* arg) {
+    if (!param || !arg) {
+        return false;
+    }
+    if (qore_is_auto_hash_type(arg) && qore_param_has_hashdecl(param)) {
+        return true;
+    }
+    if (const QoreUnionTypeInfo* pu = QoreTypeInfo::getUnionType(param)) {
+        for (const QoreTypeInfo* pm : pu->getMemberTypes()) {
+            if (qore_auto_hash_may_match_hashdecl(pm, arg)) {
+                return true;
+            }
+        }
+        return false;
+    }
+    if (const QoreUnionTypeInfo* au = QoreTypeInfo::getUnionType(arg)) {
+        for (const QoreTypeInfo* am : au->getMemberTypes()) {
+            if (qore_auto_hash_may_match_hashdecl(param, am)) {
+                return true;
+            }
+        }
+        return false;
+    }
+    const QoreTypeInfo* pe = QoreTypeInfo::getReturnComplexListOrNothing(param);
+    if (!pe) {
+        pe = QoreTypeInfo::getReturnComplexSoftListOrNothing(param);
+    }
+    const QoreTypeInfo* ae = QoreTypeInfo::getReturnComplexListOrNothing(arg);
+    if (!ae) {
+        ae = QoreTypeInfo::getReturnComplexSoftListOrNothing(arg);
+    }
+    if (pe && ae && pe != autoTypeInfo && ae != autoTypeInfo) {
+        return qore_auto_hash_may_match_hashdecl(pe, ae);
+    }
+    pe = QoreTypeInfo::getReturnComplexHashOrNothing(param);
+    ae = QoreTypeInfo::getReturnComplexHashOrNothing(arg);
+    if (pe && ae && pe != autoTypeInfo && ae != autoTypeInfo) {
+        return qore_auto_hash_may_match_hashdecl(pe, ae);
+    }
+    return false;
+}
+
+//! Returns the argument type used to test whether a variant parameter \a param can match a runtime value of \a arg
+//! (qore#10455): a hash<auto> / *hash<auto> / union<hash<auto>, ...> argument (or a container of one) can hold a
+//! hashdecl at run time, even when parseAccepts(param, arg) is QTI_NOT_EQUAL.
+static const QoreTypeInfo* qore_runtime_possible_arg_type(const QoreTypeInfo* param, const QoreTypeInfo* arg) {
+    arg = qore_variant_match_arg_type(param, arg);
+    if (!arg || !qore_auto_hash_may_match_hashdecl(param, arg)) {
+        return arg;
+    }
+    if (QoreTypeInfo::parseAccepts(param, arg) != QTI_NOT_EQUAL) {
+        return arg;
+    }
+    bool or_nothing = QoreTypeInfo::parseReturns(arg, NT_NOTHING) != QTI_NOT_EQUAL;
+    if (qore_is_auto_hash_type(arg) && qore_param_has_hashdecl(param)) {
+        return or_nothing ? hashOrNothingTypeInfo : hashTypeInfo;
+    }
+    if (QoreTypeInfo::parseReturns(arg, NT_LIST) != QTI_NOT_EQUAL
+            && QoreTypeInfo::parseAcceptsReturns(param, NT_LIST)) {
+        return or_nothing ? listOrNothingTypeInfo : listTypeInfo;
+    }
+    if (QoreTypeInfo::parseReturns(arg, NT_HASH) != QTI_NOT_EQUAL
+            && QoreTypeInfo::parseAcceptsReturns(param, NT_HASH)) {
+        return or_nothing ? hashOrNothingTypeInfo : hashTypeInfo;
+    }
+    return arg;
+}
+
 static bool qore_score_class_receiver_inference_candidate(const AbstractQoreFunctionVariant* variant,
         const type_vec_t& arg_types, const std::vector<bool>* supplied, const QoreTypeInfo* receiver_type_info,
         const type_vec_t* explicit_type_args, bool keep_plain, int& score, int& max_score, int& nperfect,
@@ -7617,7 +7756,8 @@ const AbstractQoreFunctionVariant* QoreFunction::parseFindVariantNamed(const Qor
         int& err, QoreNamedArgBinding& binding, const QoreTypeInfo* receiver_type_info,
         QoreTypeParamInstantiation* type_param_inst, const type_vec_t* explicit_type_args,
         const arg_value_vec_t* args_with_value,
-        const QoreTypeInfo** deferred_rt, bool allow_runtime_names) const {
+        const QoreTypeInfo** deferred_rt, bool allow_runtime_names,
+        const type_vec_t* declared_arg_types) const {
     if (type_param_inst) {
         type_param_inst->clear();
     }
@@ -8078,7 +8218,7 @@ const AbstractQoreFunctionVariant* QoreFunction::parseFindVariantNamed(const Qor
         int64 flags = variant->getFlags();
         if (flags & (QCF_NOOP | QCF_RUNTIME_NOOP)) {
             QoreStringNode* desc = getNoopError(this, aqf, variant);
-            desc->concat("; to disable this warning, use '%disable-warning invalid-operation' in your code");
+            desc->concat("; to disable this warning, use '%disable-warning call-with-type-errors' in your code");
             qore_program_private::makeParseWarning(pgm, *loc, QP_WARN_CALL_WITH_TYPE_ERRORS,
                 "CALL-WITH-TYPE-ERRORS", desc);
         }
@@ -8120,6 +8260,7 @@ const AbstractQoreFunctionVariant* QoreFunction::parseFindVariantNamed(const Qor
     // a call that can bind its arguments at run time is resolved by binding them by name to each candidate variant
     // (QoreFunction::runtimeFindVariant()) when the variants that could be selected name their parameters
     // differently
+    const type_vec_t& runtime_arg_types = declared_arg_types ? *declared_arg_types : argTypeInfo;
     auto bind_at_runtime = [&] () {
         binding.runtime_names = true;
         binding.variant = nullptr;
@@ -8129,7 +8270,7 @@ const AbstractQoreFunctionVariant* QoreFunction::parseFindVariantNamed(const Qor
             type_param_inst->clear();
         }
         if (deferred_rt) {
-            *deferred_rt = parseRuntimeNamedReturnType(argTypeInfo, argNames, class_ctx, po);
+            *deferred_rt = parseRuntimeNamedReturnType(runtime_arg_types, argNames, class_ctx, po);
         }
     };
     auto conflict_error = [&] (const AbstractQoreFunctionVariant* bind_variant,
@@ -8138,11 +8279,12 @@ const AbstractQoreFunctionVariant* QoreFunction::parseFindVariantNamed(const Qor
             return;
         }
         QoreStringNode* desc = new QoreStringNode("named call '");
-        do_named_call_str(*desc, this, argTypeInfo, argNames, explicit_type_args, receiver_type_info);
+        do_named_call_str(*desc, this, runtime_arg_types, argNames, explicit_type_args, receiver_type_info);
         desc->sprintf("' binds its arguments to the parameters of %s(%s), but %s(%s), which has other parameter "
             "names at their positions, can be selected when the variant is resolved at run time, which passes the "
             "arguments by position; use positional arguments, or arguments that always have a value of a type that "
-            "only one of the variants accepts", getName(), bind_variant->getSignature()->getSignatureText(),
+            "only one of the variants accepts; for a variable declared with a type such as hash<auto>, declare its "
+            "exact type", getName(), bind_variant->getSignature()->getSignatureText(),
             getName(), conflict->getSignature()->getSignatureText());
         qore_program_private::makeParseException(pgm, *loc, "NAMED-CALL-NOT-SUPPORTED", desc);
         if (!err) {
@@ -8150,9 +8292,18 @@ const AbstractQoreFunctionVariant* QoreFunction::parseFindVariantNamed(const Qor
         }
     };
     if (variant) {
+        type_vec_t check_param_types = best_binding.arg_types;
+        if (declared_arg_types) {
+            for (size_t src = 0, e = binding.source_to_param.size(); src < e; ++src) {
+                size_t p = binding.source_to_param[src];
+                if (p < check_param_types.size() && src < declared_arg_types->size()) {
+                    check_param_types[p] = (*declared_arg_types)[src];
+                }
+            }
+        }
         arg_value_vec_t pwv = param_with_value(best_binding.supplied.size(), binding.source_to_param);
-        const AbstractQoreFunctionVariant* conflict = parseNamedBindingConflict(variant, best_binding.arg_types,
-            best_binding.supplied, pwv, true, class_ctx, po);
+        const AbstractQoreFunctionVariant* conflict = parseNamedBindingConflict(variant, check_param_types,
+            best_binding.supplied, pwv, !declared_arg_types, class_ctx, po);
         if (conflict) {
             if (allow_runtime_names) {
                 bind_at_runtime();
@@ -8173,7 +8324,7 @@ const AbstractQoreFunctionVariant* QoreFunction::parseFindVariantNamed(const Qor
             }
             // the arguments are passed at the positions of the binding: each variant that the run-time search can
             // select by position must have the binding's parameter names there
-            conflict = parseNamedBindingConflict(variant, best_binding.arg_types, best_binding.supplied, pwv, false,
+            conflict = parseNamedBindingConflict(variant, check_param_types, best_binding.supplied, pwv, false,
                 class_ctx, po);
             if (conflict) {
                 binding.variant = nullptr;
@@ -8190,7 +8341,7 @@ const AbstractQoreFunctionVariant* QoreFunction::parseFindVariantNamed(const Qor
         const QoreTypeInfo* union_rt = deferred_rt
             ? qore_deferred_chosen_return_type(variant, receiver_type_info, type_param_inst) : nullptr;
         bool other = parseOtherVariantMayMatch(variant, receiver_type_info,
-            type_param_inst ? type_param_inst : &best_type_param_inst, best_binding.arg_types, class_ctx, po,
+            type_param_inst ? type_param_inst : &best_type_param_inst, check_param_types, class_ctx, po,
             &pwv, &best_binding.supplied, deferred_rt ? &union_rt : nullptr);
         // nor if another variant has a type that could not be made
         if (refusals != qore_get_type_refusals()) [[unlikely]] {
@@ -8233,8 +8384,17 @@ const AbstractQoreFunctionVariant* QoreFunction::parseFindVariantNamed(const Qor
             bind_at_runtime();
         }
     } else if (runtime_match && first_bound) {
+        type_vec_t check_param_types = first_binding.arg_types;
+        if (declared_arg_types) {
+            for (size_t src = 0, e = first_binding.source_to_param.size(); src < e; ++src) {
+                size_t p = first_binding.source_to_param[src];
+                if (p < check_param_types.size() && src < declared_arg_types->size()) {
+                    check_param_types[p] = (*declared_arg_types)[src];
+                }
+            }
+        }
         arg_value_vec_t pwv = param_with_value(first_binding.supplied.size(), first_binding.source_to_param);
-        const AbstractQoreFunctionVariant* conflict = parseNamedBindingConflict(first_bound, first_binding.arg_types,
+        const AbstractQoreFunctionVariant* conflict = parseNamedBindingConflict(first_bound, check_param_types,
             first_binding.supplied, pwv, false, class_ctx, po);
         if (conflict) {
             if (allow_runtime_names) {
@@ -8252,7 +8412,306 @@ const AbstractQoreFunctionVariant* QoreFunction::parseFindVariantNamed(const Qor
     return variant;
 }
 
+bool QoreFunction::parseHasNamedVariantMatch(const type_vec_t& argTypeInfo, const name_vec_t& argNames,
+        const qore_class_private* class_ctx, const QoreTypeInfo* receiver_type_info,
+        const type_vec_t* explicit_type_args) const {
+    const bool keep_plain = explicit_type_args && !explicit_type_args->empty()
+        && parseHasExplicitTypeArgsVariant(class_ctx, explicit_type_args, receiver_type_info);
+    const qore_class_private* last_class = nullptr;
+    bool internal_access = false;
+    QoreParseOptions po = parse_get_parse_options();
+    for (ilist_t::const_iterator aqfi = ilist.begin(), aqfe = ilist.end(); aqfi != aqfe; ++aqfi) {
+        QoreFunction* aqf = ilist.getFunction(class_ctx, last_class, aqfi, aqfe, internal_access);
+        if (!aqf) {
+            break;
+        }
+        for (vlist_t::const_iterator i = aqf->vlist.begin(), e = aqf->vlist.end(); i != e; ++i) {
+            if (last_class && skip_method_variant(aqf, *i, class_ctx, internal_access)) {
+                continue;
+            }
+            AbstractFunctionSignature* sig = (*i)->getSignature();
+            int64 vflags = (*i)->getFlags();
+            bool strict_args = static_cast<bool>((*i)->getParseOptions(po) & (PO_REQUIRE_TYPES|PO_STRICT_ARGS));
+            if (strict_args && (vflags & (QCF_NOOP | QCF_RUNTIME_NOOP))) {
+                continue;
+            }
+            if (!(*i)->isNamedCallable() || ((*i)->hasVarargs() && !sig->numParams())) {
+                continue;
+            }
+            NamedArgCandidateBinding cb;
+            NamedArgBindFailure bind_failure;
+            if (!bind_named_call_args(sig, argTypeInfo, argNames, cb, bind_failure)) {
+                continue;
+            }
+            QoreTypeParamInstantiation candidate_inst;
+            bool bound_deferred = false;
+            if (!qore_parse_infer_candidate_type_args(*i, cb.arg_types, &cb.supplied, receiver_type_info,
+                    &candidate_inst, explicit_type_args, keep_plain, bound_deferred)) {
+                continue;
+            }
+            if ((vflags & QCF_NO_PARTIAL_ARGS) && qore_partial_named_call_args(sig, cb.supplied)) {
+                continue;
+            }
+            if (cb.arg_types.size() > sig->numParams() && !(*i)->hasVarargs() && strict_args
+                    && check_extra_args(sig, cb.arg_types)) {
+                continue;
+            }
+            bool ok = true;
+            bool needs_sub = sig->needsTypeParameterSubstitution();
+            for (unsigned pi = 0; pi < sig->numParams() && ok; ++pi) {
+                const QoreTypeInfo* t = needs_sub
+                    ? qore_substitute_type_params_if_needed(sig->getParamTypeInfo(pi), receiver_type_info,
+                        &candidate_inst)
+                    : sig->getParamTypeInfo(pi);
+                if (!QoreTypeInfo::hasType(t)) {
+                    continue;
+                }
+                const QoreTypeInfo* a = (pi < cb.supplied.size() && cb.supplied[pi] && pi < cb.arg_types.size())
+                    ? cb.arg_types[pi] : nullptr;
+                if (sig->hasDefaultArg(pi)
+                        && (QoreTypeInfo::isType(a, NT_NOTHING)
+                            || (QoreTypeInfo::isType(a, NT_NULL) && qore_is_non_optional_soft_type(t)))) {
+                    continue;
+                }
+                if (!QoreTypeInfo::hasType(a)) {
+                    if (pi < cb.supplied.size() && cb.supplied[pi]) {
+                        continue;
+                    }
+                    if (sig->hasDefaultArg(pi)) {
+                        continue;
+                    }
+                    a = nothingTypeInfo;
+                }
+                bool mnm = false, mnf = false, cr = false;
+                qore_type_result_e mr = QTI_UNASSIGNED;
+                int q = 0;
+                if (QoreTypeInfo::parseAcceptsCallArg(t, qore_variant_match_arg_type(t, a), mnm, mnf, mr, q, cr,
+                        true) == QTI_NOT_EQUAL) {
+                    ok = false;
+                }
+            }
+            if (ok) {
+                return true;
+            }
+        }
+    }
+    return false;
+}
+
 static bool parseArgHasValue(const type_vec_t& argTypeInfo, const arg_value_vec_t* args_with_value, unsigned pi);
+
+void QoreFunction::parseCollectMatchingMethodVariants(const type_vec_t& argTypeInfo,
+        const name_vec_t* argNames, const arg_value_vec_t* args_with_value,
+        const qore_class_private* class_ctx, QoreParseOptions po,
+        std::vector<const MethodVariantBase*>& out) const {
+    const qore_class_private* last_class = nullptr;
+    bool internal_access = false;
+    unsigned num_args = argTypeInfo.size();
+    for (ilist_t::const_iterator aqfi = ilist.begin(), aqfe = ilist.end(); aqfi != aqfe; ++aqfi) {
+        QoreFunction* aqf = ilist.getFunction(class_ctx, last_class, aqfi, aqfe, internal_access);
+        if (!aqf) {
+            break;
+        }
+        for (vlist_t::const_iterator i = aqf->vlist.begin(), e = aqf->vlist.end(); i != e; ++i) {
+            const AbstractQoreFunctionVariant* v = *i;
+            if (last_class && skip_method_variant(aqf, v, class_ctx, internal_access)) {
+                continue;
+            }
+            const MethodVariantBase* mv = dynamic_cast<const MethodVariantBase*>(v);
+            if (!mv) {
+                continue;
+            }
+            bool strict_args = static_cast<bool>(v->getParseOptions(po) & (PO_REQUIRE_TYPES|PO_STRICT_ARGS));
+            if (strict_args && (v->getFlags() & (QCF_NOOP | QCF_RUNTIME_NOOP))) {
+                continue;
+            }
+            AbstractFunctionSignature* sig = v->getSignature();
+            if (sig) {
+                if (argNames) {
+                    if (!v->isNamedCallable() || (v->hasVarargs() && !sig->numParams())) {
+                        continue;
+                    }
+                    NamedArgCandidateBinding cb;
+                    NamedArgBindFailure bind_failure;
+                    if (!bind_named_call_args(sig, argTypeInfo, *argNames, cb, bind_failure)) {
+                        continue;
+                    }
+                    if ((v->getFlags() & QCF_NO_PARTIAL_ARGS) && qore_partial_named_call_args(sig, cb.supplied)) {
+                        continue;
+                    }
+                    arg_value_vec_t param_has_value(cb.arg_types.size(), false);
+                    for (size_t src = 0, se = cb.source_to_param.size(); src < se; ++src) {
+                        size_t p = cb.source_to_param[src];
+                        if (p < param_has_value.size()) {
+                            param_has_value[p] = parseArgHasValue(argTypeInfo, args_with_value, src);
+                        }
+                    }
+                    if (cb.arg_types.size() > sig->numParams() && !v->hasVarargs() && strict_args) {
+                        bool extra_has_value = false;
+                        for (unsigned pi = sig->numParams(); pi < cb.arg_types.size(); ++pi) {
+                            const QoreTypeInfo* a = cb.arg_types[pi];
+                            if (pi < param_has_value.size() && param_has_value[pi]
+                                    && QoreTypeInfo::parseReturns(a, NT_OBJECT) == QTI_NOT_EQUAL) {
+                                extra_has_value = true;
+                                break;
+                            }
+                        }
+                        if (extra_has_value) {
+                            continue;
+                        }
+                    }
+                    if (!sig->needsTypeParameterSubstitution()) {
+                        bool ok = true;
+                        for (unsigned pi = 0; pi < sig->numParams(); ++pi) {
+                            const QoreTypeInfo* t = sig->getParamTypeInfo(pi);
+                            if (!QoreTypeInfo::hasType(t)) {
+                                continue;
+                            }
+                            bool param_accepts_nothing = sig->hasDefaultArg(pi)
+                                || QoreTypeInfo::parseAcceptsReturns(t, NT_NOTHING);
+                            bool supplied = pi < cb.supplied.size() && cb.supplied[pi];
+                            if (!supplied) {
+                                if (param_accepts_nothing) {
+                                    continue;
+                                }
+                                ok = false;
+                                break;
+                            }
+                            const QoreTypeInfo* a = pi < cb.arg_types.size() ? cb.arg_types[pi] : nullptr;
+                            if (!QoreTypeInfo::hasType(a)) {
+                                continue;
+                            }
+                            // An argument that may have no value at run time (unassigned local, member, *T, etc.)
+                            // or may be a deleted object (qore#7760) can select a variant whose parameter accepts
+                            // NOTHING
+                            if (param_accepts_nothing
+                                    && (!(pi < param_has_value.size() && param_has_value[pi])
+                                        || QoreTypeInfo::parseReturns(a, NT_OBJECT) != QTI_NOT_EQUAL)) {
+                                continue;
+                            }
+                            if (QoreTypeInfo::parseAccepts(t, qore_runtime_possible_arg_type(t, a)) == QTI_NOT_EQUAL) {
+                                ok = false;
+                                break;
+                            }
+                        }
+                        if (!ok) {
+                            continue;
+                        }
+                    }
+                } else {
+                    if (sig->numParams() < num_args && !v->hasVarargs() && strict_args) {
+                        bool extra_has_value = false;
+                        for (unsigned pi = sig->numParams(); pi < num_args; ++pi) {
+                            const QoreTypeInfo* a = argTypeInfo[pi];
+                            if (parseArgHasValue(argTypeInfo, args_with_value, pi)
+                                    && QoreTypeInfo::parseReturns(a, NT_OBJECT) == QTI_NOT_EQUAL) {
+                                extra_has_value = true;
+                                break;
+                            }
+                        }
+                        if (extra_has_value) {
+                            continue;
+                        }
+                    }
+                    if ((v->getFlags() & QCF_NO_PARTIAL_ARGS) && qore_partial_call_args(sig, num_args)) {
+                        continue;
+                    }
+                    if (!sig->needsTypeParameterSubstitution()) {
+                        bool ok = true;
+                        for (unsigned pi = 0; pi < sig->numParams(); ++pi) {
+                            const QoreTypeInfo* t = sig->getParamTypeInfo(pi);
+                            if (!QoreTypeInfo::hasType(t)) {
+                                continue;
+                            }
+                            bool param_accepts_nothing = sig->hasDefaultArg(pi)
+                                || QoreTypeInfo::parseAcceptsReturns(t, NT_NOTHING);
+                            if (pi >= num_args) {
+                                if (param_accepts_nothing) {
+                                    continue;
+                                }
+                                ok = false;
+                                break;
+                            }
+                            const QoreTypeInfo* a = argTypeInfo[pi];
+                            if (!QoreTypeInfo::hasType(a)) {
+                                continue;
+                            }
+                            if (param_accepts_nothing
+                                    && (!parseArgHasValue(argTypeInfo, args_with_value, pi)
+                                        || QoreTypeInfo::parseReturns(a, NT_OBJECT) != QTI_NOT_EQUAL)) {
+                                continue;
+                            }
+                            if (QoreTypeInfo::parseAccepts(t, qore_runtime_possible_arg_type(t, a)) == QTI_NOT_EQUAL) {
+                                ok = false;
+                                break;
+                            }
+                        }
+                        if (!ok) {
+                            continue;
+                        }
+                    }
+                }
+            }
+            if (last_class && sig) {
+                bool overridden = false;
+                for (const MethodVariantBase* prev : out) {
+                    if (prev->getSignature() && prev->getSignature()->compare(*sig, false, nullptr, false)) {
+                        overridden = true;
+                        break;
+                    }
+                }
+                if (overridden) {
+                    continue;
+                }
+            }
+            out.push_back(mv);
+        }
+    }
+}
+
+const MethodVariantBase* QoreFunction::parseFindMutableRetryVariant(const MethodVariantBase* chosen,
+        const type_vec_t& argTypeInfo, const name_vec_t* argNames, const arg_value_vec_t* args_with_value,
+        const qore_class_private* class_ctx, QoreParseOptions po) const {
+    const AbstractFunctionSignature* sig = chosen->getSignature();
+    NamedArgCandidateBinding binding;
+    if (argNames) {
+        NamedArgBindFailure failure;
+        if (!bind_named_call_args(sig, argTypeInfo, *argNames, binding, failure)) {
+            return nullptr;
+        }
+    }
+    std::vector<const MethodVariantBase*> possible;
+    for (size_t i = 0, e = argTypeInfo.size(); i < e; ++i) {
+        const size_t pi = argNames ? binding.source_to_param[i] : i;
+        if (pi >= sig->numParams()) {
+            continue;
+        }
+        const QoreTypeInfo* a = argTypeInfo[i];
+        if (parseArgHasValue(argTypeInfo, args_with_value, i)
+                && QoreTypeInfo::parseReturns(a, NT_OBJECT) == QTI_NOT_EQUAL) {
+            continue;
+        }
+        // a type parameter can stand for a type that accepts no value or for one that does not
+        const QoreTypeInfo* t = sig->getParamTypeInfo(pi);
+        if (!QoreTypeInfo::hasType(t) || sig->hasDefaultArg(pi)
+                || (!qore_type_contains_type_parameter(t)
+                    && QoreTypeInfo::parseAccepts(t, nothingTypeInfo) != QTI_NOT_EQUAL)) {
+            continue;
+        }
+        // the chosen variant does not accept this argument without a value: the variants for such a call
+        type_vec_t types = argTypeInfo;
+        types[i] = nothingTypeInfo;
+        possible.clear();
+        parseCollectMatchingMethodVariants(types, argNames, args_with_value, class_ctx, po, possible);
+        for (const MethodVariantBase* mv : possible) {
+            // a variant that does nothing cannot change the receiver
+            if (!mv->isConstMethod() && !(mv->getFlags() & (QCF_NOOP | QCF_RUNTIME_NOOP))) {
+                return mv;
+            }
+        }
+    }
+    return nullptr;
+}
 
 // how a variant takes the arguments of a call after its parameters at parse time (qore#8433); a variant with variable
 // arguments takes them, and one with strict arguments does not accept one with a value (check_extra_args())
@@ -8865,6 +9324,7 @@ bool QoreFunction::parseOtherVariantMayMatch(const AbstractQoreFunctionVariant* 
             // parse-time match already prefers the chosen one
             bool may_match = true;
             bool takes_nothing_instead = false;
+            bool takes_hashdecl_instead = false;
             for (unsigned pi = 0; pi < sig->numParams(); ++pi) {
                 auto nothing_score = [] (const QoreTypeInfo* ti) -> qore_type_result_e {
                     bool mnm = false, mnf = false, cr = false;
@@ -8873,6 +9333,25 @@ bool QoreFunction::parseOtherVariantMayMatch(const AbstractQoreFunctionVariant* 
                     return QoreTypeInfo::parseAcceptsCallArg(ti, nothingTypeInfo, mnm, mnf, mr, q, cr, true);
                 };
                 const QoreTypeInfo* t = sig->getParamTypeInfo(pi);
+                // A hash<auto> / *hash<auto> / union<hash<auto>, ...> (or container of one) argument can hold a
+                // hashdecl (or a plain hash when chosen expects a hashdecl) at run time, so another variant whose
+                // parameter at pi accepts that value can be selected instead of chosen (qore#10455)
+                if (pi < num_args && qore_type_contains_auto_hash(argTypeInfo[pi])) {
+                    const QoreTypeInfo* chosen_t = pi < chosen_sig->numParams()
+                        ? qore_parse_substitute_chosen_param_type(chosen_sig, pi, receiver_type_info,
+                            chosen_type_param_inst)
+                        : nullptr;
+                    if (qore_auto_hash_may_match_hashdecl(t, argTypeInfo[pi])) {
+                        if (!chosen_t || !QoreTypeInfo::equal(t, chosen_t)) {
+                            takes_hashdecl_instead = true;
+                        }
+                    } else if (chosen_t && qore_auto_hash_may_match_hashdecl(chosen_t, argTypeInfo[pi])
+                            && (!QoreTypeInfo::hasType(t)
+                                || QoreTypeInfo::parseAccepts(t,
+                                    qore_runtime_possible_arg_type(t, argTypeInfo[pi])) != QTI_NOT_EQUAL)) {
+                        takes_hashdecl_instead = true;
+                    }
+                }
                 qore_type_result_e v_nothing_rc = nothing_score(t);
                 bool accepts_nothing = !QoreTypeInfo::hasType(t) || sig->hasDefaultArg(pi)
                     || v_nothing_rc != QTI_NOT_EQUAL;
@@ -8936,14 +9415,14 @@ bool QoreFunction::parseOtherVariantMayMatch(const AbstractQoreFunctionVariant* 
                 }
                 const QoreTypeInfo* a = pi < num_args ? argTypeInfo[pi] : nothingTypeInfo;
                 if (!QoreTypeInfo::hasType(a)
-                        || QoreTypeInfo::parseAccepts(t, qore_variant_match_arg_type(t, a)) != QTI_NOT_EQUAL) {
+                        || QoreTypeInfo::parseAccepts(t, qore_runtime_possible_arg_type(t, a)) != QTI_NOT_EQUAL) {
                     continue;
                 }
                 qore_note_refused_type(t);
                 may_match = false;
                 break;
             }
-            if (may_match && takes_nothing_instead) {
+            if (may_match && (takes_nothing_instead || takes_hashdecl_instead)) {
                 if (!union_rt) {
                     return true;
                 }
@@ -9284,7 +9763,8 @@ const AbstractQoreFunctionVariant* QoreFunction::parseNamedBindingConflict(
     // value that it does not accept; another variant is selected then only if it accepts that argument there.  An
     // object for a typed parameter is counted as well: a deleted object is no value for the selection of a variant
     // (qore#7760)
-    std::vector<bool> nothing_trigger(supplied.size(), false), object_trigger(supplied.size(), false);
+    std::vector<bool> nothing_trigger(supplied.size(), false), object_trigger(supplied.size(), false),
+        auto_hash_trigger(supplied.size(), false);
     if (committed) {
         bool may_reresolve = false;
         for (size_t p = 0, e = supplied.size(); p < e; ++p) {
@@ -9295,7 +9775,8 @@ const AbstractQoreFunctionVariant* QoreFunction::parseNamedBindingConflict(
             nothing_trigger[p] = may_have_no_value(p) && !param_accepts_nothing(bind_sig, p);
             object_trigger[p] = (!QoreTypeInfo::hasType(a) || QoreTypeInfo::parseReturns(a, NT_OBJECT) != QTI_NOT_EQUAL)
                 && p < bind_sig->numParams() && QoreTypeInfo::hasType(bind_sig->getParamTypeInfo(p));
-            may_reresolve = may_reresolve || nothing_trigger[p] || object_trigger[p];
+            auto_hash_trigger[p] = qore_type_contains_auto_hash(a);
+            may_reresolve = may_reresolve || nothing_trigger[p] || object_trigger[p] || auto_hash_trigger[p];
         }
         if (!may_reresolve) {
             return nullptr;
@@ -9367,7 +9848,9 @@ const AbstractQoreFunctionVariant* QoreFunction::parseNamedBindingConflict(
                 for (size_t p = 0; p < num_args && !takes_trigger; ++p) {
                     takes_trigger = (nothing_trigger[p] && param_accepts_nothing(sig, p))
                         || (object_trigger[p] && (p >= sig->numParams()
-                            || !QoreTypeInfo::hasType(sig->getParamTypeInfo(p))));
+                            || !QoreTypeInfo::hasType(sig->getParamTypeInfo(p))))
+                        || (auto_hash_trigger[p] && p < sig->numParams() && p < param_types.size()
+                            && qore_auto_hash_may_match_hashdecl(sig->getParamTypeInfo(p), param_types[p]));
                 }
                 may_match = takes_trigger;
             }
@@ -9384,7 +9867,7 @@ const AbstractQoreFunctionVariant* QoreFunction::parseNamedBindingConflict(
                     const QoreTypeInfo* a = supplied[pi] && pi < param_types.size() ? param_types[pi]
                         : nothingTypeInfo;
                     if (!QoreTypeInfo::hasType(a)
-                            || QoreTypeInfo::parseAccepts(t, qore_variant_match_arg_type(t, a)) != QTI_NOT_EQUAL) {
+                            || QoreTypeInfo::parseAccepts(t, qore_runtime_possible_arg_type(t, a)) != QTI_NOT_EQUAL) {
                         continue;
                     }
                     qore_note_refused_type(t);
@@ -9912,7 +10395,7 @@ const AbstractQoreFunctionVariant* QoreFunction::parseFindVariant(const QoreProg
         int64 flags = variant->getFlags();
         if (flags & (QCF_NOOP | QCF_RUNTIME_NOOP)) {
             QoreStringNode* desc = getNoopError(this, aqf, variant);
-            desc->concat("; to disable this warning, use '%disable-warning invalid-operation' in your code");
+            desc->concat("; to disable this warning, use '%disable-warning call-with-type-errors' in your code");
             qore_program_private::makeParseWarning(pgm, *loc, QP_WARN_CALL_WITH_TYPE_ERRORS,
                 "CALL-WITH-TYPE-ERRORS", desc);
         }
@@ -12237,8 +12720,8 @@ bool UserVariantBase::attemptIRLowering(const char* name, bool raise_on_failure,
     // (eagerlyCompileAllFunctions()) and threshold-promotion path both gate on
     // the *program's* parse options, but a %modern program can legitimately
     // contain deprecated-format (non-%modern) functions parsed with PO_MODERN
-    // disabled — e.g. Qorus old-style ($-prefixed) workflow/step code loaded via
-    // qorus_load_library() with disableParseOptions(PO_MODERN).  The IR
+    // disabled — e.g. old-style ($-prefixed) workflow/step code loaded via
+    // a loader with disableParseOptions(PO_MODERN).  The IR
     // interpreter implements only %modern semantics; in particular it does not
     // support legacy pass-by-reference into an untyped parameter (e.g.
     // `sub f($d) { $d = ...; }` called as `f(\h.k)`), so IR-executing such a
@@ -12588,13 +13071,14 @@ static bool isInstanceMethodFastEntryIrEligible(const UserVariantBase* uvb, cons
 // Collect direct and transitive callees from an IR function's direct calls and
 // eligible nonmethod closure definitions.
 // Returns a vector of BatchCallee entries for callees that have cached IR.
-//! Returns true if the function \a ir is split into bounded functions for its native compilation (qore#6379)
+//! Returns true if the function \a ir is split into bounded functions for its native compilation (qore#6379, qore#10101)
 /** By default the functions that the budgets keep on the IR tier: those of at least
-    QoreJIT::getSplitMinIRInstructions() IR instructions, and those over QoreJIT::getMaxJITHandlerCost(); none over
-    QoreJIT::getMaxSplitIRInstructions().  The same predicate keeps such a function out of the batches of its callers
-    (collectBatchCallees())
+    QoreJIT::getSplitMinIRInstructions() IR instructions, those over QoreJIT::getMaxJITHandlerCost(), and those of at
+    least QoreJIT::getSplitTargetIRInstructions() IR instructions whose LLVM size estimated before the lowering exceeds
+    QoreJIT::getMaxJITLLVMInstructions(); none over QoreJIT::getMaxSplitIRInstructions().  The same predicate keeps
+    such a function out of the batches of its callers (collectBatchCallees())
 */
-static bool jit_split_candidate(const QoreIRFunction& ir) {
+static bool jit_split_candidate(const QoreIRFunction& ir, bool* over_llvm_budget_est = nullptr) {
     const size_t split_min = static_cast<size_t>(QoreJIT::getSplitMinIRInstructions());
     if (!split_min) {
         return false;
@@ -12608,7 +13092,20 @@ static bool jit_split_candidate(const QoreIRFunction& ir) {
         return true;
     }
     const size_t handler_budget = static_cast<size_t>(QoreJIT::getMaxJITHandlerCost());
-    return handler_budget && ir.getHandlerCostEstimate() > handler_budget;
+    if (handler_budget && ir.getHandlerCostEstimate() > handler_budget) {
+        return true;
+    }
+    const size_t split_target = static_cast<size_t>(QoreJIT::getSplitTargetIRInstructions());
+    if (count >= split_target) {
+        const uint64_t llvm_budget = QoreJIT::getMaxJITLLVMInstructions(QoreJIT::getEffectiveJITOptLevel(ir.pgm));
+        if (llvm_budget && qore_jit_estimate_llvm_size(ir) > llvm_budget) {
+            if (over_llvm_budget_est) {
+                *over_llvm_budget_est = true;
+            }
+            return true;
+        }
+    }
+    return false;
 }
 
 //! Returns true if the code of the Program can be compiled to native code: it runs in JIT or tiered mode (qore#8273)
@@ -13082,7 +13579,8 @@ void UserVariantBase::attemptJITCompilation() const {
     // released for a split by a compile over QORE_JIT_MAX_LLVM_INSTRUCTIONS (retryJITCompilationSplit(), qore#7994): the
     // flag was set before the claim was released, so the compare-exchange above sees it
     const bool split_next = jit_split_next.load(std::memory_order_acquire);
-    if (statements && (split_next || jit_split_candidate(*ir))) {
+    bool split_over_llvm_est = false;
+    if (statements && (split_next || jit_split_candidate(*ir, &split_over_llvm_est))) {
         // without loop-invariant code motion, which hoists values that a region cannot take in, as for the
         // candidates of the outlining of qcc; lowered as the body that native code is compiled from (ir is the
         // native body of a function with a throw-dismissal fallthrough), so that the copy has no native body of its
@@ -13135,7 +13633,8 @@ void UserVariantBase::attemptJITCompilation() const {
         }
         if (QORE_ENV_IS_SET("QORE_JIT_TIMING")) {
             qore_stderr_printf("[BG-JIT] splitting '%s' (%zu IR instructions%s)\n", ir->name.c_str(), instruction_count,
-                split_next ? "; over the LLVM budget whole" : "");
+                split_next ? "; over the LLVM budget whole"
+                    : (split_over_llvm_est ? "; estimated over the LLVM budget" : ""));
         }
         QoreJIT::instance().enqueueBgCompile(split_variant, ir, getDeoptCounterPtr(), nullptr, std::move(split_ir),
             std::function<void()>(), true);

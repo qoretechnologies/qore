@@ -2,12 +2,12 @@
 
 ## Overview
 
-The AsyncSocketIo module provides a shared async socket I/O controller that powers HttpServerAsyncIo, Http2ClientIo,
+The AsyncSocketIo module provides a shared async socket I/O controller that powers HttpServerAsyncIo, HttpClientIo,
 and other components that rely on non-blocking socket polling. The core abstraction is a SocketPollOperation that
 represents a unit of work (accept, read/write, handshake, etc) executed by the I/O thread that polls
 all active sockets via a shared EventLoop (kqueue/epoll/poll).
 
-This document describes the controller's internal model, the Http2ClientIo client module, and the supported
+This document describes the controller's internal model, the HttpClientIo client module, and the supported
 integration points for other code.
 
 ## Components
@@ -22,7 +22,7 @@ integration points for other code.
   - Uses AsyncSocketIoController to perform accept and I/O operations.
   - Provides higher-level HTTP request handling and response writes.
 
-- Http2ClientIo (qlib/Http2ClientIo)
+- HttpClientIo (qlib/HttpClientIo)
   - Connection manager, connection, stream handle, and poll operation classes for HTTP/2 client multiplexing.
   - Integrates with AsyncSocketIoController for event-driven I/O, or runs standalone with sync polling.
 
@@ -233,7 +233,7 @@ controller's own messages, it receives the messages of `qore_async_io_log()` (QU
 no global async I/O logger is set (`set_async_io_logger()`).
 
 Each `HttpServer` created with a logger sets it on the controller in `init()` (`setControllerLogger()`), so that an
-application that configures only its server's logger, as qorus-core does, gets these messages too.  A server created
+application that configures only its server's logger gets these messages too.  A server created
 without a logger leaves the controller's logger alone: its own logger has no appender, and the controller's messages,
 such as the exception of a callback, would be discarded instead of going to the controller's logger otherwise or to
 stderr (qore#7698).  The server records the logger it replaced, and `stop()` gives it back
@@ -1000,18 +1000,18 @@ Teardown then also has to wait for a callback that is already *inside* the work 
 incremented for the callback's whole duration is enough), so that the object is not destroyed under
 an in-progress flush.
 
-## Http2ClientIo Module
+## HTTP/2 in HttpClientIo
 
-The Http2ClientIo module provides a full HTTP/2 client multiplexing stack that integrates with
+The [unified client](HttpClientIo.md) includes an HTTP/2 multiplexing stack that integrates with
 AsyncSocketIoController for event-driven I/O or runs standalone with synchronous polling.
 
-### Http2ClientConnectionManager
+### HttpClientConnectionManager
 
-`qlib/Http2ClientIo/Http2ClientConnectionManager.qc`
+`qlib/HttpClientIo/HttpClientConnectionManager.qc`
 
 Connection pool manager with:
 
-- **Connection pooling**: `hash<string, list<Http2ClientConnection>> pool` keyed by `"host:port"`.
+- **Connection pooling**: `hash<string, list<HttpClientConnection>> pool` keyed by `getPoolKey()`.
   Protected by `RWLock pool_lock()`.
 - **Load balancing**: `getConnection()` finds a connection with available stream capacity or creates
   a new one.
@@ -1028,7 +1028,7 @@ Connection pool manager with:
 
 ### Http2ClientConnection
 
-`qlib/Http2ClientIo/Http2ClientConnection.qc`
+`qlib/HttpClientIo/Http2ClientConnectionImpl.qc`
 
 Wraps a Socket + Http2ClientPollOperation pair.
 
@@ -1046,7 +1046,7 @@ Wraps a Socket + Http2ClientPollOperation pair.
 
 ### Http2ClientStreamHandle
 
-`qlib/Http2ClientIo/Http2ClientStreamHandle.qc`
+`qlib/HttpClientIo/Http2ClientStreamHandleImpl.qc`
 
 Per-request handle providing three usage patterns:
 
@@ -1060,7 +1060,7 @@ Per-request handle providing three usage patterns:
 
 ### Http2ClientPollOperation
 
-`qlib/Http2ClientIo/Http2ClientPollOperation.qc`
+`qlib/HttpClientIo/Http2ClientPollOperationImpl.qc`
 
 Qore-level state machine wrapping the C++ multiplex poll operation.
 
@@ -1160,7 +1160,7 @@ the next poll operation on the same connection.
 
 The following lock ordering must be respected to prevent deadlocks:
 
-1. `Http2ClientConnectionManager::pool_lock` (RWLock)
+1. `HttpClientConnectionManager::pool_lock` (RWLock)
 2. `Http2ClientConnection::lock` (Mutex)
 3. `Http2ClientPollOperation::stream_lock` (Mutex)
 4. `AsyncSocketIoController::m` (Mutex)

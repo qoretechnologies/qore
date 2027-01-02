@@ -7,7 +7,7 @@ Copyright 2026 Qore Technologies, s.r.o.
 Provider-index discovery was fail-closed: any app or action whose initialization failed made
 `DataProviderActionCatalog::sealDiscovery()` throw `DATA-PROVIDER-DISCOVERY-ERROR`, so no index was published at
 all. One app whose optional schemas were missing, or whose schema cache hit an unrelated bug, blocked the index of
-every other app, and consumers (such as Qorus' startup regeneration and `qctl update-index`) had no index to report
+every other app, and consumers (such as startup and command-line index builders) had no index to report
 the failure from.
 
 ## Design

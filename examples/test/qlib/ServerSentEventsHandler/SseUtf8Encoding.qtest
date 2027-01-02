@@ -282,7 +282,7 @@ class SseUtf8EncodingTest inherits QUnit::Test {
         h1StreamTest("/", sse_handler);
     }
 
-    #! HTTP/1.1, ServerSentEventHandler::setupAsyncSseConnectionForRequest() (qorus#1770): the server sends the header
+    #! HTTP/1.1, ServerSentEventHandler::setupAsyncSseConnectionForRequest(): the server sends the header
     h1RequestSocketTest() {
         h1StreamTest("/view", view_handler);
     }

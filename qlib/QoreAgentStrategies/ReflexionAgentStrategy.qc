@@ -80,10 +80,11 @@ public class ReflexionAgentStrategy inherits AbstractAgentStrategy {
         });
 
         # Initial execution using SimpleAgentStrategy (with tool calling)
+        int exec_budget = remainingTokenBudget();
         SimpleAgentStrategy executor(llm, {
             "max_iterations": max_iterations,
             "parallel_dispatch": parallel_dispatch,
-            "token_budget": 0,
+            "token_budget": exec_budget,
             "event_callback": event_callback,
         });
 
@@ -148,10 +149,11 @@ public class ReflexionAgentStrategy inherits AbstractAgentStrategy {
             ++reflections_done;
 
             # Re-execute with corrections using SimpleAgentStrategy
+            int corr_budget = remainingTokenBudget();
             SimpleAgentStrategy corrector(llm, {
                 "max_iterations": max_iterations,
                 "parallel_dispatch": parallel_dispatch,
-                "token_budget": 0,
+                "token_budget": corr_budget,
                 "event_callback": event_callback,
             });
 

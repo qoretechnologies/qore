@@ -1,0 +1,53 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+
+/*  ShippoFormatWatchTime.qtest Copyright 2026 Qore Technologies, s.r.o.
+
+    Permission is hereby granted, free of charge, to any person obtaining a
+    copy of this software and associated documentation files (the "Software"),
+    to deal in the Software without restriction, including without limitation
+    the rights to use, copy, modify, merge, publish, distribute, sublicense,
+    and/or sell copies of the Software, and to permit persons to whom the
+    Software is furnished to do so, subject to the following conditions:
+
+    The above copyright notice and this permission notice shall be included in
+    all copies or substantial portions of the Software.
+
+    THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+    IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+    FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+    AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+    LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING
+    FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
+    DEALINGS IN THE SOFTWARE.
+*/
+
+%modern
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+%requires ShippoDataProvider
+
+%exec-class ShippoFormatWatchTimeTest
+
+public class ShippoFormatWatchTimeTest inherits QUnit::Test {
+    constructor() : Test("ShippoFormatWatchTimeTest", "1.0", \ARGV) {
+        addTestCase("ShippoWatchDataProviderBase::formatWatchTime converts timestamps to UTC with milliseconds",
+            \testFormatWatchTime());
+        set_return_value(main());
+    }
+
+    testFormatWatchTime() {
+        # UTC timestamp with milliseconds
+        assertEq("2026-05-10T14:25:36.789Z",
+            ShippoWatchDataProviderBase::formatWatchTime(2026-05-10T14:25:36.789Z));
+
+        # Positive offset converted to UTC
+        assertEq("2026-05-10T12:25:36.125Z",
+            ShippoWatchDataProviderBase::formatWatchTime(2026-05-10T14:25:36.125+02:00));
+
+        # Negative offset crossing midnight converted to UTC next day
+        assertEq("2026-05-11T01:30:00.000Z",
+            ShippoWatchDataProviderBase::formatWatchTime(2026-05-10T21:30:00-04:00));
+    }
+}

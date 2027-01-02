@@ -33,7 +33,7 @@
 
 extern QoreClass* QC_HASHITERATOR;
 
-//! This class an iterator class for hashes
+//! This class is an iterator class for hashes
 /** Call HashPairIterator::next() to iterate through the hash; do not use the iterator if HashPairIterator::next() returns @ref False.
     A hash can be iterated in reverse order by calling HashPairIterator::prev() instead of HashPairIterator::next()
 

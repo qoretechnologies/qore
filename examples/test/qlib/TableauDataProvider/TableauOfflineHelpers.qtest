@@ -1,0 +1,47 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+%modern
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+%requires TableauDataProvider
+
+%exec-class TableauOfflineHelpersTest
+
+class TableauOfflineHelpersTest inherits QUnit::Test {
+    constructor() : Test("TableauOfflineHelpersTest", "1.0", \ARGV) {
+        addTestCase("TableauDataProviderBase::getNestedValue", \testGetNestedValue());
+        set_return_value(main());
+    }
+
+    testGetNestedValue() {
+        hash<auto> h = {
+            "top": "root-val",
+            "project": {
+                "id": "p-1",
+                "owner": {
+                    "name": "Ada",
+                    "count": 0,
+                    "flag": False,
+                },
+            },
+            "tags": ("a", "b"),
+        };
+
+        assertEq("root-val", TableauDataProviderBase::getNestedValue(h, "top"));
+        assertEq("p-1", TableauDataProviderBase::getNestedValue(h, "project.id"));
+        assertEq("Ada", TableauDataProviderBase::getNestedValue(h, "project.owner.name"));
+        assertEq(0, TableauDataProviderBase::getNestedValue(h, "project.owner.count"));
+        assertFalse(TableauDataProviderBase::getNestedValue(h, "project.owner.flag"));
+
+        # Missing keys and non-hash intermediates return NOTHING
+        assertEq(NOTHING, TableauDataProviderBase::getNestedValue(h, "missing"));
+        assertEq(NOTHING, TableauDataProviderBase::getNestedValue(h, "project.missing.deep"));
+        assertEq(NOTHING, TableauDataProviderBase::getNestedValue(h, "top.sub"));
+        assertEq(NOTHING, TableauDataProviderBase::getNestedValue(h, "tags.0"));
+        assertEq(NOTHING, TableauDataProviderBase::getNestedValue({}, "a.b"));
+    }
+}

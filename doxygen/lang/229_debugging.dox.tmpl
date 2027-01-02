@@ -615,8 +615,9 @@ qdbg-remote localhost:8001 < commands.txt
     - A breakpoint is on a statement, so an expression with more than one call, such as <tt>f(g(x))</tt>, has one
       breakpoint location.
     - Data breakpoints (see @ref debugging_data_breakpoints) watch changes only, not reads.
-    - Jumping to a line and restarting a frame
-      (<a href="https://github.com/qoretechnologies/qore/issues/5566">issue 5566</a>) are not supported.
+    - At a step event, a debugger can @ref debugger_jump "jump to an eligible statement" in the current
+      function. A jump does not restart the frame or undo changes made before the stop. Restarting a frame
+      is not supported.
     - AOT-compiled code gets complete debug support only when it is compiled with <tt>qcc -g</tt>: code compiled
       without it can miss the entry and exit of calls, some of its functions cannot be stepped, and a warning is
       printed once when a debugger attaches (see @ref aot_debugging).  The user modules of the %Qore build are

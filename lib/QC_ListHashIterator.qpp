@@ -31,7 +31,7 @@
 #include <qore/Qore.h>
 #include "qore/intern/QoreListHashIterator.h"
 
-//! This class an iterator class for lists of hashes as returned by Qore::SQL::Datasource::selectRows() and Qore::SQL::DatasourcePool::selectRows(), both of which return lists of columns where each list entry is a hash of the current column values
+//! This class is an iterator class for lists of hashes as returned by Qore::SQL::Datasource::selectRows() and Qore::SQL::DatasourcePool::selectRows(), both of which return lists of rows where each list entry is a hash of the current column values
 /** Call ListHashIterator::next() to iterate through the lists of column values; do not use the iterator if ListHashIterator::next() returns @ref False.
     A result list can be iterated in reverse order by calling ListHashIterator::prev() instead of ListHashIterator::next()
 
@@ -61,7 +61,7 @@
 qclass ListHashIterator [arg=QoreListHashIterator* i; ns=Qore;
     vparent=AbstractQuantifiedBidirectionalIterator<hash<auto>>; values_visitor=qore_list_iterator_check_values];
 
-//! Creates the hash list iterator object
+//! Creates the list hash iterator object
 /** @param list_value the list of hashes to iterate
 
     @par Example:
@@ -244,7 +244,7 @@ int ListHashIterator::max() [flags=CONSTANT] {
 //! sets the new position in the result list; if the position is invalid then the method returns @ref False, meaning the iterator is not valid, otherwise it returns @ref True
 /** @param position the new position for the iterator with 0 as the first element
 
-    @return @ref False, meaning the iterator is not valid, otherwise it returns @ref True
+    @return @ref False if the position is invalid (meaning the iterator is not valid), otherwise @ref True
 
     @par Example:
     @code{.py}

@@ -1661,8 +1661,8 @@ module DataProviderML {
     @section dataproviderml_analysis Data Analysis — "What's really going on in this data?"
 
     - @ref DataProviderML::QorePCAProcessor "pca": best for <b>simplifying high-dimensional
-      data</b> — e.g., compressing 50 sensor readings into 3 combined values that capture 95%% of
-      the information, or reducing 20 customer attributes to a few key factors for visualization
+      data</b> — e.g., compressing 50 sensor readings into 3 combined values that capture 95% of
+      the variance, or reducing 20 customer attributes to a few key factors for visualization
     - @ref DataProviderML::QoreSeasonalDecompositionProcessor "seasonal-decomposition": best
       for <b>understanding what drives a time series</b> — e.g., separating a sales curve into
       underlying growth trend, holiday shopping spikes, and random daily fluctuations
@@ -1687,18 +1687,19 @@ module DataProviderML {
 #   Output adds: {"anomaly_score": 0.82, "is_anomaly": True}
 
 # Step 2: Check if flagged transactions are unusual for their local context (lof)
-#   Output adds: {"lof_score": 2.4, "is_local_outlier": True}
+#   Output adds: {"lof_score": 2.4, "is_anomaly": True}
 
 # Step 3: Segment transactions into behavior clusters (kmeans-clustering, k=4)
 #   Output adds: {"cluster": 2, "distance": 0.15}
 
 # Step 4: Forecast expected daily volume (holt-winters, period=7)
-#   Output adds: {"forecast": 1250.0, "trend": 1180.0, "seasonal": 70.0}
+#   Output adds: {"forecast": (1250.0,), "trend": 2.0, "seasonal": 70.0}
     @endcode
 
-    Each processor adds its output fields to the record, so downstream processors and business
-    logic can combine anomaly scores, cluster assignments, and forecasts for comprehensive
-    decision-making.
+    The examples show selected fields from each result. Both anomaly detectors use
+    \c is_anomaly, so distinguish their events by \c event_type. For daily forecasts,
+    supply one volume observation per day. Holt-Winters returns an empty forecast list
+    until two full periods are available, then a list with one value per forecast step.
 */
 
 /** @page dataproviderml_field_paths Field Paths in Options and Events

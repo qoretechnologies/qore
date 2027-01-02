@@ -12438,6 +12438,42 @@ printf("%d connection(s) migrated\n", migrated);
         return addLogMaskIntern(mask);
     }
 
+    #! Registers a mask as @ref addLogMask() does, also for trusted code that calls through a client that holds the
+    #! proof of the manager's creator
+    /** A client that creates a connection manager for itself in a call that a sandbox governs (such as a client that
+        the host creates in a callback of sandboxed code) is governed by that sandbox, as is the manager, so the code of
+        the client acts for sandboxed code in @ref addLogMask(), which then refuses the registration also when the host
+        changes the client (qore#10247).  This method registers the mask without the owner check of the object when
+        all of these hold:
+        - \a proof is a genuine proof of the owner of this manager (see
+          @ref HttpClientIo::HttpClientCreatorProof "HttpClientCreatorProof"), such as the one that the manager was
+          created with
+        - the manager is not of a class of a sandboxed %Program
+        - code that no sandbox restricts called this method through the code of library modules only
+
+        Otherwise it raises what @ref addLogMask() raises.  The holder of the proof gives it only for a client that is
+        the host's own: the manager cannot tell host code that acts for sandboxed code from other host code.
+
+        @param mask a callback that receives a text and returns it with what must not be logged masked
+        @param proof the proof of the owner of the manager
+
+        @return the ID of the registration, for @ref removeLogMask() and @ref copyLogMask()
+
+        @throw PERMISSION-DENIED the calling code is restricted by a sandbox and does not own the manager
+        @throw SANDBOX-OBJECT-ACCESS-ERROR code that is sandboxed or acts for sandboxed code tried to register a mask
+        with a connection manager that its sandbox did not create
+
+        @since HttpClientIo 1.58
+    */
+    final string addLogMaskForCreator(code<string(string)> mask, HttpClientCreatorProof proof) {
+        if (exists owner_pgm_id && HttpClientCreatorProof::genuine(proof)
+            && proof.getOwnerProgramId() == owner_pgm_id && !SandboxManager::isFromSandboxedProgram(self)
+            && HttpClientConnectionManager::calledByTrustedCode()) {
+            return addLogMaskIntern(mask);
+        }
+        return addLogMask(mask);
+    }
+
     #! Registers a mask again, for another holder
     /** Lets a copy of a client mask as the client does with no caller check: the ID of the registration proves that
         the mask was registered by code allowed to.
