@@ -1,0 +1,796 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+
+/*  MemcachedUntestedPublic.qtest Copyright (C) 2026 Qore Technologies, s.r.o.
+
+    Permission is hereby granted, free of charge, to any person obtaining a
+    copy of this software and associated documentation files (the "Software"),
+    to deal in the Software without restriction, including without limitation
+    the rights to use, copy, modify, merge, publish, distribute, sublicense,
+    and/or sell copies of the Software, and to permit persons to whom the
+    Software is furnished to do so, subject to the following conditions:
+
+    The above copyright notice and this permission notice shall be included in
+    all copies or substantial portions of the Software.
+
+    THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+    IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+    FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+    AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+    LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING
+    FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
+    DEALINGS IN THE SOFTWARE.
+*/
+
+%modern
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+
+%requires QUnit
+%requires DataProvider
+%requires MemcachedDataProvider
+
+%exec-class MemcachedUntestedPublicTest
+
+#! Deterministic offline MemcachedClient subclass that records every call and returns mocked responses
+class MockMemcachedClient inherits MemcachedClient {
+    public {
+        list<hash<auto>> calls = ();
+        hash<auto> next_responses = {};
+    }
+
+    constructor(hash<auto> opts = {"host": "127.0.0.1", "port": 11211}) : MemcachedClient(opts) {
+    }
+
+    clearCalls() {
+        calls = ();
+    }
+
+    hash<auto> set(string key, data value, int flags = 0, int exptime = 0) {
+        push calls, {"op": "set", "key": key, "value": value, "flags": flags, "exptime": exptime};
+        return next_responses.set ?? {"stored": True, "status": "OK", "cas": 101};
+    }
+
+    hash<auto> add(string key, data value, int flags = 0, int exptime = 0) {
+        push calls, {"op": "add", "key": key, "value": value, "flags": flags, "exptime": exptime};
+        return next_responses.add ?? {"stored": True, "status": "OK", "cas": 102};
+    }
+
+    hash<auto> replace(string key, data value, int flags = 0, int exptime = 0) {
+        push calls, {"op": "replace", "key": key, "value": value, "flags": flags, "exptime": exptime};
+        return next_responses.replace ?? {"stored": True, "status": "OK", "cas": 103};
+    }
+
+    hash<auto> append(string key, data value) {
+        push calls, {"op": "append", "key": key, "value": value};
+        return next_responses.append ?? {"stored": True, "status": "OK", "cas": 104};
+    }
+
+    hash<auto> prepend(string key, data value) {
+        push calls, {"op": "prepend", "key": key, "value": value};
+        return next_responses.prepend ?? {"stored": True, "status": "OK", "cas": 105};
+    }
+
+    hash<auto> cas(string key, data value, int cas_token, int flags = 0, int exptime = 0) {
+        push calls, {
+            "op": "cas", "key": key, "value": value, "cas_token": cas_token,
+            "flags": flags, "exptime": exptime,
+        };
+        return next_responses.cas ?? {"stored": True, "status": "OK", "cas": cas_token + 1};
+    }
+
+    hash<auto> get(string key) {
+        push calls, {"op": "get", "key": key};
+        return next_responses.get ?? {
+            "found": True, "key": key, "value": binary("val"), "flags": 7, "cas": 201,
+        };
+    }
+
+    hash<auto> gets(string key) {
+        push calls, {"op": "gets", "key": key};
+        return next_responses.gets ?? {
+            "found": True, "key": key, "value": binary("val2"), "flags": 8, "cas": 202,
+        };
+    }
+
+    hash<auto> gat(string key, int exptime) {
+        push calls, {"op": "gat", "key": key, "exptime": exptime};
+        return next_responses.gat ?? {
+            "found": True, "key": key, "value": binary("gatval"), "flags": 0, "cas": 203,
+        };
+    }
+
+    hash<auto> gats(string key, int exptime) {
+        push calls, {"op": "gats", "key": key, "exptime": exptime};
+        return next_responses.gats ?? {
+            "found": True, "key": key, "value": binary("gatsval"), "flags": 0, "cas": 204,
+        };
+    }
+
+    hash<auto> multiGet(list<string> key_list) {
+        push calls, {"op": "multiGet", "keys": key_list};
+        return next_responses.multiGet ?? {
+            "items": (
+                {"key": key_list[0], "value": binary("v1"), "flags": 0, "cas": 1, "found": True},
+            ),
+            "found": 1,
+            "missing": key_list.size() - 1,
+        };
+    }
+
+    hash<auto> del(string key) {
+        push calls, {"op": "del", "key": key};
+        return next_responses.del ?? {"deleted": True, "status": "OK"};
+    }
+
+    hash<auto> touch(string key, int exptime) {
+        push calls, {"op": "touch", "key": key, "exptime": exptime};
+        return next_responses.touch ?? {"touched": True, "status": "OK"};
+    }
+
+    hash<auto> incr(string key, int delta = 1, *int initial, int exptime = 0) {
+        push calls, {"op": "incr", "key": key, "delta": delta, "initial": initial, "exptime": exptime};
+        return next_responses.incr ?? {"success": True, "value": 42, "status": "OK"};
+    }
+
+    hash<auto> decr(string key, int delta = 1, *int initial, int exptime = 0) {
+        push calls, {"op": "decr", "key": key, "delta": delta, "initial": initial, "exptime": exptime};
+        return next_responses.decr ?? {"success": True, "value": 10, "status": "OK"};
+    }
+
+    hash<auto> flushAll(int delay = 0) {
+        push calls, {"op": "flushAll", "delay": delay};
+        return next_responses.flushAll ?? {"flushed": True, "status": "OK"};
+    }
+
+    hash<auto> version() {
+        push calls, {"op": "version"};
+        return next_responses.version ?? {"version": "1.6.22", "status": "OK"};
+    }
+
+    hash<auto> verbosity(int level) {
+        push calls, {"op": "verbosity", "level": level};
+        return next_responses.verbosity ?? {"success": True, "status": "OK"};
+    }
+
+    hash<auto> stats(*string type) {
+        push calls, {"op": "stats", "type": type};
+        return next_responses.stats ?? {"pid": "1234", "version": "1.6.22"};
+    }
+}
+
+public class MemcachedUntestedPublicTest inherits QUnit::Test {
+    constructor() : Test("MemcachedUntestedPublicTest", "1.0", \ARGV) {
+        addTestCase("MemcachedClient options, accessors, and response-size limits",
+            \testClientOptionsAndLimits());
+        addTestCase("MemcachedClient key/stat validation and disconnected errors",
+            \testClientValidationAndDisconnected());
+        addTestCase("MemcachedClient wire protocol for flushAll, verbosity, and quit",
+            \testClientWireAdminOps());
+        addTestCase("MemcachedDataProviderFactory and MemcachedDataProviderBase",
+            \testFactoryAndBase());
+        addTestCase("Memcached container providers metadata and navigation",
+            \testContainerProviders());
+        addTestCase("Memcached storage leaf providers", \testStorageLeafProviders());
+        addTestCase("Memcached retrieval leaf providers", \testRetrievalLeafProviders());
+        addTestCase("Memcached delete, touch, numeric, and admin leaf providers",
+            \testMiscAndAdminLeafProviders());
+        addTestCase("Memcached stats and version providers metadata",
+            \testStatsAndVersionMetadata());
+        addTestCase("Memcached request and response HashDataType schemas",
+            \testDataTypes());
+
+        set_return_value(main());
+    }
+
+    private binary makeResponseHeader(int opcode, int status, int body_len = 0, int key_len = 0,
+            int extras_len = 0, int cas = 0) {
+        binary hdr = binary();
+        hdr += chr(MemcachedClient::MAGIC_RESPONSE);
+        hdr += chr(opcode);
+        hdr += chr((key_len >> 8) & 0xff) + chr(key_len & 0xff);
+        hdr += chr(extras_len);
+        hdr += chr(0);
+        hdr += chr((status >> 8) & 0xff) + chr(status & 0xff);
+        hdr += chr((body_len >> 24) & 0xff) + chr((body_len >> 16) & 0xff)
+            + chr((body_len >> 8) & 0xff) + chr(body_len & 0xff);
+        hdr += binary(<00000001>);
+        hdr += chr((cas >> 56) & 0xff) + chr((cas >> 48) & 0xff)
+            + chr((cas >> 40) & 0xff) + chr((cas >> 32) & 0xff)
+            + chr((cas >> 24) & 0xff) + chr((cas >> 16) & 0xff)
+            + chr((cas >> 8) & 0xff) + chr(cas & 0xff);
+        return hdr;
+    }
+
+    testClientOptionsAndLimits() {
+        # Defaults
+        MemcachedClient c0({});
+        assertEq("localhost", c0.getHost());
+        assertEq(MemcachedClient::DEFAULT_PORT, c0.getPort());
+        assertEq("memcached://localhost:11211", c0.getSafeURL());
+        assertFalse(c0.isConnected());
+        assertNothing(c0.getSslVerifyCert());
+        assertEq(0, c0.getMaxResponseSize());
+        assertEq(0, c0.getMaxResponseSizeLimit());
+
+        # URL parsing: memcached:// and memcacheds:// and IPv6
+        MemcachedClient c_url({"url": "memcached://cache.example.internal:11222"});
+        assertEq("cache.example.internal", c_url.getHost());
+        assertEq(11222, c_url.getPort());
+        assertEq("memcached://cache.example.internal:11222", c_url.getSafeURL());
+
+        MemcachedClient c_tls({"url": "memcacheds://secure.example.internal", "ssl_verify_cert": True});
+        assertEq("secure.example.internal", c_tls.getHost());
+        assertEq(11211, c_tls.getPort());
+        assertEq("memcacheds://secure.example.internal:11211", c_tls.getSafeURL());
+        assertTrue(c_tls.getSslVerifyCert());
+
+        MemcachedClient c_noverify({"host": "::1", "port": 11300, "ssl": True, "ssl_verify_cert": False});
+        assertEq("::1", c_noverify.getHost());
+        assertEq(11300, c_noverify.getPort());
+        assertEq("memcacheds://[::1]:11300", c_noverify.getSafeURL());
+        assertFalse(c_noverify.getSslVerifyCert());
+
+        # Invalid option errors
+        assertThrows("MEMCACHED-OPTION-ERROR", sub () {
+            new MemcachedClient({"host": "127.0.0.1", "ssl_verify_cert": "yes"});
+        });
+        assertThrows("MEMCACHED-OPTION-ERROR", sub () {
+            new MemcachedClient({"host": "127.0.0.1", "max_response_size": -1});
+        });
+        assertThrows("MEMCACHED-OPTION-ERROR", sub () {
+            new MemcachedClient({"host": "127.0.0.1", "max_response_size": "1024"});
+        });
+
+        # setMaxResponseSize / limitMaxResponseSize / getMaxResponseSizeLimit monotonicity
+        MemcachedClient clim({"host": "127.0.0.1", "max_response_size": 4096});
+        assertEq(4096, clim.getMaxResponseSize());
+        assertEq(0, clim.getMaxResponseSizeLimit());
+
+        clim.setMaxResponseSize(8192);
+        assertEq(8192, clim.getMaxResponseSize());
+        clim.setMaxResponseSize(0);
+        assertEq(0, clim.getMaxResponseSize());
+
+        assertThrows("MEMCACHED-OPTION-ERROR", sub () { clim.setMaxResponseSize(-5); });
+        assertThrows("MEMCACHED-OPTION-ERROR", sub () { clim.limitMaxResponseSize(0); });
+        assertThrows("MEMCACHED-OPTION-ERROR", sub () { clim.limitMaxResponseSize(-10); });
+
+        # Lowering limit clamps current unlimited (0) immediately
+        clim.limitMaxResponseSize(2048);
+        assertEq(2048, clim.getMaxResponseSizeLimit());
+        assertEq(2048, clim.getMaxResponseSize());
+
+        # Setting lower than limit works; setting higher or 0 clamps to limit
+        clim.setMaxResponseSize(1024);
+        assertEq(1024, clim.getMaxResponseSize());
+        clim.setMaxResponseSize(99999);
+        assertEq(2048, clim.getMaxResponseSize());
+        clim.setMaxResponseSize(0);
+        assertEq(2048, clim.getMaxResponseSize());
+
+        # Raising limit is ignored; lowering narrows both limit and current size
+        clim.limitMaxResponseSize(4096);
+        assertEq(2048, clim.getMaxResponseSizeLimit());
+        clim.limitMaxResponseSize(512);
+        assertEq(512, clim.getMaxResponseSizeLimit());
+        assertEq(512, clim.getMaxResponseSize());
+
+        # Protocol constants sanity
+        assertEq(0x80, MemcachedClient::MAGIC_REQUEST);
+        assertEq(0x81, MemcachedClient::MAGIC_RESPONSE);
+        assertEq("OK", MemcachedClient::StatusMap{MemcachedClient::STATUS_OK});
+        assertEq("NOT_FOUND", MemcachedClient::StatusMap{MemcachedClient::STATUS_KEY_NOT_FOUND});
+        assertEq("EXISTS", MemcachedClient::StatusMap{MemcachedClient::STATUS_KEY_EXISTS});
+        assertEq(250, MemcachedClient::MAX_KEY_LENGTH);
+    }
+
+    testClientValidationAndDisconnected() {
+        MemcachedClient c({"host": "127.0.0.1", "port": 11211});
+
+        # disconnect() and quit() are safe no-ops when disconnected
+        c.disconnect();
+        c.quit();
+        assertFalse(c.isConnected());
+
+        # Key validation errors occur before connection check
+        assertThrows("MEMCACHED-KEY-ERROR", sub () { c.get(""); });
+        assertThrows("MEMCACHED-KEY-ERROR", sub () { c.get(strmul("k", 251)); });
+        assertThrows("MEMCACHED-KEY-ERROR", sub () { c.get("bad key"); });
+        assertThrows("MEMCACHED-KEY-ERROR", sub () { c.get("bad\nkey"); });
+        assertThrows("MEMCACHED-KEY-ERROR", sub () { c.get("bad\0key"); });
+        assertThrows("MEMCACHED-KEY-ERROR", sub () { c.multiGet(()); });
+        assertThrows("MEMCACHED-KEY-ERROR", sub () { c.multiGet(("ok", "bad key")); });
+        assertThrows("MEMCACHED-KEY-ERROR", sub () { c.stats("bad\0stat"); });
+        assertThrows("MEMCACHED-KEY-ERROR", sub () { c.stats(strmul("s", 251)); });
+
+        # Disconnected errors for valid calls
+        assertThrows("MEMCACHED-CONNECTION-ERROR", sub () { c.set("k", "v"); });
+        assertThrows("MEMCACHED-CONNECTION-ERROR", sub () { c.add("k", "v"); });
+        assertThrows("MEMCACHED-CONNECTION-ERROR", sub () { c.replace("k", "v"); });
+        assertThrows("MEMCACHED-CONNECTION-ERROR", sub () { c.append("k", "v"); });
+        assertThrows("MEMCACHED-CONNECTION-ERROR", sub () { c.prepend("k", "v"); });
+        assertThrows("MEMCACHED-CONNECTION-ERROR", sub () { c.cas("k", "v", 1); });
+        assertThrows("MEMCACHED-CONNECTION-ERROR", sub () { c.get("k"); });
+        assertThrows("MEMCACHED-CONNECTION-ERROR", sub () { c.gets("k"); });
+        assertThrows("MEMCACHED-CONNECTION-ERROR", sub () { c.gat("k", 10); });
+        assertThrows("MEMCACHED-CONNECTION-ERROR", sub () { c.gats("k", 10); });
+        assertThrows("MEMCACHED-CONNECTION-ERROR", sub () { c.multiGet(("k",)); });
+        assertThrows("MEMCACHED-CONNECTION-ERROR", sub () { c.del("k"); });
+        assertThrows("MEMCACHED-CONNECTION-ERROR", sub () { c.incr("k"); });
+        assertThrows("MEMCACHED-CONNECTION-ERROR", sub () { c.decr("k"); });
+        assertThrows("MEMCACHED-CONNECTION-ERROR", sub () { c.touch("k", 10); });
+        assertThrows("MEMCACHED-CONNECTION-ERROR", sub () { c.flushAll(); });
+        assertThrows("MEMCACHED-CONNECTION-ERROR", sub () { c.version(); });
+        assertThrows("MEMCACHED-CONNECTION-ERROR", sub () { c.verbosity(1); });
+        assertThrows("MEMCACHED-CONNECTION-ERROR", sub () { c.stats(); });
+    }
+
+    testClientWireAdminOps() {
+        # Minimal deterministic 127.0.0.1 stub for flushAll (delay=0 and delay=5), verbosity, and quit
+        Socket listener();
+        listener.bind("127.0.0.1:0");
+        listener.listen(5);
+        int port = listener.getSocketInfo().port;
+
+        Queue recorded();
+        Counter done(1);
+        on_exit {
+            done.waitForZero(5s);
+            listener.close();
+        }
+
+        background sub () {
+            on_exit {
+                done.dec();
+            }
+            try {
+                Socket peer = listener.accept(5s);
+                on_exit {
+                    peer.close();
+                }
+                while (True) {
+                    binary hdr = peer.recvBinary(24, 5s);
+                    if (hdr.size() != 24) {
+                        break;
+                    }
+                    int op = hdr[1];
+                    int extras_len = hdr[4];
+                    int body_len = (hdr[8] << 24) | (hdr[9] << 16) | (hdr[10] << 8) | hdr[11];
+                    *binary body = body_len > 0 ? peer.recvBinary(body_len, 5s) : NOTHING;
+                    recorded.push({"op": op, "extras_len": extras_len, "body": body});
+                    if (op == MemcachedClient::OP_QUIT) {
+                        break;
+                    }
+                    peer.send(makeResponseHeader(op, MemcachedClient::STATUS_OK), 5s);
+                }
+            } catch () {
+            }
+        }();
+
+        MemcachedClient c({"host": "127.0.0.1", "port": port, "connect_timeout": 5s, "io_timeout": 5s});
+        c.connect();
+        assertTrue(c.isConnected());
+
+        # flushAll(0): no extras
+        hash<auto> r1 = c.flushAll();
+        assertTrue(r1.flushed);
+        assertEq("OK", r1.status);
+        hash<auto> rec1 = recorded.get(5s);
+        assertEq(MemcachedClient::OP_FLUSH, rec1.op);
+        assertEq(0, rec1.extras_len);
+
+        # flushAll(5): 4-byte big-endian delay extras
+        hash<auto> r2 = c.flushAll(5);
+        assertTrue(r2.flushed);
+        hash<auto> rec2 = recorded.get(5s);
+        assertEq(MemcachedClient::OP_FLUSH, rec2.op);
+        assertEq(4, rec2.extras_len);
+        assertEq(<00000005>, rec2.body);
+
+        # verbosity(2): 4-byte big-endian level extras
+        hash<auto> r3 = c.verbosity(2);
+        assertTrue(r3.success);
+        assertEq("OK", r3.status);
+        hash<auto> rec3 = recorded.get(5s);
+        assertEq(MemcachedClient::OP_VERBOSITY, rec3.op);
+        assertEq(4, rec3.extras_len);
+        assertEq(<00000002>, rec3.body);
+
+        # quit(): sends OP_QUIT and disconnects
+        c.quit();
+        assertFalse(c.isConnected());
+        hash<auto> rec4 = recorded.get(5s);
+        assertEq(MemcachedClient::OP_QUIT, rec4.op);
+    }
+
+    testFactoryAndBase() {
+        MemcachedDataProviderFactory f();
+        hash<DataProviderFactoryInfo> finfo = f.getInfo();
+        assertEq("memcached", finfo.name);
+        assertTrue(finfo.children_can_support_apis);
+        hash<DataProviderInfo> pinfo = f.getProviderInfo();
+        assertEq("MemcachedDataProvider", pinfo.type);
+
+        MockMemcachedClient mc();
+        AbstractDataProvider dp = f.create({"memcached": mc});
+        assertEq("memcached", dp.getName());
+        assertEq("MemcachedDataProvider", dp.className());
+
+        # MemcachedDataProviderBase constructors
+        MemcachedSetDataProvider from_client(mc);
+        assertEq("set", from_client.getName());
+        MemcachedSetDataProvider from_opts({"memcached": mc});
+        assertEq("set", from_opts.getName());
+    }
+
+    testContainerProviders() {
+        MockMemcachedClient mc();
+        MemcachedDataProvider root(mc);
+
+        assertEq("memcached", root.getName());
+        assertRegex("memcached://127.0.0.1:11211", root.getDesc());
+        assertEq("MemcachedDataProvider", root.getStaticInfoImpl().type);
+        assertEq(("storage", "retrieval", "delete", "touch", "numeric", "stats", "admin"),
+            root.getChildProviderNames());
+        assertEq(7, root.getChildProviderSummaryInfo().size());
+        assertNothing(root.getChildProvider("nonexistent"));
+
+        # storage container
+        MemcachedStorageDataProvider storage = cast<MemcachedStorageDataProvider>(root.getChildProvider("storage"));
+        assertEq("storage", storage.getName());
+        assertRegex("storage", storage.getDesc());
+        assertEq("MemcachedStorageDataProvider", storage.getStaticInfoImpl().type);
+        assertEq(("set", "add", "replace", "append", "prepend", "cas"), storage.getChildProviderNames());
+        assertEq(6, storage.getChildProviderSummaryInfo().size());
+        assertNothing(storage.getChildProvider("nonexistent"));
+
+        # retrieval container
+        MemcachedRetrievalDataProvider retrieval =
+            cast<MemcachedRetrievalDataProvider>(root.getChildProvider("retrieval"));
+        assertEq("retrieval", retrieval.getName());
+        assertRegex("retrieval", retrieval.getDesc());
+        assertEq("MemcachedRetrievalDataProvider", retrieval.getStaticInfoImpl().type);
+        assertEq(("get", "gets", "gat", "gats", "multi-get"), retrieval.getChildProviderNames());
+        assertEq(5, retrieval.getChildProviderSummaryInfo().size());
+        assertNothing(retrieval.getChildProvider("nonexistent"));
+
+        # numeric container
+        MemcachedNumericDataProvider numeric = cast<MemcachedNumericDataProvider>(root.getChildProvider("numeric"));
+        assertEq("numeric", numeric.getName());
+        assertRegex("numeric", numeric.getDesc());
+        assertEq("MemcachedNumericDataProvider", numeric.getStaticInfoImpl().type);
+        assertEq(("incr", "decr"), numeric.getChildProviderNames());
+        assertEq(2, numeric.getChildProviderSummaryInfo().size());
+        assertNothing(numeric.getChildProvider("nonexistent"));
+
+        # stats container
+        MemcachedStatsDataProvider stats = cast<MemcachedStatsDataProvider>(root.getChildProvider("stats"));
+        assertEq("stats", stats.getName());
+        assertRegex("stat", stats.getDesc());
+        assertEq("MemcachedStatsDataProvider", stats.getStaticInfoImpl().type);
+        assertEq(("general", "items", "slabs", "sizes"), stats.getChildProviderNames());
+        assertEq(4, stats.getChildProviderSummaryInfo().size());
+        assertNothing(stats.getChildProvider("nonexistent"));
+
+        # admin container
+        MemcachedAdminDataProvider admin = cast<MemcachedAdminDataProvider>(root.getChildProvider("admin"));
+        assertEq("admin", admin.getName());
+        assertRegex("admin", admin.getDesc());
+        assertEq("MemcachedAdminDataProvider", admin.getStaticInfoImpl().type);
+        assertEq(("version", "flush-all", "verbosity"), admin.getChildProviderNames());
+        assertEq(3, admin.getChildProviderSummaryInfo().size());
+        assertNothing(admin.getChildProvider("nonexistent"));
+    }
+
+    testStorageLeafProviders() {
+        MockMemcachedClient mc();
+        MemcachedDataProvider root(mc);
+        AbstractDataProvider storage = root.getChildProvider("storage");
+
+        # set (with defaults and with explicit flags/exptime)
+        MemcachedSetDataProvider p_set = cast<MemcachedSetDataProvider>(storage.getChildProvider("set"));
+        assertEq("set", p_set.getName());
+        assertRegex("127.0.0.1:11211", p_set.getDesc());
+        assertEq("MemcachedSetDataProvider", p_set.getStaticInfoImpl().type);
+        hash<auto> r = p_set.doRequest({"key": "k1", "value": "v1"});
+        assertTrue(r.stored);
+        assertEq(101, r.cas);
+        assertEq({"op": "set", "key": "k1", "value": "v1", "flags": 0, "exptime": 0}, mc.calls.last());
+
+        p_set.doRequest({"key": "k2", "value": binary("v2"), "flags": 9, "exptime": 60});
+        assertEq({"op": "set", "key": "k2", "value": binary("v2"), "flags": 9, "exptime": 60}, mc.calls.last());
+
+        # add
+        MemcachedAddDataProvider p_add = cast<MemcachedAddDataProvider>(storage.getChildProvider("add"));
+        assertEq("add", p_add.getName());
+        assertRegex("127.0.0.1:11211", p_add.getDesc());
+        assertEq("MemcachedAddDataProvider", p_add.getStaticInfoImpl().type);
+        r = p_add.doRequest({"key": "ka", "value": "va", "flags": 1, "exptime": 30});
+        assertEq(102, r.cas);
+        assertEq({"op": "add", "key": "ka", "value": "va", "flags": 1, "exptime": 30}, mc.calls.last());
+
+        # replace
+        MemcachedReplaceDataProvider p_rep = cast<MemcachedReplaceDataProvider>(storage.getChildProvider("replace"));
+        assertEq("replace", p_rep.getName());
+        assertRegex("127.0.0.1:11211", p_rep.getDesc());
+        assertEq("MemcachedReplaceDataProvider", p_rep.getStaticInfoImpl().type);
+        r = p_rep.doRequest({"key": "kr", "value": "vr"});
+        assertEq(103, r.cas);
+        assertEq({"op": "replace", "key": "kr", "value": "vr", "flags": 0, "exptime": 0}, mc.calls.last());
+
+        # append
+        MemcachedAppendDataProvider p_app = cast<MemcachedAppendDataProvider>(storage.getChildProvider("append"));
+        assertEq("append", p_app.getName());
+        assertRegex("127.0.0.1:11211", p_app.getDesc());
+        assertEq("MemcachedAppendDataProvider", p_app.getStaticInfoImpl().type);
+        r = p_app.doRequest({"key": "kp", "value": "tail"});
+        assertEq(104, r.cas);
+        assertEq({"op": "append", "key": "kp", "value": "tail"}, mc.calls.last());
+
+        # prepend
+        MemcachedPrependDataProvider p_pre = cast<MemcachedPrependDataProvider>(storage.getChildProvider("prepend"));
+        assertEq("prepend", p_pre.getName());
+        assertRegex("127.0.0.1:11211", p_pre.getDesc());
+        assertEq("MemcachedPrependDataProvider", p_pre.getStaticInfoImpl().type);
+        r = p_pre.doRequest({"key": "kp", "value": "head"});
+        assertEq(105, r.cas);
+        assertEq({"op": "prepend", "key": "kp", "value": "head"}, mc.calls.last());
+
+        # cas
+        MemcachedCasDataProvider p_cas = cast<MemcachedCasDataProvider>(storage.getChildProvider("cas"));
+        assertEq("cas", p_cas.getName());
+        assertRegex("127.0.0.1:11211", p_cas.getDesc());
+        assertEq("MemcachedCasDataProvider", p_cas.getStaticInfoImpl().type);
+        r = p_cas.doRequest({"key": "kc", "value": "vc", "cas": 500, "flags": 2, "exptime": 15});
+        assertEq(501, r.cas);
+        assertEq({"op": "cas", "key": "kc", "value": "vc", "cas_token": 500, "flags": 2, "exptime": 15},
+            mc.calls.last());
+    }
+
+    testRetrievalLeafProviders() {
+        MockMemcachedClient mc();
+        MemcachedDataProvider root(mc);
+        AbstractDataProvider ret = root.getChildProvider("retrieval");
+
+        # get
+        MemcachedGetDataProvider p_get = cast<MemcachedGetDataProvider>(ret.getChildProvider("get"));
+        assertEq("get", p_get.getName());
+        assertRegex("127.0.0.1:11211", p_get.getDesc());
+        assertEq("MemcachedGetDataProvider", p_get.getStaticInfoImpl().type);
+        hash<auto> r = p_get.doRequest({"key": "gk"});
+        assertTrue(r.found);
+        assertEq(201, r.cas);
+        assertEq({"op": "get", "key": "gk"}, mc.calls.last());
+
+        # gets
+        MemcachedGetsDataProvider p_gets = cast<MemcachedGetsDataProvider>(ret.getChildProvider("gets"));
+        assertEq("gets", p_gets.getName());
+        assertRegex("127.0.0.1:11211", p_gets.getDesc());
+        assertEq("MemcachedGetsDataProvider", p_gets.getStaticInfoImpl().type);
+        r = p_gets.doRequest({"key": "gsk"});
+        assertTrue(r.found);
+        assertEq(202, r.cas);
+        assertEq({"op": "gets", "key": "gsk"}, mc.calls.last());
+
+        # gat
+        MemcachedGatDataProvider p_gat = cast<MemcachedGatDataProvider>(ret.getChildProvider("gat"));
+        assertEq("gat", p_gat.getName());
+        assertRegex("127.0.0.1:11211", p_gat.getDesc());
+        assertEq("MemcachedGatDataProvider", p_gat.getStaticInfoImpl().type);
+        r = p_gat.doRequest({"key": "gatk", "exptime": 120});
+        assertTrue(r.found);
+        assertEq(203, r.cas);
+        assertEq({"op": "gat", "key": "gatk", "exptime": 120}, mc.calls.last());
+
+        # gats
+        MemcachedGatsDataProvider p_gats = cast<MemcachedGatsDataProvider>(ret.getChildProvider("gats"));
+        assertEq("gats", p_gats.getName());
+        assertRegex("127.0.0.1:11211", p_gats.getDesc());
+        assertEq("MemcachedGatsDataProvider", p_gats.getStaticInfoImpl().type);
+        r = p_gats.doRequest({"key": "gatsk", "exptime": 300});
+        assertTrue(r.found);
+        assertEq(204, r.cas);
+        assertEq({"op": "gats", "key": "gatsk", "exptime": 300}, mc.calls.last());
+
+        # multi-get
+        MemcachedMultiGetDataProvider p_mg = cast<MemcachedMultiGetDataProvider>(ret.getChildProvider("multi-get"));
+        assertEq("multi-get", p_mg.getName());
+        assertRegex("127.0.0.1:11211", p_mg.getDesc());
+        assertEq("MemcachedMultiGetDataProvider", p_mg.getStaticInfoImpl().type);
+        r = p_mg.doRequest({"keys": ("a", "b")});
+        assertEq(1, r.found);
+        assertEq(1, r.missing);
+        assertEq({"op": "multiGet", "keys": ("a", "b")}, mc.calls.last());
+    }
+
+    testMiscAndAdminLeafProviders() {
+        MockMemcachedClient mc();
+        MemcachedDataProvider root(mc);
+
+        # delete
+        MemcachedDeleteDataProvider p_del = cast<MemcachedDeleteDataProvider>(root.getChildProvider("delete"));
+        assertEq("delete", p_del.getName());
+        assertRegex("127.0.0.1:11211", p_del.getDesc());
+        assertEq("MemcachedDeleteDataProvider", p_del.getStaticInfoImpl().type);
+        hash<auto> r = p_del.doRequest({"key": "dk"});
+        assertTrue(r.deleted);
+        assertEq({"op": "del", "key": "dk"}, mc.calls.last());
+
+        # touch
+        MemcachedTouchDataProvider p_touch = cast<MemcachedTouchDataProvider>(root.getChildProvider("touch"));
+        assertEq("touch", p_touch.getName());
+        assertRegex("127.0.0.1:11211", p_touch.getDesc());
+        assertEq("MemcachedTouchDataProvider", p_touch.getStaticInfoImpl().type);
+        r = p_touch.doRequest({"key": "tk", "exptime": 45});
+        assertTrue(r.touched);
+        assertEq({"op": "touch", "key": "tk", "exptime": 45}, mc.calls.last());
+
+        # numeric/incr (default delta=1 and explicit delta/initial/exptime)
+        AbstractDataProvider num = root.getChildProvider("numeric");
+        MemcachedIncrDataProvider p_incr = cast<MemcachedIncrDataProvider>(num.getChildProvider("incr"));
+        assertEq("incr", p_incr.getName());
+        assertRegex("127.0.0.1:11211", p_incr.getDesc());
+        assertEq("MemcachedIncrDataProvider", p_incr.getStaticInfoImpl().type);
+        r = p_incr.doRequest({"key": "cnt"});
+        assertTrue(r.success);
+        assertEq(42, r.value);
+        assertEq({"op": "incr", "key": "cnt", "delta": 1, "initial": NOTHING, "exptime": 0}, mc.calls.last());
+        p_incr.doRequest({"key": "cnt", "delta": 5, "initial": 100, "exptime": 60});
+        assertEq({"op": "incr", "key": "cnt", "delta": 5, "initial": 100, "exptime": 60}, mc.calls.last());
+
+        # numeric/decr
+        MemcachedDecrDataProvider p_decr = cast<MemcachedDecrDataProvider>(num.getChildProvider("decr"));
+        assertEq("decr", p_decr.getName());
+        assertRegex("127.0.0.1:11211", p_decr.getDesc());
+        assertEq("MemcachedDecrDataProvider", p_decr.getStaticInfoImpl().type);
+        r = p_decr.doRequest({"key": "cnt", "delta": 3, "initial": 50, "exptime": 10});
+        assertTrue(r.success);
+        assertEq(10, r.value);
+        assertEq({"op": "decr", "key": "cnt", "delta": 3, "initial": 50, "exptime": 10}, mc.calls.last());
+
+        # admin/flush-all (default delay=0 and explicit delay)
+        AbstractDataProvider admin = root.getChildProvider("admin");
+        MemcachedFlushAllDataProvider p_flush =
+            cast<MemcachedFlushAllDataProvider>(admin.getChildProvider("flush-all"));
+        assertEq("flush-all", p_flush.getName());
+        assertRegex("127.0.0.1:11211", p_flush.getDesc());
+        assertEq("MemcachedFlushAllDataProvider", p_flush.getStaticInfoImpl().type);
+        r = p_flush.doRequest({});
+        assertTrue(r.flushed);
+        assertEq({"op": "flushAll", "delay": 0}, mc.calls.last());
+        p_flush.doRequest({"delay": 15});
+        assertEq({"op": "flushAll", "delay": 15}, mc.calls.last());
+
+        # admin/verbosity
+        MemcachedVerbosityDataProvider p_verb =
+            cast<MemcachedVerbosityDataProvider>(admin.getChildProvider("verbosity"));
+        assertEq("verbosity", p_verb.getName());
+        assertRegex("127.0.0.1:11211", p_verb.getDesc());
+        assertEq("MemcachedVerbosityDataProvider", p_verb.getStaticInfoImpl().type);
+        r = p_verb.doRequest({"level": 2});
+        assertTrue(r.success);
+        assertEq({"op": "verbosity", "level": 2}, mc.calls.last());
+    }
+
+    testStatsAndVersionMetadata() {
+        MockMemcachedClient mc();
+        MemcachedDataProvider root(mc);
+
+        # Metadata for stats/* and admin/version (getRequestType/doRequest omitted where unimplemented;
+        # see out-of-scope findings)
+        AbstractDataProvider stats = root.getChildProvider("stats");
+        MemcachedStatsGeneralDataProvider p_gen =
+            cast<MemcachedStatsGeneralDataProvider>(stats.getChildProvider("general"));
+        assertEq("general", p_gen.getName());
+        assertRegex("127.0.0.1:11211", p_gen.getDesc());
+        assertEq("MemcachedStatsGeneralDataProvider", p_gen.getStaticInfoImpl().type);
+        assertEq(True, p_gen.getResponseType().getFields().hasKey("pid"));
+
+        MemcachedStatsItemsDataProvider p_items =
+            cast<MemcachedStatsItemsDataProvider>(stats.getChildProvider("items"));
+        assertEq("items", p_items.getName());
+        assertRegex("127.0.0.1:11211", p_items.getDesc());
+        assertEq("MemcachedStatsItemsDataProvider", p_items.getStaticInfoImpl().type);
+
+        MemcachedStatsSlabsDataProvider p_slabs =
+            cast<MemcachedStatsSlabsDataProvider>(stats.getChildProvider("slabs"));
+        assertEq("slabs", p_slabs.getName());
+        assertRegex("127.0.0.1:11211", p_slabs.getDesc());
+        assertEq("MemcachedStatsSlabsDataProvider", p_slabs.getStaticInfoImpl().type);
+
+        MemcachedStatsSizesDataProvider p_sizes =
+            cast<MemcachedStatsSizesDataProvider>(stats.getChildProvider("sizes"));
+        assertEq("sizes", p_sizes.getName());
+        assertRegex("127.0.0.1:11211", p_sizes.getDesc());
+        assertEq("MemcachedStatsSizesDataProvider", p_sizes.getStaticInfoImpl().type);
+
+        MemcachedVersionDataProvider p_ver =
+            cast<MemcachedVersionDataProvider>(root.getChildProvider("admin").getChildProvider("version"));
+        assertEq("version", p_ver.getName());
+        assertRegex("127.0.0.1:11211", p_ver.getDesc());
+        assertEq("MemcachedVersionDataProvider", p_ver.getStaticInfoImpl().type);
+        assertEq(("version", "status"), keys p_ver.getResponseType().getFields());
+    }
+
+    testDataTypes() {
+        # Instantiate and validate all request/response HashDataType classes
+        MemcachedStorageRequestDataType t_sreq();
+        assertEq(("key", "value", "flags", "exptime"), keys t_sreq.getFields());
+        assertEq({"key": "k", "value": "v", "flags": 0, "exptime": 0},
+            t_sreq.acceptsValue({"key": "k", "value": "v"}));
+        assertThrows("MISSING-VALUE-ERROR", sub () {
+            # missing required key
+            t_sreq.acceptsValue({"value": "v"});
+        });
+        assertThrows("TYPE-VALUE-ERROR", sub () {
+            t_sreq.acceptsValue("not-a-hash");
+        });
+
+        MemcachedStorageResponseDataType t_sresp();
+        assertEq(("stored", "status", "cas"), keys t_sresp.getFields());
+        assertEq({"stored": True, "status": "OK", "cas": 1},
+            t_sresp.acceptsValue({"stored": True, "status": "OK", "cas": 1}));
+
+        MemcachedAppendPrependRequestDataType t_apreq();
+        assertEq(("key", "value"), keys t_apreq.getFields());
+        assertEq({"key": "k", "value": "v"}, t_apreq.acceptsValue({"key": "k", "value": "v"}));
+
+        MemcachedCasRequestDataType t_casreq();
+        assertEq(("key", "value", "cas", "flags", "exptime"), keys t_casreq.getFields());
+        assertEq({"key": "k", "value": "v", "cas": 9, "flags": 0, "exptime": 0},
+            t_casreq.acceptsValue({"key": "k", "value": "v", "cas": 9}));
+
+        MemcachedGetRequestDataType t_greq();
+        assertEq(("key",), keys t_greq.getFields());
+        assertEq({"key": "k"}, t_greq.acceptsValue({"key": "k"}));
+
+        MemcachedGetResponseDataType t_gresp();
+        assertEq(("found", "key", "value", "flags", "cas", "status"), keys t_gresp.getFields());
+
+        MemcachedMultiGetRequestDataType t_mgreq();
+        assertEq(("keys",), keys t_mgreq.getFields());
+        assertEq({"keys": ("a", "b")}, t_mgreq.acceptsValue({"keys": ("a", "b")}));
+
+        MemcachedMultiGetResponseDataType t_mgresp();
+        assertEq(("items", "found", "missing"), keys t_mgresp.getFields());
+
+        MemcachedDeleteRequestDataType t_dreq();
+        assertEq(("key",), keys t_dreq.getFields());
+
+        MemcachedDeleteResponseDataType t_dresp();
+        assertEq(("deleted", "status"), keys t_dresp.getFields());
+
+        MemcachedTouchRequestDataType t_treq();
+        assertEq(("key", "exptime"), keys t_treq.getFields());
+
+        MemcachedTouchResponseDataType t_tresp();
+        assertEq(("touched", "status"), keys t_tresp.getFields());
+
+        MemcachedIncrDecrRequestDataType t_idreq();
+        assertEq(("key", "delta", "initial", "exptime"), keys t_idreq.getFields());
+        assertEq({"key": "k", "delta": 1, "exptime": 0}, t_idreq.acceptsValue({"key": "k"}));
+
+        MemcachedIncrDecrResponseDataType t_idresp();
+        assertEq(("success", "value", "status"), keys t_idresp.getFields());
+
+        MemcachedFlushRequestDataType t_freq();
+        assertEq(("delay",), keys t_freq.getFields());
+        assertEq({"delay": 0}, t_freq.acceptsValue({}));
+
+        MemcachedFlushResponseDataType t_fresp();
+        assertEq(("flushed", "status"), keys t_fresp.getFields());
+
+        MemcachedVerbosityRequestDataType t_vreq();
+        assertEq(("level",), keys t_vreq.getFields());
+        assertEq({"level": 1}, t_vreq.acceptsValue({"level": 1}));
+
+        MemcachedVerbosityResponseDataType t_vresp();
+        assertEq(("success", "status"), keys t_vresp.getFields());
+
+        MemcachedVersionResponseDataType t_verresp();
+        assertEq(("version", "status"), keys t_verresp.getFields());
+
+        MemcachedStatsResponseDataType t_statresp();
+        assertTrue(t_statresp.getFields().size() >= 30);
+    }
+}
