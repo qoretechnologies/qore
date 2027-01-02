@@ -155,6 +155,21 @@ public class HttpClientSseEventSizeTest inherits QUnit::Test {
         return items;
     }
 
+    #! Describes the items of the queue for the message of an assertion: errors in full, events by the size of the data
+    private string describeItems(int size, list<auto> items) {
+        list<string> l = ();
+        foreach auto item in (items) {
+            if (item.typeCode() == NT_HASH && item.hasKey("err")) {
+                l += sprintf("error %s: %s", item.err, item.desc);
+            } else if (item.typeCode() == NT_HASH && item.hasKey("data") && exists item.data) {
+                l += sprintf("event with %d bytes", item.data.size());
+            } else {
+                l += sprintf("item without data: %y", item);
+            }
+        }
+        return sprintf("%d: %d item(s): %s", size, items.size(), l.join("; "));
+    }
+
     limitTest(string protocol, bool installed, hash<auto> origin) {
         HttpClientConnectionManager mgr = getManager(protocol, origin.opts);
         on_exit mgr.closeAll();
@@ -168,15 +183,16 @@ public class HttpClientSseEventSizeTest inherits QUnit::Test {
                 origin.stream(stream);
             }
             list<auto> items = getItems(stream, installed, size);
-            assertEq("first", items[0].data, size.toString());
+            # the message says what came instead
+            assertEq("first", items[0].data, describeItems(size, items));
             if (size < Limit) {
                 assertEq(("first", size, "last"), (items[0].data, items[1].data.size(), items[2].data));
                 assertEq(3, items.size());
                 continue;
             }
             # the events before it are delivered, the rest of the stream is not
-            assertEq(2, items.size(), size.toString());
-            assertEq("SSE-EVENT-TOO-LARGE", items[1].err, size.toString());
+            assertEq(2, items.size(), describeItems(size, items));
+            assertEq("SSE-EVENT-TOO-LARGE", items[1].err, describeItems(size, items));
             assertRegex(sprintf("\\b%d bytes", Limit), items[1].desc);
         }
     }
