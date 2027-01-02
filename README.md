@@ -48,6 +48,7 @@ THREAD-DEADLOCK
 ## Start
 
 - [Website](https://qore.org/)
+- [Run Qore on Windows with WSL 2](README-WINDOWS)
 - [Language reference](https://docs.qore.org/current/lang/html/index.html) and
   [documentation of all modules](https://docs.qore.org/)
 - [Releases](https://github.com/qoretechnologies/qore/releases) and

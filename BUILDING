@@ -3,7 +3,7 @@
 *************************************************
 
 see README-GIT to learn how to build qore from git sources
-see README-WINDOWS for info specific to the windows builds
+see README-WINDOWS to set up a Linux build environment on Windows with WSL 2
 
 Source revision metadata
 ------------------------
@@ -406,7 +406,8 @@ Qore supported HP-UX in the past, but it has not been tested for a few years.
 Itanium should be supported better than PA-RISC.
 
 *) Windows
-A fully functional version of Qore can now be build for Windows; see README-WINDOWS for more information
+On Windows, we recommend building Qore inside WSL 2 using the Linux instructions
+for your distribution. Qore 3.0 has no native Windows build. See README-WINDOWS.
 
 CPU Support
 -----------

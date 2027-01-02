@@ -10,5 +10,5 @@ For OS/X, use macports: http://www.macports.org
     sudo port selfupdate
     sudo port -vu install qore
 
-For Windows, check for a zip package for the latest version on sourceforge:
-    http://sourceforge.net/projects/qore/files/qore/
+On Windows, install Linux packages inside WSL 2. See README-WINDOWS.
+Qore 3.0 has no native Windows ZIP package.
