@@ -2,7 +2,6 @@
 # Copyright (C) 2026 Qore Technologies, s.r.o.
 # SPDX-License-Identifier: MIT
 
-%modern
 %prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
 %requires QUnit
 %requires Util
@@ -46,6 +45,7 @@ class ReferenceGraph {
             + "){return();}rethrow;}";
     }
 
+    # A handler that retries the request with continue and otherwise rethrows propagates the error.
     private static bool escapes(list<auto> nodes) {
         foreach hash<auto> node in (nodes) {
             if (node.type =~ /^(return|break)_statement$/ || (node.children && escapes(node.children))) {

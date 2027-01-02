@@ -1,9 +1,7 @@
 #!/usr/bin/env qore
 # Copyright (C) 2026 Qore Technologies, s.r.o.
 # SPDX-License-Identifier: MIT
-# test-platform: macos - reference lookups over loopback HTTP sockets
 
-%modern
 %prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
 %include ReferenceDataErrorHarness.qc
 %requires LemlistDataProvider
