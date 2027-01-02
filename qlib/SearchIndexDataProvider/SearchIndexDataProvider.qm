@@ -63,6 +63,8 @@ module SearchIndexDataProvider {
     @section searchindexdataprovider_relnotes Release Notes
 
     @subsection searchindexdataprovider_v1_6 SearchIndexDataProvider v1.6
+    - Bulk updates preserve empty documents without scripts, reject missing bodies and encode
+      \c doc_as_upsert as a boolean.
     - fixed a \c RUNTIME-TYPE-ERROR exception in bulk writes with the numeric options \c if_seq_no,
       \c if_primary_term and \c version
 
