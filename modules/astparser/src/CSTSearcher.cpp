@@ -239,19 +239,6 @@ static TSNode getNameNode(TSNode node) {
     return ts_node_is_null(nameNode) ? node : nameNode;
 }
 
-//! Returns the named sibling before a node that is not an extra node of the grammar, or a null node
-/** Comments and conditional directives are extras: they can appear between any two tokens, so between the type of a
-    variable that a list_assignment declares and its name, as in "(list # note" and "x, int n) = ..." on the next
-    line.
-*/
-static TSNode cst_prev_named_sibling_skipping_extras(TSNode node) {
-    TSNode prev = ts_node_prev_named_sibling(node);
-    while (!ts_node_is_null(prev) && ts_node_is_extra(prev)) {
-        prev = ts_node_prev_named_sibling(prev);
-    }
-    return prev;
-}
-
 //! Calls <tt>bool fn(TSNode nameNode, std::string name)</tt> for each variable that a list_assignment declares
 /** "my (list a, $b) = ...", "our (...)" and "thread_local (...)" declare every name in the list; without a keyword,
     "(list a, b) = ..." declares only the names with a type, and the other names are existing variables that it
@@ -263,23 +250,30 @@ template <typename F>
 static bool cst_for_each_list_assignment_binding(TSNode decl, const AstParseResult* result, CSTCancelCheck& cancel,
         F&& fn) {
     // the keyword is the first non-extra child; stop at ")" so identifiers in the RHS expression are never visited
-    TSNode keyword = ts_node_child(decl, 0);
-    while (!ts_node_is_null(keyword) && ts_node_is_extra(keyword)) {
-        keyword = ts_node_next_sibling(keyword);
-    }
-    const char* keywordType = ts_node_is_null(keyword) ? "" : ts_node_type(keyword);
-    bool declaresAll = !strcmp(keywordType, "my") || !strcmp(keywordType, "our")
-        || !strcmp(keywordType, "thread_local");
+    bool sawFirstNonExtra = false;
+    bool declaresAll = false;
     bool stopped = false;
+    TSNode prevNamed = {};
     cst_for_each_child(decl, false, cancel, [&](TSNode child) {
+        if (ts_node_is_extra(child)) {
+            return true;
+        }
         const char* type = ts_node_type(child);
+        if (!sawFirstNonExtra) {
+            sawFirstNonExtra = true;
+            declaresAll = !strcmp(type, "my") || !strcmp(type, "our") || !strcmp(type, "thread_local");
+        }
         if (strcmp(type, ")") == 0) {
             return false;
         }
-        if (!ts_node_is_named(child) || (strcmp(type, "identifier") && strcmp(type, "variable_name"))) {
+        if (!ts_node_is_named(child)) {
             return true;
         }
-        TSNode prev = cst_prev_named_sibling_skipping_extras(child);
+        TSNode prev = prevNamed;
+        prevNamed = child;
+        if (strcmp(type, "identifier") && strcmp(type, "variable_name")) {
+            return true;
+        }
         if (!declaresAll && (ts_node_is_null(prev) || strcmp(ts_node_type(prev), "type"))) {
             return true;
         }
@@ -297,8 +291,34 @@ static bool cst_for_each_list_assignment_binding(TSNode decl, const AstParseResu
 //! Returns the type of a variable declared by a list_assignment: the type node before its name, past any comments, or
 //! an empty string
 static std::string get_list_assignment_binding_type(TSNode nameNode, const AstParseResult* result) {
-    TSNode prev = cst_prev_named_sibling_skipping_extras(nameNode);
-    return (ts_node_is_null(prev) || strcmp(ts_node_type(prev), "type")) ? std::string() : result->getNodeText(prev);
+    TSNode parent = ts_node_parent(nameNode);
+    if (ts_node_is_null(parent)) {
+        return std::string();
+    }
+    CSTCursorHolder holder(parent);
+    TSTreeCursor* cursor = holder.get();
+    if (!ts_tree_cursor_goto_first_child(cursor)) {
+        return std::string();
+    }
+    TSNode prevNamed = {};
+    do {
+        TSNode child = ts_tree_cursor_current_node(cursor);
+        if (ts_node_eq(child, nameNode)) {
+            return (!ts_node_is_null(prevNamed) && strcmp(ts_node_type(prevNamed), "type") == 0)
+                ? result->getNodeText(prevNamed)
+                : std::string();
+        }
+        if (ts_node_is_extra(child)) {
+            continue;
+        }
+        if (strcmp(ts_node_type(child), ")") == 0) {
+            break;
+        }
+        if (ts_node_is_named(child)) {
+            prevNamed = child;
+        }
+    } while (ts_tree_cursor_goto_next_sibling(cursor));
+    return std::string();
 }
 
 //! Returns the node whose children are the parameters of a function, method or closure, or a null node
