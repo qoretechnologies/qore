@@ -44,6 +44,7 @@ string sub findFastNativeLine(string dump, string qore_path) {
 }
 
 string code = "%modern
+%disable-warning unassigned-variable
 # the unassigned values are deliberate: their run-time handling is tested
 %no-strict-parse-errors
 

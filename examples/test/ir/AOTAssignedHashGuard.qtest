@@ -36,6 +36,7 @@ string root = tmp.path + "/assigned-hash-guard";
 mkdir(root);
 string source_path = root + "/case.qr";
 string source = "%modern
+%disable-warning unassigned-variable
 
 int sub assignedAccess(int count) {
     int checksum = 0;

@@ -36,6 +36,7 @@ string root = tmp.path + "/hashdecl-key-proof";
 mkdir(root);
 string source_path = root + "/case.qr";
 string source = "%modern
+%disable-warning unassigned-variable
 
 hashdecl Item {
     int base;

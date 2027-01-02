@@ -33,6 +33,7 @@ string libqore_dir = ENV.QORE_LIBDIR ?? dirname(qore_bin);
 *string qcc_bin = TestInterpreter::qcc_compiler();
 
 string code = "%modern
+%disable-warning unassigned-variable
 # the unassigned values are deliberate: their run-time handling is tested
 %no-strict-parse-errors
 

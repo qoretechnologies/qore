@@ -33,6 +33,7 @@ string libqore_dir = ENV.QORE_LIBDIR ?? dirname(qore_bin);
 *string qcc_bin = TestInterpreter::qcc_compiler();
 
 string source = "%modern
+%disable-warning unassigned-variable
 
 T sub genericSelect<T>(bool select_left, T left, T right) {
     if (select_left) {
