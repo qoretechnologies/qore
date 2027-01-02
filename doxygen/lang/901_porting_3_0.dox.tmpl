@@ -2967,6 +2967,13 @@
 
     @section porting_3_0_building Building, Embedding and the C++ API
 
+    @anchor porting_3_0_windows
+    @par Moving from Native Windows to WSL 2
+    %Qore 3.0 has no native Windows release. In WSL 2, use Linux paths and install or rebuild binary modules
+    and database drivers for Linux. Check platform-specific branches in @ref conditional_parsing "conditional parsing"
+    directives. The Linux build of \c qcc produces Linux executables. Applications that embed
+    %Qore in a native Windows process cannot load the Linux library.
+
     @par OpenSSL 3.5 Is Required
     Building %Qore requires OpenSSL 3.5 or later for QUIC and HTTP/3. If CMake finds an older version, set
     \c OPENSSL_ROOT_DIR to the supported installation (see \c BUILDING,
