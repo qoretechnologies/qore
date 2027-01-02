@@ -687,11 +687,11 @@ class RestCmd {
 
     static usage() {
         printf("%s - Qore REST client\n\n", color.bold("rest"));
-        printf("%s %s [options] get|put|post|delete|del URL ['YAML/Qore body']\n\n", color.bold("Usage:"),
+        printf("%s %s [options] [get|put|post|patch|delete|del|options|head] URL ['YAML/Qore body']\n\n", color.bold("Usage:"),
             get_script_name());
 
         printf("%s\n", color.bold("Options:"));
-        printf("  %s  set HTTP version: auto, 1.0, 1.1, 2.0, 3.0\n",
+        printf("  %s  set HTTP version: auto, 1.1, 2.0, 3.0\n",
             color.key("-A, --http-version=ARG    "));
         printf("  %s  use the given connection name\n",
             color.key("-c, --connection=ARG      "));
@@ -723,7 +723,8 @@ class RestCmd {
             color.key("-R, --reformat            "));
         printf("  %s  set REST data serialization type:\n",
             color.key("-S, --serialization=ARG   "));
-        printf("                              auto, json, yaml, xml, rawxml, url\n");
+        printf("                              auto, json, yaml, url, text, bin\n");
+        printf("                              (plus xml, rawxml, cbor when supported)\n");
         printf("  %s  use the given Swagger 2.0 schema for validation\n",
             color.key("-s, --swagger=ARG         "));
         printf("  %s  set HTTP timeout in seconds\n",

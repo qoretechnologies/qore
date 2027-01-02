@@ -183,7 +183,7 @@ class QfmtApp {
     }
 
     static usage() {
-        stdout.print("Usage: qfmt [options] [file...]
+        stdout.print("Usage: qfmt [options] [file|dir...]
 
 Canonical code formatter for the Qore programming language.
 
@@ -191,14 +191,14 @@ Options:
   -i, --in-place    Format file(s) in-place
   -d, --diff        Show diff instead of formatted output
   -c, --check       Exit non-zero if file(s) would change (for CI)
-  --stdin            Read from stdin, write to stdout (default with no files)
+  --stdin           Read from stdin, write to stdout (default when piped with no files)
   -h, --help        Show this help message
 
 With no flags and a file argument, prints formatted output to stdout.
 With -i, overwrites file(s) in-place.
-With -c, exits 0 if already formatted, 1 if changes needed (for CI).
+With -c, exits 0 if already formatted, or non-zero if changes are needed (1) or an error occurs (2; last status wins on mixed inputs).
 With -d, shows a unified diff of changes.
-Supports multiple files (e.g., qfmt -i qlib/MyModule/*.qc).
+Supports multiple files and directories (e.g., qfmt -i qlib/MyModule/*.qc).
 ");
     }
 }
