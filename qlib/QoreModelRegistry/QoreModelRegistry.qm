@@ -388,6 +388,17 @@ reg.loadExecutable("torch-source", vid);
       \c ".meta" and whose format is \c "json"
     - @ref QoreModelRegistry::FilesystemBackend loads and prunes the artifact of a version in any valid
       format
+    - @ref QoreModelRegistry::AbstractModelRegistryBackend::normalizeArtifactInfos() passes each
+      artifact element without \c cast<hash>, preserving typed \c artifact_ref values while still
+      refusing non-hash elements
+    - @ref QoreModelRegistry::ModelExecutableAdapter::predictBatch() initializes its result list
+      so an empty input list returns \c () for native models instead of throwing \c RUNTIME-TYPE-ERROR
+    - @ref QoreModelRegistry::AbstractModelRegistryBackend::normalizeArtifactInfo() removes an
+      empty \c artifact_ref hash identically to \c normalizeVersionInfo()
+    - @ref QoreModelRegistry::ModelArtifactInspector raises \c ML-REGISTRY-ERROR naming the file
+      and reason for invalid or non-object JSON artifacts, and returns \c header_parsed = \c False
+      with an error description for invalid SafeTensors JSON headers, non-object headers, or
+      non-object tensor entries
 
     @section qoremodelregistry_1_4 QoreModelRegistry Module Version 1.4
     - @ref QoreModelRegistry::ModelVersionsDataProvider::deleteRecordsImpl() now refuses any
