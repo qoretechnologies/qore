@@ -348,8 +348,9 @@ public:
         that paths naming files that have not been created yet can be checked.  Symbolic links
         are always resolved before the containment checks, including links whose target does not
         exist.  A path that cannot be resolved for any other reason (for example a component that
-        cannot be searched) raises SANDBOX-PATH-ERROR; this is a resolution failure and not an
-        access denial.
+        cannot be searched) raises SANDBOX-PATH-ERROR if the policy allows the place where the error is met; this is
+        a resolution failure and not an access denial.  The error tells what is there, so that in any other place, or
+        if the place is not known, the access is denied as for a path that can be resolved.
     */
     DLLEXPORT bool checkAccess(const char* path, int mode, ExceptionSink* xsink);
 
@@ -1225,6 +1226,23 @@ public:
         @return true if access is allowed, false if denied (exception raised)
     */
     DLLEXPORT bool checkFilesystemAccess(const char* path, int mode, ExceptionSink* xsink);
+
+    //! Checks if filesystem access is allowed for the path and if nothing below it is denied
+    /** For an operation that gives everything below the path another path, such as a rename of a directory or a new
+        link.  A link at the path is followed, as with checkFilesystemAccess(); for an operation with the entry itself,
+        use qore_pin_path() with @ref QORE_PIN_ENTRY and @ref QORE_PIN_TREE, which needs the directory of the entry.
+
+        @param path The path to check; it need not exist
+        @param mode The access mode (QSEC_READ, QSEC_WRITE, etc.)
+        @param xsink Exception sink for error reporting
+
+        @return true if access is allowed, false if denied (exception raised)
+
+        @note \c QORE_PIN_TREE is defined if this method is available
+
+        @since %Qore 3.0
+    */
+    DLLEXPORT bool checkFilesystemTreeAccess(const char* path, int mode, ExceptionSink* xsink);
 
     //! Checks if network access is allowed
     /** @param addr The address to check
@@ -3129,6 +3147,57 @@ struct stat;
 */
 #define QORE_PIN_RESOLVE_LEAF_LINK (1 << 0)
 
+//! a flag of qore_pin_path(): the policy must not deny anything below the path either
+/** An operation that gives everything below a directory another path needs it: a rename of a directory, or a new link,
+    which makes everything below its target available below the link.  Rules are compared with paths, so without the
+    flag only the path itself is checked.  The symbolic links and the files below the path are not looked at.
+
+    The flag applies to the path that is pinned: to the end of the links and to the path of the link itself with
+    @ref QORE_PIN_RESOLVE_LEAF_LINK, otherwise to the entry itself.  For a link at the path, these are the rules for
+    paths below the name of the link.  On Windows, where a path is not pinned, the question is asked for the path by
+    its name, so a link at the path is followed and the rules for paths below its name are not looked at.
+
+    The flag is defined together with @ref QORE_PIN_ENTRY and QoreSandboxManager::checkFilesystemTreeAccess(); a module
+    can test with <tt>\#ifdef QORE_PIN_TREE</tt> if they are available.
+
+    @since %Qore 3.0
+*/
+#define QORE_PIN_TREE (1 << 1)
+
+//! a flag of qore_pin_path(): the operations are made with the entry itself, so a link at the path is not followed
+/** Without it, the policy is asked for the path by its name first, which follows a link at the path, so that a link to
+    a place that the policy does not allow cannot be replaced or removed through the pinned path.  With it, only the
+    canonical path of the entry in the directory pinned is checked, with the access given, as needed by a module that
+    creates, replaces, renames or removes a link.  No operation with the pinned path follows the link, with or without
+    the flag, except for a path used by its name (see qore_pin_path()).
+
+    A path pinned with the flag is only for operations with the entry: qore_pinned_path_open(), and
+    qore_pinned_path_access() for more than \c F_OK, refuse the entry (\c FILESYSTEM-ACCESS-DENIED), whatever it is,
+    also if it is given by its name; other files of the directory can be opened as usual.  On a volume that ignores
+    the case of names, another spelling of its name counts as another file, which is checked with the policy.
+
+    Where a new link leads is not checked: the module checks the target with
+    QoreSandboxManager::checkFilesystemAccess(), for a hard link with the access to the content that the new name
+    gives.
+
+    If the directory of the entry cannot be resolved or opened, the error of the operating system is set in \c errno
+    (ex: \c ELOOP for a loop of links) only if the policy allows the access at the place where the error was met, with
+    the names after it; otherwise the access is denied, so that the error does not tell what is in a place that the
+    policy does not allow.  It is also denied if that place cannot be found out (ex: the process has no descriptor
+    left).
+
+    The access given is asked for the entry itself, also if it is a directory; if the operation gives what is below the
+    directory another path, @ref QORE_PIN_TREE is needed as well, which asks in addition if the policy denies anything
+    below it.
+
+    The flag cannot be combined with @ref QORE_PIN_RESOLVE_LEAF_LINK.  On Windows, where a path is not pinned, the
+    policy is asked for the path by its name also with the flag, so a link at the path is followed by this question, as
+    without the flag.
+
+    @since %Qore 3.0
+*/
+#define QORE_PIN_ENTRY (1 << 2)
+
 //! checks a path with the filesystem policy of the calling code and pins the directory that holds the file
 /** A binary module that creates, writes, renames or removes files at a path given to it uses the pinned path for
     each of these operations instead of the name, so that a change of the filesystem after the check (a directory of
@@ -3139,7 +3208,8 @@ struct stat;
 
     The path is checked with the policy of the code that calls the function (as
     <tt>QoreSandboxManagerHelper(QoreSandboxManagerHelper::Policy)</tt> gives it, so that a policy barrier is
-    honored and governed code with no policy is denied), first by its name and then by the canonical path pinned.
+    honored and governed code with no policy is denied), first by its name (except with @ref QORE_PIN_ENTRY on
+    systems where paths are pinned) and then by the canonical path pinned.
     The path is pinned also when no policy governs the code, so that the operations behave the same way with and
     without a sandbox.  The exception is a path that reaches a descriptor whose file has no path (a pipe or a socket,
     as \c /proc/self/fd/1 does when the output of the process is a pipe), which a directory cannot hold: with no
@@ -3165,10 +3235,11 @@ struct stat;
     \c QSEC_CREATE and \c QSEC_DELETE; 0 fails with \c EINVAL); an operation on the file of the path is refused if it
     needs an access not given here (the other files of the directory are checked with the policy for each
     operation)
-    @param flags 0 or @ref QORE_PIN_RESOLVE_LEAF_LINK; without it, an existing link at the path is not followed by
-    any operation (an open of it fails with \c ELOOP)
+    @param flags 0 or a combination of @ref QORE_PIN_RESOLVE_LEAF_LINK (without it, an existing link at the path is
+    not followed by any operation; an open of it fails with \c ELOOP), @ref QORE_PIN_TREE and @ref QORE_PIN_ENTRY
     @param xsink a denial of the policy is raised here (\c FILESYSTEM-ACCESS-DENIED), as is an error resolving the
-    path that the policy checks (\c SANDBOX-PATH-ERROR, ex: a loop of links), as every check of the policy raises it;
+    path that the policy checks (\c SANDBOX-PATH-ERROR, ex: a loop of links; not with @ref QORE_PIN_ENTRY, which sets
+    \c errno for it on systems where paths are pinned), as every check of the policy raises it;
     any other error of the operating system raises nothing and sets \c errno, so that the module raises its own
     error
 
@@ -3260,7 +3331,7 @@ DLLEXPORT int qore_pinned_path_rename(const QorePinnedPath* pin, const char* fro
     \c O_NONBLOCK instead, where \c W_OK fails with \c ENXIO for such a FIFO.
 
     @param amode \c F_OK, or a combination of \c R_OK (which needs \c QSEC_READ) and \c W_OK (which needs
-    \c QSEC_WRITE), as for access(2)
+    \c QSEC_WRITE), as for access(2); only \c F_OK for the entry of a path pinned with @ref QORE_PIN_ENTRY
 
     @return 0 for access, -1 otherwise (an exception is raised, or \c errno is set; see qore_pinned_path_open())
 

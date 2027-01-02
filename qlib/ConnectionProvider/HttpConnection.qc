@@ -770,7 +770,7 @@ public class HttpConnection inherits AbstractConnectionWithInfo {
             headers += opts.ping_headers;
             try {
                 return givePathErrors(new HttpPingPollOperation(url, opts.ping_method, opts.ping_path,
-                    given{keys ConnectionScheme.options} + {"url": url}, headers,
+                    limitClientOptions(given{keys ConnectionScheme.options} + {"url": url}, True), headers,
                     (opts.ping_method == "GET" ? NOTHING : opts.ping_body), logger, "HTTP-PING-ERROR",
                     "HttpConnection"));
             } catch (hash<ExceptionInfo> ex) {
@@ -779,7 +779,7 @@ public class HttpConnection inherits AbstractConnectionWithInfo {
             }
         }
         if (!opts.ping_method && HttpProxyPingPollOperation::applies(url, opts.proxy)) {
-            hash<auto> ping_opts = given{keys ConnectionScheme.options} + {"url": url};
+            hash<auto> ping_opts = limitClientOptions(given{keys ConnectionScheme.options} + {"url": url}, True);
             try {
                 return givePathErrors(new HttpProxyPingPollOperation(getProxyPingConnectionManager(url, ping_opts,
                     logger), url, ping_opts, logger, "HTTP-PING-ERROR"));
@@ -808,7 +808,7 @@ public class HttpConnection inherits AbstractConnectionWithInfo {
             ? grantEnvReferencesInModule(new ConnectionModuleKey())
             : NOTHING;
         if (!opts.ping_method && HttpProxyPingPollOperation::applies(url, opts.proxy)) {
-            hash<auto> ping_opts = given{keys ConnectionScheme.options} + {"url": url};
+            hash<auto> ping_opts = limitClientOptions(given{keys ConnectionScheme.options} + {"url": url}, True);
             HttpProxyPingPollOperation::pingSync(getProxyPingConnectionManager(url, ping_opts, logger), url,
                 ping_opts, logger, "HTTP-PING-ERROR");
             return;
@@ -861,7 +861,7 @@ public class HttpConnection inherits AbstractConnectionWithInfo {
         req_headers += headers;
         try {
             return givePathErrors(new HttpRequestPollOperation(url, method, path, body,
-                given{keys ConnectionScheme.options} + {"url": url}, req_headers, logger));
+                limitClientOptions(given{keys ConnectionScheme.options} + {"url": url}, True), req_headers, logger));
         } catch (hash<ExceptionInfo> ex) {
             throwPathError(ex);
             rethrow;
@@ -874,8 +874,8 @@ public class HttpConnection inherits AbstractConnectionWithInfo {
         try {
             return has_env_permission
                 ? getPermittedConnectionOptions()
-                : HttpClientIo::http_client_ca_trust_options({"url": url} + bindEnvReferences(opts),
-                    "CONNECTION-OPTION-ERROR");
+                : HttpClientIo::http_client_ca_trust_options(limitClientOptions({"url": url}
+                    + bindEnvReferences(opts), True), "CONNECTION-OPTION-ERROR");
         } catch (hash<ExceptionInfo> ex) {
             throwPathError(ex);
             rethrow;
@@ -887,8 +887,8 @@ public class HttpConnection inherits AbstractConnectionWithInfo {
     */
     private:internal hash<auto> getPermittedConnectionOptions() {
         *EnvReferenceGrant env_grant = grantEnvReferencesInModule(new ConnectionModuleKey());
-        return HttpClientIo::http_client_ca_trust_options({"url": url} + bindEnvReferences(opts),
-                    "CONNECTION-OPTION-ERROR");
+        return HttpClientIo::http_client_ca_trust_options(limitClientOptions({"url": url}
+            + bindEnvReferences(opts), True), "CONNECTION-OPTION-ERROR");
     }
 
     #! Sets child data provider capabilities

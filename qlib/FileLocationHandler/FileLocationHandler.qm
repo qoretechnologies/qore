@@ -755,6 +755,8 @@ private OutputStreamWrapper getOutputStreamImpl(string scheme, string location, 
       @ref util_env_subst_callers "the rules")
     - added @ref FileLocationHandler::FileLocationHandler::checkEnvironmentReferences()
       "FileLocationHandler::checkEnvironmentReferences()" for objects that keep a location and read it later
+    - a \c conn:// location has at most the size limits that the creator of its connection gave
+      (<a href="https://github.com/qoretechnologies/qore/issues/10305">issue 10305</a>)
 
     @section filelocationhandler_v3_29 FileLocationHandler v3.29
     - the exemption of a connection location from the check of the calling code ends with its call also if the calling

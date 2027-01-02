@@ -222,6 +222,9 @@ module RedisDataProvider {
       replaces them when a file is read, not when the connection is created; sandboxed code that the connection is lent
       to can use such a location only with the host's permission (see
       @ref util_env_subst_grants "the permission")
+    - added @ref RedisDataProvider::RedisClient::limitMaxResponseSize() "RedisClient::limitMaxResponseSize()" and
+      @ref RedisDataProvider::RedisClient::getMaxResponseSizeLimit() "RedisClient::getMaxResponseSizeLimit()"
+      (<a href="https://github.com/qoretechnologies/qore/issues/10305">issue 10305</a>)
 
     @subsection redisdataprovider_v1_6 RedisDataProvider v1.6
     - added \c max_response_size (default 0, no limit), \c max_array_depth (default 0, no limit),

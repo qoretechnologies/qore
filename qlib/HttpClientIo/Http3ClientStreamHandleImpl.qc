@@ -507,7 +507,7 @@ public class Http3ClientStreamHandle inherits HttpClientStreamHandle {
         try {
             checkTls();
             cancelled = recordSubmittedStream(h3conn.submitRequestSse(method, path, headers, body, queue, notifier,
-                \request_sent));
+                \request_sent, max_response_body_size));
             @assert(stream_id >= 0);
         } catch (hash<ExceptionInfo> ex) {
             # before the lock, which raises an interrupt again
@@ -1144,7 +1144,7 @@ public class Http3ClientStreamHandle inherits HttpClientStreamHandle {
             if (event_stream) {
                 h3conn.installEventStreamState(sid, queue, notifier, install_body);
             } else {
-                h3conn.installSseState(sid, queue, notifier, install_body);
+                h3conn.installSseState(sid, queue, notifier, install_body, max_response_body_size);
             }
         } catch (hash<ExceptionInfo> ex) {
             AutoLock al(lock);

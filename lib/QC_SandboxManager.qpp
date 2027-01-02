@@ -3139,8 +3139,9 @@ static nothing SandboxManager::checkNetworkConnect(string host, int port) [dom=N
     @return @ref True if the policy allows the access, or if no policy is in force for the calling code; @ref False if
     it does not allow it
 
-    @throw SANDBOX-PATH-ERROR the path cannot be resolved (for example, a component of it cannot be searched), as for
-    the operation; the path contains a NUL character (see @ref path_nul_characters)
+    @throw SANDBOX-PATH-ERROR the path cannot be resolved (for example, a component of it cannot be searched) because of
+    an error in a place that the policy allows, as for the operation; the path contains a NUL character (see
+    @ref path_nul_characters)
     @throw SANDBOX-ARGUMENT-ERROR \a access_modes is 0 or has bits that are not filesystem access modes
 
     @note This method is in the \c FILESYSTEM @ref function_domains "functional domain": code restricted from the
@@ -3172,8 +3173,9 @@ static bool SandboxManager::isFilesystemAccessAllowed(string path, int access_mo
     @return @ref True if the policy allows the access to the path and denies no path below it, or if no policy is in
     force for the calling code; @ref False otherwise
 
-    @throw SANDBOX-PATH-ERROR the path cannot be resolved (for example, a component of it cannot be searched), as for
-    the operation; the path contains a NUL character (see @ref path_nul_characters)
+    @throw SANDBOX-PATH-ERROR the path cannot be resolved (for example, a component of it cannot be searched) because of
+    an error in a place that the policy allows, as for the operation; the path contains a NUL character (see
+    @ref path_nul_characters)
     @throw SANDBOX-ARGUMENT-ERROR \a access_modes is 0 or has bits that are not filesystem access modes
 
     @note This method is in the \c FILESYSTEM @ref function_domains "functional domain": code restricted from the

@@ -333,7 +333,7 @@ public class Http1ClientStreamHandle inherits HttpClientStreamHandle {
         try {
             checkTls();
             cancelled = recordSubmittedStream(h1conn.submitRequestSse(method, path, headers, body, queue, notifier,
-                \request_sent));
+                \request_sent, max_response_body_size));
             @assert(stream_id >= 0);
         } catch (hash<ExceptionInfo> ex) {
             endFailedSubmission();
@@ -378,7 +378,7 @@ public class Http1ClientStreamHandle inherits HttpClientStreamHandle {
         if (event_stream) {
             h1conn.installEventStreamState(sid, queue, notifier, initial_body);
         } else {
-            h1conn.installSseState(sid, queue, notifier, initial_body);
+            h1conn.installSseState(sid, queue, notifier, initial_body, max_response_body_size);
         }
     }
 

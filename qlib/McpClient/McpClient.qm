@@ -39,7 +39,7 @@
 %modern
 
 module McpClient {
-    version = "1.14";
+    version = "1.15";
     desc = "McpClient module for connecting to MCP servers as a client";
     author = "David Nichols <david@qore.org>";
     url = "http://qore.org";
@@ -196,6 +196,11 @@ module McpClient {
     @endcode
 
     @section McpClient_relnotes McpClient Release Notes
+
+    @subsection McpClient_1_15 McpClient v1.15
+    - added @ref McpClient::McpClient::limitMaxResponseBodySize() "McpClient::limitMaxResponseBodySize()" and
+      @ref McpClient::McpClient::getMaxResponseBodySizeLimit() "McpClient::getMaxResponseBodySizeLimit()"
+      (<a href="https://github.com/qoretechnologies/qore/issues/10305">issue 10305</a>)
 
     @subsection McpClient_1_14 McpClient v1.14
     - removed the redundant refused-copy check from the destructor now that a failed \c copy() no longer invokes the

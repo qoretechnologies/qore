@@ -3395,7 +3395,40 @@ struct qore_httpclient_priv : public QoreReferenceCounter {
         max_redirects = HTTPCLIENT_DEFAULT_MAX_REDIRECTS;
 
     //! The maximum size in bytes of a response body received into memory, as received and decoded; 0 = no limit
+    /** Never higher than max_response_body_size_limit; set it only with setMaxResponseBodySizeUnlocked()
+    */
     int64 max_response_body_size = 0;
+
+    //! The highest value that max_response_body_size can have; 0 = any; it is only ever lowered (qore#10305)
+    int64 max_response_body_size_limit = 0;
+
+    //! Sets the maximum response body size, at most to its limit
+    /** @return true if the value changed
+    */
+    bool setMaxResponseBodySizeUnlocked(int64 size) {
+        if (max_response_body_size_limit && (!size || size > max_response_body_size_limit)) {
+            size = max_response_body_size_limit;
+        }
+        if (max_response_body_size == size) {
+            return false;
+        }
+        max_response_body_size = size;
+        return true;
+    }
+
+    //! Lowers the limit of the maximum response body size, and the maximum response body size to it
+    /** @param limit the limit, which must be positive; a value higher than the current limit changes nothing
+
+        @return true if the maximum response body size changed
+    */
+    bool limitMaxResponseBodySizeUnlocked(int64 limit) {
+        assert(limit > 0);
+        if (max_response_body_size_limit && max_response_body_size_limit <= limit) {
+            return false;
+        }
+        max_response_body_size_limit = limit;
+        return setMaxResponseBodySizeUnlocked(max_response_body_size);
+    }
 
     std::string default_path;
     int timeout = HTTPCLIENT_DEFAULT_TIMEOUT;
@@ -3705,6 +3738,9 @@ struct qore_httpclient_priv : public QoreReferenceCounter {
         }
         if (max_response_body_size) {
             h->setKeyValueIntern("max_response_body_size", max_response_body_size);
+        }
+        if (max_response_body_size_limit) {
+            h->setKeyValueIntern("max_response_body_size_limit", max_response_body_size_limit);
         }
         {
             http_sensitive_header_set_t sh_set = copySensitiveHeaders();
@@ -7077,7 +7113,18 @@ int QoreHttpClientObject::setOptions(const QoreHashNode* opts, ExceptionSink* xs
                 "must not be negative (value passed: %lld)", (long long)max_size);
             return -1;
         }
-        http_priv->max_response_body_size = max_size;
+        http_priv->setMaxResponseBodySizeUnlocked(max_size);
+    }
+
+    n = opts->getKeyValue("max_response_body_size_limit");
+    if (!n.isNothing()) {
+        int64 limit = n.getAsBigInt();
+        if (limit <= 0) {
+            xsink->raiseException("HTTP-CLIENT-OPTION-ERROR", "the value of the \"max_response_body_size_limit\" "
+                "option must be positive (value passed: %lld)", (long long)limit);
+            return -1;
+        }
+        http_priv->limitMaxResponseBodySizeUnlocked(limit);
     }
 
     if (qore_http_client_set_bool_option(opts, "pre_encoded_urls", http_priv->pre_encoded_urls, xsink)) {
@@ -15734,10 +15781,26 @@ void QoreHttpClientObject::setMaxResponseBodySize(int64 size, ExceptionSink* xsi
         return;
     }
     AutoLocker al(priv->m);
-    if (http_priv->max_response_body_size != size) {
-        http_priv->max_response_body_size = size;
+    if (http_priv->setMaxResponseBodySizeUnlocked(size)) {
         http_priv->settings_gen.fetch_add(1, std::memory_order_acq_rel); // (qore#9664)
     }
+}
+
+void QoreHttpClientObject::limitMaxResponseBodySize(int64 limit, ExceptionSink* xsink) {
+    if (limit <= 0) {
+        xsink->raiseException("HTTP-CLIENT-OPTION-ERROR", "the limit of the maximum response body size must be "
+            "positive (value passed: %lld)", (long long)limit);
+        return;
+    }
+    AutoLocker al(priv->m);
+    if (http_priv->limitMaxResponseBodySizeUnlocked(limit)) {
+        http_priv->settings_gen.fetch_add(1, std::memory_order_acq_rel);
+    }
+}
+
+int64 QoreHttpClientObject::getMaxResponseBodySizeLimit() const {
+    AutoLocker al(priv->m);
+    return http_priv->max_response_body_size_limit;
 }
 
 int64 QoreHttpClientObject::getMaxResponseBodySize() const {

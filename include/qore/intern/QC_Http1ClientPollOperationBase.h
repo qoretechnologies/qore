@@ -297,7 +297,7 @@ public:
     //! Installs an SSE parser on an active ChannelAction stream
     DLLLOCAL void installSseState(int64_t stream_id, Queue* queue,
         QoreEventNotifier* notifier, QoreObject* notifier_obj, QoreValue initial,
-        ExceptionSink* xsink, bool aws_event_stream = false);
+        ExceptionSink* xsink, bool aws_event_stream = false, int64 max_event_size = 0);
 
     //! Returns the monotonic timestamp (microseconds) of the last data received on a stream, or 0 if none
     DLLLOCAL int64_t getStreamLastDataUs(int64_t stream_id);

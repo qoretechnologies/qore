@@ -63215,6 +63215,47 @@ static QoreValue f_dbg_pin_path(const QoreListNode* params, RuntimeConfig& rc, E
     return h.release();
 }
 
+//! Debug-only: pins a path for reading with the first of several sandbox managers and asks the others for the path
+//! pinned, as for a file that code of several sandboxes chose; returns the error of the operating system or 0
+static QoreValue f_dbg_pin_path_managers(const QoreListNode* params, RuntimeConfig& rc, ExceptionSink* xsink) {
+    QoreStringDataHelper path(get_param_value(params, 0));
+    // releases the references when the function returns
+    struct ManagerHolder {
+        std::vector<QoreSandboxManager*> managers;
+        ExceptionSink* xsink;
+
+        ~ManagerHolder() {
+            for (QoreSandboxManager* sm : managers) {
+                sm->deref(xsink);
+            }
+        }
+    } holder{{}, xsink};
+    ConstListIterator i(get_param_value(params, 1).get<const QoreListNode>());
+    while (i.next()) {
+        QoreCheckedValueHolder element(xsink);
+        const QoreObject* obj = element.resolve<const QoreObject>(i.getValue(), "DBG-PIN-ERROR",
+            "element %zu of the list of SandboxManager objects", static_cast<size_t>(i.index()));
+        if (!obj) {
+            return QoreValue();
+        }
+        ReferenceHolder<QoreSandboxManager> sm(static_cast<QoreSandboxManager*>(
+            obj->getReferencedPrivateData(CID_SANDBOXMANAGER, xsink)), xsink);
+        if (!sm) {
+            return QoreValue();
+        }
+        holder.managers.push_back(*sm);
+        sm.release();
+    }
+#ifdef _Q_WINDOWS
+    return (int64)ENOSYS;
+#else
+    QoreSandboxPinnedPath pin;
+    int prc = q_sandbox_pin_path_managers(holder.managers, path.c_str(), QSEC_READ, false, pin, xsink);
+    const int err = errno;
+    return prc ? (int64)err : (int64)0;
+#endif
+}
+
 //! returns the type of a file as a string
 static const char* dbg_pin_file_type(mode_t m) {
 #ifndef _Q_WINDOWS
@@ -73032,6 +73073,8 @@ void init_debug_functions(QoreNamespace& qns) {
         bigIntTypeInfo, QoreValue(0), "skip");
     qns.addBuiltinVariant("dbg_fs_procfs_mode", f_dbg_fs_procfs_mode, QCF_NO_FLAGS, QDOM_DEBUG_HOOK,
         bigIntTypeInfo, 1, bigIntTypeInfo, QORE_PARAM_NO_ARG, "mode");
+    qns.addBuiltinVariant("dbg_pin_path_managers", f_dbg_pin_path_managers, QCF_NO_FLAGS, QDOM_DEBUG_HOOK,
+        bigIntTypeInfo, 2, stringTypeInfo, QORE_PARAM_NO_ARG, "path", listTypeInfo, QORE_PARAM_NO_ARG, "managers");
     qns.addBuiltinVariant("dbg_pin_path", f_dbg_pin_path, QCF_NO_FLAGS, QDOM_DEBUG_HOOK, hashTypeInfo, 5,
         stringTypeInfo, QORE_PARAM_NO_ARG, "path", listOrNothingTypeInfo, QORE_PARAM_NO_ARG, "mode", boolTypeInfo,
         QoreValue(false), "resolve", bigIntTypeInfo, QoreValue(0), "raw_flags", boolTypeInfo, QoreValue(false),

@@ -188,6 +188,38 @@ public class AgUiHttpAgent {
         event_timeout = t;
     }
 
+    #! Limits the maximum size of an event of the agent, and of a response body of the connection manager
+    /** An event that exceeds the limit raises an exception; without a limit, the maximum size of an event is
+        @ref HttpClientStreamingIo::DefaultMaxEventSize "DefaultMaxEventSize".  The limit can only be lowered: a higher
+        limit than the current one has no effect.  Any code that has the agent runner can lower the limit, for all its
+        users.
+
+        @param limit the limit in bytes, which must be positive
+
+        @par Example
+        @code{.py}
+agent.limitMaxResponseBodySize(10 * 1024 * 1024);
+        @endcode
+
+        @throw HTTPCLIENT-OPTION-ERROR \a limit is not positive
+
+        @see @ref getMaxResponseBodySizeLimit()
+
+        @since AgUi 1.8
+    */
+    limitMaxResponseBodySize(int limit) {
+        mgr.limitMaxResponseBodySize(limit);
+    }
+
+    #! Returns the highest maximum size of an event and of a response body; 0 means any
+    /** @return the limit set with @ref limitMaxResponseBodySize(); 0 if there is none
+
+        @since AgUi 1.8
+    */
+    int getMaxResponseBodySizeLimit() {
+        return mgr.getMaxResponseBodySizeLimit();
+    }
+
     #! Returns the agent endpoint URL
     string getUrl() {
         return url;
@@ -232,7 +264,9 @@ public class AgUiHttpAgent {
             make_json(agui_run_agent_input_to_wire(input)));
         on_exit stream.cancel();
 
-        HttpClientStreamingIo::SseStreamReader reader(stream);
+        HttpClientStreamingIo::SseStreamReader reader(stream, NOTHING, NOTHING,
+            HttpClientIo::http_client_limit_body_size(HttpClientStreamingIo::DefaultMaxEventSize,
+                getMaxResponseBodySizeLimit()));
         # an error response has no events: it is not a stream that ended (qore#9770)
         *int status = reader.waitForResponse(event_timeout);
         if (exists status && status != 200) {

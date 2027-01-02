@@ -1,0 +1,220 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+#
+# Copyright 2026 Qore Technologies, s.r.o.
+#
+# Tests that the limit of a REST client for the size of response bodies also applies to requests that data providers
+# and logins make with the connection manager of the client directly (qore#10305)
+
+%modern
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+
+%requires QUnit
+%requires Mime
+%requires json
+%requires HttpServerUtil
+%requires HttpServer
+%requires HttpClientIo
+%requires RestClientIo
+%requires DataProvider
+%requires AnthropicDataProvider
+%requires ElevenLabsDataProvider
+%requires EmpathicBuildingDataProvider
+%requires FirecrawlDataProvider
+%requires FirecrawlRestClient
+%requires GeminiDataProvider
+
+%exec-class ProviderBodySizeLimitTest
+
+#! Answers every request with a JSON object of the size that the test sets
+class SizedAnswerHandler inherits AbstractHttpRequestHandler {
+    public {
+        #! The size of the next responses; the answer to the start of a Gemini upload has \c start_size
+        int size;
+
+        int start_size;
+
+        string url;
+
+        #! The path of the last request
+        string path = "";
+    }
+
+    hash<HttpResponseInfo> handleRequest(hash<auto> cx, hash<auto> hdr, *data body) {
+        path = hdr.path;
+        bool start = hdr."x-goog-upload-command" == "start";
+        hash<auto> answer = {"id": "1", "success": True, "token": "test", "x": ""};
+        int fill = (start ? start_size : size) - make_json(answer).size();
+        answer.x = strmul("x", fill);
+        hash<auto> rhdr = {"Content-Type": MimeTypeJson};
+        if (start) {
+            rhdr."X-Goog-Upload-URL" = url + "/upload/1";
+        }
+        return makeResponse(200, make_json(answer), rhdr);
+    }
+}
+
+#! Gives the skill upload directly to the test
+class SkillUpload inherits AnthropicSkillCreateDataProvider {
+    constructor(RestClientIo rest) : AnthropicSkillCreateDataProvider(rest) {
+    }
+
+    hash<auto> upload() {
+        return doMultipartSkillUpload("POST", "skills", "---\nname: x\n---\n", "Title", "x");
+    }
+}
+
+#! Gives the two uploads of the base class directly to the test
+class ElevenLabsUpload inherits ElevenLabsCreateVoiceDataProvider {
+    constructor(RestClientIo rest) : ElevenLabsCreateVoiceDataProvider(rest) {
+    }
+
+    hash<auto> multipart() {
+        return doMultipartPost("v1/voices/add", {"name": "x"});
+    }
+
+    hash<auto> raw() {
+        return doRawPost("v1/text", {"text": "x"});
+    }
+}
+
+public class ProviderBodySizeLimitTest inherits QUnit::Test {
+    private {
+        #! The limit of the client
+        const Limit = 1000;
+
+        const TooLarge = "HTTP-CLIENT-RESPONSE-BODY-TOO-LARGE";
+
+        #! A file for an upload
+        const File = {
+            "name": "x.txt",
+            "content": make_base64_string("abc"),
+            "mime_type": "text/plain",
+        };
+
+        HttpServer server;
+        SizedAnswerHandler handler();
+    }
+
+    constructor() : Test("ProviderBodySizeLimitTest", "1.0") {
+        foreach bool shared in ((False, True)) {
+            string name = shared ? " (shared manager)" : " (own manager)";
+            addTestCase("Anthropic" + name, \anthropicTest(), shared);
+            addTestCase("ElevenLabs" + name, \elevenLabsTest(), shared);
+            addTestCase("Firecrawl" + name, \firecrawlTest(), shared);
+            addTestCase("Gemini" + name, \geminiTest(), shared);
+            addTestCase("Empathic Building login" + name, \empathicBuildingTest(), shared);
+        }
+        set_return_value(main());
+    }
+
+    globalSetUp() {
+        server = new HttpServer(<HttpServerOptionInfo>{});
+        server.setDefaultHandler("sized", handler);
+        int port = server.addListener(<HttpListenerOptionInfo>{"node": "127.0.0.1", "service": 0}).port;
+        handler.url = "http://127.0.0.1:" + port;
+    }
+
+    globalTearDown() {
+        server.stop();
+    }
+
+    #! Returns a connection manager without a limit, if the client has to share one
+    private *HttpClientConnectionManager getManager(bool shared) {
+        return shared ? new HttpClientConnectionManager(<HttpClientIo::HttpClientConnectionManagerOptions>{}) : NOTHING;
+    }
+
+    #! Calls the code with an answer of the size of the limit, and with one that is a byte larger
+    private check(code<auto()> request, string name) {
+        handler.size = handler.start_size = Limit;
+        assertTrue(exists request(), name);
+        handler.size = Limit + 1;
+        assertThrows(TooLarge, request, NOTHING, name + ", too large");
+    }
+
+    private anthropicTest(bool shared) {
+        *HttpClientConnectionManager mgr = getManager(shared);
+        on_exit {
+            if (mgr) {
+                mgr.closeAll();
+            }
+        }
+        RestClientIo rest({"url": handler.url + "/v1", "token": "x", "data": "json"}, mgr);
+        rest.limitMaxResponseBodySize(Limit);
+        AnthropicFileUploadDataProvider files(rest);
+        check(auto sub () { return files.doRequest({"file": File}); }, "file");
+        SkillUpload skills(rest);
+        check(\skills.upload(), "skill");
+    }
+
+    private elevenLabsTest(bool shared) {
+        *HttpClientConnectionManager mgr = getManager(shared);
+        on_exit {
+            if (mgr) {
+                mgr.closeAll();
+            }
+        }
+        RestClientIo rest({"url": handler.url, "data": "json"}, mgr);
+        rest.limitMaxResponseBodySize(Limit);
+        ElevenLabsUpload prov(rest);
+        check(\prov.multipart(), "multipart");
+        check(\prov.raw(), "raw");
+    }
+
+    private firecrawlTest(bool shared) {
+        *HttpClientConnectionManager mgr = getManager(shared);
+        on_exit {
+            if (mgr) {
+                mgr.closeAll();
+            }
+        }
+        FirecrawlRestClientIo rest({"url": handler.url + "/v2", "apikey": "x"}, mgr);
+        rest.limitMaxResponseBodySize(Limit);
+        FirecrawlParseDataProvider prov(rest);
+        # only some types of files can be parsed
+        hash<auto> file = File + {"name": "x.html", "mime_type": "text/html"};
+        check(auto sub () { return prov.doRequest({"file": file}); }, "parse");
+    }
+
+    private geminiTest(bool shared) {
+        *HttpClientConnectionManager mgr = getManager(shared);
+        on_exit {
+            if (mgr) {
+                mgr.closeAll();
+            }
+        }
+        RestClientIo rest({"url": handler.url, "data": "json"}, mgr);
+        rest.limitMaxResponseBodySize(Limit);
+        GeminiFileUploadDataProvider prov(rest);
+        code<auto()> request = auto sub () { return prov.doRequest({"file": File}); };
+        check(request, "upload");
+        # the answer to the start of the upload
+        handler.size = Limit;
+        handler.start_size = Limit + 1;
+        assertThrows(TooLarge, request, NOTHING, "start, too large");
+    }
+
+    private empathicBuildingTest(bool shared) {
+        *HttpClientConnectionManager mgr = getManager(shared);
+        on_exit {
+            if (mgr) {
+                mgr.closeAll();
+            }
+        }
+        # each client logs in before its first request
+        code<auto()> request = auto sub () {
+            EmpathicBuildingRestClientIo rest({
+                "url": handler.url,
+                "username": "user",
+                "password": "invented",
+                "skip_login": True,
+            }, mgr);
+            rest.limitMaxResponseBodySize(Limit);
+            return rest.restDoRequest("GET", "data");
+        };
+        check(request, "login");
+        # the answer to the login was refused: the request itself was not sent
+        assertRegex("login", handler.path);
+    }
+}

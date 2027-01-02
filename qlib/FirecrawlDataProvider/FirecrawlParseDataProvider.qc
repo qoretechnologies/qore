@@ -152,7 +152,9 @@ public class FirecrawlParseDataProvider inherits FirecrawlDataProviderBase {
                 # shared with other clients
                 hash<auto> raw = rest.getConnectionManager().request(rest.getUrl(),
                     "POST", full_path, hdr, body, NOTHING, True,
-                    <HttpClientIo::HttpClientRequestOptions>{"sensitive_headers": rest.getSensitiveHeaders()});
+                    rest.limitRequestOptions(<HttpClientIo::HttpClientRequestOptions>{
+                        "sensitive_headers": rest.getSensitiveHeaders(),
+                    }));
                 int status = raw.status_code;
                 *hash<auto> parsed;
                 if (raw.body.typeCode() == NT_STRING && raw.body.val()) {

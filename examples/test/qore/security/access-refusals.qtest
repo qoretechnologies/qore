@@ -164,6 +164,8 @@ hash<auto> sub inner(string path) {
         addTestCase("questions", \questionsTest());
         addTestCase("enclosing sandboxes", \enclosingTest());
         addTestCase("compositions", \compositionTest());
+        addTestCase("paths that cannot be resolved", \unresolvedTest());
+        addTestCase("paths pinned with several policies", \pinnedTest());
         addTestCase("the sandbox that decides", \deciderTest());
         addTestCase("threads", \threadsTest());
         addTestCase("callGoverned()", \governedTest());
@@ -403,6 +405,120 @@ hash<auto> sub inner(string path) {
             });
         }, "the member that refuses"));
         assertEq({"filesystem": 1}, diff(before, b.getAccessRefusals()), "the other member");
+    }
+
+    #! the error of a path that cannot be resolved is no refusal, and the denial of its place is one
+    unresolvedTest() {
+        TmpDir tmp();
+        string dir = realpath(tmp.path);
+        string closed = dir + "/closed";
+        mkdir(closed);
+        symlink("loop", dir + "/loop");
+        symlink("loop", closed + "/loop");
+        SandboxManager sm = denying();
+        sm.addFilesystemAllowedPath(dir, QSEC_READ);
+        sm.addFilesystemDeniedPath(closed);
+        Program p = sandboxed(sm);
+        *hash<auto> ex = check({}, sm, *hash<auto> sub () {
+            return p.callFunction("attempt", "read", dir + "/loop");
+        }, "an error in a place that is allowed");
+        assertTrue(exists ex.err);
+        assertNeq("FILESYSTEM-ACCESS-DENIED", ex.err);
+        foreach string name in ("none", "none/x", "loop", "loop/x", strmul("n", 300)) {
+            ex = check({"filesystem": 1}, sm, *hash<auto> sub () {
+                return p.callFunction("attempt", "read", closed + "/" + name);
+            }, "in a place that is denied: " + name);
+            assertEq("FILESYSTEM-ACCESS-DENIED", ex.err, name);
+        }
+
+        # two policies that govern the code: the error is met where only one of them allows it
+        list<SandboxManager> policies = (denying(), denying());
+        policies[0].addFilesystemAllowedPath(dir, QSEC_READ);
+        policies[1].addFilesystemAllowedPath(closed, QSEC_READ);
+        foreach SandboxManager policy in (policies) {
+            policy.setIsolationDomain("access-refusals");
+            policy.setTimeZonePathLimits(4, 1048576);
+        }
+        string zone_code = sprintf("%%modern\n%%set-time-zone %s\n", dir + "/loop");
+        hash<string, code> calls = {
+            "a file": *string sub () { return composed_read(dir + "/loop"); },
+            "a time zone file": *string sub () {
+                Program pgm(PO_MODERN);
+                try {
+                    pgm.parse(zone_code, "zone");
+                } catch (hash<ExceptionInfo> ex) {
+                    return ex.err;
+                }
+                return NOTHING;
+            },
+        };
+        foreach list<SandboxManager> order in (policies, reverse(policies)) {
+            Program outer = sandboxed(order[0]);
+            Program inner = sandboxed(order[1]);
+            foreach hash<auto> call in (calls.pairIterator()) {
+                hash<SandboxAccessRefusalInfo> before = order[1].getAccessRefusals();
+                assertEq("FILESYSTEM-ACCESS-DENIED", check({"filesystem": 1}, order[0], auto sub () {
+                    return SandboxManager::callGoverned(*string sub () {
+                        return SandboxManager::callGovernedComposed(call.value, inner);
+                    }, outer);
+                }, call.key + ", the first policy"), call.key);
+                assertEq({"filesystem": 1}, diff(before, order[1].getAccessRefusals()),
+                    call.key + ", the second policy");
+            }
+        }
+    }
+
+    #! returns the exception of a path pinned with the policies, or the error of the operating system
+    private static auto pin(string path, list<SandboxManager> policies) {
+        try {
+            return call_function("dbg_pin_path_managers", path, policies);
+        } catch (hash<ExceptionInfo> ex) {
+            return ex.err + ": " + ex.desc;
+        }
+    }
+
+    #! the policies after the first one are asked for the path pinned, or for the place of its error
+    /** The code that pins the path is governed by none of them, as when it opens a data source that sandboxed code
+        chose
+    */
+    pinnedTest() {
+        if (!Option::HAVE_LIBRARY_DEBUGGING) {
+            testSkip("the library has no debug functions");
+        }
+        if (PlatformOS == "Windows") {
+            testSkip("paths are pinned on POSIX only");
+        }
+        TmpDir tmp();
+        string dir = realpath(tmp.path);
+        string closed = dir + "/closed";
+        mkdir(closed);
+        File f();
+        f.open2(closed + "/there", O_CREAT | O_WRONLY);
+        f.close();
+        symlink("loop", closed + "/loop");
+        list<SandboxManager> policies = (denying(), denying());
+        map $1.addFilesystemAllowedPath(dir, QSEC_READ), policies;
+        policies[1].addFilesystemDeniedPath(closed);
+        Program p = sandboxed(policies[1]);
+        foreach string name in ("there", "none", "none/x", "loop/x", strmul("n", 300) + "/x") {
+            string path = closed + "/" + name;
+            # the answer is the one of the policy that denies, whichever is asked first, also for an error of the path
+            *hash<auto> ex = check({"filesystem": 1}, policies[1], *hash<auto> sub () {
+                return p.callFunction("attempt", "read", path);
+            }, name + ", by name");
+            string denial = ex.err + ": " + ex.desc;
+            foreach list<SandboxManager> order in (policies, reverse(policies)) {
+                hash<SandboxAccessRefusalInfo> before = policies[0].getAccessRefusals();
+                assertEq(denial, check({"filesystem": 1}, policies[1], auto sub () { return pin(path, order); }, name),
+                    name);
+                assertEq({}, diff(before, policies[0].getAccessRefusals()), name + ": the policy that allows");
+            }
+        }
+        # an error in a place that both allow is no refusal
+        foreach SandboxManager sm in (policies) {
+            string err = check({}, sm, string sub () { return pin(dir + "/none/x", policies).toString(); }, "allowed");
+            assertNRegex("ACCESS-DENIED", err);
+        }
     }
 
     #! an object that the code of one sandbox made is used by others: the sandbox of its creator refuses

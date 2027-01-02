@@ -104,6 +104,23 @@ public class BedrockEndpointRestClientIo inherits AwsRestClient::AwsRestClientIo
         }
     }
 
+    #! Lowers the highest maximum size of a response body of this client and of its control-plane client
+    /** See @ref RestClientIo::RestClientIo::limitMaxResponseBodySize()
+
+        @param limit the limit in bytes, which must be positive
+
+        @throw HTTPCLIENT-OPTION-ERROR \a limit is not positive
+
+        @since BedrockDataProvider 1.13
+    */
+    limitMaxResponseBodySize(int limit) {
+        AwsRestClient::AwsRestClientIo::limitMaxResponseBodySize(limit);
+        # the control-plane client is made after the constructor of the parent class, with the limit of this client
+        if (control) {
+            control.limitMaxResponseBodySize(limit);
+        }
+    }
+
     #! Closes all connections of this client and the idle connections of its control-plane client
     /** As with @ref RestClientIo::RestClientIo::close() "RestClientIo::close()", the connections of a shared
         connection manager given to the constructor are not closed; the idle connections of the control plane's own

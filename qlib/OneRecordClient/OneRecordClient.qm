@@ -29,15 +29,15 @@
 %requires Util >= 3.13
 %requires Logger
 %requires JsonLd
-%requires HttpClientIo >= 1.20
+%requires HttpClientIo >= 1.57
 %requires HttpUtil >= 1.3
-%requires RestClient >= 2.58
+%requires RestClient >= 2.61
 %requires(reexport) ConnectionProvider >= 3.42
 
 %modern
 
 module OneRecordClient {
-    version = "1.11";
+    version = "1.12";
     desc = "IATA ONE Record client module for air cargo data sharing via REST/JSON-LD";
     author = "David Nichols <david@qore.org>";
     url = "http://qore.org";
@@ -219,6 +219,13 @@ module OneRecordClient {
     @endcode
 
     @section onerecordclientrelnotes OneRecordClient Release Notes
+
+    @subsection onerecordclientv1_12 OneRecordClient v1.12
+    - added @ref OneRecordClient::OneRecordClient::limitMaxResponseBodySize()
+      "OneRecordClient::limitMaxResponseBodySize()" and
+      @ref OneRecordClient::OneRecordClient::getMaxResponseBodySizeLimit()
+      "OneRecordClient::getMaxResponseBodySizeLimit()"
+      (<a href="https://github.com/qoretechnologies/qore/issues/10305">issue 10305</a>)
 
     @subsection onerecordclientv1_11 OneRecordClient v1.11
     - removed the redundant refused-copy check from the destructor now that a failed \c copy() no longer invokes the

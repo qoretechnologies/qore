@@ -35,8 +35,8 @@
 # do not ignore argument errors
 
 %requires(reexport) Mime >= 1.3
-%requires(reexport) RestClient >= 2.51
-%requires(reexport) RestClientIo >= 1.44
+%requires(reexport) RestClient >= 2.61
+%requires(reexport) RestClientIo >= 1.48
 %requires(reexport) ConnectionProvider >= 3.1
 %requires AwsEventStream >= 1.1
 %requires Logger >= 1.8
@@ -45,7 +45,7 @@
 %requires HttpUtil >= 1.3
 
 module AwsRestClient {
-    version = "1.21";
+    version = "1.22";
     desc = "user module for calling AWS REST services";
     author = "David Nichols <david@qore.org>";
     url = "http://qore.org";
@@ -160,6 +160,14 @@ printf("%Y\n", ans.body);
     credentials' session token are never moved to another server or to plain HTTP.
 
     @section Awsrestclientrelnotes Release Notes
+
+    @subsection awsrestclientv1_22 AwsRestClient v1.22
+    - @ref AwsRestClient::AwsRestClientIo "AwsRestClientIo" applies the limit set with
+      @ref RestClientIo::RestClientIo::limitMaxResponseBodySize() on a shared connection manager too
+      (<a href="https://github.com/qoretechnologies/qore/issues/10305">issue 10305</a>)
+    - the \c max_response_body_size option also limits the response of the token service to the request for the
+      credentials of a role
+      (<a href="https://github.com/qoretechnologies/qore/issues/10305">issue 10305</a>)
 
     @subsection awsrestclientv1_21 AwsRestClient v1.21
     - the call option \c attempt_callback is given on for each request, so each physical attempt is reported
@@ -840,6 +848,10 @@ public class AwsRestClientBase {
         };
         if (opts.aws_token.val()) {
             sts_opts.aws_token = opts.aws_token;
+        }
+        # the response of STS is limited as those of the client's own server (qore#10305)
+        if (exists opts.max_response_body_size) {
+            sts_opts.max_response_body_size = opts.max_response_body_size;
         }
         # STS verifies its TLS peer with the caller's trust options, if any, and a setting of the caller that turns
         # verification on, while an opt-out, the pinned certificate and the client certificate, which are those of
@@ -2521,6 +2533,7 @@ hash<RestClient::RestResponseInfo> response = future.get();
         if (exists call_opts.attempt_callback) {
             req_opts.attempt_callback = call_opts.attempt_callback;
         }
+        req_opts = limitRequestOptions(req_opts);
         hash<auto> raw;
         if (exists timeout_ms) {
             HttpClientIo::HttpCancellableFuture future = getConnectionManager().requestAsync(

@@ -1452,6 +1452,14 @@ public class HttpClientConnectionManager inherits HttpClientConnectionManagerBas
     }
 
     private:internal {
+        #! The highest maximum size of a response body that the manager uses; 0 means any (qore#10305)
+        /** \c opts.max_response_body_size is never higher; both are changed with @ref body_size_lock held
+        */
+        int body_size_limit = 0;
+
+        #! Protects the changes of @ref body_size_limit and \c opts.max_response_body_size
+        Mutex body_size_lock();
+
         #! The connections closed most recently, with why: see recordClose() and getStats() (qore#7443)
         list<hash<auto>> recent_closes = ();
 
@@ -2186,6 +2194,9 @@ public class HttpClientConnectionManager inherits HttpClientConnectionManagerBas
             masks = log_masks.values() ?? ();
         }
         HttpClientConnectionManager rv(new_opts);
+        if (body_size_limit) {
+            rv.limitMaxResponseBodySize(body_size_limit);
+        }
         # the copy is the owner's, and is bound to the target of the client for the code that the manager is lent to,
         # as the manager is
         rv.owner_pgm_id = owner_pgm_id;
@@ -2831,6 +2842,10 @@ public class HttpClientConnectionManager inherits HttpClientConnectionManagerBas
         # checked again before a request is submitted, whatever connection was found
         HttpClientIoSocketAccess::setTlsRequired(stream, url_info.protocol == "https");
         conn.setAllowGetBody(opts.allow_get_body);
+        limitConnectionBodySize(conn);
+        if (body_size_limit) {
+            stream.limitMaxResponseBodySize(body_size_limit);
+        }
         stream.setMaxResponseBodySize(opts.max_response_body_size);
         stream.setAssumedEncoding(opts.assume_encoding);
         stream.setDecodeContent(!opts.encoding_passthru);
@@ -10975,6 +10990,27 @@ printf("%d connection(s) migrated\n", migrated);
         }
     }
 
+    #! Sets the maximum size of the response bodies that the poll operation of a connection receives whole
+    private:internal static setConnectionBodySize(HttpClientPollOperation op, int max_size) {
+        if (op instanceof Http1ClientPollOperation) {
+            cast<Http1ClientPollOperation>(op).setMaxResponseBodySize(max_size);
+        } else if (op instanceof Http2ClientPollOperation) {
+            cast<Http2ClientPollOperation>(op).setMaxResponseBodySize(max_size);
+        } else if (op instanceof Http3ClientPollOperation) {
+            cast<Http3ClientPollOperation>(op).setMaxResponseBodySize(max_size);
+        }
+    }
+
+    #! Applies the maximum size of a response body to a connection that a request takes, if a limit lowered it
+    /** The connection can be older than the limit: its poll operation got the maximum size when it was submitted.  Done
+        for each request, so that no connection is missed that was being made when the limit was set (qore#10305)
+    */
+    private:internal limitConnectionBodySize(HttpClientConnection conn) {
+        if (body_size_limit) {
+            setConnectionBodySize(conn.getPollOperation(), opts.max_response_body_size);
+        }
+    }
+
     #! Internal: submits a connection to the controller as the manager's own code; see submitConnectionToController()
     /** The operation runs for the manager, whoever's request opened the connection (qore#9806)
     */
@@ -11009,13 +11045,7 @@ printf("%d connection(s) migrated\n", migrated);
 
             # a response body that is returned whole is limited as it is received
             if (opts.max_response_body_size > 0) {
-                if (op instanceof Http1ClientPollOperation) {
-                    cast<Http1ClientPollOperation>(op).setMaxResponseBodySize(opts.max_response_body_size);
-                } else if (op instanceof Http2ClientPollOperation) {
-                    cast<Http2ClientPollOperation>(op).setMaxResponseBodySize(opts.max_response_body_size);
-                } else if (op instanceof Http3ClientPollOperation) {
-                    cast<Http3ClientPollOperation>(op).setMaxResponseBodySize(opts.max_response_body_size);
-                }
+                setConnectionBodySize(op, opts.max_response_body_size);
             }
 
             # response bodies are returned as received, as HTTP/3 bodies are: the stream handle decodes text by the
@@ -12564,6 +12594,49 @@ printf("%d connection(s) migrated\n", migrated);
     */
     int getMaxResponseBodySize() {
         return opts.max_response_body_size;
+    }
+
+    #! Lowers the highest maximum size of a response body that the manager uses, and the current one to it
+    /** After this call, the \c max_response_body_size option of a request (see @ref HttpClientRequestOptions) with a
+        higher value, or with 0 (no limit), gives the limit set here; a \c max_response_body_size option of the manager
+        that is higher, or not set, is lowered at once.  The limit applies to each request made after the call, also on
+        connections that are open already.  A limit is only ever lowered: a call with a higher value than the current
+        limit changes nothing, and there is no way to raise or remove a limit.
+
+        The code that made a manager can use this to keep its bound when it gives the manager, or a client that uses it,
+        to other code.  Every code that has the manager can lower the limit, for all users of the manager.
+
+        A copy of the manager (see @ref copyWithTlsOptions()) has its limit too.
+
+        @param limit the limit in bytes, which must be positive
+
+        @par Example:
+        @code{.py}
+# response bodies of at most 10 MiB, whatever a request asks for
+mgr.limitMaxResponseBodySize(10 * 1024 * 1024);
+        @endcode
+
+        @throw HTTPCLIENT-OPTION-ERROR \a limit is not positive
+
+        @see @ref getMaxResponseBodySizeLimit()
+
+        @since HttpClientIo 1.57
+    */
+    limitMaxResponseBodySize(int limit) {
+        AutoLock al(body_size_lock);
+        int new_limit = http_client_lower_body_size_limit(limit, body_size_limit);
+        # the maximum first: a request that sees the limit finds a maximum that is not higher
+        opts.max_response_body_size = http_client_limit_body_size(opts.max_response_body_size, new_limit);
+        body_size_limit = new_limit;
+    }
+
+    #! Returns the highest maximum size of a response body that the manager uses; 0 means any
+    /** @return the limit set with @ref limitMaxResponseBodySize(), or 0
+
+        @since HttpClientIo 1.57
+    */
+    int getMaxResponseBodySizeLimit() {
+        return body_size_limit;
     }
 
     #! Returns @ref True if GET requests can have a body

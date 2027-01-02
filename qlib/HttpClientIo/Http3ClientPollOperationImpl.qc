@@ -611,13 +611,15 @@ public class Http3ClientPollOperation inherits Http3ClientPollOperationBase, Htt
         @param notifier optional EventNotifier signaled after queue updates
         @param sent if given, set to @ref True once the request has been submitted to the QUIC session (before stream
         registration), or @ref False if submission fails before the request is sent (qore#9379)
+        @param max_event_size the maximum size of an event in bytes; <= 0 means 128 MiB (qore#10305)
 
         @return the stream ID
 
         @throw HTTP3-STATE-ERROR the connection is not ready or the request did not open a stream
     */
     int submitRequestWithQueue(string method, string path, *hash<auto> headers, *data body,
-            Queue queue, int max_streams, *EventNotifier notifier, *reference<bool> sent) {
+            Queue queue, int max_streams, *EventNotifier notifier, *reference<bool> sent,
+            int max_event_size = 0) {
         sent = False;
         if (!self.isReady()) {
             throw "HTTP3-STATE-ERROR", sprintf("cannot submit request in state: %y", self.getState());
@@ -675,7 +677,7 @@ public class Http3ClientPollOperation inherits Http3ClientPollOperationBase, Htt
         self.endSubmitOk(stream_id);
 
         # Register Queue as the SSE completion action
-        *hash<auto> reg_result = self.registerStreamWithQueue(stream_id, queue, notifier);
+        *hash<auto> reg_result = self.registerStreamWithQueue(stream_id, queue, notifier, max_event_size);
         if (reg_result.need_cancel) {
             dropUnreadStream(stream_id);
             throwClosedDuringSubmission();

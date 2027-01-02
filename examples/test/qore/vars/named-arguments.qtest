@@ -1510,7 +1510,8 @@ public class NamedArgumentsTest inherits QUnit::Test {
             "h1.submitRequestSse(method: \"GET\", path: \"/events\", headers: NOTHING, body: NOTHING, "
             "queue: queue, max_streams: 1, notifier: notifier); "
             "h1.cancelStream(stream_id: 1); "
-            "h1.installSseState(stream_id: 1, queue: queue, notifier: notifier, initial_body: NOTHING); }",
+            "h1.installSseState(stream_id: 1, queue: queue, notifier: notifier, initial_body: NOTHING, "
+                "max_event_size: 0); }",
             "http1-client-poll-operation-base-named");
         Program p4(PO_NEW_STYLE);
         p4.parse("sub http2_client_poll_operation_base_named(Socket socket, "
@@ -1534,7 +1535,8 @@ public class NamedArgumentsTest inherits QUnit::Test {
             "h2c.sendStreamData(stream_id: 1, data: \"chunk\", end_stream: False); "
             "h2c.registerStreamQueue(stream_id: 1, queue: queue, notifier: notifier); "
             "h2c.installFrameState(stream_id: 1, message_queue: queue); "
-            "h2c.installSseState(stream_id: 1, queue: queue, notifier: notifier, initial_body: NOTHING); }",
+            "h2c.installSseState(stream_id: 1, queue: queue, notifier: notifier, initial_body: NOTHING, "
+                "max_event_size: 0); }",
             "http2-client-poll-operation-base-named");
         Program p5(PO_NEW_STYLE);
         p5.parse("sub http3_client_poll_operation_base_named(Socket socket, "
@@ -1550,13 +1552,14 @@ public class NamedArgumentsTest inherits QUnit::Test {
             "h3.registerStreamWithPromiseAndNotifier(stream_id: 1, promise: promise, notifier: notifier); "
             "h3.registerStreamWithChannel(stream_id: 1, channel: channel, notifier: NOTHING, "
             "sse_install_eligible: False); "
-            "h3.registerStreamWithQueue(stream_id: 1, queue: queue, notifier: notifier); "
+            "h3.registerStreamWithQueue(stream_id: 1, queue: queue, notifier: notifier, max_event_size: 0); "
             "h3.cancelStream(stream_id: 1); "
             "h3.waitStreamCapacity(timeout_ms: 10); "
             "h3.setSubmitError(error_code: \"HTTP3-ERROR\", description: \"failure\", ssl_alert: 116); "
             "h3.registerStreamNotify(stream_id: 1); "
             "h3.installFrameState(stream_id: 1, message_queue: queue); "
-            "h3.installSseState(stream_id: 1, queue: queue, notifier: notifier, initial_body: NOTHING); }",
+            "h3.installSseState(stream_id: 1, queue: queue, notifier: notifier, initial_body: NOTHING, "
+                "max_event_size: 0); }",
             "http3-client-poll-operation-base-named");
         Program p6(PO_NEW_STYLE);
         p6.parse("sub http3_server_poll_operation_named(Socket socket, object controller, "

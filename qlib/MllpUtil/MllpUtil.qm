@@ -25,7 +25,7 @@
 %requires qore >= 3.0
 
 %requires Hl7v2Util
-%requires(reexport) ConnectionProvider >= 3.42
+%requires(reexport) ConnectionProvider >= 3.43
 
 %modern
 
@@ -136,6 +136,8 @@ listener.start(*string sub (string msg) {
       replaces them when a file is read, not when the connection is created; sandboxed code that the connection is lent
       to can use such a location only with the host's permission (see
       @ref util_env_subst_grants "the permission")
+    - the clients of an \c mllp connection have at most the \c max_frame_size limit that the connection's creator gave
+      (<a href="https://github.com/qoretechnologies/qore/issues/10305">issue 10305</a>)
 
     @par MllpUtil 1.4
     - the threads of a @ref MllpUtil::MllpListener "MllpListener" give up the listener before they report their end, so

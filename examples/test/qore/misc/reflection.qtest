@@ -1415,10 +1415,10 @@ class ReflectionTest inherits QUnit::Test {
         assertNamedClassMethodVariantCount("Http1ClientPollOperationBase", "setTrailers",
             ("trailers", "stream_id"));
         assertNamedClassMethodVariantCount("Http1ClientPollOperationBase", "submitRequestSse",
-            ("method", "path", "headers", "body", "queue", "max_streams", "notifier"));
+            ("method", "path", "headers", "body", "queue", "max_streams", "notifier", "max_event_size"));
         assertNamedClassMethodVariantCount("Http1ClientPollOperationBase", "cancelStream", ("stream_id",));
         assertNamedClassMethodVariantCount("Http1ClientPollOperationBase", "installSseState",
-            ("stream_id", "queue", "notifier", "initial_body"));
+            ("stream_id", "queue", "notifier", "initial_body", "max_event_size"));
         assertNamedConstructorVariantCount("Http2ClientPollOperationBase",
             ("socket", "connect_target", "target_host", "target_port", "ssl_required", "proxy_tunnel",
                 "connection", "proxy_ssl"));
@@ -1434,7 +1434,7 @@ class ReflectionTest inherits QUnit::Test {
             ("method", "path", "headers", "body", "channel", "max_streams", "streaming", "notifier",
                 "sse_install_eligible"));
         assertNamedClassMethodVariantCount("Http2ClientPollOperationBase", "submitRequestSse",
-            ("method", "path", "headers", "body", "queue", "max_streams", "notifier"));
+            ("method", "path", "headers", "body", "queue", "max_streams", "notifier", "max_event_size"));
         assertNamedClassMethodVariantCount("Http2ClientPollOperationBase", "cancelStream", ("stream_id",));
         assertNamedClassMethodVariantCount("Http2ClientPollOperationBase", "sendStreamData",
             ("stream_id", "data", "end_stream"));
@@ -1443,7 +1443,7 @@ class ReflectionTest inherits QUnit::Test {
         assertNamedClassMethodVariantCount("Http2ClientPollOperationBase", "installFrameState",
             ("stream_id", "message_queue", "initial_body", "max_message_size"));
         assertNamedClassMethodVariantCount("Http2ClientPollOperationBase", "installSseState",
-            ("stream_id", "queue", "notifier", "initial_body"));
+            ("stream_id", "queue", "notifier", "initial_body", "max_event_size"));
         assertNamedConstructorVariantCount("Http3ClientPollOperationBase",
             ("socket", "host", "port", "connection", "family", "connect_timeout", "avoid_families"));
         assertNamedClassMethodVariantCount("Http3ClientPollOperationBase", "setQuicStreamLimit",
@@ -1460,7 +1460,7 @@ class ReflectionTest inherits QUnit::Test {
         assertNamedClassMethodVariantCount("Http3ClientPollOperationBase", "registerStreamWithChannel",
             ("stream_id", "channel", "notifier", "sse_install_eligible"));
         assertNamedClassMethodVariantCount("Http3ClientPollOperationBase", "registerStreamWithQueue",
-            ("stream_id", "queue", "notifier"));
+            ("stream_id", "queue", "notifier", "max_event_size"));
         assertNamedClassMethodVariantCount("Http3ClientPollOperationBase", "cancelStream", ("stream_id",));
         assertNamedClassMethodVariantCount("Http3ClientPollOperationBase", "waitStreamCapacity",
             ("timeout_ms",));
@@ -1471,9 +1471,9 @@ class ReflectionTest inherits QUnit::Test {
         assertNamedClassMethodVariantCount("Http3ClientPollOperationBase", "installFrameState",
             ("stream_id", "message_queue", "initial_body", "max_message_size"));
         assertNamedClassMethodVariantCount("Http3ClientPollOperationBase", "installSseState",
-            ("stream_id", "queue", "notifier", "initial_body"));
+            ("stream_id", "queue", "notifier", "initial_body", "max_event_size"));
         assertNamedConstructorVariantCount("Http3ServerPollOperation",
-            ("socket", "drain_timeout", "headers_only", "max_request_body_size"));
+            ("socket", "drain_timeout", "headers_only", "max_request_body_size", "max_connections"));
         assertNamedClassMethodVariantCount("Http3ServerPollOperation", "startSendResponse",
             ("status_code", "headers", "body"));
         assertNamedClassMethodVariantCount("Http3ServerPollOperation", "startSendStreamingResponse",

@@ -131,6 +131,9 @@ printf("state: %y\n", st.state);
       replaces them when a file is read, not when the connection is created; sandboxed code that the connection is lent
       to can use such a location only with the host's permission (see
       @ref util_env_subst_grants "the permission")
+    - added @ref AgUi::AgUiHttpAgent::limitMaxResponseBodySize() "AgUiHttpAgent::limitMaxResponseBodySize()" and
+      @ref AgUi::AgUiHttpAgent::getMaxResponseBodySizeLimit() "AgUiHttpAgent::getMaxResponseBodySizeLimit()"
+      (<a href="https://github.com/qoretechnologies/qore/issues/10305">issue 10305</a>)
 
     @subsection agui_1_7 AgUi 1.7
     - events of the server are read with at most 224 nesting levels, as \c json_peer_parse_options() of the json

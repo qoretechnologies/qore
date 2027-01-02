@@ -148,6 +148,9 @@ class HttpClientResponseLimitTest inherits QUnit::Test {
         RawResponseServer raw;
         string raw_url;
 
+        # the client whose limit the raw server lowers while it answers a request
+        *HTTPClient lowered;
+
         # a decompression bomb served by the raw server
         binary bomb;
 
@@ -161,6 +164,8 @@ class HttpClientResponseLimitTest inherits QUnit::Test {
 
     constructor() : Test("HttpClientResponseLimitTest", "1.0") {
         addTestCase("options", \optionTest());
+        addTestCase("limit of the maximum", \limitTest());
+        addTestCase("limit lowered during a request", \lowerDuringRequestTest());
         addTestCase("Content-Length body", \contentLengthTest());
         addTestCase("chunked body", \chunkedTest());
         addTestCase("body read until close", \closeDelimitedTest());
@@ -279,6 +284,11 @@ class HttpClientResponseLimitTest inherits QUnit::Test {
         string arg = parts[2] ?? "";
         switch (kind) {
             case "length": return lengthResponse(makeBody(arg.toInt()));
+            # lowers the limit of the client below the size of the body first: /lower/<size>/<kind>
+            case "lower": {
+                lowered.limitMaxResponseBodySize(arg.toInt() - 1);
+                return respond(sprintf("/%s/%s", parts[3], arg));
+            }
             case "chunked": return chunkedResponse(makeBody(arg.toInt()));
             case "close": return closeResponse(makeBody(arg.toInt()));
             case "bomb": return lengthResponse(bomb, MimeTypeOctetStream, "gzip");
@@ -354,6 +364,83 @@ class HttpClientResponseLimitTest inherits QUnit::Test {
         hc.setMaxResponseBodySize(Limit);
         assertTooLarge(hc, "/length/" + (Limit + 1), "declared by Content-Length");
         assertEq(Limit, hc.get("/length/" + Limit).size());
+    }
+
+    #! A request keeps the maximum that it started with, the next one has the lower one (qore#10305)
+    lowerDuringRequestTest() {
+        on_exit remove lowered;
+        foreach string kind in ("length", "chunked", "close", "gzip") {
+            lowered = getClient(Limit * 2);
+            assertEq(makeBody(Limit), lowered.get(sprintf("/lower/%d/%s", Limit, kind)), kind);
+            assertEq(Limit - 1, lowered.getMaxResponseBodySizeLimit(), kind);
+            assertEq(Limit - 1, lowered.getMaxResponseBodySize(), kind);
+            assertTooLarge(lowered, sprintf("/%s/%d", kind, Limit), sprintf("\\b%d bytes", Limit - 1));
+        }
+    }
+
+    #! The limit of the maximum response body size is only lowered, and no setting goes over it (qore#10305)
+    limitTest() {
+        HTTPClient hc({"url": raw_url});
+        assertEq(0, hc.getMaxResponseBodySizeLimit());
+        assertFalse(hc.getHttpConfig().hasKey("max_response_body_size_limit"));
+        int event_size = hc.getMaxSseEventSize();
+        assertGt(Limit, event_size);
+
+        # a client without a maximum gets the limit as its maximum, also when it is connected
+        assertEq(makeBody(Limit * 2), hc.get("/length/" + (Limit * 2)));
+        hc.limitMaxResponseBodySize(Limit);
+        assertEq(Limit, hc.getMaxResponseBodySizeLimit());
+        assertEq(Limit, hc.getMaxResponseBodySize());
+        assertEq(Limit, hc.getMaxSseEventSize());
+        assertTooLarge(hc, "/length/" + (Limit + 1), "declared by Content-Length");
+        assertEq(makeBody(Limit), hc.get("/length/" + Limit));
+
+        # neither a higher maximum, nor none, nor a higher limit raises it
+        foreach int size in ((Limit + 1, 0, MAXINT)) {
+            hc.setMaxResponseBodySize(size);
+            assertEq(Limit, hc.getMaxResponseBodySize(), size.toString());
+            assertTooLarge(hc, "/chunked/" + (Limit + 1), "received with chunked transfer encoding");
+        }
+        hc.limitMaxResponseBodySize(Limit * 2);
+        assertEq(Limit, hc.getMaxResponseBodySizeLimit());
+        assertEq(Limit, hc.getMaxResponseBodySize());
+
+        # a lower maximum is used, and goes back to the limit at most
+        hc.setMaxResponseBodySize(10);
+        assertEq(10, hc.getMaxResponseBodySize());
+        assertTooLarge(hc, "/length/11", "declared by Content-Length");
+        hc.limitMaxResponseBodySize(Limit - 1);
+        assertEq(10, hc.getMaxResponseBodySize());
+        hc.setMaxResponseBodySize(Limit);
+        assertEq(Limit - 1, hc.getMaxResponseBodySize());
+
+        # a limit must be positive
+        foreach int limit in ((0, -1)) {
+            assertThrows("HTTP-CLIENT-OPTION-ERROR", \hc.limitMaxResponseBodySize(), limit);
+            assertThrows("HTTP-CLIENT-OPTION-ERROR", sub () {
+                new HTTPClient({"max_response_body_size_limit": limit});
+            });
+        }
+        assertEq(Limit - 1, hc.getMaxResponseBodySizeLimit());
+
+        # the options in either order of the values; a client made from the configuration or from the serialized
+        # client has the limit too
+        foreach hash<auto> i in (
+            {"opts": {}, "max": Limit},
+            {"opts": {"max_response_body_size": 0}, "max": Limit},
+            {"opts": {"max_response_body_size": Limit * 2}, "max": Limit},
+            {"opts": {"max_response_body_size": 10}, "max": 10},
+        ) {
+            hc = new HTTPClient({"url": raw_url, "max_response_body_size_limit": Limit} + i.opts);
+            foreach HTTPClient client in (hc, new HTTPClient(hc.getHttpConfig()),
+                    cast<HTTPClient>(Serializable::deserialize(hc.serialize()))) {
+                assertEq(i.max, client.getMaxResponseBodySize(), sprintf("%y", i.opts));
+                assertEq(Limit, client.getMaxResponseBodySizeLimit(), sprintf("%y", i.opts));
+                client.setMaxResponseBodySize(0);
+                assertEq(Limit, client.getMaxResponseBodySize(), sprintf("%y", i.opts));
+                assertTooLarge(client, "/length/" + (Limit + 1), "declared by Content-Length");
+            }
+        }
     }
 
     contentLengthTest() {
@@ -527,6 +614,15 @@ class HttpClientResponseLimitTest inherits QUnit::Test {
         assertEq(Limit * 2, readEvents(getClient(), "/sse-big/" + (Limit * 2), 1, -1)[0].size());
         assertThrows("SSE-EVENT-TOO-LARGE", "maximum event size of 100 bytes", \readEvents(),
             (getClient(0), "/sse-big/" + Limit, 1, 100));
+        # but not over the limit that the client keeps (qore#10305)
+        foreach int size in ((0, -1, MININT, Limit * 4)) {
+            HTTPClient limited = getClient(0);
+            limited.limitMaxResponseBodySize(Limit);
+            assertThrows("SSE-EVENT-TOO-LARGE", "maximum event size of " + Limit + " bytes", \readEvents(),
+                (limited, "/sse-big/" + (Limit * 2), 1, size), sprintf("%d", size));
+            assertThrows("SSE-EVENT-TOO-LARGE", "maximum event size of 100 bytes", \readEvents(),
+                (limited, "/sse-big/" + Limit, 1, 100), "a lower size");
+        }
         # without a limit on the client, the default limit is 128 MiB
         assertEq(128 * 1024 * 1024, getClient(0).getMaxSseEventSize());
         assertEq(Limit, getClient().getMaxSseEventSize());

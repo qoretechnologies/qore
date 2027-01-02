@@ -38,7 +38,7 @@
 %modern
 
 module DataStreamClient {
-    version = "1.27";
+    version = "1.28";
     desc = "user module implementing client support for the DataStream protocol: YAML-encoded HTTP chunked transfers "
         "where each chunk is a unique data entity";
     author = "David Nichols <david@qore.org>";
@@ -226,6 +226,10 @@ client.setMaxMessageSize(8 * 1024 * 1024);  # 8 MB
     it answers the request with the error instead, which is raised as any other error response, without parts.
 
     @section datastreamclientrelnotes Release Notes
+
+    @subsection datastreamclient_v1_28 DataStreamClient v1.28
+    - added @ref DataStreamClient::DataStreamClient::limitMaxMessageSize(), which sets the highest maximum message
+      size that the client uses (<a href="https://github.com/qoretechnologies/qore/issues/10305">issue 10305</a>)
 
     @subsection datastreamclient_v1_27 DataStreamClient v1.27
     - an authentication challenge that the client answers is not reported as the response to a request if the next
@@ -546,7 +550,54 @@ DataStreamClient ds({"url": "http://localhost:8001/rest"});
         @since DataStreamClient 1.5
     */
     setMaxMessageSize(int size) {
-        m_max_message_size = size;
+        AutoLock al(message_size_lock);
+        m_max_message_size = limitMessageSize(size);
+    }
+
+    #! Lowers the highest maximum message size for Connect mode, and the current one to it
+    /** After this call, @ref setMaxMessageSize() with a higher value, or with 0 (no limit), sets the limit given here.
+        A limit is only ever lowered: a call with a higher value than the current limit changes nothing, and there is
+        no way to raise or remove a limit.  It applies to the calls that are made after this one.
+
+        The code that made a client can use this to keep its bound when it gives the client to other code.  Every code
+        that has the client can lower the limit, for all users of the client.
+
+        @param limit the limit in bytes, which must be positive
+
+        @par Example
+        @code{.py}
+# messages of at most 1 MiB, whatever is set later
+client.limitMaxMessageSize(1024 * 1024);
+        @endcode
+
+        @throw DATASTREAM-CLIENT-ERROR \a limit is not positive
+
+        @see @ref getMaxMessageSizeLimit()
+
+        @since DataStreamClient 1.28
+    */
+    limitMaxMessageSize(int limit) {
+        if (limit <= 0) {
+            throw "DATASTREAM-CLIENT-ERROR", sprintf("the limit of the maximum message size must be positive (value "
+                "passed: %d)", limit);
+        }
+        AutoLock al(message_size_lock);
+        message_size_limit = message_size_limit ? min(limit, message_size_limit) : limit;
+        m_max_message_size = limitMessageSize(m_max_message_size);
+    }
+
+    #! Returns the highest maximum message size for Connect mode; 0 means any
+    /** @return the limit set with @ref limitMaxMessageSize(), or 0
+
+        @since DataStreamClient 1.28
+    */
+    int getMaxMessageSizeLimit() {
+        return message_size_limit;
+    }
+
+    #! Returns a maximum message size, lowered to the limit if there is one
+    private:internal int limitMessageSize(int size) {
+        return message_size_limit && (size <= 0 || size > message_size_limit) ? message_size_limit : size;
     }
 
     #! Get the maximum message size for Connect mode
@@ -591,6 +642,12 @@ DataStreamClient ds({"url": "http://localhost:8001/rest"});
         /** @since DataStreamClient 1.5
         */
         int m_max_message_size = CONNECT_DEFAULT_MAX_MESSAGE_SIZE;
+
+        #! The highest value of @ref m_max_message_size; 0 means any (qore#10305)
+        int message_size_limit = 0;
+
+        #! Protects the changes of @ref m_max_message_size and @ref message_size_limit
+        Mutex message_size_lock();
     }
 
 

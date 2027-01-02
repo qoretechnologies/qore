@@ -31,7 +31,7 @@
 # enable all warnings
 
 %requires(reexport) DataProvider >= 3.76
-%requires(reexport) RestClientIo >= 1.44
+%requires(reexport) RestClientIo >= 1.48
 %requires RestClient >= 2.58
 %requires json
 %requires Logger >= 1.12
@@ -42,7 +42,7 @@
 module EmpathicBuildingDataProvider {
     # the module registers process-wide functionality (data provider factories, types, apps or callbacks)
     domains = "PROCESS_CONTROL";
-    version = "1.17";
+    version = "1.18";
     desc = "user module providing a data provider API for Haltian EmpathicBuilding services";
     author = "David Nichols <david@qore.org>";
     url = "http://qore.org";
@@ -192,6 +192,11 @@ module EmpathicBuildingDataProvider {
     @endverbatim
 
     @section empathicbuildingdataprovider_relnotes Release Notes
+
+    @subsection empathicbuildingdataprovider_v1_18 EmpathicBuildingDataProvider v1.18
+    - the limit of a connection or a client for the size of response bodies also applies to the login of
+      @ref EmpathicBuildingDataProvider::EmpathicBuildingRestClientIo "EmpathicBuildingRestClientIo"
+      (<a href="https://github.com/qoretechnologies/qore/issues/10305">issue 10305</a>)
 
     @subsection empathicbuildingdataprovider_v1_17 EmpathicBuildingDataProvider v1.17
     - an empty or blank \c token value of a login response does not replace its \c access_token, and a response with

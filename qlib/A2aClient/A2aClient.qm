@@ -37,7 +37,7 @@
 %modern
 
 module A2aClient {
-    version = "1.12";
+    version = "1.13";
     desc = "A2aClient module for connecting to A2A agents";
     author = "David Nichols <david@qore.org>";
     url = "http://qore.org";
@@ -131,6 +131,11 @@ module A2aClient {
     @endcode
 
     @section A2aClient_relnotes A2aClient Release Notes
+
+    @subsection A2aClient_1_13 A2aClient v1.13
+    - added @ref A2aClient::A2aClient::limitMaxResponseBodySize() "A2aClient::limitMaxResponseBodySize()" and
+      @ref A2aClient::A2aClient::getMaxResponseBodySizeLimit() "A2aClient::getMaxResponseBodySizeLimit()"
+      (<a href="https://github.com/qoretechnologies/qore/issues/10305">issue 10305</a>)
 
     @subsection A2aClient_1_12 A2aClient v1.12
     - @ref A2aClient::a2aVerifyAgentCard() "a2aVerifyAgentCard()" has the option \c algorithms with the signature

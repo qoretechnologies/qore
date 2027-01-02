@@ -655,7 +655,10 @@ private:
             ExceptionSink* xsink);
 
     //! checks the name against the file-system policy of each of the charge's policy managers (qore#7566)
-    /** @return 0 for OK, -1 if an exception was raised
+    /** An error that is no refusal, such as a cancellation during the check, is raised with its own code and with the
+        text for a path that the policy does not permit.
+
+        @return 0 for OK, -1 if an exception was raised
     */
     DLLLOCAL static int checkPolicyManagers(const char* name, const SandboxTzCharge& charge, ExceptionSink* xsink);
 

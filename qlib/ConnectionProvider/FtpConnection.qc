@@ -318,6 +318,9 @@ public class FtpConnection inherits AbstractConnectionWithInfo {
         hash<auto> opts = getSubtypeOptions(subtype_info{subtype},
             constructor_options - SubtypeTargetOptions - ("ssl_verify_cert", "max_response_body_size")
                 - HttpConnection::ProtocolTrustOptionNames) + {"url": url};
+        # the subtype makes a client of its own: with the limit of the connection's creator, also if the connection has
+        # no value (qore#10305)
+        opts = limitClientOptions(opts, True);
         # only the connection gives the file, so the host's permission for a reference in its location holds here
         *EnvReferenceGrant env_grant = has_env_permission
             ? grantEnvReferencesInModule(new ConnectionModuleKey())
@@ -381,9 +384,12 @@ public class FtpConnection inherits AbstractConnectionWithInfo {
         }
 
         # the limit of the data received is the connection's (qore#10296): a caller can repeat it, but not set another
-        # one; no limit is the same as 0
+        # one; no limit is the same as 0; the value of the caller was lowered to the limit of the connection's creator,
+        # if any, and so it is compared with the connection's lowered value (qore#10305)
         auto mv = constructor_options.max_response_body_size;
-        if (exists mv && (mv.typeCode() != NT_INT || mv != (ropts.max_response_body_size ?? 0))) {
+        if (exists mv && (mv.typeCode() != NT_INT || mv != limitClientOptions({
+            "max_response_body_size": ropts.max_response_body_size ?? 0,
+        }).max_response_body_size)) {
             throw "DATA-PROVIDER-ERROR", sprintf("ftp connection %y: the %y data provider uses the "
                 "\"max_response_body_size\" option of the connection; an option of the data provider cannot set another "
                 "limit; use a connection with that setting instead", name, subtype);
