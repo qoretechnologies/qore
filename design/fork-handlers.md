@@ -107,6 +107,8 @@ cannot deadlock with a thread that keeps to the order.
 | 1080 | the registry of the sandbox managers that untrusted code created (`sandbox_untrusted_creators`), taken when a manager is destroyed, which can be under any lock above | ACQUIRE | — |
 | 1085 | the registry of the cancel callbacks that are registered at the sandboxes of enclosing calls (`sandbox_enclosing_cancel_callbacks`), taken when a driver starts or ends an operation that an interrupt cancels | ACQUIRE | — |
 | 1090 | the process-end callbacks of the modules (`process_end_callbacks`, `qore_register_process_end_callback()`), which every process takes when it ends, also a child; a module can deregister a callback with any lock of its own held, also one at the rank of the leaf locks; no callback is called while it is held | ACQUIRE | — |
+| 1095 | the table of the type accounts of the isolation domains (`QoreTypeAccountTable` in `lib/QoreSandboxManager.cpp`), taken when the account of a sandbox with an isolation domain is needed for the first time, by the construction of a Program in the sandbox's code, for example | ACQUIRE | — |
+| 1097 | the 64 locks of what poll operations give to other threads (`poll_output`, `QorePollOutputLocker`): held while an output is exchanged or referenced, with the lock of a socket or of an operation held | ACQUIRE | — |
 | 1100 | LLVM target initialization (`qore_llvm_initialize_targets()`): held while LLVM registers its targets, once per process | ACQUIRE | — |
 | 1500 | environment (`SystemEnvironment`) | ACQUIRE | the secret key of the keyed hashes (1600), debug output, allocation tracking |
 | 1550 | the close-on-exec window of the pipes (`qore_cloexec_window` in `lib/QoreFile.cpp`, qore#8595): a POSIX read-write lock held shared only between `pipe()` and the `fcntl()` calls that make the ends close-on-exec where the running system has no `pipe2()` (macOS before 27), exclusively by the prepare handler and by the library's own `posix_spawn()` and `exec()` calls (`QoreCloexecWindowSpawnHelper`, after the environment lock); see "The close-on-exec window of pipes" | ACQUIRE (exclusive) | — |
@@ -127,7 +129,8 @@ acquire (see "The environment" below).
 
 The striped leaf lock arrays (the 64 constant value locks, the 64 class data locks, the 64 opaque target shard locks
 and the 64 stripe locks of the records of Programs, and the 16 locks of the table of the objects that builtin methods
-pin while they store values) and the 128 stripe locks of the poll operations are acquired like other locks, except with
+pin while they store values), the 128 stripe locks of the poll operations and the 64 locks of their outputs are
+acquired like other locks, except with
 ThreadSanitizer:
 its deadlock detector handles at most 128 locks held by one thread, which the stripes alone would exceed, so TSan
 builds only initialize them again in the child (`QFLM_STRIPED`). The child handler of the stripes of the records of
@@ -470,6 +473,11 @@ allows it. The object of this kind that every child uses when it ends is created
   call at once.  A function-local static stays right where only a thread that is not copied reaches it, and where its
   first use is before any other thread exists.
 
+State that belongs to one process and is told apart when it is used, not in a fork handler, records a
+`QoreProcessIdentity`: the process ID with the fork generation. The ID alone is not enough, as a child in a PID
+namespace of its own can have the ID of its parent. The process-end callbacks, the network leases of a sandbox
+manager and the builder of a `LazySharedValue` or of a key of a `LazySharedMap` use it.
+
 Results that are made once for one object are too many to register each lock (`QoreRetryableOnce.h`):
 
 - `QoreRetryableOnce` (the lowering of a function or of top-level code to IR, the modules that a builtin hashdecl
@@ -692,9 +700,40 @@ Besides the locks:
   - A `Queue` has lost its values, its error and its hooks: every use raises `QUEUE-ERROR`, and `Queue::clearError()`
     makes it an empty queue that can be used.  Its memory stays allocated.
 
+  A `Channel` (`QoreChannel::lck`) is treated as a `Queue`, with the guard `QoreChannel::Locker` and
+  `QoreChannel::renew()`.  Without a thread inside, the buffered values, the closed state and the hook stay, and:
+
+  - The value in the slot of an unbuffered channel is that of a sender that does not exist in the child, so the slot is
+    empty there; the value is released with the channel, as its destructor can run any code.
+  - The waiters that calls of `channel_select()` registered are dropped without being touched, as a vanished thread can
+    hold a waiter's own lock.  A call can itself run code that calls `fork()`: the check of a value for a registered
+    channel, and the end of the call, release values, whose destructors run.  Such a call registers a new waiter in the
+    child before it waits again.
+
+  For the same reason `QoreChannel::runCheckLocked()` and the wait of a `Queue` for room call `enter()` before they take
+  the lock again after the check.
+
+  With a thread inside, the channel has no `clearError()` that would open it again: it stays closed, with an error
+  (`CHANNEL-ERROR`), and its old memory stays allocated.  `isClosed()` is true, `trySend()` and `tryRecv()` give nothing,
+  `close()` and the deletion raise nothing, and a `channel_select()` skips its cases.
+
+  The accounting of the data of streamed responses and messages (`HttpStreamConsumeHook`, `HttpStreamAdvanceBudget`,
+  `QueueItemConsumeHook`, `Http1RecvBackpressure`), which such a channel or queue calls when a value is taken, is that
+  of the parent's connection, which the parent goes on reading.  Each of these objects notes the fork generation in
+  which it was made, and in another process its functions return before they take its mutex
+  (`HttpStreamAccountingProcess`), and so before the session is credited with its own lock
+  (`Http2Session::creditConsumedStreamData()`, `QuicSession::creditConsumedStreamData()`).  A stream of the child that
+  delivers to an inherited queue gets a hook of the child (`qore_queue_private::getItemConsumeHook()`).  The budget of
+  the WebSocket messages in progress is kept by the session: an inherited server session makes a new one for the first
+  new WebSocket stream of the child, as the old one grants nothing there.  The streams that were in progress at the
+  `fork()` get no credit in the child.
+  `examples/test/qore/classes/Socket/fork-inherited-websocket.qtest` opens such streams on inherited sessions.
+
   The generation is written last, so that another thread of the child that finds it current uses a finished object.
   `examples/test/qore/threads/lock-internal-fork.qtest` forks while another thread is inside each kind of object, with
   and without a change in progress (`dbg_call_while_internal_lock_held()`, debug builds).
+  `examples/test/qore/threads/channel-fork.qtest` uses inherited channels and a streamed response in a child, whose
+  other threads wait at the fork.
 - **Condition variables** (`QoreCondition`): the copy of a condition variable that threads waited on counts them, and a
   wake-up in the child could be given to one of them (or its destruction could wait for them); it is initialized again
   at its first use in the child.
@@ -845,10 +884,19 @@ a `ThreadPool`, a callback worker and the main thread fork.
   the internal lock of a socket, namespaces.  A child that uses an object whose lock was held then waits
   forever, as before.  The locks of the DBI objects are the exception, and a `Mutex`, an `RWLock`, a `Gate` and the
   gates of synchronized code report it (see "What the child repairs").
-- The internal mutexes of `Counter`, `Channel`, `Semaphore`, `WaitGroup`, `Future` and `LazySharedValue`, which a
+- The internal mutexes of `Counter`, `Semaphore`, `WaitGroup`, `Future` and `LazySharedValue`, which a
   thread holds for a few instructions: a child that uses such an object waits for ever if a thread of the parent was
   inside it.  `Counter` also counts the threads of the parent that waited for it when it is deleted.
-- The values of a `Queue` that another thread was using (see "What the child repairs"): `Queue::size()` and
+- The internal mutexes of the HTTP/2 and HTTP/3 sessions, which the paths of the sessions' own data take: a child that
+  uses a connection of the parent waits for ever if a thread of the parent was inside it.  Taking a value that was
+  already delivered does not take them.
+- The two mutexes of the waits for a read pass of an HTTP client connection: `HttpClientReadPassWaiters::m`, one for
+  each connection, and `HttpClientReadPassWaiter::m`, one for each wait.
+- A `fork()` while the wait for the data of an HTTP response (`HttpClientProgressWait`) has released the channel's lock
+  for a moment: the wait takes the lock again without `enter()`.  The thread runs no Qore code then, unless it releases
+  the last reference to the socket or to the asynchronous I/O controller, which is possible only while another thread
+  ends that object at the same moment.
+- The values of a `Queue` or `Channel` that another thread was using (see "What the child repairs"): `Queue::size()` and
   `Queue::empty()` take no lock, so before the first other use they give what they gave in the parent, and after it say
   that the queue is empty, without an error.  The library's own events (sockets, files, asynchronous I/O) that are given
   to such a queue are dropped without an error.

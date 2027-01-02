@@ -736,8 +736,8 @@
           "message": "ドメイン"
         },
         "app.QXBvbGxv.action.c2VhcmNoLWFjY291bnRz.option.ZG9tYWlu.short_desc": {
-          "source": "Filter by domain",
-          "message": "ドメインで絞り込み"
+          "source": "Ignored because Apollo account search has no domain filter",
+          "message": "Apollo のアカウント検索にはドメインフィルターがないため無視されます"
         },
         "app.QXBvbGxv.action.c2VhcmNoLWFjY291bnRz.option.bGltaXQ.display_name": {
           "source": "Limit",
@@ -1092,12 +1092,24 @@
           "message": "ドメイン"
         },
         "app.QXBvbGxv.action.YnVsay1lbnJpY2gtb3JnYW5pemF0aW9ucw.option.ZG9tYWlucw.short_desc": {
-          "source": "List of domains to enrich",
-          "message": "エンリッチするドメインのリスト"
+          "source": "List of organization domains",
+          "message": "組織ドメインのリスト"
         },
         "app.QXBvbGxv.action.YnVsay1lbnJpY2gtb3JnYW5pemF0aW9ucw.option.ZG9tYWlucw.desc": {
-          "source": "List of organization domains to enrich",
-          "message": "エンリッチする組織ドメインのリスト"
+          "source": "One to ten domains to enrich. Supply domains or details.",
+          "message": "エンリッチする 1 から 10 件のドメイン。domains または details を指定してください。"
+        },
+        "app.QXBvbGxv.action.YnVsay1lbnJpY2gtb3JnYW5pemF0aW9ucw.option.ZGV0YWlscw.display_name": {
+          "source": "Organization details",
+          "message": "組織の詳細"
+        },
+        "app.QXBvbGxv.action.YnVsay1lbnJpY2gtb3JnYW5pemF0aW9ucw.option.ZGV0YWlscw.short_desc": {
+          "source": "One to ten organizations to enrich",
+          "message": "エンリッチする 1 から 10 件の組織"
+        },
+        "app.QXBvbGxv.action.YnVsay1lbnJpY2gtb3JnYW5pemF0aW9ucw.option.ZGV0YWlscw.desc": {
+          "source": "Use domain, linkedin_url, name, or website. Details take precedence over domains.",
+          "message": "domain、linkedin_url、name、または website を使用してください。details は domains より優先されます。"
         },
         "app.QXBvbGxv.action.c2VhcmNoLXBlb3BsZQ.display_name": {
           "source": "Search people",

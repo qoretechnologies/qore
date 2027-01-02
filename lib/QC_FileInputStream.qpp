@@ -41,7 +41,7 @@ static void FILEINPUTSTREAM_system_constructor(QoreObject* self, int fd, va_list
 /** @par Example: FileInputStream basic usage
     @code{.py}
     FileInputStream fis("file.ext");
-    binary *b;
+    *binary b;
     while (b = fis.read(100)) {
         printf("read %s\n", make_hex_string(b));
     }
@@ -152,6 +152,15 @@ int FileInputStream::peek() {
     @return @ref True
 
     @since %Qore 3.0
+
+    The example reads @c sample.bin, a regular file containing the ASCII text @c AB.
+
+    @code{.py}
+    FileInputStream input("sample.bin");
+    if (input.supportsNonBlockingIo()) {
+        *binary first = input.readNonBlock(1);
+    }
+    @endcode
 */
 bool FileInputStream::supportsNonBlockingIo() [flags=CONSTANT] {
     return true;
@@ -162,6 +171,13 @@ bool FileInputStream::supportsNonBlockingIo() [flags=CONSTANT] {
     @return the file descriptor
 
     @since %Qore 3.0
+
+    The example reads @c sample.bin, a regular file containing the ASCII text @c AB.
+
+    @code{.py}
+    FileInputStream input("sample.bin");
+    int fd = input.getPollableDescriptor();  # use the descriptor while the file is open
+    @endcode
 */
 int FileInputStream::getPollableDescriptor() [flags=CONSTANT] {
     return is->getPollableDescriptor();
@@ -178,6 +194,13 @@ int FileInputStream::getPollableDescriptor() [flags=CONSTANT] {
     @throw STREAM-THREAD-ERROR this exception is thrown if this method is called from any thread other than the thread that created the object
 
     @since %Qore 3.0
+
+    The example reads @c sample.bin, a regular file containing the ASCII text @c AB.
+
+    @code{.py}
+    FileInputStream input("sample.bin");
+    *binary first = input.readNonBlock(1);  # <41>
+    @endcode
 */
 *binary FileInputStream::readNonBlock(int limit) [flags=NAMED_ARGS] {
     return is->readNonBlockHelper(limit, xsink);
@@ -199,6 +222,13 @@ int FileInputStream::getPollableDescriptor() [flags=CONSTANT] {
     @throw PROGRAM-INTERRUPTED the thread's Program was interrupted during the wait
 
     @since %Qore 3.0
+
+    The example reads @c sample.bin, a regular file containing the ASCII text @c AB.
+
+    @code{.py}
+    FileInputStream input("sample.bin");
+    *binary first = input.readWithTimeout(1, 100);  # <41>
+    @endcode
 */
 *binary FileInputStream::readWithTimeout(int limit, int timeout_ms) [flags=NAMED_ARGS] {
     return is->readWithTimeoutHelper(limit, timeout_ms, xsink);

@@ -46,6 +46,13 @@
     without another build, as for a @ref Qore::Thread::LazySharedValue "LazySharedValue".  The creator can also limit
     the number of entries.
 
+    A LazySharedMap created without a \c max_size limit keeps its builder (and any values that the builder captures)
+    until the map is destroyed, because new keys can still be built on demand; a map with a positive \c max_size
+    releases its builder outside the internal lock once all \c max_size entries have been built (if a destructor of a
+    captured value raises an exception during that release, that exception is raised to the caller of that get() call
+    while the built value remains published for subsequent callers).  The garbage collector's cycle scanner follows
+    both the builder and all published values so reference cycles through the map are collected.
+
     @note see @ref Qore::Thread::LazySharedValue "LazySharedValue" for the two modes of the object (process-shared and
     private), the rules of the builder, the value (also the limits of its check: each value of a process-shared map is
     checked on its own, with more than 256 levels of nesting below it, more than 1000000 graph nodes or more than
@@ -83,12 +90,22 @@ LazySharedMap::constructor(code builder, int max_size = 0, bool require_shared =
         return;
     }
     bool shared = m->isProcessShared();
-    self->setPrivate(CID_LAZYSHAREDMAP, m.release());
+    QoreLazySharedMap* ptr = m.release();
+    self->setPrivate(CID_LAZYSHAREDMAP, ptr);
+    ptr->attachScanHolder(*self, CID_LAZYSHAREDMAP);
     // a process-shared object is shared state of trusted code: sandboxed code cannot delete it (see
     // SandboxManager::shareObject())
     if (shared && qore_caller_creates_shared_objects()) {
         qore_object_private::get(*self)->setShared();
     }
+}
+
+//! Destroys the object
+/** Detaches the object from garbage-collector private-data scanning and releases its private data.
+*/
+LazySharedMap::destructor() {
+    m->detachScanHolder();
+    m->deref(xsink);
 }
 
 //! Copying is not supported
@@ -111,6 +128,11 @@ LazySharedMap::copy() {
     @throw SHARED-INIT-CYCLE the wait for another thread's build would close a cycle of waits of builders, also
     through the waits for the loads of modules (see @ref Qore::Thread::LazySharedValue "LazySharedValue")
     @throw SHARED-INIT-TIMEOUT the timeout ran out while another thread built the value
+
+    @code{.py}
+    LazySharedMap lengths(int sub(string name) { return name.size(); });
+    int letters = lengths.get("pear");  # builds and stores 4
+    @endcode
 */
 auto LazySharedMap::get(string key, timeout timeout_ms = 0) [flags=NAMED_ARGS] {
     ValueHolder rv(m->get(key, timeout_ms, xsink), xsink);
@@ -126,6 +148,13 @@ auto LazySharedMap::get(string key, timeout timeout_ms = 0) [flags=NAMED_ARGS] {
 /** @param key the key
 
     @return @ref True if the value of the key has been built
+
+    @code{.py}
+    LazySharedMap lengths(int sub(string name) { return name.size(); });
+    bool before = lengths.isBuilt("pear");  # False
+    int letters = lengths.get("pear");
+    bool after = lengths.isBuilt("pear");   # True
+    @endcode
 */
 bool LazySharedMap::isBuilt(string key) [flags=RET_VALUE_ONLY] {
     return m->isBuilt(key, xsink);
@@ -136,6 +165,11 @@ bool LazySharedMap::isBuilt(string key) [flags=RET_VALUE_ONLY] {
     @ref False if it is private
 
     @since %Qore 3.0
+
+    @code{.py}
+    LazySharedMap lengths(int sub(string name) { return name.size(); });
+    string scope = lengths.isProcessShared() ? "process" : "private";
+    @endcode
 */
 bool LazySharedMap::isProcessShared() [flags=RET_VALUE_ONLY] {
     return m->isProcessShared();
@@ -143,6 +177,13 @@ bool LazySharedMap::isProcessShared() [flags=RET_VALUE_ONLY] {
 
 //! Returns the number of entries: the values built and being built
 /** @return the number of entries
+
+    @code{.py}
+    LazySharedMap lengths(int sub(string name) { return name.size(); });
+    int first = lengths.get("pear");
+    int second = lengths.get("pear");
+    int entries = lengths.size();  # 1, both lookups use the same entry
+    @endcode
 */
 int LazySharedMap::size() [flags=RET_VALUE_ONLY] {
     return m->size();

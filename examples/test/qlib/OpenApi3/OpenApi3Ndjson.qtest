@@ -1,0 +1,41 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright 2026 Qore Technologies, s.r.o. SPDX-License-Identifier: MIT
+
+%modern
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires OpenApi3
+%requires QUnit
+%requires json
+%exec-class NdjsonTest
+
+class NdjsonTest inherits QUnit::Test {
+    constructor() : Test("OpenAPI NDJSON requests", "1.0", \ARGV) {
+        addTestCase("record boundaries and empty requests", \records());
+        set_return_value(main());
+    }
+
+    private string serialize(string mime, list<auto> items) {
+        hash<auto> content = {};
+        content{mime} = {"schema": {"type": "array", "items": {"type": "object",
+            "properties": {"text": {"type": "string"}}}}};
+        hash<auto> spec = {"openapi": "3.0.3", "info": {"title": "Records", "version": "1"},
+            "paths": {"/items": {"post": {"requestBody": {"content": content},
+                "responses": {"201": {"description": "Created"}}}}}};
+        OpenApi3Schema schema = OpenApi3Loader::fromString(make_json(spec), True);
+        OpenApi3::PathItemObject pio = schema.paths.match("/items");
+        OpenApi3::OperationObject op = pio.getOperation("post", "/items");
+        hash<auto> hdr = {};
+        data body = op.getRequestBody(pio, items, \hdr);
+        assertEq(mime, hdr."Content-Type");
+        return body.toString();
+    }
+
+    private records() {
+        list<auto> items = ({"text": "a\nb"}, {"text": "c"});
+        string mime = "application/x-ndjson";
+        assertEq(make_json(items[0]) + "\n" + make_json(items[1]) + "\n", serialize(mime, items));
+        assertEq("", serialize(mime, ()));
+        assertEq(make_json(items), serialize("application/json", items));
+    }
+}

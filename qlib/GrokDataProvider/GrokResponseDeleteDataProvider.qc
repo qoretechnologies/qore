@@ -58,7 +58,7 @@ public class GrokResponseDeleteDataProvider inherits GrokDataProviderCommon {
 
     #! Makes a request and returns the response
     private auto doRequestImpl(auto req, *hash<auto> request_options) {
-        return doRestCommand("DELETE", "responses/" + encode_url(req.id, True)).body;
+        return doRestCommand("DELETE", "responses/" + grokPathId(req.id)).body;
     }
 
     #! Returns the description of a successful request message, if any

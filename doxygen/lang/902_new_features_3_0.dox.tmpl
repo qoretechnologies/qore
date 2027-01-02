@@ -11,11 +11,15 @@
     @par Language and Runtime
     @parblock
     - @ref modern "%modern" bundles new-style syntax, required types, strict arguments, strong encapsulation and all
-      warnings; it is the recommended way to write new code, and files with the <tt>.qr</tt> extension enable it
+      non-strict warnings. Files with the <tt>.qr</tt> extension enable this recommended mode for new code
     - strict @ref ambiguous-call-resolution and @ref ambiguous-overload warnings, enabled with
       @ref strict-warnings "%strict-warnings", \c --strict-warnings or \c WARN_STRICT
       (<a href="https://github.com/qoretechnologies/qore/issues/55">issue 55</a>,
       <a href="https://github.com/qoretechnologies/qore/issues/188">issue 188</a>)
+    - default @ref unassigned-variable warning (in @ref Qore::WARN_DEFAULT "WARN_DEFAULT" and
+      @ref Qore::WARN_ALL "WARN_ALL", excluded from @ref Qore::WARN_MODULES "WARN_MODULES") for proven unassigned
+      local reads and non-\c our top-level variables in threads, plus \c qcc \c -w / \c --enable-warning (enabled
+      for %Qore's own \c qlib AOT builds; <a href="https://github.com/qoretechnologies/qore/issues/10491">issue 10491</a>)
     - zero-cost \c \@assert and \c \@debug statements, compiled only with @ref enable-debug "%enable-debug", which
       cannot declare global variables, nor local variables in their expressions (see @ref enable-debug;
       <a href="https://github.com/qoretechnologies/qore/issues/5018">issue 5018</a>,
@@ -23,8 +27,9 @@
     - new @ref enums "enum" and @ref typedef_keyword "typedef" keywords for type-safe enumerations and type aliases
     - new type syntax: @ref code_complex_type "typed callables", @ref union_type "union types",
       @ref auto_no_narrow "auto!" without type narrowing, and @ref date_type "absolute and relative date types"
-    - new @ref char "char" type for single Unicode codepoints with \c c'...' literals; a single string index and
-      string iteration yield \c char values (@ref no-string-index-char "%no-string-index-char" restores strings)
+    - new @ref char "char" type for single Unicode codepoints with \c c'...' literals. A single string index and
+      @ref Qore::StringIterator "StringIterator" yield \c char values. Outside @ref modern "%modern",
+      @ref no-string-index-char "%no-string-index-char" restores strings for single indexes only
     - new @ref string_escape_chars "Unicode string escapes" \c \\u{...}, \c \\uXXXX and \c \\UXXXXXXXX
     - @ref negative-offsets "%negative-offsets" for from-end indexes and slices, implied by @ref modern "%modern"
     - @ref function_named_arguments "named arguments" in calls of functions, methods and constructors and through
@@ -35,7 +40,7 @@
     - the @ref opaque_assignment_operator "opaque reference assignment operator (\@=)" for references that the
       garbage collector does not scan
     - <tt>cast&lt;hash&lt;auto&gt;&gt;</tt> and <tt>cast&lt;list&lt;auto&gt;&gt;</tt> are parse errors as no-op
-      casts (@ref broken-auto-cast "%broken-auto-cast" accepts them)
+      casts (@ref broken-auto-cast "%broken-auto-cast" accepts them outside @ref modern "%modern")
     - the \c %%Y pseudo-YAML @ref string_formatting "format specifier", and
       @ref Qore::format_bounded() "format_bounded()" and related functions for formatting arbitrarily large values, and
       @ref Qore::value_exceeds() "value_exceeds()", which says if a value has more parts than a limit
@@ -103,7 +108,7 @@
     @par Generic Builtin Classes and Result Records
     The thread value containers (@ref Qore::Thread::Queue "Queue<T>", @ref Qore::Thread::Channel "Channel<T>",
     @ref Qore::Thread::Promise "Promise<T>", @ref Qore::Thread::Future "Future<T>"), @ref Qore::TreeMap "TreeMap<V>",
-    the iterators, poll operations and result hashdecls (ex: @ref Qore::KeyValueInfo<V> "KeyValueInfo<T>") are generic,
+    the iterators, poll operations and result hashdecls (ex: @ref Qore::KeyValueInfo<V> "KeyValueInfo<V>") are generic,
     runtime-checked types; a raw <tt>Queue q()</tt> means <tt>Queue&lt;auto&gt;</tt> (see @ref generic_classes).
 
     @par Checked Method Overrides (\@override)
@@ -119,8 +124,8 @@
     (<a href="https://github.com/qoretechnologies/qore/issues/5937">issue 5937</a>).
 
     @par Redeclaring a Constant of a Required Module
-    A module, or code outside a module, can declare a public constant of a module that it requires again with the same
-    value, which Qore 2.2.1 refused for every constant; another value is a parse error that names both modules (see
+    To redeclare a public constant of a required module, use <tt>public const</tt> with the same value, outside a
+    module too; another value is a parse error that names the modules (see
     @ref user_module_inherited_exports "inherited constants and functions"; <a
     href="https://github.com/qoretechnologies/qore/issues/9159">issue 9159</a>).
 
@@ -482,10 +487,10 @@
     @ref Qore::InputStream::readNonBlock() "readNonBlock()" returns immediately (issue #8159).
 
     @par Filesystem Policy Query and the Mode of an Open File
-    @ref Qore::SandboxManager::isFilesystemAccessAllowed() "SandboxManager::isFilesystemAccessAllowed()" tells code
-    whether the filesystem policy in force for it allows an access to a path, and
-    @ref Qore::File::chmod() "File::chmod()" sets the mode of an open file
-    (<a href="https://github.com/qoretechnologies/qore/issues/8259">issue 8259</a>).
+    @ref Qore::SandboxManager::isFilesystemAccessAllowed() "SandboxManager::isFilesystemAccessAllowed()" and
+    @ref Qore::SandboxManager::isFilesystemTreeAccessAllowed() "SandboxManager::isFilesystemTreeAccessAllowed()" tell
+    code what the filesystem policy in force allows for a path and for a directory with everything below it, and
+    @ref Qore::File::chmod() "File::chmod()" sets the mode of an open file (issue #8259).
 
     @par Calls Confined to a Directory
     @ref Qore::SandboxManager::callWithFilesystemRoot() "SandboxManager::callWithFilesystemRoot()" confines the
@@ -651,6 +656,12 @@
     \c tls-exporter channel binding), which @ref Qore::Socket::getQuicTlsExporter() "getQuicTlsExporter()" gives for a
     QUIC session, and the socket of an @ref httpserverintro "HttpServer" request for its own connection
     (<a href="https://github.com/qoretechnologies/qore/issues/9152">issue 9152</a>).
+
+    @par Limits for the Maximum Response Size of Clients
+    @ref Qore::HTTPClient::limitMaxResponseBodySize() "HTTPClient::limitMaxResponseBodySize()" and
+    @ref Qore::FtpClient::limitMaxResponseBodySize() "FtpClient::limitMaxResponseBodySize()" set a limit that code that
+    is given the client cannot raise
+    (<a href="https://github.com/qoretechnologies/qore/issues/10305">issue 10305</a>).
 
     @par Per-Connection CA Certificates
     The \c ssl_ca_file and new \c ssl_ca_cert_data connection options of @ref ConnectionProvider::HttpConnection
@@ -1080,6 +1091,9 @@
 
     @section new_features_3_0_tools Debugging and Tools
 
+    @par Debugger Startup
+    \c qdbg-vsc-adapter and \c qdbg-remote load the WebSocket client only for @ref debugging_remote "remote debugging".
+
     @par Editor Syntax Highlighting and LSP Integration
     Tree-sitter queries (\c indents.scm, \c folds.scm, \c locals.scm, \c textobjects.scm alongside \c highlights.scm),
     editor integrations for Emacs 29+, Neovim, Vim, Helix, KDE Kate, Zed, Eclipse, Sublime Text, and JetBrains IDEs,
@@ -1325,6 +1339,12 @@
     keeping the state of the conversion between blocks, and reports the first invalid byte sequence with its offset,
     as @ref Qore::EncodingConversionInputStream "EncodingConversionInputStream" does
     (<a href="https://github.com/qoretechnologies/qore/issues/6719">issue 6719</a>).
+
+    @par Counting the Accesses That a Sandbox Refuses
+    @ref Qore::SandboxManager::getAccessRefusals() "SandboxManager::getAccessRefusals()" and
+    @ref Qore::SandboxManager::getThreadAccessRefusals() "SandboxManager::getThreadAccessRefusals()" tell the host how
+    many accesses were refused, also if the sandboxed code handled the exceptions; see @ref sandbox_access_refusals
+    (<a href="https://github.com/qoretechnologies/qore/issues/10461">issue 10461</a>).
 
     @par C++ API: Variants That Take All Their Parameters or None
     A builtin variant with the code flag \c QCF_NO_PARTIAL_ARGS (\c NO_PARTIAL_ARGS in qpp) matches a call with none or

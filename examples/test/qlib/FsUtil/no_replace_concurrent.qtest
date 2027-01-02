@@ -450,6 +450,21 @@ class NoReplaceConcurrentTest inherits QUnit::Test {
         assertEq(0640, hstat(path).mode & 0777);
         assertThrows("PATH-EXISTS-ERROR", \create_file_no_replace(), (path, sub (File f) { f.write("other"); }));
         assertEq("data", readFile(path), "an existing file is not replaced");
+        # the error has its number, also if the target appears only while the file is written
+        string late = base + DirSep + "late";
+        foreach string target in ((path, late)) {
+            try {
+                create_file_no_replace(target, sub (File f) {
+                    writeFile(target, "theirs");
+                    f.write("ours");
+                });
+                fail("the target exists: " + target);
+            } catch (hash<ExceptionInfo> ex) {
+                assertEq(("PATH-EXISTS-ERROR", Err::EEXIST), (ex.err, ex.arg), target);
+            }
+        }
+        assertEq(("data", "theirs"), (readFile(path), readFile(late)), "the files at the targets are kept");
+        unlink(late);
         # an exception of the writer is raised again, and nothing is left
         string p2 = base + DirSep + "g";
         assertThrows("WRITER-ERROR", \create_file_no_replace(), (p2, sub (File f) {

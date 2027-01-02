@@ -109,8 +109,10 @@ public class MongoDbDatabaseDataProvider inherits DataProvider::AbstractDataProv
         return db.listCollectionNames();
     }
 
-    #! Returns the given child provider or @ref nothing if the given child is unknown
-    /** @return the given child provider or @ref nothing if the given child is unknown
+    #! Creates a provider for the named collection
+    /** @param name the collection name
+
+        @return a new collection provider for the supplied name
 
         @see getChildProviderEx()
     */

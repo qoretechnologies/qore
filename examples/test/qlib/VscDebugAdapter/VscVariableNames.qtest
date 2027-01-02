@@ -1,0 +1,52 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+%modern
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires VscDebugAdapter
+%requires QUnit
+
+%exec-class VscVariableNames
+
+class OfflineAdapter inherits VscDebugAdapter {
+    public *hash<auto> doCommandImpl(hash<auto> data) {
+        throw "UNEXPECTED-COMMAND", "no server connected";
+    }
+}
+
+class VscVariableNames inherits QUnit::Test {
+    constructor() : Test("VscVariableNames", "1.0", \ARGV) {
+        addTestCase("frame roots", \roots());
+        addTestCase("child expressions", \children());
+        addTestCase("inactive adapter capture", \capture());
+        set_return_value(main());
+    }
+
+    private roots() {
+        assertEq({"local": "total"}, VscDebugAdapter::getRootForName("total"));
+        assertEq({"debug": "total"}, VscDebugAdapter::getRootForName("$total"));
+        assertEq({"debug": "café"}, VscDebugAdapter::getRootForName("$café"));
+    }
+
+    private children() {
+        hash<auto> indexed = {"indexed": True};
+        hash<auto> keyed = {"type": "hash<auto>"};
+        hash<auto> member = {"type": "object"};
+        *string item = VscDebugAdapter::getChildEvaluateName("rows", indexed, 0);
+        assertEq("rows[0]", item);
+        assertEq("rows[0]{\"café au lait\"}", VscDebugAdapter::getChildEvaluateName(item, keyed, "café au lait"));
+        assertEq("rows[0]{\"\"}", VscDebugAdapter::getChildEvaluateName(item, keyed, ""));
+        assertEq("rows[0]{\"a\\\"b\"}", VscDebugAdapter::getChildEvaluateName(item, keyed, "a\"b"));
+        assertEq("rows[0]._id2", VscDebugAdapter::getChildEvaluateName(item, member, "_id2"));
+        assertNothing(VscDebugAdapter::getChildEvaluateName(item, member, "line-item"));
+        assertNothing(VscDebugAdapter::getChildEvaluateName(item, member, "2nd"));
+        assertNothing(VscDebugAdapter::getChildEvaluateName(NOTHING, indexed, 1));
+        assertNothing(VscDebugAdapter::getChildEvaluateName("", keyed, "name"));
+    }
+
+    private capture() {
+        OfflineAdapter adapter();
+        assertNothing(adapter.getOutputCapture());
+    }
+}

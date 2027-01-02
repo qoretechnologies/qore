@@ -206,6 +206,7 @@ public class JinaContentDataProvider inherits JinaDataProviderCommon {
     #! Parses a batch's JSONL download, reporting the line number of a malformed record
     private hash<auto> downloadBatch(string suffix, hash<auto> req) {
         validateRequest(req);
+        checkJinaPathId(req.batch_id);
         string path = sprintf("/v1/batch/%s/%s", encode_url(req.batch_id, True), suffix);
         auto body = rest.restDoRawRequest("GET", path, NOTHING,
             {"Accept": "application/x-ndjson"}).body;

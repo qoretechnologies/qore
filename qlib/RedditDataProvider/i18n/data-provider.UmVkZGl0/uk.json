@@ -1,0 +1,405 @@
+{
+  "schema_version": 1,
+  "locales": {
+    "uk": {
+      "messages": {
+        "app.UmVkZGl0.display_name": {
+          "source": "Reddit",
+          "message": "Reddit"
+        },
+        "app.UmVkZGl0.short_desc": {
+          "source": "Read and publish Reddit discussions",
+          "message": "Читайте й публікуйте обговорення на Reddit"
+        },
+        "app.UmVkZGl0.desc": {
+          "source": "Search [Reddit](https://www.reddit.com) communities and posts, read comments and inbox messages, list post flair, publish text posts and replies, or approve individual contributions.",
+          "message": "Шукайте спільноти й дописи на [Reddit](https://www.reddit.com), читайте коментарі та вхідні повідомлення, переглядайте список позначок дописів, публікуйте текстові дописи й відповіді або схвалюйте окремі публікації."
+        },
+        "app.UmVkZGl0.action.bGlzdC1uZXctcG9zdHM.display_name": {
+          "source": "List new posts",
+          "message": "Список нових дописів"
+        },
+        "app.UmVkZGl0.action.bGlzdC1uZXctcG9zdHM.short_desc": {
+          "source": "List new posts",
+          "message": "Список нових дописів"
+        },
+        "app.UmVkZGl0.action.bGlzdC1uZXctcG9zdHM.desc": {
+          "source": "Get one page of the newest posts in a subreddit.",
+          "message": "Отримайте одну сторінку найновіших дописів у сабреддіті."
+        },
+        "app.UmVkZGl0.action.bGlzdC1uZXctcG9zdHM.option.c3VicmVkZGl0.display_name": {
+          "source": "Subreddit",
+          "message": "Сабреддіт"
+        },
+        "app.UmVkZGl0.action.bGlzdC1uZXctcG9zdHM.option.c3VicmVkZGl0.short_desc": {
+          "source": "Community name without r/",
+          "message": "Назва спільноти без r/"
+        },
+        "app.UmVkZGl0.action.bGlzdC1uZXctcG9zdHM.option.c3VicmVkZGl0.desc": {
+          "source": "Community name without r/",
+          "message": "Назва спільноти без r/"
+        },
+        "app.UmVkZGl0.action.bGlzdC1uZXctcG9zdHM.option.bGltaXQ.display_name": {
+          "source": "Limit",
+          "message": "Ліміт"
+        },
+        "app.UmVkZGl0.action.bGlzdC1uZXctcG9zdHM.option.bGltaXQ.short_desc": {
+          "source": "Maximum items to request, from 1 to 100",
+          "message": "Максимальна кількість елементів у запиті, від 1 до 100"
+        },
+        "app.UmVkZGl0.action.bGlzdC1uZXctcG9zdHM.option.bGltaXQ.desc": {
+          "source": "Maximum items to request, from 1 to 100",
+          "message": "Максимальна кількість елементів у запиті, від 1 до 100"
+        },
+        "app.UmVkZGl0.action.bGlzdC1uZXctcG9zdHM.option.YWZ0ZXI.display_name": {
+          "source": "After",
+          "message": "Після"
+        },
+        "app.UmVkZGl0.action.bGlzdC1uZXctcG9zdHM.option.YWZ0ZXI.short_desc": {
+          "source": "Cursor from the preceding page",
+          "message": "Курсор із попередньої сторінки"
+        },
+        "app.UmVkZGl0.action.bGlzdC1uZXctcG9zdHM.option.YWZ0ZXI.desc": {
+          "source": "Cursor from the preceding page",
+          "message": "Курсор із попередньої сторінки"
+        },
+        "app.UmVkZGl0.action.c2VhcmNoLXBvc3Rz.display_name": {
+          "source": "Search posts",
+          "message": "Пошук дописів"
+        },
+        "app.UmVkZGl0.action.c2VhcmNoLXBvc3Rz.short_desc": {
+          "source": "Search posts",
+          "message": "Пошук дописів"
+        },
+        "app.UmVkZGl0.action.c2VhcmNoLXBvc3Rz.desc": {
+          "source": "Search Reddit posts by query and return one page.",
+          "message": "Знайдіть дописи на Reddit за запитом і поверніть одну сторінку результатів."
+        },
+        "app.UmVkZGl0.action.c2VhcmNoLXBvc3Rz.option.cQ.display_name": {
+          "source": "Query",
+          "message": "Запит"
+        },
+        "app.UmVkZGl0.action.c2VhcmNoLXBvc3Rz.option.cQ.short_desc": {
+          "source": "Search terms",
+          "message": "Пошукові терміни"
+        },
+        "app.UmVkZGl0.action.c2VhcmNoLXBvc3Rz.option.cQ.desc": {
+          "source": "Search terms",
+          "message": "Пошукові терміни"
+        },
+        "app.UmVkZGl0.action.c2VhcmNoLXBvc3Rz.option.bGltaXQ.display_name": {
+          "source": "Limit",
+          "message": "Ліміт"
+        },
+        "app.UmVkZGl0.action.c2VhcmNoLXBvc3Rz.option.bGltaXQ.short_desc": {
+          "source": "Maximum items to request, from 1 to 100",
+          "message": "Максимальна кількість елементів у запиті, від 1 до 100"
+        },
+        "app.UmVkZGl0.action.c2VhcmNoLXBvc3Rz.option.bGltaXQ.desc": {
+          "source": "Maximum items to request, from 1 to 100",
+          "message": "Максимальна кількість елементів у запиті, від 1 до 100"
+        },
+        "app.UmVkZGl0.action.c2VhcmNoLXBvc3Rz.option.YWZ0ZXI.display_name": {
+          "source": "After",
+          "message": "Після"
+        },
+        "app.UmVkZGl0.action.c2VhcmNoLXBvc3Rz.option.YWZ0ZXI.short_desc": {
+          "source": "Cursor from the preceding page",
+          "message": "Курсор із попередньої сторінки"
+        },
+        "app.UmVkZGl0.action.c2VhcmNoLXBvc3Rz.option.YWZ0ZXI.desc": {
+          "source": "Cursor from the preceding page",
+          "message": "Курсор із попередньої сторінки"
+        },
+        "app.UmVkZGl0.action.Z2V0LXBvc3Q.display_name": {
+          "source": "Get a post",
+          "message": "Отримати допис"
+        },
+        "app.UmVkZGl0.action.Z2V0LXBvc3Q.short_desc": {
+          "source": "Get a post",
+          "message": "Отримати допис"
+        },
+        "app.UmVkZGl0.action.Z2V0LXBvc3Q.desc": {
+          "source": "Look up a post by fullname. Missing or deleted posts return found=false.",
+          "message": "Знайдіть допис за повним ідентифікатором fullname. Якщо допис відсутній або видалений, повертається found=false."
+        },
+        "app.UmVkZGl0.action.Z2V0LXBvc3Q.option.aWQ.display_name": {
+          "source": "Post fullname",
+          "message": "Повний ідентифікатор допису (fullname)"
+        },
+        "app.UmVkZGl0.action.Z2V0LXBvc3Q.option.aWQ.short_desc": {
+          "source": "One post fullname starting with t3_",
+          "message": "Повний ідентифікатор одного допису (fullname), що починається з t3_"
+        },
+        "app.UmVkZGl0.action.Z2V0LXBvc3Q.option.aWQ.desc": {
+          "source": "One post fullname starting with t3_",
+          "message": "Повний ідентифікатор одного допису (fullname), що починається з t3_"
+        },
+        "app.UmVkZGl0.action.c3VibWl0LXRleHQtcG9zdA.display_name": {
+          "source": "Submit a text post",
+          "message": "Опублікувати текстовий допис"
+        },
+        "app.UmVkZGl0.action.c3VibWl0LXRleHQtcG9zdA.short_desc": {
+          "source": "Submit a text post",
+          "message": "Опублікувати текстовий допис"
+        },
+        "app.UmVkZGl0.action.c3VibWl0LXRleHQtcG9zdA.desc": {
+          "source": "Each call publishes immediately in the named subreddit. Requires submit scope.",
+          "message": "Кожен виклик негайно публікує допис у вказаному сабреддіті. Потрібна область доступу submit."
+        },
+        "app.UmVkZGl0.action.c3VibWl0LXRleHQtcG9zdA.option.c3VicmVkZGl0.display_name": {
+          "source": "Subreddit",
+          "message": "Сабреддіт"
+        },
+        "app.UmVkZGl0.action.c3VibWl0LXRleHQtcG9zdA.option.c3VicmVkZGl0.short_desc": {
+          "source": "Community name without r/",
+          "message": "Назва спільноти без r/"
+        },
+        "app.UmVkZGl0.action.c3VibWl0LXRleHQtcG9zdA.option.c3VicmVkZGl0.desc": {
+          "source": "Community name without r/",
+          "message": "Назва спільноти без r/"
+        },
+        "app.UmVkZGl0.action.c3VibWl0LXRleHQtcG9zdA.option.dGV4dA.display_name": {
+          "source": "Text",
+          "message": "Текст"
+        },
+        "app.UmVkZGl0.action.c3VibWl0LXRleHQtcG9zdA.option.dGV4dA.short_desc": {
+          "source": "Markdown body to publish",
+          "message": "Текст у форматі Markdown для публікації"
+        },
+        "app.UmVkZGl0.action.c3VibWl0LXRleHQtcG9zdA.option.dGV4dA.desc": {
+          "source": "Markdown body to publish",
+          "message": "Текст у форматі Markdown для публікації"
+        },
+        "app.UmVkZGl0.action.c3VibWl0LXRleHQtcG9zdA.option.dGl0bGU.display_name": {
+          "source": "Title",
+          "message": "Заголовок"
+        },
+        "app.UmVkZGl0.action.c3VibWl0LXRleHQtcG9zdA.option.dGl0bGU.short_desc": {
+          "source": "Post title",
+          "message": "Заголовок допису"
+        },
+        "app.UmVkZGl0.action.c3VibWl0LXRleHQtcG9zdA.option.dGl0bGU.desc": {
+          "source": "Post title",
+          "message": "Заголовок допису"
+        },
+        "app.UmVkZGl0.action.Z2V0LWNvbW1lbnQ.display_name": {
+          "source": "Get a comment",
+          "message": "Отримати коментар"
+        },
+        "app.UmVkZGl0.action.Z2V0LWNvbW1lbnQ.short_desc": {
+          "source": "Get a comment",
+          "message": "Отримати коментар"
+        },
+        "app.UmVkZGl0.action.Z2V0LWNvbW1lbnQ.desc": {
+          "source": "Look up a comment by fullname. Missing or deleted comments return found=false.",
+          "message": "Знайдіть коментар за повним ідентифікатором fullname. Якщо коментар відсутній або видалений, повертається found=false."
+        },
+        "app.UmVkZGl0.action.Z2V0LWNvbW1lbnQ.option.aWQ.display_name": {
+          "source": "Comment fullname",
+          "message": "Повний ідентифікатор коментаря (fullname)"
+        },
+        "app.UmVkZGl0.action.Z2V0LWNvbW1lbnQ.option.aWQ.short_desc": {
+          "source": "One comment fullname starting with t1_",
+          "message": "Повний ідентифікатор одного коментаря (fullname), що починається з t1_"
+        },
+        "app.UmVkZGl0.action.Z2V0LWNvbW1lbnQ.option.aWQ.desc": {
+          "source": "One comment fullname starting with t1_",
+          "message": "Повний ідентифікатор одного коментаря (fullname), що починається з t1_"
+        },
+        "app.UmVkZGl0.action.cmVwbHk.display_name": {
+          "source": "Reply to a post or comment",
+          "message": "Відповісти на допис або коментар"
+        },
+        "app.UmVkZGl0.action.cmVwbHk.short_desc": {
+          "source": "Reply to a post or comment",
+          "message": "Відповісти на допис або коментар"
+        },
+        "app.UmVkZGl0.action.cmVwbHk.desc": {
+          "source": "Each call publishes a comment immediately under the named post or comment. Requires submit scope.",
+          "message": "Кожен виклик негайно публікує коментар під указаним дописом або коментарем. Потрібна область доступу submit."
+        },
+        "app.UmVkZGl0.action.cmVwbHk.option.aWQ.display_name": {
+          "source": "Fullname",
+          "message": "Повний ідентифікатор (fullname)"
+        },
+        "app.UmVkZGl0.action.cmVwbHk.option.aWQ.short_desc": {
+          "source": "One post (t3_) or comment (t1_) fullname",
+          "message": "Повний ідентифікатор (fullname) одного допису (t3_) або коментаря (t1_)"
+        },
+        "app.UmVkZGl0.action.cmVwbHk.option.aWQ.desc": {
+          "source": "One post (t3_) or comment (t1_) fullname",
+          "message": "Повний ідентифікатор (fullname) одного допису (t3_) або коментаря (t1_)"
+        },
+        "app.UmVkZGl0.action.cmVwbHk.option.dGV4dA.display_name": {
+          "source": "Text",
+          "message": "Текст"
+        },
+        "app.UmVkZGl0.action.cmVwbHk.option.dGV4dA.short_desc": {
+          "source": "Markdown body to publish",
+          "message": "Текст у форматі Markdown для публікації"
+        },
+        "app.UmVkZGl0.action.cmVwbHk.option.dGV4dA.desc": {
+          "source": "Markdown body to publish",
+          "message": "Текст у форматі Markdown для публікації"
+        },
+        "app.UmVkZGl0.action.Z2V0LXN1YnJlZGRpdA.display_name": {
+          "source": "Get a subreddit",
+          "message": "Отримати сабреддіт"
+        },
+        "app.UmVkZGl0.action.Z2V0LXN1YnJlZGRpdA.short_desc": {
+          "source": "Get a subreddit",
+          "message": "Отримати сабреддіт"
+        },
+        "app.UmVkZGl0.action.Z2V0LXN1YnJlZGRpdA.desc": {
+          "source": "Read community details by subreddit name.",
+          "message": "Отримайте відомості про спільноту за назвою сабреддіту."
+        },
+        "app.UmVkZGl0.action.Z2V0LXN1YnJlZGRpdA.option.c3VicmVkZGl0.display_name": {
+          "source": "Subreddit",
+          "message": "Сабреддіт"
+        },
+        "app.UmVkZGl0.action.Z2V0LXN1YnJlZGRpdA.option.c3VicmVkZGl0.short_desc": {
+          "source": "Community name without r/",
+          "message": "Назва спільноти без r/"
+        },
+        "app.UmVkZGl0.action.Z2V0LXN1YnJlZGRpdA.option.c3VicmVkZGl0.desc": {
+          "source": "Community name without r/",
+          "message": "Назва спільноти без r/"
+        },
+        "app.UmVkZGl0.action.c2VhcmNoLXN1YnJlZGRpdHM.display_name": {
+          "source": "Search subreddits",
+          "message": "Пошук сабреддітів"
+        },
+        "app.UmVkZGl0.action.c2VhcmNoLXN1YnJlZGRpdHM.short_desc": {
+          "source": "Search subreddits",
+          "message": "Пошук сабреддітів"
+        },
+        "app.UmVkZGl0.action.c2VhcmNoLXN1YnJlZGRpdHM.desc": {
+          "source": "Find communities matching search terms.",
+          "message": "Знайдіть спільноти, що відповідають пошуковим термінам."
+        },
+        "app.UmVkZGl0.action.c2VhcmNoLXN1YnJlZGRpdHM.option.cQ.display_name": {
+          "source": "Query",
+          "message": "Запит"
+        },
+        "app.UmVkZGl0.action.c2VhcmNoLXN1YnJlZGRpdHM.option.cQ.short_desc": {
+          "source": "Search terms",
+          "message": "Пошукові терміни"
+        },
+        "app.UmVkZGl0.action.c2VhcmNoLXN1YnJlZGRpdHM.option.cQ.desc": {
+          "source": "Search terms",
+          "message": "Пошукові терміни"
+        },
+        "app.UmVkZGl0.action.c2VhcmNoLXN1YnJlZGRpdHM.option.bGltaXQ.display_name": {
+          "source": "Limit",
+          "message": "Ліміт"
+        },
+        "app.UmVkZGl0.action.c2VhcmNoLXN1YnJlZGRpdHM.option.bGltaXQ.short_desc": {
+          "source": "Maximum items to request, from 1 to 100",
+          "message": "Максимальна кількість елементів у запиті, від 1 до 100"
+        },
+        "app.UmVkZGl0.action.c2VhcmNoLXN1YnJlZGRpdHM.option.bGltaXQ.desc": {
+          "source": "Maximum items to request, from 1 to 100",
+          "message": "Максимальна кількість елементів у запиті, від 1 до 100"
+        },
+        "app.UmVkZGl0.action.c2VhcmNoLXN1YnJlZGRpdHM.option.YWZ0ZXI.display_name": {
+          "source": "After",
+          "message": "Після"
+        },
+        "app.UmVkZGl0.action.c2VhcmNoLXN1YnJlZGRpdHM.option.YWZ0ZXI.short_desc": {
+          "source": "Cursor from the preceding page",
+          "message": "Курсор із попередньої сторінки"
+        },
+        "app.UmVkZGl0.action.c2VhcmNoLXN1YnJlZGRpdHM.option.YWZ0ZXI.desc": {
+          "source": "Cursor from the preceding page",
+          "message": "Курсор із попередньої сторінки"
+        },
+        "app.UmVkZGl0.action.bGlzdC1pbmJveA.display_name": {
+          "source": "List inbox items",
+          "message": "Список вхідних повідомлень"
+        },
+        "app.UmVkZGl0.action.bGlzdC1pbmJveA.short_desc": {
+          "source": "List inbox items",
+          "message": "Список вхідних повідомлень"
+        },
+        "app.UmVkZGl0.action.bGlzdC1pbmJveA.desc": {
+          "source": "Read one inbox page with privatemessages scope.",
+          "message": "Прочитайте одну сторінку вхідних повідомлень з областю доступу privatemessages."
+        },
+        "app.UmVkZGl0.action.bGlzdC1pbmJveA.option.bGltaXQ.display_name": {
+          "source": "Limit",
+          "message": "Ліміт"
+        },
+        "app.UmVkZGl0.action.bGlzdC1pbmJveA.option.bGltaXQ.short_desc": {
+          "source": "Maximum items to request, from 1 to 100",
+          "message": "Максимальна кількість елементів у запиті, від 1 до 100"
+        },
+        "app.UmVkZGl0.action.bGlzdC1pbmJveA.option.bGltaXQ.desc": {
+          "source": "Maximum items to request, from 1 to 100",
+          "message": "Максимальна кількість елементів у запиті, від 1 до 100"
+        },
+        "app.UmVkZGl0.action.bGlzdC1pbmJveA.option.YWZ0ZXI.display_name": {
+          "source": "After",
+          "message": "Після"
+        },
+        "app.UmVkZGl0.action.bGlzdC1pbmJveA.option.YWZ0ZXI.short_desc": {
+          "source": "Cursor from the preceding page",
+          "message": "Курсор із попередньої сторінки"
+        },
+        "app.UmVkZGl0.action.bGlzdC1pbmJveA.option.YWZ0ZXI.desc": {
+          "source": "Cursor from the preceding page",
+          "message": "Курсор із попередньої сторінки"
+        },
+        "app.UmVkZGl0.action.bGlzdC1wb3N0LWZsYWly.display_name": {
+          "source": "List post flair templates",
+          "message": "Список шаблонів позначок дописів"
+        },
+        "app.UmVkZGl0.action.bGlzdC1wb3N0LWZsYWly.short_desc": {
+          "source": "List post flair templates",
+          "message": "Список шаблонів позначок дописів"
+        },
+        "app.UmVkZGl0.action.bGlzdC1wb3N0LWZsYWly.desc": {
+          "source": "List post flair available to the account in the named subreddit. Requires flair scope.",
+          "message": "Перегляньте позначки дописів, доступні обліковому запису у вказаному сабреддіті. Потрібна область доступу flair."
+        },
+        "app.UmVkZGl0.action.bGlzdC1wb3N0LWZsYWly.option.c3VicmVkZGl0.display_name": {
+          "source": "Subreddit",
+          "message": "Сабреддіт"
+        },
+        "app.UmVkZGl0.action.bGlzdC1wb3N0LWZsYWly.option.c3VicmVkZGl0.short_desc": {
+          "source": "Community name without r/",
+          "message": "Назва спільноти без r/"
+        },
+        "app.UmVkZGl0.action.bGlzdC1wb3N0LWZsYWly.option.c3VicmVkZGl0.desc": {
+          "source": "Community name without r/",
+          "message": "Назва спільноти без r/"
+        },
+        "app.UmVkZGl0.action.YXBwcm92ZQ.display_name": {
+          "source": "Approve a post or comment",
+          "message": "Схвалити допис або коментар"
+        },
+        "app.UmVkZGl0.action.YXBwcm92ZQ.short_desc": {
+          "source": "Approve a post or comment",
+          "message": "Схвалити допис або коментар"
+        },
+        "app.UmVkZGl0.action.YXBwcm92ZQ.desc": {
+          "source": "Approve one contribution, clearing its reports and restoring it if removed. Requires modposts scope and moderator rights.",
+          "message": "Схваліть одну публікацію, очистьте скарги на неї та відновіть її, якщо її видалено. Потрібні область доступу modposts і права модератора."
+        },
+        "app.UmVkZGl0.action.YXBwcm92ZQ.option.aWQ.display_name": {
+          "source": "Fullname",
+          "message": "Повний ідентифікатор (fullname)"
+        },
+        "app.UmVkZGl0.action.YXBwcm92ZQ.option.aWQ.short_desc": {
+          "source": "One post (t3_) or comment (t1_) fullname",
+          "message": "Повний ідентифікатор (fullname) одного допису (t3_) або коментаря (t1_)"
+        },
+        "app.UmVkZGl0.action.YXBwcm92ZQ.option.aWQ.desc": {
+          "source": "One post (t3_) or comment (t1_) fullname",
+          "message": "Повний ідентифікатор (fullname) одного допису (t3_) або коментаря (t1_)"
+        }
+      }
+    }
+  }
+}

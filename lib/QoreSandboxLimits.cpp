@@ -984,7 +984,7 @@ QoreSandboxCallBudget::~QoreSandboxCallBudget() {
         by->deref();
     }
     if (charge) {
-        charge->deref();
+        charge->unhold();
     }
     if (manager) {
         manager->deref(nullptr);
@@ -1655,7 +1655,7 @@ void QoreSandboxBudgetStack::enterInBuild(int tid, QoreSandboxManager* sm, const
         frames.push_back({carrier, owner, false, 0, 0, 0, nullptr, false, false, q_object_destructor_depth()});
     } catch (std::bad_alloc&) {
         if (charge) {
-            charge->deref();
+            charge->unhold();
         }
         if (carrier) {
             carrier->deref();
@@ -1770,7 +1770,7 @@ void QoreSandboxBudgetStack::startBudget(int tid, QoreSandboxManager* sm, const 
             budget = new QoreSandboxCallBudget(sm, limits, charge);
         } catch (...) {
             if (charge) {
-                charge->deref();
+                charge->unhold();
             }
             throw;
         }
@@ -1871,8 +1871,12 @@ void QoreSandboxBudgetStack::attach(int tid, const QoreSandboxBudgetList& budget
             thread_list.requestSandboxLimit(tid);
         }
     }
-    // the call that the continuation belongs to can be over its memory limit already
-    flagOverLimit();
+    // the same for a memory limit that the continued call has exceeded; only the thread itself flags it, without a
+    // lock.  The destructors that a deletion or an object's release runs under these budgets are not checked, as a new
+    // call is not (see flagOverLimit())
+    if (continued) {
+        flagOverLimit();
+    }
 }
 
 void QoreSandboxBudgetStack::lose(int tid, const void* owner, const QoreSandboxCallBudget* budget) {

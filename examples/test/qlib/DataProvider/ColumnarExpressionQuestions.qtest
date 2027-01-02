@@ -175,7 +175,14 @@ public hash<auto> sub filter_frame(auto df, hash<DataProviderExpression> expr) {
         int arg_end = lib.find("\n}\n", arg_start);
         assertGt(-1, arg_start, "start of the evaluation of an argument");
         assertGt(arg_start, arg_end, "end of the evaluation of an argument");
-        src += "\npublic namespace Counting {\n" + lib.substr(arg_start, arg_end - arg_start + 3)
+        # the filter and these functions ask one of another file which errors end the work of the thread
+        string session = File::readTextFile(dir + "DpqlActionSession.qc");
+        int ended_start = session.find("bool sub dp_is_ended_error(");
+        int ended_end = session.find("\n}\n", ended_start);
+        assertGt(-1, ended_start, "start of the question for an error that ends the work");
+        assertGt(ended_start, ended_end, "end of the question for an error that ends the work");
+        src += "\npublic namespace Counting {\n" + session.substr(ended_start, ended_end - ended_start + 3)
+            + lib.substr(arg_start, arg_end - arg_start + 3)
             + lib.substr(start, end - start) + "\n}\n";
 
         Program p(PO_NEW_STYLE | PO_STRICT_ARGS | PO_REQUIRE_TYPES);

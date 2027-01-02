@@ -1,0 +1,22 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# test-exec-mode: children - checks run in child processes without an exec mode so each module loads fresh
+
+# Copyright 2026 Qore Technologies, s.r.o.
+
+%no-child-restrictions
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../../qlib"
+%requires QUnit
+%requires ../../../TestInterpreter.qm
+%requires FsUtil
+
+%include QlibAllModulesLoad.qc
+
+%exec-class QlibAllModulesLoadPart3
+
+#! runs part 3 of 4 of QlibAllModulesLoadBase: functional domains, slice 2 of 3 (#5803)
+class QlibAllModulesLoadPart3 inherits QlibAllModulesLoadBase {
+    constructor() : QlibAllModulesLoadBase("QlibAllModulesLoadPart3", 3) {
+    }
+}

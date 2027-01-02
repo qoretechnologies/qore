@@ -394,10 +394,10 @@ backend.chatStream(history,
         so caller-side accumulators can introspect them without losing
         information.
 
-        @return @ref nothing for chunks that carry no actionable signal
-            (no content delta, no terminal flag — typically the initial
-            \c role assistant chunk OpenAI emits before content); a
-            populated event otherwise
+        @param chunk a streaming response chunk in OpenAI format
+
+        @return a stream event if the first choice carries text, tool-call deltas or a finish reason,
+            otherwise @ref nothing
     */
     private static *hash<ChatStreamEvent> openAiChunkToChatStreamEvent(hash<auto> chunk) {
         *hash<auto> choice = chunk.choices[0];

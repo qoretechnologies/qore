@@ -139,7 +139,7 @@ public class ConfluenceSchema {
         if (!action_set) {
             action_set = new RestSchemaActionSet(ConfluenceSchema::getSchemaIntern(),
                 ConfluenceManifest::Manifest, ConfluenceManifest::ReferenceData,
-                NOTHING, NOTHING, RestSchemaActionSet::LazyResponseTypes);
+                NOTHING, NOTHING, RestSchemaActionSet::LazyTypes);
         }
         return action_set;
     }

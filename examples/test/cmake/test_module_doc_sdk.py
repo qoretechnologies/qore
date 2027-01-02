@@ -38,7 +38,8 @@ GENERATE_TAGFILE = "{tag}"
         self.run_command(["doxygen", str(config)], root)
         return tag
 
-    def configure_installed_assets(self, root, *, missing_header=False, relative_template=False):
+    def configure_installed_assets(self, root, *, missing_header=False, relative_template=False,
+                                   project_version=None):
         source = root / "module source"
         (source / "docs").mkdir(parents=True)
         sdk = root / "sdk prefix/custom data/qore"
@@ -52,15 +53,15 @@ GENERATE_TAGFILE = "{tag}"
         template = sdk / "Doxyfile.in"
         if relative_template:
             template = Path(os.path.relpath(template, source))
+        # a module states its version in project(), or in three variables
+        project = f"VERSION {project_version} LANGUAGES NONE" if project_version else "NONE"
+        version = "" if project_version else "set(VERSION_MAJOR 1)\nset(VERSION_MINOR 0)\nset(VERSION_PATCH 0)\n"
         (source / "CMakeLists.txt").write_text(f'''cmake_minimum_required(VERSION 3.14...3.31)
-project(InstalledDocAssets NONE)
+project(InstalledDocAssets {project})
 include("{ROOT}/cmake/QoreMacros.cmake")
 set(module_name fixture)
 set(CURRENT_MODULE_NAME fixture)
-set(VERSION_MAJOR 1)
-set(VERSION_MINOR 0)
-set(VERSION_PATCH 0)
-set(_dox_input "\\\"${{CMAKE_SOURCE_DIR}}/fixture.dox\\\"")
+{version}set(_dox_input "\\\"${{CMAKE_SOURCE_DIR}}/fixture.dox\\\"")
 set(_dox_output "${{CMAKE_BINARY_DIR}}/docs")
 qore_configure_module_doxygen("{template}" "${{CMAKE_BINARY_DIR}}/Doxyfile")
 file(APPEND "${{CMAKE_BINARY_DIR}}/Doxyfile" "\\nWARN_AS_ERROR = YES\\n")
@@ -84,6 +85,15 @@ file(APPEND "${{CMAKE_BINARY_DIR}}/Doxyfile" "\\nWARN_AS_ERROR = YES\\n")
                 self.assertIn("SDK asset fixture", (html / "index.html").read_text())
                 for name in ("dox_qore.css", "Qore-Q.ico", "qore-logo-55x151-white.png"):
                     self.assertEqual((sdk / name).read_bytes(), (html / name).read_bytes())
+
+    def test_pages_show_the_version_of_the_module(self):
+        for project_version, shown in ((None, "1.0.0"), ("2.5.1", "2.5.1"), ("2.5", "2.5")):
+            with self.subTest(project_version=project_version), tempfile.TemporaryDirectory(
+                    prefix="qore doc version ") as directory:
+                build, _ = self.configure_installed_assets(Path(directory), project_version=project_version)
+                self.run_command(["doxygen", "Doxyfile"], build)
+                self.assertIn(f'<span id="projectnumber">&#160;{shown}</span>',
+                              (build / "docs/html/index.html").read_text())
 
     def test_missing_sdk_header_fails_instead_of_using_consumer_assets(self):
         with tempfile.TemporaryDirectory(prefix="qore missing doc asset ") as directory:

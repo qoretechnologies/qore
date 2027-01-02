@@ -34,6 +34,8 @@
 
 #include <optional>
 
+#include <qore/intern/qore_aot_deps.h>
+
 class AbstractReflectionObject : public AbstractPrivateData {
 public:
     QoreProgram* pgm;
@@ -314,12 +316,50 @@ static inline QoreProgram* get_reflection_lookup_program(RuntimeConfig& runtime_
     return pgm ? pgm : getProgram();
 }
 
+//! Counts the class pointer (handle) that a reflection object keeps, as an object counts its class
+/** The handle and the class definition stay valid while the reflection object lives, also after the object that it
+    was taken from or the Program that declared the class is gone; empty for a class that was not found.  Declared in
+    the reflection object after its Program, so that the class is released while the object still has its
+    dependency reference to the Program
+*/
+class ReflectionClassRef {
+public:
+    DLLLOCAL ReflectionClassRef() = default;
+
+    //! counts \a cls, if not null
+    DLLLOCAL explicit ReflectionClassRef(const QoreClass* cls) {
+        set(cls);
+    }
+
+    DLLLOCAL ~ReflectionClassRef() {
+        if (cls) {
+            qore_class_deref_handle(*cls);
+        }
+    }
+
+    //! counts \a c, if not null; only for a reference that is empty
+    /** meant to be called once, by the constructor of the reflection object that holds the reference */
+    DLLLOCAL void set(const QoreClass* c) {
+        assert(!cls);
+        if (c) {
+            qore_class_ref_handle(*c);
+            cls = c;
+        }
+    }
+
+    ReflectionClassRef(const ReflectionClassRef&) = delete;
+    ReflectionClassRef& operator=(const ReflectionClassRef&) = delete;
+
+private:
+    const QoreClass* cls = nullptr;
+};
+
 //! Holds the Program of a reflection object, if it has one, against its deletion without entering it (qore#8856)
 /** A reflection object of a declaration that no Program owns has no Program: a class of an object that has no
-    Program (a system object, such as one that a binary module creates for a class with a source Program), whose
-    declarations its references keep.  There is nothing to hold then, as QoreExternalProgramContextHelper enters no
-    Program for it; QoreExternalProgramHold refuses no Program with \c PROGRAM-ERROR, which would otherwise come before
-    the checks that decide the access (the functional domains of the class, qore#8026)
+    Program (a system object, such as one that a binary module creates for a class with a source Program), which the
+    reflection object counts (ReflectionClassRef).  There is nothing to hold then, as QoreExternalProgramContextHelper
+    enters no Program for it; QoreExternalProgramHold refuses no Program with \c PROGRAM-ERROR, which would otherwise
+    come before the checks that decide the access (the functional domains of the class, qore#8026)
 */
 class ReflectionProgramHold {
 public:

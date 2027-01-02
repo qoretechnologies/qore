@@ -112,8 +112,8 @@ HashPairReverseIterator::copy() {
     self->setPrivate(CID_HASHPAIRREVERSEITERATOR, p.release());
 }
 
-//! returns a hash with the current key and value (a hash with 2 keys: \c "key" and \c "value") or throws an \c INVALID-ITERATOR exception if the iterator is invalid
-/** @return a hash with the current key and value (a hash with 2 keys: \c "key" and \c "value") or throws an \c INVALID-ITERATOR exception if the iterator is invalid
+//! returns a hash with the current key and value (a hash with 2 keys: \c "key" and \c "value") or throws an \c ITERATOR-ERROR exception if the iterator is invalid
+/** @return a hash with the current key and value (a hash with 2 keys: \c "key" and \c "value") or throws an \c ITERATOR-ERROR exception if the iterator is invalid
 
     @par Example:
     @code{.py}
@@ -121,7 +121,7 @@ hash<string, int> h = {"answer": 42};
 map printf("%s: %y\n", $1.key, $1.value), h.pairIterator();
     @endcode
 
-    @throw INVALID-ITERATOR the iterator is not pointing at a valid element
+    @throw ITERATOR-ERROR the iterator is not pointing at a valid element
     @throw ITERATOR-THREAD-ERROR this exception is thrown if this method is called from any thread other than the thread that created the object
 
     @since %Qore 0.8.6.2
@@ -132,8 +132,8 @@ hash<KeyValueInfo<V>> HashPairReverseIterator::getValue() [flags=RET_VALUE_ONLY]
     return i->getReferencedValuePair(xsink);
 }
 
-//! returns the value of the current key or throws an \c INVALID-ITERATOR exception if the iterator is invalid
-/** @return the current value of the current hash key being iterated or throws an \c INVALID-ITERATOR exception if the
+//! returns the value of the current key or throws an \c ITERATOR-ERROR exception if the iterator is invalid
+/** @return the current value of the current hash key being iterated or throws an \c ITERATOR-ERROR exception if the
         iterator is invalid
 
     @par Example:
@@ -143,7 +143,7 @@ while (i.next()) {
 }
     @endcode
 
-    @throw INVALID-ITERATOR the iterator is not pointing at a valid element
+    @throw ITERATOR-ERROR the iterator is not pointing at a valid element
     @throw ITERATOR-THREAD-ERROR this exception is thrown if this method is called from any thread other than the
         thread that created the object
 

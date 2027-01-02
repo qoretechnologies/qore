@@ -35,7 +35,7 @@
 module InsightlyDataProvider {
     # the module registers process-wide functionality (data provider factories, types, apps or callbacks)
     domains = "PROCESS_CONTROL";
-    version = "1.7";
+    version = "1.8";
     desc = "User module providing a data provider API for Insightly CRM";
     author = "Qore Technologies <info@qoretechnologies.com>";
     url = "https://qore.org";
@@ -1081,6 +1081,15 @@ module InsightlyDataProvider {
     All the public symbols in the module are defined in the InsightlyDataProvider namespace.
 
     @section insightlydataproviderrelnotes Release Notes
+
+    @subsection insightlydataproviderv1_8 InsightlyDataProvider v1.8
+    - fixed \c top: 0 in list searches and \c limit: 0 in \c fetchAllPages() to return an empty result without
+      making HTTP requests instead of fetching all pages
+    - fixed \c buildListParams() to preserve explicit \c brief: False, \c count_total: False, and
+      \c field_value: "0" values
+    - fixed \c runListSearch() to pass \c brief / \c count_total parameters to \c fetchAllPages(), paginate
+      \c /Search queries when \c top / \c skip are omitted, and return zero records when a single-record GET
+      returns an empty body
 
     @subsection insightlydataproviderv1_7 InsightlyDataProvider v1.7
     - fixed the registered action output types of the \c delete-* actions to \c nothing to match their data providers

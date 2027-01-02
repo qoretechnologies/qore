@@ -39,6 +39,7 @@
 #include "qore/intern/QC_SSLTrustStore.h"
 #include "qore/intern/AsyncIoControllerPriv.h"
 #include "qore/intern/QoreAllocFailure.h"
+#include "qore/intern/QoreSandboxMemory.h"
 
 /** @cond INTERNAL */
 
@@ -226,11 +227,9 @@ const char* FtpDataPollOperationPriv::getStateImpl() const {
 }
 
 QoreValue FtpDataPollOperationPriv::getOutput() const {
-    if (direction == FtpDataDirection::RECEIVE && *recv_data && (*recv_data)->size() > 0) {
-        (*recv_data)->ref();
-        return *recv_data;
-    }
-    return QoreValue();
+    // the data are given when the transfer has ended: until then the thread of the step adds to them
+    QorePollOutputLocker ol(this);
+    return output ? output->refSelf() : QoreValue();
 }
 
 void FtpDataPollOperationPriv::abort(ExceptionSink* xsink) {
@@ -241,7 +240,9 @@ void FtpDataPollOperationPriv::abort(ExceptionSink* xsink) {
         current_op->abort(xsink);
         releaseCurrentOp(xsink);
     }
-    closeAndSetClosed(xsink);
+    closeDataSocket(xsink);
+    // the data of an aborted transfer are not given: a step in another thread can still add to them
+    data_state = FtpDataState::CLOSED;
 }
 
 void FtpDataPollOperationPriv::releaseCurrentOp(ExceptionSink* xsink) {
@@ -288,7 +289,19 @@ void FtpDataPollOperationPriv::closeAndSetClosed(ExceptionSink* xsink) {
 }
 
 void FtpDataPollOperationPriv::setClosed() {
+    setOutput();
     data_state = FtpDataState::CLOSED;
+}
+
+void FtpDataPollOperationPriv::setDone() {
+    setOutput();
+    data_state = FtpDataState::DONE;
+}
+
+void FtpDataPollOperationPriv::setOutput() {
+    if (direction == FtpDataDirection::RECEIVE && *recv_data && recv_data->size()) {
+        qore_poll_output_set(this, output, static_cast<BinaryNode*>(recv_data->refSelf()));
+    }
 }
 
 // The data that are received into memory in one call before the operation returns a poll info, so that the other
@@ -326,7 +339,7 @@ int FtpDataPollOperationPriv::startRecvData(ExceptionSink* xsink, size_t receive
         if (ftp_data_exception_is(*xsink, "SOCKET-NOT-OPEN")) {
             xsink->clear();
             closeDataSocket(xsink);
-            data_state = FtpDataState::DONE;
+            setDone();
             return 0;
         }
         closeAndSetClosed(xsink);
@@ -378,7 +391,7 @@ int FtpDataPollOperationPriv::startFinish(ExceptionSink* xsink) {
     if (!data_sock->isSecure()) {
         // the server gets the end of the data with the close
         data_sock->closeIo(xsink);
-        data_state = FtpDataState::DONE;
+        setDone();
         return 0;
     }
     // with TLS 1.3, the server sends session tickets after the handshake, which are not read here: a close with unread
@@ -529,7 +542,7 @@ QoreHashNode* FtpDataPollOperationPriv::handleReceiving(ExceptionSink* xsink) {
                     qore_socket_private::get(*my_socket_priv::getPriv(*data_sock)->socket)->finishRecvScope(this, 0);
                 }
                 data_sock->closeIo(xsink);
-                data_state = FtpDataState::DONE;
+                setDone();
                 return nullptr;
             }
             xsink->assimilate(poll_xsink);
@@ -547,7 +560,7 @@ QoreHashNode* FtpDataPollOperationPriv::handleReceiving(ExceptionSink* xsink) {
             if (recv_output_stream) {
                 releaseCurrentOp(xsink);
                 data_sock->closeIo(xsink);
-                data_state = FtpDataState::DONE;
+                setDone();
                 return nullptr;
             }
 
@@ -592,7 +605,7 @@ QoreHashNode* FtpDataPollOperationPriv::handleReceiving(ExceptionSink* xsink) {
                 qore_socket_private::get(*my_socket_priv::getPriv(*data_sock)->socket)->finishRecvScope(this, 0);
             }
             data_sock->closeIo(xsink);
-            data_state = FtpDataState::DONE;
+            setDone();
             return nullptr;
         }
         // Goal not reached, no poll info = connection closed (EOF)
@@ -601,7 +614,7 @@ QoreHashNode* FtpDataPollOperationPriv::handleReceiving(ExceptionSink* xsink) {
             qore_socket_private::get(*my_socket_priv::getPriv(*data_sock)->socket)->finishRecvScope(this, 0);
         }
         data_sock->closeIo(xsink);
-        data_state = FtpDataState::DONE;
+        setDone();
         return nullptr;
     }
 }
@@ -645,7 +658,7 @@ QoreHashNode* FtpDataPollOperationPriv::handleFinishing(ExceptionSink* xsink) {
     }
     // the operation has closed the socket
     releaseCurrentOp(xsink);
-    data_state = FtpDataState::DONE;
+    setDone();
     return nullptr;
 }
 
@@ -707,6 +720,21 @@ QoreObject* FtpDataPollOperationPriv::submitToController(ExceptionSink* xsink, c
     - TCP connect to the PASV/EPSV port
     - Optional TLS upgrade (if FTPS data channel encryption was negotiated)
     - Data transfer: receive until EOF (RETR/LIST) or send all data (STOR)
+
+    @par Example:
+    @code{.py}
+FtpDataPollOperation op("192.0.2.1", 21000);
+while (!op.goalReached()) {
+    *hash<SocketPollInfo> info = op.continuePoll();
+    if (!info) {
+        break;
+    }
+}
+if (op.isDone()) {
+    *binary data = op.getOutput();
+    printf("goal=%s state=%s bytes=%d\n", op.getGoal(), op.getState(), data ? data.size() : 0);
+}
+    @endcode
 
     @since %Qore 3.0
 */
@@ -796,7 +824,19 @@ FtpDataPollOperation::constructor(string host, int port, bool secure_data = Fals
 }
 
 //! Creates a send (STOR) data poll operation
-/** @param host the data channel host
+/** @par Example:
+    @code{.py}
+FtpDataPollOperation op("192.0.2.1", 21000, <68656c6c6f>);
+while (!op.goalReached()) {
+    *hash<SocketPollInfo> info = op.continuePoll();
+    if (!info) {
+        break;
+    }
+}
+printf("goal=%s done=%y\n", op.getGoal(), op.isDone());
+    @endcode
+
+    @param host the data channel host
     @param port the data channel port
     @param data the data to send
     @param secure_data if True, upgrade data socket to TLS after connect
@@ -895,10 +935,11 @@ bool FtpDataPollOperation::goalReached() {
 }
 
 //! Returns the received data (for RETR/LIST) or NOTHING (for STOR)
-/** @return binary data received from the data channel, or NOTHING for send operations
+/** @return all data received from the data channel when the transfer has ended, or the data received until then if it
+    ended with an error; @ref nothing before, after an abort of a running transfer, and for send operations
 */
 *binary FtpDataPollOperation::getOutput() [flags=RET_VALUE_ONLY] {
-    return priv->getOutput();
+    return qore_sb_adopted(priv->getOutput());
 }
 
 //! Returns True when the transfer is complete
@@ -910,7 +951,10 @@ bool FtpDataPollOperation::isDone() [flags=CONSTANT] {
 
 //! Continues the poll operation
 /** @return a SocketPollInfo hash if more I/O is needed, or NOTHING if the goal is reached
+
+    @throw SOCKET-POLL-OPERATION-ERROR another thread is making a step of the operation
+    @throw SOCKET-POLL-OPERATION-ENDED the operation was aborted while the step ran
 */
 *hash<SocketPollInfo> FtpDataPollOperation::continuePoll() {
-    return priv->continuePoll(xsink);
+    return qore_socket_poll_op_continue_from_code(priv, xsink);
 }

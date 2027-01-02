@@ -406,6 +406,7 @@ class DpqlActionSessionTest inherits QUnit::Test {
         addTestCase("another error while a field is described names the field", \testFieldError());
         addTestCase("the description of such an error keeps its content", \testFieldErrorDescription());
         addTestCase("the name of such a field is not valid in its encoding", \testFieldErrorName());
+        addTestCase("query actions and planning", \testQueryActions());
         addTestCase("dpql-parse with fields", \testParseWithFields());
         addTestCase("dpql-parse unknown field", \testParseUnknownField());
         addTestCase("dpql-parse validation warnings and errors", \testParseValidationSeverity());
@@ -425,6 +426,7 @@ class DpqlActionSessionTest inherits QUnit::Test {
         addTestCase("base expressions merged with context", \testBaseExpressionsMergedWithContext());
         addTestCase("signature help action", \testSignatureHelp());
         addTestCase("dpql-eval local", \testEvalLocal());
+        addTestCase("dpql-eval: the end of the work of the thread", \testEvalEnded());
         addTestCase("dpql-eval collection operator", \testEvalCollectionOperator());
         addTestCase("dpql-eval parse error", \testEvalParseError());
         addTestCase("dpql-eval push-down", \testEvalPushdown());
@@ -774,6 +776,40 @@ class DpqlActionSessionTest inherits QUnit::Test {
         }
     }
 
+    testQueryActions() {
+        DataProvider::DpqlActionSession session = newSession();
+        string text = "output @name, count() as n group by @name order by n desc";
+        hash<auto> args = {"kind": "query", "text": text, "fields": getFieldInfo()};
+        hash<auto> parsed = session.handleAction("dpql-parse", args);
+        assertTrue(parsed.success);
+        assertFalse(parsed.hasKey("expression"));
+        hash<auto> bad = session.handleAction("dpql-parse", {"kind": "query", "fields": getFieldInfo(),
+            "text": "output\n  @missing"});
+        assertFalse(bad.success);
+        assertEq(2, bad.diagnostics[0].line);
+        assertEq(3, bad.diagnostics[0].column);
+        assertEq("n", parsed.query.output[1].name);
+        assertEq(text, session.handleAction("dpql-serialize", {"kind": "query", "query": parsed.query}).dpql);
+        assertEq(text, session.handleAction("dpql-format", args).formatted);
+        assertEq(parsed.tokens, session.handleAction("dpql-get-tokens", args).tokens);
+        assertTrue(session.handleAction("dpql-validate", {"kind": "query", "text": "output"}).diagnostics.size() > 0);
+        assertTrue(session.handleAction("dpql-get-completions", {"kind": "query", "text": "output @n",
+            "position": 9, "fields": getFieldInfo()}).completions.size() > 0);
+        assertTrue(exists session.handleAction("dpql-get-signature-help", {"kind": "query",
+            "text": "output sum(", "position": 11}).signature);
+        assertThrows("INVALID-PARAMETER", sub () { session.handleAction("dpql-eval", args); });
+        assertThrows("NO-CONTEXT", sub () { session.handleAction("dpql-plan", args); });
+        session.handleAction("dpql-set-context", {"provider": "null{}"});
+        assertThrows("INVALID-OPERATION", sub () { session.handleAction("dpql-plan", args); });
+        RecordFactory factory = registerRecordFactory("query-plan-test");
+        on_exit factory.release();
+        session.handleAction("dpql-set-context", {"provider": "query-plan-test{}"});
+        hash<auto> plan = session.handleAction("dpql-plan", {"text": "output *"});
+        assertFalse(plan.hasKey("execution_spec"));
+        assertFalse(plan.executable);
+        assertTrue(plan.problems.size() > 0);
+    }
+
     testParseWithFields() {
         DataProvider::DpqlActionSession session = newSession();
         hash<auto> result = session.handleAction("dpql-parse", {
@@ -1018,6 +1054,35 @@ class DpqlActionSessionTest inherits QUnit::Test {
         });
         assertTrue(result.success, "Valid expression evaluating to False still verifies");
         assertEq(False, result.evaluation.result, "age 10 > 18 is False");
+    }
+
+    #! an error that ended the work of the thread is no result of the dry run
+    testEvalEnded() {
+        DataProvider::DpqlActionSession session = newEvalSession();
+        string err = "MY-ERROR";
+        AbstractDataProvider::clearTemplateCallbacks();
+        on_exit AbstractDataProvider::clearTemplateCallbacks();
+        AbstractDataProvider::setTemplateCallbacks(auto sub (string ctx, string val, *hash<auto> tc) {
+            throw err, "raised";
+        });
+        hash<auto> args = {
+            "text": "@name == $static:v",
+            "fields": getFieldInfo(),
+            "record": {"name": "John", "age": 25},
+        };
+        hash<auto> result = session.handleAction("dpql-eval", args);
+        assertFalse(result.evaluation.executed);
+        assertEq({"err": "MY-ERROR", "desc": "raised"}, result.evaluation.error);
+        # a stack that is too small for the nesting of the expression is an error of the expression
+        err = "STACK-LIMIT-EXCEEDED";
+        result = session.handleAction("dpql-eval", args);
+        assertFalse(result.evaluation.executed);
+        assertEq({"err": "STACK-LIMIT-EXCEEDED", "desc": "raised"}, result.evaluation.error);
+        foreach string ended in ("THREAD-CANCELLED", "PROGRAM-INTERRUPTED", "SANDBOX-TIMEOUT",
+            "SANDBOX-MEMORY-LIMIT") {
+            err = ended;
+            assertThrows(ended, "^raised$", \session.handleAction(), ("dpql-eval", args));
+        }
     }
 
     testEvalCollectionOperator() {

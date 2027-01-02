@@ -868,9 +868,8 @@ bool TermIOS::isEqual(Termios[QoreTermIOS] termios) [flags=CONSTANT,NAMED_ARGS] 
     @ref Qore::Option::HAVE_TERMIOS
 
     @par Example:
-hash wh = termios.getWindowSize();
     @code{.py}
-
+hash wh = TermIOS::getWindowSize();
     @endcode
  */
 static hash TermIOS::getWindowSize() [flags=RET_VALUE_ONLY; dom=TERMINAL_IO] {

@@ -11,6 +11,7 @@ class DiscriminatorTest inherits QUnit::Test {
     constructor() : Test("OpenAPI discriminator mappings", "1.0", \ARGV) {
         addTestCase("mapped branches expose and validate their complete fields", \branchesTest());
         addTestCase("optional, soft, and mandatory forms keep the mapping", \optionalTest());
+        addTestCase("a single mapped schema can have alternatives", \alternativesTest());
         addTestCase("mapping cycles are rejected instead of recursing", \mappingCycleTest());
         addTestCase("mapping survives serialization and presentation changes", \serializationTest());
         addTestCase("invalid mapping references fail explicitly", \invalidReferenceTest());
@@ -87,6 +88,40 @@ class DiscriminatorTest inherits QUnit::Test {
         }
         assertThrows("TYPE-VALUE-ERROR", sub () { mandatory.acceptsValue(NOTHING); });
         assertThrows("TYPE-VALUE-ERROR", sub () { required.acceptsValue(NOTHING); });
+    }
+
+    private alternativesTest() {
+        foreach string keyword in ("anyOf", "oneOf") {
+            OpenApi3Schema doc = OpenApi3Loader::fromString(make_json({"openapi": "3.1.0",
+                "info": {"title": "Messages", "version": "1"}, "paths": {}, "components": {"schemas": {
+                    "Message": {"type": "object", "required": ("role",), "properties": {"role": {"type": "string"}},
+                        "discriminator": {"propertyName": "role", "mapping": {"user": "User"}}},
+                    "User": {keyword: (
+                        {"type": "object", "required": ("role", "text"), "properties": {
+                            "role": {"type": "string"}, "text": {"type": "string"}}},
+                        {"type": "object", "required": ("role", "number"), "properties": {
+                            "role": {"type": "string"}, "number": {"type": "integer"}}})},
+                }}}), True);
+            SchemaObject message = doc.components.schemas.Message;
+            AbstractDataProviderType type = message.getDataType();
+            assertTrue(type instanceof OpenApi3HashDataType, keyword);
+            assertTrue(type === message.getDataType(), "types are memoized");
+            assertNothing(message.getDataType(False).acceptsValue(NOTHING), keyword);
+            foreach hash<auto> value in ({"role": "user", "text": "x"}, {"role": "user", "number": 1}) {
+                assertEq(value, type.acceptsValue(value), keyword);
+                auto wire = value;
+                message.check(True, True, "/messages", "POST", "message", \wire);
+                assertEq(value, wire, keyword);
+            }
+            foreach hash<auto> value in ({"text": "x"}, {"role": "other", "text": "x"}, {"role": "user"}) {
+                assertThrows("TYPE-VALUE-ERROR", sub () { type.acceptsValue(value); }, NOTHING,
+                    sprintf("%s: %y", keyword, value));
+                assertThrows("SCHEMA-VALIDATION-ERROR", sub () {
+                    auto wire = value;
+                    message.check(True, True, "/messages", "POST", "message", \wire);
+                }, NOTHING, sprintf("%s: %y", keyword, value));
+            }
+        }
     }
 
     private mappingCycleTest() {

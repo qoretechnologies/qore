@@ -85,10 +85,8 @@ public class DeelLegalEntitiesDataProvider inherits DeelDataProviderBase {
         if (exists search_options.limit && search_options.limit == 0) {
             return new DefaultRecordIterator<hash<auto>>(new ListHashIterator(()), where_cond, search_options);
         }
-        hash<auto> params;
-
         list<hash<auto>> all_records = fetchAllPages("legal-entities", "legal-entities",
-            params, AbstractDataProvider::getFetchLimit(where_cond, search_options), where_cond, search_options);
+            NOTHING, AbstractDataProvider::getFetchLimit(where_cond, search_options), where_cond, search_options);
         return new DefaultRecordIterator<hash<auto>>(new ListHashIterator(all_records), where_cond,
             search_options);
     }

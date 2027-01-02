@@ -155,8 +155,8 @@ public class UnbouncePagesDataProvider inherits UnbounceDataProviderBase {
             return new DefaultRecordIterator<hash<auto>>(new ListHashIterator(()), where_cond, search_options);
         }
         # If page_id provided, get single record
-        if (search_options.page_id) {
-            hash<auto> result = doGet("pages/" + search_options.page_id);
+        if (exists search_options.page_id) {
+            hash<auto> result = doGet("pages/" + pathId(search_options.page_id));
             return new DefaultRecordIterator<hash<auto>>(new ListHashIterator((result,)),
                 where_cond, search_options);
         }

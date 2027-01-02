@@ -292,13 +292,21 @@ Beyond the drift-agreement test, each application's `.qtest` should cover:
 Flattening and its inverse, pruning invariants, drift classification and codec round-trips are tested
 once in `examples/test/qlib/RestSchemaActions/`, not per application.
 
-## Output types are built on first use
+## Options and output types are built on first use
 
-Every `RestSchemaActionSet` a module constructs passes `RestSchemaActionSet::LazyResponseTypes` as its
-options. The constructor still resolves every operation and builds every request type, because the options of
-each action are derived from its request and the catalog needs them when the module registers its actions; the
-output types, which are most of the types a schema produces, are built by the `get_output_type` callback of each
-generated definition when the action is first read. Loading every module that registers an application (what
+Every `RestSchemaActionSet` a module constructs passes `RestSchemaActionSet::LazyTypes` as its options. The
+constructor resolves every operation and checks the declarations of the manifest; the request type of an action, from
+which its options are derived, is built by the `get_options` callback of the generated definition, and its output type
+by the `get_output_type` callback, when the action is first read. A module that changes `options` of the generated
+definitions before it registers them passes `RestSchemaActionSet::LazyResponseTypes`, which leaves only the output
+types for later (`GoogleDocumentAiDataProvider`, `TogetherDataProvider`; `OwnOptionModules` in the test below lists
+them).
+
+An overlay of the manifest that names a field that the request does not have is therefore reported on the first use of
+the action, with the application, the action and the entry in the text, and not when the module is loaded. CI builds
+every action eagerly (`setEagerResponseTypes()`), so such an entry does not get into a release.
+
+Leaving the output types for later was the larger step. Loading every module that registers an application (what
 `ActionProviderClass-1.qtest` and `-2.qtest` do together) went from about 61 s and 2.6 GB to about 40 s and 2.2 GB on a
 debug build, and
 the REST-schema modules' share from about 50 s and 1.37 GB to 30 s and 0.97 GB. The cost moves rather than
@@ -373,7 +381,8 @@ provider, or only needs the connection, never registers the actions at all.
   module loaded first by sandboxed code made its registrations under that sandbox. A registration made under a
   sandbox (sandboxed code itself, or a module that it loaded by path, also under a policy barrier), lazy or pending,
   runs when it is made, on the registering thread, as before registrations were
-  deferred, and so do the `get_output_type` and `get_dynamic_options` callbacks of the actions it registers.
+  deferred, and so do the `get_output_type`, `get_options` and `get_dynamic_options` callbacks of the
+  actions it registers.
   Sandboxed code cannot add a catalog change listener or set or clear a process-wide callback (the scheme lookup
   callback, the generic API call action builder and `AbstractDataProvider`'s generic API call child builder):
   `ConnectionProvider` and `RestClientDataProvider` set theirs as library code from the module path, and not when

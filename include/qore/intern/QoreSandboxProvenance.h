@@ -11,7 +11,9 @@
 #include <cassert>
 #include <cstdint>
 #include <functional>
+#include <memory>
 #include <string>
+#include <memory>
 #include <utility>
 #include <vector>
 
@@ -25,13 +27,28 @@ struct ThreadLocalProgramData;
 class ThreadData;
 class ExceptionSink;
 class QoreSandboxContext;
+class QoreTypeAccount;
 struct QoreProgramCreationRecord;
+
+//! Returns the number of accesses refused to the code of the calling thread; see
+//! SandboxManager::getThreadAccessRefusals() (qore#10461)
+DLLLOCAL int64 qore_get_thread_access_refusals(QoreAccessKind kind);
 
 //! Immutable intersections; the constituent managers remain live, referenced policies.
 class QoreSandboxComposition {
 public:
     //! Returns a referenced intersection, flattening and deduplicating its borrowed arguments.
     DLLLOCAL static QoreSandboxManager* combine(const std::vector<QoreSandboxManager*>& managers);
+    //! Returns a referenced intersection for counting threads of code that \a governing governs, or \a governing itself
+    /** It remembers which members are those of \a governing: only their limits are named to the code; see ownsAccount()
+
+        @param governing the sandbox that governs the code, not nullptr
+        @param enclosing the other sandboxes that the threads count against
+    */
+    DLLLOCAL static QoreSandboxManager* combineAccount(QoreSandboxManager* governing,
+        const std::vector<QoreSandboxManager*>& enclosing);
+    //! Returns true unless \a account is of combineAccount() and \a member is not one of its governing sandbox
+    DLLLOCAL static bool ownsAccount(const QoreSandboxManager* account, const QoreSandboxManager* member);
     DLLLOCAL static bool same(const QoreSandboxManager* a, const QoreSandboxManager* b);
     //! Returns the unique monotonic ID of \a manager (0 for nullptr), never reused after destruction (qore#8988)
     DLLLOCAL static uint64_t getManagerId(const QoreSandboxManager* manager);
@@ -39,6 +56,12 @@ public:
     DLLLOCAL static const std::vector<QoreSandboxManager*>* members(const QoreSandboxManager* manager);
     //! Returns the members of a composition, or nullptr if the manager is not a composition
     DLLLOCAL static const std::vector<QoreSandboxManager*>* members(const QoreSandboxManager& manager);
+    //! Returns the account of a manager that is not a composition: that of its isolation domain, or its own if it has
+    //! none; can throw std::bad_alloc
+    DLLLOCAL static std::shared_ptr<QoreTypeAccount> getTypeAccount(const QoreSandboxManager* sm);
+
+    //! Counts a refused access for a manager that is not a composition; see qore_count_access_refusal()
+    DLLLOCAL static void countAccessRefusal(QoreSandboxManager& sm, QoreAccessKind kind);
 
     //! Registers a cancel callback with the manager, or with each member of a composition (it is then called once)
     DLLLOCAL static void addCancelCallback(QoreSandboxManager& sm, void* context,
@@ -156,6 +179,38 @@ public:
     */
     DLLLOCAL static bool checkCanonicalFilesystemAccess(QoreSandboxManager& sm, const char* canon, const char* path,
             int mode, int procfs, ExceptionSink* xsink);
+
+    //! Checks the access of a file system policy to a path by its name; a composition asks each of its members
+    /** The error of a path that cannot be resolved (\c SANDBOX-PATH-ERROR) tells what is there, so the policy is asked
+        for the place where it is met first, and a denial of any member comes before the error
+
+        @param fs the policy
+        @param path the path as given
+        @param mode the QSEC_* access
+        @param xsink for the exception of a denial
+        @param path_xsink set to a sink with the first path error met in a place that the policy of the member allows
+
+        @return false if the access is denied, with an exception in \a xsink; if it is true, the access is only allowed
+        if \a path_xsink is not set
+    */
+    DLLLOCAL static bool checkAccess(QoreFilesystemSecurityManager& fs, const char* path, int mode,
+            ExceptionSink* xsink, std::unique_ptr<ExceptionSink>& path_xsink);
+
+    //! Checks the access to a path by its name with each of the given sandbox managers
+    /** As with a composition, a denial of any of them comes before the error of a path that cannot be resolved
+
+        @param managers the sandbox managers
+        @param path the path as given
+        @param mode the QSEC_* access
+        @param xsink for the exception of a denial, or for the error of the path
+        @param denied_by if not nullptr, set to the sandbox manager whose check raised the exception, which can also be
+        another one than a denial, for a caller that raises a refusal again with a text of its own (see
+        QoreAccessDeciderHelper)
+
+        @return true if the access is allowed
+    */
+    DLLLOCAL static bool checkFilesystemAccess(const std::vector<QoreSandboxManager*>& managers, const char* path,
+            int mode, ExceptionSink* xsink, QoreSandboxManager** denied_by = nullptr);
 
 private:
     //! Checks the access of a file system policy to a canonical path (see checkCanonicalFilesystemAccess())

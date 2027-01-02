@@ -188,7 +188,7 @@ JsonRpcClient::copy() {
     @throw JSON-PARSE-ERROR syntax error parsing JSON string, or the response has more nesting levels than
     json_peer_parse_options() allows
     @throw INVALID-ENCODING the response is not valid in its encoding (since json 3.0)
-    @throw HTTP-CLIENT-TIMEOUT timeout on response from HTTP server
+    @throw SOCKET-TIMEOUT timeout on response from HTTP server
     @throw HTTP-CLIENT-RECEIVE-ERROR error communicating with HTTP server
 
     @note other exceptions may be thrown related to communication errors (ex: SSL errors, etc)
@@ -221,7 +221,7 @@ hash<auto> JsonRpcClient::callArgs(string[doc] method, auto[doc] args) {
     @throw JSON-PARSE-ERROR syntax error parsing JSON string, or the response has more nesting levels than
     json_peer_parse_options() allows
     @throw INVALID-ENCODING the response is not valid in its encoding (since json 3.0)
-    @throw HTTP-CLIENT-TIMEOUT timeout on response from HTTP server
+    @throw SOCKET-TIMEOUT timeout on response from HTTP server
     @throw HTTP-CLIENT-RECEIVE-ERROR error communicating with HTTP server
 
     @note other exceptions may be thrown related to communication errors (ex: SSL errors, etc)
@@ -255,7 +255,7 @@ hash<auto> JsonRpcClient::call(string[doc] method, ...) {
     @throw JSON-PARSE-ERROR syntax error parsing JSON string, or the response has more nesting levels than
     json_peer_parse_options() allows
     @throw INVALID-ENCODING the response is not valid in its encoding (since json 3.0)
-    @throw HTTP-CLIENT-TIMEOUT timeout on response from HTTP server
+    @throw SOCKET-TIMEOUT timeout on response from HTTP server
     @throw HTTP-CLIENT-RECEIVE-ERROR error communicating with HTTP server
 
     @note other exceptions may be thrown related to communication errors (ex: SSL errors, etc)
@@ -298,15 +298,15 @@ hash<auto> JsonRpcClient::callId(auto id, string[doc] method, ...) {
     @throw JSON-PARSE-ERROR syntax error parsing JSON string, or the response has more nesting levels than
     json_peer_parse_options() allows
     @throw INVALID-ENCODING the response is not valid in its encoding (since json 3.0)
-    @throw HTTP-CLIENT-TIMEOUT timeout on response from HTTP server
+    @throw SOCKET-TIMEOUT timeout on response from HTTP server
     @throw HTTP-CLIENT-RECEIVE-ERROR error communicating with HTTP server
 
     @note other exceptions may be thrown related to communication errors (ex: SSL errors, etc)
 
     @par Example:
     @code{.py}
-hash info;
-hash result = jrc.callArgsWithInfo(\info, "method.name", arg_list, 2);
+hash<auto> info;
+hash<auto> result = jrc.callArgsWithInfo(\info, "method.name", arg_list);
     @endcode
 
     @since json 1.7 this method calls with a hardcoded \c id value of 1
@@ -343,7 +343,7 @@ hash<auto> JsonRpcClient::callArgsWithInfo(reference<auto> info, string[doc] met
     @throw JSON-PARSE-ERROR syntax error parsing JSON string, or the response has more nesting levels than
     json_peer_parse_options() allows
     @throw INVALID-ENCODING the response is not valid in its encoding (since json 3.0)
-    @throw HTTP-CLIENT-TIMEOUT timeout on response from HTTP server
+    @throw SOCKET-TIMEOUT timeout on response from HTTP server
     @throw HTTP-CLIENT-RECEIVE-ERROR error communicating with HTTP server
 
     @note other exceptions may be thrown related to communication errors (ex: SSL errors, etc)
@@ -354,7 +354,7 @@ hash<auto> JsonRpcClient::callArgsWithInfo(reference<auto> info, string[doc] met
     @par Example:
     @code{.py}
 hash<auto> info;
-hash<auto> result = jrc.callIdArgsWithInfo(\info, 4, "method.name", arg_list, 2);
+hash<auto> result = jrc.callIdArgsWithInfo(\info, 4, "method.name", arg_list);
     @endcode
 
     @since json 1.7
@@ -389,7 +389,7 @@ hash<auto> JsonRpcClient::callIdArgsWithInfo(reference<hash<auto>> info, auto id
     @throw JSON-PARSE-ERROR syntax error parsing JSON string, or the response has more nesting levels than
     json_peer_parse_options() allows
     @throw INVALID-ENCODING the response is not valid in its encoding (since json 3.0)
-    @throw HTTP-CLIENT-TIMEOUT timeout on response from HTTP server
+    @throw SOCKET-TIMEOUT timeout on response from HTTP server
     @throw HTTP-CLIENT-RECEIVE-ERROR error communicating with HTTP server
 
     @note other exceptions may be thrown related to communication errors (ex: SSL errors, etc)
@@ -433,7 +433,7 @@ hash<auto> JsonRpcClient::callWithInfo(reference<hash<auto>> info, string[doc] m
     @throw JSON-PARSE-ERROR syntax error parsing JSON string, or the response has more nesting levels than
     json_peer_parse_options() allows
     @throw INVALID-ENCODING the response is not valid in its encoding (since json 3.0)
-    @throw HTTP-CLIENT-TIMEOUT timeout on response from HTTP server
+    @throw SOCKET-TIMEOUT timeout on response from HTTP server
     @throw HTTP-CLIENT-RECEIVE-ERROR error communicating with HTTP server
 
     @note other exceptions may be thrown related to communication errors (ex: SSL errors, etc)

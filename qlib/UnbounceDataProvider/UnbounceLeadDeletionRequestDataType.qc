@@ -29,6 +29,18 @@ public namespace UnbounceDataProvider {
 public class UnbounceLeadDeletionRequestDataType inherits HashDataType {
     public {
         const Fields = {
+            "query": {
+                "type": AutoHashOrNothingType,
+                "display_name": "Query",
+                "short_desc": "Requested deletion criteria",
+                "desc": "Requested deletion criteria",
+            },
+            "metadata": {
+                "type": AutoHashOrNothingType,
+                "display_name": "Metadata",
+                "short_desc": "Request location",
+                "desc": "Request location",
+            },
             "id": {
                 "display_name": "ID",
                 "short_desc": "Deletion request ID",

@@ -32,7 +32,7 @@
 %requires json
 
 module QoreLlmUtils {
-    version = "1.9";
+    version = "1.10";
     desc = "user module providing a pluggable LLM backend abstraction for chat "
         "completions across OpenAI-compatible, vendor-native, and callback LLM providers";
     author = "Qore Technologies, s.r.o.";
@@ -179,7 +179,6 @@ LlmAsyncOperation op = backend.chatCompletionsAsync({"messages": messages}, <Llm
 
     @par Example: HTTP mode (OpenAI-compatible)
     @code{.py}
-%modern
 %requires QoreLlmUtils
 
 LlmBackend llm(<LlmBackendConfig>{"mode": "http", "url": "http://localhost:8080", "model": "my-model"});
@@ -192,10 +191,9 @@ printf("Response: %s\n", result.content);
 
     @par Example: Anthropic mode
     @code{.py}
-%modern
 %requires QoreLlmUtils
 
-LlmBackend llm({"mode": "anthropic", "url": "https://api.anthropic.com",
+LlmBackend llm(<LlmBackendConfig>{"mode": "anthropic", "url": "https://api.anthropic.com",
     "model": "claude-sonnet-4-20250514", "api_key": ENV.ANTHROPIC_API_KEY});
 hash<LlmCompletionResult> result = llm.complete(
     "You are an extraction engine.",
@@ -266,6 +264,14 @@ hash<LlmCompletionResult> res = complete_with_failover((
     @endcode
 
     @section qorellmutilsrelnotes QoreLlmUtils Module Release Notes
+
+    @subsection qorellmutils_1_10 QoreLlmUtils Module Version 1.10
+    - @ref LlmTelemetry "LLM telemetry" now counts encoded bytes in prompts, responses and stream deltas,
+      which can raise token estimates for non-ASCII text
+    - @ref QoreLlmUtils::PromptSecretProtector "PromptSecretProtector": the text behind a placeholder, as in
+      <tt>password=\<credential-1\> and restart</tt>, is not looked at as part of the value any more
+    - @ref QoreLlmUtils::PromptSecretProtector "PromptSecretProtector": a list in a list is one element of it in the result
+      of every method that restores or redacts a nested value; its elements were added to the outer list before
 
     @subsection qorellmutils_1_9 QoreLlmUtils Module Version 1.9
     - non-streaming \c complete() and \c chat() end-telemetry now emit @ref nothing for \c usage and \c raw_usage when

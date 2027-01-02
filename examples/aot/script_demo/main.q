@@ -1,15 +1,6 @@
-# AOT Phase 4 slice 10 script-mode demo — entry file.
-#
-# Classes and constants are defined in lib.qc; this file references
-# them by bare name (no %requires, no `%include`).  Under slice 10c,
-# the `qcc -c -L <dir>` invocation on main.q preloads lib.qo's
-# declarations into the compile program so the parser resolves them
-# via the standard namespace-tree walk.
-#
-# Local::Magic and LibConsts::Answer have non-literal init expressions,
-# so this file exercises QORE_AOT_FEAT_CONST_PENDING: the deserializer
-# wraps each pending shell in a RuntimeConstantRefNode, and the
-# __const_init::*::* init-func populates the value at register time.
+# Check that both constants resolve and that multiplying 6 by 42 returns 252.
+# Load lib.qc before main.q and call compute() in the same program.
+# The AOT example uses examples/aot/qo_script_test.sh and a Qore build with qcc.
 
 %modern
 

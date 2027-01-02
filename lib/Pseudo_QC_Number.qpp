@@ -207,6 +207,10 @@ int <number>::prec() [const;flags=CONSTANT] {
     @since %Qore 0.8.6
 */
 string <number>::toString(int format_flags) [const;flags=CONSTANT,NAMED_ARGS] {
+   // the size of the string in scientific notation does not follow from the exponent
+   if (!(format_flags & QORE_NF_SCIENTIFIC) && qore_number_private::get(*n)->checkStringSize(10, xsink)) {
+      return QoreValue();
+   }
    QoreStringNode* rv = new QoreStringNode;
    n->toString(*rv, format_flags);
    return rv;
@@ -225,7 +229,7 @@ string <number>::toString(int format_flags) [const;flags=CONSTANT,NAMED_ARGS] {
     @par Example
     @code{.py}
 number amount = number("1.00000000000000000001");
-string text = amount.toStringRoundTrip(); // "1.00000000000000000001", not "1"
+string text = amount.toStringRoundTrip(); # "1.00000000000000000001"
     @endcode
     @since Qore 3.0
 */
@@ -253,8 +257,8 @@ string <number>::toStringRoundTrip(bool scientific = False) [const;flags=RET_VAL
 
     @par Example:
     @code{.py}
-float f = -48392093894.2349;
-string fstr = f.format(".,3"); # returns "-48.392.093.894,235"
+number n = -48392093894.2349n;
+string nstr = n.format(".,3"); # returns "-48.392.093.894,235"
     @endcode
 
     @see
@@ -289,8 +293,8 @@ string <number>::format(string format) [const;flags=RET_VALUE_ONLY,NAMED_ARGS] {
 
     @par Example:
     @code{.py}
-float f = -48392093894.2349;
-string fstr = f.format(3, ".", ","); # returns "-48.392.093.894,235"
+number n = -48392093894.2349n;
+string nstr = n.format(3, ",", "."); # returns "-48.392.093.894,235"
     @endcode
 
     @see
@@ -331,11 +335,11 @@ number <number>::abs() [const;flags=CONSTANT] {
 
     @par Example:
     @code{.py}
-        (-276536798792387623n).toBase(29)); // returns "-MJ934KRG1O3R"
-          276536798792387623n.toBase(2));   // returns "1111010110011101001100000011011011010110000000110000100111"
-          (15.5n).toBase(20));              // returns "F.A"
-         (-13.8n).toBase(20));              // returns "-D.G"
-         (21.48n).toBase(15));              // returns "16.73"
+        printf("%y\n", (-276536798792387623n).toBase(29));  # "-MJ934KRG1O3R"
+        printf("%y\n", 276536798792387623n.toBase(2));  # "1111010110011101001100000011011011010110000000110000100111"
+        printf("%y\n", (15.5n).toBase(20));  # "F.A"
+        printf("%y\n", (-13.8n).toBase(20));  # "-D.G"
+        printf("%y\n", (21.48n).toBase(15));  # "16.73"
     @endcode
 
     @throw INVALID-BASE the base is invalid; must be 2 - 36 inclusive

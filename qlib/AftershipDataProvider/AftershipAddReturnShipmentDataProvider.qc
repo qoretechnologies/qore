@@ -42,6 +42,13 @@ public class AftershipAddReturnShipmentRequestDataType inherits HashDataType {
                 "type": AbstractDataProviderTypeMap."string",
                 "required": True,
             },
+            "label": {
+                "display_name": "Shipping label",
+                "short_desc": "Return shipping label",
+                "desc": "The shipping label object with its URL and total charge",
+                "type": AbstractDataProviderTypeMap."hash",
+                "required": True,
+            },
             "courier_code": {
                 "display_name": "Courier code",
                 "short_desc": "Return shipment courier",
@@ -82,8 +89,13 @@ public class AftershipAddReturnShipmentDataProvider inherits AftershipDataProvid
     private hash<DataProviderInfo> getStaticInfoImpl() { return ProviderInfo; }
 
     private auto doRequestImpl(auto req, *hash<auto> request_options) {
-        string id = remove req.id;
-        return doReturnsCommand("POST", "returns/" + id + "/shipments", req).body.data;
+        hash<auto> shipment = {
+            "tracking_number": req.tracking_number,
+            "slug": req.courier_code,
+            "label": req.label,
+        };
+        return doReturnsCommand("POST", "returns/" + pathId(req.id) + "/attach-shipments",
+            {"shipments": (shipment,)}).body.data;
     }
 }
 }

@@ -52,6 +52,8 @@ protected:
         QoreParseAnalysis operand_analysis;
         int err = 0;
         {
+            QoreParseContextFlagHelper fh0(parse_context);
+            fh0.setFlags(PF_FOR_ASSIGNMENT);
             QoreParseContextAnalysisHelper ah(parse_context);
             err = parse_init_value(exp, parse_context);
             operand_analysis = parse_context.analysis;

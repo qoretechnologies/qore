@@ -62,8 +62,10 @@ public class GrokSimpleChatCompletionDataProvider inherits GrokDataProviderCommo
         req.messages = ({
             "role": remove req.role,
             "content": remove req.content,
-            "name": remove req.name,
         },);
+        if (exists req.name) {
+            req.messages[0].name = remove req.name;
+        }
         hash<auto> rv = doRestCommand("POST", "chat/completions", req).body;
         # Extract and flatten the first choice for simple chat
         if (!rv.choices || !rv.choices.size()) {

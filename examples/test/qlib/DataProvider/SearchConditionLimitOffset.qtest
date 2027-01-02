@@ -449,8 +449,9 @@ class StrictMultiProviderHandler inherits AbstractHttpRequestHandler {
             });
         }
 
-        # 19. Mailgun: GET /v3/domains (strict 2/page, absolute skip, true total_count=6) and /v3/lists/pages (paging.next)
-        if (path_only =~ /v3\/(domains|routes)$/) {
+        # 19. Mailgun: GET /v4/domains and /v3/routes (strict 2/page, absolute skip, true total_count=6)
+        #     and /v3/lists/pages (paging.next)
+        if (path_only =~ /(v4\/domains|v3\/routes)$/) {
             int skip = params.skip ? params.skip.toInt() : 0;
             if (mode == "no_total") {
                 return jsonResp(200, {"items": rowsAt(skip)});

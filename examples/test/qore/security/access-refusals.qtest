@@ -1,0 +1,830 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# test-loopback: localhost - the name is resolved and its addresses are refused or only bound; nothing connects
+
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+# The numbers of refused accesses of a sandbox and of a thread (qore#10461): SandboxManager::getAccessRefusals() and
+# SandboxManager::getThreadAccessRefusals().  A refusal is counted once where it is decided, whatever becomes of its
+# exception, and nothing that a program raises itself is counted.
+
+%modern
+%no-child-restrictions
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+
+%requires QUnit
+%requires FsUtil
+%try-module dbitest
+%define NoDbiTest
+%endtry
+
+%exec-class AccessRefusalsTest
+
+#! code of the host that runs under a composition of sandboxes
+*string sub composed_read(string path) {
+    try {
+        ReadOnlyFile f(path);
+    } catch (hash<ExceptionInfo> ex) {
+        return ex.err;
+    }
+    return NOTHING;
+}
+
+class AccessRefusalsTest inherits QUnit::Test {
+    public {
+        const Denied = "/access-refusals/none";
+
+        #! the numbers when nothing was refused
+        const None = <SandboxAccessRefusalInfo>{};
+
+        #! the sandboxed code
+        const Code = '%modern
+*hash<auto> sub attempt(string name, *softlist<auto> args) {
+    try {
+        call_function_args(name, args);
+    } catch (hash<ExceptionInfo> ex) {
+        return ex{"err", "desc"};
+    }
+    return NOTHING;
+}
+sub read(string path) { ReadOnlyFile f(path); }
+sub write(string path) { File f(); f.open2(path, O_CREAT | O_WRONLY); }
+sub go_to(string path) { chdir(path); }
+sub net() { Socket s(); s.connect("127.0.0.1:1", 10s); }
+sub bind_name(string host) { Socket s(); on_exit s.close(); s.bindINET(host, 0, True); }
+sub http(string host) { HTTPClient c({"url": sprintf("http://%s:1", host)}); c.get("/"); }
+sub proc() { kill(getpid(), 0); }
+sub ds() { Datasource d("dbitest:x/x@x"); d.open(); }
+sub raise(string err) { throw err, "x"; }
+sub again(string path) {
+    try { read(path); } catch (hash<ExceptionInfo> ex) { rethrow "OTHER", "x"; }
+}
+sub once_more(string path) {
+    try { read(path); } catch (hash<ExceptionInfo> ex) { rethrow; }
+}
+sub queue_error(string err) { Queue q(); q.setError(err, "x"); q.get(); }
+sub promise_error(string err) { Promise<int> p(); p.setError(err, "x"); p.getFuture().get(10s); }
+sub pipeline_error(string err) {
+    PollPipeline p("x");
+    p.addRequireContextKey("none", err, "x");
+    while (!p.goalReached()) { p.continuePoll(); }
+}
+sub in_thread(string path) {
+    Queue q();
+    background sub () { q.push(attempt("read", path).err); }();
+    if (q.get() != "FILESYSTEM-ACCESS-DENIED") { throw "ERROR", "not refused"; }
+}
+sub cleanup(string path) { on_exit attempt("read", path); throw "OTHER", "x"; }
+list<bool> sub ask(string path) {
+    return (SandboxManager::isFilesystemAccessAllowed(path, QSEC_READ),
+        SandboxManager::isFilesystemAccessAllowed(path, QSEC_DELETE));
+}
+int sub list_dir(string path) { Dir d(); d.chdir(path); return d.listFiles().size() + glob(path + "/*").size(); }
+auto sub of(object obj, string name) { return call_object_method_args(obj, name); }
+hash<auto> sub mine() {
+    SandboxManager sm();
+    return {"sandbox": attempt("of", (sm, "getAccessRefusals")).err, "thread": attempt("thread_numbers").err};
+}
+*string sub run(code f) { return f(); }
+Socket sub make() { return new Socket(); }
+Queue sub connect() {
+    Socket s();
+    return AsyncIoController::submit(<SocketPollOperationInfo>{
+        "sock": s,
+        "spop": s.startPollConnect("localhost:1"),
+        "owner": "access-refusals",
+    });
+}
+class StepOperation inherits AbstractPollOperation<auto> {
+    private {
+        code step;
+        bool done = False;
+    }
+    constructor(code step) { self.step = step; }
+    string getGoal() { return "done"; }
+    string getState() { return "running"; }
+    bool goalReached() { return done; }
+    *hash<SocketPollInfo> continuePoll() {
+        step();
+        done = True;
+        return NOTHING;
+    }
+}
+sub submit(code step) {
+    EventNotifier n();
+    AsyncIoController::submit(<SocketPollOperationInfo>{
+        "sock": n,
+        "spop": new StepOperation(step),
+        "owner": "access-refusals",
+    });
+}
+sub late(Queue entered, Queue release, Queue ended, string path) {
+    submit(sub () {
+        entered.push(True);
+        release.get();
+        ended.push(attempt("read", path).err);
+    });
+}
+sub late_in_thread(Queue entered, Queue release, Queue ended, string path) {
+    Counter c(1);
+    background sub () { late(entered, release, ended, path); c.dec(); }();
+    c.waitForZero();
+}
+sub let_go(Queue release, Queue ended) { release.push(True); ended.get(); }
+sub nested(Queue ended, string path) {
+    submit(sub () { submit(sub () { ended.push(attempt("read", path).err); }); });
+}
+sub submit_call(Queue ended, code f) { submit(sub () { ended.push(f()); }); }
+*string sub child(string path) {
+    Program c(PO_NEW_STYLE);
+    c.parse("*string sub read(string path) { try { ReadOnlyFile f(path); } catch (hash<ExceptionInfo> ex) { "
+        "return ex.err; } }", "c");
+    return c.callFunction("read", path);
+}
+sub thread_numbers() { SandboxManager::getThreadAccessRefusals(); }
+hash<auto> sub inner(string path) {
+    SandboxManager sm();
+    sm.setFilesystemDefaultPolicy(False);
+    Program p(PO_NEW_STYLE);
+    p.setSandboxManager(sm);
+    p.parse("sub read(string path) { ReadOnlyFile f(path); }", "inner");
+    *hash<auto> ex;
+    try { p.callFunction("read", path); } catch (hash<ExceptionInfo> e) { ex = e{"err", "desc"}; }
+    return {"sm": sm, "ex": ex};
+}
+';
+    }
+
+    constructor() : Test("AccessRefusals", "1.0") {
+        addTestCase("api", \apiTest());
+        addTestCase("kinds", \kindsTest());
+        addTestCase("exceptions of the program", \programTest());
+        addTestCase("handled in other ways", \handledTest());
+        addTestCase("questions", \questionsTest());
+        addTestCase("enclosing sandboxes", \enclosingTest());
+        addTestCase("compositions", \compositionTest());
+        addTestCase("paths that cannot be resolved", \unresolvedTest());
+        addTestCase("paths pinned with several policies", \pinnedTest());
+        addTestCase("the sandbox that decides", \deciderTest());
+        addTestCase("threads", \threadsTest());
+        addTestCase("callGoverned()", \governedTest());
+        addTestCase("a connection in a nested sandbox", \enclosingNetworkTest());
+        addTestCase("asynchronous operations", \asyncTest());
+        addTestCase("steps on other threads", \stepsTest());
+        addTestCase("a bind to a name with two addresses", \bindTest());
+        addTestCase("HTTPClient", \httpTest());
+        addTestCase("host code only", \hostOnlyTest());
+        addTestCase("host code without a sandbox", \unsandboxedTest());
+        addTestCase("library self-tests", \selfTest());
+        set_return_value(main());
+    }
+
+    #! returns a sandbox that refuses every file and address
+    private SandboxManager denying() {
+        SandboxManager sm();
+        sm.setFilesystemDefaultPolicy(False);
+        sm.setNetworkDefaultPolicy(False);
+        return sm;
+    }
+
+    private Program sandboxed(*SandboxManager sm) {
+        Program p(PO_NEW_STYLE);
+        if (sm) {
+            p.setSandboxManager(sm);
+        }
+        p.parse(Code, "sandboxed");
+        return p;
+    }
+
+    #! returns the kinds whose numbers grew, with the differences
+    private hash<auto> diff(hash<SandboxAccessRefusalInfo> before, hash<SandboxAccessRefusalInfo> after) {
+        return map {$1: after{$1} - before{$1}}, keys before, after{$1} != before{$1};
+    }
+
+    #! runs code and checks what it adds to the numbers of the sandbox and of this thread
+    private auto check(hash<auto> expected, SandboxManager sm, code f, string label, *hash<auto> thread_expected) {
+        hash<SandboxAccessRefusalInfo> before = sm.getAccessRefusals();
+        hash<SandboxAccessRefusalInfo> thread_before = SandboxManager::getThreadAccessRefusals();
+        auto rv = f();
+        assertEq(expected, diff(before, sm.getAccessRefusals()), label + ": sandbox");
+        assertEq(thread_expected ?? expected, diff(thread_before, SandboxManager::getThreadAccessRefusals()),
+            label + ": thread");
+        return rv;
+    }
+
+    apiTest() {
+%ifndef HAVE_SANDBOX_ACCESS_REFUSALS
+        fail("the parse define is not set");
+%endif
+        assertTrue(Option::HAVE_SANDBOX_ACCESS_REFUSALS);
+        SandboxManager sm = denying();
+        hash<SandboxAccessRefusalInfo> h = sm.getAccessRefusals();
+        assertEq(None, h);
+        Program p = sandboxed(sm);
+        p.callFunction("attempt", "read", Denied);
+        assertEq(1, sm.getAccessRefusals().filesystem);
+        # a copy starts anew
+        assertEq(None, sm.copy().getAccessRefusals());
+        # the numbers stay when the policy changes
+        sm.setFilesystemDefaultPolicy(True);
+        assertEq(1, sm.getAccessRefusals().filesystem);
+        # a new thread starts at 0
+        Queue q();
+        background sub () { q.push(SandboxManager::getThreadAccessRefusals()); }();
+        assertEq(None, q.get());
+    }
+
+    #! one place of each kind: the code and the text are those that they always were
+    kindsTest() {
+        SandboxManager sm = denying();
+        Program p = sandboxed(sm);
+        list<hash<auto>> rows = (
+            {
+                "call": ("read", Denied),
+                "add": {"filesystem": 1},
+                "err": "FILESYSTEM-ACCESS-DENIED",
+                "desc": "Access to '" + Denied + "' denied: read access not permitted by security policy",
+            }, {
+                "call": ("write", Denied),
+                "add": {"filesystem": 1},
+                "err": "FILESYSTEM-ACCESS-DENIED",
+                "desc": "Access to '" + Denied + "' denied: write,create access not permitted by security policy",
+            }, {
+                "call": ("go_to", Denied),
+                "add": {"filesystem": 1},
+                "err": "FILESYSTEM-ACCESS-DENIED",
+                "desc": "Access to '" + Denied + "' denied: read access not permitted by security policy",
+            }, {
+                "call": ("net",),
+                "add": {"network": 1},
+                "err": "NETWORK-ACCESS-DENIED",
+                "desc": "Connection to 127.0.0.1 denied by security policy (default deny)",
+            }, {
+                "call": ("proc",),
+                "add": {"process": 1},
+                "err": "PROCESS-ACCESS-DENIED",
+                "desc": "kill() cannot be called by code that a restricting sandbox governs, or by code acting for it: "
+                    "the sandbox controls what the code may do to the process only through its policies (see "
+                    "SandboxManager::setUncontrolledApiPolicy())",
+            },
+        );
+        foreach hash<auto> row in (rows) {
+            *hash<auto> ex = check(row.add, sm, *hash<auto> sub () {
+                return p.callFunction("attempt", row.call[0], (extract row.call, 1));
+            }, row.call[0]);
+            assertEq(row.err, ex.err, row.call[0]);
+            assertEq(row.desc, ex.desc, row.call[0]);
+        }
+        # an exception that nobody handles before the host
+        check({"filesystem": 1}, sm, sub () {
+            assertThrows("FILESYSTEM-ACCESS-DENIED", \p.callFunction(), ("read", Denied));
+        }, "not handled");
+
+%ifdef NoDbiTest
+        testSkip("the dbitest module is not available");
+%else
+        *hash<auto> ex = check({"datasource": 1}, sm, *hash<auto> sub () {
+            return p.callFunction("attempt", "ds");
+        }, "ds");
+        assertEq("DATASOURCE-ACCESS-DENIED", ex.err);
+        assertEq("the connection target of the datasource was chosen by code that may not choose the connection target "
+            "of a datasource (the code that created the datasource): a sandbox that governs it does not allow raw "
+            "datasources, or the code is restricted from database access; such code may use only the datasources and "
+            "pools that trusted code lends it", ex.desc);
+%endif
+    }
+
+    #! a program cannot raise the numbers: they do not depend on the text of a code
+    programTest() {
+        SandboxManager sm = denying();
+        Program p = sandboxed(sm);
+        foreach string err in (("FILESYSTEM-ACCESS-DENIED", "NETWORK-ACCESS-DENIED", "PROCESS-ACCESS-DENIED",
+                "DATASOURCE-ACCESS-DENIED")) {
+            foreach string name in (("raise", "queue_error", "promise_error", "pipeline_error")) {
+                *hash<auto> ex = check({}, sm, *hash<auto> sub () {
+                    return p.callFunction("attempt", name, err);
+                }, name + " " + err);
+                assertEq(err, ex.err);
+            }
+            # the host
+            check({}, sm, sub () {
+                assertThrows(err, sub () { throw err, "x"; });
+            }, "host " + err);
+        }
+    }
+
+    handledTest() {
+        SandboxManager sm = denying();
+        Program p = sandboxed(sm);
+        foreach hash<auto> row in (
+            {"name": "again", "err": "OTHER"},
+            {"name": "once_more", "err": "FILESYSTEM-ACCESS-DENIED"},
+            # the refusal is decided while another exception is active
+            {"name": "cleanup", "err": "OTHER"},
+        ) {
+            *hash<auto> ex = check({"filesystem": 1}, sm, *hash<auto> sub () {
+                return p.callFunction("attempt", row.name, Denied);
+            }, row.name);
+            assertEq(row.err, ex.err, row.name);
+        }
+    }
+
+    #! an answer or an entry left out is no refusal
+    questionsTest() {
+        TmpDir tmp();
+        foreach string name in (("a", "b")) {
+            File f();
+            f.open2(tmp.path + "/" + name, O_CREAT | O_WRONLY);
+        }
+        SandboxManager sm = denying();
+        sm.addFilesystemAllowedPath(tmp.path, QSEC_READ);
+        sm.addFilesystemDeniedPath(tmp.path + "/b");
+        Program p = sandboxed(sm);
+        assertEq((False, False), check({}, sm, auto sub () { return p.callFunction("ask", Denied); }, "ask"));
+        assertEq((True, False), check({}, sm, auto sub () { return p.callFunction("ask", tmp.path + "/a"); },
+            "ask for a file that can be read"));
+        # each lists one of the two files
+        assertEq(2, check({}, sm, auto sub () { return p.callFunction("list_dir", tmp.path); }, "listing"));
+        # the entry left out is refused when it is read
+        check({"filesystem": 1}, sm, auto sub () { return p.callFunction("attempt", "read", tmp.path + "/b"); },
+            "read");
+    }
+
+    enclosingTest() {
+        SandboxManager outer = denying();
+        Program p = sandboxed(outer);
+
+        # sandboxed code runs the code of a sandbox of the host: a refusal counts at both, once
+        SandboxManager inner = denying();
+        Program q = sandboxed(inner);
+        code f = *string sub () { return q.callFunction("attempt", "read", Denied).err; };
+        hash<SandboxAccessRefusalInfo> before = inner.getAccessRefusals();
+        assertEq("FILESYSTEM-ACCESS-DENIED", check({"filesystem": 1}, outer, auto sub () {
+            return p.callFunction("run", f);
+        }, "outer"));
+        assertEq({"filesystem": 1}, diff(before, inner.getAccessRefusals()), "inner");
+
+        # the outer one allows it: the refusal of the inner one counts there, too, as it governs the code
+        outer.setFilesystemDefaultPolicy(True);
+        before = inner.getAccessRefusals();
+        assertEq("FILESYSTEM-ACCESS-DENIED", check({"filesystem": 1}, outer, auto sub () {
+            return p.callFunction("run", f);
+        }, "outer that allows it"));
+        assertEq({"filesystem": 1}, diff(before, inner.getAccessRefusals()), "inner that refuses it");
+
+        # the inner one alone
+        before = outer.getAccessRefusals();
+        check({"filesystem": 1}, inner, f, "inner alone");
+        assertEq({}, diff(before, outer.getAccessRefusals()), "outer that is not involved");
+
+        # the same sandbox twice
+        Program r = sandboxed(outer);
+        outer.setFilesystemDefaultPolicy(False);
+        check({"filesystem": 1}, outer, auto sub () {
+            return p.callFunction("run", *string sub () { return r.callFunction("attempt", "read", Denied).err; });
+        }, "the same sandbox twice");
+
+        # a sandbox that the code made itself, for a Program of its own
+        outer.setFilesystemDefaultPolicy(True);
+        hash<auto> h = check({"filesystem": 1}, outer, auto sub () { return p.callFunction("inner", Denied); },
+            "a sandbox of the code");
+        assertEq("FILESYSTEM-ACCESS-DENIED", h.ex.err);
+        assertEq(1, h.sm.getAccessRefusals().filesystem);
+    }
+
+    compositionTest() {
+        SandboxManager a = denying();
+        SandboxManager b();
+        Program pa = sandboxed(a);
+        Program pb = sandboxed(b);
+        hash<SandboxAccessRefusalInfo> before = b.getAccessRefusals();
+        assertEq("FILESYSTEM-ACCESS-DENIED", check({"filesystem": 1}, a, auto sub () {
+            return pa.callFunction("run", *string sub () {
+                return SandboxManager::callGovernedComposed(\composed_read(), pb, Denied);
+            });
+        }, "the member that refuses"));
+        assertEq({"filesystem": 1}, diff(before, b.getAccessRefusals()), "the other member");
+    }
+
+    #! the error of a path that cannot be resolved is no refusal, and the denial of its place is one
+    unresolvedTest() {
+        TmpDir tmp();
+        string dir = realpath(tmp.path);
+        string closed = dir + "/closed";
+        mkdir(closed);
+        symlink("loop", dir + "/loop");
+        symlink("loop", closed + "/loop");
+        SandboxManager sm = denying();
+        sm.addFilesystemAllowedPath(dir, QSEC_READ);
+        sm.addFilesystemDeniedPath(closed);
+        Program p = sandboxed(sm);
+        *hash<auto> ex = check({}, sm, *hash<auto> sub () {
+            return p.callFunction("attempt", "read", dir + "/loop");
+        }, "an error in a place that is allowed");
+        assertTrue(exists ex.err);
+        assertNeq("FILESYSTEM-ACCESS-DENIED", ex.err);
+        foreach string name in ("none", "none/x", "loop", "loop/x", strmul("n", 300)) {
+            ex = check({"filesystem": 1}, sm, *hash<auto> sub () {
+                return p.callFunction("attempt", "read", closed + "/" + name);
+            }, "in a place that is denied: " + name);
+            assertEq("FILESYSTEM-ACCESS-DENIED", ex.err, name);
+        }
+
+        # two policies that govern the code: the error is met where only one of them allows it
+        list<SandboxManager> policies = (denying(), denying());
+        policies[0].addFilesystemAllowedPath(dir, QSEC_READ);
+        policies[1].addFilesystemAllowedPath(closed, QSEC_READ);
+        foreach SandboxManager policy in (policies) {
+            policy.setIsolationDomain("access-refusals");
+            policy.setTimeZonePathLimits(4, 1048576);
+        }
+        string zone_code = sprintf("%%modern\n%%set-time-zone %s\n", dir + "/loop");
+        hash<string, code> calls = {
+            "a file": *string sub () { return composed_read(dir + "/loop"); },
+            "a time zone file": *string sub () {
+                Program pgm(PO_MODERN);
+                try {
+                    pgm.parse(zone_code, "zone");
+                } catch (hash<ExceptionInfo> ex) {
+                    return ex.err;
+                }
+                return NOTHING;
+            },
+        };
+        foreach list<SandboxManager> order in (policies, reverse(policies)) {
+            Program outer = sandboxed(order[0]);
+            Program inner = sandboxed(order[1]);
+            foreach hash<auto> call in (calls.pairIterator()) {
+                hash<SandboxAccessRefusalInfo> before = order[1].getAccessRefusals();
+                assertEq("FILESYSTEM-ACCESS-DENIED", check({"filesystem": 1}, order[0], auto sub () {
+                    return SandboxManager::callGoverned(*string sub () {
+                        return SandboxManager::callGovernedComposed(call.value, inner);
+                    }, outer);
+                }, call.key + ", the first policy"), call.key);
+                assertEq({"filesystem": 1}, diff(before, order[1].getAccessRefusals()),
+                    call.key + ", the second policy");
+            }
+        }
+    }
+
+    #! returns the exception of a path pinned with the policies, or the error of the operating system
+    private static auto pin(string path, list<SandboxManager> policies) {
+        try {
+            return call_function("dbg_pin_path_managers", path, policies);
+        } catch (hash<ExceptionInfo> ex) {
+            return ex.err + ": " + ex.desc;
+        }
+    }
+
+    #! the policies after the first one are asked for the path pinned, or for the place of its error
+    /** The code that pins the path is governed by none of them, as when it opens a data source that sandboxed code
+        chose
+    */
+    pinnedTest() {
+        if (!Option::HAVE_LIBRARY_DEBUGGING) {
+            testSkip("the library has no debug functions");
+        }
+        if (PlatformOS == "Windows") {
+            testSkip("paths are pinned on POSIX only");
+        }
+        TmpDir tmp();
+        string dir = realpath(tmp.path);
+        string closed = dir + "/closed";
+        mkdir(closed);
+        File f();
+        f.open2(closed + "/there", O_CREAT | O_WRONLY);
+        f.close();
+        symlink("loop", closed + "/loop");
+        list<SandboxManager> policies = (denying(), denying());
+        map $1.addFilesystemAllowedPath(dir, QSEC_READ), policies;
+        policies[1].addFilesystemDeniedPath(closed);
+        Program p = sandboxed(policies[1]);
+        foreach string name in ("there", "none", "none/x", "loop/x", strmul("n", 300) + "/x") {
+            string path = closed + "/" + name;
+            # the answer is the one of the policy that denies, whichever is asked first, also for an error of the path
+            *hash<auto> ex = check({"filesystem": 1}, policies[1], *hash<auto> sub () {
+                return p.callFunction("attempt", "read", path);
+            }, name + ", by name");
+            string denial = ex.err + ": " + ex.desc;
+            foreach list<SandboxManager> order in (policies, reverse(policies)) {
+                hash<SandboxAccessRefusalInfo> before = policies[0].getAccessRefusals();
+                assertEq(denial, check({"filesystem": 1}, policies[1], auto sub () { return pin(path, order); }, name),
+                    name);
+                assertEq({}, diff(before, policies[0].getAccessRefusals()), name + ": the policy that allows");
+            }
+        }
+        # an error in a place that both allow is no refusal
+        foreach SandboxManager sm in (policies) {
+            string err = check({}, sm, string sub () { return pin(dir + "/none/x", policies).toString(); }, "allowed");
+            assertNRegex("ACCESS-DENIED", err);
+        }
+    }
+
+    #! an object that the code of one sandbox made is used by others: the sandbox of its creator refuses
+    deciderTest() {
+        SandboxManager sm();
+        Program p = sandboxed(sm);
+        Socket s = p.callFunction("make");
+        sm.setNetworkDefaultPolicy(False);
+        # no sandbox governs this code
+        check({"network": 1}, sm, sub () {
+            assertThrows("NETWORK-ACCESS-DENIED", \s.connect(), ("127.0.0.1:1", 10s));
+        }, "the sandbox of the creator");
+    }
+
+    threadsTest() {
+        SandboxManager sm = denying();
+        Program p = sandboxed(sm);
+        # the numbers of this thread include what the cases before this one did
+        hash<SandboxAccessRefusalInfo> thread = SandboxManager::getThreadAccessRefusals();
+        # a thread that the code starts counts at the sandbox and at itself
+        check({"filesystem": 1}, sm, sub () { p.callFunction("in_thread", Denied); }, "background", {});
+
+        # threads of the host that call the same sandbox
+        Queue q();
+        sub () {
+            for (int i = 0; i < 4; ++i) {
+                background sub (int n) {
+                    for (int j = 0; j < n; ++j) {
+                        p.callFunction("attempt", "read", Denied);
+                    }
+                    q.push({"n": n, "count": SandboxManager::getThreadAccessRefusals().filesystem});
+                }(i * 25);
+            }
+        }();
+        for (int i = 0; i < 4; ++i) {
+            hash<auto> h = q.get();
+            assertEq(h.n, h.count, "a thread counts its own refusals");
+        }
+        assertEq(1 + 25 + 50 + 75, sm.getAccessRefusals().filesystem, "the sandbox counts all");
+        assertEq({}, diff(thread, SandboxManager::getThreadAccessRefusals()), "none of them counts for this thread");
+    }
+
+    #! what a host sees that runs a factory for a sandbox and gets no exception
+    governedTest() {
+        SandboxManager sm = denying();
+        Program p = sandboxed(sm);
+        assertEq("FILESYSTEM-ACCESS-DENIED", check({"filesystem": 1}, sm, auto sub () {
+            return SandboxManager::callGoverned(\composed_read(), p, Denied);
+        }, "handled inside"));
+
+        # in a child Program of the sandboxed one
+        assertEq("FILESYSTEM-ACCESS-DENIED", check({"filesystem": 1}, sm, auto sub () {
+            return p.callFunction("child", Denied);
+        }, "in a child Program"));
+    }
+
+    #! a connection is made on the async I/O thread: a sandbox of an enclosing call counts its refusal, too
+    enclosingNetworkTest() {
+        SandboxManager outer();
+        Program p = sandboxed(outer);
+        SandboxManager inner = denying();
+        Program q = sandboxed(inner);
+        hash<SandboxAccessRefusalInfo> before = inner.getAccessRefusals();
+        assertEq("NETWORK-ACCESS-DENIED", check({"network": 1}, outer, auto sub () {
+            return p.callFunction("run", *string sub () { return q.callFunction("attempt", "net").err; });
+        }, "the enclosing sandbox"));
+        assertEq({"network": 1}, diff(before, inner.getAccessRefusals()), "the inner sandbox");
+    }
+
+    #! returns a sandbox that refuses the loopback addresses, but not the name: they are refused when it is resolved
+    private SandboxManager noLoopback() {
+        SandboxManager sm();
+        sm.addNetworkDeniedIPRange("127.0.0.0/8");
+        sm.addNetworkDeniedIPRange("::1/128");
+        return sm;
+    }
+
+    asyncTest() {
+        SandboxManager sm = noLoopback();
+        Program p = sandboxed(sm);
+        SandboxManager other = noLoopback();
+
+        # a thread that waits for the result, and one that has nothing to do with it
+        hash<SandboxAccessRefusalInfo> before = sm.getAccessRefusals();
+        hash<SandboxAccessRefusalInfo> thread_before = SandboxManager::getThreadAccessRefusals();
+        Queue results = p.callFunction("connect");
+        hash<SocketPollResultInfo> result;
+        hash<SandboxAccessRefusalInfo> waiter;
+        {
+            Queue q();
+            background sub () {
+                q.push(results.get());
+                q.push(SandboxManager::getThreadAccessRefusals());
+            }();
+            result = q.get();
+            waiter = q.get();
+        }
+        assertEq("NETWORK-ACCESS-DENIED", result.ex.err);
+        assertEq({"network": 1}, diff(before, sm.getAccessRefusals()), "sandbox");
+        assertEq({"network": 1}, diff(thread_before, SandboxManager::getThreadAccessRefusals()),
+            "the thread that submitted it");
+        assertEq(None, waiter, "the thread that got the result");
+        assertEq(None, other.getAccessRefusals(), "another sandbox");
+
+        # the error is raised twice from the result: nothing is added
+        thread_before = SandboxManager::getThreadAccessRefusals();
+        for (int i = 0; i < 2; ++i) {
+            assertThrows("NETWORK-ACCESS-DENIED", sub () { throw result.ex.err, result.ex.desc; });
+        }
+        assertEq({}, diff(thread_before, SandboxManager::getThreadAccessRefusals()), "raised again");
+        assertEq({"network": 1}, diff(before, sm.getAccessRefusals()), "raised again: sandbox");
+    }
+
+    #! the steps of poll operations of the code run on the threads of the I/O controller
+    stepsTest() {
+        SandboxManager sm = denying();
+        Program p = sandboxed(sm);
+        SandboxManager other = denying();
+        Program q = sandboxed(other);
+        Queue entered();
+        Queue release();
+        Queue ended();
+
+        # refused after the call has returned, while the thread calls another sandbox
+        hash<SandboxAccessRefusalInfo> before = sm.getAccessRefusals();
+        hash<SandboxAccessRefusalInfo> thread_before = SandboxManager::getThreadAccessRefusals();
+        p.callFunction("late", entered, release, ended, Denied);
+        entered.get();
+        assertEq({}, diff(thread_before, SandboxManager::getThreadAccessRefusals()), "not decided yet");
+        assertNothing(q.callFunction("attempt", "let_go", (release, ended)));
+        assertEq({"filesystem": 1}, diff(before, sm.getAccessRefusals()), "late: sandbox");
+        assertEq(None, other.getAccessRefusals(), "late: the sandbox that the thread runs now");
+        assertEq({"filesystem": 1}, diff(thread_before, SandboxManager::getThreadAccessRefusals()),
+            "late: the thread that submitted it");
+
+        # the thread that submitted it has ended: a new thread does not get its number
+        foreach string name in (("late", "late_in_thread")) {
+            before = sm.getAccessRefusals();
+            thread_before = SandboxManager::getThreadAccessRefusals();
+            Counter c(1);
+            background sub () {
+                p.callFunction(name, entered, release, ended, Denied);
+                c.dec();
+            }();
+            c.waitForZero();
+            entered.get();
+            Queue numbers();
+            Queue go();
+            background sub () {
+                go.get();
+                numbers.push(SandboxManager::getThreadAccessRefusals());
+            }();
+            release.push(True);
+            assertEq("FILESYSTEM-ACCESS-DENIED", ended.get(), name);
+            go.push(True);
+            assertEq(None, numbers.get(), name + ": a new thread");
+            assertEq({"filesystem": 1}, diff(before, sm.getAccessRefusals()), name + ": sandbox");
+            assertEq({}, diff(thread_before, SandboxManager::getThreadAccessRefusals()), name + ": this thread");
+        }
+
+        # an operation that a step submits
+        check({"filesystem": 1}, sm, sub () {
+            p.callFunction("nested", ended, Denied);
+            assertEq("FILESYSTEM-ACCESS-DENIED", ended.get());
+        }, "nested");
+
+        # a step that calls the host, which runs code under another sandbox, too
+        check({"filesystem": 1}, sm, sub () {
+            p.callFunction("submit_call", ended, *string sub () {
+                return SandboxManager::callGovernedComposed(\composed_read(), q, Denied);
+            });
+            assertEq("FILESYSTEM-ACCESS-DENIED", ended.get());
+        }, "a call of the host in a step");
+        assertEq(<SandboxAccessRefusalInfo>{"filesystem": 1}, other.getAccessRefusals());
+    }
+
+    #! returns a sandbox whose code can bind only the addresses of the range
+    /** At this enforcement level, binds follow the rules of connections; a denied range would not apply to a loopback
+        address
+    */
+    private SandboxManager bindOnly(string range) {
+        SandboxManager sm();
+        sm.setEnforcementLevel(QSEL_CODE_SAFETY);
+        sm.setNetworkDefaultPolicy(False);
+        sm.addNetworkAllowedIPRange(range);
+        return sm;
+    }
+
+    #! a bind that uses an address that is allowed is complete; one that has none is refused once
+    bindTest() {
+        if (!Option::HAVE_LIBRARY_DEBUGGING) {
+            testSkip("a hosts file of the test's own needs a debug build (dbg_cares_set_hosts_file())");
+        }
+        TmpDir tmp("access-refusals");
+        string path = tmp.path + DirSep + "hosts";
+        {
+            File f();
+            f.open2(path, O_CREAT | O_TRUNC | O_WRONLY);
+            f.write("127.0.0.1 localhost\n::1 localhost\n");
+        }
+        call_function("dbg_cares_set_hosts_file", path);
+        on_exit call_function("dbg_cares_set_hosts_file", "");
+        assertEq(("127.0.0.1", "::1"), sort(map $1.address, getaddrinfo("localhost", "0", AF_UNSPEC)),
+            "the name has both addresses");
+
+        # the refused address is the first or the last one of the name
+        foreach string allowed in (("127.0.0.0/8", "::1/128")) {
+            SandboxManager sm = bindOnly(allowed);
+            Program p = sandboxed(sm);
+            check({}, sm, sub () {
+                *hash<auto> ex = p.callFunction("attempt", "bind_name", "localhost");
+                # a host without the IPv6 loopback address cannot bind the only address that is allowed
+                assertNeq("NETWORK-ACCESS-DENIED", ex.err);
+            }, "one address is allowed: " + allowed);
+        }
+
+        SandboxManager none = bindOnly("10.0.0.0/8");
+        Program p = sandboxed(none);
+        check({"network": 1}, none, sub () {
+            *hash<auto> ex = p.callFunction("attempt", "bind_name", "localhost");
+            assertEq("NETWORK-ACCESS-DENIED", ex.err);
+        }, "no address is allowed");
+    }
+
+    #! the exception passes from the async I/O thread to the caller
+    httpTest() {
+        SandboxManager sm = noLoopback();
+        Program p = sandboxed(sm);
+        foreach string host in (("127.0.0.1", "localhost")) {
+            *hash<auto> ex = check({"network": 1}, sm, *hash<auto> sub () {
+                return p.callFunction("attempt", "http", host);
+            }, host);
+            assertEq("NETWORK-ACCESS-DENIED", ex.err, host);
+        }
+        # another thread
+        Queue q();
+        background sub () { q.push(SandboxManager::getThreadAccessRefusals()); }();
+        assertEq(None, q.get());
+    }
+
+    hostOnlyTest() {
+        SandboxManager sm = denying();
+        Program p = sandboxed(sm);
+        hash<auto> refused = {"sandbox": "SANDBOX-ACCESS-ERROR", "thread": "SANDBOX-ACCESS-ERROR"};
+        # its own sandbox, one that it made itself, and its thread
+        assertEq("SANDBOX-ACCESS-ERROR", p.callFunction("attempt", "of", (sm, "getAccessRefusals")).err);
+        assertEq(refused, p.callFunction("mine"));
+        # code that parse options restrict
+        Program r(PO_NEW_STYLE | PO_NO_FILESYSTEM);
+        r.parse("sub sandbox(SandboxManager sm) { sm.getAccessRefusals(); }
+sub thread() { SandboxManager::getThreadAccessRefusals(); }", "restricted");
+        assertThrows("SANDBOX-ACCESS-ERROR", \r.callFunction(), ("sandbox", sm));
+        assertThrows("SANDBOX-ACCESS-ERROR", \r.callFunction(), "thread");
+        # a manager that the sandboxed code made: the host reads it, but not when the code calls the host to do so
+        SandboxManager made = p.callFunction("inner", Denied).sm;
+        assertEq(1, made.getAccessRefusals().filesystem, "the host reads a manager of the code");
+        # the refusal counts at the sandbox around it as well
+        hash<SandboxAccessRefusalInfo> counted = sm.getAccessRefusals();
+        assertEq(1, counted.filesystem, "the enclosing sandbox counts the refusal too");
+        assertEq("SANDBOX-ACCESS-ERROR", p.callFunction("run", *string sub () {
+            try {
+                made.getAccessRefusals();
+            } catch (hash<ExceptionInfo> ex) {
+                return ex.err;
+            }
+            return NOTHING;
+        }), "the host reads it for the code");
+        # trusted code that sandboxed code calls acts for it
+        assertEq("SANDBOX-ACCESS-ERROR", p.callFunction("run", *string sub () {
+            try {
+                sm.getAccessRefusals();
+            } catch (hash<ExceptionInfo> ex) {
+                return ex.err;
+            }
+            return NOTHING;
+        }));
+        # the refusal to answer is no refused access
+        assertEq(counted, sm.getAccessRefusals());
+    }
+
+    unsandboxedTest() {
+        SandboxManager sm = denying();
+        hash<SandboxAccessRefusalInfo> before = SandboxManager::getThreadAccessRefusals();
+        # an error of the system is no refusal
+        assertThrows("FILE-OPEN2-ERROR", sub () { File f(); f.open2(Denied); });
+        assertEq({}, diff(before, SandboxManager::getThreadAccessRefusals()));
+        assertEq(None, sm.getAccessRefusals());
+    }
+
+    #! what only C++ code can do: a sink that has an exception, no sink, a probe
+    selfTest() {
+%ifndef QoreDebug
+        testSkip("the library has no debug functions");
+%else
+        SandboxManager sm = denying();
+        # the hook is a function that a sandbox does not control
+        sm.setUncontrolledApiPolicy(True);
+        Program p = sandboxed(sm);
+        hash<SandboxAccessRefusalInfo> thread_before = SandboxManager::getThreadAccessRefusals();
+        assertEq("", SandboxManager::callGoverned(string sub () { return dbg_access_refusals(); }, p));
+        # with an exception in the sink, without a sink, with a number of the system, one beside a probe, and one after
+        # the probe has ended
+        assertEq(<SandboxAccessRefusalInfo>{"filesystem": 2, "network": 1, "process": 1, "datasource": 1},
+            sm.getAccessRefusals());
+        assertEq({"filesystem": 2, "network": 1, "process": 1, "datasource": 1},
+            diff(thread_before, SandboxManager::getThreadAccessRefusals()));
+%endif
+    }
+}

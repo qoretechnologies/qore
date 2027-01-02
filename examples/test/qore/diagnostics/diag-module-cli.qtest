@@ -1,0 +1,327 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# test-exec-mode: children - invokes the qore binary in parse-only diagnostic modes
+
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+%modern
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+%requires FsUtil
+%requires ../../TestInterpreter.qm
+
+%exec-class DiagModuleCliTest
+
+#! Tests --diag-format=json and --code-frames checking .qm files as user modules
+public class DiagModuleCliTest inherits QUnit::Test {
+    private {
+        TmpDir tmp("qore-diag-module-cli-");
+    }
+
+    constructor() : Test("DiagModuleCliTest", "1.0") {
+        addTestCase("clean single-file .qm module emits no diagnostics and skips init", \testCleanModule());
+        addTestCase("method error in .qm reports file and line with rc 2", \testModuleMethodError());
+        addTestCase("top-level statement in .qm module is a parse error", \testModuleTopLevelStmt());
+        addTestCase(".qm without module block keeps script behavior", \testQmWithoutModuleBlock());
+        addTestCase("separated module parses sibling .qc files and reports .qc line", \testSeparatedModule());
+        addTestCase("same module source as .qr keeps MODULE-ONLY warnings", \testSameSourceAsQr());
+        addTestCase(".qm without diagnostic flags runs as script as before", \testQmWithoutDiagFlags());
+        set_return_value(main());
+    }
+
+    private string qoreBin() {
+        string qore_bin = TestInterpreter::qore_interpreter();
+        assertTrue(exists qore_bin, "no qore binary path available");
+        return qore_bin;
+    }
+
+    private static string shellQuote(string arg) {
+        return "'" + replace(arg, "'", "'\\''") + "'";
+    }
+
+    private static writeFile(string path, string content) {
+        File f();
+        f.open2(path, O_CREAT | O_WRONLY | O_TRUNC);
+        f.write(content);
+    }
+
+    private hash<auto> runCmd(string args, *string env_prefix) {
+        string out_file = tmp.path + "/stdout.txt";
+        string err_file = tmp.path + "/stderr.txt";
+        string cmd = sprintf("%s%s -b %s >%s 2>%s",
+            env_prefix ?? "", qoreBin(), args, shellQuote(out_file), shellQuote(err_file));
+        int rc = system(cmd);
+        return {
+            "rc": rc,
+            "stdout": ReadOnlyFile::readTextFile(out_file),
+            "stderr": ReadOnlyFile::readTextFile(err_file),
+        };
+    }
+
+    testCleanModule() {
+        string marker = tmp.path + "/init-ran.marker";
+        string qm = tmp.path + "/CleanMod.qm";
+        writeFile(qm, sprintf(
+            "%%modern\n"
+            "module CleanMod {\n"
+            "    version = \"1.0\";\n"
+            "    desc = \"clean test module\";\n"
+            "    author = \"Test\";\n"
+            "    url = \"https://qore.org\";\n"
+            "    license = \"MIT\";\n"
+            "    domains = \"FILESYSTEM\";\n"
+            "    init = sub () {\n"
+            "        File f();\n"
+            "        f.open2(%y, O_CREAT | O_WRONLY | O_TRUNC);\n"
+            "        f.write(\"ran\");\n"
+            "    };\n"
+            "    del = sub () {};\n"
+            "}\n"
+            "public namespace CleanMod {\n"
+            "    public int sub add(int a, int b) { return a + b; }\n"
+            "}\n", marker));
+
+        # --diag-format=json
+        hash<auto> r1 = runCmd("--diag-format=json " + shellQuote(qm));
+        assertEq(0, r1.rc, "json clean module rc");
+        assertEq("[]", trim(r1.stdout), "json clean module emits empty array");
+        assertEq("", r1.stderr, "json clean module stderr empty");
+        assertFalse(is_file(marker), "init must not run in --diag-format=json");
+
+        # --code-frames
+        hash<auto> r2 = runCmd("--code-frames " + shellQuote(qm));
+        assertEq(0, r2.rc, "code-frames clean module rc");
+        assertEq("", r2.stdout, "code-frames clean module stdout empty");
+        assertEq("", r2.stderr, "code-frames clean module stderr empty");
+        assertFalse(is_file(marker), "init must not run in --code-frames");
+
+        # Environment variables QORE_DIAG_FORMAT=json and QORE_CODE_FRAMES=1
+        hash<auto> r3 = runCmd(shellQuote(qm), "QORE_DIAG_FORMAT=json ");
+        assertEq(0, r3.rc, "QORE_DIAG_FORMAT=json clean module rc");
+        assertEq("[]", trim(r3.stdout), "QORE_DIAG_FORMAT=json clean module empty array");
+
+        hash<auto> r4 = runCmd(shellQuote(qm), "QORE_CODE_FRAMES=1 ");
+        assertEq(0, r4.rc, "QORE_CODE_FRAMES=1 clean module rc");
+        assertEq("", r4.stderr, "QORE_CODE_FRAMES=1 clean module stderr empty");
+    }
+
+    testModuleMethodError() {
+        string qm = tmp.path + "/BrokenMod.qm";
+        writeFile(qm,
+            "%modern\n"
+            "module BrokenMod {\n"
+            "    version = \"1.0\";\n"
+            "    desc = \"broken test module\";\n"
+            "    author = \"Test\";\n"
+            "    url = \"https://qore.org\";\n"
+            "}\n"
+            "public namespace BrokenMod {\n"
+            "    public class C {\n"
+            "        int m() {\n"
+            "            return no_such_helper();\n"
+            "        }\n"
+            "    }\n"
+            "}\n");
+
+        hash<auto> r1 = runCmd("--diag-format=json " + shellQuote(qm));
+        assertEq(2, r1.rc, "json broken module rc 2");
+        assertRegex("\"severity\":\"error\"", r1.stdout);
+        assertRegex("BrokenMod\\.qm", r1.stdout);
+        assertRegex("\"startLine\":11", r1.stdout);
+        assertRegex("no_such_helper", r1.stdout);
+        assertFalse(r1.stdout =~ /MODULE-ONLY/, "no MODULE-ONLY warnings in json");
+
+        hash<auto> r2 = runCmd("--code-frames " + shellQuote(qm));
+        assertEq(2, r2.rc, "code-frames broken module rc 2");
+        assertRegex("BrokenMod\\.qm:11:", r2.stderr);
+        assertRegex("return no_such_helper\\(\\);", r2.stderr);
+        assertFalse(r2.stderr =~ /MODULE-ONLY/, "no MODULE-ONLY warnings in code-frames");
+    }
+
+    testModuleTopLevelStmt() {
+        string qm = tmp.path + "/TopLevelMod.qm";
+        writeFile(qm,
+            "%modern\n"
+            "module TopLevelMod {\n"
+            "    version = \"1.0\";\n"
+            "    desc = \"module with top-level statement\";\n"
+            "    author = \"Test\";\n"
+            "    url = \"https://qore.org\";\n"
+            "}\n"
+            "int x = 1;\n");
+
+        hash<auto> r1 = runCmd("--diag-format=json " + shellQuote(qm));
+        assertEq(2, r1.rc, "top-level statement in module fails with rc 2");
+        assertRegex("\"severity\":\"error\"", r1.stdout);
+        assertRegex("top-level", r1.stdout);
+
+        hash<auto> r2 = runCmd("--code-frames " + shellQuote(qm));
+        assertEq(2, r2.rc, "top-level statement in module fails under --code-frames");
+        assertRegex("TopLevelMod\\.qm:8:", r2.stderr);
+    }
+
+    testQmWithoutModuleBlock() {
+        string qm = tmp.path + "/NoBlock.qm";
+        writeFile(qm,
+            "%modern\n"
+            "int sub helper(int n) { return n + 1; }\n"
+            "int x = helper(1);\n");
+
+        # No module block: parsed as a normal script (top-level statement allowed as before)
+        hash<auto> r1 = runCmd("--diag-format=json " + shellQuote(qm));
+        assertEq(0, r1.rc, ".qm without module block rc 0 in json");
+        assertEq("[]", trim(r1.stdout), ".qm without module block empty diagnostics");
+
+        hash<auto> r2 = runCmd("--code-frames " + shellQuote(qm));
+        assertEq(0, r2.rc, ".qm without module block rc 0 in code-frames");
+        assertEq("", r2.stderr, ".qm without module block no stderr");
+    }
+
+    testSeparatedModule() {
+        string dir = tmp.path + "/SepMod";
+        mkdir(dir, 0700, True);
+        string qm = dir + "/SepMod.qm";
+        string qc = dir + "/Helper.qc";
+        writeFile(qm,
+            "%modern\n"
+            "module SepMod {\n"
+            "    version = \"1.0\";\n"
+            "    desc = \"separated test module\";\n"
+            "    author = \"Test\";\n"
+            "    url = \"https://qore.org\";\n"
+            "}\n"
+            "public namespace SepMod {\n"
+            "    public int sub run() { return SepHelper::val(); }\n"
+            "}\n");
+        writeFile(qc,
+            "public namespace SepMod {\n"
+            "    public class SepHelper {\n"
+            "        static int val() { return 42; }\n"
+            "    }\n"
+            "}\n");
+
+        # Clean separated module: .qm references class defined in sibling .qc
+        hash<auto> r1 = runCmd("--diag-format=json " + shellQuote(qm));
+        assertEq(0, r1.rc, "clean separated module json rc 0");
+        assertEq("[]", trim(r1.stdout), "clean separated module json empty");
+
+        hash<auto> r2 = runCmd("--code-frames " + shellQuote(qm));
+        assertEq(0, r2.rc, "clean separated module code-frames rc 0");
+        assertEq("", r2.stderr, "clean separated module code-frames empty");
+
+        # Error inside sibling .qc file
+        writeFile(qc,
+            "public namespace SepMod {\n"
+            "    public class SepHelper {\n"
+            "        static int val() {\n"
+            "            return missing_qc_symbol();\n"
+            "        }\n"
+            "    }\n"
+            "}\n");
+
+        hash<auto> r3 = runCmd("--diag-format=json " + shellQuote(qm));
+        assertEq(2, r3.rc, "broken .qc json rc 2");
+        assertRegex("Helper\\.qc", r3.stdout);
+        assertRegex("\"startLine\":4", r3.stdout);
+        assertRegex("missing_qc_symbol", r3.stdout);
+
+        hash<auto> r4 = runCmd("--code-frames " + shellQuote(qm));
+        assertEq(2, r4.rc, "broken .qc code-frames rc 2");
+        assertRegex("Helper\\.qc:4:", r4.stderr);
+        assertRegex("return missing_qc_symbol\\(\\);", r4.stderr);
+
+        # CLI warning_mask applies to sibling .qc files (warning on vs off)
+        string wdir = tmp.path + "/WarnSepMod";
+        mkdir(wdir, 0700, True);
+        string wqm = wdir + "/WarnSepMod.qm";
+        string wqc = wdir + "/WarnHelper.qc";
+        writeFile(wqm,
+            "%new-style\n"
+            "%strict-args\n"
+            "%require-types\n"
+            "module WarnSepMod {\n"
+            "    version = \"1.0\";\n"
+            "    desc = \"separated warning test module\";\n"
+            "    author = \"Test\";\n"
+            "    url = \"https://qore.org\";\n"
+            "}\n");
+        writeFile(wqc,
+            "public namespace WarnSepMod {\n"
+            "    public class WarnHelper {\n"
+            "        static int val() {\n"
+            "            int unused;\n"
+            "            return 1;\n"
+            "        }\n"
+            "    }\n"
+            "}\n");
+
+        # Warning switched off: no -w / --enable-warning and no %modern/%enable-all-warnings in .qm
+        hash<auto> rw_off = runCmd("--diag-format=json " + shellQuote(wqm));
+        assertEq(0, rw_off.rc, "separated .qc warning off json rc 0");
+        assertEq("[]", trim(rw_off.stdout), "separated .qc warning off emits no diagnostics");
+
+        # Warning switched on via CLI --enable-warning=unreferenced-variable: diagnostic emitted for .qc
+        hash<auto> rw_on = runCmd("--enable-warning=unreferenced-variable --diag-format=json " + shellQuote(wqm));
+        assertEq(0, rw_on.rc, "separated .qc warning on json rc 0");
+        assertRegex("\"severity\":\"warning\"", rw_on.stdout, "separated .qc warning severity");
+        assertRegex("\"code\":\"UNREFERENCED-VARIABLE\"", rw_on.stdout, "separated .qc warning code");
+        assertRegex("WarnHelper\\.qc\"", rw_on.stdout, "separated .qc warning file");
+        assertRegex("\"startLine\":4", rw_on.stdout, "separated .qc warning line");
+
+        hash<auto> rw_cf = runCmd("--enable-warning=unreferenced-variable --code-frames " + shellQuote(wqm));
+        assertEq(0, rw_cf.rc, "separated .qc warning on code-frames rc 0");
+        assertRegex("WarnHelper\\.qc:4:", rw_cf.stderr);
+        assertRegex("int unused;", rw_cf.stderr);
+
+        # %disable-warning in .qm suppresses CLI-enabled warning in sibling .qc files too
+        writeFile(wqm,
+            "%new-style\n"
+            "%strict-args\n"
+            "%require-types\n"
+            "%disable-warning unreferenced-variable\n"
+            "module WarnSepMod {\n"
+            "    version = \"1.0\";\n"
+            "    desc = \"separated warning test module\";\n"
+            "    author = \"Test\";\n"
+            "    url = \"https://qore.org\";\n"
+            "}\n");
+        hash<auto> rw_dis = runCmd("--enable-warning=unreferenced-variable --diag-format=json " + shellQuote(wqm));
+        assertEq(0, rw_dis.rc, "separated .qc %disable-warning json rc 0");
+        assertEq("[]", trim(rw_dis.stdout), "separated .qc %disable-warning suppresses CLI warning");
+    }
+
+    testSameSourceAsQr() {
+        string qr = tmp.path + "/SameSource.qr";
+        writeFile(qr,
+            "%modern\n"
+            "module SameSource {\n"
+            "    version = \"1.0\";\n"
+            "    desc = \"same source as .qr\";\n"
+            "    author = \"Test\";\n"
+            "    url = \"https://qore.org\";\n"
+            "}\n"
+            "public namespace SameSource {\n"
+            "    public int sub f() { return 1; }\n"
+            "}\n");
+
+        hash<auto> r1 = runCmd("--diag-format=json " + shellQuote(qr));
+        assertEq(0, r1.rc, ".qr with module block rc 0");
+        assertRegex("MODULE-ONLY", r1.stdout, ".qr still emits MODULE-ONLY warnings in json");
+
+        hash<auto> r2 = runCmd("--code-frames " + shellQuote(qr));
+        assertEq(0, r2.rc, ".qr with module block rc 0 in code-frames");
+        assertRegex("MODULE-ONLY", r2.stderr, ".qr still emits MODULE-ONLY warnings in code-frames");
+    }
+
+    testQmWithoutDiagFlags() {
+        string qm = tmp.path + "/RunAsScript.qm";
+        writeFile(qm,
+            "%modern\n"
+            "printf(\"script-ran\\n\");\n");
+
+        hash<auto> r = runCmd(shellQuote(qm));
+        assertEq(0, r.rc, ".qm without diag flags runs as script");
+        assertEq("script-ran", trim(r.stdout), ".qm without diag flags executes top-level code");
+    }
+}

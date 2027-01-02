@@ -30,11 +30,16 @@ public class ApolloBulkEnrichOrganizationsRequestDataType inherits HashDataType 
     public {
         const Fields = {
             "domains": {
-                "type": AutoListType,
+                "type": new ListDataType("DomainList", StringType, True),
                 "display_name": "Domains",
                 "short_desc": "List of organization domains",
-                "desc": "List of organization domains to enrich",
-                "required": True,
+                "desc": "One to ten domains to enrich. Supply domains or details.",
+            },
+            "details": {
+                "type": new ListDataType("OrganizationDetails", AutoHashType, True),
+                "display_name": "Organization details",
+                "short_desc": "One to ten organizations to enrich",
+                "desc": "Use domain, linkedin_url, name, or website. Details take precedence over domains.",
             },
         };
     }
@@ -80,7 +85,32 @@ public class ApolloBulkEnrichOrganizationsDataProvider inherits ApolloDataProvid
     }
 
     private auto doRequestImpl(auto req, *hash<auto> request_options) {
-        hash<auto> result = doPost("organizations/bulk_enrich", {} + req);
+        auto entries = req.details ?? req.domains;
+        if (!entries || entries.size() > 10) {
+            throw "INVALID-REQUEST", "Supply one to ten organization details or domains";
+        }
+        hash<auto> result;
+        if (exists req.details) {
+            foreach hash<auto> entry in (req.details) {
+                foreach auto pair in (entry.pairIterator()) {
+                    if (!inlist(pair.key, ("domain", "linkedin_url", "name", "website"))
+                            || pair.value.typeCode() != NT_STRING || !trim(string(pair.value))) {
+                        throw "INVALID-REQUEST", "Invalid organization detail";
+                    }
+                }
+                if (!entry) {
+                    throw "INVALID-REQUEST", "Each organization needs a domain, linkedin_url, name, or website";
+                }
+            }
+            result = doPost("organizations/bulk_enrich", {"details": req.details});
+        } else {
+            foreach string domain in (req.domains) {
+                if (!trim(domain)) {
+                    throw "INVALID-REQUEST", "Empty organization domain";
+                }
+            }
+            result = doPostQuery("organizations/bulk_enrich", {"domains": req.domains});
+        }
         return result.organizations ?? result;
     }
 

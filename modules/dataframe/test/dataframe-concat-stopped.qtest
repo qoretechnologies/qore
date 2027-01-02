@@ -16,7 +16,7 @@ class DataFrameConcatStoppedTest inherits QUnit::Test {
         const Rows = 120;
 
         #! where a stop must have been reached
-        const Stages = ("building string buffer offsets", "building string buffer data");
+        const Stages = ("building string buffer entries", "building string buffer data");
 
         const Code = "
 %modern

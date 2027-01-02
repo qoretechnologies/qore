@@ -1,0 +1,35 @@
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+# Fixture of capture-thread-limit.qtest: gives code of the test to the initialization of another module
+
+%modern
+
+module CaptureLimitHost {
+    version = "1.0";
+    desc = "capture thread limit test fixture";
+    author = "Qore Technologies, s.r.o.";
+    url = "https://qore.org";
+    license = "MIT";
+}
+
+#! Holds the code that the initialization of CaptureLimitInit runs, and its result
+public class CaptureLimitHost {
+    private:internal {
+        static *code work;
+        static auto result;
+    }
+
+    static setWork(code c) {
+        work = c;
+    }
+
+    static runWork() {
+        result = call_function(work);
+    }
+
+    static auto takeResult() {
+        remove work;
+        return remove result;
+    }
+}

@@ -79,8 +79,6 @@ module MewsRestClient {
     @code{.py}
 #!/usr/bin/env qore
 
-%modern
-
 %requires MewsRestClient
 %requires ConnectionProvider
 

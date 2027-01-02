@@ -47,6 +47,7 @@
 #include "qore/intern/QoreDiagnosticOutput.h"
 
 #include <cerrno>
+#include <climits>
 #include <csignal>
 #include <cstdio>
 #include <cstdlib>
@@ -97,8 +98,6 @@
 #ifndef SIGHUP
 #define SIGHUP 0
 #endif
-
-#define MAX_GIDS 100
 
 extern bool threads_initialized;
 #ifdef QORE_SYSTEM_POSIX_SPAWN
@@ -777,6 +776,9 @@ nothing exec(string command) [flags=NAMED_ARGS;dom=EXTERNAL_PROCESS,PROCESS] {
       that @ref Qore::SandboxManager::requestInterrupt() "requestInterrupt()" can terminate the entire process group.
     - Without a SandboxManager, the child stays in the current process group, so terminal signals (for example, Ctrl-C)
       are delivered to both the parent and child as usual.
+    - On a system without \c posix_spawn() (no supported platform), the child always stays in the current process group,
+      and a running command is not ended when the thread is cancelled, when the sandbox is interrupted or when its time
+      limit ends.
 
     @par Example:
     @code{.py}
@@ -918,10 +920,14 @@ int getuid() [dom=EXTERNAL_INFO] {
     @code{.py}
 int euid = geteuid();
     @endcode
+
+    @see getuid() for the real user ID
+
+    @since %Qore 3.0 this function returns the effective user ID; previously it returned the real user ID
  */
 int geteuid() [dom=EXTERNAL_INFO] {
 #ifdef HAVE_GETEUID
-   return getuid();
+   return geteuid();
 #else
    return missing_function_error("geteuid", "UNIX_USERMGT", xsink);
 #endif
@@ -956,16 +962,20 @@ int getgid() [dom=EXTERNAL_INFO] {
     @code{.py}
 int egid = getegid();
     @endcode
+
+    @see getgid() for the real group ID
+
+    @since %Qore 3.0 this function returns the effective group ID; previously it returned the real group ID
  */
 int getegid() [dom=EXTERNAL_INFO] {
 #ifdef HAVE_GETEGID
-   return getgid();
+   return getegid();
 #else
    return missing_function_error("getegid", "UNIX_USERMGT", xsink);
 #endif
 }
 
-//! returns a list of group IDs that the user is a member of
+//! Returns the list of the supplementary group IDs of the current process
 /** @par Platform Availability:
     @ref Qore::Option::HAVE_UNIX_USERMGT
 
@@ -974,29 +984,53 @@ int getegid() [dom=EXTERNAL_INFO] {
 list<int> l = getgroups();
     @endcode
 
-    @return a list of group IDs that the user is a member of
+    @return the list of the supplementary group IDs of the current process; it depends on the system whether the
+    effective group ID is in the list; on macOS the list of the groups that the user belongs to by default, which
+    @ref Qore::setgroups() "setgroups()" does not change
 
-    @since %Qore 0.8.11.1
+    @throw GETGROUPS-ERROR the system call failed
+
+    @since
+    - %Qore 0.8.11.1
+    - %Qore 3.0 the number of groups is not limited; previously an exception was raised for more than 100 groups
 */
 list<int> getgroups() [dom=EXTERNAL_INFO] {
 #ifdef HAVE_GETGROUPS
-   gid_t l[MAX_GIDS];
+    int size = getgroups(0, nullptr);
+    if (size == -1) {
+        return xsink->raiseErrnoException("GETGROUPS-ERROR", errno, "error calling getgroups()");
+    }
 
-   int n = getgroups(MAX_GIDS, l);
-   if (n == -1)
-      return xsink->raiseErrnoException("GETGROUPS-ERROR", errno, "error calling getgroups()");
+    ReferenceHolder<QoreListNode> rv(new QoreListNode(bigIntTypeInfo), xsink);
+    // a call with a size of 0 returns only the number of groups
+    while (size) {
+        gid_t* l = (gid_t*)malloc(sizeof(gid_t) * size);
+        if (!l) {
+            xsink->outOfMemory();
+            return QoreValue();
+        }
+        ON_BLOCK_EXIT(free, l);
 
-   ReferenceHolder<QoreListNode> rv(new QoreListNode(bigIntTypeInfo), xsink);
-   for (int i = 0; i < n; ++i) {
-      rv->push(l[i], xsink);
-   }
-   return rv.release();
+        int n = getgroups(size, l);
+        if (n >= 0) {
+            for (int i = 0; i < n; ++i) {
+                rv->push(l[i], xsink);
+            }
+            break;
+        }
+        // EINVAL: another thread has set more groups since they were counted
+        if (errno != EINVAL || size > INT_MAX / 2) {
+            return xsink->raiseErrnoException("GETGROUPS-ERROR", errno, "error calling getgroups()");
+        }
+        size *= 2;
+    }
+    return rv.release();
 #else
    missing_function_error("getgroups", "UNIX_USERMGT", xsink);
 #endif
 }
 
-//! sets the list of supplementary group IDs for the current process
+//! Sets the list of supplementary group IDs for the current process
 /** @par Platform Availability:
     @ref Qore::Option::HAVE_UNIX_USERMGT
 
@@ -1005,9 +1039,17 @@ list<int> getgroups() [dom=EXTERNAL_INFO] {
 setgroups(l);
     @endcode
 
-    @param group_ids a list of supplementary group IDs for the current process
+    @param group_ids the list of supplementary group IDs for the current process; with an empty list, or without a
+    value, the process has no supplementary groups afterwards
 
-    @since %Qore 0.8.11.1
+    @note On macOS, and on other systems that keep the effective group ID of the process as the first entry of its
+    list, the first ID of \a group_ids becomes the effective group ID. With an empty list, or without a value, the
+    effective group ID does not change; on macOS it is then the only entry of the list.
+
+    @since
+    - %Qore 0.8.11.1
+    - %Qore 3.0 an empty list removes all supplementary groups; previously the call was ignored
+
     @throw SETGROUPS-ERROR a group ID does not fit in 32 bits, or the system call failed
     @throw PROCESS-ACCESS-DENIED the code that calls this function is restricted by the sandbox that governs it, or
     acts for such code (see @ref sandbox_process_control)
@@ -1017,13 +1059,14 @@ nothing setgroups(softlist<softint> group_ids) [flags=NAMED_ARGS;dom=PROCESS] {
         return QoreValue();
     }
 #ifdef HAVE_SETGROUPS
-    if (group_ids->empty())
-        return QoreValue();
-
-    gid_t* l = (gid_t*)malloc(sizeof(gid_t) * group_ids->size());
-    if (!l) {
-        xsink->outOfMemory();
-        return QoreValue();
+    gid_t* l = nullptr;
+    // an empty list removes all supplementary groups
+    if (!group_ids->empty()) {
+        l = (gid_t*)malloc(sizeof(gid_t) * group_ids->size());
+        if (!l) {
+            xsink->outOfMemory();
+            return QoreValue();
+        }
     }
     ON_BLOCK_EXIT(free, l);
     for (size_t i = 0, e = group_ids->size(); i < e; ++i) {
@@ -1036,8 +1079,17 @@ nothing setgroups(softlist<softint> group_ids) [flags=NAMED_ARGS;dom=PROCESS] {
         }
         l[i] = static_cast<gid_t>(id);
     }
-    if (setgroups(group_ids->size(), l))
+#ifdef DARWIN
+    // the first entry of the list is the effective group ID there, and the system makes one entry, the group 0, of an
+    // empty list; the effective group ID as the only entry removes all other groups and does not change it
+    gid_t own = getegid();
+    int rc = group_ids->empty() ? setgroups(1, &own) : setgroups(group_ids->size(), l);
+#else
+    int rc = setgroups(group_ids->size(), l);
+#endif
+    if (rc) {
         xsink->raiseErrnoException("SETGROUPS-ERROR", errno, "error calling setgroups()");
+    }
 #else
     missing_function_error("setgroups", "UNIX_USERMGT", xsink);
 #endif
@@ -1223,6 +1275,15 @@ if (pid = fork()) {
       @ref Qore::Thread::Queue::clearError() "Queue::clearError()" is called.  The threads of the parent that
       waited for it do not exist in the child, and a thread of the child that waits for a value that only a thread of
       the parent would have pushed waits for ever, or until its timeout
+    - a @ref Qore::Thread::Channel "Channel" can be used in the child in the same way: the child has its own copy of
+      the buffered values, and nothing that it does with the channel changes that of the parent.  A value that a thread
+      was handing over through an unbuffered channel is not received in the child.  If another thread was inside one of
+      the methods of the channel at that moment, other than in a wait, the channel has lost its values in the child and
+      is closed there: \c send(), \c recv() and the iterator raise \c CHANNEL-ERROR, and \c trySend() and
+      \c tryRecv() give nothing; unlike a @ref Qore::Thread::Queue "Queue", which
+      @ref Qore::Thread::Queue::clearError() "Queue::clearError()" makes usable again, it stays closed, so the child
+      must create a new channel.  A streamed HTTP response that the parent was reading ends in the child after the data
+      that had been received at that moment: a wait for more lasts for ever, or until its timeout
     - in a child process created while another thread was compiling code to native code, code is not compiled to
       native code and runs in the IR tier
     - the database connections of the parent (of @ref Qore::SQL::Datasource "Datasource",
@@ -1235,7 +1296,9 @@ if (pid = fork()) {
       The connection or listener goes on in the parent, the peer is told nothing (no end of the stream and no TLS
       \c close_notify alert), and the file of a UNIX domain socket is not removed; a connection ends when every
       process has closed it.  @ref Qore::Socket::shutdown() "Socket::shutdown()" ends it for every process.  Only one
-      of the processes should send and receive data on a connection.  A client that says goodbye in its own protocol
+      of the processes should send and receive data on a connection.  A child that goes on with an HTTP connection can
+      make and serve new requests on it, but a streamed response or a WebSocket that was in progress cannot be
+      continued there.  A client that says goodbye in its own protocol
       when it disconnects or is destroyed still does so in the child, which ends the session of the parent: for example
       the \c Pop3Client class (\c QUIT, which also makes deletions final, unless its \c noquit flag is set) and the
       \c ImapClient class (\c LOGOUT)
@@ -1258,6 +1321,7 @@ if (pid = fork()) {
       standard output and error are written.  A thread of an embedding application or of a module's library that
       runs %Qore code goes on with its own code: if such a thread still runs %Qore code then, the child does not end
       by itself.  The code of the threads can end the child with @ref exit() "exit()", also with another status
+    @throw ILLEGAL-FORK the function was called from a signal handler
     @throw PROCESS-ACCESS-DENIED the code that calls this function is restricted by the sandbox that governs it, or
     acts for such code (see @ref sandbox_process_control)
  */
@@ -1728,7 +1792,7 @@ int setsid() [dom=PROCESS] {
     @par Example:
     @code{.py}
 *string addr = gethostbyname(host);
-if (!exists host)
+if (!exists addr)
     printf("address lookup on %y failed; hostname unknown\n", host);
     @endcode
 
@@ -1765,7 +1829,7 @@ nothing gethostbyname() [flags=RUNTIME_NOOP] {
     @code{.py}
 *string hostname = gethostbyaddr("192.168.0.33");
 if (!exists hostname)
-    printf("address lookup on 192.168.0.33 failed\n", host);
+    print("address lookup on 192.168.0.33 failed\n");
     @endcode
 
     @throw GETHOSTBYADDR-ERROR invalid address for the given family or invalid address family, or the address contains
@@ -1838,7 +1902,7 @@ nothing gethostbyname_long() [flags=RUNTIME_NOOP] {
     @code{.py}
 *hash<auto> ah = gethostbyaddr_long("192.168.0.33");
 if (!ah)
-    printf("address lookup on 192.168.0.33 failed\n", host);
+    print("address lookup on 192.168.0.33 failed\n");
     @endcode
 
     @throw GETHOSTBYADDR-ERROR invalid address for the given family or invalid address family, or the address contains
@@ -2044,7 +2108,10 @@ nothing close_all_fd(*softbool standard_fds) [flags=NAMED_ARGS;dom=PROCESS] {
     @code{.py}
 list<hash<NetIfInfo>> l = get_netif_list();
 
-results for example into:
+    @endcode
+
+    Example output
+    @verbatim
 list: (8 elements)
   [0]=hash: (5 members)
     interface : "lo"
@@ -2082,7 +2149,7 @@ list: (8 elements)
     address_desc : "ipv6[fe80::213:3bff:fe0f:d5e1]"
     family : 10
     familystr : "ipv6"
-    @endcode
+    @endverbatim
 
     @return returns a list of network interfaces available on the local machine
 */

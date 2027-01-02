@@ -37,7 +37,7 @@ public class BitlyQrCodeDataType inherits HashDataType {
                 "desc": "The unique identifier of the QR code",
             },
             "group_guid": {
-                "type": StringType,
+                "type": StringOrNothingType,
                 "display_name": "Group GUID",
                 "short_desc": "Associated group",
                 "desc": "The GUID of the group this QR code belongs to",
@@ -49,10 +49,22 @@ public class BitlyQrCodeDataType inherits HashDataType {
                 "desc": "The title of the QR code",
             },
             "archived": {
-                "type": BoolType,
+                "type": SoftBoolOrNothingType,
                 "display_name": "Archived",
                 "short_desc": "Whether the QR code is archived",
                 "desc": "Whether the QR code has been archived",
+            },
+            "long_urls": {
+                "type": SoftAutoListOrNothingType,
+                "display_name": "Long URLs",
+                "short_desc": "Target long URLs",
+                "desc": "The destination long URLs associated with the QR code",
+            },
+            "bitlink_id": {
+                "type": StringOrNothingType,
+                "display_name": "Bitlink ID",
+                "short_desc": "Associated bitlink ID",
+                "desc": "The bitlink ID associated with the QR code",
             },
             "destination": {
                 "type": new BitlyQrCodeDestinationDataType(AutoHashOrNothingType),

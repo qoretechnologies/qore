@@ -104,7 +104,7 @@ public class WooCommerceBaseEventDataProvider inherits WooCommerceDataProviderBa
             DataProvider::WebhookDelivery::getClientCredentials(rest) + secret,
             string sub (string url) {
                 return webhooks.registerWebhook({
-                    "name": sprintf("Qorus %s webhook", event_type),
+                    "name": sprintf("Qore %s webhook", event_type),
                     "topic": topic,
                     "delivery_url": url,
                     "secret": secret,

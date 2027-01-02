@@ -28,13 +28,13 @@
 %requires(reexport) DataProvider >= 3.68
 %requires(reexport) MistralRestClient
 %requires RestClientIo
-%requires RestSchemaActions
+%requires RestSchemaActions >= 1.21
 %requires OpenApi3 >= 1.17
 
 module MistralDataProvider {
     # the module registers process-wide functionality (data provider factories, types, apps or callbacks)
     domains = "PROCESS_CONTROL";
-    version = "1.4";
+    version = "1.5";
     desc = "user module providing a data provider API for Mistral AI services";
     author = "David Nichols <david@qore.org>";
     url = "http://qore.org";
@@ -156,6 +156,9 @@ auto transcript = root.getChildProvider("transcribe-audio").doRequest({
     - @ref MistralDataProvider::MistralOcrDataProvider "MistralOcrDataProvider" — document OCR
 
     @section MistralDataProviderRelnotes Release Notes
+
+    @subsection MistralDataProviderv1_5 MistralDataProvider v1.5
+    - options and response types of actions are built when they are first used
 
     @subsection MistralDataProviderv1_4 MistralDataProvider v1.4
     - calling \c setLogger() on a data provider now also forwards the logger to the underlying REST client(s)

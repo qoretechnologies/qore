@@ -73,25 +73,23 @@ class FakeAftershipRestClientIo inherits RestClientIo::RestClientIo {
             return <RestClient::RestResponseInfo>{
                 "body": {
                     "data": {
-                        "tracking": {
-                            "id": "test123",
-                            "tracking_number": "1Z999AA10123456784",
-                            "slug": "ups",
-                            "tag": "InTransit",
-                            "title": "Test Tracking",
-                            "checkpoints": (
-                                {
-                                    "tag": "Pending",
-                                    "message": "Package info received",
-                                    "checkpoint_time": "2026-03-28T08:00:00Z",
-                                },
-                                {
-                                    "tag": "InTransit",
-                                    "message": "Package in transit",
-                                    "checkpoint_time": "2026-03-30T10:00:00Z",
-                                },
-                            ),
-                        },
+                        "id": "test123",
+                        "tracking_number": "1Z999AA10123456784",
+                        "slug": "ups",
+                        "tag": "InTransit",
+                        "title": "Test Tracking",
+                        "checkpoints": (
+                            {
+                                "tag": "Pending",
+                                "message": "Package info received",
+                                "checkpoint_time": "2026-03-28T08:00:00Z",
+                            },
+                            {
+                                "tag": "InTransit",
+                                "message": "Package in transit",
+                                "checkpoint_time": "2026-03-30T10:00:00Z",
+                            },
+                        ),
                     },
                 },
             };
@@ -164,11 +162,9 @@ class FakeAftershipRestClientIo inherits RestClientIo::RestClientIo {
             return <RestClient::RestResponseInfo>{
                 "body": {
                     "data": {
-                        "tracking": {
-                            "id": "test123",
-                            "tracking_number": "1Z999AA10123456784",
-                            "tag": "Pending",
-                        },
+                        "id": "test123",
+                        "tracking_number": "1Z999AA10123456784",
+                        "tag": "Pending",
                     },
                 },
             };
@@ -177,11 +173,9 @@ class FakeAftershipRestClientIo inherits RestClientIo::RestClientIo {
             return <RestClient::RestResponseInfo>{
                 "body": {
                     "data": {
-                        "tracking": {
-                            "id": "test123",
-                            "tracking_number": "1Z999AA10123456784",
-                            "tag": "Delivered",
-                        },
+                        "id": "test123",
+                        "tracking_number": "1Z999AA10123456784",
+                        "tag": "Delivered",
                     },
                 },
             };
@@ -190,12 +184,10 @@ class FakeAftershipRestClientIo inherits RestClientIo::RestClientIo {
             return <RestClient::RestResponseInfo>{
                 "body": {
                     "data": {
-                        "tracking": {
-                            "id": "new123",
-                            "tracking_number": body.tracking.tracking_number,
-                            "slug": body.tracking.slug ?? "auto",
-                            "tag": "Pending",
-                        },
+                        "id": "new123",
+                        "tracking_number": body.tracking_number,
+                        "slug": body.slug ?? "auto",
+                        "tag": "Pending",
                     },
                 },
             };
@@ -242,11 +234,9 @@ class FakeAftershipRestClientIo inherits RestClientIo::RestClientIo {
             return <RestClient::RestResponseInfo>{
                 "body": {
                     "data": {
-                        "tracking": {
-                            "id": "test123",
-                            "tracking_number": "1Z999AA10123456784",
-                            "title": body.tracking.title ?? "Updated",
-                        },
+                        "id": "test123",
+                        "tracking_number": "1Z999AA10123456784",
+                        "title": body.title ?? "Updated",
                     },
                 },
             };
@@ -319,7 +309,7 @@ class AftershipDataProviderTest inherits QUnit::Test {
         auto result = prov.doRequest({"tracking_number": "1Z999AA10123456784", "slug": "ups"});
         assertEq("POST", fake_rest.last_method);
         assertTrue(fake_rest.last_path =~ /trackings/);
-        assertEq("1Z999AA10123456784", fake_rest.last_body.tracking.tracking_number);
+        assertEq("1Z999AA10123456784", fake_rest.last_body.tracking_number);
         assertEq("new123", result.id);
     }
 
@@ -356,7 +346,7 @@ class AftershipDataProviderTest inherits QUnit::Test {
         auto result = prov.doRequest({"id": "test123", "title": "My Package"});
         assertEq("PUT", fake_rest.last_method);
         assertTrue(fake_rest.last_path =~ /trackings\/test123/);
-        assertEq("My Package", fake_rest.last_body.tracking.title);
+        assertEq("My Package", fake_rest.last_body.title);
     }
 
     private testDeleteTracking() {
@@ -481,9 +471,17 @@ class AftershipDataProviderTest inherits QUnit::Test {
                 "id": "ret123",
                 "tracking_number": "1Z999",
                 "courier_code": "ups",
+                "label": {"url": "https://example.com/label.pdf"},
             });
             assertEq("POST", fake_rest.last_method);
-            assertTrue(fake_rest.last_path =~ /shipments/);
+            assertEq("returns/ret123/attach-shipments", fake_rest.last_path.split("2026-01/").last());
+            assertEq({
+                "shipments": ({
+                    "tracking_number": "1Z999",
+                    "slug": "ups",
+                    "label": {"url": "https://example.com/label.pdf"},
+                },),
+            }, fake_rest.last_body);
         }
     }
 

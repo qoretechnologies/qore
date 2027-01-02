@@ -1,0 +1,176 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+# SPDX-License-Identifier: MIT
+# test-platform: macos - schema action requests over loopback HTTP
+
+%modern
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+%requires HttpServerUtil
+%requires HttpServer
+%requires RestClientIo
+%requires DataProvider
+%requires RestSchemaActions
+%requires PineconeDataProvider
+%requires json
+%requires ../../TestConnectionCount.qm
+%exec-class PineconeControlWire
+
+# A successful reply (including empty 202 and 204), then the documented 500.
+class ControlHandler inherits AbstractHttpRequestHandler {
+    public {
+        Queue requests();
+    }
+    private {
+        int status;
+        *string response;
+    }
+
+    constructor(int code, auto answer) {
+        status = code;
+        if (exists answer) {
+            response = make_json(answer);
+        }
+    }
+
+    hash handleRequest(hash cx, hash hdr, *data body) {
+        if (TestConnectionCount::foreignTcpRequest(cx)) {
+            return <HttpResponseInfo>{"code": 404};
+        }
+        requests.push({"method": hdr.method, "path": cx.raw_path,
+            "version": hdr."x-pinecone-api-version" ?? hdr."X-Pinecone-Api-Version",
+            "body": body ? parse_json(body.toString()) : NOTHING});
+        int code = status;
+        status = 500;
+        if (code == 500) {
+            return makeResponse(500, make_json({"status": 500, "error": {"code": "INTERNAL",
+                "message": "synthetic failure"}}), {"Content-Type": "application/json"});
+        }
+        return response ? makeResponse(code, response, {"Content-Type": "application/json"})
+            : makeResponse(code, NOTHING);
+    }
+}
+
+class PineconeControlWire inherits QUnit::Test {
+    constructor() : Test("Pinecone control plane", "1.0", \ARGV) {
+        foreach hash<auto> row in (cases()) {
+            registerCase(row);
+        }
+        set_return_value(main());
+    }
+
+    # Each closure must retain its own row after registration.
+    private registerCase(hash<auto> row) {
+        addTestCase(row.name, sub () { check(row); });
+    }
+
+    private check(hash<auto> row) {
+        HttpServer server(<HttpServerOptionInfo>{});
+        on_exit delete server;
+        ControlHandler handler(row.status, row.answer);
+        server.setDefaultHandler("test", handler);
+        int port = server.addListener(<HttpListenerOptionInfo>{"node": "127.0.0.1", "service": 0}).port;
+        RestClientIo::RestClientIo client({"url": sprintf("http://127.0.0.1:%d", port),
+            "http_version": "1.1", "headers": {"X-Pinecone-Api-Version": "2026-07"}});
+        RestSchemaActionSet actions = PineconeSchema::getControlActionSet();
+        RestSchemaActionDataProvider provider(actions, actions.getOperationEx(row.name), client);
+        auto answer = provider.doRequest(row.options);
+        hash<auto> req = handler.requests.get(5s);
+        assertEq(row.method, req.method);
+        assertEq(row.path, req.path);
+        assertEq("2026-07", req.version);
+        assertEq(row.body, req.body);
+        assertEq(row.answer, answer);
+        auto action = DataProviderActionCatalog::getAppActionEx("Pinecone", row.name);
+        if (exists row.answer) {
+            assertEq(typedAnswer(row.answer), action.output_type.acceptsValue(answer));
+        } else {
+            assertNothing(action.output_type);
+        }
+        assertThrows("REST-RESPONSE-ERROR", \provider.doRequest(), (row.options,));
+        assertEq(row.path, handler.requests.get(5s).path);
+        assertThrows("REST-SCHEMA-ACTION-ERROR", \provider.doRequest(),
+            (row.options + {"unknown_control_option": 1},));
+        assertEq(0, handler.requests.size());
+    }
+
+    # The catalog converts the vendor's date-time strings on both single and paged results.
+    private hash<auto> typedAnswer(hash<auto> raw) {
+        hash<auto> value = {};
+        map value{$1} = raw{$1}, keys raw;
+        if (exists value.data) {
+            value.data = map typedAnswer($1), value.data;
+        }
+        foreach string field in (("created_at", "next_scheduled_run")) {
+            if (exists value{field}) {
+                value{field} = date(value{field});
+            }
+        }
+        return value;
+    }
+
+    private hash<auto> op(string name, string method, string path, hash<auto> params, auto answer,
+            int status = 200, *hash<auto> body, *hash<auto> flat) {
+        return {"name": name, "method": method, "path": path, "options": params + (flat ?? body ?? {}),
+            "body": body, "answer": answer, "status": status};
+    }
+
+    # https://github.com/pinecone-io/pinecone-api/blob/bdb3db83b467ecf77d0236df192cd7cb11c235c6/2026-07/db_control_2026-07.oas.yaml
+    private list<hash<auto>> cases() {
+        string id = "00000000-0000-4000-8000-000000000001";
+        string bid = "00000000-0000-4000-8000-000000000002";
+        string sid = "00000000-0000-4000-8000-000000000003";
+        string jid = "00000000-0000-4000-8000-000000000004";
+        string stamp = "2026-04-02T03:04:05Z";
+        hash<auto> index = {"index_name": "orchard"};
+        hash<auto> deployment = {"deployment_type": "managed", "cloud": "aws", "region": "us-east-1"};
+        hash<auto> create = {"name": "orchard", "deployment": deployment,
+            "schema": {"fields": {"_values": {"type": "dense_vector", "dimension": 8, "metric": "cosine"}}}};
+        hash<auto> idx = create + {"host": "orchard.example.invalid", "deletion_protection": "disabled",
+            "status": {"state": "Ready", "ready": True}};
+        hash<auto> model = {"name": "orchard", "cloud": "aws", "region": "us-east-1"};
+        hash<auto> embed = {"model": "multilingual-e5-large", "field_map": {"text": "title"}};
+        hash<auto> backup = {"backup_id": bid, "source_index_name": "orchard", "source_index_id": id,
+            "name": "nightly", "status": "Ready", "cloud": "aws", "region": "us-east-1", "record_count": 17,
+            "created_at": stamp};
+        hash<auto> schedule = {"schedule_id": sid, "name": "daily-copy", "index_id": id,
+            "project_id": "00000000-0000-4000-8000-000000000005", "schedule_type": "time-based",
+            "frequency": "daily", "retention_expire_after_days": 7, "enabled": True,
+            "next_scheduled_run": "2026-04-03T03:04:05Z", "created_at": stamp};
+        hash<auto> job = {"restore_job_id": jid, "backup_id": bid, "target_index_name": "grove",
+            "target_index_id": "00000000-0000-4000-8000-000000000006", "status": "Completed", "created_at": stamp};
+        string path = "/indexes/orchard";
+        string schedules = "/backup-schedules/" + sid;
+        return (
+            op("list-indexes", "GET", "/indexes", {}, {"indexes": (idx,)}),
+            op("describe-index", "GET", path, index, idx),
+            op("create-index", "POST", "/indexes", {}, idx, 201, create),
+            op("create-index-for-model", "POST", "/indexes/create-for-model", {}, idx, 201,
+                model + {"embed": embed}, model + embed),
+            op("configure-index", "PATCH", path, index, idx, 200, {"deletion_protection": "disabled"}),
+            op("delete-index", "DELETE", path, index, NOTHING, 202),
+            op("list-backups", "GET", "/backups?limit=3", {"limit": 3}, {"data": (backup,)}),
+            op("list-index-backups", "GET", path + "/backups?limit=4", index + {"limit": 4}, {"data": (backup,)}),
+            op("create-backup", "POST", path + "/backups", index, backup, 200, {"name": "nightly"}),
+            op("describe-backup", "GET", "/backups/" + bid, {"backup_id": bid}, backup),
+            op("delete-backup", "DELETE", "/backups/" + bid, {"backup_id": bid}, NOTHING, 202),
+            op("list-backup-schedules", "GET", path + "/backup-schedules?limit=5", index + {"limit": 5},
+                {"data": (schedule,)}),
+            op("create-backup-schedule", "POST", path + "/backup-schedules", index, schedule, 200,
+                {"name": "daily-copy", "schedule": {"type": "time-based", "frequency": "daily"},
+                    "retention": {"expire_after_days": 7}}),
+            op("describe-backup-schedule", "GET", schedules, {"schedule_id": sid}, schedule),
+            op("update-backup-schedule", "PATCH", schedules, {"schedule_id": sid},
+                schedule + {"enabled": False, "next_scheduled_run": NOTHING},
+                200, {"enabled": False}),
+            op("delete-backup-schedule", "DELETE", schedules, {"schedule_id": sid}, NOTHING, 204),
+            op("list-backup-schedule-history", "GET", schedules + "/history?limit=6",
+                {"schedule_id": sid, "limit": 6}, {"data": (backup,)}),
+            op("list-restore-jobs", "GET", "/restore-jobs?limit=7", {"limit": 7}, {"data": (job,)}),
+            op("describe-restore-job", "GET", "/restore-jobs/" + jid, {"job_id": jid}, job),
+            op("list-collections", "GET", "/collections", {}, {"collections": ({"name": "harvest",
+                "status": "Initializing", "environment": "us-east1-gcp", "dimension": 8},)}),
+        );
+    }
+}

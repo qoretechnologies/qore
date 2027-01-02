@@ -96,6 +96,7 @@ class DataProviderExpressionsTest inherits QUnit::Test {
         addTestCase("item context: nested operators", \itemContextNestingTests());
         addTestCase("item context: caller values and errors", \itemContextCallerTests());
         addTestCase("an evaluation error keeps its description", \evaluationErrorDescriptionTests());
+        addTestCase("arithmetic with numbers given as text (#10484)", \textNumberArithmeticTests());
         set_return_value(main());
     }
 
@@ -861,6 +862,24 @@ class DataProviderExpressionsTest inherits QUnit::Test {
         assertEq(1, eval_expr("mod", (10, 3)));
         assertEq(0, eval_expr("mod", (10, 5)));
         assertEq(2, eval_expr("mod", (17, 5)));
+
+        # mod follows the missing-values rule in conditions (#10434)
+        assertEq((), AbstractDataProvider::GenericExpressionImplementations{DP_OP_MOD}.value_args);
+        foreach hash<auto> rec in (({"a": NOTHING, "b": 2}, {"a": 2, "b": NOTHING}, {"a": NULL, "b": 2},
+                {"a": 2, "b": NULL})) {
+            hash<DataProviderExpression> cond = <DataProviderExpression>{
+                "exp": DP_SEARCH_OP_EQ,
+                "args": (
+                    <DataProviderExpression>{
+                        "exp": DP_OP_MOD,
+                        "args": (<DataProviderFieldReference>{"field": "a"},
+                            <DataProviderFieldReference>{"field": "b"}),
+                    },
+                    0,
+                ),
+            };
+            assertFalse(AbstractDataProvider::evalGenericExpressionValue(rec, cond));
+        }
     }
 
     newStringTests() {
@@ -1359,5 +1378,318 @@ class DataProviderExpressionsTest inherits QUnit::Test {
         }
         assertEq("TYPE-VALUE-ERROR", err.err);
         assertRegex("^error in return value type \"int\" for \"qore-test-wrong-type\" expression: ", err.desc);
+    }
+
+    textNumberArithmeticTests() {
+        # Issue #10484 example: "2.25" * 2 preserves decimals as arbitrary-precision number
+        auto r = eval_expr("*", ("2.25", 2));
+        assertEq(4.5n, r);
+        assertEq("number", r.type());
+        r = eval_expr("*", (2, "2.25"));
+        assertEq(4.5n, r);
+        assertEq("number", r.type());
+
+        # Whole numbers as text keep integer type with int and text
+        foreach hash<auto> c in ((
+            {"op": "*", "a": "2", "b": 2, "exp": 4, "t": "integer"},
+            {"op": "*", "a": 2, "b": "2", "exp": 4, "t": "integer"},
+            {"op": "*", "a": "2", "b": "3", "exp": 6, "t": "integer"},
+            {"op": "*", "a": " 2 ", "b": 3, "exp": 6, "t": "integer"},
+            {"op": "-", "a": "5", "b": 2, "exp": 3, "t": "integer"},
+            {"op": "-", "a": 5, "b": "2", "exp": 3, "t": "integer"},
+            {"op": "-", "a": "5", "b": "2", "exp": 3, "t": "integer"},
+            {"op": "/", "a": "6", "b": 2, "exp": 3, "t": "integer"},
+            {"op": "/", "a": 6, "b": "2", "exp": 3, "t": "integer"},
+            {"op": "/", "a": "6", "b": "2", "exp": 3, "t": "integer"},
+            {"op": "mod", "a": "5", "b": 2, "exp": 1, "t": "integer"},
+            {"op": "mod", "a": 5, "b": "2", "exp": 1, "t": "integer"},
+            {"op": "mod", "a": "5", "b": "2", "exp": 1, "t": "integer"},
+        )) {
+            auto v = eval_expr(c.op, (c.a, c.b));
+            assertEq(c.exp, v, sprintf("%y %s %y", c.a, c.op, c.b));
+            assertEq(c.t, v.type(), sprintf("type of %y %s %y", c.a, c.op, c.b));
+        }
+
+        # Decimal, trimmed blanks, exponent form, and >int64 text with int, number, text, and float (both orders)
+        string big = "999999999999999999999999999999";
+        list<hash<auto>> exact_cases = (
+            # "2.25" and " 2.25 "
+            {"op": "*", "a": "2.25", "b": 2, "exp": 4.5n, "t": "number"},
+            {"op": "*", "a": " 2.25 ", "b": 2, "exp": 4.5n, "t": "number"},
+            {"op": "*", "a": "2.25", "b": 2n, "exp": 4.5n, "t": "number"},
+            {"op": "*", "a": "2.25", "b": "2", "exp": 4.5n, "t": "number"},
+            {"op": "*", "a": "2.25", "b": "2.5", "exp": 5.625n, "t": "number"},
+            {"op": "*", "a": "2.25", "b": 2.0, "exp": 4.5, "t": "float"},
+            {"op": "*", "a": 2.0, "b": "2.25", "exp": 4.5, "t": "float"},
+            {"op": "/", "a": "2.25", "b": 2, "exp": 1.125n, "t": "number"},
+            {"op": "/", "a": " 2.25 ", "b": 2, "exp": 1.125n, "t": "number"},
+            {"op": "/", "a": "2.25", "b": 2.0, "exp": 1.125, "t": "float"},
+            {"op": "/", "a": 2.25, "b": "2", "exp": 1.125, "t": "float"},
+            {"op": "/", "a": "2.25", "b": "2.5", "exp": 0.9n, "t": "number"},
+            {"op": "-", "a": "2.25", "b": 2, "exp": 0.25n, "t": "number"},
+            {"op": "-", "a": 2, "b": "2.25", "exp": -0.25n, "t": "number"},
+            {"op": "-", "a": " 2.25 ", "b": 2, "exp": 0.25n, "t": "number"},
+            {"op": "-", "a": "2.25", "b": 2.0, "exp": 0.25, "t": "float"},
+            {"op": "-", "a": 2.0, "b": "2.25", "exp": -0.25, "t": "float"},
+            {"op": "mod", "a": "2.25", "b": 2, "exp": 0.25n, "t": "number"},
+            {"op": "mod", "a": 2, "b": "2.25", "exp": 2n, "t": "number"},
+            {"op": "mod", "a": "2.25", "b": 2.0, "exp": 0.25, "t": "float"},
+            {"op": "mod", "a": 2.0, "b": "2.25", "exp": 2.0, "t": "float"},
+            # exponent forms
+            {"op": "*", "a": "1e2", "b": 2, "exp": 200n, "t": "number"},
+            {"op": "*", "a": 2, "b": "1e2", "exp": 200n, "t": "number"},
+            {"op": "*", "a": "1.5e2", "b": 2, "exp": 300n, "t": "number"},
+            {"op": "*", "a": "1.5e2", "b": 2.0, "exp": 300.0, "t": "float"},
+            {"op": "/", "a": "1e2", "b": 2, "exp": 50n, "t": "number"},
+            {"op": "-", "a": "1.5e2", "b": 2, "exp": 148n, "t": "number"},
+            {"op": "mod", "a": "1.5e2", "b": 40, "exp": 30n, "t": "number"},
+            # very long number (>64-bit int)
+            {"op": "*", "a": big, "b": 2, "exp": 1999999999999999999999999999998n, "t": "number"},
+            {"op": "*", "a": 2, "b": big, "exp": 1999999999999999999999999999998n, "t": "number"},
+            {"op": "*", "a": big, "b": 2.0, "exp": 2e+30, "t": "float"},
+            {"op": "/", "a": big, "b": 2, "exp": 499999999999999999999999999999.5n, "t": "number"},
+            {"op": "-", "a": big, "b": 2, "exp": 999999999999999999999999999997n, "t": "number"},
+            {"op": "mod", "a": big, "b": 2, "exp": 1n, "t": "number"},
+        );
+        foreach hash<auto> c in (exact_cases) {
+            auto v = eval_expr(c.op, (c.a, c.b));
+            assertEq(c.exp, v, sprintf("%y %s %y", c.a, c.op, c.b));
+            assertEq(c.t, v.type(), sprintf("type of %y %s %y", c.a, c.op, c.b));
+        }
+
+        # "+" with any text stays string concatenation
+        assertEq("2.252", eval_expr("+", ("2.25", 2)));
+        assertEq("22.25", eval_expr("+", (2, "2.25")));
+        assertEq("22", eval_expr("+", ("2", "2")));
+        assertEq("abc2", eval_expr("+", ("abc", 2)));
+        assertEq("2", eval_expr("+", ("", 2)));
+
+        # hash - string (key removal) is preserved
+        assertEq({"b": 2}, eval_expr("-", ({"a": 1, "b": 2}, "a")));
+
+        # date, binary, and list partners with text keep pre-existing Qore semantics in both orders
+        date d = 2026-10-10T00:00:00Z;
+        assertEq(d - "2026-10-01", eval_expr("-", (d, "2026-10-01")));
+        assertEq("2026-10-01" - d, eval_expr("-", ("2026-10-01", d)));
+        assertEq(d - "P1D", eval_expr("-", (d, "P1D")));
+        assertEq("P1D" - d, eval_expr("-", ("P1D", d)));
+        assertEq(P5D - "P1D", eval_expr("-", (P5D, "P1D")));
+        assertEq("2026-10-01" - P5D, eval_expr("-", ("2026-10-01", P5D)));
+        foreach auto partner in (<deadbeef>, (1, 2)) {
+            assertNothing(eval_expr("-", (partner, "abc")));
+            assertNothing(eval_expr("-", ("abc", partner)));
+            assertNothing(eval_expr("*", (partner, "abc")));
+            assertNothing(eval_expr("*", ("abc", partner)));
+            assertEq(0.0, eval_expr("/", (partner, "2.25")));
+            assertEq(0, eval_expr("mod", (partner, "2.25")));
+        }
+
+        # bool partners with text use the numeric-text rule in both orders
+        assertEq(2.25n, eval_expr("*", ("2.25", True)));
+        assertEq(2.25n, eval_expr("*", (True, "2.25")));
+        assertEq(1.25n, eval_expr("-", ("2.25", True)));
+        assertEq(-1.25n, eval_expr("-", (True, "2.25")));
+        assertEq(2, eval_expr("*", ("2", True)));
+        assertEq("integer", eval_expr("*", ("2", True)).type());
+        assertThrows("DATA-PROVIDER-EXPRESSION-ERROR", sub () { eval_expr("*", ("abc", True)); });
+        assertThrows("DATA-PROVIDER-EXPRESSION-ERROR", sub () { eval_expr("*", (True, "abc")); });
+
+        # 64-bit integer boundaries (including 15 vs 16 digit boundary, MAXINT, MININT, and +/-1)
+        foreach hash<auto> b in ((
+            {"s": "999999999999999", "exp": 999999999999999, "t": "integer"},
+            {"s": "1000000000000000", "exp": 1000000000000000, "t": "integer"},
+            {"s": "9223372036854775807", "exp": 9223372036854775807, "t": "integer"},
+            {"s": "-9223372036854775808", "exp": MININT, "t": "integer"},
+            {"s": "9223372036854775808", "exp": 9223372036854775808n, "t": "number"},
+            {"s": "-9223372036854775809", "exp": -9223372036854775809n, "t": "number"},
+        )) {
+            auto v1 = eval_expr("*", (b.s, 1));
+            assertEq(b.exp, v1, b.s + " * 1");
+            assertEq(b.t, v1.type(), "type of " + b.s + " * 1");
+            auto v2 = eval_expr("*", (1, b.s));
+            assertEq(b.exp, v2, "1 * " + b.s);
+            assertEq(b.t, v2.type(), "type of 1 * " + b.s);
+        }
+
+        # Signed zeros ("-0", "-0.0", "+0") including float partner
+        assertEq(0, eval_expr("*", ("-0", 2)));
+        assertEq("integer", eval_expr("*", ("-0", 2)).type());
+        assertEq(0, eval_expr("*", ("+0", 2)));
+        assertEq(0, eval_expr("*", ("-0.0", 2)));
+        auto neg_zero_flt = eval_expr("*", ("-0", 2.0));
+        assertEq("float", neg_zero_flt.type());
+        assertEq(0.0, neg_zero_flt);
+
+        # Negative and signed exponents (both orders)
+        assertEq(0.02n, eval_expr("*", ("1e-2", 2)));
+        assertEq(0.02n, eval_expr("*", (2, "1e-2")));
+        assertEq(-0.03n, eval_expr("*", ("-1.5E-2", 2)));
+        assertEq(-0.03n, eval_expr("*", (2, "-1.5E-2")));
+        assertEq(200n, eval_expr("*", ("+1e+2", 2)));
+        assertEq(200n, eval_expr("*", (2, "+1e+2")));
+
+        # Non-space blanks (\t, \r, \n) and both orders for int / decimal-text and number op text
+        assertEq(4.5n, eval_expr("*", ("\t2.25\r\n", 2)));
+        assertEq(4.5n, eval_expr("*", (2, "\t2.25\r\n")));
+        assertEq(decimal_divide(2n, 2.25n), eval_expr("/", (2, "2.25")));
+        assertEq(4.5n, eval_expr("*", (2n, "2.25")));
+        assertEq(0.25n, eval_expr("-", ("2.25", 2n)));
+        assertEq(-0.25n, eval_expr("-", (2n, "2.25")));
+        assertEq(1.125n, eval_expr("/", ("2.25", 2n)));
+        assertEq(decimal_divide(2n, 2.25n), eval_expr("/", (2n, "2.25")));
+        assertEq(0.25n, eval_expr("mod", ("2.25", 2n)));
+        assertEq(2n, eval_expr("mod", (2n, "2.25")));
+
+        # Encodings: valid ISO-8859-1 and UTF-16 convert cleanly; invalid UTF-8 raises error
+        assertEq(4.5n, eval_expr("*", (convert_encoding("2.25", "ISO-8859-1"), 2)));
+        assertEq(4.5n, eval_expr("*", (convert_encoding(" 2.25 ", "UTF-16"), 2)));
+        assertThrows("DATA-PROVIDER-EXPRESSION-ERROR", sub () {
+            eval_expr("*", (binary_to_string(<fffe>, "UTF-8"), 2));
+        });
+
+        # Non-condition NOTHING / NULL / hash / buffer with text keep pre-existing Qore semantics
+        assertNothing(eval_expr("*", (NOTHING, "2.25")));
+        assertNothing(eval_expr("*", ("2.25", NOTHING)));
+        assertNothing(eval_expr("*", (NULL, "2.25")));
+        assertNothing(eval_expr("*", ("2.25", NULL)));
+        assertNothing(eval_expr("-", (NOTHING, "abc")));
+        assertNothing(eval_expr("-", ("a", {"a": 1})));
+        auto bi = new buffer<int64>((2, 3));
+        assertThrows("BUFFER-OPERATION-ERROR", sub () { eval_expr("*", (bi, "2.25")); });
+        assertThrows("BUFFER-OPERATION-ERROR", sub () { eval_expr("*", ("2.25", bi)); });
+
+        # Invalid text ("1,5", "", "   ", "abc", secret value) raises DATA-PROVIDER-EXPRESSION-ERROR
+        # naming operator and argument position, never the value; empty text mentions nullif(x, "")
+        foreach string op in ("*", "/", "-", "mod") {
+            string sym = op == "mod" ? "%" : op;
+            foreach string bad in ("1,5", "abc", "secret-token-value", "", "   ") {
+                bool is_empty = !trim(bad).val();
+                foreach int pos in (1, 2) {
+                    list<auto> args = pos == 1 ? (bad, 2) : (2, bad);
+                    *hash<ExceptionInfo> err;
+                    try {
+                        eval_expr(op, args);
+                    } catch (hash<ExceptionInfo> ex) {
+                        err = ex;
+                    }
+                    assertEq("DATA-PROVIDER-EXPRESSION-ERROR", err.err, sprintf("%s pos %d bad %y", op, pos, bad));
+                    assertTrue(err.desc.find(sprintf("\"%s\"", sym)) >= 0,
+                        sprintf("error names operator %y: %y", sym, err.desc));
+                    assertTrue(err.desc.find(sprintf("argument %d", pos)) >= 0,
+                        sprintf("error names argument %d: %y", pos, err.desc));
+                    if (bad.val()) {
+                        assertEq(-1, err.desc.find(bad),
+                            sprintf("error must not leak value %y: %y", bad, err.desc));
+                    }
+                    if (is_empty) {
+                        assertTrue(err.desc.find("nullif(x, \"\")") >= 0,
+                            sprintf("empty-text error mentions nullif(x, \"\"): %y", err.desc));
+                    }
+                }
+                # also with float as the other operand
+                assertThrows("DATA-PROVIDER-EXPRESSION-ERROR", sub () { eval_expr(op, (bad, 2.0)); });
+                assertThrows("DATA-PROVIDER-EXPRESSION-ERROR", sub () { eval_expr(op, (2.0, bad)); });
+            }
+        }
+
+        # Conditions with NOTHING follow #10434 (missing-values rule)
+        foreach string op in ("*", "/", "-", "mod") {
+            foreach hash<auto> rec in (({"a": "2.25", "b": NOTHING}, {"a": NOTHING, "b": "2.25"},
+                    {"a": "abc", "b": NOTHING})) {
+                hash<DataProviderExpression> cond = <DataProviderExpression>{
+                    "exp": DP_SEARCH_OP_EQ,
+                    "args": (
+                        <DataProviderExpression>{
+                            "exp": op,
+                            "args": (<DataProviderFieldReference>{"field": "a"},
+                                <DataProviderFieldReference>{"field": "b"}),
+                        },
+                        0,
+                    ),
+                };
+                assertFalse(AbstractDataProvider::evalGenericExpressionValue(rec, cond));
+            }
+        }
+
+        # Record search (DefaultRecordIterator) & condition matching with text numbers
+        list<hash<auto>> recs = (
+            {"id": 1, "price": "2.25", "qty": 2},
+            {"id": 2, "price": " 2.25 ", "qty": 2},
+            {"id": 3, "price": "2.00", "qty": 2},
+        );
+        hash<DataProviderExpression> cond = <DataProviderExpression>{
+            "exp": DP_SEARCH_OP_EQ,
+            "args": (
+                <DataProviderExpression>{
+                    "exp": DP_OP_MULT,
+                    "args": (<DataProviderFieldReference>{"field": "price"},
+                        <DataProviderFieldReference>{"field": "qty"}),
+                },
+                4.5n,
+            ),
+        };
+        list<hash<auto>> matched = ();
+        DefaultRecordIterator it(recs.iterator(), cond);
+        while (it.next()) {
+            push matched, it.getValue();
+        }
+        assertEq((1, 2), (map $1.id, matched));
+
+        # A record with non-numeric text ends the search with DATA-PROVIDER-EXPRESSION-ERROR
+        list<hash<auto>> bad_recs = (
+            {"id": 1, "price": "2.25", "qty": 2},
+            {"id": 2, "price": "bad-row-val", "qty": 2},
+        );
+        assertThrows("DATA-PROVIDER-EXPRESSION-ERROR", sub () {
+            DefaultRecordIterator bad_it(bad_recs.iterator(), cond);
+            while (bad_it.next()) {
+                bad_it.getValue();
+            }
+        });
+
+        # Columnar filtering via ColumnarExpressionFilter::filterBufferColumns()
+        ColumnarResult col_block = ColumnarResult::fromColumnHash({
+            "id": (1, 2, 3),
+            "price": ("2.25", " 2.25 ", "2.00"),
+            "qty": (2, 2, 2),
+        }, NOTHING);
+        ColumnarResult filtered = ColumnarExpressionFilter::filterBufferColumns(col_block, cond);
+        assertEq((1, 2), filtered.getColumn("id").toList());
+
+        # Numeric buffer column * text scalar
+        hash<DataProviderExpression> scalar_cond = <DataProviderExpression>{
+            "exp": DP_SEARCH_OP_EQ,
+            "args": (
+                <DataProviderExpression>{
+                    "exp": DP_OP_MULT,
+                    "args": (<DataProviderFieldReference>{"field": "qty"}, "2.25"),
+                },
+                4.5n,
+            ),
+        };
+        ColumnarResult filtered2 = ColumnarExpressionFilter::filterBufferColumns(col_block, scalar_cond);
+        assertEq((1, 2, 3), filtered2.getColumn("id").toList());
+
+        # ColumnarResult error row ends filter with DATA-PROVIDER-EXPRESSION-ERROR
+        ColumnarResult bad_col_block = ColumnarResult::fromColumnHash({
+            "id": (1, 2),
+            "price": ("2.25", "not-a-number"),
+            "qty": (2, 2),
+        }, NOTHING);
+        assertThrows("DATA-PROVIDER-EXPRESSION-ERROR", sub () {
+            ColumnarExpressionFilter::filterBufferColumns(bad_col_block, cond);
+        });
+
+        # ExpressionTypes stays numeric-only: a field declared as string is still refused
+        assertNothing(ExpressionTypes::getArithmeticResultKind(DP_OP_MULT, "string", "int"));
+        assertNothing(ExpressionTypes::getArithmeticResultKind(DP_OP_DIV, "string", "int"));
+        assertNothing(ExpressionTypes::getArithmeticResultKind(DP_OP_MINUS, "string", "int"));
+        assertNothing(ExpressionTypes::getArithmeticResultKind(DP_OP_MOD, "string", "int"));
+
+        # dp_text_numbers() was not changed: " 5 " == 5 comparison remains False
+        assertFalse(AbstractDataProvider::evalGenericExpressionValue({"x": " 5 "}, <DataProviderExpression>{
+            "exp": DP_SEARCH_OP_EQ,
+            "args": (<DataProviderFieldReference>{"field": "x"}, 5),
+        }));
     }
 }

@@ -32,14 +32,14 @@
 
 %requires(reexport) DataProvider >= 3.67
 %requires FileLocationHandler
-%requires(reexport) HttpClientIo
+%requires(reexport) HttpClientIo >= 1.57
 %requires HttpServerUtil >= 1.12
 %requires Util >= 3.10
 
 module HttpClientDataProvider {
     # the module registers process-wide functionality (data provider factories, types, apps or callbacks)
     domains = "PROCESS_CONTROL";
-    version = "1.9";
+    version = "1.10";
     desc = "user module providing a data provider API for HTTP servers";
     author = "David Nichols <david@qore.org>";
     url = "http://qore.org";
@@ -76,6 +76,21 @@ module HttpClientDataProvider {
     - @ref HttpClientDataProvider::HttpClientPostDataProvider "HttpClientPostDataProvider"
     - @ref HttpClientDataProvider::HttpClientPutDataProvider "HttpClientPutDataProvider"
 
+    @par Example:
+    @code{.py}
+%requires HttpClientDataProvider
+
+# Parse-only example: sends an HTTP GET request when executed
+HttpClientDataProvider::HttpClientDataProvider provider({
+    "url": "http://localhost:8080",
+    "http_version": "1.1",
+});
+AbstractDataProvider get_op = provider.getChildProvider("get");
+printf("children: %y\n", provider.getChildProviderNames());
+hash<auto> resp = get_op.doRequest({"path": "/health"});
+printf("status: %d\n", resp."status-code");
+    @endcode
+
     @section httpclientdataprovider_client HTTP Requests
 
     Requests are made with a
@@ -98,7 +113,7 @@ module HttpClientDataProvider {
     |maximum redirects and redirect passthrough|the redirect handling of the connection manager
     |proxy URL|the proxy of the connection manager
     |server certificate verification, pinned server certificate, client certificate and private key|the TLS settings of the connection manager
-    |maximum response body size|the response body limit of the connection manager
+    |maximum response body size and its limit|the response body limit of the connection manager
     |default headers set in the constructor or with \c addDefaultHeaders()|default request headers
     |error passthrough and pre-encoded URLs|request options of the data provider
     |assumed encoding|the \c assume_encoding option
@@ -121,6 +136,11 @@ module HttpClientDataProvider {
     unless the \c pre_encoded_urls option is set.
 
     @section httpclientdataprovider_relnotes Release Notes
+
+    @subsection httpclientdataprovider_v1_10 HttpClientDataProvider v1.10
+    - a data provider that is created from an @ref Qore::HTTPClient "HTTPClient" keeps the limit of the client's
+      maximum response body size
+      (<a href="https://github.com/qoretechnologies/qore/issues/10305">issue 10305</a>)
 
     @subsection httpclientdataprovider_v1_9 HttpClientDataProvider v1.9
     - a data provider created directly from an @ref Qore::HTTPClient "HTTPClient" passes client TLS credentials

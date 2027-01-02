@@ -1,0 +1,122 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+%modern
+%allow-debugger
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires DebugUtil
+%requires DebugProgramControl
+%requires QUnit
+
+%exec-class DebugBreakpointHelpers
+
+class OfflineControl inherits DebugProgramControl {
+    constructor() : DebugProgramControl("offline") {
+    }
+
+    public sendDataImpl(hash<auto> cx, auto data) {
+        throw "UNEXPECTED-SEND", "no client connected";
+    }
+
+    public broadcastDataImpl(auto data) {
+        throw "UNEXPECTED-SEND", "no clients connected";
+    }
+}
+
+class DebugBreakpointHelpers inherits QUnit::Test {
+    constructor() : Test("DebugBreakpointHelpers", "1.0", \ARGV) {
+        addTestCase("exception filters", \filters());
+        addTestCase("builtin frames", \frames());
+        addTestCase("hit counts", \hits());
+        addTestCase("breakpoint options", \options());
+        addTestCase("log expressions", \expressions());
+        addTestCase("external capture registration", \capture());
+        set_return_value(main());
+    }
+
+    private filters() {
+        assertEq((), DebugProgramControl::checkExceptionFilters(()));
+        assertEq(("user", "system", "uncaught", "File-Error"),
+            DebugProgramControl::checkExceptionFilters(("USER", "System", "uncaught", "File-Error")));
+        assertThrows("DEBUG-HANDLER-ERROR", sub () {
+            DebugProgramControl::checkExceptionFilters("user");
+        });
+        assertThrows("DEBUG-HANDLER-ERROR", sub () {
+            DebugProgramControl::checkExceptionFilters(("user", 1));
+        });
+        assertThrows("DEBUG-HANDLER-ERROR", sub () {
+            DebugProgramControl::checkExceptionFilters(("",));
+        });
+    }
+
+    private frames() {
+        assertTrue(DebugProgramControl::isUncaught(()));
+        assertTrue(DebugProgramControl::isUncaught(({"function": "sprintf"}, {"statementid": 0})));
+    }
+
+    private hits() {
+        assertTrue(DebugProgramControl::checkHitCondition("3", 3));
+        assertFalse(DebugProgramControl::checkHitCondition("3", 4));
+        assertTrue(DebugProgramControl::checkHitCondition(" = = 3 ", 3));
+        assertFalse(DebugProgramControl::checkHitCondition("==3", 2));
+        assertFalse(DebugProgramControl::checkHitCondition(">3", 3));
+        assertTrue(DebugProgramControl::checkHitCondition(">3", 4));
+        assertTrue(DebugProgramControl::checkHitCondition("> = 3", 3));
+        assertFalse(DebugProgramControl::checkHitCondition(">=3", 2));
+        assertTrue(DebugProgramControl::checkHitCondition("<3", 2));
+        assertFalse(DebugProgramControl::checkHitCondition("<3", 3));
+        assertTrue(DebugProgramControl::checkHitCondition("< = 3", 3));
+        assertFalse(DebugProgramControl::checkHitCondition("<=3", 4));
+        assertTrue(DebugProgramControl::checkHitCondition("% 3", 6));
+        assertFalse(DebugProgramControl::checkHitCondition("% 3", 7));
+        foreach string invalid in (("", "-1", "=2", "!=2", "3.5", "2 hits")) {
+            assertThrows("BREAKPOINT-HIT-CONDITION-ERROR", sub () {
+                DebugProgramControl::checkHitCondition(invalid, 2);
+            });
+        }
+    }
+
+    private options() {
+        foreach string opt in (("hitCondition", "condition", "logMessage")) {
+            assertNothing(DebugProgramControl::validateBreakpointOption(opt, ""));
+            assertNothing(DebugProgramControl::validateBreakpointOption(opt, NOTHING));
+            assertThrows("DEBUG-HANDLER-ERROR", sub () {
+                DebugProgramControl::validateBreakpointOption(opt, 3);
+            });
+        }
+        assertThrows("BREAKPOINT-HIT-CONDITION-ERROR", sub () {
+            DebugProgramControl::validateBreakpointOption("hitCondition", "n > 1");
+        });
+        assertEq("n > 1", DebugProgramControl::validateBreakpointOption("condition", "n > 1"));
+        assertEq(">= 3", DebugProgramControl::validateBreakpointOption("hitCondition", ">= 3"));
+        assertEq("n={n}", DebugProgramControl::validateBreakpointOption("logMessage", "n={n}"));
+    }
+
+    private expressions() {
+        assertEq((), DebugProgramControl::getLogMessageExpressions(""));
+        assertEq((), DebugProgramControl::getLogMessageExpressions("no substitutions"));
+        assertEq(("n", "n + 1", "n"), DebugProgramControl::getLogMessageExpressions("část {n}{n + 1} → {n}"));
+        string prefix = "";
+        for (int i = 0; i < 4096; ++i) {
+            prefix += "·";
+        }
+        assertEq(("value",), DebugProgramControl::getLogMessageExpressions(prefix + "{value}"));
+        assertEq(("x",), DebugProgramControl::getLogMessageExpressions("{x} and {unfinished"));
+    }
+
+    private capture() {
+        OfflineControl control();
+        OfflineControl other();
+        # Register a capture without starting it or redirecting the test runner's output.
+        DebugOutputCapture sink(sub (string category, string data) {
+            throw "UNEXPECTED-OUTPUT", category;
+        });
+        assertNothing(control.getOutputCapture());
+        control.setOutputCapture(sink);
+        assertTrue(control.getOutputCapture() === sink);
+        assertNothing(other.getOutputCapture());
+        control.setOutputCapture(NOTHING);
+        assertNothing(control.getOutputCapture());
+    }
+}

@@ -1,0 +1,131 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+# test-exec-mode: children - its checks run in child processes in their own execution modes, and in a qcc executable
+
+%modern
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires FsUtil
+%requires QUnit
+%requires ../../TestInterpreter.qm
+%requires ../../ExecModeHarness.qm
+
+%exec-class TypeRetirementLastReleaseTest
+
+#! One thread decides what becomes of a declaration when its last reference is released
+/** Two threads release the last values of the declarations of a deleted Program.  In a debug build, one of them is held
+    in its release, before the declaration is decided, while the other one releases its value; the declaration is
+    decided once, and all declarations are freed afterwards.
+
+    Each row is a process of its own that runs type-retirement-last-release/rows.q, in each execution mode and as a qcc
+    executable.  The copied hashdecls are those that a Program takes over from the Program that creates it: in the
+    executable, they are copies of compiled declarations.  Copied hashdecls name the
+    declarations of their source, not each other, so they are in no group: they have only the row in which the threads
+    release one after the other.  The enum of this test is in no group with
+    another declaration when it is released: its row has one value, and checks the release itself.
+
+    The rows of type-retirement-last-release/built-on.q have one declaration and an empty list whose type is built on
+    it: the declaration is retired when its last value is released, as the list still has the type, and is freed after
+    the list.  This thread references the declaration through a Type object of the list, while the second thread is
+    held in the release, or after it.
+
+    A run that fails without the repair exists for a class and a hashdecl with a base declaration only.
+*/
+class TypeRetirementLastReleaseTest inherits QUnit::Test {
+    public {
+        #! the number of declarations of each row, and those left between the two releases if the second thread is held
+        #! and if the threads release one after the other; a row without "held" has only the other order
+        const Rows = {
+            "class": {"all": 2, "held": 1, "apart": 2},
+            "hashdecl": {"all": 2, "held": 1, "apart": 2},
+            "copied hashdecl": {"all": 2, "apart": 2},
+            "enum": {"all": 1, "held": 1, "apart": 0},
+        };
+
+        #! the number of declarations retired when the Type object of the list has been released, by order; one is
+        #! retired in the end
+        const BuiltOnRows = {"held": 0, "apart": 1};
+
+        #! the kinds of declarations of the rows with a type built on the declaration
+        const BuiltOnKinds = ("class", "hashdecl", "enum");
+
+        #! whether the second thread is held
+        const Orders = {
+            "held": "one thread is held in its release",
+            "apart": "one after the other",
+        };
+    }
+
+    private {
+        string qore_bin;
+        string libqore_dir;
+        string dir = get_script_dir() + DirSep + "type-retirement-last-release" + DirSep;
+    }
+
+    constructor() : QUnit::Test("TypeRetirementLastReleaseTest", "1.0", \ARGV) {
+        qore_bin = TestInterpreter::qore_interpreter();
+        libqore_dir = ENV.QORE_LIBDIR ?? dirname(qore_bin);
+        foreach string mode in (ExecModeHarness::ExecModes) {
+            string command = sprintf("LD_LIBRARY_PATH=%s DYLD_LIBRARY_PATH=%s %s --exec-mode=%s %s", libqore_dir,
+                libqore_dir, qore_bin, mode, dir);
+            addTestCase("execution mode " + mode, \checkRows(), command + "rows.q");
+            addTestCase("a type built on the declaration, execution mode " + mode, \checkBuiltOnRows(),
+                command + "built-on.q");
+        }
+        addTestCase("a qcc executable", \compiled(), ("rows", \checkRows()));
+        addTestCase("a type built on the declaration, a qcc executable", \compiled(), ("built-on",
+            \checkBuiltOnRows()));
+        set_return_value(main());
+    }
+
+    globalSetUp() {
+        if (!Option::HAVE_LIBRARY_DEBUGGING) {
+            testSkip("requires a debug build: a thread is held with a debug function");
+        }
+    }
+
+    #! Compiles the script with the given name and runs its rows with \a check
+    compiled(string name, code check) {
+        TmpDir tmp("type-retirement-last-release-");
+        string exe = tmp.path + DirSep + name;
+        string qcc_bin = TestInterpreter::require_qcc_compiler();
+        string out = backquote(sprintf("QORE_LIBDIR=%s %s -o %s %s%s.q 2>&1", libqore_dir, qcc_bin, exe, dir, name));
+        assertTrue(is_file(exe), "qcc compiled the executable: " + out);
+        check(sprintf("LD_LIBRARY_PATH=%s DYLD_LIBRARY_PATH=%s %s", libqore_dir, libqore_dir, exe));
+    }
+
+    #! Runs each row with a type built on the declaration with the given command
+    private checkBuiltOnRows(string command) {
+        foreach string kind in (BuiltOnKinds) {
+            foreach hash<auto> order in (BuiltOnRows.pairIterator()) {
+                checkRow(command, kind, order.key, sprintf("%s: declarations: 1, retired: %d, then: 1, "
+                    "decided twice: 0, left: 0\n", kind, order.value));
+            }
+        }
+    }
+
+    #! Runs one row and checks its output
+    private checkRow(string command, string kind, string order, string expected) {
+        string label = kind + ": " + Orders{order};
+        hash<ExecModeHarness::ModeRunResult> res = ExecModeHarness::run_command(sprintf("%s '%s' %s", command, kind,
+            order));
+        ExecModeHarness::check_loader_warnings(res);
+        assertEq(0, res.rc, sprintf("%s: exit status (output: %y)", label, res.out));
+        assertEq(expected, res.stdout, label);
+        assertEq("", res.stderr, label + ": stderr");
+    }
+
+    #! Runs each row with the given command
+    private checkRows(string command) {
+        foreach hash<auto> row in (Rows.pairIterator()) {
+            foreach hash<auto> order in (Orders.pairIterator()) {
+                if (!exists row.value{order.key}) {
+                    continue;
+                }
+                checkRow(command, row.key, order.key, sprintf("%s: declarations: %d, between: %d, decided twice: 0, "
+                    "left: 0\n", row.key, row.value.all, row.value{order.key}));
+            }
+        }
+    }
+}

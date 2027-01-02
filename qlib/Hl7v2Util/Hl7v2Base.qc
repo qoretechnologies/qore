@@ -200,6 +200,8 @@ public namespace Hl7v2Util {
         }
 
         #! Returns a field by one-based HL7 field number
+        /** @throw HL7V2-ADDRESS-ERROR the field number is less than one
+        */
         *hash<Hl7v2Field> getField(hash<Hl7v2Segment> segment, int field_number) {
             if (field_number < 1) {
                 throw "HL7V2-ADDRESS-ERROR", sprintf("HL7 field numbers are one-based: %d", field_number);
@@ -209,6 +211,8 @@ public namespace Hl7v2Util {
         }
 
         #! Returns a field or component value by one-based indexes
+        /** @throw HL7V2-ADDRESS-ERROR a repetition, component or subcomponent index is less than one
+        */
         *string getFieldValue(hash<Hl7v2Segment> segment, int field_number, *int repetition = NOTHING,
                 *int component = NOTHING, *int subcomponent = NOTHING) {
             *hash<Hl7v2Field> field = getField(segment, field_number);
@@ -272,6 +276,8 @@ public namespace Hl7v2Util {
         }
 
         #! Splits a string by a separator while respecting HL7 escape sequences
+        /** @throw HL7V2-ESCAPE-ERROR an HL7 escape sequence is unterminated
+        */
         list<string> splitEscaped(string str, string separator) {
             list<string> rv = ();
             string current = "";
@@ -300,6 +306,8 @@ public namespace Hl7v2Util {
         }
 
         #! Returns True if a string contains the given unescaped separator
+        /** @throw HL7V2-ESCAPE-ERROR an HL7 escape sequence is unterminated
+        */
         bool containsUnescaped(string str, string separator) {
             bool in_escape = False;
             foreach string ch in (str.splitChars()) {

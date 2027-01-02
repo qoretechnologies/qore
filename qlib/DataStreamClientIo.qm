@@ -28,10 +28,10 @@
 %requires Util >= 3.0
 %requires DataStreamUtil >= 1.14
 %requires HttpUtil >= 1.7
-%requires RestClientIo >= 1.41
-%requires HttpClientIo >= 1.22
-%requires RestClient >= 2.56
-%requires ConnectionProvider >= 3.10
+%requires RestClientIo >= 1.48
+%requires HttpClientIo >= 1.57
+%requires RestClient >= 2.61
+%requires ConnectionProvider >= 3.42
 %requires yaml
 %requires json
 %requires Mime >= 1.7
@@ -40,7 +40,7 @@
 %modern
 
 module DataStreamClientIo {
-    version = "1.22";
+    version = "1.23";
     desc = "user module implementing client support for the DataStream protocol over multiplexed "
         "HTTP/1.1, HTTP/2, and HTTP/3 via RestClientIo";
     author = "David Nichols <david@qore.org>";
@@ -111,7 +111,14 @@ ds.recvDataStream(
     @ref DataStreamUtil::DataStreamDefaultMaxDecodedSize "DataStreamDefaultMaxDecodedSize" (128 MiB), or to the maximum
     message size if it is larger; there is no limit if the maximum message size is 0.  A larger message raises
     \c DECOMPRESSION-LIMIT-EXCEEDED, or \c CONNECT-MESSAGE-SIZE-ERROR with the Connect protocol.  The limit applies to each
-    message; the messages of a response together have no limit.
+    message; the messages of a response together are limited only by the option below.
+
+    The \c max_response_body_size option limits a response body that is received whole: that of a REST request, of
+    @ref DataStreamClient::DataStreamClientIo::sendRawStream() "sendRawStream()", and of each request with the
+    DataStream protocol, whose messages are given when all of them have arrived; the body of an error response too.
+    The size counts as received and after decompression, with the DataStream protocol for all messages together; the
+    messages before the one that exceeds it are given.  A larger body raises
+    \c HTTP-CLIENT-RESPONSE-BODY-TOO-LARGE.  The default is 0: no limit.
 
     @section datastreamclientio_failed_source Requests With a Failed Source
 
@@ -160,6 +167,17 @@ ds.recvDataStream(
     it answers the request with the error instead, which is raised as any other error response, without parts.
 
     @section datastreamclientiorelnotes Release Notes
+
+    @subsection datastreamclientiov1_23 DataStreamClientIo v1.23
+    - a connection keeps the references to environment variables in the locations of its certificate and CA files and
+      replaces them when a file is read, not when the connection is created; sandboxed code that the connection is lent
+      to can use such a location only with the host's permission (see
+      @ref util_env_subst_grants "the permission")
+    - added @ref DataStreamClient::DataStreamClientIo::limitMaxMessageSize(), which sets the highest maximum message
+      size that the client uses (<a href="https://github.com/qoretechnologies/qore/issues/10305">issue 10305</a>)
+    - the \c max_response_body_size option also limits the responses of
+      @ref DataStreamClient::DataStreamClientIo::sendRawStream() "sendRawStream()" and of the DataStream protocol (see
+      @ref datastreamclientio_message_size)
 
     @subsection datastreamclientiov1_22 DataStreamClientIo v1.22
     - a request whose caller gives its authentication header is sent as written, and a 401 response to it is returned to
@@ -361,6 +379,9 @@ public class DataStreamClientIo inherits RestClientIo::RestClientIo {
         #! Maximum message size for Connect mode in bytes (0 = no limit)
         int m_max_message_size = CONNECT_DEFAULT_MAX_MESSAGE_SIZE;
 
+        #! The highest value of @ref m_max_message_size; 0 means any (qore#10305)
+        int message_size_limit = 0;
+
         #! Lock protecting @ref m_active_streams
         Mutex m_active_streams_lock();
 
@@ -475,7 +496,66 @@ public class DataStreamClientIo inherits RestClientIo::RestClientIo {
     */
     setMaxMessageSize(int size) {
         AutoWriteLock al(config_lock);
-        m_max_message_size = size;
+        m_max_message_size = limitMessageSize(size);
+    }
+
+    #! Lowers the highest maximum message size for Connect mode, and the current one to it
+    /** After this call, @ref setMaxMessageSize() with a higher value, or with 0 (no limit), sets the limit given here.
+        A limit is only ever lowered: a call with a higher value than the current limit changes nothing, and there is
+        no way to raise or remove a limit.  It applies to the calls that are made after this one.
+
+        The code that made a client can use this to keep its bound when it gives the client to other code.  Every code
+        that has the client can lower the limit, for all users of the client.
+
+        @param limit the limit in bytes, which must be positive
+
+        @par Example
+        @code{.py}
+# messages of at most 1 MiB, whatever is set later
+client.limitMaxMessageSize(1024 * 1024);
+        @endcode
+
+        @throw DATASTREAM-CLIENT-ERROR \a limit is not positive
+
+        @see @ref getMaxMessageSizeLimit()
+
+        @since DataStreamClientIo 1.23
+    */
+    limitMaxMessageSize(int limit) {
+        if (limit <= 0) {
+            throw "DATASTREAM-CLIENT-ERROR", sprintf("the limit of the maximum message size must be positive (value "
+                "passed: %d)", limit);
+        }
+        AutoWriteLock al(config_lock);
+        message_size_limit = message_size_limit ? min(limit, message_size_limit) : limit;
+        m_max_message_size = limitMessageSize(m_max_message_size);
+    }
+
+    #! Returns the highest maximum message size for Connect mode; 0 means any
+    /** @return the limit set with @ref limitMaxMessageSize(), or 0
+
+        @since DataStreamClientIo 1.23
+    */
+    int getMaxMessageSizeLimit() {
+        AutoReadLock al(config_lock);
+        return message_size_limit;
+    }
+
+    #! Returns a maximum message size, lowered to the limit if there is one
+    private:internal int limitMessageSize(int size) {
+        return message_size_limit && (size <= 0 || size > message_size_limit) ? message_size_limit : size;
+    }
+
+    #! Returns the maximum size in bytes of a response body that is received into memory as a whole; 0 means no maximum
+    private:internal int getMaxBodySize() {
+        *int size = limitRequestOptions(<HttpClientIo::HttpClientRequestOptions>{}).max_response_body_size;
+        return max(size ?? getConnectionManager().getMaxResponseBodySize(), 0);
+    }
+
+    #! Refuses a response body that is larger than its maximum size
+    private:internal static throwBodyTooLarge(int max_body_size) {
+        throw "HTTP-CLIENT-RESPONSE-BODY-TOO-LARGE", sprintf("the response body exceeds the maximum response body size "
+            "of %d bytes", max_body_size);
     }
 
     #! Get the maximum message size for Connect mode
@@ -589,6 +669,7 @@ public class DataStreamClientIo inherits RestClientIo::RestClientIo {
         if (exists call_opts.redirect_passthru) {
             req_opts.redirect_passthru = call_opts.redirect_passthru.toBool();
         }
+        req_opts = limitRequestOptions(req_opts);
 
         hash<auto> raw = getConnectionManager().request(getUrl(), method, path, hdr,
             prepared.serialized_body, req_to, True, req_opts);
@@ -1034,6 +1115,8 @@ public class DataStreamClientIo inherits RestClientIo::RestClientIo {
         request fails on the server as well: see @ref datastreamclientio_failed_source
 
         @return response headers + deserialized YAML body
+
+        @throw HTTPCLIENT-STREAM-ERROR the response stream reported an error
     */
     hash<auto> sendRawStream(code<auto()> scb, string method, *string path, timeout timeout_ms = 0,
             *reference<hash<auto>> info, *hash<auto> hdr) {
@@ -1105,6 +1188,8 @@ public class DataStreamClientIo inherits RestClientIo::RestClientIo {
         # Read response
         hash<auto> rhdr;
         auto rmd;
+        int body_size = 0;
+        int max_body_size = getMaxBodySize();
         timeout effective_timeout = resolveReadTimeout(timeout_ms);
         while (True) {
             int wait_start = clock_get_monotonic_us();
@@ -1127,11 +1212,12 @@ public class DataStreamClientIo inherits RestClientIo::RestClientIo {
                 }
                 continue;
             }
-            if (rd.typeCode() == NT_BINARY) {
-                rmd = exists rmd ? rmd + rd : rd;
-            } else {
-                rmd = exists rmd ? rmd + rd : rd;
+            if (max_body_size && rd.size() > max_body_size - body_size) {
+                stream.cancel();
+                throwBodyTooLarge(max_body_size);
             }
+            body_size += rd.size();
+            rmd = exists rmd ? rmd + rd : rd;
         }
 
         # Merge any headers that arrived coalesced with body bytes and
@@ -1169,6 +1255,8 @@ public class DataStreamClientIo inherits RestClientIo::RestClientIo {
         @param hdr optional extra headers
 
         @return response headers
+
+        @throw HTTPCLIENT-STREAM-ERROR the response stream reported an error
     */
     hash<auto> getRawStream(code<nothing(hash<auto>)> recv_callback, string method, *string path, auto body,
             timeout timeout_ms = 0, *reference<hash<auto>> info, *hash<auto> hdr) {
@@ -2151,8 +2239,24 @@ public class DataStreamClientIo inherits RestClientIo::RestClientIo {
             stream.cancel();
         }
         bool aborted = early.aborted ?? False;
-        code<nothing(hash<auto>)> ds_recv = ds_get_recv(recv_callback, eod_callback, NOTHING, NOTHING,
-            \RestClient::RestDiagnostics::noteRemoteError(), getMaxDecodedSize());
+        int max_body_size = getMaxBodySize();
+        int max_decoded_size = getMaxDecodedSize();
+        # the maximum size of the body also applies to the decoded body, also if it was compressed in several parts
+        bool body_limit = max_body_size && (!max_decoded_size || max_body_size < max_decoded_size);
+        int decoded_size = 0;
+        # an exception of the callback is its own
+        bool in_callback = False;
+        code<nothing(hash<auto>)> ds_recv = ds_get_recv(sub (auto data) {
+                in_callback = True;
+                recv_callback(data);
+                in_callback = False;
+            }, eod_callback, max_body_size ? sub (string item, string code_name) {
+                decoded_size += item.size();
+                if (decoded_size > max_body_size) {
+                    throwBodyTooLarge(max_body_size);
+                }
+            } : NOTHING, NOTHING, \RestClient::RestDiagnostics::noteRemoteError(),
+            body_limit ? max_body_size : max_decoded_size);
 
         bool headers_delivered;
         *int response_status;
@@ -2244,7 +2348,14 @@ public class DataStreamClientIo inherits RestClientIo::RestClientIo {
                     }
                     # Deliver the reassembled body to ds_get_recv()
                     if (data_buf) {
-                        ds_recv({"data": data_buf, "chunked": False, "final": True});
+                        try {
+                            ds_recv({"data": data_buf, "chunked": False, "final": True});
+                        } catch (hash<ExceptionInfo> ex) {
+                            if (body_limit && !in_callback && ex.err == "DECOMPRESSION-LIMIT-EXCEEDED") {
+                                throwBodyTooLarge(max_body_size);
+                            }
+                            rethrow;
+                        }
                     }
                     *hash<string, string> trailers = stream.getTrailers();
                     *string ds_error = trailers ? trailers{DataStreamError.lwr()} : NOTHING;
@@ -2271,6 +2382,17 @@ public class DataStreamClientIo inherits RestClientIo::RestClientIo {
                 continue;
             }
             deliver_headers();
+            if (max_body_size && rd.size() > max_body_size - (error_body ?? data_buf).size()) {
+                # as above: an HTTP error status tells more, also with a part of the body, and so does the error of the
+                # send; a good answer that came before the end of the request is refused like any other
+                if (exists error_body) {
+                    throwErrorResponse(response_status, response_status_message, error_body);
+                }
+                if (send_ex) {
+                    throw send_ex.err, send_ex.desc, send_ex.arg;
+                }
+                throwBodyTooLarge(max_body_size);
+            }
             if (exists error_body) {
                 error_body += rd.typeCode() == NT_BINARY ? rd : binary(rd);
                 continue;
@@ -2718,8 +2840,8 @@ public class DataStreamConnectionIo inherits ConnectionProvider::AbstractConnect
     private DataStreamClientIo getImpl(bool connect = True, *hash<auto> rtopts) {
         # the CA certificate data and a CA file location with a scheme, which the client reads only as a path, are
         # given as a trust store and checked with the one rule of the CA certificate options (qore#8969, qore#9124)
-        hash<auto> client_opts = HttpClientIo::http_client_ca_trust_options({"url": getHttpUrl()} + opts,
-            "CONNECTION-OPTION-ERROR");
+        hash<auto> client_opts = HttpClientIo::http_client_ca_trust_options({"url": getHttpUrl()}
+            + bindEnvReferences(opts), "CONNECTION-OPTION-ERROR");
         # the client redacts in its diagnostics the header options that the information of the connection redacts
         # (qore#8748), and scrubs echoed credential-derived header values (qore#9536)
         *list<string> redacted_hdrs = getRedactedHeaderNames();
@@ -2736,6 +2858,11 @@ public class DataStreamConnectionIo inherits ConnectionProvider::AbstractConnect
     #! Returns the ConnectionSchemeInfo hash for this object
     private hash<ConnectionSchemeInfo> getConnectionSchemeInfoImpl() {
         return ConnectionScheme;
+    }
+
+    #! Returns @ref True "True": the clients replace the environment variable references in the file locations
+    private bool keepsEnvReferences() {
+        return True;
     }
 
     #! Returns the HTTP URL by mapping dsio/dsios schemes to http/https

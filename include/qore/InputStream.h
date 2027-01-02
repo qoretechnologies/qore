@@ -33,6 +33,7 @@
 #define _QORE_INPUTSTREAM_H
 
 #include <qore/QoreValue.h>
+#include <qore/QoreSandboxManager.h>
 
 #include "qore/StreamBase.h"
 #include <cstdint>
@@ -63,6 +64,9 @@ public:
         if (limit <= 0) {
             xsink->raiseException("INPUT-STREAM-ERROR", "%s::read() called with non-positive limit " QLLD,
                 getName(), limit);
+            return nullptr;
+        }
+        if (q_sb_check_alloc(static_cast<size_t>(limit), xsink, "InputStream::read()")) {
             return nullptr;
         }
         SimpleRefHolder<BinaryNode> result(new BinaryNode);
@@ -229,6 +233,9 @@ public:
                 getName(), limit);
             return nullptr;
         }
+        if (q_sb_check_alloc(static_cast<size_t>(limit), xsink, "InputStream::readWithTimeout()")) {
+            return nullptr;
+        }
         SimpleRefHolder<BinaryNode> result(new BinaryNode);
         if (result->preallocate(limit, xsink)) {
             return nullptr;
@@ -257,6 +264,9 @@ public:
         if (limit <= 0) {
             xsink->raiseException("INPUT-STREAM-ERROR", "%s::readNonBlock() called with non-positive limit " QLLD,
                 getName(), limit);
+            return nullptr;
+        }
+        if (q_sb_check_alloc(static_cast<size_t>(limit), xsink, "InputStream::readNonBlock()")) {
             return nullptr;
         }
         SimpleRefHolder<BinaryNode> result(new BinaryNode);

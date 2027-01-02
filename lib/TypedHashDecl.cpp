@@ -49,6 +49,7 @@
 #include <optional>
 #include <set>
 #include <type_traits>
+#include <unordered_set>
 #include <utility>
 #include <variant>
 #include <vector>
@@ -235,8 +236,17 @@ bool typed_hash_decl_private::equalHead(const typed_hash_decl_private& other) co
     if (runtime_decl || other.runtime_decl) {
         return false;
     }
-    return name == other.name && !strcmp(getPath(), other.getPath()) && members.size() == other.members.size()
-        && !parentHashDecl == !other.parentHashDecl;
+    if (name != other.name || strcmp(getPath(), other.getPath()) || members.size() != other.members.size()
+            || !parentHashDecl != !other.parentHashDecl) {
+        return false;
+    }
+    // members whose types are not known yet do not tell declarations for different type arguments apart
+    if (unfinished || other.unfinished) [[unlikely]] {
+        return type_args.size() == other.type_args.size()
+            && std::equal(type_args.begin(), type_args.end(), other.type_args.begin(),
+                [](const QoreTypeInfo* a, const QoreTypeInfo* b) { return QoreTypeInfo::equal(a, b); });
+    }
+    return true;
 }
 
 bool typed_hash_decl_private::equalMembers(const typed_hash_decl_private& other) const {
@@ -291,6 +301,18 @@ int HashDeclMemberInfo::parseInit(const char* name, bool priv) {
         return 0;
     }
     init = true;
+    // the type and the default value are final only when this returns
+    struct InitializingHelper {
+        bool& flag;
+
+        InitializingHelper(bool& flag) : flag(flag) {
+            flag = true;
+        }
+
+        ~InitializingHelper() {
+            flag = false;
+        }
+    } initializing_helper(initializing);
 
     int err = 0;
     if (!typeInfo) {
@@ -387,7 +409,44 @@ HashDeclMemberInfo* HashDeclMemberInfo::instantiate(const QoreTypeInfo* receiver
     return rv.release();
 }
 
+HashDeclMemberInfo::HashDeclMemberInfo(const HashDeclMemberInfo& base, const QoreTypeInfo* receiver_type_info)
+        : QoreMemberInfoBase(base, false), init(true), unfinished(true), unfinished_default(static_cast<bool>(base.exp)) {
+    typeInfo = qore_substitute_type_params_if_needed(typeInfo, receiver_type_info);
+    refreshInitializationFilter();
+}
+
+HashDeclMemberInfo* HashDeclMemberInfo::instantiateUnfinished(const QoreTypeInfo* receiver_type_info) const {
+    assert(isInitPending());
+    return new HashDeclMemberInfo(*this, receiver_type_info);
+}
+
+void HashDeclMemberInfo::finish(const HashDeclMemberInfo& base, const QoreTypeInfo* receiver_type_info,
+        bool take_default) {
+    assert(unfinished);
+    assert(!base.isInitPending() && !base.unfinished);
+    assert(!exp && !parseTypeInfo);
+    std::vector<QoreTypeOwner*> owners;
+    if (take_default) {
+        owners = base.init_base_owners;
+    }
+    typeInfo = qore_substitute_type_params_if_needed(base.typeInfo, receiver_type_info);
+    refreshInitializationFilter();
+    // nothing is thrown from here on
+    if (take_default && base.exp) {
+        init_base_owners.swap(owners);
+        init_needs_object = base.init_needs_object;
+        // as in instantiate()
+        default_receiver_type_info = receiver_type_info;
+        exp = base.exp.refSelf();
+    }
+    unfinished = false;
+    unfinished_default = false;
+}
+
 bool HashDeclMemberInfo::isParsePending() const {
+    if (unfinished) {
+        return true;
+    }
     // the members of builtin hashdecls are never initialized, and have resolved types and values
     return !init && (parseTypeInfo
         || (exp.hasNode() && dynamic_cast<const ParseNode*>(exp.getInternalNode())));
@@ -476,7 +535,7 @@ int typed_hash_decl_private::resolveParseParent() {
 bool typed_hash_decl_private::hasUnresolvedMembers(const TypedHashDecl* hd) {
     for (; hd; hd = get(*hd)->parentHashDecl) {
         const typed_hash_decl_private* p = get(*hd);
-        if (p->parse_parent
+        if (p->parse_parent || p->unfinished
                 || std::any_of(p->members.member_list.begin(), p->members.member_list.end(),
                     [](const auto& i) { return i.second && i.second->isParsePending(); })) {
             return true;
@@ -499,6 +558,54 @@ int typed_hash_decl_private::parseCheckShadowedMembers() const {
     return err;
 }
 
+//! the number of hashdecls that this thread initializes now, each for the one before
+static thread_local constinit unsigned hashdecl_inits = 0;
+
+bool typed_hash_decl_private::initInProgress() {
+    return hashdecl_inits;
+}
+
+//! Marks a hashdecl as being initialized for the scope of the object; see typed_hash_decl_private::InitPhase
+class HashDeclInitHelper {
+public:
+    HashDeclInitHelper(typed_hash_decl_private& hd) : hd(hd) {
+        assert(hd.init_phase == typed_hash_decl_private::InitPhase::None);
+        hd.init_phase = typed_hash_decl_private::InitPhase::Parent;
+        ++hashdecl_inits;
+    }
+
+    //! Also if an exception passes: a declaration that is not complete then accepts no value
+    ~HashDeclInitHelper() {
+        hd.init_phase = typed_hash_decl_private::InitPhase::None;
+        std::vector<typed_hash_decl_private*> forms, children;
+        forms.swap(hd.unfinished_forms);
+        children.swap(hd.unfinished_children);
+        for (typed_hash_decl_private* p : forms) {
+            if (p->unfinished) {
+                p->refuseParameterizedHashDecl();
+                // it gets no parent any more: a hashdecl that inherits a child of it and is initialized later, as the
+                // parse goes on after an error, must not wait for one (see noteUnfinishedParent())
+                p->unfinished_parent = false;
+            }
+            p->deref();
+        }
+        for (typed_hash_decl_private* p : children) {
+            p->deref();
+        }
+        --hashdecl_inits;
+    }
+
+    HashDeclInitHelper(const HashDeclInitHelper&) = delete;
+    HashDeclInitHelper& operator=(const HashDeclInitHelper&) = delete;
+
+    void setPhase(typed_hash_decl_private::InitPhase phase) {
+        hd.init_phase = phase;
+    }
+
+private:
+    typed_hash_decl_private& hd;
+};
+
 int typed_hash_decl_private::parseInitLoaded() {
     if (!parse_init_done) {
         return parseInit();
@@ -518,6 +625,7 @@ int typed_hash_decl_private::parseInit() {
     assert(!aot_load_init || QoreAOTLoadSignatureResolveHelper::active());
 #endif
     parse_init_done = true;
+    HashDeclInitHelper init_helper(*this);
 
     // the hashdecl names only its own type parameters (set below), also when it is first used in generic code: a
     // non-generic hashdecl's member declared as *T named the type parameter T of a generic function that used it
@@ -558,9 +666,12 @@ int typed_hash_decl_private::parseInit() {
         }
     }
 
-    if (parseCheckShadowedMembers() && !err) {
+    if (parseCheckShadowedMembers()) {
         err = -1;
+    } else {
+        noteUnfinishedParent();
     }
+    init_helper.setPhase(InitPhase::Members);
 
     {
         HashDeclTypeParamContextHelper hashdecl_type_param_context(this);
@@ -579,6 +690,11 @@ int typed_hash_decl_private::parseInit() {
                 }
             }
         }
+    }
+    // the declarations for type arguments made from now on are complete, and those made above are completed
+    init_helper.setPhase(InitPhase::None);
+    if (finishParameterizedHashDecls(!err)) {
+        err = -1;
     }
     // kept for the loader of an AOT binary, which asks for it also when the hashdecl was initialized earlier in the
     // load (by a parameterized form made from it; see parseInitLoaded())
@@ -715,9 +831,24 @@ const TypedHashDecl* typed_hash_decl_private::getParameterizedHashDecl(
 
 void typed_hash_decl_private::instantiateMembers(const typed_hash_decl_private& base) {
     const QoreTypeInfo* receiver_type_info = thd->getTypeInfo();
-    setParentHashDecl(instantiate_parent_hashdecl(base.parentHashDecl, receiver_type_info));
+    // what is not resolved yet is taken over when the initialization of the generic hashdecl ends; the parent is
+    // usable only after the check for a cycle
+    const bool initializing = base.init_phase != InitPhase::None;
+    if (base.init_phase == InitPhase::Parent) {
+        unfinished = unfinished_parent = true;
+    } else {
+        setParentHashDecl(instantiate_parent_hashdecl(base.parentHashDecl, receiver_type_info));
+    }
     for (auto& mi : base.members.member_list) {
-        HashDeclMemberInfo* member = mi.second ? mi.second->instantiate(receiver_type_info) : nullptr;
+        HashDeclMemberInfo* member = nullptr;
+        if (mi.second) {
+            if (initializing && mi.second->isInitPending()) {
+                unfinished = true;
+                member = mi.second->instantiateUnfinished(receiver_type_info);
+            } else {
+                member = mi.second->instantiate(receiver_type_info);
+            }
+        }
         members.addNoCheck(strdup(mi.first), member);
     }
 }
@@ -785,6 +916,8 @@ bool typed_hash_decl_private::completeParameterizedHashDecls(
         std::vector<const typed_hash_decl_private*>& completed) {
     assert(load_state == LoadState::Completing);
     assert(!copied);
+    // the forms get all their members here; see finishParameterizedHashDecls() for those made in parseInit()
+    assert(init_phase == InitPhase::None);
     // a form made from now on has its members, so the forms to complete are read once
     size_t i = completed.size();
     {
@@ -831,17 +964,138 @@ void typed_hash_decl_private::refuseParameterizedHashDecls() noexcept {
     std::lock_guard<std::mutex> lock(cacheLock());
     for (auto& c : parameterized_hashdecl_cache) {
         typed_hash_decl_private* p = get(*c.second);
-        p->typeInfo->setBeyondLimit();
-        p->orNothingTypeInfo->setBeyondLimit();
-        try {
-            p->typeInfo->setRefused();
-            p->orNothingTypeInfo->setRefused();
-        } catch (const std::bad_alloc&) {
-            // there is no memory for the mark: the form stays beyond a limit, with the members that it has, which a type
-            // that is named by a text is not made of
-        }
+        p->refuseParameterizedHashDecl();
         p->incomplete = false;
     }
+}
+
+void typed_hash_decl_private::noteUnfinishedParent() {
+    for (const typed_hash_decl_private* p = this; p->parentHashDecl;) {
+        p = get(*p->parentHashDecl);
+        if (!p->unfinished_parent) {
+            continue;
+        }
+        typed_hash_decl_private* generic = const_cast<typed_hash_decl_private*>(get(*p->parameterized_base));
+        // the generic hashdecl completes its declarations now or later in this thread
+        assert(generic->init_phase != InitPhase::None || !generic->unfinished_forms.empty());
+        generic->unfinished_children.push_back(this);
+        ref();
+        return;
+    }
+}
+
+int typed_hash_decl_private::finishParameterizedHashDecl(typed_hash_decl_private& form, bool take_defaults) const {
+    assert(form.unfinished);
+    assert(!form.copied);
+    assert(form.members.size() == members.size());
+    // nothing was stored that depends on what the declaration gets now
+    assert(form.typeInfo->hasNoConversionCache() && form.orNothingTypeInfo->hasNoConversionCache());
+
+    int rc = 0;
+    const QoreTypeInfo* receiver_type_info = form.thd->getTypeInfo();
+    const bool was_beyond_limit = QoreTypeInfo::isBeyondLimit(form.typeInfo);
+    if (form.unfinished_parent) {
+        form.setParentHashDecl(instantiate_parent_hashdecl(parentHashDecl, receiver_type_info));
+        form.unfinished_parent = false;
+        // the parent can inherit the declaration; the lookups in the parents end only without a cycle
+        if (form.isInParentCycle()) {
+            parse_error(*loc, "circular hashdecl inheritance detected in hashdecl '%s'", form.name.c_str());
+            form.releaseParentHashDecl();
+            rc = -1;
+        }
+    }
+    type_vec_t types;
+    types.reserve(members.size());
+    auto bi = members.member_list.begin();
+    for (auto& i : form.members.member_list) {
+        assert(!strcmp(i.first, bi->first));
+        if (i.second) {
+            if (i.second->isUnfinished()) {
+                i.second->finish(*bi->second, receiver_type_info, take_defaults);
+            }
+            types.push_back(i.second->getTypeInfo());
+        }
+        ++bi;
+    }
+    // it keeps what it names, as a new one does; what it keeps already is not added again
+    qore_type_owner_keep_names(&form.type_owner, types, &const_cast<typed_hash_decl_private*>(this)->type_owner);
+    form.invalidateCodeInitCache();
+    form.hier_code_init.store(-1, std::memory_order_relaxed);
+    form.parent_code_init.store(-1, std::memory_order_relaxed);
+    form.unfinished = false;
+    // types that were made of the declaration meanwhile do not have the mark, so the parse fails
+    if (!form.checkTypeLimits() && !was_beyond_limit) {
+        rc = qore_parse_raise_type_limit_error(loc, form.name.c_str());
+    }
+    return rc;
+}
+
+int typed_hash_decl_private::finishParameterizedHashDecls(bool take_defaults) {
+    assert(init_phase == InitPhase::None);
+    int err = 0;
+    if (!unfinished_forms.empty()) {
+        // the types of the members are made as for a new declaration
+        QoreTypeLimitRefusalHelper refusal(false);
+        MakingHashDeclHelper making(true);
+        // declarations made here are complete, so none is added
+        const size_t size = unfinished_forms.size();
+        try {
+            for (size_t i = 0; i < size; ++i) {
+                if (i && !(i % 100) && qore_check_cancel(nullptr, "hashdecl initialization")) {
+                    parse_error(*loc, "the initialization of hashdecl '%s' was cancelled", name.c_str());
+                    return -1;
+                }
+                if (finishParameterizedHashDecl(*unfinished_forms[i], take_defaults)) {
+                    err = -1;
+                }
+            }
+        } catch (const HashDeclStackException&) {
+            // HashDeclInitHelper refuses those that are left
+            parse_raise_stack_error(loc);
+            return -1;
+        }
+        assert(unfinished_forms.size() == size);
+    }
+
+    // the parents that were missing can have members with the names of those of the hashdecls that inherit them
+    while (!unfinished_children.empty()) {
+        typed_hash_decl_private* child = unfinished_children.back();
+        unfinished_children.pop_back();
+        // noted again if another parent is missing
+        try {
+            child->noteUnfinishedParent();
+        } catch (...) {
+            child->deref();
+            throw;
+        }
+        // after another error, as for a circular parent, the inherited members can be those of the hashdecl itself
+        if (!err && !child->parse_init_failed && child->parseCheckShadowedMembers()) {
+            child->parse_init_failed = true;
+            err = -1;
+        }
+        child->deref();
+    }
+    return err;
+}
+
+void typed_hash_decl_private::refuseParameterizedHashDecl() noexcept {
+    typeInfo->setBeyondLimit();
+    orNothingTypeInfo->setBeyondLimit();
+    try {
+        typeInfo->setRefused();
+        orNothingTypeInfo->setRefused();
+    } catch (const std::bad_alloc&) {
+        // there is no memory for the mark: the form stays beyond a limit, with the members that it has, which a type
+        // that is named by a text is not made of
+    }
+}
+
+int typed_hash_decl_private::raiseUnfinished(ExceptionSink* xsink) const {
+    if (xsink) {
+        xsink->raiseException("HASHDECL-INIT-ERROR", "a hash of hashdecl '%s' cannot be made while the declaration of "
+            "the hashdecl is being initialized", name.c_str());
+    }
+    return -1;
 }
 
 const TypedHashDecl* typed_hash_decl_private::makeParameterizedHashDecl(
@@ -999,6 +1253,17 @@ const TypedHashDecl* typed_hash_decl_private::makeParameterizedHashDecl(
         typed_hash_decl_private::get(*priv->thd)->deref();
         throw;
     }
+    // noted below without an allocation once it is published
+    if (priv->unfinished) {
+        try {
+            if (unfinished_forms.size() == unfinished_forms.capacity()) {
+                unfinished_forms.reserve(2 * unfinished_forms.size() + 1);
+            }
+        } catch (...) {
+            typed_hash_decl_private::get(*priv->thd)->deref();
+            throw;
+        }
+    }
 #ifdef DEBUG
     qore_type_dbg_retirement_hold(QTRH_INSTANCE_KEPT);
     // the instance has been made and is published next (qore#8866)
@@ -1061,6 +1326,13 @@ const TypedHashDecl* typed_hash_decl_private::makeParameterizedHashDecl(
         // destruction purges the derived types of its own type
         typed_hash_decl_private::get(*priv->thd)->deref();
         return existing;
+    }
+    if (priv->unfinished) {
+        // the initialization of this hashdecl runs in this thread, and completes the declaration at its end
+        assert(init_phase != InitPhase::None && initInProgress());
+        assert(unfinished_forms.capacity() > unfinished_forms.size());
+        priv->ref();
+        unfinished_forms.push_back(priv);
     }
     // the base was marked while the instance was made: the instance is mortal, and the marking event did not see it; if
     // an allocation fails, the completion of the next marking event of its Program takes them (qore#7680)
@@ -1198,6 +1470,8 @@ typed_hash_decl_private::typed_hash_decl_private(const typed_hash_decl_private& 
         // read from it
         src_pgm_module_lifetime(old.src_pgm_module_lifetime.load(std::memory_order_acquire)
             || (!old.copied && old.src_pgm && qore_program_has_module_lifetime(old.src_pgm))),
+        // a copy of an unfinished declaration stays unfinished: no hash of it can be made
+        unfinished(old.unfinished),
         copied(true),
         orig(old.orig),
         parentHashDecl(old.parentHashDecl),
@@ -1216,6 +1490,8 @@ typed_hash_decl_private::typed_hash_decl_private(const typed_hash_decl_private& 
         // chains: A → B (via reexport) → C will reach C.
         reexport(old.reexport),
         parse_init_done(old.parse_init_done) {
+    // a hashdecl is not copied to another Program while it is being initialized
+    assert(old.init_phase == InitPhase::None && !old.unfinished);
     // the destructor does not run if the constructor throws, so what it has made is freed here (qore#9292)
     try {
         QORE_CLASS_COPY_FAULT_POINT();
@@ -1301,24 +1577,102 @@ const std::vector<QoreTypeOwner*>& typed_hash_decl_private::getBuiltinModuleName
     return builtin_module_names;
 }
 
-void typed_hash_decl_private::parseRecordUserCode(QoreParseContext& parse_context) const {
+const TypedHashDecl* typed_hash_decl_private::findInitializationCode(const QoreTypeInfo* type_info,
+        std::string& reason, bool empty_hash) {
+    if (!type_info) {
+        return nullptr;
+    }
+    // a hashdecl can name itself in the type of a member, so each type is searched once
+    std::vector<const QoreTypeInfo*> types = {type_info};
+    std::unordered_set<const void*> found;
+    // the type of the values is left out only for the empty hash itself: if a member or an element leads back to the
+    // type, it is searched once more as a whole
+    if (!empty_hash) {
+        found.insert(type_info);
+    }
+    auto add = [&types, &found](const QoreTypeInfo* ti) {
+        if (ti && found.insert(ti).second) {
+            types.push_back(ti);
+        }
+    };
+    // the first hashdecl with a member or a parent that is not resolved yet; an initializer that is code goes first
+    const TypedHashDecl* unresolved = nullptr;
+    while (!types.empty()) {
+        const QoreTypeInfo* ti = types.back();
+        types.pop_back();
+        for (const QoreAcceptSpec& accept : ti->getAcceptSpecs()) {
+            if (!empty_hash) {
+                add(accept.spec.getComplexHash());
+            }
+            add(accept.spec.getComplexList());
+            const TypedHashDecl* hd = accept.spec.getHashDecl();
+            if (!hd || !found.insert(hd).second) {
+                continue;
+            }
+            // the initializers and the types of the members are known once the hashdecl is parse-initialized, which
+            // initializes its parents as well
+            const_cast<typed_hash_decl_private*>(get(*hd))->parseInit();
+            for (const TypedHashDecl* decl = hd; decl; decl = get(*decl)->getParentHashDecl()) {
+                // the initializers of a builtin hashdecl are not user code; the types of the members of a form of a
+                // builtin generic hashdecl can name user hashdecls
+                const bool builtin = decl->isSystem();
+                // a declaration for type arguments can be complete only later than its generic hashdecl: the types and
+                // the initializers that it does not have yet cannot be searched
+                if (!unresolved && get(*decl)->isUnfinished()) {
+                    unresolved = hd;
+                    reason = ", which is still being initialized";
+                }
+                for (auto& i : get(*decl)->getMembers().member_list) {
+                    if (!i.second) {
+                        continue;
+                    }
+                    // also an initializer that is not parse-initialized yet, in a hashdecl that is being initialized
+                    if (!builtin && i.second->exp.hasNode() && !i.second->exp.isValue()) {
+                        reason = ", whose member '";
+                        reason.append(i.first);
+                        reason.append("' has an initialization expression");
+                        return hd;
+                    }
+                    // a member without a type has no parse type either
+                    if (!i.second->getTypeInfo() && i.second->parseTypeInfo && !unresolved) {
+                        unresolved = hd;
+                        reason = ", whose member '";
+                        reason.append(i.first);
+                        reason.append("' has a type that is not resolved yet");
+                    }
+                    add(i.second->getTypeInfo());
+                }
+                if (!unresolved && get(*decl)->hasUnresolvedParent()) {
+                    unresolved = hd;
+                    reason = ", whose parent is not resolved yet";
+                }
+            }
+        }
+        // only the first type is that of the value itself
+        empty_hash = false;
+    }
+    return unresolved;
+}
+
+void typed_hash_decl_private::parseRecordUserCode(const QoreTypeInfo* type_info, QoreParseContext& parse_context) {
     if (!parse_context.user_code || !parse_context.user_code->empty()) {
         return;
     }
-    const_cast<typed_hash_decl_private*>(this)->parseInit();
-    for (const typed_hash_decl_private* hd = this; hd;
-            hd = hd->parentHashDecl ? get(*hd->parentHashDecl) : nullptr) {
-        if (hd->sys) {
-            continue;
-        }
-        for (auto& i : hd->members.member_list) {
-            if (i.second && i.second->initIsCode()) {
-                parse_context.recordUserCode("instantiates hashdecl", name.c_str());
-                parse_context.user_code->append(", whose member '");
-                parse_context.user_code->append(i.first);
-                parse_context.user_code->append("' has an initialization expression");
-                return;
-            }
+    std::string reason;
+    if (const TypedHashDecl* hd = findInitializationCode(type_info, reason)) {
+        parse_context.recordUserCode("instantiates hashdecl", hd->getName());
+        parse_context.user_code->append(reason);
+    }
+}
+
+void typed_hash_decl_private::parseRecordReceiverUserCode(const QoreTypeInfo* receiver,
+        QoreParseContext& parse_context) {
+    if (!receiver || !parse_context.user_code || !parse_context.user_code->empty()) {
+        return;
+    }
+    if (const QoreParameterizedClassTypeInfo* pcti = QoreTypeInfo::getParameterizedClassType(receiver)) {
+        for (const QoreTypeInfo* arg : pcti->getTypeArgs()) {
+            parseRecordUserCode(arg, parse_context);
         }
     }
 }
@@ -1330,7 +1684,7 @@ int typed_hash_decl_private::parseInitHashDeclInitialization(const QoreProgramLo
         return -1;
     }
     // the member initializers that are code run when the hash is created (qore#9207)
-    parseRecordUserCode(parse_context);
+    parseRecordUserCode(thd->getTypeInfo(), parse_context);
     runtime_check = false;
 
     parse_context.typeInfo = nullptr;
@@ -1761,6 +2115,7 @@ QoreHashNode* typed_hash_decl_private::newHashFromTemporary(QoreHashNode* init, 
         }
     }
 
+    assert(!layout_prechecked || !unfinished);
     if (!layout_prechecked
             && initHashInPlace(init, xsink, values_prechecked)) {
         return nullptr;
@@ -1771,7 +2126,7 @@ QoreHashNode* typed_hash_decl_private::newHashFromTemporary(QoreHashNode* init, 
 
 bool typed_hash_decl_private::matchesLiteralMemberOrder(
         const std::vector<std::string>& keys) const {
-    if (parentHashDecl || keys.size() != members.size()) {
+    if (parentHashDecl || unfinished || keys.size() != members.size()) {
         return false;
     }
     size_t offset = 0;
@@ -1791,7 +2146,7 @@ bool typed_hash_decl_private::matchesLiteralMemberOrder(
 }
 
 int typed_hash_decl_private::getDirectMemberOffset(const char* key) const {
-    if (!key || parentHashDecl) {
+    if (!key || parentHashDecl || unfinished) {
         return -1;
     }
     int offset = 0;
@@ -2003,6 +2358,9 @@ int typed_hash_decl_private::initHashIntern(QoreHashNode* h, const QoreHashNode*
 }
 
 QORE_INTERN_ALWAYS_INLINE int typed_hash_decl_private::checkInitCall(ExceptionSink* xsink, bool in_call) const {
+    if (unfinished) [[unlikely]] {
+        return raiseUnfinished(xsink);
+    }
     if (!xsink) {
         return 0;
     }
@@ -2229,6 +2587,10 @@ QORE_INTERN_ALWAYS_INLINE int typed_hash_decl_private::initMembersImpl(QoreHashN
             // the initializer is evaluated as a statement of its own: a value that it reads or creates is not a
             // temporary of the statement that creates the hash (see design/temporary-lifetime.md); in an
             // instantiation of a generic hashdecl, with its type as the receiver (qore#6240)
+            if (enumMemberValueRefusesInit(*i.second, sink)) [[unlikely]] {
+                describe_local();
+                return -1;
+            }
             HashDeclDefaultReceiverHelper receiver_helper(*i.second);
             ++q_user_code_runs;
             QoreUncheckedConversionHelper checked(false);
@@ -2352,6 +2714,9 @@ int typed_hash_decl_private::initMembersInPlaceIntern(QoreHashNode* h, Exception
                 code_scope.emplace();
             }
         }
+        if (enumMemberValueRefusesInit(*i.second, xsink)) [[unlikely]] {
+            return -1;
+        }
         // the initializer is evaluated as a statement of its own (see design/temporary-lifetime.md); in an
         // instantiation of a generic hashdecl, with its type as the receiver (qore#6240)
         HashDeclDefaultReceiverHelper receiver_helper(*i.second);
@@ -2397,13 +2762,14 @@ TypedHashDecl::TypedHashDecl(const TypedHashDecl& old) : priv(new typed_hash_dec
     assert(priv->orNothingTypeInfo);
 }
 
-__attribute__((noinline)) void typed_hash_decl_private::derefLast() {
+__attribute__((noinline)) bool typed_hash_decl_private::derefLast() {
     assert(thd->priv == this);
     // a hashdecl whose types are still named is retired, not freed (issue #5790)
-    if (qore_type_owner_released(&type_owner)) {
-        return;
+    QoreTypeOwnerRelease r = qore_type_owner_release_last(&type_owner, refs);
+    if (r == QoreTypeOwnerRelease::Free) {
+        delete thd;
     }
-    delete thd;
+    return r != QoreTypeOwnerRelease::Referenced;
 }
 
 TypedHashDecl::~TypedHashDecl() {

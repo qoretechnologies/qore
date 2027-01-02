@@ -1,0 +1,724 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+
+%requires Util
+%requires QUnit
+%requires DataProvider
+
+%exec-class DpqlQueryTest
+
+class CountingQueryTokenizer inherits DpqlTokenizer {
+    constructor(string text, *hash<string, bool> operator_words) : DpqlTokenizer(text, operator_words) {
+    }
+
+    int getBytesAhead() {
+        return bytes_ahead;
+    }
+}
+
+class CountingQueryParser inherits DpqlParser {
+    private {
+        *CountingQueryTokenizer last_tok_obj;
+    }
+
+    constructor(*hash<string, hash<DataProviderExpressionInfo>> expressions,
+            *hash<string, AbstractDataField> fields) : DpqlParser(expressions, fields) {
+    }
+
+    int getLastBytesAhead() {
+        return last_tok_obj ? last_tok_obj.getBytesAhead() : 0;
+    }
+
+    private DpqlTokenizer newTokenizer(string text) {
+        last_tok_obj = new CountingQueryTokenizer(text, operator_words);
+        return last_tok_obj;
+    }
+}
+
+class DpqlQueryTest inherits QUnit::Test {
+    private {
+        hash<string, AbstractDataField> fields;
+    }
+
+    constructor() : Test("DpqlQueryTest", "1.0", \ARGV) {
+        HashDataType addr_type("Address");
+        addr_type.addField(new QoreDataField("city", "City", StringType));
+        addr_type.addField(new QoreDataField("zip", "Postal code", StringType));
+
+        fields = {
+            "id": new QoreDataField("id", "Record ID", IntType),
+            "status": new QoreDataField("status", "Status", StringType),
+            "region": new QoreDataField("region", "Region", StringType),
+            "amount": new QoreDataField("amount", "Amount", NumberType),
+            "qty": new QoreDataField("qty", "Quantity", IntType),
+            "items": new QoreDataField("items", "Items list", SoftListType),
+            "user": new QoreDataField("user", "User info", addr_type),
+            "meta": new QoreDataField("meta", "Open dynamic metadata", AutoHashType),
+            # Fields whose names match contextual query keywords
+            "where": new QoreDataField("where", "Where field", StringType),
+            "output": new QoreDataField("output", "Output field", StringType),
+            "group": new QoreDataField("group", "Group field", StringType),
+            "having": new QoreDataField("having", "Having field", StringType),
+            "order": new QoreDataField("order", "Order field", StringType),
+            "limit": new QoreDataField("limit", "Limit field", IntType),
+            "offset": new QoreDataField("offset", "Offset field", IntType),
+            "as": new QoreDataField("as", "As field", StringType),
+        };
+
+        addTestCase("basic and full query parsing", \testBasicAndFullParsing());
+        addTestCase("contextual keywords and condition compatibility", \testContextualKeywordsAndConditions());
+        addTestCase("count() vs count(@items) and list reducers", \testCountAndListReducers());
+        addTestCase("literal null vs Count omitted expression", \testNullVsOmittedExpression());
+        addTestCase("quoted paths, aliases, and having/order parity", \testQuotedPathsAndParity());
+        addTestCase("positioned DPQL-E060+ error diagnostics", \testPositionedDiagnostics());
+        addTestCase("schema validation and non-duplication", \testSchemaValidation());
+        addTestCase("canonical serialization round-trip and refusals", \testSerializeRoundTripAndRefusals());
+        addTestCase("tokens, completions, and signature help", \testEditorSupport());
+        addTestCase("long non-ASCII query lookahead, integer overflow, list reducers, and repeated group keys",
+            \testReviewRepairs());
+
+        set_return_value(main());
+    }
+
+    private testBasicAndFullParsing() {
+        # Wildcard output only
+        hash<DataProviderQuery> q = DataProvider::parseDpqlQuery("output *");
+        assertFalse(exists q.where_cond);
+        assertFalse(exists q.output);
+        assertFalse(exists q.group_by);
+        assertFalse(exists q.having);
+        assertFalse(exists q.order_by);
+        assertFalse(exists q.limit);
+        assertFalse(exists q.offset);
+
+        # Case-insensitive keywords and full pipeline
+        string text = "WHERE @status == \"late\" && @amount > 10 "
+            "OUTPUT @region, count() AS late_count, count_values(@amount) as amt_cnt, "
+            "count_distinct(@id) as uniq_ids, sum(@amount * @qty) as total, avg(@amount) as avg_amt, "
+            "min(@amount) as min_amt, max(@amount) as max_amt "
+            "GROUP BY @region "
+            "HAVING @late_count > 2 && @region != \"test\" "
+            "ORDER BY late_count DESC, region ASC "
+            "LIMIT 20 OFFSET 5";
+        q = DataProvider::parseDpqlQuery(text);
+        assertTrue(exists q.where_cond);
+        assertEq(DP_OP_AND, q.where_cond.exp);
+        assertEq(8, q.output.size());
+        assertEq("region", q.output[0].name);
+        assertFalse(exists q.output[0].aggregate);
+        assertEq(<DataProviderFieldReference>{"field": "region"}, q.output[0].expression);
+
+        assertEq("late_count", q.output[1].name);
+        assertEq(DataProviderAggregate::Count, q.output[1].aggregate);
+        assertFalse(exists q.output[1].expression);
+
+        assertEq(DataProviderAggregate::CountValues, q.output[2].aggregate);
+        assertEq(<DataProviderFieldReference>{"field": "amount"}, q.output[2].expression);
+
+        assertEq(DataProviderAggregate::CountDistinct, q.output[3].aggregate);
+        assertEq(DataProviderAggregate::Sum, q.output[4].aggregate);
+        assertEq(DP_OP_MULT, q.output[4].expression.exp);
+        assertEq(DataProviderAggregate::Avg, q.output[5].aggregate);
+        assertEq(DataProviderAggregate::Min, q.output[6].aggregate);
+        assertEq(DataProviderAggregate::Max, q.output[7].aggregate);
+
+        assertEq(1, q.group_by.size());
+        assertEq("region", q.group_by[0].field);
+
+        assertTrue(exists q.having);
+        assertEq(DP_OP_AND, q.having.exp);
+
+        assertEq(2, q.order_by.size());
+        assertEq("late_count", q.order_by[0].name);
+        assertTrue(q.order_by[0].desc);
+        assertEq("region", q.order_by[1].name);
+        assertFalse(q.order_by[1].desc);
+
+        assertEq(20, q.limit);
+        assertEq(5, q.offset);
+
+        # Limit 0 and offset 0
+        q = DataProvider::parseDpqlQuery("output * limit 0 offset 0");
+        assertEq(0, q.limit);
+        assertEq(0, q.offset);
+
+        # Global aggregate without group by + having
+        q = DataProvider::parseDpqlQuery("output count() as n, sum(@amount) as s having @n > 0");
+        assertEq(2, q.output.size());
+        assertFalse(exists q.group_by);
+        assertTrue(exists q.having);
+
+        # Bare condition in where (field reference wrapped into DP_EXPR_VALUE)
+        q = DataProvider::parseDpqlQuery("where @status output @id");
+        assertEq(DP_EXPR_VALUE, q.where_cond.exp);
+        assertEq(<DataProviderFieldReference>{"field": "status"}, q.where_cond.args[0]);
+    }
+
+    private testContextualKeywordsAndConditions() {
+        # All clause words used as unquoted field names in a query
+        string qtext = 'where @where == "output" && @order != "limit" && @group == "having" '
+            'output @where, @output, @group, @having, @order, @limit, @offset, @as '
+            'order by order desc, limit asc limit 10 offset 2';
+        hash<DataProviderQuery> q = DataProvider::parseDpqlQuery(qtext);
+        assertEq(8, q.output.size());
+        assertEq("where", q.output[0].name);
+        assertEq("output", q.output[1].name);
+        assertEq("order", q.order_by[0].name);
+        assertTrue(q.order_by[0].desc);
+        assertEq("limit", q.order_by[1].name);
+        assertFalse(q.order_by[1].desc);
+        assertEq(10, q.limit);
+        assertEq(2, q.offset);
+
+        # Clause words as aliases (bare and quoted)
+        q = DataProvider::parseDpqlQuery('output @id as output, @status as "group", @region as limit '
+            'order by output asc, "group" desc, limit asc limit 5');
+        assertEq("output", q.output[0].name);
+        assertEq("group", q.output[1].name);
+        assertEq("limit", q.output[2].name);
+        assertEq(5, q.limit);
+
+        # Condition entry points stay completely unchanged for existing DPQL expressions
+        list<string> cond_texts = (
+            '@status == "active"',
+            '@where == "output" && @order != "limit" && @group == "having"',
+            '@amount between 10 and 100 && @region in ("us", "eu")',
+            'exists @meta.extra && !(@status =~ /draft/i)',
+            'count @items > 0',
+            'sum(@items) >= 10',
+            'any @amount > 5, @items',
+            '@items[*].id == (1, 2)',
+            '@as == "desc" || @offset == 0',
+        );
+        foreach string ct in (cond_texts) {
+            hash<DataProviderExpression> exp = DataProvider::parseDpqlExpression(ct);
+            assertTrue(exp.exp.val(), sprintf("condition parsed: %s", ct));
+            string ser = DataProvider::serializeDpqlExpression(exp);
+            assertEq(exp, DataProvider::parseDpqlExpression(ser),
+                sprintf("condition round-trip unchanged: %s", ct));
+            # Condition embedded in a query produces the exact same where_cond AST
+            hash<DataProviderQuery> wq = DataProvider::parseDpqlQuery("where " + ct + " output *");
+            assertEq(exp, wq.where_cond, sprintf("query where_cond matches parseDpqlExpression: %s", ct));
+        }
+
+        # Query text passed to parseDpqlExpression is refused as today
+        assertThrows("DPQL-PARSE-ERROR", \DataProvider::parseDpqlExpression(), ("where @status == \"open\" output *",));
+        assertThrows("DPQL-PARSE-ERROR", \DataProvider::parseDpqlExpression(), ("output *",));
+    }
+
+    private testCountAndListReducers() {
+        # count() is DataProviderAggregate::Count
+        hash<DataProviderQuery> q = DataProvider::parseDpqlQuery("output count() as n");
+        assertEq(DataProviderAggregate::Count, q.output[0].aggregate);
+        assertFalse(exists q.output[0].expression);
+
+        # count(@items) MUST be rejected with guidance to count_values(@items) and (count @items)
+        hash<DpqlQueryParseResult> res = DataProvider::parseDpqlQueryWithInfo("output count(@items) as n");
+        assertFalse(res.success);
+        assertEq("DPQL-E064", res.diagnostics[0].code);
+        assertRegex("count_values", res.diagnostics[0].message);
+        assertRegex("\\(count @", res.diagnostics[0].message);
+
+        # (count @items) and unparenthesized count @items remain DP_OP_COUNT scalar expressions
+        q = DataProvider::parseDpqlQuery("output (count @items) as n, @id");
+        assertFalse(exists q.output[0].aggregate);
+        assertEq(DP_OP_COUNT, q.output[0].expression.exp);
+        assertEq("n", q.output[0].name);
+
+        q = DataProvider::parseDpqlQuery("output count @items as n");
+        assertFalse(exists q.output[0].aggregate);
+        assertEq(DP_OP_COUNT, q.output[0].expression.exp);
+
+        # Prefix operator with comma parenthesized in output item list
+        q = DataProvider::parseDpqlQuery("output (select @items, @qty > 0) as active_items, @id");
+        assertFalse(exists q.output[0].aggregate);
+        assertEq(DP_OP_SELECT, q.output[0].expression.exp);
+        assertEq("id", q.output[1].name);
+
+        # Whole 1-arg sum(@amount) is aggregate; (sum(@items)) and sum(@items, @qty) and sum(@items) + 1 are scalar
+        q = DataProvider::parseDpqlQuery("output sum(@amount) as s");
+        assertEq(DataProviderAggregate::Sum, q.output[0].aggregate);
+        assertEq(<DataProviderFieldReference>{"field": "amount"}, q.output[0].expression);
+
+        q = DataProvider::parseDpqlQuery("output (sum(@items)) as s");
+        assertFalse(exists q.output[0].aggregate);
+        assertEq("sum", q.output[0].expression.exp);
+
+        q = DataProvider::parseDpqlQuery("output sum(@items, @qty) as s");
+        assertFalse(exists q.output[0].aggregate);
+        assertEq("sum", q.output[0].expression.exp);
+        assertEq(2, q.output[0].expression.args.size());
+
+        q = DataProvider::parseDpqlQuery("output sum(@items) + 1 as s");
+        assertFalse(exists q.output[0].aggregate);
+        assertEq(DP_OP_PLUS, q.output[0].expression.exp);
+
+        # Aggregate cannot have arithmetic around it (count() + 1, count_values(@x) + 1)
+        res = DataProvider::parseDpqlQueryWithInfo("output count() + 1 as x");
+        assertFalse(res.success);
+        assertEq("DPQL-E064", res.diagnostics[0].code);
+
+        res = DataProvider::parseDpqlQueryWithInfo("output count_values(@amount) + 1 as x");
+        assertFalse(res.success);
+        assertEq("DPQL-E064", res.diagnostics[0].code);
+
+        # Aggregates rejected in where / having / nested
+        res = DataProvider::parseDpqlQueryWithInfo("where count_values(@amount) > 1 output *");
+        assertFalse(res.success);
+        assertEq("DPQL-E064", res.diagnostics[0].code);
+
+        res = DataProvider::parseDpqlQueryWithInfo("where count() > 0 output *");
+        assertFalse(res.success);
+        assertEq("DPQL-E064", res.diagnostics[0].code);
+
+        res = DataProvider::parseDpqlQueryWithInfo("output @region, count() as n group by @region having count_distinct(@id) > 1");
+        assertFalse(res.success);
+        assertEq("DPQL-E064", res.diagnostics[0].code);
+
+        res = DataProvider::parseDpqlQueryWithInfo("output sum(count_values(@amount)) as bad");
+        assertFalse(res.success);
+        assertEq("DPQL-E064", res.diagnostics[0].code);
+    }
+
+    private testNullVsOmittedExpression() {
+        # Literal null in output is SQL NULL (exists == True), NOT NOTHING
+        hash<DataProviderQuery> q = DataProvider::parseDpqlQuery("output null as empty_col, @id");
+        assertTrue(exists q.output[0].expression);
+        assertEq(NT_NULL, q.output[0].expression.typeCode());
+        assertEq("output null as empty_col, @id", DataProvider::serializeDpqlQuery(q));
+        assertEq(q, DataProvider::parseDpqlQuery(DataProvider::serializeDpqlQuery(q)));
+
+        # Literal null inside aggregate (exists == True)
+        q = DataProvider::parseDpqlQuery("output sum(null) as s");
+        assertEq(DataProviderAggregate::Sum, q.output[0].aggregate);
+        assertTrue(exists q.output[0].expression);
+        assertEq(NT_NULL, q.output[0].expression.typeCode());
+        assertEq("output sum(null) as s", DataProvider::serializeDpqlQuery(q));
+        assertEq(q, DataProvider::parseDpqlQuery(DataProvider::serializeDpqlQuery(q)));
+
+        # Count has NO expression (exists == False)
+        q = DataProvider::parseDpqlQuery("output count() as n");
+        assertEq(DataProviderAggregate::Count, q.output[0].aggregate);
+        assertFalse(exists q.output[0].expression);
+    }
+
+    private testQuotedPathsAndParity() {
+        # Single-key escaped field @"a\.b" gets default alias "a.b"
+        hash<DataProviderQuery> q = DataProvider::parseDpqlQuery('output @"a\.b"');
+        assertEq("a.b", q.output[0].name);
+        assertEq('a\.b', q.output[0].expression.field);
+        assertEq('output @"a\.b"', DataProvider::serializeDpqlQuery(q));
+
+        # Multi-key path requires AS
+        hash<DpqlQueryParseResult> res = DataProvider::parseDpqlQueryWithInfo("output @user.city");
+        assertFalse(res.success);
+        assertEq("DPQL-E062", res.diagnostics[0].code);
+
+        q = DataProvider::parseDpqlQuery("output @user.city as city group by @user.city having @city == \"Prague\" order by city");
+        assertEq("city", q.output[0].name);
+        assertEq("user.city", q.group_by[0].field);
+        assertEq("city", q.order_by[0].name);
+
+        # Quoted alias with dot read as @"a\.b" in having and accepted as "a.b" or @"a\.b" in order by
+        q = DataProvider::parseDpqlQuery('output @region as "a.b", count() as n group by @region '
+            'having @"a\.b" == "eu" order by @"a\.b" desc');
+        assertEq("a.b", q.output[0].name);
+        assertEq("a.b", q.order_by[0].name);
+        assertTrue(q.order_by[0].desc);
+        string ser = DataProvider::serializeDpqlQuery(q);
+        assertEq('output @region as "a.b", count() as n group by @region having @"a\.b" == "eu" order by "a.b" desc',
+            ser);
+        assertEq(q, DataProvider::parseDpqlQuery(ser));
+
+        # Order on an output name that is also a source field: output wins
+        q = DataProvider::parseDpqlQuery("output @id as status, @status as id order by status desc");
+        assertEq("status", q.order_by[0].name);
+        assertEq((), DataProvider::validateDpqlQuery("output @id as status, @status as id order by status desc", fields));
+
+        # Order on source field NOT in explicit output is refused (DPQL-E068)
+        res = DataProvider::parseDpqlQueryWithInfo("output @id order by status desc");
+        assertFalse(res.success);
+        assertEq("DPQL-E068", res.diagnostics[0].code);
+
+        # Having referencing raw source name when aliased is refused (parity with DataProviderQueryPlanner)
+        res = DataProvider::parseDpqlQueryWithInfo('output @region as reg, count() as n group by @region having @region == "eu"');
+        assertFalse(res.success);
+        assertEq("DPQL-E067", res.diagnostics[0].code);
+
+        # Having referencing unprojected group_by field is refused (parity with DataProviderQueryPlanner)
+        res = DataProvider::parseDpqlQueryWithInfo('output count() as n group by @region having @region == "eu"');
+        assertFalse(res.success);
+        assertEq("DPQL-E067", res.diagnostics[0].code);
+    }
+
+    private testPositionedDiagnostics() {
+        # Empty query -> DPQL-E060
+        hash<DpqlQueryParseResult> res = DataProvider::parseDpqlQueryWithInfo("");
+        assertFalse(res.success);
+        assertEq("DPQL-E060", res.diagnostics[0].code);
+
+        # Missing output -> DPQL-E060
+        res = DataProvider::parseDpqlQueryWithInfo('where @status == "open"');
+        assertFalse(res.success);
+        assertEq("DPQL-E060", res.diagnostics[0].code);
+
+        # Malformed clauses -> DPQL-E061
+        foreach string bad in (("where output *", "output", "output *, @id", "output @id,",
+                "output @id group @id", "output @id group by", "output @id order @id", "output @id order by",
+                "output @id, count() as n group by @id having")) {
+            res = DataProvider::parseDpqlQueryWithInfo(bad);
+            assertFalse(res.success, sprintf("should fail: %s", bad));
+            assertEq("DPQL-E061", res.diagnostics[0].code, sprintf("code for: %s", bad));
+        }
+
+        # Missing or invalid alias -> DPQL-E062
+        foreach string bad in (("output @amount + 1", "output count()", "output sum(@amount)", "output 42",
+                'output @id as ""', "output @id as", "output @id as order by id")) {
+            res = DataProvider::parseDpqlQueryWithInfo(bad);
+            assertFalse(res.success, sprintf("should fail: %s", bad));
+            assertEq("DPQL-E062", res.diagnostics[0].code, sprintf("code for: %s", bad));
+        }
+
+        # Duplicate output name -> DPQL-E063 with exact line/col on line 2
+        res = DataProvider::parseDpqlQueryWithInfo("output @id,\n  @amount as id");
+        assertFalse(res.success);
+        assertEq("DPQL-E063", res.diagnostics[0].code);
+        assertEq(2, res.diagnostics[0].line);
+        assertEq(14, res.diagnostics[0].column);
+
+        # Invalid aggregate arity -> DPQL-E064
+        foreach string bad in (("output count_values() as n", "output count_distinct(@id, @qty) as n",
+                "output sum() as s", "output avg() as a")) {
+            res = DataProvider::parseDpqlQueryWithInfo(bad);
+            assertFalse(res.success, sprintf("should fail: %s", bad));
+            assertEq("DPQL-E064", res.diagnostics[0].code, sprintf("code for: %s", bad));
+        }
+
+        # Grouped query output errors -> DPQL-E065
+        res = DataProvider::parseDpqlQueryWithInfo("output * group by @region");
+        assertFalse(res.success);
+        assertEq("DPQL-E065", res.diagnostics[0].code);
+        assertEq(1, res.diagnostics[0].line);
+        assertEq(8, res.diagnostics[0].column);
+
+        res = DataProvider::parseDpqlQueryWithInfo("output @region, @status, count() as n group by @region");
+        assertFalse(res.success);
+        assertEq("DPQL-E065", res.diagnostics[0].code);
+        assertEq(17, res.diagnostics[0].column);
+
+        # Having without grouping -> DPQL-E066 on line 2
+        res = DataProvider::parseDpqlQueryWithInfo("output @id\nhaving @id > 1");
+        assertFalse(res.success);
+        assertEq("DPQL-E066", res.diagnostics[0].code);
+        assertEq(2, res.diagnostics[0].line);
+        assertEq(1, res.diagnostics[0].column);
+
+        # Invalid limit / offset -> DPQL-E069
+        foreach string bad in (("output * limit -1", "output * limit 1.5", 'output * limit "10"',
+                "output * limit", "output * offset -5", "output * offset 2.5")) {
+            res = DataProvider::parseDpqlQueryWithInfo(bad);
+            assertFalse(res.success, sprintf("should fail: %s", bad));
+            assertEq("DPQL-E069", res.diagnostics[0].code, sprintf("code for: %s", bad));
+        }
+
+        # Non-field in group by -> DPQL-E070
+        foreach string bad in (("output @region group by region", "output @region group by @region + 1")) {
+            res = DataProvider::parseDpqlQueryWithInfo(bad);
+            assertFalse(res.success, sprintf("should fail: %s", bad));
+            assertEq("DPQL-E070", res.diagnostics[0].code, sprintf("code for: %s", bad));
+        }
+
+        # Out-of-order and duplicate clauses -> DPQL-E071
+        foreach string bad in (("output * where @id == 1", "output * limit 5 order by id",
+                "output * offset 1 limit 5", "output * limit 5 limit 10",
+                "output @id output @status")) {
+            res = DataProvider::parseDpqlQueryWithInfo(bad);
+            assertFalse(res.success, sprintf("should fail: %s", bad));
+            assertEq("DPQL-E071", res.diagnostics[0].code, sprintf("code for: %s", bad));
+        }
+
+        # Trailing unexpected token -> DPQL-E072
+        res = DataProvider::parseDpqlQueryWithInfo("output * limit 5 extra");
+        assertFalse(res.success);
+        assertEq("DPQL-E072", res.diagnostics[0].code);
+        assertEq(18, res.diagnostics[0].column);
+    }
+
+    private testSchemaValidation() {
+        # parseDpqlQueryWithInfo does NOT duplicate schema field errors when fields are supplied
+        hash<DpqlQueryParseResult> res = DataProvider::parseDpqlQueryWithInfo("where @no_such == 1 output *",
+            NOTHING, fields);
+        assertTrue(res.success);
+        assertEq((), res.diagnostics);
+
+        # validateDpqlQuery reports positioned DPQL-E010 on closed unknown fields
+        list<hash<DpqlDiagnostic>> diags = DataProvider::validateDpqlQuery("where @no_such == 1\noutput @id", fields);
+        assertEq(1, diags.size());
+        assertEq("DPQL-E010", diags[0].code);
+        assertEq(1, diags[0].line);
+        assertEq(7, diags[0].column);
+
+        # Closed nested unknown field in output and group by
+        diags = DataProvider::validateDpqlQuery("output @user.unknown as u group by @user.unknown", fields);
+        assertEq(2, diags.size());
+        assertEq("DPQL-E010", diags[0].code);
+        assertEq("DPQL-E010", diags[1].code);
+
+        # Wildcard output * order by unknown closed source field -> positioned DPQL-E068
+        diags = DataProvider::validateDpqlQuery("output *\norder by missing_col desc", fields);
+        assertEq(1, diags.size());
+        assertEq("DPQL-E068", diags[0].code);
+        assertEq(2, diags[0].line);
+        assertEq(10, diags[0].column);
+
+        # Wildcard output * order by known nested source field -> OK
+        assertEq((), DataProvider::validateDpqlQuery("output * order by @user.city asc", fields));
+
+        # Dynamic open hash subfields are NOT typos
+        assertEq((), DataProvider::validateDpqlQuery("where @meta.any_dynamic_key == 1 output @meta.other as o",
+            fields));
+
+        # Optional fields = NOTHING (dynamic provider) does not flag source field names as typos
+        assertEq((), DataProvider::validateDpqlQuery("where @dynamic_a == 1 output @dynamic_b order by dynamic_b",
+            NOTHING));
+        assertEq((), DataProvider::validateDpqlQuery("output * order by dynamic_col desc", NOTHING));
+
+        # exists and item-scoped args are preserved
+        assertEq((), DataProvider::validateDpqlQuery("where exists @never_declared output @id", fields));
+        assertEq((), DataProvider::validateDpqlQuery("where any @item_prop > 0, @items output @id", fields));
+    }
+
+    private testSerializeRoundTripAndRefusals() {
+        list<string> canonical_queries = (
+            "output *",
+            'where @status == "open" output *',
+            'where @status == "late" && @amount > 10 output @region, count() as late_count, '
+                'count_values(@amount) as amt_cnt, count_distinct(@id) as uniq, sum(@amount * @qty) as total, '
+                'avg(@amount) as avg_amt, min(@amount) as lo, max(@amount) as hi '
+                'group by @region having @late_count > 2 order by late_count desc, region limit 20 offset 5',
+            "output @id, @user.city as city order by city desc limit 0 offset 0",
+            'output @"a\.b" order by "a.b"',
+            'output @region as "a.b", count() as n group by @region having @"a\.b" == "eu" order by "a.b" desc',
+            'output @id as "output", @status as "limit", @region as "desc" order by "output", "desc" desc limit 3',
+            "output null as empty_val, @id",
+            "output sum(null) as s",
+            "output (count @items) as item_cnt, @id",
+            "output (sum(@items)) as list_sum, @id",
+            "output (select @items, @qty > 0) as matched, @id",
+            "output sum(@items, @qty) as weighted, @id",
+            "output sum(@items) + 1 as bumped, @id",
+            "where exists @meta.k output * order by id desc",
+        );
+
+        foreach string expected in (canonical_queries) {
+            hash<DataProviderQuery> parsed = DataProvider::parseDpqlQuery(expected);
+            string serialized = DataProvider::serializeDpqlQuery(parsed);
+            assertEq(expected, serialized, sprintf("canonical serialize: %s", expected));
+            hash<DataProviderQuery> reparsed = DataProvider::parseDpqlQuery(serialized);
+            assertEq(parsed, reparsed, sprintf("AST round-trip: %s", expected));
+        }
+
+        # Serializer refusals
+        assertThrows("DPQL-SERIALIZE-ERROR", \DataProvider::serializeDpqlQuery(),
+            (<DataProviderQuery>{"output": ()},));
+        assertThrows("DPQL-SERIALIZE-ERROR", \DataProvider::serializeDpqlQuery(),
+            (<DataProviderQuery>{"group_by": ()},));
+        assertThrows("DPQL-SERIALIZE-ERROR", \DataProvider::serializeDpqlQuery(),
+            (<DataProviderQuery>{"order_by": ()},));
+        assertThrows("DPQL-SERIALIZE-ERROR", \DataProvider::serializeDpqlQuery(),
+            (<DataProviderQuery>{"limit": -1},));
+        assertThrows("DPQL-SERIALIZE-ERROR", \DataProvider::serializeDpqlQuery(),
+            (<DataProviderQuery>{"offset": -1},));
+        assertThrows("DPQL-SERIALIZE-ERROR", \DataProvider::serializeDpqlQuery(),
+            (<DataProviderQuery>{"output": (<DataProviderQueryOutput>{
+                "name": "n",
+                "aggregate": DataProviderAggregate::Count,
+                "expression": <DataProviderFieldReference>{"field": "id"},
+            },)},));
+        assertThrows("DPQL-SERIALIZE-ERROR", \DataProvider::serializeDpqlQuery(),
+            (<DataProviderQuery>{"output": (<DataProviderQueryOutput>{
+                "name": "s",
+                "aggregate": DataProviderAggregate::Sum,
+            },)},));
+        assertThrows("DPQL-SERIALIZE-ERROR", \DataProvider::serializeDpqlQuery(),
+            (<DataProviderQuery>{"output": (<DataProviderQueryOutput>{
+                "name": "",
+                "expression": <DataProviderFieldReference>{"field": "id"},
+            },)},));
+    }
+
+    private testEditorSupport() {
+        # Tokens
+        list<hash<DpqlTokenInfo>> toks = DataProvider::getDpqlQueryTokens("where @id > 1 output @id limit 5");
+        assertTrue(toks.size() > 0);
+        assertEq("where", toks[0].value);
+
+        # Completions: start of query
+        list<hash<DpqlCompletionItem>> items = DataProvider::getDpqlQueryCompletions("", 0, fields);
+        list<string> labels = map $1.label, items;
+        assertTrue(inlist("where", labels));
+        assertTrue(inlist("output", labels));
+
+        # Completions: inside where (after complete condition -> offers output)
+        string t = "where @id == 1 ";
+        items = DataProvider::getDpqlQueryCompletions(t, t.length(), fields);
+        labels = map $1.label, items;
+        assertTrue(inlist("output", labels));
+
+        # Completions: right after output -> *, all 7 aggregates, fields
+        t = "output ";
+        items = DataProvider::getDpqlQueryCompletions(t, t.length(), fields);
+        labels = map $1.label, items;
+        assertTrue(inlist("*", labels));
+        assertTrue(inlist("count()", labels));
+        assertTrue(inlist("count_values()", labels));
+        assertTrue(inlist("count_distinct()", labels));
+        assertTrue(inlist("sum()", labels));
+        assertTrue(inlist("avg()", labels));
+        assertTrue(inlist("min()", labels));
+        assertTrue(inlist("max()", labels));
+
+        # Completions: inside group by -> source @fields
+        t = "output @region, count() as n group by ";
+        items = DataProvider::getDpqlQueryCompletions(t, t.length(), fields);
+        labels = map $1.label, items;
+        assertTrue(inlist("region", labels));
+
+        # Completions: inside having -> ONLY grouped keys & aggregate output names (NOT unprojected status/amount)
+        t = "output @region as reg, count() as n group by @region having @";
+        items = DataProvider::getDpqlQueryCompletions(t, t.length(), fields);
+        labels = map $1.label, items;
+        assertTrue(inlist("reg", labels));
+        assertTrue(inlist("n", labels));
+        assertFalse(inlist("status", labels));
+        assertFalse(inlist("amount", labels));
+
+        # Completions: inside order by with explicit output -> ONLY output names (output wins over source fields)
+        t = "output @region as reg, count() as total group by @region order by ";
+        items = DataProvider::getDpqlQueryCompletions(t, t.length(), fields);
+        labels = map $1.label, items;
+        assertTrue(inlist("reg", labels));
+        assertTrue(inlist("total", labels));
+        assertFalse(inlist("status", labels));
+        assertFalse(inlist("region", labels));
+
+        # Completions: inside order by after name -> asc, desc, limit, offset
+        t = "output @region as reg order by reg ";
+        items = DataProvider::getDpqlQueryCompletions(t, t.length(), fields);
+        labels = map $1.label, items;
+        assertTrue(inlist("asc", labels));
+        assertTrue(inlist("desc", labels));
+        assertTrue(inlist("limit", labels));
+        assertTrue(inlist("offset", labels));
+
+        # Completions: inside order by with wildcard output * -> source fields
+        t = "output * order by ";
+        items = DataProvider::getDpqlQueryCompletions(t, t.length(), fields);
+        labels = map $1.label, items;
+        assertTrue(inlist("status", labels));
+        assertTrue(inlist("amount", labels));
+
+        # Signature help: query aggregates in output (including multibyte UTF-8 before cursor)
+        string uq = 'where @status == "café" output count_distinct(@';
+        *hash<DpqlSignatureHelp> sig = DataProvider::getDpqlQuerySignatureHelp(uq, uq.length());
+        assertTrue(exists sig);
+        assertRegex("^count_distinct\\(", sig.label);
+        assertEq(1, sig.parameters.size());
+        assertEq(0, sig.active_parameter);
+
+        uq = "output count(";
+        sig = DataProvider::getDpqlQuerySignatureHelp(uq, uq.length());
+        assertTrue(exists sig);
+        assertRegex("^count\\(\\)", sig.label);
+        assertEq(0, sig.parameters.size());
+
+        uq = "output sum(@amount";
+        sig = DataProvider::getDpqlQuerySignatureHelp(uq, uq.length());
+        assertTrue(exists sig);
+        assertRegex("^sum\\(", sig.label);
+        assertEq(1, sig.parameters.size());
+
+        # Signature help falls back to standard DPQL functions inside where
+        uq = 'where startsWith(@status, "a"';
+        sig = DataProvider::getDpqlQuerySignatureHelp(uq, uq.length());
+        assertTrue(exists sig);
+        assertEq(1, sig.active_parameter);
+    }
+
+    private testReviewRepairs() {
+        # S1: ~50,000-char query with one umlaut has identical O(1) lookahead bytes to ASCII (no O(N^2) UTF-8 scan)
+        string pad = strmul("a", 50000);
+        string tail = ' output @region, count() as n group by @region having @n > 0 order by n desc, region asc limit 5 offset 0';
+        string q_umlaut = 'where @status == "ä" || @region == "' + pad + '"' + tail;
+        string q_ascii = 'where @status == "a" || @region == "' + pad + '"' + tail;
+
+        CountingQueryParser cp(AbstractDataProvider::GenericExpressions, fields);
+        hash<DpqlQueryParseResult> ru = cp.parseQueryWithInfo(q_umlaut);
+        int bytes_umlaut = cp.getLastBytesAhead();
+        assertTrue(ru.success);
+        assertEq(0, ru.diagnostics.size());
+
+        hash<DpqlQueryParseResult> ra = cp.parseQueryWithInfo(q_ascii);
+        int bytes_ascii = cp.getLastBytesAhead();
+        assertTrue(ra.success);
+        assertEq(0, ra.diagnostics.size());
+
+        # Byte-indexed lookahead scans the exact same tiny bounded byte count regardless of non-ASCII chars or length
+        assertEq(bytes_ascii, bytes_umlaut);
+        assertTrue(bytes_umlaut < 128);
+        assertEq(5, ru.query.limit);
+        assertEq(0, ru.query.offset);
+        assertEq(2, ru.query.output.size());
+        assertEq(DataProviderAggregate::Count, ru.query.output[1].aggregate);
+
+        # S1: character-based error line/column stay exact after a multibyte char on a ~50,000-char query
+        string q_err = 'where @status == "ä" || @region == "' + pad + "\"\noutput count(@id) as n";
+        hash<DpqlQueryParseResult> rerr = cp.parseQueryWithInfo(q_err);
+        assertFalse(rerr.success);
+        assertEq("DPQL-E064", rerr.diagnostics[0].code);
+        assertEq(2, rerr.diagnostics[0].line);
+        assertEq(8, rerr.diagnostics[0].column);
+
+        # S1: wide whitespace inside count(   ) is still recognized by byte-indexed lookahead
+        hash<DpqlQueryParseResult> rwide = cp.parseQueryWithInfo("where count(            ) > 0 output *");
+        assertFalse(rwide.success);
+        assertEq("DPQL-E064", rwide.diagnostics[0].code);
+
+        # L1: sum/avg/min/max bare call vs parenthesized per-row list function
+        foreach string fn in (("sum", "avg", "min", "max")) {
+            hash<DataProviderQuery> q_agg = DataProvider::parseDpqlQuery(sprintf("output %s(@items) as n", fn));
+            assertEq(fn, q_agg.output[0].aggregate);
+            assertEq(<DataProviderFieldReference>{"field": "items"}, q_agg.output[0].expression);
+
+            hash<DataProviderQuery> q_fn = DataProvider::parseDpqlQuery(sprintf("output (%s(@items)) as n", fn));
+            assertFalse(exists q_fn.output[0].aggregate);
+            assertEq(fn, q_fn.output[0].expression.exp);
+            assertEq((<DataProviderFieldReference>{"field": "items"},), q_fn.output[0].expression.args);
+        }
+
+        # L2: limit/offset integer overflow must raise DPQL-E069 instead of silently clamping to MAXINT
+        foreach string bad in ((
+            "output * limit 99999999999999999999",
+            "output * offset 99999999999999999999",
+            "output * limit 9223372036854775808",
+            "output * offset 9223372036854775808",
+        )) {
+            hash<DpqlQueryParseResult> rb = cp.parseQueryWithInfo(bad);
+            assertFalse(rb.success);
+            assertEq("DPQL-E069", rb.diagnostics[0].code);
+        }
+        # Exact MAXINT and leading-zero non-negative integers remain valid
+        hash<DataProviderQuery> q_max = DataProvider::parseDpqlQuery("output * limit 9223372036854775807 offset 00042");
+        assertEq(9223372036854775807, q_max.limit);
+        assertEq(42, q_max.offset);
+
+        # L3: repeated group key remains allowed
+        hash<DataProviderQuery> q_rep = DataProvider::parseDpqlQuery(
+            "output @region, count() as n group by @region, @region");
+        assertEq(2, q_rep.group_by.size());
+        assertEq("region", q_rep.group_by[0].field);
+        assertEq("region", q_rep.group_by[1].field);
+    }
+}

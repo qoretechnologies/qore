@@ -60,9 +60,9 @@ public class ApolloAccountsDataProvider inherits ApolloDataProviderBase {
             },
             "domain": <DataProviderOptionInfo>{
                 "display_name": "Domain",
-                "short_desc": "Filter by domain",
+                "short_desc": "Ignored because Apollo account search has no domain filter",
                 "type": AbstractDataProviderType::get(SoftStringOrNothingType),
-                "desc": "Filter accounts by domain",
+                "desc": "Retained for compatibility. Apollo does not support filtering accounts by domain.",
             },
             "limit": <DataProviderOptionInfo>{
                 "display_name": "Limit",
@@ -129,10 +129,7 @@ public class ApolloAccountsDataProvider inherits ApolloDataProviderBase {
         # Build search body for POST /accounts/search
         hash<auto> body;
         if (search_options.name) {
-            body.q_keywords = search_options.name;
-        }
-        if (search_options.domain) {
-            body.domain = search_options.domain;
+            body.q_organization_name = search_options.name;
         }
 
         list<hash<auto>> records = fetchAllPagesPost("accounts/search", "accounts", body,

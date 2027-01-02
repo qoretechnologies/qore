@@ -1,0 +1,86 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# test-platform: macos - local HTTP requests over loopback sockets
+#
+# Copyright 2026 Qore Technologies, s.r.o.
+
+%modern
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires ../../TestConnectionCount.qm
+%requires QUnit
+%requires Logger
+%requires json
+%requires HttpServer
+%requires DataProvider
+%requires TableauDataProvider >= 1.11
+%exec-class TableauDownloadDatasourceTest
+
+class TableauDownloadDatasourceHandler inherits AbstractHttpRequestHandler {
+    public {
+        list<hash<auto>> requests = ();
+        binary reply = <504b030400ff>;
+        hash<auto> headers = {"Content-Type": "application/octet-stream"};
+        int status = 200;
+    }
+
+    hash<HttpResponseInfo> handleRequest(hash<auto> cx, hash<auto> hdr, *data body) {
+        if (TestConnectionCount::foreignTcpRequest(cx)) {
+            return <HttpResponseInfo>{"code": 404};
+        }
+        if (hdr.path =~ /\/auth\/signin$/) {
+            return <HttpResponseInfo>{"code": 200, "hdr": {"Content-Type": "application/json"},
+                "body": make_json({"credentials": {"token": "test", "site": {"id": "site-1"}}})};
+        }
+        requests += {"method": hdr.method, "path": hdr.path};
+        return <HttpResponseInfo>{"code": status, "body": reply, "hdr": headers};
+    }
+}
+
+class TableauDownloadDatasourceTest inherits QUnit::Test {
+    constructor() : Test("TableauDownloadDatasource", "1.0") {
+        addTestCase("download bytes, headers and client limit", \requestsTest());
+        set_return_value(main());
+    }
+
+    private requestsTest() {
+        HttpServer server(<HttpServerOptionInfo>{
+            "logger": new Logger("server", LoggerLevel::getLevelError()),
+        });
+        on_exit server.stop();
+        int port = server.addListener(<HttpListenerOptionInfo>{"node": "127.0.0.1", "service": 0}).port;
+        TableauDownloadDatasourceHandler handler();
+        server.setDefaultHandler("test", handler);
+        TableauDataProvider::TableauDataProvider root({"tableaurestclient_options": {
+            "url": "http://127.0.0.1:" + port + "/api/3.27", "token_name": "test",
+            "token_secret": "fixture", "max_response_body_size": 128,
+        }});
+        AbstractDataProvider download = root.getChildProviderEx("datasources").getChildProviderEx("download");
+        assertTrue(download.getResponseType().getFields().hasKey("data"));
+        assertThrows("INVALID-REQUEST", sub () { download.doRequest({"datasource_id": " "}); });
+        assertEq(0, handler.requests.size());
+        hash<auto> req = {"datasource_id": "d1"};
+        handler.headers."Content-Disposition" = "name=\"tableau_datasource\"; filename=\"Report 1.tdsx\"";
+        assertEq({"data": handler.reply, "content_type": "application/octet-stream", "filename": "Report 1.tdsx"},
+            download.doRequest(req));
+        assertEq({"method": "GET", "path": "api/3.27/sites/site-1/datasources/d1/content"},
+            handler.requests[0]);
+        handler.headers."Content-Disposition" = "attachment; FILENAME=report.tdsx";
+        assertEq("report.tdsx", download.doRequest(req).filename);
+        remove handler.headers."Content-Disposition";
+        assertEq({"data": handler.reply, "content_type": "application/octet-stream"}, download.doRequest(req));
+        handler.status = 404;
+        handler.headers."Content-Type" = "application/json";
+        handler.reply = make_json({"error": {"detail": "Missing"}}).toBinary();
+        assertThrows("REST-RESPONSE-ERROR", sub () { download.doRequest(req); });
+        handler.status = 200;
+        assertThrows("TABLEAU-API-ERROR", sub () { download.doRequest(req); });
+        handler.headers."Content-Type" = "text/html; charset=utf-8";
+        handler.reply = "<html>Sign in</html>".toBinary();
+        assertThrows("TABLEAU-API-ERROR", sub () { download.doRequest(req); });
+        handler.headers."Content-Type" = "application/octet-stream";
+        handler.reply = sprintf("%0128d", 1).toBinary();
+        assertEq(handler.reply, download.doRequest(req).data);
+        handler.reply = sprintf("%0129d", 1).toBinary();
+        assertThrows("HTTP-CLIENT-RESPONSE-BODY-TOO-LARGE", sub () { download.doRequest(req); });
+    }
+}

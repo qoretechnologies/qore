@@ -1,0 +1,210 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# test-platform: macos - HTTP/1.1, HTTP/2 and HTTP/3 connections whose events are parsed on the I/O thread
+
+/*  HttpClientSseEventSize.qtest Copyright (C) 2026 Qore Technologies, s.r.o.
+
+    Permission is hereby granted, free of charge, to any person obtaining a
+    copy of this software and associated documentation files (the "Software"),
+    to deal in the Software without restriction, including without limitation
+    the rights to use, copy, modify, merge, publish, distribute, sublicense,
+    and/or sell copies of the Software, and to permit persons to whom the
+    Software is furnished to do so, subject to the following conditions:
+
+    The above copyright notice and this permission notice shall be included in
+    all copies or substantial portions of the Software.
+
+    THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+    IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+    FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+    AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+    LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING
+    FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
+    DEALINGS IN THE SOFTWARE.
+
+    qore#10305: the maximum response body size of a stream is also that of a server-sent event that is parsed for a
+    Queue; before, such an event could always have 128 MiB.
+*/
+
+%modern
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+
+%requires QUnit
+%requires HttpClientIo
+%requires HttpServer
+%requires HttpServerUtil
+%requires Logger
+%requires Mime
+%requires ../../TestCertificates.qm
+
+%exec-class HttpClientSseEventSizeTest
+
+#! The bound on every blocking wait in this test: a hang guard only, never a timing assertion
+const HangGuard = 60s;
+
+#! Answers with three events: a small one, one with data of the size given by the last path element, and a small one
+class EventHandler inherits AbstractHttpRequestHandler {
+    hash<HttpResponseInfo> handleRequest(hash<auto> cx, hash<auto> hdr, *data body) {
+        int size = hdr.path.split("/").last().toInt();
+        return makeResponse(200, "data: first\n\ndata: " + strmul("x", size) + "\n\ndata: last\n\n",
+            {"Content-Type": MimeTypeSse});
+    }
+}
+
+public class HttpClientSseEventSizeTest inherits QUnit::Test {
+    private {
+        const Limit = 1000;
+
+        #! Larger than the limit, received in one piece
+        const Larger = 3000;
+
+        #! Larger than the limit, received in several pieces
+        const Large = 200000;
+
+        #! Where the maximum of the stream comes from; each code gets the manager or the stream
+        const Origins = {
+            "option": {"opts": {"max_response_body_size": Limit}},
+            "limit of the manager": {
+                "mgr": sub (HttpClientConnectionManager mgr) {
+                    mgr.limitMaxResponseBodySize(Limit);
+                },
+            },
+            "limit of the stream": {
+                "stream": sub (HttpClientStreamHandle stream) {
+                    stream.limitMaxResponseBodySize(Limit);
+                },
+            },
+            "higher option, limit of the stream": {
+                "opts": {"max_response_body_size": Large * 2},
+                "stream": sub (HttpClientStreamHandle stream) {
+                    stream.limitMaxResponseBodySize(Limit);
+                },
+            },
+        };
+
+        HttpServer server;
+        string url;
+    }
+
+    constructor() : Test("HttpClientSseEventSizeTest", "1.0") {
+        foreach string protocol in (("h1", "h2", "h3")) {
+            foreach string start in (("parsed from the start", "parser installed later")) {
+                bool installed = start == "parser installed later";
+                foreach hash<auto> i in (Origins.pairIterator()) {
+                    addTestCase(sprintf("%s, %s: %s", protocol, start, i.key), \limitTest(),
+                        (protocol, installed, i.value));
+                }
+                addTestCase(sprintf("%s, %s: no maximum", protocol, start), \noMaximumTest(), (protocol, installed));
+            }
+        }
+        set_return_value(main());
+    }
+
+    globalSetUp() {
+        server = new HttpServer(<HttpServerOptionInfo>{
+            "logger": new Logger::Logger("sse-event-size", Logger::LoggerLevel::getLevelError()),
+        });
+        server.setDefaultHandler("events", new EventHandler());
+        int port = server.addListener(<HttpListenerOptionInfo>{
+            "node": "127.0.0.1",
+            "service": 0,
+            "cert": new SSLCertificate(TestCertificates::CertPem),
+            "key": new SSLPrivateKey(TestCertificates::KeyPem),
+            "enable_h3": True,
+        }).port;
+        server.waitForAsyncIo();
+        url = "https://127.0.0.1:" + port;
+    }
+
+    globalTearDown() {
+        if (server) {
+            server.stop();
+            delete server;
+        }
+    }
+
+    private HttpClientConnectionManager getManager(string protocol, *hash<auto> opts) {
+        return new HttpClientConnectionManager(cast<hash<HttpClientConnectionManagerOptions>>({
+            "protocol": protocol,
+            "connect_timeout": HangGuard,
+            "request_timeout": HangGuard,
+            "ssl_verify_mode": SSL_VERIFY_NONE,
+        } + opts));
+    }
+
+    #! Requests the events and returns the items of the queue up to its end
+    private list<auto> getItems(HttpClientStreamHandle stream, bool installed, int size) {
+        string path = "/events/" + size;
+        hash<auto> hdr = {"Accept": MimeTypeSse};
+        Queue q;
+        if (installed) {
+            # the rest of the data can arrive before the parser is installed
+            stream.startStreaming("GET", path, hdr, False, NOTHING, NOTHING, True);
+            hash<auto> rv = stream.readData(HangGuard);
+            assertEq(200, rv.status_code);
+            q = new Queue();
+            stream.installSseState(q, NOTHING, rv.body);
+        } else {
+            q = stream.startSseStreaming("GET", path, hdr);
+        }
+        list<auto> items = ();
+        while (exists (auto item = q.get(HangGuard))) {
+            push items, item;
+        }
+        return items;
+    }
+
+    #! Describes the items of the queue for the message of an assertion: errors in full, events by the size of the data
+    private string describeItems(int size, list<auto> items) {
+        list<string> l = ();
+        foreach auto item in (items) {
+            if (item.typeCode() == NT_HASH && item.hasKey("err")) {
+                l += sprintf("error %s: %s", item.err, item.desc);
+            } else if (item.typeCode() == NT_HASH && item.hasKey("data") && exists item.data) {
+                l += sprintf("event with %d bytes", item.data.size());
+            } else {
+                l += sprintf("item without data: %y", item);
+            }
+        }
+        return sprintf("%d: %d item(s): %s", size, items.size(), l.join("; "));
+    }
+
+    limitTest(string protocol, bool installed, hash<auto> origin) {
+        HttpClientConnectionManager mgr = getManager(protocol, origin.opts);
+        on_exit mgr.closeAll();
+        if (origin.mgr) {
+            origin.mgr(mgr);
+        }
+        foreach int size in ((Limit - 100, Larger, Large)) {
+            HttpClientStreamHandle stream = mgr.acquireStream(url);
+            on_exit stream.cancel();
+            if (origin.stream) {
+                origin.stream(stream);
+            }
+            list<auto> items = getItems(stream, installed, size);
+            # the message says what came instead
+            assertEq("first", items[0].data, describeItems(size, items));
+            if (size < Limit) {
+                assertEq(("first", size, "last"), (items[0].data, items[1].data.size(), items[2].data));
+                assertEq(3, items.size());
+                continue;
+            }
+            # the events before it are delivered, the rest of the stream is not
+            assertEq(2, items.size(), describeItems(size, items));
+            assertEq("SSE-EVENT-TOO-LARGE", items[1].err, describeItems(size, items));
+            assertRegex(sprintf("\\b%d bytes", Limit), items[1].desc);
+        }
+    }
+
+    noMaximumTest(string protocol, bool installed) {
+        HttpClientConnectionManager mgr = getManager(protocol);
+        on_exit mgr.closeAll();
+        HttpClientStreamHandle stream = mgr.acquireStream(url);
+        on_exit stream.cancel();
+        list<auto> items = getItems(stream, installed, Large);
+        assertEq(3, items.size());
+        assertEq(Large, items[1].data.size());
+        assertEq("last", items[2].data);
+    }
+}

@@ -43,6 +43,7 @@
 #include "qore/intern/SocketPollEventsOps.h"
 #include "qore/intern/AsyncIoControllerPriv.h"
 #include "qore/intern/QoreQueueIntern.h"
+#include "qore/intern/QoreSandboxMemory.h"
 
 /** @cond INTERNAL */
 
@@ -948,7 +949,7 @@ QoreValue WebSocketClientPollOperationPriv::getReceivedFrame(ExceptionSink* xsin
         }
         return QoreValue();
     }
-    return val;
+    return qore_sb_adopted(val);
 }
 
 QoreValue WebSocketClientPollOperationPriv::getReceivedFrameBlocking(int timeout_ms,
@@ -961,7 +962,7 @@ QoreValue WebSocketClientPollOperationPriv::getReceivedFrameBlocking(int timeout
         }
         return QoreValue();
     }
-    return val;
+    return qore_sb_adopted(val);
 }
 
 void WebSocketClientPollOperationPriv::drainSendQueue(ExceptionSink* xsink) {

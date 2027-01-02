@@ -8,8 +8,159 @@
 %requires json
 %prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
 %requires QUnit
+%requires FsUtil
+%requires ../../TestInterpreter.qm
 
 %exec-class JwtTest
+
+# keys made for this test, which are used nowhere else
+const string EcPrivateKey = "-----BEGIN PRIVATE KEY-----\n" +
+    "MIGHAgEAMBMGByqGSM49AgEGCCqGSM49AwEHBG0wawIBAQQg8FOLGaxn1B1WxdK8\n" +
+    "myWPytG3XI5MyrsO6BNnx92YQbahRANCAARLrcpJS+BqDSEiGXrGMLREwzVt6hTk\n" +
+    "xB/QXxRzZUSFUxDDTXhib/0j58gUbbdXfbt7iwNMHLuqbud+6acftfW3\n" +
+    "-----END PRIVATE KEY-----\n";
+const string EcPublicKey = "-----BEGIN PUBLIC KEY-----\n" +
+    "MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAES63KSUvgag0hIhl6xjC0RMM1beoU\n" +
+    "5MQf0F8Uc2VEhVMQw014Ym/9I+fIFG23V327e4sDTBy7qm7nfumnH7X1tw==\n" +
+    "-----END PUBLIC KEY-----\n";
+const string EdPrivateKey = "-----BEGIN PRIVATE KEY-----\n" +
+    "MC4CAQAwBQYDK2VwBCIEIH/ZQd2navq6+LYjPj01omTA9FmVRDygmAKArESy6BX8\n" +
+    "-----END PRIVATE KEY-----\n";
+const string EdPublicKey = "-----BEGIN PUBLIC KEY-----\n" +
+    "MCowBQYDK2VwAyEAqmq57CKjKfHp8rNxdnTlmEcH4UDujBmsfg7pfAvB6cQ=\n" +
+    "-----END PUBLIC KEY-----\n";
+const string PssPrivateKey = "-----BEGIN PRIVATE KEY-----\n" +
+    "MIIEugIBADALBgkqhkiG9w0BAQoEggSmMIIEogIBAAKCAQEAoajQHzHL+8LnDM4m\n" +
+    "XLc6T5pNIf3s2RlYjsTEe1wK+XCkbeoqMqVJzHQtbgL5dCJgZ/NoJlHvWaxaBn88\n" +
+    "8uqvaN6v6pfCP5Tu1wTFtZxq3iLHxq2DeaDdrYUpOD9iZeam9PGOZDogA9fg1ZQI\n" +
+    "aAnqZvTUSc3uC4Eim78TNjAwAy+MX18U6iwiT9HHQ/0GFS6iGJBNuTl3Uf9XBOPn\n" +
+    "H9raJAL33Kxrff1F2pFGs4FX62l1fREraKpcmA6+I5eAsNt8ItbGWV/9gHxY4EMw\n" +
+    "R5M8E3lJzbAq+4RCgObdIuC3277zTU3LgsX9fF9A+PUH9goMDRWTivPQUJ5CyW6A\n" +
+    "nW1iLwIDAQABAoIBAAJzRxhMPCSjsf+QDBM8+b2lSOAoGDiXC7A6TAD4GNPqXD31\n" +
+    "+XR67CyChpRTp+3e685y+4rvb7YZv3YmLW4bu0FW4sECLgEP/3wzkPWbGmmTZhjK\n" +
+    "534LZBekk0a6DYJnd/PyEss7+XOKCH2bHU5crmY6GjZ/UDcokWzLWLSzWLXQMtfh\n" +
+    "HA99zl5BhAGR4mI+ccQufHT7RXVNhl3beO9OfpxFEkUXJTgN4atUDef3jejvvQCP\n" +
+    "/GXTbOd5gx0w20zUCchBKw2PgRPyULjpfkgpr/4F+l+od/huPi52uFnelQy06o90\n" +
+    "tMGd2DsKoaCiy2g8ql0ODgZE/DNCtVXHyWFZBCECgYEA4m6KuHgRuOOXUIwC4jKn\n" +
+    "m7TJIx67ZWTI9l5YXzH2RAb5ToadrXSkMxd1tCaN8SE1NzpiBSGR3MovTfVd1x1Y\n" +
+    "WqLBQD36SthGlX1UG58n9v5fSLyBtP0OcOD/+ruXog+2WJOo5PqqWhRDYtx2l/Vb\n" +
+    "tPe1u8UDFw04eUh0D2JYa48CgYEAtsT5tUG0wyCZ+HRf1oBddQH8IJkNk20Y3NfF\n" +
+    "zx1d71L2j+jrhZCHXfW+5sL9Cs62cLs5CSGSD8MWv/IAeJmg56kcIG+ZXsjWjOU5\n" +
+    "sYu6ljUVe+MSwrUo6wxLjNtYwLbkQN8zkCIoKIacEpQvMsm25HSQlc6zNkOMzkr0\n" +
+    "zgvMz2ECgYAtXGnL5LngKS/iAfp96Bnttnzo3To7aMJdoK7hezfTjvYYxh0GZ6yR\n" +
+    "U6zPxz1+ReHMS5ThZEU9Tv/FBVekRYuytJI0VXYz0jnprq7PzcWK1JCwGJt/b4aa\n" +
+    "FGkTiMsquy0Td5lJLfI8k3ygbHwRmyShD1LH6ALjdlGO8nXVsyT1fwKBgHmY31F6\n" +
+    "X5sai5XDRyfcy1DXezjs2x1kjhAP9mjvbtmU5rmkC14XZBhdMR8yR0vzb2ndBftP\n" +
+    "PHAEKZSWmz2haG34EuB5nx5ynFus/g9jmUXqF1sPHiIwiQKocXNLU+cTRxTp6tJQ\n" +
+    "B0u/EwNBV42Aqo+gBbnFhXHqyzlMoUacjyzBAoGAUGqnhvZTPvwM/Zabis0Qp1Xf\n" +
+    "NcHiQXQwGTBKkYWe9nMcdOt+NfYsvoNPHbQKgjTySmYvLC3UMlLD/sjaE4w54Cra\n" +
+    "sK4vmnrbFoR3zdrWpAM4Q6yCVBiWfVIHLi0hsjduJqadIADNCcA11PX2ZQ6tyogk\n" +
+    "bj29K1ONCpU+1x7WeNg=\n" +
+    "-----END PRIVATE KEY-----\n";
+const string PssPublicKey = "-----BEGIN PUBLIC KEY-----\n" +
+    "MIIBIDALBgkqhkiG9w0BAQoDggEPADCCAQoCggEBAKGo0B8xy/vC5wzOJly3Ok+a\n" +
+    "TSH97NkZWI7ExHtcCvlwpG3qKjKlScx0LW4C+XQiYGfzaCZR71msWgZ/PPLqr2je\n" +
+    "r+qXwj+U7tcExbWcat4ix8atg3mg3a2FKTg/YmXmpvTxjmQ6IAPX4NWUCGgJ6mb0\n" +
+    "1EnN7guBIpu/EzYwMAMvjF9fFOosIk/Rx0P9BhUuohiQTbk5d1H/VwTj5x/a2iQC\n" +
+    "99ysa339RdqRRrOBV+tpdX0RK2iqXJgOviOXgLDbfCLWxllf/YB8WOBDMEeTPBN5\n" +
+    "Sc2wKvuEQoDm3SLgt9u+801Ny4LF/XxfQPj1B/YKDA0Vk4rz0FCeQslugJ1tYi8C\n" +
+    "AwEAAQ==\n" +
+    "-----END PUBLIC KEY-----\n";
+const string Pkcs1PrivateKey = "-----BEGIN RSA PRIVATE KEY-----\n" +
+    "MIIEogIBAAKCAQEAxsrVen/Gfny/bEPwH6CUka+XGobiPUyc++GWIbnD44L/iDlW\n" +
+    "SDDQWGRqa7JBmsX0Y+Z3d6Db2gIuiWuj6zXqxlAY0DLHaeCwWNIwAUm8NQ8asOCn\n" +
+    "5SmWQsBBNYQg230YByESRS53d5kGUgtasJdnTvgCJOaiV3h4ZzSBNkxllofn14Kb\n" +
+    "dKaKsuln8T2wGaHQR1K9yAU+Nzha7kQBPkEJ1ER68LFiXQEOxylZSvsy95kkU2It\n" +
+    "cuSvGQdIBQYW3r9a/cthdY9l4uLiObzj40DW8jiFzyhn3QOZNWStXosfvsnm1N/8\n" +
+    "j5DU77iSnMD+3VGcdQslfdV4oV79F6IyAyUYBwIDAQABAoIBAAllqTXDOITeLMZX\n" +
+    "Z9B27M7+N+xfF+7B4mHdxhUODP6CQMYVv8hl1lN3W7h/kq5YUTcvu9IB3qKtm7mP\n" +
+    "Rw5lXBXHz4R4Agk1P+DS/sXw0F7Juf9Gf2lLz/iT0gFPn6YAgdREcfKnQap7p1rV\n" +
+    "gpH6dj27Z46LAH2WCksGpl0Eu4CkEpgEPNHd/pXquif4pJy3jnrVg2m40DUiaCk9\n" +
+    "qDhE5tJZK0PvwlclwFHJXA/cyBDvECxfV84Hzv4ql9JcbPTRaFAXs5VHydJ6R0TD\n" +
+    "P5lGzcVI3mJS0bIq68Aj8m0kmIdaBWzEdSpO1zNtSoAuJ6Q/pBj6TZE7zp8NVDXy\n" +
+    "KLppIQECgYEA+W5js3g4owh9TgWO4JgCfvGVbmQNFBDyf+0uJzmwJvinKXh0lMdX\n" +
+    "2BCleP4jZlPQrEVqK9U54k9EzRPz3XnemST2P4eEV/ygO9Xvi65yx2KzJNy/GWtl\n" +
+    "Km3CJ71iP7K6gZJEBJgzfphFS1yf12ZN1UPKIlMWSs+s5xUFqQbMhcECgYEAzAcM\n" +
+    "U7tpZ8FziEMLJanvCxBT2UmCAQCKf/iBpqAn2dSCPwiY1ZuaYjdzXKVbW8kKUcJQ\n" +
+    "5+LH98KFqaI3y+JJR0JwA+9q0Y3/vMe/GgWrmTiz2Krqi1icyWyY473/QTqeyK+y\n" +
+    "Hr2vhBlE2BGiktsPphZyjDZeA3CFsJh6mXcm38cCgYBB8DHBJv3p83uUnZmIvAak\n" +
+    "4l57gU2HyXch5GR4ECMGGmOubd572jrZroTf+GcJTQz0DaGklsinkAcDI8wq92Wm\n" +
+    "HIRQhRWyYOFHECY0Sdij5u6uxwBpyt9CmSNjeAg6CJiPWkhK4qVySPTAmGrU+YGH\n" +
+    "6FTOQCK7gi0WJZOKfHaiwQKBgDCf4WU3Phi3NxSbfdWdGVZWrtUTOsOIYHm9PRD8\n" +
+    "DGNSzTO+lcYazoFn27uRwSMv16DCocuR9bxrhLV37rpNlM9B2zZk4d1NbUyNglLu\n" +
+    "VQYwSFRz73AET2GF2y4zwtjF4r/Ld7Tx2hmueATStx8uzBz2LpiSAHfrYkFDJbzb\n" +
+    "c81TAoGAG4JreDdGAtOudWJIrm7czaC3nFanTzPr3LzY23ymtnvRqjSUT45Q/IK1\n" +
+    "9GHnTr0QSnoht9WjJ7Bl/0jjhepEytMwPsnHNzdnSE3MRBZpHGB7fYa6ZM7w47Or\n" +
+    "1WYLnNHqbdVISB9Ycwq8ZDkJn6lLPEiLpYsuqKaXQD/dn0K26gc=\n" +
+    "-----END RSA PRIVATE KEY-----\n";
+# the key above with the password "test", in the two formats for encrypted keys
+const string EncryptedPkcs8Key = "-----BEGIN ENCRYPTED PRIVATE KEY-----\n" +
+    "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\n" +
+    "-----END ENCRYPTED PRIVATE KEY-----\n";
+const string EncryptedPkcs1Key = "-----BEGIN RSA PRIVATE KEY-----\n" +
+    "Proc-Type: 4,ENCRYPTED\n" +
+    "DEK-Info: AES-256-CBC,D1D14B73E497315E5D594049CCDE0E0C\n" +
+    "\n" +
+    "1+hh/cc8Sy6dd3AIcn1YvmY4rTDTluAJ8vZlDi6hvztUQ7m1RtbfCNoe3zOYPhR1\n" +
+    "qoLaQKkFuMswfHxX2bcJHAP6XbrLMTYIAxM2VRv13NkxOuvyBEedcqlCUv/J4tT0\n" +
+    "RD6rcf5itugQ6J+d1lmPifN6REPUNB7n3uz+nNRI2MRAaUGfoYBIeVJQelRt5yi6\n" +
+    "hrNdOwNnDs92nvk1q1GylGi45uGJrYln7EGB5fyURov9dOGlT9azPdULX+4Vn/gN\n" +
+    "aQ0X8geaeny5dnAyZp6elOu988sdFzh+o115f/oep/jnlFoHEAFh5JcLSJBVxlYu\n" +
+    "QxOAO9wdLusAQmizlTXIOsdZFm0MRFPVJr6mrkE3rsz/pqjltaWSbK0YRBVpdJt8\n" +
+    "R7PpbpLr40HuLFDRECjY4kR2MY/kt5b8pGJ9tDaAwh57I1wg/nAsMVLBXXaqVs8x\n" +
+    "aNM/zsr2tePi0+YBYW2LzYX1NtzJByLoNah6Xtbnaem7bUHmfzQNigASvDQ1TRWj\n" +
+    "ijobnI2E73HqO7KWaXW12cdFP0RYaw+l0aymDbGgAsYPEgEueDfSzVFDYnUFfbR5\n" +
+    "dPul7f+QWRcK8TYeSLQJkoI7uBb6Ifck+qAuNLpHSod2EGPdaoJowjE4LHo9gsUT\n" +
+    "nT5L3O45Le7nOenrrUzp6qokdTBPSc73vT7L3VJ59UE2XvUo/D8AUFb5I3IyaXCY\n" +
+    "Z8OuEuYv1k41S9uJHBIHulniO8b/xBshKW1S29bEoF0KwYVn0oXpfWm1eCxDR/ub\n" +
+    "srC8f8F4Wz7JFe+zsTV2GPghT6U0xO0xmH2iHu+6sOIcdKJXVA2rO4dPyXx+XYP/\n" +
+    "Zl7qi/bY9Rkz29mDbL8YYALxwxPZCGgOb9jO65RR9rgCQeEeuEf2olv6K8OLb05P\n" +
+    "j6ljqu2fz/QyKi2FlvEBbyAdPUw3naV6AkRi/R93NUW3H2RyA7RUjS1o9sutW+mQ\n" +
+    "2McAsGd3FEe4Lf0c/82FZL/1LUO/uKjaGmV+oklhhYpd9t3D2v9JDFUtSQpaGiOi\n" +
+    "4TTDXrll2QD6KM+ZXwILJhkZPkOVclbTn2aufJ0N+Nz7hMQGzhTfE3oP20ppwRf/\n" +
+    "KgBBvZNNoVYglJ+edgZS6IvaD1eEp7j6AAJ9F7Xy/EW8l5vL2yhR3zJpaliG3BoW\n" +
+    "+P6CPjs2t9R049sw9egzM2F7qgLKm06sJOxlnm+x2mQrVbQYzStUNRpfWrz7aMlC\n" +
+    "1kEDLGzdNy7eu6543wMGIFBuadzVbChfOpZZXQ8URiqtgOsNYd95XkklN5RZp8nW\n" +
+    "4B/OLo4dQSeB9WXkBBEDArSHVE4Ivt5qhv0e1j4rSU63zGeRCKzvcQWktGGdU33A\n" +
+    "Hhm6GZaqgto9hFBFWNLmPOBJZGAjjzbvSvRDA2DGd24Rrgse+tt63Kq7wKCheJif\n" +
+    "nUU4TnJxEWBERSYD4mm9NERCvtnngHlasDKVoyb0dpu0tW5r4NwhEIR1MT6+qzec\n" +
+    "mdJ6BrPbvvQOih0aaexzAjmUz4ucFVq3HEDWjmTIVCFMNbCfrjsJzkQtyazeq6DR\n" +
+    "SxvcNB8RhEArXK0Q1wmH9h6IcW0TwmXEFoCYdOSP1Oz0zhDZw+vm0CE0XRBbJOmx\n" +
+    "-----END RSA PRIVATE KEY-----\n";
+const string EcSignature = "MEQCIBXVLTxosJUOSMgnFFVdpwkbJ2UxpHRxADE3e74FG0SEAiAM+jO7Q5Ew9nMmZIaV5oqRbmxY65AB" +
+    "S9wJY+V/4IvRkQ==";
+const string PssSignature = "fYqpm0KLOGJ9MNYNUk4V3fv1MHHnDCJ6lHwcmRlcyps09Gk+JxXJ5ZYXAvzCACovtgVDVt/v4RQWwgCf" +
+    "8VVOOhZ8YGjHHKqwCD2H5V3294nkmqBM7W2EYmCU4u8K/uBeDMYBoO98LBKFMB/1ehWsXx0tNTv5q59n" +
+    "gDszUoCzWKM5lnN5ySkz2lkxhRrZ6XFw5I98fuxa4uLDvXODbf1upZ9VQ2XFGX5QA8R0NMWcfvNU0qI5" +
+    "ZGFjbn7HjqmwKw6Zm3PpjELmizhwy+ReeZdY+E93wcpsi6FFeHib5mVH3xAk8EEybQ0INM0O1Q9miYHE" +
+    "Zhq0R8ub5wubBrxLcytjfw==";
 
 class JwtTest inherits QUnit::Test {
     private {
@@ -74,6 +225,13 @@ class JwtTest inherits QUnit::Test {
         addTestCase("Unsupported algorithm", \testUnsupportedAlg());
         addTestCase("JWS raw sign and verify", \testJwsRawSignVerify());
         addTestCase("JWS raw negative", \testJwsRawNegative());
+        addTestCase("PEM keys and HMAC algorithms", \testPemKeyWithHmac());
+        addTestCase("PEM keys after other text", \testPemKeyAfterText());
+        addTestCase("secrets that are no PEM keys", \testSecretsWithDashes());
+        addTestCase("accepted algorithms", \testAcceptedAlgorithms());
+        addTestCase("claims are not checked", \testClaimsNotChecked());
+        addTestCase("RS* algorithms need an RSA key", \testOtherKeyTypes());
+        addTestCase("encrypted keys", \testEncryptedKeys());
         set_return_value(main());
     }
 
@@ -267,6 +425,219 @@ class JwtTest inherits QUnit::Test {
 
         # an HMAC signature must not verify under an RSA algorithm
         assertFalse(jws_verify(input, jws_sign(input, "secret", "HS256"), rsa_public_key, "RS256"));
+    }
+
+    #! Returns a token that is signed without the module, as by somebody who knows only the text of the key
+    private string forge(string alg, string key) {
+        string input = make_base64_url_string(make_json({"alg": alg, "typ": "JWT"})) + "."
+            + make_base64_url_string(make_json({"sub": "forged"}));
+        return input + "." + make_base64_url_string(hmac("SHA" + alg.substr(2), input, key));
+    }
+
+    private checkRefused(string key, string label) {
+        foreach string alg in (("HS256", "HS384", "HS512")) {
+            string text = label + " " + alg;
+            string token = forge(alg, key);
+            assertThrows("JWT-ERROR", "PEM format", \jwt_decode(), (token, key), text);
+            assertThrows("JWT-ERROR", "PEM format", \jwt_encode(), (buildClaims(), key, alg), text);
+            assertThrows("JWT-ERROR", "PEM format", \jws_sign(), ("a.b", key, alg), text);
+            assertThrows("JWT-ERROR", "PEM format", \jws_verify(), ("a.b", hmac("SHA" + alg.substr(2), "a.b", key),
+                key, alg), text);
+            # nothing is verified
+            assertFalse(cast<hash<JwtDecodeResult>>(jwt_decode(token, key, False)).signature_valid, text);
+        }
+    }
+
+    testOtherKeyTypes() {
+        string input = "a.b";
+        # the signatures were made with the openssl command from the same input and SHA-256, so each belongs to its key
+        foreach hash<auto> other in ((
+            {"type": "EC", "key": EcPrivateKey, "pub": EcPublicKey, "sig": EcSignature},
+            {"type": "RSA-PSS", "key": PssPrivateKey, "pub": PssPublicKey, "sig": PssSignature},
+            {"type": "Ed25519", "key": EdPrivateKey, "pub": EdPublicKey, "sig": "AAAA"},
+        )) {
+            binary sig = parse_base64_string(other.sig);
+            foreach string alg in (("RS256", "RS384", "RS512")) {
+                string text = other.type + " " + alg;
+                assertThrows("JWT-ERROR", "needs an RSA key", \jws_sign(), (input, other.key, alg), text);
+                assertThrows("JWT-ERROR", "needs an RSA key", \jwt_encode(), (buildClaims(), other.key, alg), text);
+                # the private key is accepted in place of the public key, so it is checked too
+                foreach string key in ((other.pub, other.key)) {
+                    assertThrows("JWT-ERROR", "needs an RSA key", \jws_verify(), (input, sig, key, alg), text);
+                    string token = make_base64_url_string(make_json({"alg": alg})) + "."
+                        + make_base64_url_string(make_json({"sub": "x"})) + "." + make_base64_url_string(sig);
+                    assertThrows("JWT-ERROR", "needs an RSA key", \jwt_decode(), (token, key), text);
+                    # without a verification, the key isn't used
+                    assertFalse(cast<hash<JwtDecodeResult>>(jwt_decode(token, key, False)).signature_valid, text);
+                }
+            }
+            # these keys are no secrets either
+            checkRefused(other.pub, other.type + " public key");
+        }
+        # an RSA key in the older format is an RSA key too
+        assertTrue(jws_verify(input, jws_sign(input, Pkcs1PrivateKey, "RS256"), Pkcs1PrivateKey, "RS256"));
+    }
+
+    testEncryptedKeys() {
+        # the calls are made in a child process without a terminal whose standard input has the password: OpenSSL reads
+        # it from there if it asks for it, so the key is not refused then, and nothing can wait
+        TmpDir dir();
+        File f();
+        f.open2(dir.path + "/child.qr", O_CREAT | O_WRONLY | O_TRUNC);
+        f.write("%requires json
+if (setsid() < 0) {
+    throw \"SETSID-ERROR\", strerror(errno());
+}
+string key = ReadOnlyFile::readTextFile(ARGV[0]);
+string token = make_base64_url_string(make_json({\"alg\": \"RS256\"})) + \".e30.AAAA\";
+foreach code<auto()> c in ((
+    auto sub () { return jws_sign(\"a.b\", key, \"RS256\"); },
+    auto sub () { return jws_verify(\"a.b\", <00>, key, \"RS256\"); },
+    auto sub () { return jwt_encode({\"sub\": \"x\"}, key, \"RS256\"); },
+    auto sub () { return jwt_decode(token, key); },
+)) {
+    try {
+        c();
+        print(\"no error\\n\");
+    } catch (hash<ExceptionInfo> ex) {
+        printf(\"%s: %s\\n\", ex.err, ex.desc);
+    }
+}
+");
+        f.close();
+        f.open2(dir.path + "/password", O_CREAT | O_WRONLY | O_TRUNC);
+        # one line for each question that could be asked
+        f.write(strmul("test\n", 16));
+        f.close();
+        hash<string, string> pem_keys = {
+            "pkcs8": EncryptedPkcs8Key,
+            "pkcs1": EncryptedPkcs1Key,
+            "plain": Pkcs1PrivateKey,
+        };
+        string interpreter = TestInterpreter::qore_interpreter();
+        string options = TestInterpreter::quoted_child_interpreter_options(get_script_path());
+        foreach hash<auto> i in (pem_keys.pairIterator()) {
+            f.open2(dir.path + "/" + i.key, O_CREAT | O_WRONLY | O_TRUNC);
+            f.write(i.value);
+            f.close();
+            string out = backquote(sprintf("'%s' %s '%s/child.qr' '%s/%s' < '%s/password' 2>&1", interpreter, options,
+                dir.path, dir.path, i.key, dir.path));
+            assertEq(i.key == "plain"
+                ? strmul("no error\n", 4)
+                : "JWT-ERROR: failed to read RSA private key\n"
+                    "JWT-ERROR: failed to read RSA public/private key\n"
+                    "JWT-ERROR: failed to read RSA private key\n"
+                    "JWT-ERROR: failed to read RSA public/private key\n", out, i.key);
+        }
+    }
+
+    testPemKeyWithHmac() {
+        # the same kind of token is accepted with a shared secret, so the refusal comes from the key
+        foreach string alg in (("HS256", "HS384", "HS512")) {
+            assertTrue(cast<hash<JwtDecodeResult>>(jwt_decode(forge(alg, "secret"), "secret")).signature_valid, alg);
+        }
+        checkRefused(rsa_public_key, "public key");
+        checkRefused(rsa_private_key, "private key");
+        foreach string type in (("CERTIFICATE", "TRUSTED CERTIFICATE", "RSA PUBLIC KEY", "RSA PRIVATE KEY",
+                "EC PRIVATE KEY", "ENCRYPTED PRIVATE KEY")) {
+            checkRefused(sprintf("-----BEGIN %s-----\nMIIB\n-----END %s-----\n", type, type), type);
+        }
+        # the default algorithm of jwt_encode() is HS256
+        assertThrows("JWT-ERROR", "PEM format", \jwt_encode(), (buildClaims(), rsa_private_key));
+    }
+
+    testPemKeyAfterText() {
+        string token = jwt_encode(buildClaims(), rsa_private_key, "RS256");
+        foreach string prefix in (("\n", " \t\r\n\n", "a comment\n", "Bag Attributes\n    friendlyName: x\n",
+                strmul("x", 1000) + "\n", "\x00\n")) {
+            string key = prefix + rsa_public_key;
+            # the key can be read, so a caller can have it
+            assertTrue(cast<hash<JwtDecodeResult>>(jwt_decode(token, key)).signature_valid, prefix);
+            checkRefused(key, sprintf("after %y", prefix.substr(0, 20)));
+        }
+        checkRefused(replace(rsa_public_key, "\n", "\r\n"), "CRLF");
+        # the start of the block in a long line, which is read in parts
+        checkRefused(strmul("x", 254) + rsa_public_key, "in a long line");
+        checkRefused(convert_encoding(rsa_public_key, "UTF-16LE"), "UTF-16");
+        checkRefused(convert_encoding(rsa_public_key, "ISO-8859-1"), "ISO-8859-1");
+    }
+
+    testSecretsWithDashes() {
+        foreach string key in (("-----", "-----BEGIN", "-----END PUBLIC KEY-----", "BEGIN PUBLIC KEY", "---- BEGIN x",
+                "", "\xff\xfe", convert_encoding("secret", "UTF-16LE"))) {
+            string token = jwt_encode(buildClaims(), key, "HS256");
+            assertTrue(cast<hash<JwtDecodeResult>>(jwt_decode(token, key)).signature_valid, sprintf("%y", key));
+            assertTrue(jws_verify("a.b", jws_sign("a.b", key, "HS512"), key, "HS512"), sprintf("%y", key));
+        }
+    }
+
+    testAcceptedAlgorithms() {
+        string hs = jwt_encode(buildClaims(), "secret", "HS256");
+        string rs = jwt_encode(buildClaims(), rsa_private_key, "RS256");
+
+        foreach auto algs in (("RS256", ("RS256",), ("RS512", "RS256"), convert_encoding("RS256", "UTF-16"))) {
+            assertTrue(cast<hash<JwtDecodeResult>>(jwt_decode(rs, rsa_public_key, True, algs)).signature_valid,
+                sprintf("%y", algs));
+        }
+        # neither another algorithm nor another spelling
+        foreach auto algs in (("RS512", ("RS384", "RS512"), "HS256", "rs256", "RS256 ", "RS25", "", ("",), (), list(),
+                "RS256\x00")) {
+            assertThrows("JWT-ERROR", "not accepted", \jwt_decode(), (rs, rsa_public_key, True, algs),
+                sprintf("%y", algs));
+            assertThrows("JWT-ERROR", "not accepted", \jwt_decode(), (rs, NOTHING, False, algs), sprintf("%y", algs));
+        }
+        assertThrows("JWT-ERROR", "not accepted", \jwt_decode(), (hs, "secret", True, ("RS256", "RS384")));
+        # a token that somebody signed with the text of the public key
+        assertThrows("JWT-ERROR", "not accepted", \jwt_decode(), (forge("HS256", rsa_public_key), rsa_public_key,
+            True, "RS256"));
+        # the list does not replace the check of the key
+        assertThrows("JWT-ERROR", "PEM format", \jwt_decode(), (forge("HS256", rsa_public_key), rsa_public_key, True,
+            ("HS256", "RS256")));
+
+        # without a list, as before
+        assertTrue(cast<hash<JwtDecodeResult>>(jwt_decode(hs, "secret", True, NOTHING)).signature_valid);
+        assertTrue(cast<hash<JwtDecodeResult>>(jwt_decode(rs, rsa_public_key, True)).signature_valid);
+        # a list of anything else
+        assertThrows("RUNTIME-OVERLOAD-ERROR", \jwt_decode(), (hs, "secret", True, {"a": 1}));
+        assertThrows("RUNTIME-OVERLOAD-ERROR", \jwt_decode(), (hs, "secret", True, (1, 2)));
+        # a list from a configuration, and the argument by its name
+        list<auto> untyped = ("RS256",);
+        foreach auto algs in ((parse_json("[\"RS512\", \"RS256\"]"), untyped)) {
+            assertTrue(cast<hash<JwtDecodeResult>>(jwt_decode(token: rs, key: rsa_public_key,
+                algorithms: algs)).signature_valid, sprintf("%y", algs));
+            assertThrows("JWT-ERROR", "not accepted", \jwt_decode(), (hs, "secret", True, algs));
+        }
+        # a wrong key is no error
+        assertFalse(cast<hash<JwtDecodeResult>>(jwt_decode(hs, "other", True, "HS256")).signature_valid);
+        # a secret that is not valid in its encoding can't be checked
+        string invalid = binary_to_string(<00d800d8>, "UTF-16LE");
+        assertThrows("ENCODING-CONVERSION-ERROR", \jws_sign(), ("a.b", invalid, "HS256"));
+        assertThrows("ENCODING-CONVERSION-ERROR", \jws_verify(), ("a.b", <00>, invalid, "HS256"));
+        assertThrows("ENCODING-CONVERSION-ERROR", \jwt_encode(), (buildClaims(), invalid));
+        assertThrows("ENCODING-CONVERSION-ERROR", \jwt_decode(), (hs, invalid));
+        # a name with a NUL byte is given and shown whole
+        foreach string name in (("RS256\x00", "RS256\x00x\x00y", "\x00RS256")) {
+            string token = make_base64_url_string(make_json({"alg": name})) + "."
+                + make_base64_url_string(make_json({"sub": "x"})) + ".AAAA";
+            string shown = replace(name, "\x00", "\\x00");
+            assertEq(name, cast<hash<JwtDecodeResult>>(jwt_decode(token, NOTHING, False)).alg, shown);
+            hash<ExceptionInfo> ex;
+            try {
+                jwt_decode(token, rsa_public_key, True, "RS256");
+            } catch (hash<ExceptionInfo> ex0) {
+                ex = ex0;
+            }
+            assertEq("JWT-ERROR", ex.err, shown);
+            assertEq(sprintf("the algorithm \"%s\" of the token is not accepted", shown), ex.desc, shown);
+        }
+    }
+
+    testClaimsNotChecked() {
+        int now = get_epoch_seconds(now_utc());
+        string token = jwt_encode({"sub": "x", "aud": "other", "exp": now - 1000, "nbf": now + 1000}, "secret");
+        hash<JwtDecodeResult> result = cast<hash<JwtDecodeResult>>(jwt_decode(token, "secret", True, "HS256"));
+        assertTrue(result.signature_valid);
+        assertEq((now - 1000, now + 1000), (result.claims.exp, result.claims.nbf));
     }
 
     testJwsRawNegative() {

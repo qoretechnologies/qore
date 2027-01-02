@@ -172,7 +172,7 @@ hash<string, AbstractDataField> fields = {
 
 DpqlCompletionProvider provider();
 list<hash<DpqlCompletionItem>> items = provider.getCompletions('@na', 3, fields);
-# Returns: [{"label": "name", "kind": "field", "insert_text": "name", ...}]
+# Returns: [{"label": "name", "kind": "field", "insert_text": "@name", ...}]
     @endcode
 */
 public class DpqlCompletionProvider {
@@ -2531,6 +2531,864 @@ public class DpqlCompletionProvider {
             "parameters": params,
             "active_parameter": active,
         };
+    }
+
+    private {
+        #! Metadata for the 7 single-provider DPQL query aggregates (completion and signature help)
+        const QueryAggregateSpecs = (
+        {
+            "name": "count",
+            "label": "count()",
+            "insert_text": "count()",
+            "snippet_text": "count() as ${1:count}",
+            "detail": "Count records",
+            "documentation": "Counts all records in each group (takes no arguments; requires 'as <name>').",
+            "sig_label": "count() → int",
+            "params": (),
+        },
+        {
+            "name": "count_values",
+            "label": "count_values()",
+            "insert_text": "count_values(",
+            "snippet_text": "count_values(${1:@field}) as ${2:count}",
+            "detail": "Count non-null values",
+            "documentation": "Counts non-null, non-missing values of an expression in each group.",
+            "sig_label": "count_values(Expression) → int",
+            "params": (<DpqlParameterInfo>{
+                "label": "Expression",
+                "documentation": "Field or expression whose non-null, non-missing values are counted.",
+            },),
+        },
+        {
+            "name": "count_distinct",
+            "label": "count_distinct()",
+            "insert_text": "count_distinct(",
+            "snippet_text": "count_distinct(${1:@field}) as ${2:distinct_count}",
+            "detail": "Count distinct values",
+            "documentation": "Counts distinct non-null, non-missing values of an expression in each group.",
+            "sig_label": "count_distinct(Expression) → int",
+            "params": (<DpqlParameterInfo>{
+                "label": "Expression",
+                "documentation": "Field or expression whose distinct non-null values are counted.",
+            },),
+        },
+        {
+            "name": "sum",
+            "label": "sum()",
+            "insert_text": "sum(",
+            "snippet_text": "sum(${1:@field}) as ${2:total}",
+            "detail": "Sum numeric values",
+            "documentation": "Computes the exact numeric sum of non-null values of an expression in each group.",
+            "sig_label": "sum(Expression) → number",
+            "params": (<DpqlParameterInfo>{
+                "label": "Expression",
+                "documentation": "Numeric field or expression to sum.",
+            },),
+        },
+        {
+            "name": "avg",
+            "label": "avg()",
+            "insert_text": "avg(",
+            "snippet_text": "avg(${1:@field}) as ${2:average}",
+            "detail": "Average numeric values",
+            "documentation": "Computes the arithmetic mean of non-null numeric values in each group.",
+            "sig_label": "avg(Expression) → number",
+            "params": (<DpqlParameterInfo>{
+                "label": "Expression",
+                "documentation": "Numeric field or expression to average.",
+            },),
+        },
+        {
+            "name": "min",
+            "label": "min()",
+            "insert_text": "min(",
+            "snippet_text": "min(${1:@field}) as ${2:min_value}",
+            "detail": "Minimum value",
+            "documentation": "Returns the smallest non-null value of an expression in each group.",
+            "sig_label": "min(Expression) → any",
+            "params": (<DpqlParameterInfo>{
+                "label": "Expression",
+                "documentation": "Comparable field or expression.",
+            },),
+        },
+        {
+            "name": "max",
+            "label": "max()",
+            "insert_text": "max(",
+            "snippet_text": "max(${1:@field}) as ${2:max_value}",
+            "detail": "Maximum value",
+            "documentation": "Returns the largest non-null value of an expression in each group.",
+            "sig_label": "max(Expression) → any",
+            "params": (<DpqlParameterInfo>{
+                "label": "Expression",
+                "documentation": "Comparable field or expression.",
+            },),
+        },
+    );
+    }
+
+    #! Gets completion items for a DPQL query at the given cursor position
+    /** @param text the DPQL query text
+        @param position 0-based character offset of the cursor
+        @param fields available source record fields
+        @param template_context optional context hash forwarded to template completion callbacks
+        @return list of completion items sorted by priority
+
+        @since %DataProvider 3.80
+    */
+    list<hash<DpqlCompletionItem>> getQueryCompletions(string text, int position,
+            hash<string, AbstractDataField> fields, *hash<auto> template_context) {
+        if (text.encoding() != "UTF-8") {
+            text = convert_encoding(text, "UTF-8");
+        }
+        return getQueryCompletionsWithContext(<DpqlCompletionContext>{
+            "text": text,
+            "position": position,
+            "fields": fields,
+            "expressions": expressions,
+            "template_context": template_context,
+        });
+    }
+
+    #! Gets completion items for a DPQL query with full completion context
+    /** @param ctx the completion context (text, cursor position, source fields, expressions, template context)
+        @return list of completion items sorted by priority
+
+        @since %DataProvider 3.80
+    */
+    list<hash<DpqlCompletionItem>> getQueryCompletionsWithContext(hash<DpqlCompletionContext> ctx) {
+        string text = ctx.text;
+        if (text.encoding() != "UTF-8") {
+            text = convert_encoding(text, "UTF-8");
+        }
+        int position = ctx.position;
+        if (position < 0) {
+            position = 0;
+        }
+        if (position > text.length()) {
+            position = text.length();
+        }
+        string prefix = text.substr(0, position);
+
+        hash<auto> qctx = analyzeQueryPrefix(prefix);
+        string clause = qctx.clause;
+        string typed = qctx.typed;
+        string typed_lwr = typed.lwr();
+        bool ends_with_ws = qctx.ends_with_ws;
+        int depth = qctx.depth;
+        list<hash<DpqlTokenInfo>> ctoks = qctx.clause_tokens;
+        int clause_body_start = qctx.clause_body_start;
+
+        list<hash<DpqlCompletionItem>> items = ();
+
+        switch (clause) {
+            case "start": {
+                items += makeQueryKeywordItems(("where", "output"), typed_lwr);
+                break;
+            }
+
+            case "where": {
+                string slice = prefix.substr(clause_body_start);
+                items += getCompletionsWithContext(<DpqlCompletionContext>{
+                    "text": slice,
+                    "position": slice.length(),
+                    "fields": ctx.fields,
+                    "expressions": ctx.expressions ?? expressions,
+                    "template_context": ctx.template_context,
+                    "server_expressions": ctx.server_expressions,
+                });
+                if (depth == 0 && canEndQueryExpression(ctoks, ends_with_ws)) {
+                    items += makeQueryKeywordItems(("output",), typed_lwr, 45);
+                }
+                break;
+            }
+
+            case "output": {
+                if (depth > 0) {
+                    string slice = sliceCurrentOutputItem(prefix, clause_body_start);
+                    items += getCompletionsWithContext(<DpqlCompletionContext>{
+                        "text": slice,
+                        "position": slice.length(),
+                        "fields": ctx.fields,
+                        "expressions": ctx.expressions ?? expressions,
+                        "template_context": ctx.template_context,
+                    });
+                    break;
+                }
+
+                # Check current comma-separated item tokens
+                hash<auto> item_state = analyzeCurrentOutputItem(ctoks, ends_with_ws);
+                if (item_state.after_as) {
+                    # User is typing an alias name
+                    break;
+                }
+                if (item_state.at_item_start) {
+                    if (!item_state.has_comma && !typed.val()) {
+                        push items, <DpqlCompletionItem>{
+                            "label": "*",
+                            "kind": "keyword",
+                            "insert_text": "*",
+                            "detail": "All source fields",
+                            "documentation": "Output all source fields without projection.",
+                            "sort_priority": 10,
+                        };
+                    }
+                    # Offer aggregate functions when not typing a field reference (@...)
+                    if (!typed.val() || typed[0] != "@") {
+                        items += makeQueryAggregateItems(typed_lwr);
+                    }
+                    string slice = sliceCurrentOutputItem(prefix, clause_body_start);
+                    items += getCompletionsWithContext(<DpqlCompletionContext>{
+                        "text": slice,
+                        "position": slice.length(),
+                        "fields": ctx.fields,
+                        "expressions": ctx.expressions ?? expressions,
+                        "template_context": ctx.template_context,
+                    });
+                } else {
+                    # After an item expression or alias
+                    if (!item_state.has_as && !item_state.is_wildcard) {
+                        items += makeQueryKeywordItems(("as",), typed_lwr, 20);
+                    }
+                    items += makeQueryKeywordItems(("group by", "having", "order by", "limit", "offset"),
+                        typed_lwr, 45);
+                    if (!item_state.has_as && !item_state.is_wildcard) {
+                        string slice = sliceCurrentOutputItem(prefix, clause_body_start);
+                        items += getCompletionsWithContext(<DpqlCompletionContext>{
+                            "text": slice,
+                            "position": slice.length(),
+                            "fields": ctx.fields,
+                            "expressions": ctx.expressions ?? expressions,
+                            "template_context": ctx.template_context,
+                        });
+                    }
+                }
+                break;
+            }
+
+            case "group_pending":
+            case "order_pending": {
+                items += makeQueryKeywordItems(("by",), typed_lwr, 10);
+                break;
+            }
+
+            case "group_by": {
+                bool at_field_pos = !ctoks || (ends_with_ws && ctoks.last().type == DPQL_TOK_COMMA)
+                    || (!ends_with_ws && (ctoks.last().type == DPQL_TOK_FIELD
+                        || (ctoks.size() >= 2 && ctoks[ctoks.size() - 2].type == DPQL_TOK_COMMA)));
+                if (at_field_pos) {
+                    string slice = sliceCurrentOutputItem(prefix, clause_body_start);
+                    if (!slice.val() || slice[0] != "@") {
+                        # Offer @field completions directly
+                        items += makeQueryFieldItems(ctx.fields, slice, True);
+                    } else {
+                        items += getCompletionsWithContext(<DpqlCompletionContext>{
+                            "text": slice,
+                            "position": slice.length(),
+                            "fields": ctx.fields,
+                            "expressions": ctx.expressions ?? expressions,
+                            "template_context": ctx.template_context,
+                        });
+                    }
+                } else {
+                    items += makeQueryKeywordItems(("having", "order by", "limit", "offset"), typed_lwr, 30);
+                }
+                break;
+            }
+
+            case "having": {
+                hash<string, AbstractDataField> having_fields = extractHavingFields(text, ctx.fields);
+                string slice = prefix.substr(clause_body_start);
+                items += getCompletionsWithContext(<DpqlCompletionContext>{
+                    "text": slice,
+                    "position": slice.length(),
+                    "fields": having_fields,
+                    "expressions": ctx.expressions ?? expressions,
+                    "template_context": ctx.template_context,
+                });
+                if (depth == 0 && canEndQueryExpression(ctoks, ends_with_ws)) {
+                    items += makeQueryKeywordItems(("order by", "limit", "offset"), typed_lwr, 45);
+                }
+                break;
+            }
+
+            case "order_by": {
+                hash<auto> order_state = analyzeCurrentOrderItem(ctoks, ends_with_ws);
+                if (order_state.at_name) {
+                    *list<string> out_names = extractExplicitOutputNames(text);
+                    bool use_at = typed.val() && typed[0] == "@";
+                    string filter_prefix = use_at ? typed.substr(1).lwr() : typed_lwr;
+                    if (exists out_names) {
+                        # Output names win over source fields
+                        foreach string oname in (out_names) {
+                            if (!filter_prefix.val() || oname.lwr().find(filter_prefix) == 0) {
+                                push items, <DpqlCompletionItem>{
+                                    "label": oname,
+                                    "kind": "field",
+                                    "insert_text": use_at
+                                        ? DpqlSerializer::fieldReferenceForKey(oname).substr(1)
+                                        : DpqlSerializer::formatQueryName(oname),
+                                    "detail": "Output field",
+                                    "sort_priority": 15,
+                                };
+                            }
+                        }
+                    } else {
+                        # Wildcard output *: suggest source fields
+                        items += makeQueryFieldItems(ctx.fields, typed, use_at, !use_at);
+                    }
+                } else if (order_state.after_name) {
+                    items += makeQueryKeywordItems(("asc", "desc"), typed_lwr, 20);
+                    items += makeQueryKeywordItems(("limit", "offset"), typed_lwr, 45);
+                } else {
+                    items += makeQueryKeywordItems(("limit", "offset"), typed_lwr, 30);
+                }
+                break;
+            }
+
+            case "limit": {
+                if (ctoks && (ends_with_ws || ctoks.size() > 1)) {
+                    items += makeQueryKeywordItems(("offset",), typed_lwr, 30);
+                }
+                break;
+            }
+
+            case "offset":
+                break;
+        }
+
+        return sortQueryCompletions(dedupQueryCompletions(items));
+    }
+
+    #! Gets signature help for a DPQL query at the given cursor position
+    /** Provides signature help for the 7 query aggregate functions inside \c output as well as all standard DPQL
+        expression operators and functions in \c where, \c output, and \c having.
+
+        @param text the DPQL query text
+        @param position 0-based character offset of the cursor
+        @return signature help information, or @ref nothing if the cursor is not inside a function or aggregate call
+
+        @since %DataProvider 3.80
+    */
+    *hash<DpqlSignatureHelp> getQuerySignatureHelp(string text, int position) {
+        if (text.encoding() != "UTF-8") {
+            text = convert_encoding(text, "UTF-8");
+        }
+        int pos = position < 0 ? 0 : (position > text.length() ? text.length() : position);
+        string prefix = text.substr(0, pos);
+
+        # Check enclosing call name using UTF-8-safe byte scan
+        int prefix_byte_len = prefix.size();
+        int depth = 0;
+        int comma_count = 0;
+        int paren_pos = -1;
+        for (int i = prefix_byte_len - 1; i >= 0; --i) {
+            int b = prefix.getByte(i);
+            if (b == 41) {
+                ++depth;
+            } else if (b == 40) {
+                if (depth > 0) {
+                    --depth;
+                } else {
+                    paren_pos = i;
+                    break;
+                }
+            } else if (b == 44 && depth == 0) {
+                ++comma_count;
+            }
+        }
+
+        if (paren_pos >= 0) {
+            int name_start = paren_pos - 1;
+            while (name_start >= 0 && asc(chr(prefix.getByte(name_start))) =~ /\s/) {
+                --name_start;
+            }
+            int id_end = name_start + 1;
+            while (name_start >= 0 && asc(chr(prefix.getByte(name_start))) =~ /[a-zA-Z0-9_]/) {
+                --name_start;
+            }
+            ++name_start;
+            if (name_start < id_end) {
+                string func_name = prefix.toBinary().substr(name_start, id_end - name_start).toString("UTF-8");
+                string lwr = func_name.lwr();
+                hash<auto> qctx = analyzeQueryPrefix(prefix);
+                if (qctx.clause == "output") {
+                    foreach hash<auto> spec in (QueryAggregateSpecs) {
+                        if (spec.name == lwr) {
+                            list<hash<DpqlParameterInfo>> params = spec.params;
+                            int active = params ? (comma_count < params.size() ? comma_count : params.size() - 1) : 0;
+                            return <DpqlSignatureHelp>{
+                                "label": spec.sig_label,
+                                "documentation": spec.documentation,
+                                "parameters": params,
+                                "active_parameter": active,
+                            };
+                        }
+                    }
+                }
+            }
+        }
+
+        return getSignatureHelp(text, position);
+    }
+
+    #! Analyzes a query prefix up to the cursor to determine active clause, depth, and partial token
+    private hash<auto> analyzeQueryPrefix(string prefix) {
+        hash<string, bool> op_words = DpqlParser::getOperatorWords(expressions ?? DataProviderGenericExpressions);
+        DpqlTokenizer tokenizer(prefix, op_words);
+        list<hash<DpqlTokenInfo>> all_toks = tokenizer.getAllTokens();
+
+        bool ends_with_ws = prefix.length() == 0
+            || (all_toks && (all_toks.last().type == DPQL_TOK_WHITESPACE
+                || all_toks.last().type == DPQL_TOK_NEWLINE));
+
+        # Build line start character offsets for slicing
+        list<int> line_starts = (0,);
+        int plen = prefix.length();
+        for (int i = 0; i < plen; ++i) {
+            if (prefix.substr(i, 1) == "\n") {
+                push line_starts, i + 1;
+            }
+        }
+
+        list<hash<DpqlTokenInfo>> ntoks = ();
+        foreach hash<DpqlTokenInfo> t in (all_toks) {
+            if (t.type != DPQL_TOK_WHITESPACE && t.type != DPQL_TOK_NEWLINE && t.type != DPQL_TOK_EOF) {
+                push ntoks, t;
+            }
+        }
+
+        string clause = "start";
+        int clause_body_start = 0;
+        list<hash<DpqlTokenInfo>> clause_tokens = ();
+        int depth = 0;
+
+        int i = 0;
+        while (i < ntoks.size()) {
+            hash<DpqlTokenInfo> t = ntoks[i];
+            if (t.type == DPQL_TOK_LPAREN || t.type == DPQL_TOK_LBRACKET || t.type == DPQL_TOK_LBRACE) {
+                ++depth;
+                push clause_tokens, t;
+                ++i;
+                continue;
+            }
+            if (t.type == DPQL_TOK_RPAREN || t.type == DPQL_TOK_RBRACKET || t.type == DPQL_TOK_RBRACE) {
+                if (depth > 0) {
+                    --depth;
+                }
+                push clause_tokens, t;
+                ++i;
+                continue;
+            }
+
+            if (depth == 0 && t.type == DPQL_TOK_IDENTIFIER) {
+                string lwr = t.value.lwr();
+                bool is_last = (i == ntoks.size() - 1) && !ends_with_ws;
+                int after_pos = (t.end_line >= 1 && t.end_line <= line_starts.size())
+                    ? line_starts[t.end_line - 1] + (t.end_column - 1)
+                    : plen;
+
+                if (lwr == "where" && clause == "start" && !is_last) {
+                    clause = "where";
+                    clause_body_start = skipSpacesOffset(prefix, after_pos);
+                    clause_tokens = ();
+                    ++i;
+                    continue;
+                }
+                if (lwr == "output" && (clause == "start" || clause == "where") && !is_last) {
+                    clause = "output";
+                    clause_body_start = skipSpacesOffset(prefix, after_pos);
+                    clause_tokens = ();
+                    ++i;
+                    continue;
+                }
+                if (lwr == "group" && clause == "output" && !is_last) {
+                    if (i + 1 < ntoks.size() && ntoks[i + 1].type == DPQL_TOK_IDENTIFIER
+                            && ntoks[i + 1].value.lwr() == "by") {
+                        bool by_is_last = (i + 1 == ntoks.size() - 1) && !ends_with_ws;
+                        if (!by_is_last) {
+                            hash<DpqlTokenInfo> bt = ntoks[i + 1];
+                            int bt_after = (bt.end_line >= 1 && bt.end_line <= line_starts.size())
+                                ? line_starts[bt.end_line - 1] + (bt.end_column - 1)
+                                : plen;
+                            clause = "group_by";
+                            clause_body_start = skipSpacesOffset(prefix, bt_after);
+                            clause_tokens = ();
+                            i += 2;
+                            continue;
+                        }
+                    }
+                    clause = "group_pending";
+                    clause_body_start = skipSpacesOffset(prefix, after_pos);
+                    clause_tokens = ();
+                    ++i;
+                    continue;
+                }
+                if (lwr == "having" && (clause == "output" || clause == "group_by") && !is_last) {
+                    clause = "having";
+                    clause_body_start = skipSpacesOffset(prefix, after_pos);
+                    clause_tokens = ();
+                    ++i;
+                    continue;
+                }
+                if (lwr == "order" && (clause == "output" || clause == "group_by" || clause == "having") && !is_last) {
+                    if (i + 1 < ntoks.size() && ntoks[i + 1].type == DPQL_TOK_IDENTIFIER
+                            && ntoks[i + 1].value.lwr() == "by") {
+                        bool by_is_last = (i + 1 == ntoks.size() - 1) && !ends_with_ws;
+                        if (!by_is_last) {
+                            hash<DpqlTokenInfo> bt = ntoks[i + 1];
+                            int bt_after = (bt.end_line >= 1 && bt.end_line <= line_starts.size())
+                                ? line_starts[bt.end_line - 1] + (bt.end_column - 1)
+                                : plen;
+                            clause = "order_by";
+                            clause_body_start = skipSpacesOffset(prefix, bt_after);
+                            clause_tokens = ();
+                            i += 2;
+                            continue;
+                        }
+                    }
+                    clause = "order_pending";
+                    clause_body_start = skipSpacesOffset(prefix, after_pos);
+                    clause_tokens = ();
+                    ++i;
+                    continue;
+                }
+                if (lwr == "limit"
+                        && (clause == "output" || clause == "group_by" || clause == "having" || clause == "order_by")
+                        && !is_last) {
+                    clause = "limit";
+                    clause_body_start = skipSpacesOffset(prefix, after_pos);
+                    clause_tokens = ();
+                    ++i;
+                    continue;
+                }
+                if (lwr == "offset"
+                        && (clause == "output" || clause == "group_by" || clause == "having"
+                            || clause == "order_by" || clause == "limit")
+                        && !is_last) {
+                    clause = "offset";
+                    clause_body_start = skipSpacesOffset(prefix, after_pos);
+                    clause_tokens = ();
+                    ++i;
+                    continue;
+                }
+            }
+
+            push clause_tokens, t;
+            ++i;
+        }
+
+        string typed = "";
+        if (!ends_with_ws && clause_tokens) {
+            hash<DpqlTokenInfo> last = clause_tokens.last();
+            if (last.type == DPQL_TOK_IDENTIFIER || last.type == DPQL_TOK_FIELD) {
+                typed = last.value;
+            }
+        }
+
+        return {
+            "clause": clause,
+            "clause_body_start": clause_body_start,
+            "clause_tokens": clause_tokens,
+            "ends_with_ws": ends_with_ws,
+            "depth": depth,
+            "typed": typed,
+        };
+    }
+
+    private static int skipSpacesOffset(string text, int offset) {
+        int len = text.length();
+        while (offset < len) {
+            string ch = text.substr(offset, 1);
+            if (ch != " " && ch != "\t" && ch != "\r" && ch != "\n") {
+                break;
+            }
+            ++offset;
+        }
+        return offset;
+    }
+
+    #! Slices the active comma-separated item from the current clause body
+    private static string sliceCurrentOutputItem(string prefix, int clause_body_start) {
+        string body = prefix.substr(clause_body_start);
+        int depth = 0;
+        bool in_sq = False;
+        bool in_dq = False;
+        bool esc = False;
+        int last_comma = -1;
+        int blen = body.length();
+        for (int i = 0; i < blen; ++i) {
+            string ch = body.substr(i, 1);
+            if (esc) {
+                esc = False;
+                continue;
+            }
+            if ((in_sq || in_dq) && ch == "\\") {
+                esc = True;
+                continue;
+            }
+            if (in_dq) {
+                if (ch == "\"") {
+                    in_dq = False;
+                }
+                continue;
+            }
+            if (in_sq) {
+                if (ch == "'") {
+                    in_sq = False;
+                }
+                continue;
+            }
+            if (ch == "\"") {
+                in_dq = True;
+            } else if (ch == "'") {
+                in_sq = True;
+            } else if (ch == "(" || ch == "[" || ch == "{") {
+                ++depth;
+            } else if (ch == ")" || ch == "]" || ch == "}") {
+                if (depth > 0) {
+                    --depth;
+                }
+            } else if (ch == "," && depth == 0) {
+                last_comma = i;
+            }
+        }
+        return last_comma >= 0 ? body.substr(skipSpacesOffset(body, last_comma + 1)) : body;
+    }
+
+    #! Returns True if the current expression in a clause can end before a following clause keyword
+    private static bool canEndQueryExpression(list<hash<DpqlTokenInfo>> ctoks, bool ends_with_ws) {
+        int check_idx = ends_with_ws ? ctoks.size() - 1 : ctoks.size() - 2;
+        if (check_idx < 0) {
+            return False;
+        }
+        int t = ctoks[check_idx].type;
+        return t == DPQL_TOK_FIELD || t == DPQL_TOK_STRING || t == DPQL_TOK_NUMBER || t == DPQL_TOK_BOOLEAN
+            || t == DPQL_TOK_NULL || t == DPQL_TOK_DATE || t == DPQL_TOK_BINARY || t == DPQL_TOK_LIST
+            || t == DPQL_TOK_HASH || t == DPQL_TOK_REGEX || t == DPQL_TOK_TEMPLATE
+            || t == DPQL_TOK_RPAREN || t == DPQL_TOK_RBRACKET || t == DPQL_TOK_RBRACE;
+    }
+
+    #! Analyzes token state of the current comma-separated item inside \c output
+    private static hash<auto> analyzeCurrentOutputItem(list<hash<DpqlTokenInfo>> ctoks, bool ends_with_ws) {
+        bool has_comma = False;
+        int item_start = 0;
+        int depth = 0;
+        for (int i = 0; i < ctoks.size(); ++i) {
+            int t = ctoks[i].type;
+            if (t == DPQL_TOK_LPAREN || t == DPQL_TOK_LBRACKET || t == DPQL_TOK_LBRACE) {
+                ++depth;
+            } else if (t == DPQL_TOK_RPAREN || t == DPQL_TOK_RBRACKET || t == DPQL_TOK_RBRACE) {
+                if (depth > 0) {
+                    --depth;
+                }
+            } else if (t == DPQL_TOK_COMMA && depth == 0) {
+                has_comma = True;
+                item_start = i + 1;
+            }
+        }
+        list<hash<DpqlTokenInfo>> itoks = item_start < ctoks.size() ? ctoks[item_start..] : ();
+        bool is_wildcard = !has_comma && itoks && itoks[0].type == DPQL_TOK_OP_MULTIPLY;
+        bool has_as = False;
+        bool after_as = False;
+        depth = 0;
+        for (int i = 0; i < itoks.size(); ++i) {
+            int t = itoks[i].type;
+            if (t == DPQL_TOK_LPAREN || t == DPQL_TOK_LBRACKET || t == DPQL_TOK_LBRACE) {
+                ++depth;
+            } else if (t == DPQL_TOK_RPAREN || t == DPQL_TOK_RBRACKET || t == DPQL_TOK_RBRACE) {
+                if (depth > 0) {
+                    --depth;
+                }
+            } else if (depth == 0 && t == DPQL_TOK_IDENTIFIER && itoks[i].value.lwr() == "as") {
+                has_as = True;
+                if (i == itoks.size() - 1 || (!ends_with_ws && i == itoks.size() - 2)) {
+                    after_as = True;
+                }
+            }
+        }
+        bool at_item_start = !itoks || (!ends_with_ws && itoks.size() == 1);
+        return {
+            "has_comma": has_comma,
+            "is_wildcard": is_wildcard,
+            "has_as": has_as,
+            "after_as": after_as,
+            "at_item_start": at_item_start,
+        };
+    }
+
+    #! Analyzes token state of the current item inside \c order \c by
+    private static hash<auto> analyzeCurrentOrderItem(list<hash<DpqlTokenInfo>> ctoks, bool ends_with_ws) {
+        int item_start = 0;
+        for (int i = 0; i < ctoks.size(); ++i) {
+            if (ctoks[i].type == DPQL_TOK_COMMA) {
+                item_start = i + 1;
+            }
+        }
+        list<hash<DpqlTokenInfo>> itoks = item_start < ctoks.size() ? ctoks[item_start..] : ();
+        if (!itoks || (!ends_with_ws && itoks.size() == 1)) {
+            return {"at_name": True, "after_name": False};
+        }
+        if ((ends_with_ws && itoks.size() == 1) || (!ends_with_ws && itoks.size() == 2)) {
+            return {"at_name": False, "after_name": True};
+        }
+        return {"at_name": False, "after_name": False};
+    }
+
+    #! Parses the query prefix before \c having / \c order \c by to recover explicit output definitions
+    private *hash<DataProviderQuery> tryParseQueryPrefix(string text) {
+        # Strip trailing incomplete having / order by / limit / offset clauses to parse output + group by cleanly
+        DpqlParser parser(expressions ?? DataProviderGenericExpressions);
+        hash<DpqlQueryParseResult> res = parser.parseQueryWithInfo(text);
+        if (res.success && exists res.query) {
+            return res.query;
+        }
+        # Fall back to trimming at the last clause keyword (having / order by / limit / offset)
+        foreach string cut_re in (("\\border\\s+by\\b", "\\bhaving\\b", "\\blimit\\b", "\\boffset\\b")) {
+            *list<string> parts = regex_extract(text, "(?is)^(.*?)" + cut_re);
+            if (parts && parts[0].val()) {
+                res = parser.parseQueryWithInfo(parts[0]);
+                if (res.success && exists res.query) {
+                    return res.query;
+                }
+            }
+        }
+        return NOTHING;
+    }
+
+    #! Builds the allowed grouped-output field map for \c having completion
+    private hash<string, AbstractDataField> extractHavingFields(string text,
+            hash<string, AbstractDataField> source_fields) {
+        hash<string, AbstractDataField> rv = {};
+        *hash<DataProviderQuery> q = tryParseQueryPrefix(text);
+        if (!q || !q.output) {
+            return rv;
+        }
+        hash<string, bool> group_fields = {};
+        if (q.group_by) {
+            foreach hash<DataProviderFieldReference> gf in (q.group_by) {
+                group_fields{gf.field} = True;
+            }
+        }
+        foreach hash<DataProviderQueryOutput> o in (q.output) {
+            if (exists o.aggregate) {
+                AbstractDataProviderType agg_type = AbstractDataProviderType::get(
+                    (o.aggregate == DataProviderAggregate::Count
+                        || o.aggregate == DataProviderAggregate::CountValues
+                        || o.aggregate == DataProviderAggregate::CountDistinct)
+                    ? IntType
+                    : ((o.aggregate == DataProviderAggregate::Sum || o.aggregate == DataProviderAggregate::Avg)
+                        ? NumberOrNothingType
+                        : AutoType));
+                rv{o.name} = new QoreDataField(o.name, sprintf("Aggregate output (%s)", o.aggregate), agg_type);
+            } else if (o.expression instanceof hash<DataProviderFieldReference>) {
+                string fname = cast<hash<DataProviderFieldReference>>(o.expression).field;
+                if (group_fields{fname}) {
+                    AbstractDataProviderType ftype = source_fields{fname}
+                        ? source_fields{fname}.getType()
+                        : AbstractDataProviderType::get(AutoType);
+                    rv{o.name} = new QoreDataField(o.name, sprintf("Group key (%s)", fname), ftype);
+                }
+            }
+        }
+        return rv;
+    }
+
+    #! Returns explicit output field names from \a text, or @ref nothing for wildcard \c output \c *
+    private *list<string> extractExplicitOutputNames(string text) {
+        *hash<DataProviderQuery> q = tryParseQueryPrefix(text);
+        if (!q || !exists q.output) {
+            return NOTHING;
+        }
+        return map $1.name, q.output;
+    }
+
+    #! Creates query keyword completion items filtered by \a typed_lwr
+    private static list<hash<DpqlCompletionItem>> makeQueryKeywordItems(list<string> keywords, string typed_lwr,
+            int priority = 25) {
+        list<hash<DpqlCompletionItem>> rv = ();
+        foreach string kw in (keywords) {
+            if (!typed_lwr.val() || kw.find(typed_lwr) == 0) {
+                push rv, <DpqlCompletionItem>{
+                    "label": kw,
+                    "kind": "keyword",
+                    "insert_text": kw + " ",
+                    "detail": "Query clause",
+                    "sort_priority": priority,
+                };
+            }
+        }
+        return rv;
+    }
+
+    #! Creates completion items for the 7 DPQL query aggregates
+    private static list<hash<DpqlCompletionItem>> makeQueryAggregateItems(string typed_lwr) {
+        list<hash<DpqlCompletionItem>> rv = ();
+        foreach hash<auto> spec in (QueryAggregateSpecs) {
+            if (!typed_lwr.val() || spec.name.find(typed_lwr) == 0) {
+                push rv, <DpqlCompletionItem>{
+                    "label": spec.label,
+                    "kind": "function",
+                    "insert_text": spec.insert_text,
+                    "snippet_text": spec.snippet_text,
+                    "detail": spec.detail,
+                    "documentation": spec.documentation,
+                    "sort_priority": 18,
+                };
+            }
+        }
+        return rv;
+    }
+
+    #! Creates source field completion items for \c group \c by or wildcard \c order \c by
+    private static list<hash<DpqlCompletionItem>> makeQueryFieldItems(hash<string, AbstractDataField> fields,
+            string typed, bool include_at = True, bool bare_format = False) {
+        string filter_lwr = typed.val() && typed[0] == "@" ? typed.substr(1).lwr() : typed.lwr();
+        list<hash<DpqlCompletionItem>> rv = ();
+        foreach hash<auto> pair in (fields.pairIterator()) {
+            string fname = pair.key;
+            if (!filter_lwr.val() || fname.lwr().find(filter_lwr) == 0) {
+                string ins;
+                if (bare_format) {
+                    ins = DpqlSerializer::formatQueryName(fname);
+                } else if (include_at) {
+                    ins = DpqlSerializer::fieldReferenceForKey(fname);
+                } else {
+                    ins = DpqlSerializer::fieldReferenceForKey(fname).substr(1);
+                }
+                push rv, <DpqlCompletionItem>{
+                    "label": fname,
+                    "kind": "field",
+                    "insert_text": ins,
+                    "detail": pair.value.getType().getName(),
+                    "documentation": pair.value.getDescription(),
+                    "sort_priority": 15,
+                };
+            }
+        }
+        return rv;
+    }
+
+    private static list<hash<DpqlCompletionItem>> dedupQueryCompletions(list<hash<DpqlCompletionItem>> items) {
+        hash<string, bool> seen = {};
+        list<hash<DpqlCompletionItem>> rv = ();
+        foreach hash<DpqlCompletionItem> item in (items) {
+            string key = item.kind + ":" + item.label;
+            if (!seen{key}) {
+                seen{key} = True;
+                push rv, item;
+            }
+        }
+        return rv;
+    }
+
+    private static list<hash<DpqlCompletionItem>> sortQueryCompletions(list<hash<DpqlCompletionItem>> items) {
+        return sort(items, int sub (hash<DpqlCompletionItem> a, hash<DpqlCompletionItem> b) {
+            if (a.sort_priority != b.sort_priority) {
+                return a.sort_priority <=> b.sort_priority;
+            }
+            return a.label <=> b.label;
+        });
     }
 }
 

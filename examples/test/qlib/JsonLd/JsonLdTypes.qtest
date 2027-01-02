@@ -1,6 +1,8 @@
 #!/usr/bin/env qore
 # -*- mode: qore; indent-tabs-mode: nil -*-
 
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
 %modern
 
 %prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
@@ -11,6 +13,9 @@
 
 class JsonLdTypesTest inherits QUnit::Test {
     constructor() : QUnit::Test("JsonLdTypes test", "1.0") {
+        addTestCase("CESU-8 in keys and nested values", \surrogatePairsTest());
+        addTestCase("IRI components and paths", \iriPartsTest());
+        addTestCase("simple graphs and IRI categories", \graphShapeTest());
         addTestCase("keyword constants test", \keywordConstantsTest());
         addTestCase("keyword lookup test", \keywordLookupTest());
         addTestCase("content type constants test", \contentTypeConstantsTest());
@@ -42,6 +47,70 @@ class JsonLdTypesTest inherits QUnit::Test {
         addTestCase("rdf hashdecl test", \rdfHashdeclTest());
         addTestCase("valid container constants test", \validContainerConstantsTest());
         set_return_value(main());
+    }
+
+    private surrogatePairsTest() {
+        # U+1F600 as two CESU-8 encoded UTF-16 code units, D83D and DE00
+        string pair = <eda0bdedb880>.toString("utf-8");
+        string prefix = strmul("猫", 4096);
+        string fixed = fixSurrogatePairsInString(prefix + pair + pair + "é");
+        assertEq(NT_STRING, fixed.typeCode());
+        assertEq(prefix + "😀😀é", fixed);
+        assertEq("", fixSurrogatePairsInString(""));
+        hash<auto> input = {};
+        input{pair} = ({"name": pair}, -2, "한글");
+        hash<auto> result = fixSurrogatePairs(input);
+        assertEq(NT_HASH, result.typeCode());
+        assertEq(NT_LIST, result{"😀"}.typeCode());
+        assertEq("😀", result{"😀"}[0].name);
+        assertEq(-2, result{"😀"}[1]);
+        assertEq("한글", result{"😀"}[2]);
+        assertNothing(fixSurrogatePairs(NOTHING));
+    }
+
+    private iriPartsTest() {
+        hash<auto> parts = parseIriComponents("https://example.org/δοκιμή?q=é#猫");
+        assertEq(NT_HASH, parts.typeCode());
+        assertEq("https", parts.protocol);
+        assertEq("example.org", parts.host);
+        assertEq("/δοκιμή", parts.path);
+        assertEq("q=é", parts.query);
+        assertEq("猫", parts.fragment);
+        assertEq("", parseIriComponents("").path);
+        hash<auto> urn = parseIriComponents("urn:example:α");
+        assertEq("example:α", urn.path);
+        assertNothing(urn.host);
+        assertNothing(urn.query);
+        assertNothing(urn.fragment);
+        string iri = recomposeIri("urn", NOTHING, "example:α", NOTHING, NOTHING);
+        assertEq(NT_STRING, iri.typeCode());
+        assertEq("urn:example:α", iri);
+        assertEq("file:///a?#", recomposeIri("file", "", "/a", "", ""));
+        assertEq("https://example.org/猫?q=é#α", recomposeIri("https", "example.org", "/猫", "q=é", "α"));
+
+        string tail = strmul("λ", 4096);
+        string path = removeDotSegmentsPath("/a/b/c/./../../" + tail);
+        assertEq(NT_STRING, path.typeCode());
+        assertEq("/a/" + tail, path);
+        assertEq("", removeDotSegmentsPath(""));
+        assertEq("/g", removeDotSegmentsPath("/../../g"));
+        assertEq("mid/6", removeDotSegmentsPath("mid/content=5/../6"));
+        assertEq("/a/", removeDotSegmentsPath("/a/b/.."));
+        assertEq("/%2e/...", removeDotSegmentsPath("/%2e/./..."));
+    }
+
+    private graphShapeTest() {
+        assertEq(NT_BOOLEAN, isSimpleGraphObject({"@graph": ()}).typeCode());
+        assertTrue(isSimpleGraphObject({"@graph": (), "@index": "α", "@id": "urn:example:g"}));
+        assertFalse(isSimpleGraphObject({"@graph": (), "extra": False}));
+        assertFalse(isSimpleGraphObject({"@index": "α"}));
+        assertFalse(isSimpleGraphObject(NOTHING));
+        assertFalse(isSimpleGraphObject(-1));
+        assertEq(NT_BOOLEAN, isWellFormedIri("").typeCode());
+        assertTrue(isWellFormedIri("urn:example:α"));
+        assertTrue(isWellFormedIri("_:b0"));
+        assertFalse(isWellFormedIri(""));
+        assertFalse(isWellFormedIri("../relative"));
     }
 
     private keywordConstantsTest() {

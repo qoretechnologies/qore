@@ -13,7 +13,7 @@ AvroSchema s('"string"');
 AvroSchema b('"bytes"');
 AvroSchema d('"double"');
 
-printf("%y\n", i.encode(64));           # <8001>: zigzag varint
+printf("%s\n", i.encode(64).toHex());  # 8001 (zigzag varint)
 printf("%y\n", s.decode(s.encode("hello")));
 printf("%y\n", b.decode(b.encode(<cafe>)));
 printf("%y\n", d.decode(d.encode(1.5)));
@@ -50,7 +50,7 @@ hash<auto> p = schema.decode(data);
 
     @code{.py}
 AvroSchema nullable(("null", "string"));
-printf("%y\n", nullable.decode(nullable.encode(NOTHING)));    # NOTHING
+printf("%y\n", nullable.decode(nullable.encode(NOTHING)));    # null (NOTHING)
 printf("%y\n", nullable.decode(nullable.encode("present")));  # "present"
     @endcode
 
@@ -212,7 +212,7 @@ printf("%d objects\n", count);
     @code{.py}
 hash<string, AvroSchema> cache;
 
-AvroSchema intern(string schema_json) {
+AvroSchema sub intern(string schema_json) {
     AvroSchema schema(schema_json);
     string key = schema.getFingerprint().toString();
     if (!cache{key}) {

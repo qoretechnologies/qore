@@ -1142,7 +1142,7 @@ function(QORE_QCC_COMPILE_OBJECTS _out_var)
     endif ()
 
     set(_qore_qcc_single_script "${_QORE_QCO_SCRIPT_DIR}/qcc-single.sh")
-    set(_qore_qcc_single_cmd "#!/bin/sh\nset -e\nsrc=$1\nout=$2\npreload_dir=$3\nif [ -z \"$preload_dir\" ]; then\n    preload_dir='${_QORE_QCO_OUTPUT_DIR}'\nfi\nextra_parse_define_file=\${QORE_QCC_SOURCE_PARSE_DEFINE_FILE:-\${QORUS_QO_SOURCE_PARSE_DEFINE_FILE:-}}\nmanifest_input_file=\${QORE_QCC_SOURCE_MANIFEST_INPUT_FILE:-\${QORUS_QO_SOURCE_MANIFEST_INPUT_FILE:-}}\nset --\nif [ -n \"$extra_parse_define_file\" ] && [ -f \"$extra_parse_define_file\" ]; then\n    set -- \"$@\" \"--manifest-input=$extra_parse_define_file\"\n    while IFS= read -r def; do\n        [ -n \"$def\" ] || continue\n        set -- \"$@\" \"--define=$def\"\n    done < \"$extra_parse_define_file\"\nfi\nif [ -n \"$manifest_input_file\" ] && [ -f \"$manifest_input_file\" ]; then\n    while IFS= read -r dep; do\n        [ -n \"$dep\" ] || continue\n        set -- \"$@\" \"--manifest-input=$dep\"\n    done < \"$manifest_input_file\"\nfi\nQORE_INCLUDE_DIR='${_QORE_QCO_INCLUDE_DIR}' QORE_MODULE_DIR='${_QORE_QCO_MODULE_DIR}' '${_qore_qcc_command}'")
+    set(_qore_qcc_single_cmd "#!/bin/sh\nset -e\nsrc=$1\nout=$2\npreload_dir=$3\nif [ -z \"$preload_dir\" ]; then\n    preload_dir='${_QORE_QCO_OUTPUT_DIR}'\nfi\nextra_parse_define_file=\${QORE_QCC_SOURCE_PARSE_DEFINE_FILE:-}\nmanifest_input_file=\${QORE_QCC_SOURCE_MANIFEST_INPUT_FILE:-}\nset --\nif [ -n \"$extra_parse_define_file\" ] && [ -f \"$extra_parse_define_file\" ]; then\n    set -- \"$@\" \"--manifest-input=$extra_parse_define_file\"\n    while IFS= read -r def; do\n        [ -n \"$def\" ] || continue\n        set -- \"$@\" \"--define=$def\"\n    done < \"$extra_parse_define_file\"\nfi\nif [ -n \"$manifest_input_file\" ] && [ -f \"$manifest_input_file\" ]; then\n    while IFS= read -r dep; do\n        [ -n \"$dep\" ] || continue\n        set -- \"$@\" \"--manifest-input=$dep\"\n    done < \"$manifest_input_file\"\nfi\nQORE_INCLUDE_DIR='${_QORE_QCO_INCLUDE_DIR}' QORE_MODULE_DIR='${_QORE_QCO_MODULE_DIR}' '${_qore_qcc_command}'")
     foreach(_qore_qcc_arg
             ${_qore_qcc_warning_flags}
             ${_qore_qcc_stub_flags}
@@ -2457,6 +2457,13 @@ function(QORE_CONFIGURE_MODULE_DOXYGEN _template _output)
         endif()
     endif()
     _qore_doxygen_dot_batch(QORE_DOXYGEN_DOT_BATCH)
+    # the version shown on each page: modules set VERSION_MAJOR, VERSION_MINOR and VERSION_PATCH, or only the version of
+    # project()
+    if("${VERSION_MAJOR}" STREQUAL "")
+        set(QORE_MODULE_DOXYGEN_VERSION "${PROJECT_VERSION}")
+    else()
+        set(QORE_MODULE_DOXYGEN_VERSION "${VERSION_MAJOR}.${VERSION_MINOR}.${VERSION_PATCH}")
+    endif()
     # Resolve relative output paths as configure_file does, also for the file operations below.
     get_filename_component(_output "${_output}" ABSOLUTE BASE_DIR "${CMAKE_CURRENT_BINARY_DIR}")
     configure_file("${_template}" "${_output}" @ONLY)
@@ -3489,6 +3496,29 @@ MACRO (QORE_USER_MODULE_AOT_RULES _name _is_dir _source_root)
     # The names that these assign are part of the module's key in the qmod build cache, as are the files of the
     # dependencies (absolute paths; a relative entry is a target, which orders the build only).
     set(_qmod_compile_env ${QORE_QM_METADATA_ENV} ${QORE_QMOD_COMPILE_ENV} ${QORE_QMOD_COMPILE_ENV_${_name}})
+    # Report the primary external module in its compile rule. The separate variant rules intentionally omit modules.
+    set(_qmod_report_command "")
+    if (_qore_report_external_qmod)
+        set(_qmod_report_script "${CMAKE_CURRENT_BINARY_DIR}/CMakeFiles/qore-report-optional.cmake")
+        file(WRITE "${_qmod_report_script}" [=[
+execute_process(COMMAND "${qcc}" --dump-info "${output}" RESULT_VARIABLE rc OUTPUT_VARIABLE info ERROR_QUIET)
+if (NOT rc EQUAL 0)
+    return()
+endif()
+# Each missing request occupies one indented line and may include a version constraint.
+string(REPLACE "\r\n" "\n" info "${info}")
+if (info MATCHES "(^|\n)    unavailable optional modules: [1-9][0-9]*\n      ([^\n]+(\n      [^\n]+)*)")
+    string(REPLACE "\n      " ", " requests "${CMAKE_MATCH_2}")
+    get_filename_component(name "${output}" NAME)
+    message(STATUS "${name} was compiled without these optional modules: ${requests}. "
+        "Where a missing module is available, Qore loads the source instead. "
+        "Install the missing modules before building to avoid this fallback.")
+endif()
+]=])
+        set(_qmod_report_command COMMAND ${CMAKE_COMMAND} -E env ${_qmod_compile_env}
+            ${CMAKE_COMMAND} "-Dqcc=${_qore_qcc_command}"
+            "-Doutput=${_qmod_out}" -P "${_qmod_report_script}")
+    endif()
     set(_qmod_compile_depends ${QORE_QMOD_COMPILE_DEPENDS} ${QORE_QMOD_COMPILE_DEPENDS_${_name}})
     set(_qmod_compile_env_names "")
     _QORE_QMOD_COMPILE_ENV_NAMES(QORE_QMOD_COMPILE_ENV _qmod_compile_env_names)
@@ -3613,6 +3643,10 @@ MACRO (QORE_USER_MODULE_AOT_RULES _name _is_dir _source_root)
     if (QORE_QMOD_DEBUGGING)
         list(APPEND _qmod_opt_flags "-g")
     endif()
+    # extra qcc flags (e.g. -w unassigned-variable for Qore's own qlib; not set by external module repos or Qorus)
+    if (QORE_QMOD_EXTRA_FLAGS)
+        list(APPEND _qmod_opt_flags ${QORE_QMOD_EXTRA_FLAGS})
+    endif()
     # A new search order can select a different module with the same API and an older timestamp.
     set(_qmod_probe_dep ${QORE_EXTERNAL_MODULE_DIRS_FILE})
     # a change of the debugging choice compiles the qmods again also in a Makefile build, whose rules do not depend on
@@ -3714,6 +3748,7 @@ MACRO (QORE_USER_MODULE_AOT_RULES _name _is_dir _source_root)
             COMMAND ${CMAKE_COMMAND} -E env ${_qmod_compile_env}
                 ${_qmod_cache_launcher} ${_qore_qcc_command} ${_qmod_opt_flags} -m ${_source_root}
                 --depfile=${_qmod_dep} --depfile-module-deps=source -o ${_qmod_out}
+            ${_qmod_report_command}
             DEPENDS ${ARGN} ${_qmod_jar_srcs} ${QCC_FORMAT_STAMP} ${_qmod_probe_dep} ${_qmod_optional_stamp}
                 ${_qmod_sources_stamp} ${_qmod_compile_depends}
             DEPFILE ${_qmod_dep}
@@ -3781,6 +3816,7 @@ MACRO (QORE_USER_MODULE_AOT_RULES _name _is_dir _source_root)
             COMMAND ${CMAKE_COMMAND} -E env ${_qmod_compile_env}
                 ${_qmod_cache_launcher} ${_qore_qcc_command} ${_qmod_opt_flags} -m ${_source_root}
                 --depfile=${_qmod_dep} --depfile-module-deps=source -o ${_qmod_out}
+            ${_qmod_report_command}
             DEPENDS ${ARGN} ${QCC_FORMAT_STAMP} ${_qmod_probe_dep} ${_qmod_optional_stamp} ${_qmod_sources_stamp}
                 ${_qmod_compile_depends}
             DEPFILE ${_qmod_dep}
@@ -5181,6 +5217,7 @@ MACRO (QORE_EXTERNAL_USER_MODULE _module_file _mod_deps)
     # AOT: build a .qmod alongside the .qm source when enabled
     QORE_USER_MODULE_AOT_ENABLED(_qore_user_module_aot)
     if (_qore_user_module_aot)
+        set(_qore_report_external_qmod TRUE)
         if (IS_DIRECTORY ${CMAKE_SOURCE_DIR}/qlib/${f})
             QORE_USER_MODULE_AOT_RULES(${f} 1
                 ${CMAKE_SOURCE_DIR}/qlib/${f} ${_mod_targets})
@@ -5188,6 +5225,7 @@ MACRO (QORE_EXTERNAL_USER_MODULE _module_file _mod_deps)
             QORE_USER_MODULE_AOT_RULES(${f} 0
                 ${CMAKE_SOURCE_DIR}/${_module_file} ${_mod_targets})
         endif()
+        unset(_qore_report_external_qmod)
         foreach(_dep ${_mod_deps})
             get_filename_component(_dep_name ${_dep} NAME_WE)
             if (TARGET ${_dep_name})

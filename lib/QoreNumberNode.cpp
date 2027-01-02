@@ -31,6 +31,7 @@
 
 #include <qore/Qore.h>
 #include "qore/intern/ql_math.h"
+#include "qore/intern/QoreSandboxMemory.h"
 #include "qore/intern/qore_string_private.h"
 #include "qore/intern/qore_number_private.h"
 #include "qore/intern/QoreFormatBounds.h"
@@ -324,12 +325,37 @@ int qore_number_private::getDecimalString(QoreString& str, int precision, int sc
     return 0;
 }
 
+size_t qore_number_private::getStringSize(int base) const {
+    if (zero() || !number()) {
+        return 0;
+    }
+    // the number has as many bits before the decimal point, or zero bits after it, as its binary exponent says
+    double exp = std::fabs(static_cast<double>(mpfr_get_exp(num)));
+    double digits = (exp + static_cast<double>(mpfr_get_prec(num))) / std::log2(static_cast<double>(base));
+    return digits >= static_cast<double>(SIZE_MAX / 2) ? SIZE_MAX : static_cast<size_t>(digits) + 4;
+}
+
+int qore_number_private::checkStringSize(int base, ExceptionSink* xsink) const {
+    return qore_sb_check_large_alloc(getStringSize(base), xsink, "number to string conversion");
+}
+
 void qore_number_private::getAsString(QoreString& str, bool round, int base,
         qore_number_rounding_info_t* rounding) const {
     // first check for zero
     if (zero()) {
         str.concat("0");
         return;
+    }
+
+    // a number with a large exponent has as many digits: where there is no exception sink, one that does not fit within
+    // the sandbox memory limit is given in scientific notation, which has the same value; not a small one, which
+    // checkStringSize() allows as well
+    if (base == 10 && number()) {
+        const size_t size = getStringSize(base);
+        if (size > QORE_SANDBOX_UNCHECKED_BYTES && size > qore_sb_available()) {
+            getScientificString(str, round);
+            return;
+        }
     }
 
     mpfr_exp_t exp;
@@ -1268,6 +1294,17 @@ int qore_number_private::formatNumberStringIntern(QoreString& num, int prec, con
         const QoreString& tsep, ExceptionSink* xsink) {
     //printd(5, "qore_number_private::formatNumberStringIntern() num: '%s' prec: %d dsep: '%s' tsep: '%s'\n",
     //  num.c_str(), prec, dsep.c_str(), tsep.c_str());
+
+    // the digits and separators to be added are checked against the sandbox memory limit first
+    {
+        size_t extra = qore_sb_mul(num.size() / 3, tsep.size());
+        if (prec > 0) {
+            extra = qore_sb_add(extra, static_cast<size_t>(prec));
+        }
+        if (qore_sb_check_large_alloc(qore_sb_add(extra, dsep.size()), xsink, "number formatting")) {
+            return -1;
+        }
+    }
     // non-zero flag: if any digits are non-zero
     bool nonzero = false;
 
@@ -1515,6 +1552,9 @@ int QoreNumberNode::getAsString(QoreString& str, int foff, ExceptionSink* xsink)
             return 0;
         }
     }
+    if (xsink && priv->checkStringSize(10, xsink)) {
+        return -1;
+    }
     getStringRepresentation(str);
     return 0;
 }
@@ -1527,6 +1567,10 @@ QoreString *QoreNumberNode::getAsString(bool& del, int foff, ExceptionSink* xsin
             del = true;
             return rv.release();
         }
+    }
+    if (xsink && priv->checkStringSize(10, xsink)) {
+        del = false;
+        return nullptr;
     }
     return getStringRepresentation(del);
 }

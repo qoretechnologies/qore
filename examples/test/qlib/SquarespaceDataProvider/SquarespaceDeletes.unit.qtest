@@ -1,0 +1,127 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# test-platform: macos - connections to a loopback test server
+
+/*  SquarespaceDeletes.unit.qtest Copyright 2026 Qore Technologies, s.r.o.
+
+    Permission is hereby granted, free of charge, to any person obtaining a
+    copy of this software and associated documentation files (the "Software"),
+    to deal in the Software without restriction, including without limitation
+    the rights to use, copy, modify, merge, publish, distribute, sublicense,
+    and/or sell copies of the Software, and to permit persons to whom the
+    Software is furnished to do so, subject to the following conditions:
+
+    The above copyright notice and this permission notice shall be included in
+    all copies or substantial portions of the Software.
+
+    THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+    IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+    FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+    AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+    LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING
+    FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
+    DEALINGS IN THE SOFTWARE.
+*/
+
+%modern
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires ../../TestConnectionCount.qm
+%requires QUnit
+%requires HttpServerUtil
+%requires HttpServer
+%requires Logger
+%requires DataProvider
+%requires json
+%requires SquarespaceRestClient
+%requires SquarespaceDataProvider
+
+%exec-class SquarespaceDeletes
+
+class DeleteServer inherits AbstractHttpRequestHandler {
+    public {
+        list<hash<auto>> requests = ();
+        int status = 204;
+    }
+
+    hash<HttpResponseInfo> handleRequest(hash<auto> cx, hash<auto> hdr, *data body) {
+        if (TestConnectionCount::foreignTcpRequest(cx)) {
+            return <HttpResponseInfo>{"code": 404};
+        }
+        # hdr.path includes the query string.
+        requests += {"method": hdr.method, "path": hdr.path, "bytes": body ? body.size() : 0};
+        if (hdr.authorization != "Bearer test" || !trim(hdr."user-agent" ?? "").val()) {
+            return <HttpResponseInfo>{"code": 400};
+        }
+        if (status != 204) {
+            return <HttpResponseInfo>{"code": status,
+                "hdr": {"Content-Type": "application/json", "Retry-After": "1"},
+                "body": make_json({"message": "product child error"})};
+        }
+        return <HttpResponseInfo>{"code": 204, "hdr": {}};
+    }
+}
+
+class SquarespaceDeletes inherits QUnit::Test {
+    constructor() : Test("Squarespace product deletions", "1.0", \ARGV) {
+        addTestCase("delete product images and variants", \deletions());
+        set_return_value(main());
+    }
+
+    # https://developers.squarespace.com/commerce-apis/v2/products
+    private deletions() {
+        HttpServer server(<HttpServerOptionInfo>{"logger": new Logger("server", LoggerLevel::getLevelError())});
+        on_exit server.stop();
+        int port = server.addListener(<HttpListenerOptionInfo>{"node": "127.0.0.1", "service": 0}).port;
+        DeleteServer handler();
+        server.setDefaultHandler("products", handler);
+        SquarespaceRestClient::SquarespaceRestClientIo rest({"url": "http://127.0.0.1:" + port, "token": "test"});
+        foreach hash<auto> row in (
+            {"op": new SquarespaceDeleteProductImageDataProvider(rest), "field": "image_id",
+                "path": "v2/commerce/products/prod-1/images/", "id": "image-2"},
+            {"op": new SquarespaceDeleteProductVariantDataProvider(rest), "field": "variant_id",
+                "path": "v2/commerce/products/prod-1/variants/", "id": "variant-3"},
+        ) {
+            AbstractDataProvider op = row.op;
+            hash<auto> req = {"product_id": "prod-1", row.field: row.id};
+            handler.requests = ();
+            assertThrows("REQUEST-OPTION-ERROR", sub () { op.doRequest(req, {"unknown_option": True}); });
+            assertEq((), handler.requests, row.field);
+            assertThrows("INVALID-REQUEST", "product_id", sub () { op.doRequest({}); });
+            assertThrows("INVALID-REQUEST", row.field, sub () { op.doRequest({"product_id": "prod-1"}); });
+            assertEq((), handler.requests, row.field);
+            foreach string bad in ("", " ", ".", "..", "a/b", "a?b", "a#b", "a%2Fb") {
+                assertThrows("INVALID-REQUEST", sub () { op.doRequest(req + {"product_id": bad}); });
+                assertThrows("INVALID-REQUEST", sub () { op.doRequest(req + {row.field: bad}); });
+            }
+            assertEq((), handler.requests);
+            handler.status = 204;
+            # A normal identifier and a single-character identifier. A 204 has no payload.
+            foreach string id in (row.id, "0") {
+                req{row.field} = id;
+                handler.requests = ();
+                auto result = op.doRequest(req);
+                assertEq({}, result, row.field);
+                assertEq({}, op.getResponseType().acceptsValue(result), row.field);
+                assertEq(({"method": "DELETE", "path": row.path + id, "bytes": 0},), handler.requests);
+            }
+            req{row.field} = "missing";
+            foreach int code in (row.field == "variant_id" ? (404, 405, 409, 429) : (404,)) {
+                handler.requests = ();
+                handler.status = code;
+                try {
+                    op.doRequest(req);
+                    fail("Expected an HTTP error");
+                } catch (hash<ExceptionInfo> ex) {
+                    assertEq("REST-RESPONSE-ERROR", ex.err);
+                    assertEq(code, ex.arg.status_code);
+                    assertEq("product child error", ex.arg.body.message);
+                }
+                assertEq(code == 429 ? 4 : 1, handler.requests.size());
+                foreach hash<auto> sent in (handler.requests) {
+                    assertEq({"method": "DELETE", "path": row.path + "missing", "bytes": 0}, sent);
+                }
+            }
+        }
+    }
+}

@@ -2002,7 +2002,9 @@ public class AbstractLlmProvider {
     }
 
     #! Resolves whether hidden reasoning should be disabled for a single call
-    /** @return @ref True to disable, @ref False to force it on where the
+    /** @param opts the options of the current request
+
+        @return @ref True to disable, @ref False to force it on where the
         provider supports that, or @ref NOTHING when the caller expressed no
         preference and the model's own default should apply */
     *bool getRequestDisableReasoning(*hash<LlmRequestOptions> opts) {

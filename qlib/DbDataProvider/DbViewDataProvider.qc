@@ -333,6 +333,7 @@ public class DbMaterializedViewDataProvider inherits DbViewDataProvider {
     /** @param db the database
         @param table the SqlUtil table object for the materialized view, used for reading only
         @param logger an optional logger
+        @param name the materialized view name in the database, defaulting to the name of \a table
     */
     constructor(AbstractDatabase db, AbstractTable table, *LoggerInterface logger, *string name)
             : DbViewDataProvider(db, table, logger, name) {

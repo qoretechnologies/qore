@@ -40,7 +40,7 @@
 # enable all warnings
 
 module PgsqlSqlUtilBase {
-    version = "1.39";
+    version = "1.39.1";
     desc = "base user module for working with PostgreSQL SQL data";
     author = "David Nichols <david@qore.org>";
     url = "http://qore.org";
@@ -183,6 +183,9 @@ module PgsqlSqlUtilBase {
     @par Example
     Enforce one active fulfillment per customer while covering the status lookup:
     @code{.py}
+%requires SqlUtil
+
+AbstractTable table;
 table.addIndex("uk_active_fulfillment", True, ("customer_id",), {
     "where": "status NOT IN ('completed', 'cancelled')",
     "include": ("status",),
@@ -6537,13 +6540,11 @@ public class PgsqlDatabase inherits SqlUtil::AbstractDatabase {
         # fix return type
         *string rt = (row.hdr =~ x/returns (.*)/i)[0];
         if (rt) {
-            string ort;
             # replace verbose type names with short type names
             foreach hash<auto> h in (PgsqlTable::PgsqlNameMap.pairIterator()) {
                 rt = replace(rt, h.key, h.value);
             }
-            if (ort != rt)
-                row.hdr = regex_subst(row.hdr, "returns .*", "returns " + rt, RE_Caseless);
+            row.hdr = regex_subst(row.hdr, "returns .*", "returns " + rt, RE_Caseless);
         }
 
         #printf("args: %y\n", args);

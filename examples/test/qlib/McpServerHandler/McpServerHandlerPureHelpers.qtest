@@ -1,0 +1,608 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+#
+# Copyright 2026 Qore Technologies, s.r.o.
+
+%modern
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+%requires json
+%requires HttpServerUtil
+%requires HttpServerAsyncIo
+%requires ServerSentEventHandler
+%requires McpClient
+%requires McpServerHandler
+
+%exec-class McpServerHandlerPureHelpersTest
+
+#! In-memory McpServerHandler test subclass exposing legacy session capability seeding (no sockets/servers)
+class PureHelperTestHandler inherits McpServerHandler {
+    private {
+        *string custom_compat_endpoint;
+        bool use_custom_compat = False;
+    }
+
+    constructor() : McpServerHandler(new PermissiveAuthenticator()) {
+    }
+
+    string seedLegacySession(*hash<auto> client_caps) {
+        string sid = getSessionId({});
+        initialize({"mcp_session": sid, "hdr": {}}, {
+            "protocolVersion": "2025-11-25",
+            "capabilities": client_caps,
+        });
+        return sid;
+    }
+
+    setCustomCompatV1Endpoint(*string endpoint) {
+        use_custom_compat = True;
+        custom_compat_endpoint = endpoint;
+    }
+
+    *string getCompatV1Endpoint(hash<auto> cx, hash<auto> hdr) {
+        if (use_custom_compat) {
+            return custom_compat_endpoint;
+        }
+        return McpServerHandler::getCompatV1Endpoint(cx, hdr);
+    }
+}
+
+#! Pure in-memory AbstractSseConnection stand-in for testing McpSubscriptionStream::closeGracefully()
+class MockSseConnection inherits HttpServerAsyncIo::AbstractSseConnection {
+    public {
+        list<string> queued = ();
+        int queue_attempts = 0;
+        int close_calls = 0;
+        int abort_calls = 0;
+        bool open = True;
+        bool fail_on_queue = False;
+    }
+
+    string getProtocol() {
+        return "mock";
+    }
+
+    queueEvent(*string event_type, string data, *string id, *int retry) {
+        queued += data;
+    }
+
+    queueRawEvent(hash<auto> event) {
+        queued += make_json(event);
+    }
+
+    queueRawString(string data) {
+        ++queue_attempts;
+        if (fail_on_queue) {
+            throw "MOCK-SSE-SEND-ERROR", "simulated disconnected peer";
+        }
+        queued += data;
+    }
+
+    setHeartbeat(int interval_ms, string msg = DefaultSseHeartbeatMsg) {
+    }
+
+    bool isOpen() {
+        return open;
+    }
+
+    bool isDisconnected() {
+        return !open;
+    }
+
+    int getQueueSize() {
+        return queued.size();
+    }
+
+    close() {
+        ++close_calls;
+        open = False;
+    }
+
+    abort() {
+        ++abort_calls;
+        open = False;
+    }
+}
+
+#! Pure in-memory McpSubscriptionStream subclass exercising the non-async stop() fallback path
+class MockFallbackSubscriptionStream inherits McpSubscriptionStream {
+    public {
+        list<hash<SseMessageInfo>> sent = ();
+        int send_attempts = 0;
+        int stop_calls = 0;
+        bool fail_on_send = False;
+    }
+
+    constructor(McpServerHandler handler, hash<auto> cx, hash<auto> hdr, string cid, *hash<auto> subscriber_cx)
+            : McpSubscriptionStream(handler, new Socket(), cx, hdr, cid, subscriber_cx) {
+    }
+
+    send(hash<SseMessageInfo> msg) {
+        ++send_attempts;
+        if (fail_on_send) {
+            throw "MOCK-STREAM-SEND-ERROR", "simulated transport error";
+        }
+        sent += msg;
+    }
+
+    stop() {
+        ++stop_calls;
+        McpSubscriptionStream::stop();
+    }
+}
+
+class McpServerHandlerPureHelpersTest inherits QUnit::Test {
+    constructor() : Test("McpServerHandlerPureHelpersTest", "1.0", \ARGV) {
+        addTestCase("mcp_canonical_json primitives, Unicode, long text, and recursive sorting",
+            \testMcpCanonicalJson());
+        addTestCase("McpRequestState::getTtlMs defaults and boundaries",
+            \testRequestStateGetTtlMs());
+        addTestCase("McpServerHandler::getModernEnabled and getLegacyEnabled toggles",
+            \testProtocolEraFlags());
+        addTestCase("McpServerHandler::getClientCapabilities modern, legacy, and precedence",
+            \testGetClientCapabilities());
+        addTestCase("McpServerHandler::clientSupportsTasks per-request opt-in contract",
+            \testClientSupportsTasks());
+        addTestCase("McpServerHandler::getCompatV1Endpoint default and overrides",
+            \testGetCompatV1Endpoint());
+        addTestCase("McpSubscriptionStream::getSubscriptionId and getSubscriberContext",
+            \testSubscriptionStreamIdentityAndContext());
+        addTestCase("McpSubscriptionStream::closeGracefully async SSE and fallback stop paths",
+            \testSubscriptionStreamCloseGracefully());
+
+        set_return_value(main());
+    }
+
+    private testMcpCanonicalJson() {
+        # Primitives and empty containers
+        string s_nothing = mcp_canonical_json(NOTHING);
+        assertEq(NT_STRING, s_nothing.typeCode(), "NOTHING returns string");
+        assertEq("null", s_nothing, "NOTHING serializes to JSON null");
+        assertEq("null", mcp_canonical_json(NULL), "NULL serializes to JSON null");
+        assertEq("true", mcp_canonical_json(True), "True serializes to true");
+        assertEq("false", mcp_canonical_json(False), "False serializes to false");
+        assertEq("0", mcp_canonical_json(0), "zero integer");
+        assertEq("-1", mcp_canonical_json(-1), "negative integer");
+        assertEq("42", mcp_canonical_json(42), "positive integer");
+        assertEq("9007199254740991", mcp_canonical_json(9007199254740991), "large safe integer");
+        assertEq("1.5", mcp_canonical_json(1.5), "positive float");
+        assertEq("-2.25", mcp_canonical_json(-2.25), "negative float");
+        assertEq("\"\"", mcp_canonical_json(""), "empty string");
+        assertEq("[]", mcp_canonical_json(()), "empty list");
+        assertEq("{}", mcp_canonical_json({}), "empty hash");
+
+        # Special characters, Unicode, and long text
+        string special = "quote\"backslash\\newline\ntab\t";
+        string special_json = mcp_canonical_json(special);
+        assertEq(NT_STRING, special_json.typeCode(), "special string returns string");
+        assertEq(special, parse_json(special_json), "special string round-trips through JSON");
+
+        string unicode_text = "Příliš žluťoučký kůň úpěl ďábelské ódy 🚀";
+        string unicode_json = mcp_canonical_json(unicode_text);
+        assertEq(unicode_text, parse_json(unicode_json), "Unicode string round-trips through JSON");
+
+        string long_text = strmul("a", 4096);
+        string long_json = mcp_canonical_json(long_text);
+        assertEq(4098, long_json.size(), "4096-char ASCII string adds only surrounding quotes");
+        assertEq(long_text, parse_json(long_json), "long string round-trips through JSON");
+
+        # Top-level hash key sorting and insertion-order independence
+        hash<auto> h_unsorted = {"z": 1, "a": 2, "m": 3, "": 0};
+        hash<auto> h_sorted = {"": 0, "a": 2, "m": 3, "z": 1};
+        string flat_expected = "{\"\":0,\"a\":2,\"m\":3,\"z\":1}";
+        assertEq(flat_expected, mcp_canonical_json(h_unsorted), "flat hash keys sorted recursively");
+        assertEq(flat_expected, mcp_canonical_json(h_sorted), "already-sorted hash matches exactly");
+
+        # Deeply nested hashes and lists: hash keys sorted at all levels, list order preserved
+        hash<auto> nested_a = {
+            "zeta": ({"b": 2, "a": 1}, {"d": {"y": True, "x": False}, "c": ()}),
+            "alpha": {"inner_b": "two", "inner_a": "one"},
+        };
+        hash<auto> nested_b = {
+            "alpha": {"inner_a": "one", "inner_b": "two"},
+            "zeta": ({"a": 1, "b": 2}, {"c": (), "d": {"x": False, "y": True}}),
+        };
+        string nested_expected =
+            "{\"alpha\":{\"inner_a\":\"one\",\"inner_b\":\"two\"},"
+            "\"zeta\":[{\"a\":1,\"b\":2},{\"c\":[],\"d\":{\"x\":false,\"y\":true}}]}";
+        assertEq(nested_expected, mcp_canonical_json(nested_a), "nested canonical JSON matches expected");
+        assertEq(mcp_canonical_json(nested_a), mcp_canonical_json(nested_b),
+            "different key insertion orders yield identical canonical JSON");
+
+        # List order is preserved, not sorted
+        list<auto> list_order_1 = ({"b": 1, "a": 2}, {"d": 3, "c": 4});
+        list<auto> list_order_2 = ({"c": 4, "d": 3}, {"a": 2, "b": 1});
+        assertEq("[{\"a\":2,\"b\":1},{\"c\":4,\"d\":3}]", mcp_canonical_json(list_order_1),
+            "list elements keep order while inner hash keys sort");
+        assertNeq(mcp_canonical_json(list_order_1), mcp_canonical_json(list_order_2),
+            "swapping list elements changes canonical JSON");
+
+        # Unicode hash keys sort deterministically regardless of insertion order
+        hash<auto> uni_1 = {"ž": "last", "a": "first", "é": "mid"};
+        hash<auto> uni_2 = {"é": "mid", "ž": "last", "a": "first"};
+        string uni_json = mcp_canonical_json(uni_1);
+        assertEq(uni_json, mcp_canonical_json(uni_2), "Unicode key order is canonical");
+        assertEq(uni_1, parse_json(uni_json), "Unicode key hash round-trips through JSON");
+    }
+
+    private testRequestStateGetTtlMs() {
+        McpRequestState default_codec();
+        int def_ttl = default_codec.getTtlMs();
+        assertEq(NT_INT, def_ttl.typeCode(), "default getTtlMs() returns int");
+        assertEq(McpRequestState::DefaultTtlMs, def_ttl, "default TTL equals DefaultTtlMs");
+        assertEq(300000, def_ttl, "DefaultTtlMs is 300000 ms (5 minutes)");
+
+        foreach int ttl in ((1, 60000, 86400000, 0, -1, -5000)) {
+            McpRequestState codec(ttl);
+            int got = codec.getTtlMs();
+            assertEq(NT_INT, got.typeCode(), sprintf("TTL %d returns int", ttl));
+            assertEq(ttl, got, sprintf("getTtlMs() returns configured TTL %d", ttl));
+        }
+    }
+
+    private testProtocolEraFlags() {
+        PureHelperTestHandler handler();
+
+        bool mod_default = handler.getModernEnabled();
+        bool leg_default = handler.getLegacyEnabled();
+        assertEq(NT_BOOLEAN, mod_default.typeCode(), "getModernEnabled() returns bool");
+        assertEq(NT_BOOLEAN, leg_default.typeCode(), "getLegacyEnabled() returns bool");
+        assertTrue(mod_default, "modern protocol enabled by default");
+        assertTrue(leg_default, "legacy protocol enabled by default");
+
+        handler.setModernEnabled(False);
+        assertFalse(handler.getModernEnabled(), "modern disabled after setModernEnabled(False)");
+        assertTrue(handler.getLegacyEnabled(), "disabling modern leaves legacy unchanged");
+
+        handler.setLegacyEnabled(False);
+        assertFalse(handler.getModernEnabled(), "modern remains disabled");
+        assertFalse(handler.getLegacyEnabled(), "legacy disabled after setLegacyEnabled(False)");
+
+        handler.setModernEnabled(True);
+        assertTrue(handler.getModernEnabled(), "modern re-enabled independently");
+        assertFalse(handler.getLegacyEnabled(), "enabling modern leaves legacy unchanged");
+
+        handler.setLegacyEnabled(True);
+        handler.setLegacyEnabled(True);
+        assertTrue(handler.getModernEnabled(), "modern still enabled");
+        assertTrue(handler.getLegacyEnabled(), "legacy re-enabled and idempotent");
+    }
+
+    private testGetClientCapabilities() {
+        PureHelperTestHandler handler();
+
+        hash<auto> legacy_caps = {
+            "extensions": {
+                McpClient::MCP_ExtensionUi: {
+                    "mimeTypes": (McpClient::MCP_UiMimeType,),
+                },
+            },
+            "roots": {
+                "listChanged": True,
+            },
+            "label": "klient-český",
+        };
+        string sid_caps = handler.seedLegacySession(legacy_caps);
+        string sid_empty = handler.seedLegacySession(NOTHING);
+
+        # Empty / missing / unknown contexts return an empty hash
+        hash<auto> empty_res = handler.getClientCapabilities({});
+        assertEq(NT_HASH, empty_res.typeCode(), "empty cx returns hash");
+        assertEq({}, empty_res, "empty cx has no capabilities");
+        assertEq({}, handler.getClientCapabilities({"mcp_session": ""}), "empty session ID returns empty hash");
+        assertEq({}, handler.getClientCapabilities({"mcp_session": "no-such-session"}),
+            "unknown session ID returns empty hash");
+        assertEq({}, handler.getClientCapabilities({"mcp_session": sid_empty}),
+            "session with NOTHING clientCapabilities returns empty hash");
+
+        # Legacy session fallback
+        assertEq(legacy_caps, handler.getClientCapabilities({"mcp_session": sid_caps}),
+            "legacy session returns session clientCapabilities");
+
+        # Modern per-request capabilities
+        hash<auto> modern_caps = {
+            "sampling": {},
+            "extensions": {
+                McpClient::MCP_ExtensionTasks: {},
+            },
+        };
+        assertEq(modern_caps, handler.getClientCapabilities({"mcp_client_capabilities": modern_caps}),
+            "modern per-request capabilities returned directly");
+
+        # Precedence: explicit per-request capabilities (even empty hash) win over legacy session
+        assertEq(modern_caps, handler.getClientCapabilities({
+            "mcp_client_capabilities": modern_caps,
+            "mcp_session": sid_caps,
+        }), "per-request capabilities take precedence over legacy session");
+        assertEq({}, handler.getClientCapabilities({
+            "mcp_client_capabilities": {},
+            "mcp_session": sid_caps,
+        }), "explicit empty per-request capabilities override legacy session");
+
+        # NOTHING per-request value falls back to legacy session (exists NOTHING is False)
+        assertEq(legacy_caps, handler.getClientCapabilities({
+            "mcp_client_capabilities": NOTHING,
+            "mcp_session": sid_caps,
+        }), "NOTHING per-request capabilities falls back to legacy session");
+    }
+
+    private testClientSupportsTasks() {
+        PureHelperTestHandler handler();
+        string sid_tasks = handler.seedLegacySession({
+            "extensions": {
+                McpClient::MCP_ExtensionTasks: {},
+            },
+        });
+
+        bool r_empty = handler.clientSupportsTasks({});
+        assertEq(NT_BOOLEAN, r_empty.typeCode(), "clientSupportsTasks() returns bool");
+        assertFalse(r_empty, "empty cx does not support tasks");
+        assertFalse(handler.clientSupportsTasks({"mcp_client_capabilities": {}}),
+            "capabilities without extensions do not support tasks");
+        assertFalse(handler.clientSupportsTasks({"mcp_client_capabilities": {"extensions": {}}}),
+            "empty extensions hash does not support tasks");
+        assertFalse(handler.clientSupportsTasks({
+            "mcp_client_capabilities": {
+                "extensions": {
+                    McpClient::MCP_ExtensionUi: {"mimeTypes": (McpClient::MCP_UiMimeType,)},
+                },
+            },
+        }), "unrelated extension does not opt in to tasks");
+
+        # Documented contract: must be declared in per-request capabilities, not legacy session
+        assertFalse(handler.clientSupportsTasks({"mcp_session": sid_tasks}),
+            "legacy session capabilities alone do not satisfy per-request tasks opt-in");
+
+        # Per-request tasks extension declared
+        assertTrue(handler.clientSupportsTasks({
+            "mcp_client_capabilities": {
+                "extensions": {
+                    McpClient::MCP_ExtensionTasks: {},
+                },
+            },
+        }), "empty tasks extension object opts in");
+        assertTrue(handler.clientSupportsTasks({
+            "mcp_client_capabilities": {
+                "extensions": {
+                    McpClient::MCP_ExtensionTasks: {
+                        "requests": {
+                            "tools": {
+                                "call": {},
+                            },
+                        },
+                    },
+                },
+            },
+        }), "populated tasks extension object opts in");
+        assertTrue(handler.clientSupportsTasks({
+            "mcp_client_capabilities": {
+                "extensions": {
+                    McpClient::MCP_ExtensionTasks: NOTHING,
+                },
+            },
+        }), "present tasks extension key opts in via hasKey");
+    }
+
+    private testGetCompatV1Endpoint() {
+        PureHelperTestHandler handler();
+
+        *string def_empty = handler.getCompatV1Endpoint({}, {});
+        assertEq(NT_STRING, def_empty.typeCode(), "default getCompatV1Endpoint() returns string");
+        assertEq("/", def_empty, "default 2024-11-05 compatible endpoint is \"/\"");
+
+        assertEq("/", handler.getCompatV1Endpoint(
+            {"url": {"path": "/mcp/sse"}, "peer-info": {"label": "test-λ"}},
+            {"accept": "text/event-stream", "x-note": "Příliš"}),
+            "default implementation returns \"/\" regardless of cx/hdr");
+
+        handler.setCustomCompatV1Endpoint("/mcp/messages");
+        *string custom = handler.getCompatV1Endpoint({}, {});
+        assertEq(NT_STRING, custom.typeCode(), "custom override returns string");
+        assertEq("/mcp/messages", custom, "subclass override returns custom relative path");
+
+        handler.setCustomCompatV1Endpoint(NOTHING);
+        assertNothing(handler.getCompatV1Endpoint({}, {}),
+            "subclass override returning NOTHING disables 2024-11-05 SSE endpoint");
+    }
+
+    private testSubscriptionStreamIdentityAndContext() {
+        PureHelperTestHandler handler();
+        hash<auto> hdr = {"accept": "text/event-stream"};
+
+        # Subscription IDs: int, zero, ASCII string, Unicode string, empty string, NOTHING
+        foreach auto sub_id in ((42, 0, "sub-alpha-1", "sub-日本語-🚀", "", NOTHING)) {
+            hash<auto> cx = {
+                "id": 1,
+                "mcp_subscription": {
+                    "id": sub_id,
+                    "notifications": {"toolsListChanged": True},
+                },
+            };
+            McpSubscriptionStream stream(handler, new Socket(), cx, hdr, "cid-1");
+            assertEq(sub_id, stream.getSubscriptionId(), sprintf("getSubscriptionId() preserves %y", sub_id));
+            if (exists sub_id) {
+                assertEq(sub_id.typeCode(), stream.getSubscriptionId().typeCode(),
+                    sprintf("getSubscriptionId() preserves type for %y", sub_id));
+            }
+        }
+
+        # Missing mcp_subscription key yields NOTHING for subscription ID
+        McpSubscriptionStream missing_sub(handler, new Socket(), {"id": 2}, hdr, "cid-2");
+        assertNothing(missing_sub.getSubscriptionId(), "missing mcp_subscription yields NOTHING ID");
+
+        # getSubscriberContext(): explicit subscriber_cx wins over HTTP cx; omitted falls back to cx
+        hash<auto> http_cx = {
+            "id": 3,
+            "path": "/mcp",
+            "mcp_subscription": {
+                "id": "sub-ctx",
+                "notifications": {},
+            },
+        };
+        hash<auto> sub_cx = {
+            "caller": "client-ž",
+            "trace_id": "trace-99",
+        };
+
+        McpSubscriptionStream with_sub_cx(handler, new Socket(), http_cx, hdr, "cid-3", sub_cx);
+        hash<auto> got_explicit = with_sub_cx.getSubscriberContext();
+        assertEq(NT_HASH, got_explicit.typeCode(), "explicit getSubscriberContext() returns hash");
+        assertEq(sub_cx, got_explicit, "explicit subscriber_cx is returned verbatim");
+        assertFalse(got_explicit.hasKey("mcp_subscription"), "explicit subscriber_cx is distinct from HTTP cx");
+
+        McpSubscriptionStream default_sub_cx(handler, new Socket(), http_cx, hdr, "cid-4");
+        hash<auto> got_fallback = default_sub_cx.getSubscriberContext();
+        assertEq(NT_HASH, got_fallback.typeCode(), "fallback getSubscriberContext() returns hash");
+        assertEq(http_cx, got_fallback, "omitted subscriber_cx falls back to HTTP cx");
+    }
+
+    private testSubscriptionStreamCloseGracefully() {
+        PureHelperTestHandler handler();
+        hash<auto> hdr = {"accept": "text/event-stream"};
+
+        # 1. Async SSE connection path: sends Complete JSON-RPC response, drains with close() (not abort()), idempotent
+        {
+            string sub_id = "sub-graceful-1";
+            hash<auto> cx = {
+                "id": 10,
+                "mcp_subscription": {
+                    "id": sub_id,
+                    "notifications": {"toolsListChanged": True},
+                },
+            };
+            McpSubscriptionStream stream(handler, new Socket(), cx, hdr, "cid-async-1");
+            MockSseConnection mock_conn();
+            stream.setAsyncSseConnection(mock_conn);
+
+            # Control premises before closeGracefully()
+            assertTrue(mock_conn.isOpen(), "precondition: mock SSE connection starts open");
+            assertEq(0, mock_conn.queued.size(), "precondition: no queued messages before closeGracefully()");
+            assertEq(0, mock_conn.close_calls, "precondition: close() not yet called");
+            assertEq(0, mock_conn.abort_calls, "precondition: abort() not yet called");
+
+            stream.closeGracefully();
+
+            assertEq(1, mock_conn.queued.size(), "closeGracefully() queues exactly one final SSE message");
+            assertEq(1, mock_conn.close_calls, "closeGracefully() drains via AbstractSseConnection::close()");
+            assertEq(0, mock_conn.abort_calls, "closeGracefully() does not abort the async SSE connection");
+            assertFalse(mock_conn.isOpen(), "mock SSE connection is closed");
+            assertFalse(stream.stop_flag, "async path closes via conn.close() without calling stop()");
+
+            # Decode SSE data line and assert exact JSON-RPC 2.0 Complete response contract
+            hash<auto> rpc = parseSseJsonData(mock_conn.queued[0]);
+            assertEq("2.0", rpc.jsonrpc, "graceful close response is JSON-RPC 2.0");
+            assertEq(sub_id, rpc.id, "graceful close response echoes subscription ID");
+            assertEq(McpClient::McpResultType::Complete, rpc.result.resultType,
+                "graceful close resultType is Complete");
+            assertEq(sub_id, rpc.result._meta{McpClient::MCP_MetaSubscriptionId},
+                "graceful close _meta carries subscriptionId");
+
+            # Idempotency: second closeGracefully() sends nothing and does not close again
+            stream.closeGracefully();
+            assertEq(1, mock_conn.queued.size(), "second closeGracefully() sends no duplicate response");
+            assertEq(1, mock_conn.queue_attempts, "second closeGracefully() does not attempt to send");
+            assertEq(1, mock_conn.close_calls, "second closeGracefully() does not call close() again");
+        }
+
+        # 2. Async SSE path when send fails (peer already gone): still calls close() and stays idempotent
+        {
+            int sub_id = 77;
+            hash<auto> cx = {
+                "id": 11,
+                "mcp_subscription": {
+                    "id": sub_id,
+                    "notifications": {},
+                },
+            };
+            McpSubscriptionStream stream(handler, new Socket(), cx, hdr, "cid-async-err");
+            MockSseConnection mock_conn();
+            mock_conn.fail_on_queue = True;
+            stream.setAsyncSseConnection(mock_conn);
+
+            stream.closeGracefully();
+            assertEq(1, mock_conn.queue_attempts, "attempted to send final response once");
+            assertEq(0, mock_conn.queued.size(), "failed send queued nothing");
+            assertEq(1, mock_conn.close_calls, "close() still called after send failure");
+            assertEq(0, mock_conn.abort_calls, "abort() not called on async send failure");
+            assertFalse(mock_conn.isOpen(), "connection marked closed after send failure");
+
+            stream.closeGracefully();
+            assertEq(1, mock_conn.queue_attempts, "second closeGracefully() after error is a no-op");
+            assertEq(1, mock_conn.close_calls, "second closeGracefully() after error does not close again");
+        }
+
+        # 3. Non-async fallback path (no AbstractSseConnection): sends response then calls stop(), idempotent
+        {
+            int sub_id = 123;
+            hash<auto> cx = {
+                "id": 12,
+                "mcp_subscription": {
+                    "id": sub_id,
+                    "notifications": {},
+                },
+            };
+            MockFallbackSubscriptionStream stream(handler, cx, hdr, "cid-fallback-1");
+            assertFalse(stream.stop_flag, "precondition: stop_flag is False");
+            assertEq(0, stream.sent.size(), "precondition: no sent messages");
+            assertEq(0, stream.stop_calls, "precondition: stop() not yet called");
+
+            stream.closeGracefully();
+
+            assertEq(1, stream.sent.size(), "fallback closeGracefully() sends exactly one SSE message");
+            assertEq(1, stream.stop_calls, "fallback closeGracefully() calls stop() once");
+            assertTrue(stream.stop_flag, "fallback closeGracefully() sets stop_flag");
+
+            hash<auto> rpc = parse_json(stream.sent[0].data);
+            assertEq("2.0", rpc.jsonrpc, "fallback response is JSON-RPC 2.0");
+            assertEq(sub_id, rpc.id, "fallback response echoes integer subscription ID");
+            assertEq(McpClient::McpResultType::Complete, rpc.result.resultType,
+                "fallback response resultType is Complete");
+            assertEq(sub_id, rpc.result._meta{McpClient::MCP_MetaSubscriptionId},
+                "fallback response _meta carries subscriptionId");
+
+            stream.closeGracefully();
+            assertEq(1, stream.sent.size(), "second fallback closeGracefully() sends nothing");
+            assertEq(1, stream.stop_calls, "second fallback closeGracefully() does not call stop() again");
+        }
+
+        # 4. Non-async fallback path when send() throws: still calls stop() and remains idempotent
+        {
+            hash<auto> cx = {
+                "id": 13,
+                "mcp_subscription": {
+                    "id": "sub-fallback-err",
+                    "notifications": {},
+                },
+            };
+            MockFallbackSubscriptionStream stream(handler, cx, hdr, "cid-fallback-err");
+            stream.fail_on_send = True;
+
+            stream.closeGracefully();
+            assertEq(1, stream.send_attempts, "fallback send attempted once");
+            assertEq(0, stream.sent.size(), "failed send recorded no message");
+            assertEq(1, stream.stop_calls, "stop() still called after fallback send failure");
+            assertTrue(stream.stop_flag, "stop_flag set after fallback send failure");
+
+            stream.closeGracefully();
+            assertEq(1, stream.send_attempts, "second call after fallback error is a no-op");
+            assertEq(1, stream.stop_calls, "second call after fallback error does not call stop() again");
+        }
+    }
+
+    #! Extracts and parses the JSON payload from a single SSE-encoded message frame
+    private hash<auto> parseSseJsonData(string sse_frame) {
+        list<string> data_lines = ();
+        foreach string line in (sse_frame.split("\n")) {
+            line =~ s/\r$//;
+            if (line =~ /^data: ?(.*)$/) {
+                *list<string> m = (line =~ x/^data: ?(.*)$/);
+                if (m) {
+                    data_lines += m[0];
+                }
+            }
+        }
+        assertTrue(data_lines.size() > 0, "SSE frame contains at least one data: line");
+        return parse_json(data_lines.join("\n"));
+    }
+}

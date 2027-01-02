@@ -117,6 +117,14 @@ public class UnbounceDataProviderBase inherits DataProvider::AbstractDataProvide
             cur_poll_rest && cur_poll_rest != cur_rest ? (cur_rest, cur_poll_rest) : (cur_rest,));
     }
 
+    #! An identifier must select one resource
+    static string pathId(string id) {
+        if (!id.val() || id == "." || id == ".." || id =~ /[\s\/\\?#%]/) {
+            throw "INVALID-REQUEST", "Expected a single nonempty Unbounce ID";
+        }
+        return encode_url(id, True);
+    }
+
     #! Makes a GET request to the Unbounce API
     /** @param path the API path
         @param params optional query parameters

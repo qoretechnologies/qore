@@ -68,6 +68,21 @@ public class UnbounceCreateLeadDeletionRequestDataProvider inherits UnbounceData
     private auto doRequestImpl(auto req, *hash<auto> request_options) {
         hash<auto> body = {} + req;
         string page_id = remove body.page_id;
+        if ((body."from" && !body."to") || (body."to" && !body."from")) {
+            throw "INVALID-REQUEST", "Specify both from and to for a deletion range";
+        }
+        if (exists body.lead_ids) {
+            if (!body.lead_ids || body.all_leads) {
+                throw "INVALID-REQUEST", "Provide a nonempty lead list without all_leads";
+            }
+            foreach string id in (body.lead_ids) {
+                if (!trim(id).val()) {
+                    throw "INVALID-REQUEST", "Lead IDs cannot be blank";
+                }
+            }
+        } else if (!body.all_leads && !body."from" && !body."to") {
+            throw "INVALID-REQUEST", "Select leads by ID, date range or explicit all_leads";
+        }
         # Format dates if present
         if (body."from") {
             body."from" = formatDateTime(body."from");
@@ -75,7 +90,7 @@ public class UnbounceCreateLeadDeletionRequestDataProvider inherits UnbounceData
         if (body."to") {
             body."to" = formatDateTime(body."to");
         }
-        return doPost("pages/" + page_id + "/lead_deletion_request", body);
+        return doPost("pages/" + pathId(page_id) + "/lead_deletion_request", body);
     }
 
     private hash<DataProviderInfo> getStaticInfoImpl() {

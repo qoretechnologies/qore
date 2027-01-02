@@ -1,6 +1,10 @@
 #!/usr/bin/env qore
 # -*- mode: qore; indent-tabs-mode: nil -*-
 
+# Compare fixed responses, dynamic status and an inline HTTP handler.
+# Run   qore examples/fast-routes.qr --selftest
+# Needs HttpServer, Mime, json and a free local port.
+
 /*
     Copyright (C) 2026 Qore Technologies, s.r.o., all rights reserved
 
@@ -44,7 +48,6 @@
            fast-routes.qr --selftest         serve on a free port, request every route once, check the answers, and exit
 */
 
-%modern
 %requires HttpServer
 %requires Mime
 %requires json
@@ -171,7 +174,7 @@ class FastRoutesExample {
         set_signal_handler(SIGTERM, \signalHandler());
         stop.waitForZero();
         hs.stop();
-        printf("%N\n", hs.getFastRouteInfo());
+        printf("%Y\n", hs.getFastRouteInfo());
     }
 
     private startHeartbeat() {

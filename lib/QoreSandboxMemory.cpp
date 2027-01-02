@@ -35,14 +35,23 @@
 #include "qore/intern/QoreNeverDestroyed.h"
 #include <qore/QoreSandboxManager.h>
 #include "qore/intern/QoreSandboxMemory.h"
+#include "qore/intern/BinaryOutputStream.h"
+#include "qore/intern/StringOutputStream.h"
+#include "qore/intern/TransformOutputStream.h"
+#include "qore/intern/qore_string_private.h"
+#include "qore/intern/QoreHashNodeIntern.h"
+#include "qore/intern/qore_list_private.h"
+#include "qore/intern/qore_socket_private.h"
 #include "qore/intern/QoreThreadList.h"
 #include "qore/intern/QoreForkHandlers.h"
 #include "qore/intern/qore_thread_intern.h"
 
+#include <algorithm>
 #include <cassert>
 #include <climits>
 #include <cstdint>
 #include <cstdlib>
+#include <cstring>
 #include <mutex>
 #include <new>
 #include <unordered_map>
@@ -101,7 +110,7 @@ QoreSandboxMemoryAccount* QoreSandboxCharge::findOverLimit() const {
 }
 
 bool QoreSandboxCharge::cleanupAllows(int64_t n) {
-    int64_t bytes = static_cast<int64_t>(state.load(std::memory_order_relaxed) & (REF_UNIT - 1));
+    int64_t bytes = static_cast<int64_t>(state.load(std::memory_order_relaxed) & (HOLD - 1));
     int64_t most = cleanup_limit.load(std::memory_order_relaxed);
     if (!most) {
         // a request before an allocation, which may never be made, starts nothing: what the cleanups may use is
@@ -151,6 +160,13 @@ void qore_sb_flag_over_limit() {
     int tid = q_gettid();
     if (tid > 0 && tid < MAX_QORE_THREADS) {
         thread_list.requestSandboxLimitSelf(tid);
+    }
+}
+
+void qore_sb_recheck_intern() {
+    if (qore_sb_mem.charge->findOverLimit()) {
+        // what the thread has borrowed and not used is taken off when the limit is checked (qore_sb_find_over_limit())
+        qore_sb_flag_over_limit();
     }
 }
 
@@ -325,7 +341,10 @@ int qore_sb_check_alloc(size_t n, ExceptionSink* xsink, const char* operation) {
         }
         // the thread's borrowed bytes are available to it
         int64_t used = account->used.load(std::memory_order_relaxed) - t.balance;
-        if (n > static_cast<size_t>(INT64_MAX) || used + static_cast<int64_t>(n) > limit) {
+        // the difference cannot overflow: the limit is positive, and the use counts as 0 if the balance is larger than
+        // the value of the account that was read
+        if (n > static_cast<size_t>(INT64_MAX)
+                || static_cast<int64_t>(n) > limit - std::max(used, static_cast<int64_t>(0))) {
             // the cleanup of trusted code has a little more
             if (n <= static_cast<size_t>(QORE_SANDBOX_CLEANUP_BYTES) && qore_thread_in_cleanup()
                     && t.charge->cleanupAllows(static_cast<int64_t>(n) - t.balance)) {
@@ -344,13 +363,26 @@ int qore_sb_check_alloc(size_t n, ExceptionSink* xsink, const char* operation) {
 }
 
 void qore_sb_count_refusal() {
-    if (const QoreSandboxCharge* charge = qore_sb_mem.charge) {
-        for (QoreSandboxMemoryAccount* account : charge->accounts) {
-            if (account->limit.load(std::memory_order_relaxed) > 0) {
-                account->refusals.fetch_add(1, std::memory_order_relaxed);
-                return;
-            }
+    const QoreSandboxCharge* charge = qore_sb_mem.charge;
+    if (!charge) {
+        return;
+    }
+    // of nested sandboxes, the request fails because of the one with the least memory left
+    QoreSandboxMemoryAccount* tightest = nullptr;
+    int64_t least = 0;
+    for (QoreSandboxMemoryAccount* account : charge->accounts) {
+        int64_t limit = account->limit.load(std::memory_order_relaxed);
+        if (limit <= 0) {
+            continue;
         }
+        int64_t left = limit - account->used.load(std::memory_order_relaxed);
+        if (!tightest || left < least) {
+            tightest = account;
+            least = left;
+        }
+    }
+    if (tightest) {
+        tightest->refusals.fetch_add(1, std::memory_order_relaxed);
     }
 }
 
@@ -374,7 +406,7 @@ QoreNeverDestroyed<QoreForkStdMutex> sb_binary_fork_handler{sb_binary_lock, QFLR
 
 std::atomic<int64_t> qore_sb_binary_count{0};
 
-void qore_sb_binary_resize(const void* node, size_t old_size, size_t new_size) {
+void qore_sb_binary_resize(const void* node, size_t old_size, size_t new_size, QoreSandboxCharge* current) {
     QoreSandboxCharge* charge;
     size_t charged;
     {
@@ -391,7 +423,7 @@ void qore_sb_binary_resize(const void* node, size_t old_size, size_t new_size) {
                 qore_sb_binary_count.fetch_sub(1, std::memory_order_relaxed);
             }
         } else {
-            charge = qore_sb_mem.charge;
+            charge = current;
             if (!charge || new_size <= old_size) {
                 return;
             }
@@ -429,6 +461,140 @@ void qore_sb_binary_free(const void* node, size_t size) {
     (void)size;
     if (entry.size) {
         qore_sb_release(entry.charge, entry.size);
+    }
+}
+
+// serializes the threads that take the same string at the same time; every other change of a string's charge is made by
+// the only holder of a reference to it.  A leaf lock: no other lock is taken while it is held
+static QoreNeverDestroyed<std::mutex> sb_adopt_lock_storage;
+static std::mutex& sb_adopt_lock = sb_adopt_lock_storage.value;
+static QoreNeverDestroyed<QoreForkStdMutex> sb_adopt_fork_handler{sb_adopt_lock, QFLR_LEAF, "sandbox_adopted_strings"};
+
+static void sb_adopt_string(const QoreStringNode* node, QoreSandboxCharge* current) {
+    const qore_string_private* str = qore_string_private::get(*node);
+    // a view has no storage of its own: it holds that of its parent
+    while (str->view_parent) {
+        str = qore_string_private::get(*str->view_parent);
+    }
+    QoreSandboxChargeRecord& record = const_cast<qore_string_private*>(str)->sb;
+    size_t size = str->allocated;
+    {
+        std::lock_guard<std::mutex> lock(sb_adopt_lock);
+        if (record.charge || !size) {
+            return;
+        }
+        record.charge = current;
+        record.charged = size;
+    }
+    qore_sb_charge(current, size);
+}
+
+static void sb_adopt_value(const QoreValue& v, QoreSandboxCharge* charge) {
+    switch (v.getType()) {
+        case NT_STRING:
+            // a short string is stored in the value itself
+            if (v.hasNode()) {
+                sb_adopt_string(v.get<const QoreStringNode>(), charge);
+            }
+            break;
+        case NT_BINARY:
+            qore_sb_adopt_binary(*v.get<const BinaryNode>(), charge);
+            break;
+    }
+}
+
+void qore_sb_adopt_intern(const QoreValue& v) {
+    QoreSandboxCharge* charge = qore_sb_mem.charge;
+    switch (v.getType()) {
+        case NT_HASH: {
+            ConstHashIterator i(v.get<const QoreHashNode>());
+            while (i.next()) {
+                sb_adopt_value(i.get(), charge);
+            }
+            break;
+        }
+        case NT_LIST: {
+            ConstListIterator i(v.get<const QoreListNode>());
+            while (i.next()) {
+                sb_adopt_value(i.getValue(), charge);
+            }
+            break;
+        }
+        default:
+            sb_adopt_value(v, charge);
+            break;
+    }
+}
+
+thread_local constinit bool qore_sb_received_data = false;
+
+//! the most levels below a value that qore_sb_adopt_put() charges
+constexpr int SB_PUT_DEPTH = 4;
+
+/** @param unique true if only the value that is put in the container holds what \a v is in: what is in a hash or list
+    that other code holds too can be reached by that code, even if nothing else references it
+*/
+static void sb_adopt_put_value(QoreSandboxCharge* owner, const QoreValue& v, int depth, bool unique) {
+    switch (v.getType()) {
+        case NT_HASH: {
+            const QoreHashNode* h = v.get<const QoreHashNode>();
+            // the storage of a hash or list that other code holds too is not touched: that code can change it now
+            unique = unique && h->is_unique();
+            if (unique) {
+                qore_hash_private::get(*const_cast<QoreHashNode*>(h))->adoptCharge(owner);
+            }
+            if (!depth) {
+                break;
+            }
+            // the argument of an error is data of the library, and that of an event the value that the program gave
+            const bool skip_arg = depth == SB_PUT_DEPTH && !h->existsKey("err");
+            ConstHashIterator i(h);
+            while (i.next()) {
+                if (!skip_arg || strcmp(i.getKey(), "arg")) {
+                    sb_adopt_put_value(owner, i.get(), depth - 1, unique);
+                }
+            }
+            break;
+        }
+        case NT_LIST: {
+            const QoreListNode* l = v.get<const QoreListNode>();
+            unique = unique && l->is_unique();
+            if (unique) {
+                qore_list_private::get(*const_cast<QoreListNode*>(l))->adoptCharge(owner);
+            }
+            if (!depth) {
+                break;
+            }
+            ConstListIterator i(l);
+            while (i.next()) {
+                sb_adopt_put_value(owner, i.getValue(), depth - 1, unique);
+            }
+            break;
+        }
+        default:
+            sb_adopt_value(v, owner);
+            break;
+    }
+}
+
+void qore_sb_adopt_put_intern(QoreSandboxCharge* owner, const QoreValue& v) {
+    assert(owner);
+    // any other thread puts values of its caller in the container
+    if (!v.hasNode() || (!qore_sb_received_data && !qore_on_async_io_thread()
+            && !qore_in_async_io_continue_poll_worker())) {
+        return;
+    }
+    sb_adopt_put_value(owner, v, SB_PUT_DEPTH, true);
+}
+
+void qore_sb_adopt_stream_intern(StreamBase* stream) {
+    while (TransformOutputStream* t = dynamic_cast<TransformOutputStream*>(stream)) {
+        stream = t->getTarget();
+    }
+    if (BinaryOutputStream* b = dynamic_cast<BinaryOutputStream*>(stream)) {
+        b->adoptData();
+    } else if (StringOutputStream* s = dynamic_cast<StringOutputStream*>(stream)) {
+        s->adoptData();
     }
 }
 
@@ -513,4 +679,20 @@ void q_sb_free(void* ptr) {
     rec.charged = h->charged;
     rec.release();
     free(h);
+}
+
+int q_sb_check_alloc(size_t size, ExceptionSink* xsink, const char* operation) {
+    assert(xsink);
+    return qore_sb_check_alloc(size, xsink, operation);
+}
+
+bool q_sb_has_memory_limit() {
+    if (qore_sb_mem.charge) {
+        for (QoreSandboxMemoryAccount* account : qore_sb_mem.charge->accounts) {
+            if (account->limit.load(std::memory_order_relaxed) > 0) {
+                return true;
+            }
+        }
+    }
+    return false;
 }

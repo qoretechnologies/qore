@@ -122,6 +122,7 @@ class OpenApi3CheckLimitTest inherits QUnit::Test {
         addTestCase("a check of a long list or a wide object counts as more than one", \wideTest());
         addTestCase("a deep value that names its kinds is accepted", \kindsTest());
         addTestCase("a small deep value ends with the error of the limit", \deepTest());
+        addTestCase("a single value for a list at many levels with a not", \singleValueTest());
         addTestCase("no composition takes the error of the limit as a refusal", \swallowTest());
         addTestCase("an alternative beside null does not multiply the checks", \nullTest());
         addTestCase("the nested alternatives of single values are counted", \singleTest());
@@ -394,6 +395,37 @@ class OpenApi3CheckLimitTest inherits QUnit::Test {
         }
         push l, value;
         assertEq(Limit, check("Lists", l), "in a large value");
+    }
+
+    #! A "not" at each level asks for the value with its lists, which multiplies the checks
+    private singleValueTest() {
+        requireLimit();
+        hash<auto> nots = {"its type": {"type": "integer"}, "its elements": {"items": {"type": "integer"}}};
+        foreach hash<auto> i in (nots.pairIterator()) {
+            foreach int levels in (5, 6, 8) {
+                hash<auto> schemas = {
+                    "s0": {"type": "array", "items": {"type": "array", "items": {"type": "string"}}},
+                };
+                foreach int n in (xrange(1, levels + 1)) {
+                    schemas{"s" + n} = {
+                        "type": "array",
+                        "anyOf": ({"type": "array", "minItems": 3}, {"$ref": "#/components/schemas/s" + (n - 1)}),
+                        "not": i.value,
+                    };
+                }
+                schemas.value = {"type": "object", "properties": {"p": {"$ref": "#/components/schemas/s" + levels}}};
+                OpenApi3Schema nested = OpenApi3Loader::fromString(make_json({"openapi": "3.1.0",
+                    "info": {"title": "Lists", "version": "1"}, "paths": {}, "components": {"schemas": schemas},
+                }), True);
+                string name = sprintf("%d levels, a not for %s", levels, i.key);
+                foreach hash<auto> j in ({"single value": "b", "lists": ("b",)}.pairIterator()) {
+                    auto value = parse_json(make_json({"p": (("a",), j.value)}));
+                    assertEq(j.key == "lists" || levels < 6 ? "ok" : Limit, OpenApi3CheckLimitTest::getError(sub () {
+                        nested.components.schemas.value.check(False, False, "/", "GET", "value", \value);
+                    }), name + ", " + j.key);
+                }
+            }
+        }
     }
 
     private swallowTest() {

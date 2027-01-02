@@ -135,11 +135,13 @@ string sub missingReceiver(bool assign) {
 }
 
 string sub missingArgument(AssignedBase receiver) {
+%disable-warning unassigned-variable
     int missing;
     try {
         return string(receiver.value(missing, 7));
     } catch (hash<ExceptionInfo> e) {
         # AST overload selection and compiled parameter binding use different
+%enable-warning unassigned-variable
         # existing errors; both must reject the unassigned required argument.
         return e.err == "RUNTIME-OVERLOAD-ERROR" || e.err == "RUNTIME-TYPE-ERROR"
             ? "REJECTED-ARGUMENT" : e.err;

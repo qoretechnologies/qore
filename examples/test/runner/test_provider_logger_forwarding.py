@@ -39,6 +39,7 @@ SET_LOGGER_DEF_RE = re.compile(
 )
 GIVE_AND_SET_RE = re.compile(r"(?<![\w.])(?:(?:Logger::)?LoggerWrapper::)?setLoggerAndGiveTo\s*\(")
 #: simple local snapshot declaration before setLoggerAndGiveTo(): e.g. "*RestClientIo cur_api = api_rest;"
+FINAL_GETTER_RE = re.compile(r"\bfinal\s+private\s+[^;{}()]*?\b(\w+)\(\)\s*\{\s*return\s+(\w+);\s*\}")
 LOCAL_SNAPSHOT_RE = re.compile(
     r"^[ \t]*(?:[\w:*<>, \t]+?)\s+(\w+)\s*=\s*(?:self\.)?(\w+)\s*;",
     re.M,
@@ -220,6 +221,8 @@ def parse_classes(sources):
                 if b.strip()
             ]
             name = m.group(1).split("::")[-1]
+            # a final method that only returns a member gives the same object in every derived class
+            getters = {g.group(1): g.group(2) for g in FINAL_GETTER_RE.finditer(body)}
             classes.setdefault(name, []).append({
                 "name": name,
                 "file": rel,
@@ -227,6 +230,7 @@ def parse_classes(sources):
                 "bases": bases,
                 "members": members,
                 "setter": sb,
+                "getters": getters,
             })
     return classes
 
@@ -301,6 +305,8 @@ def check_sources(sources):
             )
             continue
 
+        for anc in chain:
+            targets |= {member for getter, member in anc["getters"].items() if getter in targets}
         missing = [m for m in effective_members if m not in targets]
         if missing:
             errors.append(
@@ -382,6 +388,33 @@ public class FooDataProviderBase inherits AbstractDataProvider {
         self.assertEqual(1, checked)
         self.assertEqual(1, len(errors))
         self.assertIn("rest_v2", errors[0])
+
+    def test_final_getter(self):
+        """A final method that only returns the member stands for it; one that a derived class can replace does not."""
+        for decl, count in (("final private", 0), ("private", 1)):
+            sources = self._base_sources() + [
+                ("FooDataProvider/Foo.qc", """
+public class FooDataProviderBase inherits AbstractDataProvider {
+    private:internal {
+        *RestClientIo::RestClientIo rest;
+    }
+    %s *RestClientIo::RestClientIo getOwnRestClient() {
+        return rest;
+    }
+    setLogger(*LoggerInterface logger) {
+        Logger::LoggerWrapper::setLoggerAndGiveTo(logger, (rest,));
+    }
+}
+public class FooRequestDataProvider inherits FooDataProviderBase {
+    setLogger(*LoggerInterface logger) {
+        Logger::LoggerWrapper::setLoggerAndGiveTo(logger, (getOwnRestClient(),));
+    }
+}
+""" % decl),
+            ]
+            errors, checked, _, _ = check_sources(sources)
+            self.assertEqual(2, checked, decl)
+            self.assertEqual(count, len(errors), decl)
 
     def test_detects_separate_set_logger_of(self):
         sources = self._base_sources() + [

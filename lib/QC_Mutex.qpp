@@ -116,6 +116,7 @@ Mutex::copy() {
     @par Example:
     @code{.py}
 mutex.lock();
+on_exit mutex.unlock();
     @endcode
 
     @throw LOCK-ERROR lock called twice in the same thread, object deleted in another thread, etc
@@ -150,6 +151,7 @@ nothing Mutex::lock() {
     @code{.py}
 if (mutex.lock(timeout_ms: 1250ms))
     throw "TIMEOUT-ERROR", "lock acquisition timed out after 1.25s";
+on_exit mutex.unlock();
     @endcode
 
     @param timeout_ms a @ref timeout_type "timeout" value to wait to acquire the lock; integers are interpreted as milliseconds; @ref relative_dates "relative date/time values" are interpreted literally (with a resolution of milliseconds)
@@ -182,7 +184,10 @@ int Mutex::lock(timeout timeout_ms) [flags=NAMED_ARGS] {
 
     @par Example:
     @code{.py}
-int i = mutex.trylock();
+if (!mutex.trylock()) {
+    on_exit mutex.unlock();
+    # ... work with the lock held ...
+}
     @endcode
 
     @throw LOCK-ERROR object deleted in another thread, etc

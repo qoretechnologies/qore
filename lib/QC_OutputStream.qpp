@@ -57,6 +57,13 @@ OutputStream::constructor() {
 
 //! Flushes any buffered (unwritten) bytes, closes the output stream and releases all resources.
 /** Any methods called on a closed output stream will throw an exception.
+
+    @code{.py}
+    StreamPipe pipe(False);
+    OutputStream output = pipe.getOutputStream();
+    output.write(<4142>);
+    output.close();  # the reader can now reach the end of the stream
+    @endcode
  */
 abstract nothing OutputStream::close();
 
@@ -76,6 +83,11 @@ abstract nothing OutputStream::write(binary data) [flags=NAMED_ARGS];
     @return @ref True if non-blocking I/O is supported
 
     @since %Qore 3.0
+
+    @code{.py}
+    OutputStream output = new StringOutputStream();
+    bool supported = output.supportsNonBlockingIo();  # False, the string stream has no non-blocking interface
+    @endcode
 */
 bool OutputStream::supportsNonBlockingIo() [flags=CONSTANT] {
     return os->supportsNonBlockingIo();
@@ -92,6 +104,11 @@ bool OutputStream::supportsNonBlockingIo() [flags=CONSTANT] {
     @see @ref Qore::InputStream::isIoThreadSafe() "InputStream::isIoThreadSafe()"
 
     @since %Qore 3.0
+
+    @code{.py}
+    OutputStream output = new StringOutputStream();
+    bool safe = output.isIoThreadSafe();  # True, the buffer is in memory
+    @endcode
 */
 bool OutputStream::isIoThreadSafe() [flags=CONSTANT] {
     return os->isIoThreadSafe();
@@ -102,6 +119,11 @@ bool OutputStream::isIoThreadSafe() [flags=CONSTANT] {
     @return the file descriptor, or -1
 
     @since %Qore 3.0
+
+    @code{.py}
+    OutputStream output = new StringOutputStream();
+    int fd = output.getPollableDescriptor();  # -1, no descriptor for a string buffer
+    @endcode
 */
 int OutputStream::getPollableDescriptor() [flags=CONSTANT] {
     return os->getPollableDescriptor();

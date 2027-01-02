@@ -38,6 +38,7 @@
 #include "qore/SocketPollOperation.h"
 #include "qore/QoreSocketObject.h"
 #include "qore/intern/QorePollOperationValues.h"
+#include "qore/intern/QorePollOutput.h"
 
 #include <atomic>
 
@@ -187,7 +188,11 @@ private:
 
     //! Nulls @ref header_op with @ref op_lock held, then releases it
     DLLLOCAL void releaseHeaderOp(ExceptionSink* xsink);
-    QoreHashNode* header_output;                     //!< ref'd result from header read
+    //! ref'd result from header read; set with setHeaderOutput(), as getOutput() can be called in any thread
+    QoreHashNode* header_output;
+
+    //! Sets @ref header_output, whose reference is taken over; the old one is released without the lock
+    DLLLOCAL void setHeaderOutput(QoreHashNode* output);
     Phase phase;
     //! the state; atomic: abort() sets it from any thread (see transitionState())
     std::atomic<State> op_state;

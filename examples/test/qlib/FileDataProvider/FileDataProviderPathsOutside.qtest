@@ -1,0 +1,597 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+# Paths that leave the root directory of a FileDataProvider, for code that the root directory is not shown to: such code
+# gets each path back as it wrote it, in every action, response and error, and no part of the root directory.  With
+# "lock", every such path is refused with the same error, whatever exists.
+
+%modern
+%no-child-restrictions
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+%requires Util
+%requires FsUtil
+%requires DataProvider
+%requires FileDataProvider
+
+%exec-class FileDataProviderPathsOutsideTest
+
+class FileDataProviderPathsOutsideTest inherits QUnit::Test {
+    private {
+        const Modes = {"ast": EM_AST, "ir": EM_IR, "jit": EM_JIT, "tiered": EM_TIERED};
+
+        #! the reference in the "root" option: the variable is not set, so it adds nothing to the path after it; the
+        #! provider treats the root directory as one that holds the value of a variable
+        const Reference = "$QORE_TEST_FDP_NOT_SET";
+
+        #! the code of the borrowers
+        const Source = "%modern
+%requires DataProvider
+%requires FileDataProvider
+# returns the response, or the error without its call stack
+hash<auto> sub lent(AbstractDataProvider dp, string child, hash<auto> req) {
+    try {
+        return {\"rv\": dp.getChildProviderEx(child).doRequest(req)};
+    } catch (hash<ExceptionInfo> ex) {
+        list<auto> chain = ();
+        *hash<auto> e = ex;
+        while (e) {
+            push chain, e{\"err\", \"desc\", \"arg\"};
+            e = e.next;
+        }
+        return {\"ex\": chain};
+    }
+}
+";
+
+        #! the code of a provider whose operations raise errors with the given texts
+        const ParentSource = "%modern
+%requires DataProvider
+%requires FileDataProvider
+class ParentProvider inherits FileDataProviderBase {
+    constructor(string root) : FileDataProviderBase(root, True) {}
+    string getName() { return 'parent'; }
+    auto run(code op, *string given) { return runConfined(op, given); }
+    private hash<DataProviderInfo> getStaticInfoImpl() {
+        return <DataProviderInfo>{'type': 'ParentProvider'};
+    }
+}
+code sub thrower(auto text) {
+    return sub () { throw 'TEST-ERROR', 'text', text; };
+}
+# returns the error code and the argument of an error of a request with the given path
+list<auto> sub code_error(string root, string err, string path) {
+    ParentProvider p(root);
+    try {
+        p.run(sub () { throw err, 'text', 2; }, path);
+    } catch (hash<ExceptionInfo> ex) {
+        return (ex.err, ex.arg);
+    }
+    return ();
+}
+list<auto> sub errors(string root, list<auto> texts) {
+    ParentProvider p(root);
+    list<auto> rv = ();
+    foreach auto text in (texts) {
+        try {
+            p.run(thrower(text));
+        } catch (hash<ExceptionInfo> ex) {
+            push rv, ex.arg;
+        }
+    }
+    return rv;
+}
+";
+
+        #! the paths that leave the root directory, by their text, and what they lead to
+        const Outside = {
+            "..": "DIRECTORY",
+            "../..": "DIRECTORY",
+            "../../..": "DIRECTORY",
+            "../": "DIRECTORY",
+            "sub/../..": "DIRECTORY",
+            "./../": "DIRECTORY",
+            "../outside.txt": "REGULAR",
+            "../missing.txt": NOTHING,
+            "../missing/x.txt": NOTHING,
+        };
+
+        #! names of the parents of the root directory
+        const Names = ("qfdp-first", "qfdp-second", "qfdp-third");
+
+        TmpDir tmp;
+        #! the parent of the root directory
+        string value;
+        #! the root directory
+        string root;
+        #! the borrowers: by parse options, and by a sandbox that allows all files
+        hash<string, Program> borrowers;
+    }
+
+    constructor() : Test("FileDataProviderPathsOutsideTest", "1.0") {
+        addTestCase("status of paths outside, not locked", \statTest());
+        addTestCase("every action, not locked", \actionsTest(), (False,));
+        addTestCase("every action, locked", \actionsTest(), (True,));
+        addTestCase("a locked provider tells nothing of what exists", \lockedTest());
+        addTestCase("paths inside", \insideTest());
+        addTestCase("paths that are not valid in their encoding", \encodingTest());
+        addTestCase("targets of links, not locked", \linksTest());
+        addTestCase("parents of the root directory in errors", \parentTest());
+        addTestCase("texts of the caller in errors", \guessTest());
+        addTestCase("the host", \hostTest());
+        addTestCase("a directory is not copied into itself, and what exists is named by its error number",
+            \copyIntoItselfTest());
+
+        set_return_value(main());
+    }
+
+    globalSetUp() {
+        if (PlatformOS == "Windows") {
+            return;
+        }
+        tmp = new TmpDir("FileDataProviderPathsOutside-");
+        value = realpath(tmp.path) + "/qfdp-first/qfdp-second/qfdp-third";
+        root = value + "/sub";
+        mkdir_ex(root + "/sub", 0700, True);
+        mkdir(root + "/links");
+        writeFile(value + "/outside.txt", "outside");
+        writeFile(root + "/in.txt", "inside");
+        symlink("../../outside.txt", root + "/links/up");
+        symlink(value + "/outside.txt", root + "/links/absolute");
+        # under the root directory, but not under that of the link
+        symlink("../in.txt", root + "/links/beside");
+        symlink("up", root + "/links/inner");
+        foreach hash<auto> i in (Modes.pairIterator()) {
+            Program p(PO_NEW_STYLE | PO_NO_EXTERNAL_INFO);
+            p.setExecMode(i.value);
+            p.parse(Source, "borrower-" + i.key);
+            borrowers{i.key} = p;
+
+            SandboxManager sm();
+            sm.setFilesystemDefaultPolicy(True);
+            Program s(PO_NEW_STYLE);
+            s.setSandboxManager(sm);
+            s.setExecMode(i.value);
+            s.parse(Source, "sandboxed-" + i.key);
+            borrowers{i.key + " sandbox"} = s;
+        }
+        # both restrictions
+        SandboxManager sm();
+        sm.setFilesystemDefaultPolicy(True);
+        Program s(PO_NEW_STYLE | PO_NO_EXTERNAL_INFO);
+        s.setSandboxManager(sm);
+        s.parse(Source, "sandboxed-restricted");
+        borrowers."both restrictions" = s;
+        # a policy that refuses the parents of the root directory: its errors name the path
+        sm = new SandboxManager();
+        sm.setFilesystemDefaultPolicy(False);
+        sm.addFilesystemAllowedPath(root, QSEC_ALL);
+        s = new Program(PO_NEW_STYLE);
+        s.setSandboxManager(sm);
+        s.parse(Source, "sandboxed-root");
+        borrowers."only the root" = s;
+    }
+
+    setUp() {
+        if (PlatformOS == "Windows") {
+            testSkip("symbolic links");
+        }
+    }
+
+    private static writeFile(string path, string data) {
+        File f();
+        f.open2(path, O_CREAT | O_WRONLY | O_TRUNC);
+        f.write(data);
+    }
+
+    private FileDataProvider provider(bool lock) {
+        return new FileDataProvider({"root": Reference + root, "lock": lock});
+    }
+
+    #! the whole answer or error shows no part of the root directory
+    private checkHidden(auto answer, string label) {
+        string text = sprintf("%N", answer) + make_text(answer);
+        foreach string name in (Names) {
+            assertEq(-1, text.find(name), label + ": " + name);
+        }
+        assertEq(-1, text.find(tmp.path), label + ": directory");
+    }
+
+    #! all strings and the bytes of binary values, in keys as well
+    private static string make_text(auto v) {
+        switch (v.typeCode()) {
+            case NT_STRING: return v + "\n";
+            case NT_BINARY: return binary_to_string(v, "ISO-8859-1") + "\n";
+            case NT_LIST: return (map make_text($1), v).join("");
+            case NT_HASH: return (map $1.key + "\n" + make_text($1.value), v.pairIterator()).join("");
+        }
+        return sprintf("%y\n", v);
+    }
+
+    statTest() {
+        FileDataProvider fdp = provider(False);
+        foreach hash<auto> b in (borrowers.pairIterator()) {
+            foreach hash<auto> i in (Outside.pairIterator()) {
+                foreach bool symlink in ((False, True)) {
+                    string label = sprintf("%s %y symlink %y", b.key, i.key, symlink);
+                    hash<auto> h = b.value.callFunction("lent", fdp, "stat", {"path": i.key, "symlink": symlink});
+                    checkHidden(h, label);
+                    if (b.key == "only the root") {
+                        assertEq("FILESYSTEM-ACCESS-DENIED", h.ex[0].err, label);
+                        assertNeq(-1, h.ex[0].desc.find(sprintf("%y", i.key)), label);
+                    } else if (i.value) {
+                        assertEq((i.value, i.key, basename(regex_subst(i.key, "/$", ""))),
+                            (h.rv.type, h.rv.filepath, h.rv.name), label);
+                    } else {
+                        assertEq("STAT-ERROR", h.ex[0].err, label);
+                        assertEq(0, h.ex[0].desc.find(i.key + ": cannot stat()"), label);
+                    }
+                }
+            }
+            if (b.key == "only the root") {
+                continue;
+            }
+            # an absolute path of the borrower's own is given back as well, also if it is under the root directory: the
+            # answer does not tell that the borrower has guessed it
+            foreach string path in ((value, root, root + "/in.txt", root + "/../outside.txt")) {
+                hash<auto> h = b.value.callFunction("lent", fdp, "stat", {"path": path});
+                assertEq(path, h.rv.filepath, b.key + " " + path);
+            }
+            # the name of the root directory given by the borrower is no way in: the path is the borrower's
+            hash<auto> h = b.value.callFunction("lent", fdp, "stat", {"path": "../sub/in.txt"});
+            assertEq("../sub/in.txt", h.rv.filepath, b.key);
+        }
+    }
+
+    #! calls every action that the provider has with paths that leave the root directory, so also a new one
+    actionsTest(bool lock) {
+        FileDataProvider fdp = provider(lock);
+        # relative paths of an unlocked provider's other actions are in the current directory: one that has nothing
+        string cwd = getcwd();
+        string dir = realpath(tmp.path) + "/cwd/one/two/three/four";
+        if (!is_dir(dir)) {
+            mkdir_ex(dir, 0700, True);
+        }
+        chdir(dir);
+        on_exit chdir(cwd);
+
+        list<string> actions = fdp.getChildProviderNames();
+        assertGe(8, actions.size());
+        foreach string action in (actions) {
+            hash<string, AbstractDataField> fields = fdp.getChildProviderEx(action).getRequestType().getFields();
+            # every field that takes a path
+            list<string> paths = map $1, keys fields, inlist($1, ("path", "source", "target"));
+            assertTrue(paths.val(), action + " has a path");
+            foreach hash<auto> b in (borrowers.pairIterator()) {
+                # an action that writes, removes or copies gets only paths that do not exist if it is not refused
+                string absolute = realpath(tmp.path) + "/none/" + action;
+                list<string> outsides = ("../x", "../none/a/../../../b/x", absolute);
+                if (lock || inlist(action, ("get", "list", "stat"))) {
+                    outsides += ("..", "../..", "../sub/in.txt", "sub/../../x", root, root + "/in.txt");
+                }
+                if (lock) {
+                    # the system reads a path only up to a NUL character
+                    outsides += ("..\x00", "in.txt\x00", "sub/..\x00/../x");
+                }
+                foreach string outside in (outsides) {
+                    foreach string field in (paths) {
+                        hash<auto> req = {(field): outside};
+                        map req{$1} = "none/" + $1, paths, $1 != field;
+                        if (fields."data") {
+                            req."data" = "x";
+                        }
+                        string label = sprintf("%s %s %y, lock %y", b.key, action, req, lock);
+                        hash<auto> h = b.value.callFunction("lent", fdp, action, req);
+                        # a listing gives the names in the directory that the borrower named
+                        if (outside !~ /^\// && !(action == "list" && !lock)) {
+                            checkHidden(h, label);
+                        }
+                        if (h.ex && outside !~ /^\//) {
+                            # the paths of the request as given, and no other
+                            # (a NUL character is written as an escape sequence)
+                            assertNeq(-1, h.ex[0].desc.find(outside =~ /\x00/ ? sprintf("%y", outside) : outside),
+                                label);
+                            assertEq(-1, h.ex[0].desc.find(dir), label);
+                        }
+                        if (lock) {
+                            assertEq("SANDBOX-ERROR", h.ex[0].err, label);
+                            if (outside !~ /^\//) {
+                                assertEq(sprintf("%y: attempt to access path outside of the sandbox", outside),
+                                    h.ex[0].desc, label);
+                            }
+                        } else if (h.rv.typeCode() == NT_HASH) {
+                            assertEq(outside, h.rv.filepath ?? h.rv.path ?? h.rv.target, label);
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    copyIntoItselfTest() {
+        # a small directory of its own; a copy into itself would go on until the path is too long
+        string name = "self-" + get_random_string();
+        mkdir(root + "/" + name);
+        mkdir(root + "/" + name + "/a");
+        on_exit {
+            remove_tree(root + "/" + name);
+        }
+        FileDataProvider fdp = provider(True);
+        foreach hash<auto> b in (borrowers.pairIterator()) {
+            foreach string target in (name + "/new", name + "/a", name + "/a/new") {
+                foreach bool overwrite in ((True, False)) {
+                    string label = sprintf("%s %s %y", b.key, target, overwrite);
+                    hash<auto> h = b.value.callFunction("lent", fdp, "copy",
+                        {"source": name, "target": target, "overwrite": overwrite});
+                    checkHidden(h, label);
+                    assertEq(("PATH-OVERLAP-ERROR", sprintf("%y, %y: the request failed: %s", name, target,
+                        strerror(Err::EINVAL)), Err::EINVAL), map $1.value, h.ex[0].pairIterator(), label);
+                    # nothing was made or removed
+                    Dir d();
+                    d.chdir(root + "/" + name);
+                    assertEq(("a",), d.list(), label);
+                    d.chdir("a");
+                    assertEq((), d.list(), label);
+                }
+            }
+            hash<auto> h = b.value.callFunction("lent", fdp, "copy", {"source": "in.txt", "target": name + "/f"});
+            assertEq(name + "/f", h.rv.target, b.key);
+            h = b.value.callFunction("lent", fdp, "copy", {"source": "in.txt", "target": name + "/f"});
+            assertEq(("PATH-EXISTS-ERROR", sprintf("%y, %y: the request failed: %s", "in.txt", name + "/f",
+                strerror(Err::EEXIST)), Err::EEXIST), map $1.value, h.ex[0].pairIterator(), b.key);
+            h = b.value.callFunction("lent", fdp, "mkdir", {"path": name + "/a", "exclusive": True});
+            assertEq(("PATH-EXISTS-ERROR", sprintf("%y: the request failed: %s", name + "/a", strerror(Err::EEXIST)),
+                Err::EEXIST), map $1.value, h.ex[0].pairIterator(), b.key);
+            unlink(root + "/" + name + "/f");
+        }
+    }
+
+    lockedTest() {
+        # with and without a reference
+        foreach bool reference in ((True, False)) {
+            FileDataProvider fdp = reference
+                ? provider(True)
+                : new FileDataProvider({"root": root, "lock": True});
+            foreach hash<auto> b in (borrowers.pairIterator()) {
+                # a sandbox alone does not hide a root directory without a reference
+                if (!reference && b.key =~ /sandbox|only/) {
+                    continue;
+                }
+                foreach string action in (("stat", "get", "list", "delete")) {
+                    # what exists and what does not, the right name of the root directory and a wrong one
+                    list<auto> errors = map b.value.callFunction("lent", fdp, action, {"path": $1}).ex,
+                        ("../sub/in.txt", "../bus/in.txt", "../outside.txt", "../missing.txt", "../sub", "../bus");
+                    foreach list<auto> ex in (errors) {
+                        assertEq(("SANDBOX-ERROR", NOTHING, 1), (ex[0].err, ex[0].arg, ex.size()), b.key + action);
+                        assertRegex("^\"[^\"]+\": attempt to access path outside of the sandbox$", ex[0].desc);
+                    }
+                    # absolute paths: the right directory and a wrong one
+                    foreach string path in ((root + "/in.txt", value + "-none/sub/in.txt", "/in.txt")) {
+                        list<auto> ex = b.value.callFunction("lent", fdp, action, {"path": path}).ex;
+                        # code that is restricted from external information gets the file name of an absolute path
+                        string shown = b.key =~ /sandbox|only/ ? path : "in.txt";
+                        assertEq(("SANDBOX-ERROR", sprintf("%y: attempt to access path outside of the sandbox", shown),
+                            NOTHING, 1), (ex[0].err, ex[0].desc, ex[0].arg, ex.size()), b.key + action);
+                    }
+                }
+            }
+        }
+    }
+
+    insideTest() {
+        foreach bool lock in ((False, True)) {
+            FileDataProvider fdp = provider(lock);
+            foreach hash<auto> b in (borrowers.pairIterator()) {
+                foreach hash<auto> i in ({
+                    "in.txt": "in.txt",
+                    "sub/../in.txt": "in.txt",
+                    "./sub//..//in.txt": "in.txt",
+                    ".": ".",
+                    "sub/..": ".",
+                    "sub/../sub": "sub",
+                }.pairIterator()) {
+                    hash<auto> h = b.value.callFunction("lent", fdp, "stat", {"path": i.key});
+                    assertEq((i.value, basename(i.value)), (h.rv.filepath, h.rv.name),
+                        sprintf("%s %y lock %y", b.key, i.key, lock));
+                    checkHidden(h, i.key);
+                }
+            }
+        }
+        FileDataProvider fdp = provider(True);
+        foreach hash<auto> b in (borrowers.pairIterator()) {
+            hash<auto> h = b.value.callFunction("lent", fdp, "get", {"path": "sub/../in.txt", "text": True});
+            assertEq({"path": "in.txt", "data": "inside"}, h.rv, b.key);
+            # the targets of links that lead outside are not given
+            h = b.value.callFunction("lent", fdp, "list", {"path": "links"});
+            checkHidden(h, b.key);
+            h = b.value.callFunction("lent", fdp, "create", {"path": "sub/../new.txt", "data": "new"});
+            assertEq({"path": "new.txt"}, h.rv, b.key);
+            h = b.value.callFunction("lent", fdp, "copy", {"source": "sub/../new.txt", "target": "sub"});
+            assertEq({"target": "sub/new.txt"}, h.rv, b.key);
+            h = b.value.callFunction("lent", fdp, "move", {"source": "sub/new.txt", "target": "sub/../moved.txt"});
+            assertEq({"target": "moved.txt"}, h.rv, b.key);
+            map assertEq({"path": $1}, b.value.callFunction("lent", fdp, "delete", {"path": $1}).rv, b.key),
+                ("moved.txt", "new.txt");
+            # the target has the name of the source, also if the path of the source does not end with it
+            mkdir_ex(root + "/a/b/x", 0700, True);
+            foreach string action in ("copy", "move") {
+                h = b.value.callFunction("lent", fdp, action, {"source": "a/b/x/..", "target": "."});
+                assertEq({"target": "b"}, h.rv, b.key + " " + action);
+                assertTrue(is_dir(root + "/b/x"), b.key + " " + action);
+                assertEq(action == "copy", is_dir(root + "/a/b"), b.key + " " + action);
+                remove_tree(root + "/b");
+            }
+            remove_tree(root + "/a");
+            # the description says what is wrong
+            foreach hash<auto> i in ({
+                "create": {"path": "in.txt", "data": "x", "exclusive": True},
+                "mkdir": {"path": "sub", "exclusive": True},
+                "copy": {"source": "in.txt", "target": "links/../in-copy.txt"},
+            }.pairIterator()) {
+                if (i.key == "copy") {
+                    h = b.value.callFunction("lent", fdp, "copy", i.value);
+                    assertEq({"target": "in-copy.txt"}, h.rv, b.key);
+                }
+                h = b.value.callFunction("lent", fdp, i.key, i.value);
+                assertEq(("PATH-EXISTS-ERROR", Err::EEXIST), (h.ex[0].err, h.ex[0].arg), b.key + " " + i.key);
+                assertRegex(strerror(Err::EEXIST) + "\\z", h.ex[0].desc, b.key + " " + i.key);
+            }
+            unlink(root + "/in-copy.txt");
+        }
+    }
+
+    #! the error for a path that is not valid in its encoding says nothing about the root directory's length
+    encodingTest() {
+        string path = binary_to_string(<610aff62>, "UTF-8");
+        foreach bool lock in ((True, False)) {
+            foreach hash<auto> b in (borrowers.pairIterator()) {
+                foreach string dir in ((root, root + "/sub", root + "/sub-none")) {
+                    FileDataProvider fdp({"root": Reference + dir, "lock": lock});
+                    list<auto> ex = b.value.callFunction("lent", fdp, "stat", {"path": path}).ex;
+                    assertEq("INVALID-ENCODING", ex[0].err, b.key);
+                    # the position in the caller's path
+                    assertRegex("byte offset 2\\b", ex[0].desc, b.key);
+                }
+            }
+        }
+    }
+
+    #! a listing of a provider that is not locked gives a link's target by its text alone
+    linksTest() {
+        FileDataProvider fdp = provider(False);
+        foreach hash<auto> b in (borrowers.pairIterator()) {
+            hash<auto> h = b.value.callFunction("lent", fdp, "list", {"path": root + "/links"});
+            # a policy that allows only the root directory leaves out the links to files outside
+            hash<auto> expected = b.key == "only the root" ? {"beside": NOTHING} : {
+                "absolute": NOTHING,
+                "beside": NOTHING,
+                "inner": "up",
+                "up": NOTHING,
+            };
+            assertEq(expected, (map {$1.name: $1.link}, (sort(h.rv, int sub (hash<auto> l, hash<auto> r) {
+                return l.name <=> r.name;
+            }))), b.key);
+        }
+        # code that may see the root directory gets them as they are
+        hash<auto> links = map {$1.name: $1.link}, fdp.getChildProviderEx("list").doRequest({"path": root + "/links"});
+        assertEq(("../../outside.txt", value + "/outside.txt", "../in.txt"),
+            (links.up, links.absolute, links.beside));
+    }
+
+    #! an error that repeats a text of the caller does not tell whether the text names the root directory or a parent
+    guessTest() {
+        # each right part of the path and a wrong one of the same length
+        list<string> names = root.split("/")[1..];
+        foreach bool lock in ((True, False)) {
+            FileDataProvider fdp = provider(lock);
+            foreach hash<auto> b in (borrowers.pairIterator()) {
+                string dir = "";
+                foreach string name in (names) {
+                    string wrong = strmul("q", name.length());
+                    list<auto> answers = ();
+                    foreach string last in ((name, wrong)) {
+                        string guess = dir + "/" + last;
+                        list<auto> l = ();
+                        foreach string text in ((guess, "/" + guess, guess + "/none", "'" + guess + "'", " " + guess,
+                                "x" + guess, guess + "2", "none:" + guess)) {
+                            foreach hash<auto> req in (({"path": "in.txt/" + text}, {"path": "none " + text},
+                                {"path": "in.txt", "text": True, "encoding_errors": text})) {
+                                hash<auto> h = b.value.callFunction("lent", fdp, "get", req);
+                                assertTrue(h.ex.val(), sprintf("%s %y", b.key, req));
+                                # the same answers but for the guess itself, which the description repeats
+                                push l, map (map replace(replace($1, guess, "GUESS"), last, "LAST"),
+                                    $1{"err", "desc"}.iterator()), h.ex;
+                            }
+                        }
+                        push answers, l;
+                    }
+                    assertEq(answers[0], answers[1], sprintf("%s lock %y %y", b.key, lock, dir));
+
+                    # a directory that the borrower creates, whose path in the root directory has the guess in it
+                    if (lock) {
+                        list<auto> made = ();
+                        foreach string last in ((name, wrong)) {
+                            string path = "made " + dir + "/" + last;
+                            assertEq(path, b.value.callFunction("lent", fdp, "mkdir", {"path": path}).rv.path, b.key);
+                            hash<auto> h = b.value.callFunction("lent", fdp, "create", {"path": path, "data": "x"});
+                            assertRegex(": the request failed: ", h.ex[0].desc, b.key);
+                            # the name at the end of the path
+                            push made, replace(h.ex[0].desc, last + "\"", "LAST\"");
+                            h = b.value.callFunction("lent", fdp, "delete", {"path": "made "});
+                            assertEq({"path": "made "}, h.rv, b.key);
+                        }
+                        assertEq(made[0], made[1], b.key + " " + dir);
+                    }
+                    dir += "/" + name;
+                }
+            }
+        }
+    }
+
+    #! an error of an operation that names a parent of the root directory
+    parentTest() {
+        string hidden = "<path not shown>";
+        # any text with a directory separator, whatever it names
+        list<auto> texts = (
+            value,
+            "cannot open '" + value + "'",
+            "none" + value + "/x",
+            "/none",
+            "a / b",
+            {"path": value, "list": (value + "/x", 1)},
+            {"a": {(value): 1}, "b": 2},
+            binary(value + "/x"),
+            binary("other"),
+            "no path at all",
+            convert_encoding(value + "/y", "UTF-16LE"),
+            12,
+        );
+        list<auto> want = (
+            hidden,
+            hidden,
+            hidden,
+            hidden,
+            hidden,
+            {"path": hidden, "list": (hidden, 1)},
+            {"a": hidden, "b": 2},
+            binary(hidden),
+            binary("other"),
+            "no path at all",
+            hidden,
+            12,
+        );
+        foreach hash<auto> i in (Modes.pairIterator()) {
+            Program p(PO_NEW_STYLE | PO_NO_EXTERNAL_INFO);
+            p.setExecMode(i.value);
+            p.parse(ParentSource, "parent-" + i.key);
+            assertEq(want, p.callFunction("errors", root, texts), i.key);
+            # an error code, for a path in the root directory and for one that leaves it
+            foreach string path in ("in.txt", "../x") {
+                assertEq((hidden, 2), p.callFunction("code_error", root, value + "-ERROR", path), i.key + " " + path);
+                assertEq(("TEST-ERROR", 2), p.callFunction("code_error", root, "TEST-ERROR", path),
+                    i.key + " " + path);
+            }
+            # code that may read the host's paths gets them
+            Program p2(PO_NEW_STYLE);
+            p2.setExecMode(i.value);
+            p2.parse(ParentSource, "parent-host-" + i.key);
+            assertEq(texts, p2.callFunction("errors", root, texts), i.key + " host");
+        }
+    }
+
+    #! code that may see the root directory gets the paths as before
+    hostTest() {
+        FileDataProvider fdp = provider(False);
+        AbstractDataProvider stat = fdp.getChildProviderEx("stat");
+        assertEq(value, stat.doRequest({"path": ".."}).filepath);
+        assertEq(root + "/in.txt", stat.doRequest({"path": "in.txt"}).filepath);
+        assertEq(root + "/in.txt", stat.doRequest({"path": root + "/in.txt"}).filepath);
+        assertThrows("STAT-ERROR", value + "/missing.txt: cannot stat", \stat.doRequest(), {"path": "../missing.txt"});
+        stat = provider(True).getChildProviderEx("stat");
+        assertEq(root + "/in.txt", stat.doRequest({"path": "../sub/in.txt"}).filepath);
+        assertEq(root + "/in.txt", stat.doRequest({"path": root + "/in.txt"}).filepath);
+        assertThrows("SANDBOX-ERROR", "outside of sandbox", \stat.doRequest(), {"path": ".."});
+    }
+}

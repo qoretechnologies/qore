@@ -87,7 +87,7 @@ public class ShippoOrderDataType inherits HashDataType {
                 "desc": "The destination address for the order",
             },
             "from_address": {
-                "type": new ShippoAddressDataType(),
+                "type": new ShippoAddressDataType(AutoHashOrNothingType),
                 "display_name": "From address",
                 "short_desc": "Sender address",
                 "desc": "The origin address for the order (optional)",

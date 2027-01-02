@@ -1228,24 +1228,24 @@
           "message": "List labels"
         },
         "app.U2VnbWVudA.action.bGlzdC1sYWJlbHM.short_desc": {
-          "source": "List labels with cursor-based pagination",
-          "message": "List labels with cursor-based pagination"
+          "source": "List labels",
+          "message": "List labels"
         },
         "app.U2VnbWVudA.action.bGlzdC1sYWJlbHM.desc": {
-          "source": "Retrieve a list of labels from Segment with cursor-based pagination.",
-          "message": "Retrieve a list of labels from Segment with cursor-based pagination."
+          "source": "Retrieve a list of labels from Segment.",
+          "message": "Retrieve a list of labels from Segment."
         },
         "app.U2VnbWVudA.action.bGlzdC1sYWJlbHM.option.Y291bnQ.display_name": {
           "source": "Count",
           "message": "Count"
         },
         "app.U2VnbWVudA.action.bGlzdC1sYWJlbHM.option.Y291bnQ.short_desc": {
-          "source": "Number of results per page",
-          "message": "Number of results per page"
+          "source": "Legacy page size",
+          "message": "Legacy page size"
         },
         "app.U2VnbWVudA.action.bGlzdC1sYWJlbHM.option.Y291bnQ.desc": {
-          "source": "Number of results per page (`1`-`1000`, default: `100`)",
-          "message": "Number of results per page (`1`-`1000`, default: `100`)"
+          "source": "Legacy page size. Segment returns all labels in one response.",
+          "message": "Legacy page size. Segment returns all labels in one response."
         },
         "app.U2VnbWVudA.action.Y3JlYXRlLWxhYmVs.display_name": {
           "source": "Create label",

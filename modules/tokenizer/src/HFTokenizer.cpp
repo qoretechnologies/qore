@@ -328,7 +328,7 @@ int QoreHFTokenizer::encodeText(const std::string& text, InternalEncoding& rv, E
     try {
         rv = encodeText(text);
     } catch (const TokenizerError& e) {
-        xsink->raiseException(e.err, "%s", e.what());
+        e.raise(xsink);
         return -1;
     }
     return 0;
@@ -442,7 +442,7 @@ QoreStringNode* QoreHFTokenizer::decodeTokens(std::vector<std::string> tokens, E
         try {
             return new QoreStringNode(decoder->decode(std::move(tokens)), QCS_UTF8);
         } catch (const TokenizerError& e) {
-            xsink->raiseException(e.err, "%s", e.what());
+            e.raise(xsink);
             return nullptr;
         }
     }

@@ -41,6 +41,12 @@ class TestInput inherits HashDataType {
 const TestInput = new TestInput();
 
 class MyMcpServerHandler inherits McpServerHandler {
+    public {
+        Queue cancel_started();
+        Counter cancel_go(1);
+        Queue legacy_task_exited();
+    }
+
     constructor(LoggerInterface logger) : McpServerHandler(logger, new PermissiveAuthenticator()) {
         registerTool("test", "test tool", TestInput, \test());
         registerTool("echo", "echoes the input", TestInput, \echo());
@@ -71,6 +77,20 @@ class MyMcpServerHandler inherits McpServerHandler {
         int delay_ms = params.delay_ms ?? 100;
         usleep(delay_ms * 1000);
         return {"status": "completed", "delay_ms": delay_ms};
+    }
+
+    hash<auto> cancelWaitTool(*hash<auto> params) {
+        cancel_started.push(gettid());
+        cancel_go.waitForZero();
+        return {"status": "completed"};
+    }
+
+    private executeToolInBackground(string sessionId, string taskId, hash<McpToolInfo> info, hash<auto> params,
+            hash<auto> cx) {
+        on_exit defer_thread_cancel(sub () {
+            legacy_task_exited.push(taskId);
+        });
+        McpServerHandler::executeToolInBackground(sessionId, taskId, info, params, cx);
     }
 
     hash<auto> readDbResource(hash<auto> cx, string uri) {
@@ -174,6 +194,7 @@ public class McpServerHandlerTest inherits QUnit::Test {
         addTestCase("JSON-RPC MCP scenarios test", \jsonRpcMcpScenariosTest());
         # New 2025-11-25 protocol tests
         addTestCase("tasks API test", \tasksApiTest());
+        addTestCase("legacy task thread cancel test", \legacyTaskThreadCancelTest());
         addTestCase("resource templates test", \resourceTemplatesTest());
         addTestCase("resource subscriptions test", \resourceSubscriptionsTest());
         addTestCase("task capabilities test", \taskCapabilitiesTest());
@@ -850,6 +871,85 @@ public class McpServerHandlerTest inherits QUnit::Test {
         # Test tasks/result without session (should error)
         h = jsonrpc.call("tasks/result", {"taskId": "nonexistent"});
         assertTrue(exists h.error, "tasks/result should error without session");
+    }
+
+    legacyTaskThreadCancelTest() {
+        mcp_server.registerTool("cancel-wait-tool", "waits until its thread is cancelled", NOTHING,
+            \mcp_server.cancelWaitTool());
+        on_exit mcp_server.unregisterTool("cancel-wait-tool");
+        HTTPClient http_client({"url": "http://localhost:" + port});
+        on_exit http_client.disconnect();
+        hash<auto> info;
+        string init_body = make_json({
+            "jsonrpc": "2.0",
+            "id": 1,
+            "method": "initialize",
+            "params": ClientInfo,
+        });
+        http_client.post("", init_body, {"Content-Type": MimeTypeJson, "Accept": MimeTypeJson}, \info);
+        string sid = info."response-headers"."mcp-session-id";
+        assertTrue(sid.val(), "initialize must return a session ID");
+
+        hash<auto> hdr = {
+            "Content-Type": MimeTypeJson,
+            "Accept": MimeTypeJson,
+            "Mcp-Session-Id": sid,
+        };
+        code rpc = hash<auto> sub (int id, string method, *hash<auto> params) {
+            hash<auto> rinfo;
+            string resp = http_client.post("", make_json({
+                "jsonrpc": "2.0",
+                "id": id,
+                "method": method,
+                "params": params ?? {},
+            }), hdr, \rinfo);
+            return parse_json(resp);
+        };
+
+        # 1. Legacy task whose thread is cancelled while waiting -> failed with THREAD-CANCELLED
+        hash<auto> created = rpc(2, "tools/call", {
+            "name": "cancel-wait-tool",
+            "task": {"ttl": 60000},
+        });
+        string task_id = created.result.task.taskId;
+        assertTrue(task_id.val(), "legacy task created");
+        assertEq("working", created.result.task.status);
+
+        int tid = mcp_server.cancel_started.get(30s);
+        cancel_thread(tid);
+        string exited_id;
+        do {
+            exited_id = mcp_server.legacy_task_exited.get(30s);
+        } while (exited_id != task_id);
+
+        hash<auto> got = rpc(3, "tasks/get", {"taskId": task_id});
+        assertEq("failed", got.result.status,
+            "legacy task whose thread was cancelled must transition to failed");
+
+        hash<auto> res = rpc(4, "tasks/result", {"taskId": task_id});
+        assertTrue(exists res.error, sprintf("tasks/result must return error: %y", res));
+        assertTrue(res.error.message =~ /THREAD-CANCELLED/,
+            sprintf("tasks/result error must mention THREAD-CANCELLED: %y", res.error));
+
+        # 2. Legacy task cancelled by client before its thread is cancelled -> keeps "cancelled"
+        hash<auto> created2 = rpc(5, "tools/call", {
+            "name": "cancel-wait-tool",
+            "task": {"ttl": 60000},
+        });
+        string task_id2 = created2.result.task.taskId;
+        int tid2 = mcp_server.cancel_started.get(30s);
+
+        hash<auto> cancelled = rpc(6, "tasks/cancel", {"taskId": task_id2});
+        assertEq("cancelled", cancelled.result.status);
+
+        cancel_thread(tid2);
+        do {
+            exited_id = mcp_server.legacy_task_exited.get(30s);
+        } while (exited_id != task_id2);
+
+        hash<auto> got2 = rpc(7, "tasks/get", {"taskId": task_id2});
+        assertEq("cancelled", got2.result.status,
+            "client-cancelled legacy task must stay cancelled when its thread is cancelled");
     }
 
     resourceTemplatesTest() {

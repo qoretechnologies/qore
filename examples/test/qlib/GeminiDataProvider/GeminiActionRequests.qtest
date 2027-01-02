@@ -1,0 +1,171 @@
+#!/usr/bin/env qore
+# Copyright 2026 Qore Technologies, s.r.o. — MIT License
+%modern
+%exec-class GeminiActionRequests
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+%requires ../../TestConnectionCount.qm
+%requires GeminiDataProvider
+%requires GeminiRestClient
+%requires DataProvider
+%requires HttpServer
+%requires HttpServerUtil
+%requires Logger
+%requires json
+
+class GeminiRecorder inherits AbstractHttpRequestHandler {
+    public {
+        list<hash<auto>> calls = ();
+        hash<auto> reply;
+        string origin;
+        bool reject;
+    }
+
+    hash<HttpResponseInfo> handleRequest(hash<auto> cx, hash<auto> hdr, *data body) {
+        if (TestConnectionCount::foreignTcpRequest(cx)) {
+            return <HttpResponseInfo>{"code": 404};
+        }
+        *string command = hdr."x-goog-upload-command";
+        calls += {"method": hdr.method, "path": cx.raw_path,
+            "body": !body ? NOTHING : command == "upload, finalize" ? body.toString() : parse_json(body.toString()),
+            "command": command, "offset": hdr."x-goog-upload-offset",
+            "protocol": hdr."x-goog-upload-protocol", "bytes": hdr."x-goog-upload-header-content-length",
+            "mime": hdr."x-goog-upload-header-content-type"};
+        hash<auto> headers = {"Content-Type": MimeTypeJson};
+        if (command == "start") {
+            headers."X-Goog-Upload-URL" = origin + "/upload/session?upload_id=u1";
+        }
+        return <HttpResponseInfo>{"code": reject ? 400 : 200, "hdr": headers,
+            "body": make_json(reject ? {"error": {"code": 400, "message": "invalid sample"}}
+                : command == "start" ? {} : reply)};
+    }
+}
+
+class GeminiActionRequests inherits QUnit::Test {
+    private {
+        GeminiRecorder handler();
+        AbstractDataProvider root;
+    }
+
+    constructor() : Test("Gemini action requests", "1.0", \ARGV) {
+        HttpServer server(<HttpServerOptionInfo>{"logger": new Logger("server", LoggerLevel::getLevelError())});
+        on_exit server.stop();
+        int port = server.addListener(<HttpListenerOptionInfo>{"node": "127.0.0.1", "service": 0}).port;
+        handler.origin = "http://127.0.0.1:" + port;
+        server.setDefaultHandler("fixture", handler);
+        root = new GeminiDataProvider::GeminiDataProvider(new GeminiRestClient::GeminiRestClientIo({
+            "apikey": "fixture", "url": handler.origin,
+        }));
+        foreach hash<auto> row in (cases()) {
+            addTestCase(row.name, \checkAction(), row);
+        }
+        set_return_value(main());
+    }
+
+    # https://generativelanguage.googleapis.com/$discovery/rest?version=v1beta
+    private list<hash<auto>> cases() {
+        string model = "gemini-2.5-flash";
+        string embed = "gemini-embedding-001";
+        hash<auto> message = {"role": "user", "parts": ({"text": "Hi"},)};
+        hash<auto> prompt = {"contents": (message,)};
+        hash<auto> usage = {"promptTokenCount": 1, "candidatesTokenCount": 2, "totalTokenCount": 3};
+        hash<auto> answer = {"candidates": ({"content": {"role": "model", "parts": ({"text": "Hello"},)},
+            "finishReason": "STOP", "index": 0},), "usageMetadata": usage, "modelVersion": model};
+        hash<auto> vector = {"values": (0.25, 0.75)};
+        hash<auto> cache = {"name": "cachedContents/c1", "model": "models/" + model,
+            "expireTime": "2026-01-01T10:00:00Z"};
+        hash<auto> file = {"name": "files/f1", "displayName": "hi.txt", "mimeType": "text/plain", "state": "ACTIVE"};
+        return (
+            {"name": "generate-content", "input": {"model": model, "prompt": "Hi"},
+                "path": "models/" + model + ":generateContent", "body": prompt, "reply": answer},
+            {"name": "simple-chat", "input": {"model": model, "content": "Hi"},
+                "path": "models/" + model + ":generateContent", "body": prompt, "reply": answer,
+                "expected": usage + {"text": "Hello", "finishReason": "STOP"}},
+            {"name": "count-tokens", "input": {"model": "models/" + model, "prompt": "Hi"},
+                "path": "models/" + model + ":countTokens", "body": prompt, "reply": {"totalTokens": 1}},
+            {"name": "embed-content", "input": {"model": embed, "text": "Hi"},
+                "path": "models/" + embed + ":embedContent", "body": {"content": message},
+                "reply": {"embedding": vector}, "expected": vector},
+            {"name": "batch-embed", "input": {"model": embed, "requests": ({"text": "Hi"},
+                {"model": "ignored", "content": message})}, "path": "models/" + embed + ":batchEmbedContents",
+                "body": {"requests": ({"model": "models/" + embed, "content": message},
+                    {"model": "models/" + embed, "content": message})}, "reply": {"embeddings": (vector, vector)}},
+            {"name": "upload-file", "input": {"file": {"name": "hi.txt", "content": make_base64_string("Hi"),
+                "mime_type": "text/plain"}}, "path": "files", "body": {"file": {"display_name": "hi.txt"}},
+                "reply": {"file": file}, "expected": file},
+            {"name": "delete-file", "input": {"fileName": "files/f1"}, "method": "DELETE", "path": "files/f1",
+                "reply": {}, "expected": {"name": "files/f1", "deleted": True}},
+            {"name": "create-cached-content", "input": {"model": model, "prompt": "Hi", "ttl": "60s"},
+                "path": "cachedContents", "body": prompt + {"model": "models/" + model, "ttl": "60s"},
+                "reply": cache},
+            {"name": "update-cached-content", "method": "PATCH", "input": {"cachedContent": "c1", "ttl": "60s",
+                    "updateMask": "ttl"},
+                "path": "cachedContents/c1?updateMask=ttl", "body": {"ttl": "60s"}, "reply": cache},
+            {"name": "delete-cached-content", "method": "DELETE", "input": {"cachedContent": "cachedContents/c1"},
+                "path": "cachedContents/c1", "reply": {}, "expected": {"name": "cachedContents/c1", "deleted": True}},
+            {"name": "create-file-search-store", "input": {"displayName": "Guide"}, "path": "fileSearchStores",
+                "body": {"displayName": "Guide"}, "reply": {"name": "fileSearchStores/s1", "displayName": "Guide"}},
+            {"name": "delete-file-search-store", "method": "DELETE", "input": {"fileSearchStore": "s1", "force": False},
+                "path": "fileSearchStores/s1?force=false", "reply": {}, "expected": {"name": "fileSearchStores/s1", "deleted": True}},
+            {"name": "import-file-to-store", "input": {"fileSearchStore": "fileSearchStores/s1", "fileName": "f1"},
+                "path": "fileSearchStores/s1:importFile", "body": {"fileName": "files/f1"},
+                "reply": {"name": "fileSearchStores/s1/operations/op1", "done": False}},
+        );
+    }
+
+    private checkAction(hash<auto> row) {
+        handler.calls = ();
+        handler.reply = row.reply;
+        handler.reject = False;
+        bool upload = row.name == "upload-file";
+        AbstractDataProvider dp = root.getChildProviderPath(
+            DataProviderActionCatalog::getAppActionEx("Gemini", row.name).path);
+        assertThrows("REQUEST-OPTION-ERROR", \dp.doRequest(), (row.input, {"unknown_option": True}));
+        foreach string key in ("model", "fileName", "fileSearchStore", "cachedContent") {
+            if (exists row.input{key}) {
+                foreach string bad in ("  ", ".", "..", "a/b", "a?b", "a#b", "a%2fb") {
+                    assertThrows("INVALID-REQUEST", \dp.doRequest(), (row.input + {key: bad},));
+                }
+            }
+        }
+        if (row.name == "delete-file-search-store") {
+            assertThrows("INVALID-REQUEST", \dp.doRequest(), ({"fileSearchStore": "files/f1"},));
+        }
+        assertEq(0, handler.calls.size());
+        auto result = dp.doRequest(row.input);
+        assertEq(upload ? 2 : 1, handler.calls.size());
+        hash<auto> call = handler.calls[0];
+        assertEq(row.method ?? "POST", call.method);
+        assertEq((upload ? "/upload/v1beta/" : "/v1beta/") + row.path, call.path);
+        assertEq(row.body, call.body);
+        if (upload) {
+            assertEq("start", call.command);
+            assertEq("resumable", call.protocol);
+            assertEq("2", call.bytes);
+            assertEq("text/plain", call.mime);
+            hash<auto> send = handler.calls[1];
+            assertEq("PUT", send.method);
+            assertEq("/upload/session?upload_id=u1", send.path);
+            assertEq("upload, finalize", send.command);
+            assertEq("0", send.offset);
+            assertEq("Hi", send.body);
+        }
+        assertEq(row.expected ?? row.reply, result);
+        dp.getResponseType().acceptsValue(result);
+        handler.calls = ();
+        handler.reject = True;
+        assertThrows(upload ? "UPLOAD-ERROR" : "REST-RESPONSE-ERROR", \dp.doRequest(), (row.input,));
+        assertEq(1, handler.calls.size());
+        assertEq(call, handler.calls[0]);
+        if (row.name == "delete-file-search-store") {
+            handler.reject = False;
+            foreach hash<auto> variant in ({"input": {}, "query": ""},
+                    {"input": {"force": True}, "query": "?force=true"}) {
+                handler.calls = ();
+                assertEq(row.expected, dp.doRequest({"fileSearchStore": "fileSearchStores/s1"} + variant.input));
+                assertEq(1, handler.calls.size());
+                assertEq(call + {"path": "/v1beta/fileSearchStores/s1" + variant.query}, handler.calls[0]);
+            }
+        }
+    }
+}

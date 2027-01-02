@@ -419,6 +419,9 @@ public class McpClient inherits HttpClientIo::AbstractOwnedObjects {
         #! Async I/O connection manager for all HTTP requests
         HttpClientIo::HttpClientConnectionManager mgr;
 
+        #! Held while the connection manager is replaced or limited
+        Mutex mgr_lck();
+
         #! Connect timeout in milliseconds
         int connect_timeout;
 
@@ -2098,6 +2101,43 @@ public class McpClient inherits HttpClientIo::AbstractOwnedObjects {
     }
 
 
+    #! Limits the maximum size of a response body for all requests of the client
+    /** A maximum size given in the options of the client that is higher than the limit, or that is \c 0 (no limit), is
+        lowered to it; a response body that exceeds it raises an exception.  The limit can only be lowered, and applies
+        until the client is destroyed, also after @ref close(): a higher limit than the current one has no effect.  Any
+        code that has the client can lower the limit, for all users of the client.
+
+        The limit is also that of an event of an event stream of the server.
+
+        @param limit the limit in bytes, which must be positive
+
+        @par Example
+        @code{.py}
+client.limitMaxResponseBodySize(10 * 1024 * 1024);
+        @endcode
+
+        @throw HTTPCLIENT-OPTION-ERROR \a limit is not positive
+
+        @see @ref getMaxResponseBodySizeLimit()
+
+        @since McpClient 1.15
+    */
+    limitMaxResponseBodySize(int limit) {
+        # pinned: the client can be deleted while the call waits
+        Mutex lck_pin = mgr_lck;
+        AutoLock al(lck_pin);
+        mgr.limitMaxResponseBodySize(limit);
+    }
+
+    #! Returns the highest maximum size of a response body that the client uses; 0 means any
+    /** @return the limit set with @ref limitMaxResponseBodySize(); 0 if there is none
+
+        @since McpClient 1.15
+    */
+    int getMaxResponseBodySizeLimit() {
+        return mgr.getMaxResponseBodySizeLimit();
+    }
+
     #! Closes the MCP connection
     /** The client can be initialized again after this call
 
@@ -2161,7 +2201,7 @@ public class McpClient inherits HttpClientIo::AbstractOwnedObjects {
             sse_post_endpoint = NOTHING;
         }
         if (new_mgr) {
-            mgr = new_mgr;
+            useConnectionManager(new_mgr);
         }
         if (closer) {
             closer();
@@ -3011,7 +3051,9 @@ public class McpClient inherits HttpClientIo::AbstractOwnedObjects {
     }
 
     #! Internal: routes a response that arrived on the event stream to the thread awaiting it
-    /** @return @ref True if the message was claimed by a waiter
+    /** @param msg the JSON-RPC response to route by ID
+
+        @return @ref True if the message was claimed by a waiter
     */
     private bool deliverSseResponse(hash<auto> msg) {
         string id = msg.id.toString();
@@ -3208,6 +3250,19 @@ public class McpClient inherits HttpClientIo::AbstractOwnedObjects {
             default:
                 logDebug("Unknown notification: %s", method);
         }
+    }
+
+    #! Uses a new connection manager, with the limit that the client has (see limitMaxResponseBodySize())
+    /** @param new_mgr the connection manager; it is made before the call, as that can be refused
+    */
+    private:internal useConnectionManager(HttpClientIo::HttpClientConnectionManager new_mgr) {
+        # a limit that is set at the same time is not lost
+        Mutex lck_pin = mgr_lck;
+        AutoLock al(lck_pin);
+        if (*int limit = mgr.getMaxResponseBodySizeLimit()) {
+            new_mgr.limitMaxResponseBodySize(limit);
+        }
+        mgr = new_mgr;
     }
 
     #! Creates a new connection manager with current settings

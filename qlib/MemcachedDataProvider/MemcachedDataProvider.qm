@@ -31,13 +31,13 @@
 # enable all warnings
 
 %requires Util >= 3.11
-%requires(reexport) ConnectionProvider >= 3.16
+%requires(reexport) ConnectionProvider >= 3.42
 %requires(reexport) DataProvider >= 3.27
 
 module MemcachedDataProvider {
     # the module registers process-wide functionality (data provider factories, types, apps or callbacks)
     domains = "PROCESS_CONTROL";
-    version = "1.7";
+    version = "1.8";
     desc = "user module providing a data provider API for Memcached servers";
     author = "Qore Technologies, s.r.o.";
     url = "http://qore.org";
@@ -299,6 +299,16 @@ module MemcachedDataProvider {
     @endverbatim
 
     @section memcacheddataprovider_relnotes Release Notes
+
+    @subsection memcacheddataprovider_v1_8 MemcachedDataProvider v1.8
+    - a connection keeps the references to environment variables in the locations of its certificate and CA files and
+      replaces them when a file is read, not when the connection is created; sandboxed code that the connection is lent
+      to can use such a location only with the host's permission (see
+      @ref util_env_subst_grants "the permission")
+    - added @ref MemcachedDataProvider::MemcachedClient::limitMaxResponseSize() "limitMaxResponseSize()" and
+      @ref MemcachedDataProvider::MemcachedClient::getMaxResponseSizeLimit() "getMaxResponseSizeLimit()" to
+      @ref MemcachedDataProvider::MemcachedClient "MemcachedClient"
+      (<a href="https://github.com/qoretechnologies/qore/issues/10305">issue 10305</a>)
 
     @subsection memcacheddataprovider_v1_7 MemcachedDataProvider v1.7
     - added the \c max_response_size option (default 0, no limit) to

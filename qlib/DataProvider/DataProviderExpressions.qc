@@ -588,10 +588,21 @@ bool sub dp_is_short_text(string value) {
         return;
     }
     if (!dp_is_short_text(value)) {
-        if (!DataProvider::isNumberText(value) || DataProvider::isOutsideNumberRange(value)) {
+        string trimmed = trim(value);
+        if (trimmed !~ /^[+-]?([0-9]+(\.[0-9]*)?|\.[0-9]+)([eE][+-]?[0-9]+)?\z/) {
             return;
         }
-        number n = number(trim(value));
+        if (dp_is_short_text(trimmed)) {
+            if (trimmed.find(".") < 0) {
+                return {"exact": int(trimmed), "floating": float(trimmed)};
+            }
+            number n = number(trimmed);
+            return {"exact": n == floor(n) ? int(n) : n, "floating": float(trimmed)};
+        }
+        number n = number(trimmed);
+        if (n - n != 0n || (n == 0n && trimmed =~ /^[^eE]*[1-9]/)) {
+            return;
+        }
         return {"exact": n, "floating": n};
     }
     if (value !~ /^[+-]?([0-9]+(\.[0-9]*)?|\.[0-9]+)\z/) {
@@ -655,9 +666,15 @@ list<auto> sub dp_get_texts(auto cond) {
 *hash<auto> sub dp_add_text_numbers(*hash<auto> tc, auto cond) {
     hash<auto> numbers = {};
     foreach string text in (dp_get_texts(cond)) {
+        if (numbers.hasKey(text)) {
+            continue;
+        }
         *hash<auto> known = dp_text_numbers(text);
         if (known) {
             numbers{text} = known;
+        } else if (text.isEncodingValid() && text.find("e") < 0 && text.find("E") < 0) {
+            # Checked once: not a number and cannot be outside number range
+            numbers{text} = False;
         }
     }
     return numbers ? (tc ?? {}) + {DpTextNumbersKey: numbers} : tc;
@@ -666,12 +683,15 @@ list<auto> sub dp_get_texts(auto cond) {
 #! Returns a text as the number from the evaluation context that it is compared as; any other value unchanged
 auto sub dp_known_number(auto value, auto other, *hash<auto> tc) {
     if (value.typeCode() == NT_STRING) {
-        switch (other.typeCode()) {
-            case NT_INT:
-            case NT_NUMBER:
-                return tc{DpTextNumbersKey}{value}.exact ?? value;
-            case NT_FLOAT:
-                return tc{DpTextNumbersKey}{value}.floating ?? value;
+        auto known = tc{DpTextNumbersKey}{value};
+        if (known.typeCode() == NT_HASH) {
+            switch (other.typeCode()) {
+                case NT_INT:
+                case NT_NUMBER:
+                    return known.exact;
+                case NT_FLOAT:
+                    return known.floating;
+            }
         }
     }
     return value;
@@ -712,6 +732,105 @@ bool sub dp_decimal_pair(int a, int b) {
         || (b == NT_NUMBER && (a == NT_INT || a == NT_FLOAT));
 }
 
+#! Operand types that pair with text under the numeric-text arithmetic rule (-, *, /, %)
+const DpArithTextPartnerTypes = {
+    NT_INT: True,
+    NT_FLOAT: True,
+    NT_NUMBER: True,
+    NT_BOOLEAN: True,
+    NT_STRING: True,
+};
+
+#! Returns @ref True if a pair of operands uses the numeric-text arithmetic rule (-, *, /, %)
+bool sub dp_is_arith_text_pair(int at, int bt) {
+    return (at == NT_STRING && DpArithTextPartnerTypes{bt})
+        || (bt == NT_STRING && DpArithTextPartnerTypes{at});
+}
+
+#! Converts a string operand of an arithmetic operator (-, *, /, %) to its numeric value
+/** Leading and trailing whitespace is trimmed before calling dp_text_numbers(), leaving dp_text_numbers() unchanged
+    so comparison semantics are preserved.
+
+    @param value the text operand
+    @param op the arithmetic operator symbol ("-", "*", "/", or "%")
+    @param arg_pos 1-based argument position for error reporting
+    @param as_float if @ref True, return a float (when the other operand is a float)
+
+    @return an integer, float, or arbitrary-precision number
+
+    @throw DATA-PROVIDER-EXPRESSION-ERROR if \a value is empty or does not represent a number
+*/
+auto sub dp_arith_text_value(string value, string op, int arg_pos, bool as_float) {
+    if (!value.isEncodingValid()) {
+        throw "DATA-PROVIDER-EXPRESSION-ERROR",
+            sprintf("operator %y argument %d is text that does not represent a number", op, arg_pos);
+    }
+    string text = (value.encoding() == "UTF-8" || value.encoding() == "US-ASCII")
+        ? value
+        : convert_encoding(value, "UTF-8");
+    string trimmed = trim(text);
+    if (!trimmed.val()) {
+        throw "DATA-PROVIDER-EXPRESSION-ERROR",
+            sprintf("operator %y argument %d cannot be empty text; use nullif(x, \"\") to treat empty text as a "
+                "missing value", op, arg_pos);
+    }
+    *hash<auto> parsed = dp_text_numbers(trimmed);
+    if (!parsed) {
+        throw "DATA-PROVIDER-EXPRESSION-ERROR",
+            sprintf("operator %y argument %d is text that does not represent a number", op, arg_pos);
+    }
+    if (as_float) {
+        return parsed.floating.toFloat();
+    }
+    auto exact = parsed.exact;
+    if (exact.typeCode() == NT_NUMBER && trimmed.find(".") < 0 && trimmed.find("e") < 0 && trimmed.find("E") < 0
+            && exact >= MININT && exact <= MAXINT) {
+        return int(exact);
+    }
+    return exact;
+}
+
+#! Evaluates -, *, /, or % when at least one operand is a string
+auto sub dp_arith_text_op(auto a, auto b, string op, int at, int bt) {
+    bool is_float = at == NT_FLOAT || bt == NT_FLOAT;
+    if (at == NT_STRING) {
+        a = dp_arith_text_value(a, op, 1, is_float);
+        at = a.typeCode();
+    }
+    if (bt == NT_STRING) {
+        b = dp_arith_text_value(b, op, 2, is_float);
+        bt = b.typeCode();
+    }
+    if (is_float || at == NT_BUFFER || bt == NT_BUFFER) {
+        auto result = try_decimal_float_op(a, b, op);
+        if (exists result) {
+            return result;
+        }
+    }
+    if (dp_decimal_pair(at, bt)) {
+        switch (op) {
+            case "-":
+                return decimal_subtract(dp_num_operand(a, b), dp_num_operand(b, a));
+            case "*":
+                return decimal_multiply(dp_num_operand(a, b), dp_num_operand(b, a));
+            case "/":
+                return decimal_divide(dp_num_operand(a, b), dp_num_operand(b, a));
+            case "%":
+                return decimal_modulus(dp_num_operand(a, b), dp_num_operand(b, a));
+        }
+    }
+    switch (op) {
+        case "-":
+            return a - b;
+        case "*":
+            return a * b;
+        case "/":
+            return a / b;
+        case "%":
+            return a % b;
+    }
+}
+
 #! Implements expression add with decimal arithmetic for number operands
 auto sub dp_add(auto a, auto b) {
     if (a.typeCode() == NT_FLOAT || b.typeCode() == NT_FLOAT || a.typeCode() == NT_BUFFER
@@ -729,60 +848,88 @@ auto sub dp_add(auto a, auto b) {
 
 #! Implements expression subtract with decimal arithmetic for number operands
 auto sub dp_sub(auto a, auto b) {
-    if (a.typeCode() == NT_FLOAT || b.typeCode() == NT_FLOAT || a.typeCode() == NT_BUFFER
-            || b.typeCode() == NT_BUFFER) {
+    int at = a.typeCode();
+    int bt = b.typeCode();
+    if (at == NT_INT && bt == NT_INT) {
+        return a - b;
+    }
+    if (at == NT_FLOAT || bt == NT_FLOAT || at == NT_BUFFER || bt == NT_BUFFER) {
         auto result = try_decimal_float_op(a, b, "-");
         if (exists result) {
             return result;
         }
     }
-    if (dp_decimal_pair(a.typeCode(), b.typeCode())) {
+    if (dp_decimal_pair(at, bt)) {
         return decimal_subtract(dp_num_operand(a, b), dp_num_operand(b, a));
+    }
+    if (dp_is_arith_text_pair(at, bt)) {
+        return dp_arith_text_op(a, b, "-", at, bt);
     }
     return a - b;
 }
 
 #! Implements expression multiply with decimal arithmetic for number operands
 auto sub dp_mul(auto a, auto b) {
-    if (a.typeCode() == NT_FLOAT || b.typeCode() == NT_FLOAT || a.typeCode() == NT_BUFFER
-            || b.typeCode() == NT_BUFFER) {
+    int at = a.typeCode();
+    int bt = b.typeCode();
+    if (at == NT_INT && bt == NT_INT) {
+        return a * b;
+    }
+    if (at == NT_FLOAT || bt == NT_FLOAT || at == NT_BUFFER || bt == NT_BUFFER) {
         auto result = try_decimal_float_op(a, b, "*");
         if (exists result) {
             return result;
         }
     }
-    if (dp_decimal_pair(a.typeCode(), b.typeCode())) {
+    if (dp_decimal_pair(at, bt)) {
         return decimal_multiply(dp_num_operand(a, b), dp_num_operand(b, a));
+    }
+    if (dp_is_arith_text_pair(at, bt)) {
+        return dp_arith_text_op(a, b, "*", at, bt);
     }
     return a * b;
 }
 
 #! Implements expression divide with decimal arithmetic for number operands
 auto sub dp_div(auto a, auto b) {
-    if (a.typeCode() == NT_FLOAT || b.typeCode() == NT_FLOAT || a.typeCode() == NT_BUFFER
-            || b.typeCode() == NT_BUFFER) {
+    int at = a.typeCode();
+    int bt = b.typeCode();
+    if (at == NT_INT && bt == NT_INT) {
+        return a / b;
+    }
+    if (at == NT_FLOAT || bt == NT_FLOAT || at == NT_BUFFER || bt == NT_BUFFER) {
         auto result = try_decimal_float_op(a, b, "/");
         if (exists result) {
             return result;
         }
     }
-    if (dp_decimal_pair(a.typeCode(), b.typeCode())) {
+    if (dp_decimal_pair(at, bt)) {
         return decimal_divide(dp_num_operand(a, b), dp_num_operand(b, a));
+    }
+    if (dp_is_arith_text_pair(at, bt)) {
+        return dp_arith_text_op(a, b, "/", at, bt);
     }
     return a / b;
 }
 
 #! Implements expression modulus with decimal arithmetic for number operands
 auto sub dp_mod(auto a, auto b) {
-    if (a.typeCode() == NT_FLOAT || b.typeCode() == NT_FLOAT || a.typeCode() == NT_BUFFER
-            || b.typeCode() == NT_BUFFER) {
+    int at = a.typeCode();
+    int bt = b.typeCode();
+    if (at == NT_INT && bt == NT_INT) {
+        return a % b;
+    }
+    if (at == NT_FLOAT || bt == NT_FLOAT || at == NT_BUFFER || bt == NT_BUFFER) {
         auto result = try_decimal_float_op(a, b, "%");
         if (exists result) {
             return result;
         }
     }
-    if (dp_decimal_pair(a.typeCode(), b.typeCode())) {
+    if (dp_decimal_pair(at, bt)) {
         return decimal_modulus(dp_num_operand(a, b), dp_num_operand(b, a));
+    }
+    if (dp_is_arith_text_pair(at, bt)) {
+        return dp_arith_text_op(a, b, "%", at, bt);
     }
     return a % b;
 }
@@ -1058,11 +1205,73 @@ auto sub dp_nullif(auto value, auto other, *hash<auto> tc) {
     if (!exists value || value === NULL) {
         return;
     }
-    list<auto> known = select l, exists $1 && $1 !== NULL;
-    if (dp_inlist(value, known, tc)) {
-        return True;
+    # Scan the list once without copying it: skip missing elements while recording that one was seen
+    int value_kind = value.typeCode();
+    bool text = value_kind == NT_STRING;
+    bool floating = value_kind == NT_FLOAT;
+    bool numeric = value_kind == NT_INT || value_kind == NT_NUMBER || floating;
+    bool large_whole = floating && value.abs() >= 1e15 && value - value == 0.0 && value == floor(value);
+    *hash<auto> known_texts = tc{DpTextNumbersKey};
+    auto prepared;
+    bool outside;
+    bool text_checked = False;
+    *hash<auto> text_numbers;
+    bool has_missing = False;
+    foreach auto v in (l) {
+        int kind = v.typeCode();
+        if (kind == value_kind) {
+            if (value == v) {
+                return True;
+            }
+        } else if (kind == NT_NOTHING || kind == NT_NULL) {
+            has_missing = True;
+        } else if (text && (kind == NT_INT || kind == NT_NUMBER || kind == NT_FLOAT)) {
+            if (!text_checked) {
+                text_checked = True;
+                outside = exists dp_range_order(value, v);
+                text_numbers = outside ? NOTHING : dp_text_numbers(value);
+            }
+            if (outside) {
+                continue;
+            }
+            auto operand = !text_numbers ? value : (kind == NT_FLOAT ? text_numbers.floating : text_numbers.exact);
+            if (operand == (text_numbers ? dp_cmp_operand(v, operand) : v)) {
+                return True;
+            }
+        } else if (kind == NT_STRING && known_texts && exists known_texts{v}) {
+            auto entry = known_texts{v};
+            if (!numeric || entry === False) {
+                if (value == v) {
+                    return True;
+                }
+            } else if (dp_eq(value, floating ? entry.floating : entry.exact)) {
+                return True;
+            }
+        } else if (large_whole && (kind == NT_INT || kind == NT_NUMBER)) {
+            if (!exists prepared) {
+                prepared = dp_cmp_operand(value, v);
+            }
+            if (prepared == v) {
+                return True;
+            }
+        } else if (floating && kind == NT_NUMBER) {
+            if (v.toFloat() == value && v != floor(v)) {
+                if (dp_eq(value, v)) {
+                    return True;
+                }
+            } else {
+                if (!exists prepared) {
+                    prepared = DataProvider::floatToNumber(value);
+                }
+                if (prepared == v) {
+                    return True;
+                }
+            }
+        } else if (dp_eq(value, dp_known_number(v, value, tc))) {
+            return True;
+        }
     }
-    return known.size() < l.size() ? NOTHING : False;
+    return has_missing ? NOTHING : False;
 }
 
 #! Returns True if an argument of a condition is "no value" as written, or a template reference without a value
@@ -1128,7 +1337,13 @@ const DpSourceOps = {
 };
 
 #! The arithmetic operators: in a condition, they have no result without all of their operands
-const DpArithmeticOps = {DP_OP_PLUS: True, DP_OP_MINUS: True, DP_OP_MULT: True, DP_OP_DIV: True};
+const DpArithmeticOps = {
+    DP_OP_PLUS: True,
+    DP_OP_MINUS: True,
+    DP_OP_MULT: True,
+    DP_OP_DIV: True,
+    DP_OP_MOD: True,
+};
 
 #! The other arguments that must have a value: in a condition, what is converted or measured is not 0 or empty text
 const DpValueArgPositions = {
@@ -1143,7 +1358,7 @@ const DpValueArgTypes = map {$1: True},
 
 #! Returns the positions of the arguments that an expression cannot be evaluated without
 list<int> sub dp_get_value_args(hash<DataProviderExpressionInfo> info) {
-    if (info.name == DP_OP_MULT || info.name == DP_OP_DIV) {
+    if (DpArithmeticOps{info.name}) {
         return ();
     }
     return map $#, info.args,
@@ -1290,8 +1505,62 @@ auto sub dp_eval_in_condition(hash<auto> rec, auto arg, hash<auto> tc) {
     auto arg0 = dp_eval_arg3(rec, exp, 0, tc);
     # the bounds are constants in most conditions
     auto bound = exp.args[1];
-    *bool lower = dp_order3(DP_SEARCH_OP_GE, arg0, bound.typeCode() == NT_HASH ? dp_eval_arg3(rec, exp, 1, tc) : bound,
-        tc);
+    auto lower_val = bound.typeCode() == NT_HASH ? dp_eval_arg3(rec, exp, 1, tc) : bound;
+    if (!exists arg0 || arg0 === NULL) {
+        if (exp.args[2].typeCode() == NT_HASH) {
+            dp_eval_arg3(rec, exp, 2, tc);
+        }
+        return;
+    }
+    # When arg0 is a string and bounds are numeric, parse arg0 once instead of once per bound
+    if (arg0.typeCode() == NT_STRING && exists lower_val && lower_val !== NULL) {
+        int lk = lower_val.typeCode();
+        if (lk == NT_INT || lk == NT_FLOAT || lk == NT_NUMBER) {
+            *int range_ord = dp_range_order(arg0, lower_val);
+            if (exists range_ord) {
+                if (range_ord <= 0) {
+                    return False;
+                }
+                bound = exp.args[2];
+                return dp_order3(upper_op, arg0, bound.typeCode() == NT_HASH ? dp_eval_arg3(rec, exp, 2, tc) : bound,
+                    tc);
+            }
+            *hash<auto> tn;
+            auto cached = tc{DpTextNumbersKey}{arg0};
+            if (cached.typeCode() == NT_HASH) {
+                tn = cached;
+            } else if (cached !== False) {
+                tn = dp_text_numbers(arg0);
+            }
+            bool lower_ok;
+            if (tn) {
+                auto op0 = lk == NT_FLOAT ? tn.floating : tn.exact;
+                lower_ok = dp_cmp_operand(op0, lower_val) >= dp_cmp_operand(lower_val, op0);
+            } else {
+                lower_ok = arg0 >= lower_val;
+            }
+            if (!lower_ok) {
+                return False;
+            }
+            bound = exp.args[2];
+            auto upper_val = bound.typeCode() == NT_HASH ? dp_eval_arg3(rec, exp, 2, tc) : bound;
+            if (!exists upper_val || upper_val === NULL) {
+                return;
+            }
+            int uk = upper_val.typeCode();
+            if (uk == NT_INT || uk == NT_FLOAT || uk == NT_NUMBER) {
+                if (tn) {
+                    auto op0 = uk == NT_FLOAT ? tn.floating : tn.exact;
+                    return upper_op == DP_SEARCH_OP_LT
+                        ? dp_cmp_operand(op0, upper_val) < dp_cmp_operand(upper_val, op0)
+                        : dp_cmp_operand(op0, upper_val) <= dp_cmp_operand(upper_val, op0);
+                }
+                return upper_op == DP_SEARCH_OP_LT ? arg0 < upper_val : arg0 <= upper_val;
+            }
+            return dp_order3(upper_op, arg0, upper_val, tc);
+        }
+    }
+    *bool lower = dp_order3(DP_SEARCH_OP_GE, arg0, lower_val, tc);
     if (exists lower && !lower) {
         return False;
     }
@@ -1308,19 +1577,23 @@ auto sub dp_eval_in_condition(hash<auto> rec, auto arg, hash<auto> tc) {
 */
 *bool sub dp_cond_in(hash<auto> rec, hash<DataProviderExpression> exp, *hash<auto> tc) {
     auto value = dp_eval_arg3(rec, exp, 0, tc);
+    int sz = exp.args.size();
+    if (sz == 2) {
+        auto arg1 = exp.args[1];
+        return dp_in3(value, arg1.typeCode() == NT_HASH ? dp_eval_arg3(rec, exp, 1, tc) : arg1, tc);
+    }
     list<auto> values = ();
-    for (int i = 1; i < exp.args.size(); ++i) {
+    for (int i = 1; i < sz; ++i) {
         auto arg = exp.args[i];
         push values, arg.typeCode() == NT_HASH ? dp_eval_arg3(rec, exp, i, tc) : arg;
     }
-    # one argument that is a list has the values
-    return dp_in3(value, values.size() == 1 && values[0].typeCode() == NT_LIST ? values[0] : values, tc);
+    return dp_in3(value, values, tc);
 }
 
 #! Evaluates a comparison of text as a condition: unknown if the text or what it is compared with is missing
 /** @param impl the code that compares; it is called with the values in place of the arguments
-    @param direct code with the same result as \a impl for two arguments; it takes the two values, so that no expression
-    is made for them and evaluated again for each record
+    @param direct code with the same result as \a impl for two or three arguments; it takes the evaluated values, so
+    that no expression is made for them and evaluated again for each record
 */
 *bool sub dp_cond_text(code impl, hash<auto> rec, hash<DataProviderExpression> exp, *hash<auto> tc, *code direct) {
     # an expression without a list of arguments is an error
@@ -1340,8 +1613,15 @@ auto sub dp_eval_in_condition(hash<auto> rec, auto arg, hash<auto> tc) {
         # a hash is no text; the comparison raises its own error for it
         push values, value.typeCode() == NT_HASH ? dp_add_literal(value, i, \fields) : value;
     }
-    if (direct && args.size() == 2 && !fields) {
-        return direct(values[0], values[1]);
+    if (direct && args.size() <= 3 && !fields) {
+        if (args.size() == 2) {
+            return direct(values[0], values[1]);
+        }
+        auto opt = args[2];
+        if (opt.typeCode() == NT_HASH) {
+            opt = dp_eval_arg(rec, exp, 2, tc{DpConditionKey} ? tc : dp_condition_context(tc));
+        }
+        return direct(values[0], values[1], opt);
     }
     if (args.size() > 2) {
         # the list of the arguments can be declared for expressions only
@@ -1553,7 +1833,7 @@ bool sub dp_eval_locale_string_predicate(softstring value, string op, softstring
     try {
         load_module("i18n");
     } catch (hash<ExceptionInfo> ex) {
-        throw "DATA-PROVIDER-EXPRESSION-ERROR", sprintf(
+        throw dp_is_ended_error(ex.err) ? ex.err : "DATA-PROVIDER-EXPRESSION-ERROR", sprintf(
             "locale-sensitive string predicate %y requires the i18n module; failed to load it: %s: %s",
             op, ex.err, ex.desc);
     }
@@ -1591,10 +1871,22 @@ bool sub dp_text_starts_with(hash<auto> rec, hash<DataProviderExpression> exp, *
     return dp_eval_string_predicate(rec, exp, DP_OP_STARTS_WITH, tc);
 }
 
-#! Compares two values as dp_text_starts_with() does without options
-bool sub dp_values_starts_with(auto value, auto text) {
+#! Compares two values as dp_text_starts_with() does
+bool sub dp_values_starts_with(auto value, auto text, auto options = False) {
     softstring str = value;
     softstring chars = text;
+    if (options) {
+        if (options.typeCode() == NT_HASH) {
+            *hash<auto> locale_options = dp_get_string_predicate_locale_options(options, DP_OP_STARTS_WITH);
+            if (locale_options) {
+                return dp_eval_locale_string_predicate(str, DP_OP_STARTS_WITH, chars, locale_options);
+            }
+        }
+        str = str.upr();
+        chars = chars.upr();
+    } else if (options.typeCode() == NT_HASH) {
+        dp_get_string_predicate_locale_options(options, DP_OP_STARTS_WITH);
+    }
     return str.startsWith(chars);
 }
 
@@ -1603,10 +1895,22 @@ bool sub dp_text_ends_with(hash<auto> rec, hash<DataProviderExpression> exp, *ha
     return dp_eval_string_predicate(rec, exp, DP_OP_ENDS_WITH, tc);
 }
 
-#! Compares two values as dp_text_ends_with() does without options
-bool sub dp_values_ends_with(auto value, auto text) {
+#! Compares two values as dp_text_ends_with() does
+bool sub dp_values_ends_with(auto value, auto text, auto options = False) {
     softstring str = value;
     softstring chars = text;
+    if (options) {
+        if (options.typeCode() == NT_HASH) {
+            *hash<auto> locale_options = dp_get_string_predicate_locale_options(options, DP_OP_ENDS_WITH);
+            if (locale_options) {
+                return dp_eval_locale_string_predicate(str, DP_OP_ENDS_WITH, chars, locale_options);
+            }
+        }
+        str = str.upr();
+        chars = chars.upr();
+    } else if (options.typeCode() == NT_HASH) {
+        dp_get_string_predicate_locale_options(options, DP_OP_ENDS_WITH);
+    }
     return str.endsWith(chars);
 }
 
@@ -1615,11 +1919,143 @@ bool sub dp_text_contains(hash<auto> rec, hash<DataProviderExpression> exp, *has
     return dp_eval_string_predicate(rec, exp, DP_OP_CONTAINS, tc);
 }
 
-#! Compares two values as dp_text_contains() does without options
-bool sub dp_values_contains(auto value, auto text) {
+#! Compares two values as dp_text_contains() does
+bool sub dp_values_contains(auto value, auto text, auto options = False) {
     softstring str = value;
     softstring chars = text;
+    if (options) {
+        if (options.typeCode() == NT_HASH) {
+            *hash<auto> locale_options = dp_get_string_predicate_locale_options(options, DP_OP_CONTAINS);
+            if (locale_options) {
+                return dp_eval_locale_string_predicate(str, DP_OP_CONTAINS, chars, locale_options);
+            }
+        }
+        str = str.upr();
+        chars = chars.upr();
+    } else if (options.typeCode() == NT_HASH) {
+        dp_get_string_predicate_locale_options(options, DP_OP_CONTAINS);
+    }
     return str.contains(chars);
+}
+
+#! Evaluates @ref DP_OP_CONTAINS_ANY directly without rebuilding the expression
+*bool sub dp_cond_contains_any(hash<auto> rec, hash<DataProviderExpression> exp, *hash<auto> tc) {
+    list<auto> args = exp.args;
+    auto v0 = args[0];
+    if (v0.typeCode() == NT_HASH) {
+        v0 = v0 instanceof hash<DataProviderFieldReference>
+            ? AbstractDataProvider::evalGenericExpressionValue(rec, v0, tc)
+            : dp_eval_arg3(rec, exp, 0, tc);
+    }
+    if (!exists v0 || v0 === NULL) {
+        return;
+    }
+    auto v1 = args[1];
+    if (v1.typeCode() == NT_HASH) {
+        v1 = v1 instanceof hash<DataProviderFieldReference>
+            ? AbstractDataProvider::evalGenericExpressionValue(rec, v1, tc)
+            : dp_eval_arg3(rec, exp, 1, tc);
+    }
+    if (!exists v1 || v1 === NULL) {
+        return;
+    }
+    string str = v0;
+    int end = args.size();
+    if (end == 2) {
+        if (v1.typeCode() != NT_LIST) {
+            return str.contains(v1);
+        }
+        bool has_missing = False;
+        foreach auto elem in (v1) {
+            if (!exists elem || elem === NULL) {
+                has_missing = True;
+                continue;
+            }
+            if (str.contains(elem)) {
+                return True;
+            }
+        }
+        return has_missing ? NOTHING : False;
+    }
+    *hash<auto> cond_tc;
+    auto options = False;
+    auto tail = args[end - 1];
+    if (tail.typeCode() == NT_HASH) {
+        cond_tc = tc{DpConditionKey} ? tc : dp_condition_context(tc);
+        tail = dp_eval_arg(rec, exp, end - 1, cond_tc);
+    }
+    bool tail_is_value = False;
+    if (!exists tail || tail === NULL) {
+        if (!dp_is_written_missing(args[end - 1])) {
+            return;
+        }
+        --end;
+    } else if (tail.typeCode() == NT_BOOLEAN || tail.typeCode() == NT_HASH) {
+        options = tail;
+        --end;
+    } else {
+        tail_is_value = True;
+        --end;
+    }
+    list<auto!> vals;
+    if (end == 2 && !tail_is_value) {
+        vals = v1.typeCode() == NT_LIST ? v1 : (v1,);
+    } else {
+        vals = ();
+        push vals, v1;
+        for (int i = 2; i < end; ++i) {
+            auto a = args[i];
+            if (a.typeCode() == NT_HASH) {
+                if (!cond_tc) {
+                    cond_tc = tc{DpConditionKey} ? tc : dp_condition_context(tc);
+                }
+                a = dp_eval_arg(rec, exp, i, cond_tc);
+            }
+            push vals, a;
+        }
+        if (tail_is_value) {
+            push vals, tail;
+        }
+    }
+    *hash<auto> locale_options = options.typeCode() == NT_HASH
+        ? dp_get_string_predicate_locale_options(options, DP_OP_CONTAINS_ANY) : NOTHING;
+    bool has_missing = False;
+    if (locale_options) {
+        foreach auto elem in (vals) {
+            if (!exists elem || elem === NULL) {
+                has_missing = True;
+                continue;
+            }
+            softstring chars = elem;
+            if (dp_eval_locale_string_predicate(str, DP_OP_CONTAINS, chars, locale_options)) {
+                return True;
+            }
+        }
+        return has_missing ? NOTHING : False;
+    }
+    if (options) {
+        str = str.upr();
+        foreach auto elem in (vals) {
+            if (!exists elem || elem === NULL) {
+                has_missing = True;
+                continue;
+            }
+            if (str.contains(elem.upr())) {
+                return True;
+            }
+        }
+        return has_missing ? NOTHING : False;
+    }
+    foreach auto elem in (vals) {
+        if (!exists elem || elem === NULL) {
+            has_missing = True;
+            continue;
+        }
+        if (str.contains(elem)) {
+            return True;
+        }
+    }
+    return has_missing ? NOTHING : False;
 }
 
 #! Compares text with operator @ref DP_OP_CONTAINS_ANY; unknown if no text is found and one to look for is missing
@@ -1661,11 +2097,15 @@ bool sub dp_text_like(hash<auto> rec, hash<DataProviderExpression> exp, *hash<au
     return regex(str, dp_get_like_regex(pattern), opts);
 }
 
-#! Compares two values as dp_text_like() does without options
-bool sub dp_values_like(auto value, auto text) {
+#! Compares two values as dp_text_like() does
+bool sub dp_values_like(auto value, auto text, auto ic = False) {
     string str = value;
     string pattern = text;
-    return regex(str, dp_get_like_regex(pattern), DpLikeRegexOptions);
+    int opts = DpLikeRegexOptions;
+    if (ic) {
+        opts |= RE_Caseless;
+    }
+    return regex(str, dp_get_like_regex(pattern), opts);
 }
 
 #! Compares text with operator @ref DP_OP_REGEX_MATCH
@@ -1674,6 +2114,17 @@ bool sub dp_text_regex_match(hash<auto> rec, hash<DataProviderExpression> exp, *
     string pattern = dp_eval_arg(rec, exp, 1, tc);
     int opts = 0;
     if (*list<auto> options = dp_eval_arg(rec, exp, 2, tc)) {
+        opts = foldl $1 | $2, (map RegexOpts{$1}, options);
+    }
+    return regex(str, dp_optimize_like_regex(pattern, opts), opts);
+}
+
+#! Compares two values as dp_text_regex_match() does
+bool sub dp_values_regex_match(auto value, auto pat, auto opt_arg = NOTHING) {
+    string str = value;
+    string pattern = pat;
+    int opts = 0;
+    if (*list<auto> options = opt_arg) {
         opts = foldl $1 | $2, (map RegexOpts{$1}, options);
     }
     return regex(str, dp_optimize_like_regex(pattern, opts), opts);
@@ -1688,6 +2139,11 @@ bool sub dp_text_regex_nmatch(hash<auto> rec, hash<DataProviderExpression> exp, 
         opts = foldl $1 | $2, (map RegexOpts{$1}, options);
     }
     return !regex(str, dp_optimize_like_regex(pattern, opts), opts);
+}
+
+#! Compares two values as dp_text_regex_nmatch() does
+bool sub dp_values_regex_nmatch(auto value, auto pat, auto opt_arg = NOTHING) {
+    return !dp_values_regex_match(value, pat, opt_arg);
 }
 
 #! Normalizes one list argument or repeated arguments into a list of values
@@ -3618,8 +4074,9 @@ public const hash<auto> ExtendedExpressionImplementations = {
             "name": DP_OP_PLUS,
             "display_name": "addition (+)",
             "short_desc": "Adds values and returns the result",
-            "desc": "The plus (+) operator adds values and returns the result; works with numbers, strings, "
-                "dates, and lists",
+            "desc": "The plus (+) operator adds values and returns the result; works with numbers, strings "
+                "(concatenation, not numeric addition), dates, and lists; what a database does with a text column is "
+                "the database's own rule",
             "symbol": "+",
             "groups": "Data Manipulation",
             "args": (DataProviderSignatureAnyType,),
@@ -3646,7 +4103,10 @@ public const hash<auto> ExtendedExpressionImplementations = {
             "name": DP_OP_MINUS,
             "display_name": "subtraction (-)",
             "short_desc": "Subtracts the second value from the first",
-            "desc": "The minus (-) operator subtracts one value from another and returns the result",
+            "desc": "The minus (-) operator subtracts one value from another and returns the result; text holding a "
+                "number is converted to that number (decimals or out-of-range integers as arbitrary-precision "
+                "numbers, non-numeric text raises an error); what a database does with a text column is the "
+                "database's own rule",
             "symbol": "-",
             "groups": "Data Manipulation",
             "args": (DataProviderSignatureAnyType, DataProviderSignatureAnyType),
@@ -3678,7 +4138,10 @@ public const hash<auto> ExtendedExpressionImplementations = {
             "name": DP_OP_MULT,
             "display_name": "multiplication (*)",
             "short_desc": "Multiplies numbers and returns the result",
-            "desc": "The multiply (*) operator multiplies numbers and returns the result",
+            "desc": "The multiply (*) operator multiplies numbers and returns the result; text holding a number is "
+                "converted to that number (decimals or out-of-range integers as arbitrary-precision numbers, "
+                "non-numeric text raises an error); what a database does with a text column is the database's own "
+                "rule",
             "symbol": "*",
             "groups": "Data Manipulation",
             "args": (DataProviderSignatureNumberType,),
@@ -3705,7 +4168,10 @@ public const hash<auto> ExtendedExpressionImplementations = {
             "name": DP_OP_DIV,
             "display_name": "division (/)",
             "short_desc": "Divides the first number by the second",
-            "desc": "The division (/) operator divides the first number by the second and returns the result.\n\n"
+            "desc": "The division (/) operator divides the first number by the second and returns the result; text "
+                "holding a number is converted to that number (decimals or out-of-range integers as "
+                "arbitrary-precision numbers, non-numeric text raises an error); what a database does with a text "
+                "column is the database's own rule.\n\n"
                 "A `DIVISION-BY-ZERO` exception is thrown if the second argument is zero",
             "symbol": "/",
             "groups": "Data Manipulation",
@@ -3973,10 +4439,10 @@ public const hash<auto> ExtendedExpressionImplementations = {
             "return_type": AbstractDataProviderTypeMap."bool",
         },
         "impl": auto sub (hash<auto> rec, hash<DataProviderExpression> exp, *hash<auto> tc) {
-            return dp_cond_text(\dp_text_contains_any(), rec, exp, tc) ?? False;
+            return dp_cond_contains_any(rec, exp, tc) ?? False;
         },
         "condition": *bool sub (hash<auto> rec, hash<DataProviderExpression> exp, *hash<auto> tc) {
-            return dp_cond_text(\dp_text_contains_any(), rec, exp, tc);
+            return dp_cond_contains_any(rec, exp, tc);
         },
     },
     DP_OP_LIST_CONTAINS_ANY: {
@@ -4142,10 +4608,10 @@ public const hash<auto> ExtendedExpressionImplementations = {
             "return_type": AbstractDataProviderTypeMap."bool",
         },
         "impl": auto sub (hash<auto> rec, hash<DataProviderExpression> exp, *hash<auto> tc) {
-            return dp_cond_text(\dp_text_regex_match(), rec, exp, tc) ?? False;
+            return dp_cond_text(\dp_text_regex_match(), rec, exp, tc, \dp_values_regex_match()) ?? False;
         },
         "condition": *bool sub (hash<auto> rec, hash<DataProviderExpression> exp, *hash<auto> tc) {
-            return dp_cond_text(\dp_text_regex_match(), rec, exp, tc);
+            return dp_cond_text(\dp_text_regex_match(), rec, exp, tc, \dp_values_regex_match());
         },
     },
     DP_OP_REGEX_NMATCH: {
@@ -4164,10 +4630,10 @@ public const hash<auto> ExtendedExpressionImplementations = {
             "return_type": AbstractDataProviderTypeMap."bool",
         },
         "impl": auto sub (hash<auto> rec, hash<DataProviderExpression> exp, *hash<auto> tc) {
-            return dp_cond_text(\dp_text_regex_nmatch(), rec, exp, tc) ?? False;
+            return dp_cond_text(\dp_text_regex_nmatch(), rec, exp, tc, \dp_values_regex_nmatch()) ?? False;
         },
         "condition": *bool sub (hash<auto> rec, hash<DataProviderExpression> exp, *hash<auto> tc) {
-            return dp_cond_text(\dp_text_regex_nmatch(), rec, exp, tc);
+            return dp_cond_text(\dp_text_regex_nmatch(), rec, exp, tc, \dp_values_regex_nmatch());
         },
     },
     DP_OP_REGEX_SUBST: {
@@ -6326,7 +6792,10 @@ public const hash<auto> ExtendedExpressionImplementations = {
             "name": DP_OP_MOD,
             "display_name": "modulus (%)",
             "short_desc": "Returns the remainder of dividing the first argument by the second",
-            "desc": "Returns the remainder of dividing the first argument by the second (modulus operator)",
+            "desc": "Returns the remainder of dividing the first argument by the second (modulus operator); text "
+                "holding a number is converted to that number (decimals or out-of-range integers as "
+                "arbitrary-precision numbers, non-numeric text raises an error); what a database does with a text "
+                "column is the database's own rule",
             "symbol": "%",
             "groups": "Data Manipulation",
             "args": (DataProviderSignatureNumberType, DataProviderSignatureNumberType),
@@ -6347,7 +6816,9 @@ public const hash<auto> ExtendedExpressionImplementations = {
             "return_type_arg_priority": ("number", "float", "int"),
         },
         "impl": auto sub (hash<auto> rec, hash<DataProviderExpression> exp, *hash<auto> tc) {
-            return dp_mod(dp_eval_arg(rec, exp, 0, tc), dp_eval_arg(rec, exp, 1, tc));
+            auto arg0 = dp_eval_arg(rec, exp, 0, tc);
+            auto arg1 = dp_eval_arg(rec, exp, 1, tc);
+            return dp_no_result(tc, (arg0, arg1)) ? NOTHING : dp_mod(arg0, arg1);
         },
     },
 

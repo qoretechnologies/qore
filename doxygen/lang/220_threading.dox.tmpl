@@ -42,10 +42,6 @@
     that uses it; this includes an object that starts a thread from its own @ref class_special_methods "constructor":
 
     @code{.py}
-%new-style
-%require-types
-%strict-args
-
 class T {
     constructor() {
         # the object is guaranteed to live until work() returns in the new thread
@@ -115,10 +111,6 @@ class T {
     The following code gives an example of declaring a global thread-local variable by declaring it at the top-level:
 
     @code{.py}
-%new-style
-%require-types
-%strict-args
-
 sub t() {
     printf("x=%y\n", x);
 }
@@ -585,6 +577,9 @@ queue.push(value: "wrong");  # PARSE-TYPE-ERROR
       closures, call references and references), in which no weak reference designates or designated a list or a hash,
       are not affected
 
+    One regular expression match that goes on for long after the request ends with \c THREAD-CANCELLED as well, while a
+    match of an ordinary size completes on a cancelled thread; see @ref qore_regex_limits.
+
     A thread blocked at a check point is woken as soon as cancellation is requested, so the wait ends at once with
     \c THREAD-CANCELLED; @ref Qore::Thread::Condition::wait() "Condition::wait()" returns with its lock held also
     then.  Inside a @ref cancel_cleanup "cleanup critical section" and in the destructor of a
@@ -610,7 +605,6 @@ queue.push(value: "wrong");  # PARSE-TYPE-ERROR
 
     @par Example: Basic cancellation
     @code{.py}
-%modern
 Counter done();
 int tid = background sub() {
     on_exit {
@@ -634,7 +628,6 @@ done.waitForZero();
 
     @par Example: Abandoning the cancellation to keep running
     @code{.py}
-%modern
 try {
     process_data();
 } catch (hash<auto> ex) {
@@ -665,7 +658,6 @@ try {
 
     @par Example: A step with a deadline of its own
     @code{.py}
-%modern
 hash<auto> sub mount_step(int budget_ms) {
     CancellationScope scope(budget_ms, "mount budget");
     try {
@@ -720,7 +712,6 @@ hash<auto> sub mount_step(int budget_ms) {
     because the cleanup's own @ref Qore::Thread::Mutex::lock() "Mutex::lock()" is itself a check point:
 
     @code{.py}
-%modern
 sub release() {
     # BROKEN: on a cancelled thread lock() throws THREAD-CANCELLED, "owned" is never cleared, and
     # every thread waiting for this ownership blocks forever
@@ -737,7 +728,6 @@ sub release() {
     check point after the call raises \c THREAD-CANCELLED again with the original reason:
 
     @code{.py}
-%modern
 sub release() {
     defer_thread_cancel(sub () {
         m.lock();
@@ -784,7 +774,6 @@ sub release() {
     thread that holds it is cancelled:
 
     @code{.py}
-%modern
 background sub () {
     WebSocketClient client(callback, {"url": url});
     client.connect();

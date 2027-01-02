@@ -1,0 +1,485 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+%modern
+%no-child-restrictions
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+%requires HttpClientIo
+%requires ../../RawHttp2TestServer.qm
+
+%exec-class SandboxMemoryLimitAsyncDataTest
+
+#! data that an I/O thread puts in a queue, a channel or a promise counts for the sandbox that created it (qore#10483)
+/** The operations are started by the host, whose calls have no memory limit, so only the creator of the container can
+    pay.  No case holds more than about three times the size of the data, whether it is counted or not.
+*/
+class SandboxMemoryLimitAsyncDataTest inherits QUnit::Test {
+    public {
+        #! the size of the data
+        const Size = 4 * 1024 * 1024;
+        #! the size of each chunk of a response
+        const Chunk = 64 * 1024;
+        #! more than what is counted besides the data
+        const Spare = 512 * 1024;
+        #! the containers
+        const Kinds = ("queue", "channel", "promise");
+
+        const Source = "
+public auto sub make(string kind) {
+    switch (kind) {
+        case 'queue': return new Queue();
+        case 'channel': return new Channel<auto>(-1);
+        default: return new Promise<auto>();
+    }
+}
+public auto sub call(code c) {
+    return c();
+}
+public int sub collect(Queue queue, Queue go, int size) {
+    list<auto> kept = ();
+    int total;
+    go.push(1);
+    while (total < size) {
+        auto event = queue.get(5m);
+        kept += event;
+        total += event.data ? event.data.size() : 0;
+    }
+    return total;
+}
+public int sub waitForOther(Queue go, Queue done) {
+    go.push(1);
+    done.get(5m);
+    return 1;
+}
+public int sub getSize(list<auto> values) {
+    return values.size();
+}
+";
+    }
+
+    private {
+        SandboxManager sm;
+        *Program p;
+        Socket listener();
+        int port;
+        # the threads that send data: what they hold is charged to the call that starts them
+        Counter senders();
+    }
+
+    constructor() : QUnit::Test("sandbox memory limit of asynchronous data", "1.0") {
+        listener.bindINET("127.0.0.1", "0", True);
+        listener.listen();
+        port = listener.getSocketInfo().port;
+        foreach string kind in (Kinds) {
+            addTestCase("a " + kind + " of the sandbox", \ownTest(), kind);
+            addTestCase("a " + kind + " of the host", \hostTest(), kind);
+            addTestCase("a " + kind + " that outlives the sandbox", \outliveTest(), kind);
+        }
+        addTestCase("the argument of the events is not counted", \argumentTest());
+        addTestCase("many small events", \smallEventsTest());
+        addTestCase("the fields of a response", \fieldsTest());
+        addTestCase("server-sent events, before and after the parser is installed", \eventStreamTest());
+        addTestCase("WebSocket messages, before and after the queue is there", \webSocketTest());
+        addTestCase("a call that waits for the data", \waitTest());
+        addTestCase("a call that waits for something else", \otherWaitTest());
+        addTestCase("a queue made without a limit", \noLimitTest());
+        set_return_value(main());
+    }
+
+    setUp() {
+        sm = new SandboxManager();
+        p = new Program(PO_NEW_STYLE | PO_NO_CHILD_PO_RESTRICTIONS);
+        p.setSandboxManager(sm);
+        # the server of the test
+        sm.addNetworkAllowedIPRange("127.0.0.1/32");
+        p.parse(Source, "sandboxed");
+        sm.setMemoryLimit(4 * Size);
+    }
+
+    tearDown() {
+        delete p;
+        delete sm;
+    }
+
+    #! starts a thread that sends data; it has no data of its own left when it is done
+    private startSender(code<nothing ()> send) {
+        senders.inc();
+        on_error senders.dec();
+        background sub () {
+            on_exit senders.dec();
+            send();
+        }();
+    }
+
+    #! waits until the senders and the I/O threads have released what they hold: it is not counted after this call
+    private waitForRelease() {
+        if (senders.waitForZero(5m)) {
+            throw "SENDER-ERROR", "a sender has not ended";
+        }
+        # an I/O thread releases an operation that has ended before it processes its next command, and this returns when
+        # each has processed one
+        AsyncIoController::cancelByKey("SandboxMemoryLimitAsyncDataTest: no operation");
+        AsyncIoController::flushCallbacks();
+    }
+
+    #! answers one request
+    private answer(hash<auto> headers, int chunks, int chunk_size) {
+        startSender(sub () {
+            try {
+                Socket s = listener.accept(5m);
+                on_exit s.close();
+                s.readHTTPHeader(5m);
+                s.sendHTTPResponse(200, "OK", "1.1", headers + {
+                    "Content-Type": "application/octet-stream",
+                    "Transfer-Encoding": "chunked",
+                    "Connection": "close",
+                }, "");
+                string chunk = sprintf("%x\r\n%s\r\n", chunk_size, strmul("z", chunk_size));
+                for (int i = 0; i < chunks; ++i) {
+                    s.send(chunk);
+                }
+                s.send("0\r\n\r\n");
+            } catch (hash<ExceptionInfo> ex) {
+                # the client has closed the connection
+            }
+        });
+    }
+
+    #! makes one request whose events go to the queue
+    private request(Queue q, auto arg, hash<auto> headers = {}, int chunks = Size / Chunk, int chunk_size = Chunk) {
+        answer(headers, chunks, chunk_size);
+        HTTPClient c({"url": "http://127.0.0.1:" + port, "timeout": 5m});
+        c.setEventQueue(q, arg, True);
+        c.get("/");
+        c.setEventQueue();
+        waitForRelease();
+    }
+
+    #! gives the data to the channel or the promise with an operation of the asynchronous I/O controller
+    private deliver(string kind, object target) {
+        Socket s();
+        s.connect("127.0.0.1:" + port, 5m);
+        on_exit s.close();
+        Socket peer = listener.accept(5m);
+        startSender(sub () {
+            try {
+                peer.send(strmul("z", Size));
+                peer.close();
+            } catch (hash<ExceptionInfo> ex) {
+                # the client has closed the connection
+            }
+        });
+        PollPipeline op(s);
+        if (kind == "channel") {
+            op.setResultChannel(target);
+        } else {
+            op.setResultPromise(target);
+        }
+        op.addRecvExact(Size);
+        op.addDeliverResult();
+        *Queue<hash<SocketPollResultInfo>> done = AsyncIoController::submit(<SocketPollOperationInfo>{
+            "sock": s,
+            "spop": op,
+            "owner": "SandboxMemoryLimitAsyncDataTest",
+        });
+        hash<SocketPollResultInfo> result = done.get(5m);
+        assertNothing(result.ex);
+        waitForRelease();
+    }
+
+    #! has the library put data in the container
+    private fill(string kind, object target) {
+        if (kind == "queue") {
+            request(target, "arg");
+        } else {
+            deliver(kind, target);
+        }
+    }
+
+    #! takes the values from the container
+    private static list<auto> take(string kind, object target) {
+        switch (kind) {
+            case "queue": {
+                list<auto> rv();
+                while (!target.empty()) {
+                    rv += target.get();
+                }
+                return rv;
+            }
+            case "channel":
+                return (target.recv(5m),);
+            default:
+                return (target.getFuture().get(5m),);
+        }
+    }
+
+    #! the bytes of the data in the values
+    private static int getBytes(list<auto> values) {
+        int rv;
+        foreach hash<auto> h in (values) {
+            *data d = h.data ?? h.output;
+            rv += d ? d.size() : 0;
+        }
+        return rv;
+    }
+
+    ownTest(string kind) {
+        object target = p.callFunction("make", kind);
+        int before = sm.getMemoryUsage();
+        fill(kind, target);
+        int used = sm.getMemoryUsage() - before;
+        assertGe(Size, used, "the data counts");
+        assertLt(Size + Spare, used, "it counts once");
+
+        list<auto> values = take(kind, target);
+        assertEq(Size, getBytes(values));
+        int taken = sm.getMemoryUsage() - before;
+        assertGe(Size, taken, "data that was taken still counts");
+        assertLe(used, taken);
+        assertEq(values.size(), p.callFunction("getSize", values));
+        assertEq(taken, sm.getMemoryUsage() - before, "data that is given to the sandbox again is not counted twice");
+
+        remove values;
+        # a promise keeps its value
+        remove target;
+        assertLe(before, sm.getMemoryUsage(), "all memory is given back");
+    }
+
+    hostTest(string kind) {
+        object target = kind == "queue" ? new Queue() : kind == "channel" ? new Channel<auto>(-1)
+            : new Promise<auto>();
+        int before = sm.getMemoryUsage();
+        fill(kind, target);
+        assertEq(before, sm.getMemoryUsage(), "an operation of the host");
+        assertEq(Size, getBytes(take(kind, target)));
+
+        if (kind == "promise") {
+            # a promise gets one value
+            target = new Promise<auto>();
+        }
+        # the sandboxed code starts the operation: the container is still the host's
+        p.callFunction("call", sub () { fill(kind, target); });
+        assertLt(before + Spare, sm.getMemoryUsage(), "an operation of the sandbox");
+        list<auto> values = take(kind, target);
+        assertEq(Size, getBytes(values));
+        assertLt(before + Spare, sm.getMemoryUsage());
+    }
+
+    outliveTest(string kind) {
+        object first = p.callFunction("make", kind);
+        object second = p.callFunction("make", kind);
+        fill(kind, first);
+        list<auto> values = take(kind, first);
+        remove first;
+        assertGe(Size, sm.getMemoryUsage());
+        delete p;
+        delete sm;
+        # the values and the container are all that is left of the sandbox
+        assertEq(Size, getBytes(values));
+        fill(kind, second);
+        remove values;
+        values = take(kind, second);
+        remove second;
+        assertEq(Size, getBytes(values));
+        remove values;
+    }
+
+    argumentTest() {
+        Queue q = p.callFunction("make", "queue");
+        int before = sm.getMemoryUsage();
+        # a value of the host in each event
+        hash<auto> arg = {"text": strmul("a", 2 * Size)};
+        request(q, arg);
+        int used = sm.getMemoryUsage() - before;
+        assertGe(Size, used);
+        assertLt(Size + Spare, used, "the value of the host is not counted");
+        assertEq(2 * Size, q.get().arg.text.size());
+        string text = strmul("b", 2 * Size);
+        q.clear();
+        request(q, text);
+        assertLt(Size + Spare, sm.getMemoryUsage() - before);
+        q.clear();
+        assertEq(before, sm.getMemoryUsage());
+    }
+
+    smallEventsTest() {
+        Queue q = p.callFunction("make", "queue");
+        int before = sm.getMemoryUsage();
+        request(q, NOTHING, {}, 1000, 1);
+        int size = q.size();
+        assertGe(2000, size);
+        # the storage of each event counts, not only its place in the queue
+        assertGe(200 * size, sm.getMemoryUsage() - before);
+        q.clear();
+        assertEq(before, sm.getMemoryUsage());
+    }
+
+    fieldsTest() {
+        Queue q = p.callFunction("make", "queue");
+        int before = sm.getMemoryUsage();
+        request(q, NOTHING, (map {"X-Field-" + $1: strmul("f", 1000)}, xrange(0, 20)), 1, 1);
+        # the values are two levels below the event
+        int used = sm.getMemoryUsage() - before;
+        assertGe(20000, used);
+        q.clear();
+        assertEq(before, sm.getMemoryUsage());
+        # fields that were sent more than once are in a list
+        request(q, NOTHING, {"X-Field": (map strmul("f", 1000) + $1, xrange(0, 20))}, 1, 1);
+        assertGe(20000, sm.getMemoryUsage() - before);
+        q.clear();
+        assertEq(before, sm.getMemoryUsage());
+    }
+
+    eventStreamTest() {
+        string event = "data: " + strmul("e", Size) + "\n\n";
+        Queue finish();
+        background sub () {
+            try {
+                Socket s = listener.accept(5m);
+                on_exit s.close();
+                s.readHTTPHeader(5m);
+                s.send("HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nConnection: close\r\n\r\n");
+                finish.get(5m);
+                s.send(event);
+            } catch (hash<ExceptionInfo> ex) {
+                # the client has closed the connection
+            }
+        }();
+        on_exit finish.push(True);
+        HttpClientConnectionManager mgr(<HttpClientConnectionManagerOptions>{
+            "protocol": "h1",
+            "connect_timeout": 5m,
+            "request_timeout": 5m,
+        });
+        on_exit mgr.closeAll();
+        HttpClientStreamHandle stream = mgr.acquireStream("http://127.0.0.1:" + port);
+        stream.startStreaming("GET", "/", {"Accept": "text/event-stream"}, False, NOTHING, NOTHING, True);
+        assertEq(200, stream.readData(5m).status_code);
+
+        Queue q = p.callFunction("make", "queue");
+        int before = sm.getMemoryUsage();
+        # data that arrived before: this thread gives it to the parser, which makes the first event
+        stream.installSseState(q, NOTHING, event);
+        int used = sm.getMemoryUsage() - before;
+        assertGe(Size, used, "data that arrived before the parser was installed");
+        # a string that grows takes up to a quarter more than its text needs; the whole buffer counts, and counts once
+        assertLt(Size + Size / 4 + Spare, used);
+        list<auto> events = (q.get(5m),);
+        # the I/O thread makes the second
+        finish.push(True);
+        events += q.get(5m);
+        assertEq((Size, Size), (map $1.data.size(), events));
+        assertNothing(q.get(5m), "the end of the stream");
+        used = sm.getMemoryUsage() - before;
+        assertGe(2 * Size, used, "data that arrived after it");
+        assertLt(2 * Size + Size / 2 + Spare, used);
+        remove events;
+        assertEq(before, sm.getMemoryUsage());
+    }
+
+    webSocketTest() {
+        RawHttp2Listener srv();
+        on_exit srv.close();
+        HttpClientConnectionManager mgr(<HttpClientConnectionManagerOptions>{
+            "protocol": "h2",
+            "connect_timeout": 5m,
+            "request_timeout": 5m,
+        });
+        on_exit mgr.closeAll();
+        Queue streams();
+        background sub () {
+            try {
+                streams.push(mgr.acquireStream(srv.getUrl()));
+            } catch (hash<ExceptionInfo> ex) {
+                streams.setError(ex.err, ex.desc);
+            }
+        }();
+        RawHttp2Connection conn = srv.accept(5m);
+        on_exit conn.close();
+        HttpClientStreamHandle stream = streams.get(5m);
+        on_exit stream.cancel();
+        stream.startStreaming("GET", "/", {}, False, NOTHING, NOTHING, True);
+        int sid = conn.readRequest(5m);
+        conn.respondHeaders(sid, "application/octet-stream");
+        assertEq(200, stream.readData(5m).status_code);
+
+        Queue q = p.callFunction("make", "queue");
+        int before = sm.getMemoryUsage();
+        # a binary message that arrived before: this thread gives it to the decoder
+        stream.installFrameState(q, <827f> + Size.encodeMsb(8) + binary(strmul("m", Size)));
+        int used = sm.getMemoryUsage() - before;
+        assertGe(Size, used, "a message that arrived before the queue was there");
+        assertLt(Size + Size / 4 + Spare, used);
+        # the I/O thread makes the second: three frames of HTTP/2, which fit in its first window
+        int size = 3 * 16000;
+        conn.sendFrame(FrameData, 0, sid, <827e> + size.encodeMsb(2));
+        map conn.sendFrame(FrameData, 0, sid, binary(strmul("m", 16000))), xrange(0, 3);
+        list<auto> messages = (q.get(5m), q.get(5m));
+        assertEq((Size, size), (map $1.data.size(), messages));
+        assertGe(used + size, sm.getMemoryUsage() - before, "a message that arrived after it");
+        remove messages;
+        assertEq(before, sm.getMemoryUsage());
+    }
+
+    #! starts a thread of the host that makes the request when it gets an entry
+    private Counter startLater(Queue q, Queue go, *Queue done) {
+        Counter c(1);
+        background sub () {
+            on_exit c.dec();
+            go.get(5m);
+            request(q, NOTHING);
+            if (done) {
+                done.push(1);
+            }
+        }();
+        return c;
+    }
+
+    waitTest() {
+        sm.setMemoryLimit(Size / 2);
+        Queue q = p.callFunction("make", "queue");
+        int before = sm.getMemoryUsage();
+        Queue go();
+        Counter c = startLater(q, go);
+        assertThrows("SANDBOX-MEMORY-LIMIT", \p.callFunction(), ("collect", q, go, Size));
+        c.waitForZero();
+        q.clear();
+        assertEq(before, sm.getMemoryUsage());
+
+        # with room for the data, the same call gets all of it
+        sm.setMemoryLimit(4 * Size);
+        c = startLater(q, go);
+        assertEq(Size, p.callFunction("collect", q, go, Size));
+        c.waitForZero();
+    }
+
+    otherWaitTest() {
+        sm.setMemoryLimit(Size / 2);
+        Queue q = p.callFunction("make", "queue");
+        Queue go();
+        Queue done();
+        Counter c = startLater(q, go, done);
+        # the call does not touch the queue: it finds the limit at the end of its wait
+        assertThrows("SANDBOX-MEMORY-LIMIT", \p.callFunction(), ("waitForOther", go, done));
+        c.waitForZero();
+        q.clear();
+        done.clear();
+        c = startLater(q, go, done);
+        sm.setMemoryLimit(4 * Size);
+        assertEq(1, p.callFunction("waitForOther", go, done));
+        c.waitForZero();
+    }
+
+    noLimitTest() {
+        sm.setMemoryLimit(0);
+        Queue q = p.callFunction("make", "queue");
+        sm.setMemoryLimit(4 * Size);
+        int before = sm.getMemoryUsage();
+        request(q, NOTHING);
+        assertEq(before, sm.getMemoryUsage(), "nothing is counted for a queue made without a limit");
+        assertEq(Size, getBytes(take("queue", q)));
+    }
+}

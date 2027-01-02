@@ -74,6 +74,9 @@ static MatrixXd ohEncode(const MatrixXd& X, bool drop_first, const std::vector<s
         int n_output_cols, ExceptionSink* xsink) {
     int64_t n = X.rows();
     MatrixXd result;
+    if (mlCheckMemory(mlMatrixBytes(n, n_output_cols), "OneHotEncoder output", xsink)) {
+        return result;
+    }
     try {
         result = MatrixXd::Zero(n, n_output_cols);
     } catch (const std::bad_alloc&) {

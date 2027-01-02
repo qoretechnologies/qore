@@ -227,6 +227,8 @@ string sub set_context(string kind0, string kind1, string kind2) {
         addTestCase("Http2PollOperation: a refused store keeps the value before it", \h2RefusedTest());
         addTestCase("Http3ServerPollOperation: the session queue", \h3SessionQueueTest());
         addTestCase("Http3ServerPollOperation: the completion context", \h3ContextTest());
+        addTestCase("Http3ServerPollOperation: the context is set again after a refused store", \h3RefusedTest());
+        addTestCase("Http3ServerPollOperation: the objects of the context are checked again", \h3SameObjectsTest());
         addTestCase("Http3ServerPollOperation: abort()", \h3AbortTest());
         addTestCase("Http3ServerPollOperation: a response that is not sent", \h3StreamTest());
         addTestCase("Http3ServerPollOperation: values are released after the operation's locks", \h3ReleaseTest());
@@ -864,6 +866,62 @@ string sub set_context(string kind0, string kind1, string kind2) {
         op.onComplete(<SocketPollResultInfo>{});
         assertEq(("connection uh state",), other.results);
         assertTrue(SandboxManager::isRegisteredObject(other), "what the host stores is registered with the operation");
+    }
+
+    #! a value is refused after another one was stored: the context that is set next is complete
+    h3RefusedTest() {
+        # the refused value is the listener or the target; the values before it are a registered object
+        foreach list<auto> l in (("registered", "object", "registered"), ("registered", "registered", "object")) {
+            hash<auto> env = h3Operation();
+            on_exit env.udp.close();
+            Http3ServerPollOperation op = env.op;
+            on_exit op.abort();
+            lend(op);
+            # not the object that is lent as "registered": the first store of the tenant is a change
+            HostObject host();
+            op.setCompletionContext(host, host, host, "host");
+            assertAccepted(op, "control");
+            assertEq(Refused, call_function_args(\tenant.callFunction(), ("set_context",) + l), sprintf("%y", l));
+            # the context is undefined now: the operation completes only when it is set again
+            op.setCompletionContext(host, host, host, "again");
+            op.onComplete(<SocketPollResultInfo>{});
+            assertEq(("accept again",), host.results, sprintf("%y: set again", l));
+            assertEq((), lent.registered.results, sprintf("%y: the controller stored before", l));
+        }
+    }
+
+    #! the objects that a registered operation holds are checked when they are set again
+    h3SameObjectsTest() {
+        if (!Option::HAVE_LIBRARY_DEBUGGING) {
+            testSkip("the contents hook is only available in debug builds");
+        }
+%ifdef QoreDebug
+        hash<auto> env = h3Operation();
+        on_exit env.udp.close();
+        Http3ServerPollOperation op = env.op;
+        on_exit op.abort();
+        lend(op);
+        HostObject host = lent.object;
+        op.setCompletionContext(host, host, host, "host");
+        # the registration marks the operation and the object that it holds, and cannot read the object
+        call_function("dbg_registration_contents_hook", bool sub (object o) { return o == host; });
+        on_exit call_function("dbg_registration_contents_hook");
+        *string err = register(op);
+        call_function("dbg_registration_contents_hook");
+        assertRegex("^SANDBOX-REGISTRATION-ERROR: ", err, "the registration");
+        assertTrue(SandboxManager::isRegisteredObject(op), "the operation is registered");
+        assertTrue(call_function("dbg_registered_pending", host), "the contents are not read");
+        # the sandbox sets the same objects
+        assertEq(Refused, tenant.callFunction("set_context", "object", "object", "object"));
+        assertEq(Refused, tenant.callFunction("call", "setConnectionCompletionContext", NOTHING,
+            (host, "uh", "state")));
+        op.onComplete(<SocketPollResultInfo>{});
+        assertEq(("accept host",), host.results, "the context of the host is unchanged");
+        # the host sets them again: the contents are read, and the sandbox can set them
+        op.setCompletionContext(host, host, host, "again");
+        assertFalse(call_function("dbg_registered_pending", host), "the contents are read");
+        assertEq("OK", tenant.callFunction("set_context", "object", "object", "object"));
+%endif
     }
 
     #! abort() of a sandbox ends the operation without an exception

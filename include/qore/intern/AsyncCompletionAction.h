@@ -39,6 +39,7 @@
 #include "qore/intern/ql_debug.h"
 #endif
 #include "qore/intern/QoreEventNotifier.h"
+#include "qore/intern/QoreFuture.h"
 #include "qore/intern/QorePollOperationValues.h"
 #include "qore/intern/QorePollStepRelease.h"
 #include "qore/intern/SseEventFramer.h"
@@ -205,6 +206,11 @@ public:
     //! Returns the per-stream send/recv phase state owned by the underlying channel
     DLLLOCAL HttpClientRequestPhaseState* getPhaseState() const {
         return channel ? channel->getPhaseState() : nullptr;
+    }
+
+    //! Returns the record of the data of the request, which the underlying channel has
+    DLLLOCAL std::shared_ptr<HttpClientProgress> getHttpProgress() const {
+        return channel ? channel->getHttpProgress() : nullptr;
     }
 
     //! Returns the per-stream exact-once recv-warning flag owned by the underlying channel
@@ -457,9 +463,12 @@ public:
         @param xsink exception sink
         @param aws_event_stream installs the decoder of the AWS binary event stream (EventStreamAction) instead of
         the SSE parser (qore#7247)
+        @param max_event_size the maximum size of a server-sent event in bytes; <= 0 means
+        SseAction::DefaultMaxEventSize; not used by the AWS decoder, whose protocol limits the frames
     */
     DLLLOCAL void installSseState(Queue* queue, QoreEventNotifier* notifier,
-        QoreObject* notifier_obj, QoreValue initial, ExceptionSink* xsink, bool aws_event_stream = false);
+        QoreObject* notifier_obj, QoreValue initial, ExceptionSink* xsink, bool aws_event_stream = false,
+        int64 max_event_size = 0);
 
     //! Installs a queue parser (SseAction or EventStreamAction): called with mtx held (installSseState())
     template <typename T>
@@ -836,9 +845,11 @@ public:
     /** @param queue the target Queue (will be ref'd)
         @param notifier optional EventNotifier to signal after queue updates (will be ref'd)
         @param notifier_obj optional EventNotifier object to keep the notifier fd valid (will be ref'd)
+        @param max_event_size the maximum size of an event in bytes; <= 0 means DefaultMaxEventSize
     */
-    DLLLOCAL SseAction(Queue* queue, QoreEventNotifier* notifier, QoreObject* notifier_obj)
-        : queue(queue), notifier(notifier), notifier_obj(notifier_obj) {
+    DLLLOCAL SseAction(Queue* queue, QoreEventNotifier* notifier, QoreObject* notifier_obj, int64 max_event_size = 0)
+        : queue(queue), notifier(notifier), notifier_obj(notifier_obj),
+        max_event_size(max_event_size > 0 ? max_event_size : DefaultMaxEventSize) {
         assert(queue);
         queue->ref();
         if (notifier) {
@@ -871,8 +882,8 @@ public:
     }
 #endif
 
-    //! The maximum size of an event in bytes (128 MiB)
-    static constexpr int64 MaxEventSize = 128 * 1024 * 1024;
+    //! The maximum size of an event in bytes if no other is given (128 MiB)
+    static constexpr int64 DefaultMaxEventSize = 128 * 1024 * 1024;
 
     //! Pushes NOTHING sentinel to the Queue (stream complete), unless the stream has already ended with an error
     DLLLOCAL void complete(ExceptionSink* xsink) override {
@@ -974,7 +985,8 @@ private:
     SseEventFramer framer;
     //! monotonic timestamp (microseconds) of the last non-empty data chunk received
     std::atomic<int64_t> last_data_us{0};
-    bool too_large = false; //!< true once an event exceeded MaxEventSize; the rest of the stream is discarded
+    const int64 max_event_size; //!< the maximum size of an event in bytes, always positive (qore#10305)
+    bool too_large = false; //!< true once an event exceeded max_event_size; the rest of the stream is discarded
     //! true once the sentinel has been pushed (by complete(), executeError(), or an event that is too large): the
     //! stream ends once, so a consumer reads nothing after the sentinel
     bool ended = false;
@@ -1211,7 +1223,8 @@ private:
 };
 
 inline void ChannelAction::installSseState(Queue* queue, QoreEventNotifier* notifier,
-        QoreObject* notifier_obj, QoreValue initial, ExceptionSink* xsink, bool aws_event_stream) {
+        QoreObject* notifier_obj, QoreValue initial, ExceptionSink* xsink, bool aws_event_stream,
+        int64 max_event_size) {
     AsyncActionLocker lg(mtx);
     const char* kind = aws_event_stream ? "AWS event-stream" : "SSE";
     if (frame_state) {
@@ -1233,7 +1246,7 @@ inline void ChannelAction::installSseState(Queue* queue, QoreEventNotifier* noti
         installQueueStateIntern(new EventStreamAction(queue, notifier, notifier_obj), initial, xsink);
         return;
     }
-    installQueueStateIntern(new SseAction(queue, notifier, notifier_obj), initial, xsink);
+    installQueueStateIntern(new SseAction(queue, notifier, notifier_obj, max_event_size), initial, xsink);
 }
 
 template <typename T>
@@ -1391,8 +1404,15 @@ public:
             const void* future_key = nullptr)
         : PromiseAction(promise, promise_obj),
           phase_state(std::make_shared<HttpClientRequestPhaseState>()),
+          http_progress(std::make_shared<HttpClientProgress>()),
           future_key(future_key) {
         phase_state->markSendStart(q_get_monotonic_us());
+        // the thread that waits for the future looks at the same record
+        qore_future_private::getFromPromise(promise)->setHttpProgress(http_progress);
+    }
+
+    DLLLOCAL const std::shared_ptr<HttpClientProgress>& getHttpProgress() const {
+        return http_progress;
     }
 
     DLLLOCAL const std::shared_ptr<HttpClientRequestPhaseState>& getPhaseStateShared() const {
@@ -1423,6 +1443,7 @@ public:
 
 private:
     std::shared_ptr<HttpClientRequestPhaseState> phase_state;
+    std::shared_ptr<HttpClientProgress> http_progress;
     const void* future_key = nullptr;
 };
 
@@ -1470,6 +1491,17 @@ DLLLOCAL inline HttpClientRequestPhaseState* qore_async_action_phase_state(const
     }
     if (const auto* ca = dynamic_cast<const ChannelAction*>(action)) {
         return ca->getPhaseState();
+    }
+    return nullptr;
+}
+
+//! Returns the record of the data of the request of an HTTP client completion action, if any
+DLLLOCAL inline std::shared_ptr<HttpClientProgress> qore_async_action_http_progress(const AbstractAsyncAction* action) {
+    if (const auto* pa = dynamic_cast<const HttpClientPromiseAction*>(action)) {
+        return pa->getHttpProgress();
+    }
+    if (const auto* ca = dynamic_cast<const ChannelAction*>(action)) {
+        return ca->getHttpProgress();
     }
     return nullptr;
 }

@@ -40,7 +40,7 @@ module OneDriveDataProvider {
     # the module registers process-wide functionality (data provider factories, types, apps or callbacks)
     # the module's own code defers thread cancellation while an upload is cleaned up (defer_thread_cancel())
     domains = "PROCESS_CONTROL,THREAD_CONTROL";
-    version = "1.8";
+    version = "1.9";
     desc = "user module providing a data provider API for Microsoft OneDrive via Microsoft Graph";
     author = "David Nichols <david@qore.org>";
     url = "http://qore.org";
@@ -409,13 +409,15 @@ module OneDriveDataProvider {
 
     @section onedrivedataproviderrelnotes Release Notes
 
-    @subsection onedrivedataproviderv1_8 OneDriveDataProvider v1.8
+    @subsection onedrivedataproviderv1_9 OneDriveDataProvider v1.9
     - added @ref OneDriveDataProvider::OneDriveFileLocationHandler "OneDriveFileLocationHandler" for streaming
       \c conn:// downloads (following fresh \c 302 \c /content redirects with cross-origin \c Authorization stripping
       and no URL caching) and 320 KiB-aligned upload sessions sent to the pre-authenticated \c uploadUrl without
       \c Authorization headers; a transfer cut after headers are received is raised to the reader rather than retried,
       \c max_response_body_size does not apply to streamed downloads, and an open stream holds a pool slot until EOF or
       destruction (\c HTTPCLIENT-CAPACITY-ERROR when exhausted)
+    - drive and item creation and modification times and sharing link and upload session expiration times
+      now accept the ISO 8601 strings returned by Microsoft Graph
 
     @subsection onedrivedataproviderv1_7 OneDriveDataProvider v1.7
     - the \c setLogger() method of the data providers gives the logger to their REST client, also to a

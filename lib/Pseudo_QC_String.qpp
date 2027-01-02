@@ -420,15 +420,15 @@ bool <string>::intp() [const;flags=CONSTANT] {
 
     @par Example:
     @code{.py}
-"fe".toInt(16);   // returns 254
-"34".toInt(5);    // returns 19
-"2p".toInt(25);   // returns 2  (p means 25, which is out of range)
-"2p".toInt(26);   // returns 77
-"2z".toInt(36);   // returns 107
-"21".toInt();     // returns 21 (base = 10)
-"21".toInt(0);    // returns 21 (base = 10)
-"021".toInt(0);   // returns 17 (base =  8)
-"0x21".toInt(0);  // returns 33 (base = 16)
+printf("%y\n", "fe".toInt(16));  # 254
+printf("%y\n", "34".toInt(5));  # 19
+printf("%y\n", "2p".toInt(25));  # 2  (p means 25, which is out of range)
+printf("%y\n", "2p".toInt(26));  # 77
+printf("%y\n", "2z".toInt(36));  # 107
+printf("%y\n", "21".toInt());  # 21 (base = 10)
+printf("%y\n", "21".toInt(0));  # 21 (base = 10)
+printf("%y\n", "021".toInt(0));  # 17 (base =  8)
+printf("%y\n", "0x21".toInt(0));  # 33 (base = 16)
     @endcode
 
     @throw INVALID-BASE the base is invalid; must be 0 or 2 - 36 inclusive
@@ -575,7 +575,12 @@ list<string> <string>::split(string separator, bool with_separator = False, bool
 
     @par Example:
     @code{.py}
-int errors = foldl $1 + ($2 =~ /ERROR/ ? 1 : 0), 0, log.splitString("\n");
+int errors = 0;
+foreach string line in (log.splitString("\n")) {
+    if (line =~ /ERROR/) {
+        ++errors;
+    }
+}
     @endcode
 
     @since %Qore 3.0
@@ -605,7 +610,12 @@ AbstractIterator<string> <string>::splitString(string separator) [const;flags=RE
 
     @par Example:
     @code{.py}
-int digits = foldl $1 + ($2 =~ /[0-9]/ ? 1 : 0), 0, str.splitChars();
+int digits = 0;
+foreach string ch in (str.splitChars()) {
+    if (ch =~ /[0-9]/) {
+        ++digits;
+    }
+}
     @endcode
 
     @since %Qore 3.0
@@ -680,7 +690,12 @@ AbstractIterator<char> <string>::iterator() [const;flags=CONSTANT] {
 
     @par Example:
     @code{.py}
-int errors = foldl $1 + ($2 =~ /ERROR/ ? 1 : 0), 0, log.splitLines();
+int errors = 0;
+foreach string line in (log.splitLines()) {
+    if (line =~ /ERROR/) {
+        ++errors;
+    }
+}
     @endcode
 
     @since %Qore 3.0
@@ -712,9 +727,14 @@ AbstractIterator<string> <string>::splitLines() [const;flags=CONSTANT] {
 
     @par Example:
     @code{.py}
-# first line containing FATAL — stops at first hit
-*string fatal = first(select text.splitLinesRegex("\r?\n|\r"),
-                      $1 =~ /FATAL/);
+# Stop at the first line containing FATAL.
+*string fatal;
+foreach string line in (text.splitLinesRegex("\\r?\\n|\\r")) {
+    if (line =~ /FATAL/) {
+        fatal = line;
+        break;
+    }
+}
     @endcode
 
     @since %Qore 3.0
@@ -759,7 +779,7 @@ AbstractIterator<string> <string>::splitLinesRegex(string separator_pattern, int
 
     @par Example:
     @code{.py}
-# returns ("some", ", and commas, here is another one! ,", "here")
+# returns ("some", "text with spaces, and commas, here is another one! ,", "here")
 list<string> list = "some,'text with spaces, and commas, here is another one! ,',here".split(",", "'");
     @endcode
 
@@ -1133,7 +1153,7 @@ string <string>::toSHA1() [const;flags=RET_VALUE_ONLY] {
 
     @par Example:
     @code{.py}
-string str = "hello".toSHA224("hello"); # returns "ea09ae9cc6768c50fcee903ed054556e5bfc8347907f12598aa24193"
+string str = "hello".toSHA224(); # returns "ea09ae9cc6768c50fcee903ed054556e5bfc8347907f12598aa24193"
     @endcode
 
     @throw SHA224-DIGEST-ERROR error calculating digest (should not normally happen)
@@ -1333,7 +1353,7 @@ bool <string>::isEncodingValid() [const;flags=CONSTANT] {
 //! returns a string of hexadecimal digits corresponding to the contents of the string
 /** @par Example:
     @code{.py}
-string str = str.toHex();
+string hex = str.toHex();
     @endcode
 
     @return a string of hexadecimal digits corresponding to the contents of the string

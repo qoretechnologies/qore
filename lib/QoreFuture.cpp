@@ -31,6 +31,7 @@
 
 #include <qore/Qore.h>
 #include "qore/intern/QoreFuture.h"
+#include "qore/intern/HttpClientProgress.h"
 #include "qore/intern/qore_thread_intern.h"
 #include "qore/intern/QoreObjectIntern.h"
 
@@ -349,7 +350,39 @@ QoreValue qore_future_private::get(int64 timeout_ms, ExceptionSink* xsink) {
         // overall wait still respects the wall-clock deadline.
     }
     --waiting;
+    return getResultLocked(xsink);
+}
 
+QoreValue qore_future_private::get(HttpClientProgressWait& pw, int64 limit_ms, ExceptionSink* xsink) {
+    AutoLocker al(&lock);
+    int rc;
+    {
+        // the wait can throw std::bad_alloc
+        struct WaitingHelper {
+            int& waiting;
+
+            explicit WaitingHelper(int& waiting) : waiting(waiting) {
+                ++waiting;
+            }
+
+            ~WaitingHelper() {
+                --waiting;
+            }
+        } wh(waiting);
+        rc = pw.wait(lock, cond, xsink, [this]() { return state != PENDING; });
+    }
+    if (rc == QORE_COND_RESULT_INTERRUPTED) {
+        return QoreValue();
+    }
+    if (state == PENDING) {
+        xsink->raiseException("FUTURE-TIMEOUT", "timed out after " QLLD "ms in which no data was sent or received",
+            limit_ms);
+        return QoreValue();
+    }
+    return getResultLocked(xsink);
+}
+
+QoreValue qore_future_private::getResultLocked(ExceptionSink* xsink) {
     if (state == REJECTED) {
         if (err_values) {
             // as they were given, which can be with any type, as in a throw statement (qore#9945)

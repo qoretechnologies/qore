@@ -30,6 +30,7 @@ class ConnectionOptionDollarSignsTest inherits QUnit::Test {
 
     pathsTest() {
         assertFalse(ENV.hasKey(Unset));
+        # the path that is used for each option value; the connection keeps the option as it was given
         hash<string, string> values = {
             "/a/x$$!.pem": "/a/x$$!.pem",
             "/a/x$$.pem": "/a/x$$.pem",
@@ -45,10 +46,13 @@ class ConnectionOptionDollarSignsTest inherits QUnit::Test {
             }
             foreach hash<auto> i in (values.pairIterator()) {
                 string value = i.key;
+                string name = sprintf("%s: %s", option, i.key);
                 for (int round = 1; round <= 3; ++round) {
                     HttpConnection c = make("http://localhost", {option: value});
                     value = c.getRealOptions(){option};
-                    assertEq(i.value, value, sprintf("%s: %s: round %d", option, i.key, round));
+                    assertEq(i.key, value, sprintf("%s: round %d", name, round));
+                    c.allowEnvReferences();
+                    assertEq(i.value, c.getOptionsWithEnvValues(){option}, sprintf("%s: used, round %d", name, round));
                 }
             }
         }

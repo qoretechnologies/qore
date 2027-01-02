@@ -174,6 +174,18 @@ class HoldingPromise inherits Promise {
     }
 }
 
+#! Let the worker finish only once the caller enters the group wait.
+class ObservedWaitGroup inherits WaitGroup {
+    public {
+        Counter waiting(1);
+    }
+
+    int wait(timeout timeout_ms = 0) {
+        waiting.dec();
+        return WaitGroup::wait(timeout_ms);
+    }
+}
+
 public class BackgroundCallTest inherits QUnit::Test {
     private {
         const Calls = {
@@ -293,7 +305,7 @@ public class BackgroundCallTest inherits QUnit::Test {
 
     #! After a call, the thread waits for the threads of the group again
     testWaitAfterCall() {
-        WaitGroup wg();
+        ObservedWaitGroup wg();
         wg.add();
         Queue job();
         job.push(sub () {});
@@ -302,10 +314,16 @@ public class BackgroundCallTest inherits QUnit::Test {
         wg.add();
         background sub () {
             on_exit wg.done();
-            usleep(100ms);
-            result.push(True);
+            if (!wg.waiting.waitForZero(30s)) {
+                result.push(True);
+            }
         }();
+        # Release the worker even if a stale group membership makes wait() return immediately.
+        on_exit if (wg.waiting.getCount()) {
+            wg.waiting.dec();
+        }
         BackgroundCall::wait(wg);
+        assertEq(0, wg.waiting.getCount(), "the caller waited after its own call ended");
         assertEq(1, result.size());
     }
 

@@ -122,10 +122,15 @@ public class JotformFormsDataProvider inherits JotformDataProviderBase {
     #! Searches for forms
     private AbstractDataProviderRecordIterator<hash<auto>> searchRecordsImpl(*hash<auto> where_cond,
             *hash<auto> search_options) {
+        if (exists search_options.limit && search_options.limit == 0) {
+            return new DefaultRecordIterator<hash<auto>>(new ListHashIterator(()), where_cond, search_options,
+                recordType.getFields());
+        }
         # If a specific form ID is requested, get just that form
-        if (search_options.formID) {
+        if (exists search_options.formID) {
+            string fid = pathId(search_options.formID, "formID");
             @debug(log(LoggerLevel::DEBUG, "searchRecordsImpl: getting single form %s", search_options.formID));
-            hash<auto> response = doGet(sprintf("/form/%s", search_options.formID));
+            hash<auto> response = doGet(sprintf("/form/%s", fid));
             list<hash<auto>> records;
             if (response.content) {
                 records = (response.content,);

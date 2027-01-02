@@ -54,6 +54,7 @@ qclass OnnxRunOptions [arg=QoreOnnxRunOptions* options; ns=Qore::ML; flags=final
     - \c terminate: bool; when True, the options start in the terminated state
     - \c config: hash of string config entries passed to ONNX Runtime
 
+    @throw MISSING-FEATURE-ERROR the ml module was built without ONNX Runtime support
     @throw ML-ONNX-RUN-OPTIONS-ERROR if the options hash is invalid
     @throw ML-ONNX-RUN-OPTIONS-ERROR with a sandbox, if a run config entry is not an ONNX Runtime run option that names
     no file; see @ref ml_onnx_sandbox
@@ -446,6 +447,7 @@ qclass OnnxModel [arg=QoreOnnxModel* model; ns=Qore::ML; flags=final,noQoreValue
 OnnxModel model("/path/to/model.onnx");
     @endcode
 
+    @throw MISSING-FEATURE-ERROR the ml module was built without ONNX Runtime support
     @throw ML-ONNX-ERROR if the model cannot be loaded or the model path has a NUL character
     @throw FILESYSTEM-ACCESS-DENIED if the sandbox of the calling program does not allow a file to be read or written;
     see @ref ml_onnx_sandbox
@@ -490,6 +492,7 @@ hash<OnnxSessionConfig> config = <OnnxSessionConfig>{
 OnnxModel model("/path/to/model.onnx", config);
     @endcode
 
+    @throw MISSING-FEATURE-ERROR the ml module was built without ONNX Runtime support
     @throw ML-ONNX-ERROR if the model cannot be loaded, config is invalid, or the model path has a NUL character
     @throw ML-ONNX-PROVIDER-ERROR if an execution provider cannot be initialized
 
@@ -539,6 +542,7 @@ binary bytes = ReadOnlyFile::readBinaryFile("/path/to/model.onnx");
 OnnxModel model(bytes);
     @endcode
 
+    @throw MISSING-FEATURE-ERROR the ml module was built without ONNX Runtime support
     @throw ML-ONNX-ERROR if the model bytes cannot be parsed
     @throw FILESYSTEM-ACCESS-DENIED if the sandbox of the calling program does not allow a file to be read or written;
     see @ref ml_onnx_sandbox
@@ -579,6 +583,7 @@ hash<OnnxSessionConfig> config = <OnnxSessionConfig>{
 OnnxModel model(bytes, config);
     @endcode
 
+    @throw MISSING-FEATURE-ERROR the ml module was built without ONNX Runtime support
     @throw ML-ONNX-ERROR if the model bytes cannot be parsed or config is invalid
     @throw ML-ONNX-PROVIDER-ERROR if an execution provider cannot be initialized
     @throw FILESYSTEM-ACCESS-DENIED if the sandbox of the calling program does not allow a file to be read or written;
@@ -1106,6 +1111,7 @@ qclass OnnxSessionPool [arg=QoreOnnxSessionPool* pool; ns=Qore::ML; flags=final;
         session
     @param pool_options optional pool sizing and queueing options
 
+    @throw MISSING-FEATURE-ERROR the ml module was built without ONNX Runtime support
     @throw ML-ONNX-POOL-ERROR if pool options are invalid
     @throw ML-ONNX-ERROR if any session cannot be created or the model path has a NUL character
     @throw FILESYSTEM-ACCESS-DENIED if the sandbox of the calling program does not allow a file to be read or written;
@@ -1142,6 +1148,8 @@ OnnxSessionPool::constructor(string model_path, *hash<OnnxSessionConfig> session
     @param session_config optional @ref OnnxSessionConfig hash applied to every
         session
     @param pool_options optional pool sizing and queueing options
+
+    @throw MISSING-FEATURE-ERROR the ml module was built without ONNX Runtime support
 */
 OnnxSessionPool::constructor(binary model_data, *hash<OnnxSessionConfig> session_config,
         *hash<auto> pool_options) [flags=NAMED_ARGS] {

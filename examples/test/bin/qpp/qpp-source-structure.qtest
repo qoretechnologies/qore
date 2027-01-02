@@ -75,6 +75,7 @@ const ConstOne = 1;
         addTestCase("undocumented method fails", \testUndocumentedMethod());
         addTestCase("undocumented methods of other forms fail", \testUndocumentedMethodForms());
         addTestCase("documented method is bound", \testDocumentedMethod());
+        addTestCase("method after a doc comment on one line is bound", \testOneLineDocComment());
         addTestCase("method in a block comment is copied", \testMethodInBlockComment());
         addTestCase("method of a C++ class is copied", \testMethodOfCppClass());
         addTestCase("undocumented group members fail", \testUndocumentedGroupMembers());
@@ -488,6 +489,29 @@ int TestCls::get() {
 ");
         assertSucceeded(r, "documented method");
         assertRegex("addMethod\\(\"get\"", r.cpp_text, "the method is bound");
+    }
+
+    #! the end of a doc comment on one line was not found in an empty one, so the method after it was dropped
+    testOneLineDocComment() {
+        foreach string comment in (("/**/", "/***/", "/** */", "/** some text */")) {
+            hash<auto> r = runQpp(ClassStart + sprintf("
+//! a documented method
+%s
+int TestCls::first() {
+    return 1;
+}
+
+//! another documented method
+/** text
+*/
+int TestCls::second() {
+    return 2;
+}
+", comment));
+            assertSucceeded(r, comment);
+            assertRegex("addMethod\\(\"first\"", r.cpp_text, comment + ": the method after it is bound");
+            assertRegex("addMethod\\(\"second\"", r.cpp_text, comment + ": the next method is bound");
+        }
     }
 
     testMethodInBlockComment() {

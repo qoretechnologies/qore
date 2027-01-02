@@ -394,6 +394,7 @@ static int try_include_dir(QoreString& dir, const char* file) {
         candidate.concat(file);
         QoreSandboxManagerHelper smh(QoreSandboxManagerHelper::Policy);
         ExceptionSink xsink;
+        QoreAccessProbe probe(xsink);
         if (smh && !smh->checkFilesystemAccess(candidate.c_str(), QSEC_READ, &xsink)) {
             xsink.clear();
             return 0;

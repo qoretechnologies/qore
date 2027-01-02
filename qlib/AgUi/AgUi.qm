@@ -31,13 +31,13 @@
 %requires Util >= 3.13
 %requires Mime
 %requires(reexport) JsonPatch
-%requires ConnectionProvider >= 3.2
-%requires HttpClientIo >= 1.29
+%requires ConnectionProvider >= 3.42
+%requires HttpClientIo >= 1.57
 %requires HttpClientStreamingIo >= 1.6
 %requires HttpServerUtil >= 1.6
 
 module AgUi {
-    version = "1.7";
+    version = "1.8";
     desc = "user module implementing the AG-UI (Agent User Interaction) protocol";
     author = "David Nichols <david@qore.org>";
     url = "http://qore.org";
@@ -125,6 +125,15 @@ printf("state: %y\n", st.state);
     @ref AgUi::AgUiEvent "AgUiEvent", which carries \c type, \c timestamp and \c rawEvent.
 
     @section aguireleasenotes Release Notes
+
+    @subsection agui_1_8 AgUi 1.8
+    - a connection keeps the references to environment variables in the locations of its certificate and CA files and
+      replaces them when a file is read, not when the connection is created; sandboxed code that the connection is lent
+      to can use such a location only with the host's permission (see
+      @ref util_env_subst_grants "the permission")
+    - added @ref AgUi::AgUiHttpAgent::limitMaxResponseBodySize() "AgUiHttpAgent::limitMaxResponseBodySize()" and
+      @ref AgUi::AgUiHttpAgent::getMaxResponseBodySizeLimit() "AgUiHttpAgent::getMaxResponseBodySizeLimit()"
+      (<a href="https://github.com/qoretechnologies/qore/issues/10305">issue 10305</a>)
 
     @subsection agui_1_7 AgUi 1.7
     - events of the server are read with at most 224 nesting levels, as \c json_peer_parse_options() of the json

@@ -26,16 +26,16 @@
 %requires qore >= 3.0
 
 %requires Mime >= 1.7
-%requires Util >= 3.13
+%requires Util >= 3.19
 %requires(reexport) MailMessage >= 1.5.1
-%requires(reexport) ConnectionProvider >= 3.41
+%requires(reexport) ConnectionProvider >= 3.43
 %requires(reexport) Logger >= 1.12
 
 # assume local var scope, do not use "$" for vars, members, and method calls
 %modern
 
 module ImapClient {
-    version = "1.9";
+    version = "1.10";
     desc = "IMAP4rev1 client support module";
     author = "David Nichols <david@qore.org>";
     url = "http://qore.org";
@@ -120,6 +120,15 @@ foreach int uid in (imap.uidSearch("UNSEEN FROM \"boss@example.com\"")) {
     @ref connectionproviderintro "ConnectionProvider" infrastructure.
 
     @section imapclient_relnotes ImapClient Release Notes
+
+    @subsection imapclient_v1_10 ImapClient 1.10
+    - the environment variables in a CA certificate location that the host permitted are also used for the clients of
+      polling operations and pings that sandboxed code starts (see @ref util_env_subst_grants "the permission")
+    - the clients of an IMAP connection use the \c logger, \c connect_timeout, \c io_timeout and
+      \c max_response_size runtime options given to
+      @ref ConnectionProvider::AbstractConnection::get() "AbstractConnection::get()", which were ignored before
+    - the clients of an IMAP connection have at most the \c max_response_size limit that the connection's creator gave
+      (<a href="https://github.com/qoretechnologies/qore/issues/10305">issue 10305</a>)
 
     @subsection imapclient_v1_9 ImapClient 1.9
     - the connection class checks a sandboxed caller with

@@ -70,7 +70,6 @@ module QoreSpeechUtils {
     @par Example: transcribe via Deepgram, synthesize via Deepgram
 
     @code{.py}
-%modern
 %requires QoreSpeechUtils
 %requires DeepgramRestClient
 

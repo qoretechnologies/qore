@@ -30,11 +30,23 @@ The sources of the binary modules in this repository (modules/: their C++ and qp
 their tests) are held to the same rule with the same checks (issue #7062); they take strings from hashes, lists,
 objects, exceptions and the return values of Qore code, all of which can hold inline strings.
 
+The sources of a module in a repository of its own are checked with the path of its checkout as the argument:
+
+    examples/test/runner/test_short_string_access.py ~/src/module-tar
+
+prints each unguarded read as <path>:<line>: <code>, and ends with 1 if there is one, and with 2 if the path is no
+directory with C++ sources.  Build directories (with a CMakeCache.txt) and hidden directories are left out.  A module
+has no allowlist: a comment gives the reason for a read that is safe.
+
 Copyright (C) 2026 Qore Technologies, s.r.o.
 """
 
 from pathlib import Path
+import contextlib
+import io
+import os
 import re
+import sys
 import tempfile
 import unittest
 
@@ -467,6 +479,9 @@ def find_unguarded(text, types=NODE_TYPES, pointers=NODE_POINTER_TYPES):
             subject = argument_after(code, match.end() - 1)
         else:
             subject = operand_after(code, match.end())
+        # a null pointer with the type of a node
+        if subject == "nullptr" and not match.group("get"):
+            continue
         # the code before the read in the same function, back to GUARD_WINDOW lines
         first = index
         while first > 0 and index - first < GUARD_WINDOW and not BOUNDARY.match(code_lines[first - 1]):
@@ -546,6 +561,41 @@ def find_module_sites(root):
         for line, code in find_unguarded(text):
             sites.append((path.relative_to(root).as_posix(), line, code))
     return sites
+
+
+def find_checkout_sites(root):
+    """Returns the unguarded reads in the sources of a module's checkout as (path, line, code), and the number of
+    source files; build directories and hidden directories are left out"""
+    sites = []
+    count = 0
+    for name, dirs, files in os.walk(root):
+        dirs[:] = sorted(d for d in dirs if not d.startswith(".") and not (Path(name) / d / "CMakeCache.txt").exists())
+        for file in sorted(files):
+            path = Path(name) / file
+            if path.suffix not in SOURCE_SUFFIXES or not path.is_file():
+                continue
+            count += 1
+            text = path.read_text(errors="replace")
+            if "QoreStringNode" not in text:
+                continue
+            for line, code in find_unguarded(text):
+                sites.append((path.relative_to(root).as_posix(), line, code))
+    return sites, count
+
+
+def check_checkout(path):
+    """Prints the unguarded reads in the sources of a module's checkout; returns the exit status"""
+    root = Path(path)
+    sites, count = find_checkout_sites(root)
+    if not count:
+        print("%s: no C++ sources found" % path, file=sys.stderr)
+        return 2
+    for site in sites:
+        print("%s:%d: %s" % site)
+    print("%s: %d source files, %d unguarded reads of a string value as a QoreStringNode%s" % (path, count,
+        len(sites), "; read it with QoreStringValueHelper, or say why an inline string cannot reach the code in a "
+        "\"// note: safe; <reason>\" comment just before it" if sites else ""))
+    return 1 if sites else 0
 
 
 def read_allowlist(path):
@@ -893,6 +943,40 @@ class ShortStringAccessTest(unittest.TestCase):
             self.assertEqual([("modules/m/src/m.qpp", 2, "return v.get<const QoreStringNode>()->size();")],
                 find_module_sites(root))
 
+    def test_a_module_checkout_is_scanned(self):
+        unguarded = "int f(QoreValue v) {\n    return v.get<QoreStringNode>()->size();\n}\n"
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            out = io.StringIO()
+            with contextlib.redirect_stdout(out), contextlib.redirect_stderr(out):
+                # no sources, and no directory
+                self.assertEqual(2, check_checkout(root))
+                self.assertEqual(2, check_checkout(root / "none"))
+                # a build directory and a hidden directory are left out
+                for name in ("src", "test", "build", ".deps"):
+                    (root / name).mkdir()
+                (root / "build" / "CMakeCache.txt").write_text("")
+                for path in ("build/a.cpp", ".deps/a.cpp", "src/a.txt"):
+                    (root / path).write_text(unguarded)
+                (root / "src" / "safe.cpp").write_text(
+                    "size_t f(QoreValue v) {\n    return QoreStringValueHelper(v)->size();\n}\n")
+                self.assertEqual(([], 1), find_checkout_sites(root))
+                self.assertEqual(0, check_checkout(root))
+                for path in ("src/a.qpp", "test/b.cpp"):
+                    (root / path).write_text(unguarded)
+                self.assertEqual(1, check_checkout(root))
+        self.assertIn("src/a.qpp:2: return v.get<QoreStringNode>()->size();\n"
+            "test/b.cpp:2: return v.get<QoreStringNode>()->size();\n", out.getvalue())
+
+    def test_a_cast_of_nullptr_is_no_read(self):
+        text = ("QoreStringNode* f(bool b) {\n"
+            "    return b ? new QoreStringNode : (QoreStringNode*)nullptr;\n"
+            "}\n"
+            "void g(QoreStringNode* nullptr_value) {\n"
+            "    h(static_cast<QoreStringNode*>(nullptr), (QoreStringNode*)nullptr_value);\n"
+            "}\n")
+        self.assertEqual([5], [line for line, _ in find_unguarded(text)])
+
     def test_comments_and_strings_are_ignored(self):
         text = ("// v.get<QoreStringNode>()->c_str()\n"
             "const char* s = \"v.get<QoreStringNode>()\";\n"
@@ -901,4 +985,7 @@ class ShortStringAccessTest(unittest.TestCase):
 
 
 if __name__ == "__main__":
+    # one argument that is no option and names no test is the path of a module's checkout
+    if len(sys.argv) == 2 and not sys.argv[1].startswith(("-", ShortStringAccessTest.__name__)):
+        sys.exit(check_checkout(sys.argv[1]))
     unittest.main()

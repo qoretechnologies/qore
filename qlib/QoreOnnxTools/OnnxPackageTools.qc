@@ -169,7 +169,7 @@ hash<QoreOnnxTools::OnnxPackageResult> package =
     QoreOnnxTools::OnnxPackageTools::createPackage(
         "/models/churn.onnx", "/srv/models/churn",
         <QoreOnnxTools::OnnxPackageOptions>{"task": "regression"});
-log(LL_INFO, "package diagnostics: %y", package.diagnostics);
+printf("package diagnostics: %y\n", package.diagnostics);
         @endcode
 
         @throw PERMISSION-DENIED the calling code is restricted from the file system (see @ref sandbox_caller_domains,

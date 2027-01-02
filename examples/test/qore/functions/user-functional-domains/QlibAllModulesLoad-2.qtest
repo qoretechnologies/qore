@@ -16,7 +16,7 @@
 
 %exec-class QlibAllModulesLoadPart2
 
-#! runs part 2 of 2 of the cases of QlibAllModulesLoadBase: the first load without terminal I/O (#6438)
+#! runs part 2 of 4 of QlibAllModulesLoadBase: the first load without terminal I/O (#6438)
 class QlibAllModulesLoadPart2 inherits QlibAllModulesLoadBase {
     constructor() : QlibAllModulesLoadBase("QlibAllModulesLoadPart2", 2) {
     }

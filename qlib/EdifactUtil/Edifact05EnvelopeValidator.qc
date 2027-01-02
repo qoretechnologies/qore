@@ -1066,6 +1066,7 @@ public namespace EdifactUtil {
         #! Parses a DTM date/time value according to its format code (102, 203, 204)
         /** Format 102 (CCYYMMDD) constructs midnight in the configured TimeZone so the calendar
             date does not shift across timezones.
+            @throw EDIFACT-ORDERS-ERROR the date or time does not match the specified EDIFACT format
         */
         static date parseDtmDate(string raw, *string fmt_code, TimeZone tz, string ctx) {
             string fmt = fmt_code.val() ? fmt_code : "102";

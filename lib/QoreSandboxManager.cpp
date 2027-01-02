@@ -61,6 +61,7 @@
 #include "qore/intern/QoreClosureNode.h"
 #include "qore/intern/ModuleInfo.h"
 #include "qore/intern/QoreSandboxMemory.h"
+#include "qore/intern/QoreTypeAccount.h"
 #include "qore/intern/ThreadPool.h"
 #include "qore/intern/QoreForkHandlers.h"
 #include "qore/intern/QoreSandboxLimits.h"
@@ -80,6 +81,11 @@
 #include "qore/intern/ql_debug.h"
 #endif
 
+#ifdef __APPLE__
+#include <cstddef>
+#include <sys/attr.h>
+#include <unistd.h>
+#endif
 #include <cassert>
 #include <cctype>
 #include <cerrno>
@@ -101,6 +107,7 @@
 #include <map>
 #include <memory>
 #include <mutex>
+#include <optional>
 #include <condition_variable>
 #include <chrono>
 #include <shared_mutex>
@@ -110,6 +117,7 @@
 #include <vector>
 #include <algorithm>
 #include <functional>
+#include <iterator>
 #include <type_traits>
 #include <arpa/inet.h>
 #include <netinet/in.h>
@@ -159,6 +167,74 @@ int q_procfs_fd(int fd) {
     return 0;
 #endif
 }
+
+#ifdef __APPLE__
+bool q_get_stored_entry_name(int dirfd, const char* leaf, std::string& name) {
+    struct attrlist al;
+    memset(&al, 0, sizeof al);
+    al.bitmapcount = ATTR_BIT_MAP_COUNT;
+    al.commonattr = ATTR_CMN_NAME;
+    // the length of the returned attributes, the reference to the name, and the name (at most NAME_MAX bytes and a
+    // NUL character in UTF-8 on the file systems of macOS)
+    struct NameBuf {
+        uint32_t len;
+        attrreference_t ref;
+        char buf[NAME_MAX * 3 + 1];
+    } __attribute__((aligned(4), packed));
+    NameBuf nb;
+    if (!getattrlistat(dirfd, leaf, &al, &nb, sizeof nb, FSOPT_NOFOLLOW)) {
+        // the name must be within the returned data and end with a NUL character; the offset is relative to the
+        // reference
+        size_t avail = std::min(static_cast<size_t>(nb.len), sizeof nb);
+        size_t ref_pos = offsetof(NameBuf, ref);
+        int32_t off = nb.ref.attr_dataoffset;
+        size_t len = nb.ref.attr_length;
+        if (off >= static_cast<int32_t>(sizeof nb.ref) && len && ref_pos + static_cast<size_t>(off) + len <= avail) {
+            const char* start = reinterpret_cast<const char*>(&nb) + ref_pos + off;
+            if (!start[len - 1]) {
+                name.assign(start, len - 1);
+                return true;
+            }
+        }
+    }
+    return false;
+}
+
+//! sets the name that the policy is asked for, for an entry of a pinned directory (macOS)
+/** The file systems of macOS do not distinguish the case of names by default, and the rules of a policy are compared
+    with names as they are stored.  The name is read through the descriptor of the pinned directory, so it is the name
+    of the entry that the operation reaches.  For a file with more than one name, the system can give the name of
+    another one of its links, so its name is looked up in the directory, as is a name that the system does not give.
+    Without an entry, it is the name given
+
+    @return false if there is an entry, but its stored name cannot be found out: the policy cannot judge it then, and
+    the access must be refused
+*/
+static bool q_policy_entry_name(int dirfd, const std::string& leaf, std::string& name) {
+    struct stat sbuf;
+    if (leaf == ".") {
+        name = leaf;
+        return true;
+    }
+    if (fstatat(dirfd, leaf.c_str(), &sbuf, AT_SYMLINK_NOFOLLOW)) {
+        // the assignment can change errno
+        int err = errno;
+        name = leaf;
+        // with these errors, the operation does not reach an entry either, and reports the error
+        return err == ENOENT || err == ENOTDIR || err == ENAMETOOLONG || err == EACCES || err == ELOOP;
+    }
+    if ((S_ISDIR(sbuf.st_mode) || sbuf.st_nlink == 1) && q_get_stored_entry_name(dirfd, leaf.c_str(), name)
+            && !name.empty() && name.find('/') == std::string::npos) {
+        return true;
+    }
+    if (q_find_stored_entry_name(dirfd, leaf, name, true)) {
+        return true;
+    }
+    // the entry can have been removed in the meantime
+    name = leaf;
+    return fstatat(dirfd, leaf.c_str(), &sbuf, AT_SYMLINK_NOFOLLOW) && errno == ENOENT;
+}
+#endif
 
 int q_procfs_at(int dirfd, const char* leaf) {
     int rv = q_procfs_fd(dirfd);
@@ -482,6 +558,17 @@ struct QoreFilesystemRules : public QoreSandboxRulesBase {
         return false;
     }
 
+    //! true if a path in the denied list is below the given path
+    bool isAboveDenied(const std::string& canon_path) const {
+        readCheck();
+        for (const auto& denied : denied_paths) {
+            if (denied.size() > canon_path.size() && pathStartsWith(denied, canon_path)) {
+                return true;
+            }
+        }
+        return false;
+    }
+
     // Check if path is in allowed list with required mode; a path on procfs is allowed only by a rule for procfs
     bool isAllowed(const std::string& canon_path, int mode, bool procfs) const {
         readCheck();
@@ -552,6 +639,8 @@ struct QoreFilesystemRules : public QoreSandboxRulesBase {
     //! applies the rules of the policy to a canonical path
     /** @param procfs true if the canonical path is on a procfs file system (see
         q_procfs_path()), or if that is not known; it is found before the read
+        @param mode the access; with QSEC_PIN_TREE, it is made to everything below the path as well, so that a path
+        above a denied one is not permitted
         @param root set to the sandbox root for @ref OUTSIDE_ROOT
 
         The exception is raised by applyDecision() after the read (see QoreSandboxRulesRead)
@@ -565,6 +654,14 @@ struct QoreFilesystemRules : public QoreSandboxRulesBase {
         if (!isInSandboxRoot(canon)) {
             root = sandbox_root;
             return OUTSIDE_ROOT;
+        }
+        if (mode & QSEC_PIN_TREE) {
+            // an allowed path allows the same access to all that is below it, except for the denied paths; the rules
+            // are compared with paths, and what is below a directory has another path after a rename of the directory
+            if (isAboveDenied(canon)) {
+                return NOT_PERMITTED;
+            }
+            mode &= ~QSEC_PIN_TREE;
         }
         if (isAllowed(canon, mode, procfs)) {
             return ALLOWED;
@@ -589,16 +686,16 @@ struct QoreFilesystemRules : public QoreSandboxRulesBase {
                 return true;
 
             case DENIED_PATH:
-                xsink->raiseException("FILESYSTEM-ACCESS-DENIED",
+                qore_raise_access_refusal(xsink, QoreAccessKind::Filesystem,
                     "Access to '%s' denied by security policy (path is in denied list)", qore_msg_path(path).c_str());
                 return false;
 
             case OUTSIDE_ROOT:
                 if (qore_fs_policy_msg_restricted()) {
-                    xsink->raiseException("FILESYSTEM-ACCESS-DENIED",
+                    qore_raise_access_refusal(xsink, QoreAccessKind::Filesystem,
                         "Access to '%s' denied: path is outside the sandbox root", qore_msg_path(path).c_str());
                 } else {
-                    xsink->raiseException("FILESYSTEM-ACCESS-DENIED",
+                    qore_raise_access_refusal(xsink, QoreAccessKind::Filesystem,
                         "Access to '%s' denied: path is outside sandbox root '%s'",
                         qore_msg_path(path).c_str(), qore_msg_path(root.c_str()).c_str());
                 }
@@ -606,12 +703,12 @@ struct QoreFilesystemRules : public QoreSandboxRulesBase {
 
             case PROCFS_NOT_ALLOWED:
                 if (procfs < 0) {
-                    xsink->raiseException("FILESYSTEM-ACCESS-DENIED",
+                    qore_raise_access_refusal(xsink, QoreAccessKind::Filesystem,
                         "Access to '%s' denied: it is not known if it is a file of the proc file system: %s",
                         qore_msg_path(path).c_str(), strerror(-procfs));
                     return false;
                 }
-                xsink->raiseException("FILESYSTEM-ACCESS-DENIED",
+                qore_raise_access_refusal(xsink, QoreAccessKind::Filesystem,
                     "Access to '%s' denied: files of the proc file system must be allowed with a path in it",
                     qore_msg_path(path).c_str());
                 return false;
@@ -642,7 +739,7 @@ struct QoreFilesystemRules : public QoreSandboxRulesBase {
             mode_str.pop_back();
         }
 
-        xsink->raiseException("FILESYSTEM-ACCESS-DENIED",
+        qore_raise_access_refusal(xsink, QoreAccessKind::Filesystem,
             "Access to '%s' denied: %s access not permitted by security policy",
             qore_msg_path(path).c_str(), mode_str.c_str());
         return false;
@@ -657,7 +754,22 @@ struct DLLLOCAL QoreCanonFailure {
     int os_err = 0;
     //! true if the path reaches a descriptor whose file has no path (a procfs descriptor link of a pipe or socket)
     bool descriptor = false;
+    //! with an error of the operating system, the canonical path of the place where it was met, with the names after it
+    //! (unless there is a ".." among them, which has no meaning there); a policy can be asked for it before the error,
+    //! which tells what is there, is given; empty if the error was not met in a place
+    std::string place;
+    //! if the directory of the place that was resolved is on a procfs file system (see q_procfs_path()); the place
+    //! itself cannot be looked at
+    int procfs = 0;
+    //! true if the place where the path fails is not known: the resolution ended for a reason that is not one of the
+    //! path (ex: no descriptor was left), or it met no error, while the system gave one (the path was changed)
+    bool unknown = false;
 };
+
+//! Returns true for the errors that tell something of a path, and not of the process or the system
+static bool q_is_path_error(int err) {
+    return err == ENOENT || err == ENOTDIR || err == ENAMETOOLONG || err == ELOOP || err == EACCES;
+}
 
 static std::atomic<uint64_t> next_sandbox_manager_id{1};
 
@@ -667,6 +779,9 @@ struct DLLLOCAL qore_fs_security_private {
     //! the members of a composition, or none: set only before the manager is shared (QoreSandboxComposition::combine(),
     //! QoreSandboxManager::copy()), and never changed afterwards
     std::shared_ptr<const QoreSandboxMembers> composition;
+    //! the members of the governing sandbox in a composition that counts threads, or none; set and kept as the
+    //! composition is, whose members keep them alive (QoreSandboxComposition::combineAccount())
+    std::shared_ptr<const std::vector<QoreSandboxManager*>> account_own;
     //! the uncontrolled-API policy of the QoreSandboxManager (see QoreSandboxManager::setUncontrolledApiPolicy());
     //! state of the whole manager, kept here as the composition is, so that the layout of QoreSandboxManager, which is
     //! part of the C++ API, does not change
@@ -688,9 +803,15 @@ struct DLLLOCAL qore_fs_security_private {
         created with fork() finds the whole domain or none, never a part of one
     */
     std::atomic<const std::string*> isolation_domain{nullptr};
+    //! the account of what the governed code makes that stays in the process (see QoreTypeAccount), or nullptr until it
+    //! is needed; read and replaced with \c domain_lock held
+    /** Published in one step like the domain: a child process created with fork() finds a whole reference or none
+    */
+    std::atomic<const std::shared_ptr<QoreTypeAccount>*> type_account{nullptr};
     //! true once the manager governs code (see QoreSandboxManager::setGoverns()): the domain cannot be set any more
     std::atomic<bool> governs{false};
-    //! serializes QoreSandboxManager::setIsolationDomain() and setGoverns(); no read of the domain takes it
+    //! serializes QoreSandboxManager::setIsolationDomain(), setGoverns() and the uses of \c type_account; no read of
+    //! the domain takes it
     QoreForkSafeMutex domain_lock;
     //! the current rules of the policy, which checks read without a lock; a change replaces them (qore#8727)
     QoreSandboxRulesSlot<QoreFilesystemRules> rules;
@@ -698,6 +819,7 @@ struct DLLLOCAL qore_fs_security_private {
     qore_fs_security_private() = default;
 
     ~qore_fs_security_private() {
+        delete type_account.load(std::memory_order_relaxed);
         delete isolation_domain.load(std::memory_order_relaxed);
     }
 
@@ -705,6 +827,8 @@ struct DLLLOCAL qore_fs_security_private {
     void setNewIsolationDomain(std::string&& domain) {
         assert(!governs.load(std::memory_order_relaxed));
         std::unique_ptr<const std::string> d(domain.empty() ? nullptr : new std::string(std::move(domain)));
+        // the account of the domain is used from now on
+        delete type_account.exchange(nullptr, std::memory_order_acq_rel);
         std::unique_ptr<const std::string> old(isolation_domain.exchange(d.release(), std::memory_order_acq_rel));
     }
 
@@ -860,8 +984,10 @@ struct DLLLOCAL qore_fs_security_private {
             return real;
         }
         int err = errno;
-        if (err != ENOENT && err != ENOTDIR && err != ENAMETOOLONG) {
-            return canonError(path, err, xsink, failure);
+        // another error is the answer, but the place where it is met is found below, if it is asked for
+        const int os_err = err != ENOENT && err != ENOTDIR && err != ENAMETOOLONG ? err : 0;
+        if (os_err && !failure) {
+            return canonError(path, os_err, xsink, failure);
         }
 
         // the canonical path of what exists of the path
@@ -872,15 +998,47 @@ struct DLLLOCAL qore_fs_security_private {
         std::vector<std::string> rest;
         pushComponents(rest, probe);
 
+#ifndef _Q_WINDOWS
+        // the directory "base"
+        WalkDir dir;
+#endif
+
+        // gives an error that is met at a name in "base", or at "base" itself: for a caller that asks for the place, it
+        // is the error met here, as the one of the system can be of another place, if the path was changed
+        auto fail = [&](int error, const std::string* name = nullptr, bool met = true) -> std::string {
+            if (failure) {
+                std::vector<std::string> names = missing;
+                if (name) {
+                    names.push_back(*name);
+#ifdef __APPLE__
+                    std::string entry_name;
+                    if (dir.get() >= 0 && q_policy_entry_name(dir.get(), *name, entry_name)) {
+                        names.back() = entry_name;
+                    }
+#endif
+                }
+                if (std::find(rest.begin(), rest.end(), "..") == rest.end()) {
+                    names.insert(names.end(), rest.rbegin(), rest.rend());
+                }
+                // the rules have the names that the OS gives
+                std::string dir_name;
+                if (q_canonical_path(base.c_str(), dir_name)) {
+                    dir_name = base;
+                }
+                failure->procfs = q_procfs_path(dir_name);
+                failure->place = joinPath(dir_name, names);
+                failure->unknown = !met || (!q_is_path_error(error) && error != os_err);
+            }
+            return canonError(path, error, xsink, failure);
+        };
+
         // each round takes one component, and only the target of a link, which is counted, adds any
         size_t rounds = 0;
 #ifndef _Q_WINDOWS
         // the number of symbolic links followed, to break symbolic link loops; the OS has such a limit as well
         unsigned links = 0;
-        // the directory "base"
-        WalkDir dir;
         if ((err = dir.enter("/", true))) {
-            return canonError(path, err, xsink, failure);
+            return fail(err);
         }
 #endif
         while (!rest.empty()) {
@@ -907,14 +1065,14 @@ struct DLLLOCAL qore_fs_security_private {
             if (comp == "..") {
                 // a file has no parent directory for the OS
                 if ((err = dir.get() < 0 ? ENOTDIR : dir.enter(".."))) {
-                    return canonError(path, err, xsink, failure);
+                    return fail(err);
                 }
 #ifdef F_GETPATH
                 // macOS: the parent of a firmlink's directory is another one than its path says, ex: that of
                 // /System/Volumes/Data/Users is /
                 char parent[PATH_MAX];
                 if (fcntl(dir.get(), F_GETPATH, parent)) {
-                    return canonError(path, errno, xsink, failure);
+                    return fail(errno);
                 }
                 base = parent;
 #else
@@ -928,20 +1086,20 @@ struct DLLLOCAL qore_fs_security_private {
             err = dir.get() < 0 ? ENOTDIR : (fstatat(dir.get(), comp.c_str(), &sb, AT_SYMLINK_NOFOLLOW) ? errno : 0);
             if (!err && S_ISLNK(sb.st_mode)) {
                 if (++links > qore_sandbox_max_symlinks) {
-                    return canonError(path, ELOOP, xsink, failure);
+                    return fail(ELOOP, &comp);
                 }
                 // the whole target: the checks must judge the path that the operating system follows
                 std::string target;
                 if (q_readlink(dir.get(), comp.c_str(), target)) {
-                    return canonError(path, errno, xsink, failure);
+                    return fail(errno, &comp);
                 }
                 // no system call takes such a target as it is (only an unusual file system can have one)
                 if (target.empty() || target.find('\0') != std::string::npos) {
-                    return canonError(path, EINVAL, xsink, failure);
+                    return fail(EINVAL, &comp);
                 }
                 int in_proc = q_procfs_fd(dir.get());
                 if (in_proc < 0) {
-                    return canonError(path, -in_proc, xsink, failure);
+                    return fail(-in_proc, &comp);
                 }
                 if (in_proc) {
                     // a link in procfs that does not resolve is a link to an object without a path (ex:
@@ -951,12 +1109,16 @@ struct DLLLOCAL qore_fs_security_private {
                     if (q_canonical_path((base == "/" ? base + comp : base + "/" + comp).c_str(), real)) {
                         err = errno;
                         if (err != ENOENT && err != ENOTDIR) {
-                            return canonError(path, err, xsink, failure);
+                            return fail(err, &comp);
+                        }
+                        if (os_err) {
+                            return fail(os_err, &comp, false);
                         }
                         if (failure) {
                             failure->descriptor = true;
                         }
-                        xsink->raiseException("FILESYSTEM-ACCESS-DENIED", "Access to '%s' denied: it refers to a "
+                        qore_raise_access_refusal(xsink, QoreAccessKind::Filesystem,
+                            "Access to '%s' denied: it refers to a "
                             "descriptor whose file cannot be identified by a path, so the security policy cannot be "
                             "applied to it", qore_msg_path(path).c_str());
                         return "";
@@ -967,7 +1129,7 @@ struct DLLLOCAL qore_fs_security_private {
                 if (target[0] == '/') {
                     base = "/";
                     if ((err = dir.enter("/", true))) {
-                        return canonError(path, err, xsink, failure);
+                        return fail(err);
                     }
                 }
                 pushComponents(rest, target);
@@ -980,7 +1142,7 @@ struct DLLLOCAL qore_fs_security_private {
                     // it is missing if it was removed meanwhile; what is a link now is refused
                     err = dir.enter(comp.c_str());
                     if (err && err != ENOENT) {
-                        return canonError(path, err, xsink, failure);
+                        return fail(err, &comp);
                     }
                 }
             }
@@ -992,7 +1154,7 @@ struct DLLLOCAL qore_fs_security_private {
                 continue;
             }
             if (err != ENOENT && err != ENOTDIR) {
-                return canonError(path, err, xsink, failure);
+                return fail(err, &comp);
             }
 #else
             std::string next = base == "/" ? base + comp : base + "/" + comp;
@@ -1002,7 +1164,7 @@ struct DLLLOCAL qore_fs_security_private {
             err = errno;
             // the parent of what exists is never missing
             if (comp == ".." || (err != ENOENT && err != ENOTDIR)) {
-                return canonError(path, err, xsink, failure);
+                return fail(err, &comp);
             }
 #endif
             missing.push_back(std::move(comp));
@@ -1015,18 +1177,18 @@ struct DLLLOCAL qore_fs_security_private {
         while (q_canonical_path(base.c_str(), real)) {
             err = errno;
             if (err != ENOENT || base == "/") {
-                return canonError(path, err, xsink, failure);
+                return fail(err);
             }
             struct stat sb;
             if (!lstat(base.c_str(), &sb)) {
                 // it is there again; what is a link now is refused
                 if (S_ISLNK(sb.st_mode) || ++retries > qore_sandbox_max_symlinks) {
-                    return canonError(path, err, xsink, failure);
+                    return fail(err);
                 }
                 continue;
             }
             if (errno != ENOENT) {
-                return canonError(path, errno, xsink, failure);
+                return fail(errno);
             }
             // the directory was removed after it was entered: it is missing
             size_t sep = base.rfind('/');
@@ -1036,6 +1198,9 @@ struct DLLLOCAL qore_fs_security_private {
         base = real;
 #endif
 
+        if (os_err) {
+            return fail(os_err, nullptr, false);
+        }
         return joinPath(base, missing);
     }
 };
@@ -1205,28 +1370,122 @@ static int resolve_descriptor_alias(const char* path, std::string& target) {
 #endif
 }
 
+//! Raises the denial for a path whose place is not known
+/** @return false, as the checks of a path by its name
+*/
+static bool q_deny_unresolved(const char* path, ExceptionSink* xsink) {
+    qore_raise_access_refusal(xsink, QoreAccessKind::Filesystem,
+        "Access to '%s' denied: the policy cannot be applied, as the path cannot be resolved",
+        qore_msg_path(path).c_str());
+    return false;
+}
+
+static bool is_module_initialization_resource_read(const char* path, int mode);
+
+//! Gives the error of a path that cannot be resolved if all policies allow the place where it is met
+/** @param allowed false if the access was denied, with the exception in \a xsink
+    @param path_xsink the error of the path, if there is one; it is dropped with a denial
+    @param xsink for the error
+
+    @return true if the access is allowed
+*/
+static bool q_finish_path_check(bool allowed, std::unique_ptr<ExceptionSink>& path_xsink, ExceptionSink* xsink) {
+    if (!path_xsink) {
+        return allowed;
+    }
+    if (allowed) {
+        xsink->assimilate(*path_xsink);
+    } else {
+        path_xsink->clear();
+    }
+    return false;
+}
+
 bool QoreFilesystemSecurityManager::checkAccess(const char* path, int mode, ExceptionSink* xsink) {
+    std::unique_ptr<ExceptionSink> path_xsink;
+    bool allowed = QoreSandboxComposition::checkAccess(*this, path, mode, xsink, path_xsink);
+    return q_finish_path_check(allowed, path_xsink, xsink);
+}
+
+bool QoreSandboxComposition::checkFilesystemAccess(const std::vector<QoreSandboxManager*>& managers, const char* path,
+        int mode, ExceptionSink* xsink, QoreSandboxManager** denied_by) {
+    if (is_module_initialization_resource_read(path, mode)) {
+        return true;
+    }
+    std::unique_ptr<ExceptionSink> path_xsink;
+    bool allowed = true;
+    unsigned checked = 0;
+    for (auto* manager : managers) {
+        if (!(checked++ % 100) && qore_check_cancel(xsink, "sandbox policy check")) {
+            allowed = false;
+            break;
+        }
+        // a refusal counts for the sandbox that decides, also if it does not govern the calling code
+        QoreAccessDeciderHelper decider(*manager);
+        if (!checkAccess(manager->filesystem(), path, mode, xsink, path_xsink)) {
+            if (denied_by) {
+                *denied_by = manager;
+            }
+            allowed = false;
+            break;
+        }
+    }
+    return q_finish_path_check(allowed, path_xsink, xsink);
+}
+
+bool QoreSandboxComposition::checkAccess(QoreFilesystemSecurityManager& fs, const char* path, int mode,
+        ExceptionSink* xsink, std::unique_ptr<ExceptionSink>& path_xsink) {
+    qore_fs_security_private* priv = fs.priv;
     if (priv->composition) {
         unsigned checked = 0;
         for (auto* manager : priv->composition->managers) {
             if (!(checked++ % 100) && qore_check_cancel(xsink, "sandbox policy intersection")) {
                 return false;
             }
-            if (!manager->filesystem().checkAccess(path, mode, xsink)) {
+            // a denial of any member is given, also if the path cannot be resolved for a member before it
+            if (!checkAccess(manager->filesystem(), path, mode, xsink, path_xsink)) {
                 return false;
             }
         }
         return true;
     }
-    // Canonicalize the path; a path that cannot be resolved is a resolution failure and not a
-    // policy decision, so SANDBOX-PATH-ERROR is propagated rather than reported as a denial
+    // an error of the path tells what is there: it is only given if the policy allows the place where it is met
+    auto path_error = [&](const std::string& place, int place_procfs, int err, ExceptionSink& sink) -> bool {
+        std::string root;
+        QoreFilesystemRules::Decision decision = priv->read()->checkRules(place, mode, place_procfs, root);
+        if (decision != QoreFilesystemRules::ALLOWED) {
+            // an error that is not one of the path (ex: no descriptor is left) gets the same text as if the place were
+            // not known, as it can depend on what is there which of the two it is
+            return q_is_path_error(err)
+                ? QoreFilesystemRules::applyDecision(decision, place_procfs, root, path, mode, xsink)
+                : q_deny_unresolved(path, xsink);
+        }
+        if (!path_xsink) {
+            path_xsink.reset(new ExceptionSink);
+            path_xsink->assimilate(sink);
+        } else {
+            sink.clear();
+        }
+        return true;
+    };
     // canonicalized into a sink of its own: the caller's sink can hold an exception already, which is no failure of
     // this check (qore#8669)
     ExceptionSink canon_xsink;
-    std::string canon = priv->canonicalize(path, &canon_xsink);
+    QoreCanonFailure failure;
+    std::string canon = priv->canonicalize(path, &canon_xsink, &failure);
     if (canon_xsink) {
-        xsink->assimilate(canon_xsink);
-        return false;
+        // an error without a place (an empty path, no current directory) tells nothing of the path
+        if (!failure.os_err || failure.place.empty()) {
+            xsink->assimilate(canon_xsink);
+            return false;
+        }
+        if (failure.unknown) {
+            canon_xsink.clear();
+            return q_deny_unresolved(path, xsink);
+        }
+        bool rv = path_error(failure.place, failure.procfs, failure.os_err, canon_xsink);
+        canon_xsink.clear();
+        return rv;
     }
 
     // a descriptor alias is checked as the file that it reaches
@@ -1235,7 +1494,8 @@ bool QoreFilesystemSecurityManager::checkAccess(const char* path, int mode, Exce
         // the name as given is opened: realpath() of a descriptor alias on macOS does not keep the descriptor number
         // (it gives "/dev/fd/<name of the file>"), and the file is identified by the descriptor that the open gives
         if (resolve_descriptor_alias(path, target)) {
-            xsink->raiseException("FILESYSTEM-ACCESS-DENIED", "Access to '%s' denied: it refers to a descriptor "
+            qore_raise_access_refusal(xsink, QoreAccessKind::Filesystem,
+                "Access to '%s' denied: it refers to a descriptor "
                 "whose file cannot be identified by a path, so the security policy cannot be applied to it",
                 qore_msg_path(path).c_str());
             return false;
@@ -1245,7 +1505,7 @@ bool QoreFilesystemSecurityManager::checkAccess(const char* path, int mode, Exce
         canon = priv->canonicalize(target.c_str(), &xsink2);
         if (xsink2 || is_descriptor_alias(canon)) {
             xsink2.clear();
-            xsink->raiseException("FILESYSTEM-ACCESS-DENIED", "Access to '%s' denied: the file it refers to "
+            qore_raise_access_refusal(xsink, QoreAccessKind::Filesystem, "Access to '%s' denied: the file it refers to "
                 "cannot be resolved", qore_msg_path(path).c_str());
             return false;
         }
@@ -1268,16 +1528,20 @@ bool QoreFilesystemSecurityManager::checkAccess(const char* path, int mode, Exce
         } while (pfd < 0 && errno == EINTR);
         if (pfd < 0 && errno != ENOENT && errno != ENOTDIR) {
             int err = errno;
-            xsink->raiseException("SANDBOX-PATH-ERROR", "cannot check path '%s': %s", qore_msg_path(path).c_str(),
+            ExceptionSink sink;
+            sink.raiseException("SANDBOX-PATH-ERROR", "cannot check path '%s': %s", qore_msg_path(path).c_str(),
                 strerror(err));
-            return false;
+            bool rv = path_error(canon, q_procfs_path(canon), err, sink);
+            sink.clear();
+            return rv;
         }
         if (pfd >= 0) {
             ON_BLOCK_EXIT(close, pfd);
             struct stat obuf, cbuf;
             if (fstat(pfd, &obuf) || stat(canon.c_str(), &cbuf) || obuf.st_dev != cbuf.st_dev
                     || obuf.st_ino != cbuf.st_ino) {
-                xsink->raiseException("FILESYSTEM-ACCESS-DENIED", "Access to '%s' denied: the file it refers to "
+                qore_raise_access_refusal(xsink, QoreAccessKind::Filesystem,
+                    "Access to '%s' denied: the file it refers to "
                     "cannot be identified by a path, so the security policy cannot be applied to it",
                     qore_msg_path(path).c_str());
                 return false;
@@ -1293,9 +1557,12 @@ bool QoreFilesystemSecurityManager::checkAccess(const char* path, int mode, Exce
         struct stat sbuf;
         if (stat(path, &sbuf) && errno != ENOENT && errno != ENOTDIR) {
             int err = errno;
-            xsink->raiseException("SANDBOX-PATH-ERROR", "cannot check path '%s': %s", qore_msg_path(path).c_str(),
+            ExceptionSink sink;
+            sink.raiseException("SANDBOX-PATH-ERROR", "cannot check path '%s': %s", qore_msg_path(path).c_str(),
                 strerror(err));
-            return false;
+            bool rv = path_error(canon, q_procfs_path(canon), err, sink);
+            sink.clear();
+            return rv;
         }
     }
 #endif
@@ -2359,7 +2626,7 @@ QoreObject* qore_sandbox_grant_network_lease(const QoreObject* receiver, QoreSan
     }
     state->port = (int)port_value;
     state->proto = (int)proto_value;
-    state->pid = getpid();
+    state->process = QoreProcessIdentity::current();
     state->owner = &sm->network();
     int64_t now = qore_sandbox_network_lease_now_us();
     state->deadline_us = timeout_ms > (INT64_MAX - now) / 1000 ? INT64_MAX : now + timeout_ms * 1000;
@@ -2493,21 +2760,25 @@ static bool qore_net_apply_decision(QoreNetDecision decision, const char* what, 
             return true;
 
         case QoreNetDecision::DeniedRange:
-            xsink->raiseException("NETWORK-ACCESS-DENIED", "%s %s denied by security policy (private/blocked network)",
+            qore_raise_access_refusal(xsink, QoreAccessKind::Network,
+                "%s %s denied by security policy (private/blocked network)",
                 what, desc.c_str());
             break;
 
         case QoreNetDecision::DeniedPort:
-            xsink->raiseException("NETWORK-ACCESS-DENIED", "%s port %d denied by security policy", what, port);
+            qore_raise_access_refusal(xsink, QoreAccessKind::Network,
+                "%s port %d denied by security policy", what, port);
             break;
 
         case QoreNetDecision::NotAllowed:
-            xsink->raiseException("NETWORK-ACCESS-DENIED", "%s %s denied by security policy (not in allowed list)",
+            qore_raise_access_refusal(xsink, QoreAccessKind::Network,
+                "%s %s denied by security policy (not in allowed list)",
                 what, desc.c_str());
             break;
 
         case QoreNetDecision::DefaultDeny:
-            xsink->raiseException("NETWORK-ACCESS-DENIED", "%s %s denied by security policy (default deny)", what,
+            qore_raise_access_refusal(xsink, QoreAccessKind::Network,
+                "%s %s denied by security policy (default deny)", what,
                 desc.c_str());
             break;
     }
@@ -3534,10 +3805,14 @@ int QoreSandboxManager::setIsolationDomain(const char* domain, ExceptionSink* xs
     // raises it (qore#7139), which can take the domain lock of this manager as a member of a composition
     std::unique_ptr<const std::string> new_domain(new std::string(domain));
     const std::string* current;
+    std::unique_ptr<const std::shared_ptr<QoreTypeAccount>> old_account;
     {
         std::lock_guard<QoreForkSafeMutex> lck(fs_mgr.priv->domain_lock);
         current = fs_mgr.priv->isolation_domain.load(std::memory_order_acquire);
         if (!current && !fs_mgr.priv->governs.load(std::memory_order_acquire)) {
+            // the account of the domain is used from now on; the other one is taken away before the domain is set, so
+            // that a child process created with fork() never finds the domain with it
+            old_account.reset(fs_mgr.priv->type_account.exchange(nullptr, std::memory_order_acq_rel));
             // before the domain can be seen: a reader that finds the domain finds that domains are used
             qore_isolation_domains_used.store(true, std::memory_order_release);
             fs_mgr.priv->isolation_domain.store(new_domain.release(), std::memory_order_release);
@@ -3556,6 +3831,184 @@ int QoreSandboxManager::setIsolationDomain(const char* domain, ExceptionSink* xs
     xsink->raiseException("SANDBOX-CONFIG-ERROR", "SandboxManager::setIsolationDomain(): the sandbox already "
         "governs code; its isolation domain must be set before it is given to a Program");
     return -1;
+}
+
+namespace {
+//! the accounts of the isolation domains; the table does not keep them (see QoreTypeAccount::keep())
+struct QoreTypeAccountTable {
+    std::mutex lck;
+    std::map<std::string, std::weak_ptr<QoreTypeAccount>> accounts;
+    //! the number of entries at which those of accounts that are gone are removed
+    size_t sweep_at = 64;
+    //! true once the library cleanup has released the accounts
+    std::atomic<bool> closed{false};
+    //! the holders of the lock take no other lock; a child of fork() gets it free
+    QoreForkStdMutex fork_handler{lck, QFLR_TYPE_ACCOUNTS, "type_accounts"};
+};
+}
+
+//! never destroyed: a declaration or Program that is destroyed at exit can still hold an account
+static QoreTypeAccountTable& qore_type_account_table() {
+    static QoreNeverDestroyedLocal<QoreTypeAccountTable> table;
+    return table.get();
+}
+
+// created during static initialization, so that its fork handler is not registered while another registered lock is
+// held (see design/fork-handlers.md)
+[[maybe_unused]] static QoreTypeAccountTable& qore_type_account_table_init = qore_type_account_table();
+
+std::shared_ptr<QoreTypeAccount> QoreTypeAccount::getForDomain(const std::string& domain) {
+    assert(!domain.empty());
+    QoreTypeAccountTable& table = qore_type_account_table();
+    std::lock_guard<std::mutex> lck(table.lck);
+    auto i = table.accounts.find(domain);
+    if (i != table.accounts.end()) {
+        if (std::shared_ptr<QoreTypeAccount> rv = i->second.lock()) {
+            return rv;
+        }
+    } else if (table.accounts.size() >= table.sweep_at) {
+        // the last release of an account takes no lock, so its entry is removed here; the cost for each new domain is
+        // constant on average
+        for (auto j = table.accounts.begin(); j != table.accounts.end();) {
+            j = j->second.expired() ? table.accounts.erase(j) : std::next(j);
+        }
+        table.sweep_at = std::max<size_t>(64, table.accounts.size() * 2);
+    }
+    std::shared_ptr<QoreTypeAccount> rv = std::make_shared<QoreTypeAccount>(domain);
+    table.accounts[domain] = rv;
+    return rv;
+}
+
+void QoreTypeAccount::keep() {
+    if (domain.empty() || kept.load(std::memory_order_relaxed)
+            || qore_type_account_table().closed.load(std::memory_order_acquire)) {
+        return;
+    }
+    if (!kept.exchange(true, std::memory_order_acq_rel)) {
+        self = shared_from_this();
+    }
+}
+
+void QoreTypeAccount::releaseKept() {
+    QoreTypeAccountTable& table = qore_type_account_table();
+    table.closed.store(true, std::memory_order_release);
+    qore_type_accounts_t release;
+    {
+        std::lock_guard<std::mutex> lck(table.lck);
+        for (auto& i : table.accounts) {
+            if (std::shared_ptr<QoreTypeAccount> account = i.second.lock()) {
+                account->self.reset();
+                release.push_back(std::move(account));
+            }
+        }
+        table.accounts.clear();
+    }
+    // the accounts are released here, without the lock
+}
+
+//! adds the account if it is not among them
+static void qore_add_type_account(std::shared_ptr<QoreTypeAccount> account, qore_type_accounts_t& accounts) {
+    if (std::find(accounts.begin(), accounts.end(), account) == accounts.end()) {
+        accounts.push_back(std::move(account));
+    }
+}
+
+std::shared_ptr<QoreTypeAccount> QoreSandboxComposition::getTypeAccount(const QoreSandboxManager* sm) {
+    assert(!members(sm));
+    auto* priv = sm->fs_mgr.priv;
+    std::unique_ptr<const std::shared_ptr<QoreTypeAccount>> account;
+    // valid until the manager is deleted: a domain that is set is never changed
+    const std::string* domain = nullptr;
+    while (true) {
+        {
+            std::lock_guard<QoreForkSafeMutex> lck(priv->domain_lock);
+            const std::string* current = priv->isolation_domain.load(std::memory_order_acquire);
+            if (account && domain == current && !priv->type_account.load(std::memory_order_acquire)) {
+                priv->type_account.store(account.release(), std::memory_order_release);
+            }
+            if (const std::shared_ptr<QoreTypeAccount>* rv = priv->type_account.load(std::memory_order_acquire)) {
+                return *rv;
+            }
+            domain = current;
+        }
+        // made without the lock of the manager, which is held only for short reads and writes; it is used only if the
+        // manager still has the domain that it was made for, and no other thread has set one
+        account = std::make_unique<const std::shared_ptr<QoreTypeAccount>>(
+            domain ? QoreTypeAccount::getForDomain(*domain) : std::make_shared<QoreTypeAccount>());
+    }
+}
+
+void qore_add_sandbox_type_accounts(const QoreSandboxManager* sm, qore_type_accounts_t& accounts) {
+    if (!sm) {
+        return;
+    }
+    if (const auto* managers = QoreSandboxComposition::members(sm)) {
+        for (const QoreSandboxManager* member : *managers) {
+            qore_add_type_account(QoreSandboxComposition::getTypeAccount(member), accounts);
+        }
+        return;
+    }
+    qore_add_type_account(QoreSandboxComposition::getTypeAccount(sm), accounts);
+}
+
+void qore_add_program_type_accounts(const QoreProgram* pgm, qore_type_accounts_t& accounts) {
+    qore_program_private* pp = qore_program_private::get(*const_cast<QoreProgram*>(pgm));
+    for (const std::shared_ptr<QoreTypeAccount>& account : pp->creator_type_accounts) {
+        qore_add_type_account(account, accounts);
+    }
+    bool found = !pp->creator_type_accounts.empty();
+    if (pp->hasSandboxManager()) {
+        QoreSandboxManager* own_ptr;
+        QoreSandboxManager* creator_ptr;
+        pp->getSandboxManagerRefs(own_ptr, creator_ptr, false);
+        ReferenceHolder<QoreSandboxManager> own(own_ptr, nullptr);
+        ReferenceHolder<QoreSandboxManager> creator(creator_ptr, nullptr);
+        qore_add_sandbox_type_accounts(*own, accounts);
+        qore_add_sandbox_type_accounts(*creator, accounts);
+        found = found || own || creator;
+    }
+    if (!found && pp->own_type_account) {
+        qore_add_type_account(pp->own_type_account, accounts);
+    }
+}
+
+qore_type_accounts_t qore_get_current_type_accounts() {
+    qore_type_accounts_t rv;
+    // getProgram() needs the data of the thread, which the background compile thread does not have
+    if (!is_valid_qore_thread()) {
+        return rv;
+    }
+    // a module that the host chose is loaded once for the whole process: what its initialization makes is not charged to
+    // the code that happens to load it first; a module that untrusted code chose itself has no barrier in the call
+    // stack, and is that code's
+    {
+        ReferenceHolder<QoreSandboxManager> sm(qore_caller_in_untrusted_module_init()
+            ? qore_find_thread_sandbox_manager_ref() : qore_caller_sandbox_ref(), nullptr);
+        qore_add_sandbox_type_accounts(*sm, rv);
+    }
+    if (const QoreProgram* pgm = qore_innermost_untrusted_program(false)) {
+        qore_add_program_type_accounts(pgm, rv);
+    }
+    if (rv.empty()) {
+        if (const QoreProgram* pgm = getProgram()) {
+            qore_add_program_type_accounts(pgm, rv);
+        }
+    }
+    return rv;
+}
+
+bool qore_charge_type_accounts(const qore_type_accounts_t& accounts,
+        QoreTypeAccount::Counter QoreTypeAccount::* counter, int64_t n) {
+    assert(n > 0);
+    for (size_t i = 0; i < accounts.size(); ++i) {
+        if (!(accounts[i].get()->*counter).add(n)) {
+            while (i) {
+                (accounts[--i].get()->*counter).remove(n);
+            }
+            return false;
+        }
+    }
+    return true;
 }
 
 std::string qore_caller_isolation_domain() {
@@ -3759,6 +4212,22 @@ int64 QoreSandboxManager::getMemoryRefusals() const {
     return mem_account->refusals.load(std::memory_order_relaxed);
 }
 
+int64 QoreSandboxManager::getAccessRefusals(QoreAccessKind kind) const {
+    int64 rv = mem_account->access_refusals.get(kind);
+    // a composition has no numbers of its own
+    if (const std::vector<QoreSandboxManager*>* members = QoreSandboxComposition::members(this)) {
+        for (const QoreSandboxManager* member : *members) {
+            rv = std::max(rv, static_cast<int64>(member->mem_account->access_refusals.get(kind)));
+        }
+    }
+    return rv;
+}
+
+void QoreSandboxComposition::countAccessRefusal(QoreSandboxManager& sm, QoreAccessKind kind) {
+    assert(!members(sm));
+    sm.mem_account->access_refusals.add(kind);
+}
+
 void QoreSandboxManager::setMaxStackSize(int64 bytes) {
     max_stack_size = bytes > 0 ? bytes : 0;
 }
@@ -3807,9 +4276,16 @@ int qore_sandbox_manager_ops::acquireThreadSlotImpl(QoreSandboxManager* b, Excep
 
 //! Raises the exception for a thread that a sandbox at its thread limit cannot start, or marks \a limit_reached;
 //! returns -1
-static int raise_thread_limit(int max, ExceptionSink* xsink, bool* limit_reached) {
+/** @param own false if the sandbox does not govern the code: the code is not told its limit then
+*/
+static int raise_thread_limit(int max, ExceptionSink* xsink, bool* limit_reached, bool own = true) {
     if (limit_reached) {
         *limit_reached = true;
+        return -1;
+    }
+    if (!own) {
+        xsink->raiseException("THREAD-CREATION-FAILURE", "cannot start a thread: a sandbox of the calls that the code "
+            "is in has reached its thread limit");
         return -1;
     }
     xsink->raiseException("THREAD-CREATION-FAILURE", "cannot start a thread: sandbox thread limit of %d reached", max);
@@ -3824,13 +4300,19 @@ int qore_sandbox_manager_ops::acquireThreadSlotQuietImpl(QoreSandboxManager* b, 
         for (auto* manager : *managers) {
             int max = manager->max_threads.load();
             if (max > 0 && manager->active_threads.load() >= max) {
-                return raise_thread_limit(max, xsink, limit_reached);
+                return raise_thread_limit(max, xsink, limit_reached, QoreSandboxComposition::ownsAccount(b, manager));
             }
         }
         size_t acquired = 0;
         for (auto* manager : *managers) {
+            // set if another thread took the last slot since the test above
+            bool full = false;
             if ((!(acquired % 100) && qore_check_cancel(xsink, "sandbox thread reservation"))
-                    || qore_sandbox_manager_ops(manager).acquireThreadSlotQuiet(xsink, released, limit_reached)) {
+                    || qore_sandbox_manager_ops(manager).acquireThreadSlotQuiet(xsink, released, &full)) {
+                if (full) {
+                    raise_thread_limit(manager->max_threads.load(), xsink, limit_reached,
+                        QoreSandboxComposition::ownsAccount(b, manager));
+                }
                 while (acquired) {
                     qore_sandbox_manager_ops((*managers)[--acquired]).releaseThreadSlotQuiet();
                     released = true;
@@ -4997,6 +5479,7 @@ bool QoreSandboxComposition::checkCanonicalFilesystemAccess(QoreSandboxManager& 
     if (is_module_initialization_resource_read(canon, mode)) {
         return true;
     }
+    QoreAccessDeciderHelper decider(sm);
     return checkCanonicalAccess(sm.fs_mgr, canon, path, mode, procfs, xsink);
 }
 
@@ -5004,16 +5487,23 @@ bool QoreSandboxManager::checkFilesystemAccess(const char* path, int mode, Excep
     if (is_module_initialization_resource_read(path, mode)) {
         return true;
     }
+    QoreAccessDeciderHelper decider(*this);
     return fs_mgr.checkAccess(path, mode, xsink);
+}
+
+bool QoreSandboxManager::checkFilesystemTreeAccess(const char* path, int mode, ExceptionSink* xsink) {
+    return checkFilesystemAccess(path, mode | QSEC_PIN_TREE, xsink);
 }
 
 bool QoreSandboxManager::checkNetworkAccess(const struct sockaddr* addr, socklen_t len,
                                              int proto, ExceptionSink* xsink) {
+    QoreAccessDeciderHelper decider(*this);
     return net_mgr.checkConnect(addr, len, proto, xsink);
 }
 
 bool QoreSandboxManager::checkNetworkAccess(const char* hostname, const struct sockaddr* addr, socklen_t len,
                                              int proto, ExceptionSink* xsink) {
+    QoreAccessDeciderHelper decider(*this);
     return net_mgr.checkConnect(hostname, addr, len, proto, xsink);
 }
 
@@ -5022,6 +5512,7 @@ bool QoreSandboxManager::checkNetworkBind(const struct sockaddr* addr, socklen_t
     // a bind policy that was not set denies at the enforcement level QSEL_TENANT_ISOLATION (qore#9158): the rules ask
     // the level of this manager, as for any caller of QoreNetworkSecurityManager::checkBind(); a composition checks
     // each member with its own level
+    QoreAccessDeciderHelper decider(*this);
     return net_mgr.checkBind(addr, len, proto, xsink);
 }
 
@@ -6202,6 +6693,49 @@ QoreSandboxManager* QoreSandboxComposition::combine(const std::vector<QoreSandbo
     return result.release();
 }
 
+QoreSandboxManager* QoreSandboxComposition::combineAccount(QoreSandboxManager* governing,
+        const std::vector<QoreSandboxManager*>& enclosing) {
+    assert(governing);
+    std::vector<QoreSandboxManager*> own;
+    if (const auto* entries = members(governing)) {
+        own = *entries;
+    } else {
+        own.push_back(governing);
+    }
+    std::vector<QoreSandboxManager*> flat = own;
+    for (QoreSandboxManager* manager : enclosing) {
+        if (const auto* entries = members(manager)) {
+            flat.insert(flat.end(), entries->begin(), entries->end());
+        } else {
+            flat.push_back(manager);
+        }
+    }
+    std::sort(flat.begin(), flat.end(), std::less<QoreSandboxManager*>());
+    flat.erase(std::unique(flat.begin(), flat.end()), flat.end());
+    if (flat.size() == own.size()) {
+        // each enclosing sandbox governs the code as well
+        governing->ref();
+        return governing;
+    }
+    // the isolation domains of the members are fixed from now on, as in combine()
+    for (QoreSandboxManager* member : flat) {
+        setGoverns(member);
+    }
+    // always a new manager: another one with the same members can be the account of code that others of them govern
+    auto composition = std::make_shared<const QoreSandboxMembers>(std::move(flat));
+    auto account_own = std::make_shared<const std::vector<QoreSandboxManager*>>(std::move(own));
+    ReferenceHolder<QoreSandboxManager> result(new QoreSandboxManager, nullptr);
+    result->fs_mgr.priv->composition = composition;
+    result->fs_mgr.priv->account_own = std::move(account_own);
+    result->net_mgr.priv->composition = std::move(composition);
+    return result.release();
+}
+
+bool QoreSandboxComposition::ownsAccount(const QoreSandboxManager* account, const QoreSandboxManager* member) {
+    const auto* own = (account && account->fs_mgr.priv) ? account->fs_mgr.priv->account_own.get() : nullptr;
+    return !own || std::find(own->begin(), own->end(), member) != own->end();
+}
+
 QoreSandboxManagerHelper::QoreSandboxManagerHelper() {
     // Resolve the active manager across the thread's program-context (call) stack so that
     // module/library code invoked from a sandboxed program inherits the caller's sandbox.
@@ -6425,11 +6959,17 @@ std::vector<uint64_t> qore_sandbox_member_ids() {
             assert(!QoreSandboxComposition::members(i));
             rv.push_back(QoreSandboxComposition::getManagerId(i));
         }
-        std::sort(rv.begin(), rv.end());
-        rv.erase(std::unique(rv.begin(), rv.end()), rv.end());
     } else {
         rv.push_back(QoreSandboxComposition::getManagerId(sm.get()));
     }
+    // the sandboxes of the calls that the code is in, as for the threads that it starts
+    QoreEnclosingSandboxes enclosing;
+    qore_get_enclosing_sandboxes(enclosing, sm.get(), nullptr, true);
+    for (const QoreSandboxManager* i : enclosing.get()) {
+        rv.push_back(QoreSandboxComposition::getManagerId(i));
+    }
+    std::sort(rv.begin(), rv.end());
+    rv.erase(std::unique(rv.begin(), rv.end()), rv.end());
     assert(rv.front());
     return rv;
 }
@@ -13520,6 +14060,32 @@ QoreSandboxPolicyBarrierHelper::~QoreSandboxPolicyBarrierHelper() {
 //------------------------------------------------------------------------------
 
 #ifndef _Q_WINDOWS
+//! sets errno when it is destroyed, if it was given a value
+/** It is declared before every other object of a function and is therefore destroyed after them: releasing memory can
+    change errno, which only POSIX.1-2024 rules out for free()
+*/
+class ErrnoOnReturn {
+public:
+    DLLLOCAL ErrnoOnReturn() = default;
+    ErrnoOnReturn(const ErrnoOnReturn&) = delete;
+    ErrnoOnReturn& operator=(const ErrnoOnReturn&) = delete;
+
+    DLLLOCAL ~ErrnoOnReturn() {
+        if (is_set) {
+            errno = err;
+        }
+    }
+
+    DLLLOCAL void set(int e) {
+        err = e;
+        is_set = true;
+    }
+
+private:
+    int err = 0;
+    bool is_set = false;
+};
+
 //! opens a directory by an absolute path without following any link in it
 /** Each component is opened relative to the one before it with O_NOFOLLOW, so that a component that is or has become
     a link is refused (ELOOP), as is one that is no longer a directory (ENOTDIR)
@@ -13527,6 +14093,7 @@ QoreSandboxPolicyBarrierHelper::~QoreSandboxPolicyBarrierHelper() {
     @return the descriptor, or -1 with errno set
 */
 static int open_dir_nofollow(const std::string& dir) {
+    ErrnoOnReturn on_return;
     const int dflags = qore_dir_lookup_flags;
     assert(!dir.empty() && dir[0] == '/');
     int fd;
@@ -13559,7 +14126,7 @@ static int open_dir_nofollow(const std::string& dir) {
             }
             close(fd);
             if (nfd < 0) {
-                errno = err;
+                on_return.set(err);
                 return -1;
             }
             fd = nfd;
@@ -13627,12 +14194,25 @@ static bool q_is_literal_descriptor_alias(const char* name) {
     return !*p;
 }
 
+// raises the refusal of a path that cannot be resolved for another reason than the path in place of the policy's own;
+// another exception of the check, such as a cancellation, is raised as it is
+static void raise_unresolved(const char* name, const QoreAccessProbe& probe, ExceptionSink& policy_xsink,
+        ExceptionSink* xsink) {
+    if (probe.isRefused()) {
+        policy_xsink.clear();
+        q_deny_unresolved(name, xsink);
+    } else {
+        xsink->assimilate(policy_xsink);
+    }
+}
+
 // pins a descriptor alias for reading its status: the descriptor is duplicated, and the policy is checked for the
 // file of the duplicate, which the operation then uses (pin.dirfd, with an empty leaf)
 static int pin_descriptor_alias(QoreSandboxManager* sm, const char* name, int mode, bool query,
         QoreSandboxPinnedPath& pin, ExceptionSink* xsink) {
     if ((!query && (mode & (QSEC_WRITE | QSEC_CREATE | QSEC_DELETE))) || !q_is_literal_descriptor_alias(name)) {
-        xsink->raiseException("FILESYSTEM-ACCESS-DENIED", "Access to '%s' denied: a descriptor alias cannot be "
+        qore_raise_access_refusal(xsink, QoreAccessKind::Filesystem,
+            "Access to '%s' denied: a descriptor alias cannot be "
             "changed under a security policy", qore_msg_path(name).c_str());
         return -1;
     }
@@ -13654,7 +14234,8 @@ static int pin_descriptor_alias(QoreSandboxManager* sm, const char* name, int mo
     struct stat sbuf;
     std::string target;
     if (fstat(fd, &sbuf) || q_get_open_file_path(fd, sbuf, nullptr, target)) {
-        xsink->raiseException("FILESYSTEM-ACCESS-DENIED", "Access to '%s' denied: it refers to a descriptor whose "
+        qore_raise_access_refusal(xsink, QoreAccessKind::Filesystem,
+            "Access to '%s' denied: it refers to a descriptor whose "
             "file cannot be identified by a path, so the security policy cannot be applied to it",
             qore_msg_path(name).c_str());
         return -1;
@@ -13667,7 +14248,8 @@ static int pin_descriptor_alias(QoreSandboxManager* sm, const char* name, int mo
     }
     if (xsink2 || is_descriptor_alias(canon)) {
         xsink2.clear();
-        xsink->raiseException("FILESYSTEM-ACCESS-DENIED", "Access to '%s' denied: the file it refers to cannot be "
+        qore_raise_access_refusal(xsink, QoreAccessKind::Filesystem,
+            "Access to '%s' denied: the file it refers to cannot be "
             "resolved", qore_msg_path(name).c_str());
         return -1;
     }
@@ -13685,10 +14267,13 @@ static int pin_descriptor_alias(QoreSandboxManager* sm, const char* name, int mo
 /** With \a descriptor (only without a manager), a path that reaches a descriptor whose file has no path (a procfs
     descriptor link of a pipe or socket) or a descriptor alias, which a pinned directory cannot represent, sets it and
     returns -3 without an error, so that the caller uses the path by its name (qore#8548)
+
+    With \a path_error, it is set if the exception raised is the error of a path that cannot be resolved, in a place
+    that the policy allows: pin.canon and pin.procfs have that place then, so that other policies can be asked for it
 */
 static int q_pin_path_intern(QoreSandboxManager* sm, const char* name, int mode, bool entry,
         QoreSandboxPinnedPath& pin, ExceptionSink* xsink, bool lookup = false, bool os_errno = false,
-        bool swap_point = true, bool* descriptor = nullptr);
+        bool swap_point = true, bool* descriptor = nullptr, bool* path_error = nullptr);
 #endif
 
 int q_sandbox_pin_path(QoreSandboxManager& sm, const char* name, int mode, bool entry, QoreSandboxPinnedPath& pin,
@@ -13704,9 +14289,15 @@ int q_sandbox_pin_path(QoreSandboxManager& sm, const char* name, int mode, bool 
 #ifndef _Q_WINDOWS
 static int q_pin_path_intern(QoreSandboxManager* sm, const char* name, int mode, bool entry,
         QoreSandboxPinnedPath& pin, ExceptionSink* xsink, bool lookup, bool os_errno, bool swap_point,
-        bool* descriptor) {
+        bool* descriptor, bool* path_error) {
+    ErrnoOnReturn on_return;
     assert(pin.dirfd < 0);
     assert(!descriptor || !sm);
+    // a refusal counts for the sandbox whose policy is asked, also one that is raised here with a text of its own
+    std::optional<QoreAccessDeciderHelper> decider;
+    if (sm) {
+        decider.emplace(*sm);
+    }
     // an operation that only queries the object (QSEC_PIN_QUERY) can query a descriptor alias
     bool query = mode & QSEC_PIN_QUERY;
     mode &= ~QSEC_PIN_QUERY;
@@ -13734,7 +14325,7 @@ static int q_pin_path_intern(QoreSandboxManager* sm, const char* name, int mode,
             std::string dir = sep == std::string::npos ? std::string(".") : (sep ? n.substr(0, sep) : std::string("/"));
             pin.leaf = sep == std::string::npos ? n : n.substr(sep + 1);
             if (pin.leaf.empty() || pin.leaf == "." || pin.leaf == "..") {
-                errno = EINVAL;
+                on_return.set(EINVAL);
                 return -2;
             }
             canon_parent = resolver.canonicalize(dir.c_str(), rxsink, &failure);
@@ -13762,13 +14353,51 @@ static int q_pin_path_intern(QoreSandboxManager* sm, const char* name, int mode,
                 *descriptor = true;
                 return -3;
             }
-            if (os_errno && failure.os_err) {
-                resolve_xsink.clear();
-                errno = failure.os_err;
-                return -2;
+            if (failure.os_err) {
+                // the policy is asked first for the place where the error was met, as the error tells what is there
+                // (an error for the current directory has no place, and tells nothing of the path)
+                if (sm && !failure.place.empty()) {
+                    if (failure.unknown) {
+                        resolve_xsink.clear();
+                        q_deny_unresolved(name, xsink);
+                        return -1;
+                    }
+                    if (entry) {
+                        failure.place += failure.place == "/" ? pin.leaf : "/" + pin.leaf;
+                    }
+                    if (q_is_path_error(failure.os_err)) {
+                        if (!QoreSandboxComposition::checkCanonicalFilesystemAccess(*sm, failure.place.c_str(), name,
+                                mode, failure.procfs, xsink)) {
+                            resolve_xsink.clear();
+                            return -1;
+                        }
+                    } else {
+                        ExceptionSink policy_xsink;
+                        // the refusal is raised again with another text
+                        QoreAccessProbe probe(policy_xsink);
+                        if (!QoreSandboxComposition::checkCanonicalFilesystemAccess(*sm, failure.place.c_str(), name,
+                                mode, failure.procfs, &policy_xsink)) {
+                            resolve_xsink.clear();
+                            raise_unresolved(name, probe, policy_xsink, xsink);
+                            return -1;
+                        }
+                    }
+                    if (path_error) {
+                        pin.canon = failure.place;
+                        pin.procfs = failure.procfs;
+                        *path_error = true;
+                    }
+                }
+                if (os_errno) {
+                    resolve_xsink.clear();
+                    on_return.set(failure.os_err);
+                    return -2;
+                }
             }
             // a denial (a descriptor without a path) or an error of the resolution is raised
             xsink->assimilate(resolve_xsink);
+            // the caller can ask for the kind of the error also without os_errno
+            on_return.set(failure.os_err);
             return -1;
         }
     }
@@ -13787,7 +14416,13 @@ static int q_pin_path_intern(QoreSandboxManager* sm, const char* name, int mode,
             *descriptor = true;
             return -3;
         }
-        return pin_descriptor_alias(sm, name, mode, query, pin, xsink);
+        int rc = pin_descriptor_alias(sm, name, mode, query, pin, xsink);
+        if (rc) {
+            // an error for the descriptor itself tells nothing of a place
+            on_return.set(errno);
+            pin.canon.clear();
+        }
+        return rc;
     }
 
     // the directory is pinned: the operation acts in it, whatever its path reaches afterwards
@@ -13795,21 +14430,66 @@ static int q_pin_path_intern(QoreSandboxManager* sm, const char* name, int mode,
     if (pin.dirfd < 0) {
         // a component that is a link (it became one after the path was resolved) denies the operation; one that is
         // not a directory (ENOTDIR) is the error of the operation, as without a policy
-        if (errno == ELOOP) {
-            xsink->raiseException("FILESYSTEM-ACCESS-DENIED", "Access to '%s' denied: the path changed while it was "
+        const int err = errno;
+        if (err == ELOOP) {
+            qore_raise_access_refusal(xsink, QoreAccessKind::Filesystem,
+                "Access to '%s' denied: the path changed while it was "
                 "checked", qore_msg_path(name).c_str());
             return -1;
         }
+        // the policy is asked first, as the error tells what is in the place
+        pin.procfs = q_procfs_path(pin.canon);
+        if (sm) {
+            if (q_is_path_error(err)) {
+                if (!QoreSandboxComposition::checkCanonicalFilesystemAccess(*sm, pin.canon.c_str(), name, mode,
+                        pin.procfs, xsink)) {
+                    return -1;
+                }
+            } else {
+                // such as no descriptor left: the denial has the text of a path that cannot be resolved for the same
+                // reason, so that it does not tell if the directory is there
+                ExceptionSink policy_xsink;
+                // the refusal is raised again with another text
+                QoreAccessProbe probe(policy_xsink);
+                if (!QoreSandboxComposition::checkCanonicalFilesystemAccess(*sm, pin.canon.c_str(), name, mode,
+                        pin.procfs, &policy_xsink)) {
+                    raise_unresolved(name, probe, policy_xsink, xsink);
+                    return -1;
+                }
+            }
+        }
+        on_return.set(err);
         return -2;
     }
 
     // the policy is checked for the canonical path pinned, without resolving it again: the directory was opened along
     // it without following a link, so the decision applies to the directory pinned; the error names the path as given
     pin.procfs = q_procfs_at(pin.dirfd, pin.leaf.c_str());
+#ifdef __APPLE__
+    bool stored_name = true;
+    if (entry) {
+        // the last component was not resolved: the policy is asked for its name as it is stored
+        std::string stored;
+        stored_name = q_policy_entry_name(pin.dirfd, pin.leaf, stored);
+        if (!stored_name) {
+            stored = pin.leaf;
+        }
+        pin.canon = canon_parent == "/" ? "/" + stored : canon_parent + "/" + stored;
+    }
+#endif
     if (sm && !QoreSandboxComposition::checkCanonicalFilesystemAccess(*sm, pin.canon.c_str(), name, mode, pin.procfs,
             xsink)) {
         return -1;
     }
+#ifdef __APPLE__
+    // raised only if the policy allows the name given, so that the text tells nothing of a path that it denies
+    if (sm && !stored_name) {
+        qore_raise_access_refusal(xsink, QoreAccessKind::Filesystem,
+            "Access to '%s' denied: the name under which it is stored cannot be found out",
+            qore_msg_path(name).c_str());
+        return -1;
+    }
+#endif
     if (pin.dir_required) {
         if (entry) {
             // a name ending with '/' keeps it for an operation on an entry (that does not follow a link with it), to
@@ -13818,10 +14498,11 @@ static int q_pin_path_intern(QoreSandboxManager* sm, const char* name, int mode,
         } else if (pin.leaf != ".") {
             struct stat sbuf;
             if (fstatat(pin.dirfd, pin.leaf.c_str(), &sbuf, AT_SYMLINK_NOFOLLOW)) {
+                on_return.set(errno);
                 return -2;
             }
             if (!S_ISDIR(sbuf.st_mode)) {
-                errno = ENOTDIR;
+                on_return.set(ENOTDIR);
                 return -2;
             }
         }
@@ -14231,17 +14912,42 @@ int q_sandbox_pin_path_managers(const std::vector<QoreSandboxManager*>& managers
         bool entry, QoreSandboxPinnedPath& pin, ExceptionSink* xsink) {
     // the path is pinned with the first policy (the canonical path does not depend on the policy), and the canonical
     // path pinned is checked with the others, so that every policy judges the path pinned (qore#7518)
-    int rc = q_pin_path_intern(managers.empty() ? nullptr : managers[0], name, mode, entry, pin, xsink);
-    if (rc) {
+    ErrnoOnReturn on_return;
+    ExceptionSink first_xsink;
+    bool path_error = false;
+    int rc = q_pin_path_intern(managers.empty() ? nullptr : managers[0], name, mode, entry, pin, &first_xsink, false,
+        false, true, nullptr, &path_error);
+    const int err = errno;
+    // an error of the system, or of a path that cannot be resolved, is only given if every policy allows its place
+    if (rc && !path_error && (rc != -2 || pin.canon.empty())) {
+        xsink->assimilate(first_xsink);
+        on_return.set(err);
         return rc;
     }
+    // the same text as with the first policy for an error that is not one of the path
+    const bool unresolved = rc && !q_is_path_error(err);
     for (size_t i = 1; i < managers.size(); ++i) {
-        if (!QoreSandboxComposition::checkCanonicalFilesystemAccess(*managers[i], pin.canon.c_str(), name, mode,
-                pin.procfs, xsink)) {
+        ExceptionSink policy_xsink;
+        // a refusal counts for the sandbox that decides, and once if it is raised again with another text
+        QoreAccessDeciderHelper decider(*managers[i]);
+        std::optional<QoreAccessProbe> probe;
+        if (unresolved) {
+            probe.emplace(policy_xsink);
+        }
+        if (!QoreSandboxComposition::checkCanonicalFilesystemAccess(*managers[i], pin.canon.c_str(), name,
+                mode, pin.procfs, &policy_xsink)) {
+            first_xsink.clear();
+            if (probe) {
+                raise_unresolved(name, *probe, policy_xsink, xsink);
+            } else {
+                xsink->assimilate(policy_xsink);
+            }
             return -1;
         }
     }
-    return 0;
+    xsink->assimilate(first_xsink);
+    on_return.set(err);
+    return rc;
 }
 #endif
 
@@ -14330,6 +15036,10 @@ struct QorePinnedPath {
     uint64_t work_gen = 0;
     //! true if the file of the path was a link when it was pinned (without QORE_PIN_RESOLVE_LEAF_LINK)
     bool leaf_link = false;
+    //! true if the path was pinned for operations with the entry itself (QORE_PIN_ENTRY), which do not open it
+    bool entry_only = false;
+    //! true if the policy does not allow a rename from or to the path, as it denies a path below it
+    bool move_denied = false;
     //! true if the path is not pinned and the operations use it by its name: always on Windows; on POSIX, without a
     //! policy, a path that reaches a descriptor whose file has no path (a pipe or a socket, as /dev/stdout can), which
     //! a pinned directory cannot represent
@@ -14364,12 +15074,17 @@ struct QorePinnedPath {
         return name ? name : pin.leaf.c_str();
     }
 
+    //! true if the name is the entry of a path that was pinned for operations with the entry itself
+    DLLLOCAL bool isEntryOnly(const char* name) const {
+        // the name as given: where the path is not pinned, there is no other
+        return entry_only && (!name || !given.compare(given_dir.size(), std::string::npos, name));
+    }
+
     //! raises a denial, or sets errno without an exception sink; returns -1
     DLLLOCAL int deny(const char* name, int err, const char* why, ExceptionSink* xsink) const {
-        if (xsink) {
-            xsink->raiseException("FILESYSTEM-ACCESS-DENIED", "Access to '%s' denied: %s",
-                qore_msg_path(displayName(name).c_str()).c_str(), why);
-        }
+        // also without a sink: the refusal is counted
+        qore_raise_access_refusal(xsink, QoreAccessKind::Filesystem, "Access to '%s' denied: %s",
+            qore_msg_path(displayName(name).c_str()).c_str(), why);
         errno = err;
         return -1;
     }
@@ -14378,6 +15093,17 @@ struct QorePinnedPath {
     DLLLOCAL int linkError(const char* name, ExceptionSink* xsink) const {
         return deny(name, ELOOP, (!name && !leaf_link) ? "the path changed while it was checked"
             : "it is a symbolic link, which a pinned path does not follow", xsink);
+    }
+
+    //! checks a rename of a file of the directory (from or to \a name) as check() does, and that the policy denies no
+    //! path below it
+    DLLLOCAL int checkMove(const char* name, int need, ExceptionSink* xsink) const {
+        if (check(name, need, need | QSEC_PIN_TREE, xsink)) {
+            return -1;
+        }
+        return !name && move_denied
+            ? deny(name, EACCES, "the security policy does not permit renaming it", xsink)
+            : 0;
     }
 
     //! checks an operation on a file of the directory: for the file of the path, the access that the path was
@@ -14417,9 +15143,24 @@ struct QorePinnedPath {
             std::string path = displayName(name);
             ok = sm->checkFilesystemAccess(path.c_str(), policy_need, xsink ? xsink : &local_xsink);
         } else {
-            std::string canon = canon_dir == "/" ? std::string("/") + name : canon_dir + "/" + name;
+#ifdef __APPLE__
+            std::string stored;
+            bool stored_name = q_policy_entry_name(pin.dirfd, name, stored);
+            if (!stored_name) {
+                stored = name;
+            }
+#else
+            const char* stored = name;
+#endif
+            std::string canon = canon_dir == "/" ? std::string("/") + stored : canon_dir + "/" + stored;
             ok = QoreSandboxComposition::checkCanonicalFilesystemAccess(*sm, canon.c_str(),
                 displayName(name).c_str(), policy_need, q_procfs_at(pin.dirfd, name), xsink ? xsink : &local_xsink);
+#ifdef __APPLE__
+            // raised only if the policy allows the name given, as in q_pin_path_intern()
+            if (ok && !stored_name) {
+                return deny(name, EACCES, "the name under which it is stored cannot be found out", xsink);
+            }
+#endif
         }
         if (!ok) {
             if (!xsink) {
@@ -14478,17 +15219,25 @@ QorePinnedPath* qore_pin_path(const char* path, int mode, int flags, ExceptionSi
     assert(path && xsink);
     // the internal QSEC_PIN_QUERY and any other bit are refused
     // an access is needed: a path pinned for none could serve no operation on its file
-    if (!mode || (mode & ~QSEC_ALL) || (flags & ~QORE_PIN_RESOLVE_LEAF_LINK)) {
+    // an entry that is used itself cannot be resolved as well
+    if (!mode || (mode & ~QSEC_ALL) || (flags & ~(QORE_PIN_RESOLVE_LEAF_LINK | QORE_PIN_TREE | QORE_PIN_ENTRY))
+            || ((flags & QORE_PIN_ENTRY) && (flags & QORE_PIN_RESOLVE_LEAF_LINK))) {
         errno = EINVAL;
         return nullptr;
     }
+    // the access that the path pinned is checked with
+    int pin_mode = (flags & QORE_PIN_TREE) ? mode | QSEC_PIN_TREE : mode;
     if (q_pin_path_names_dir(path)) {
         errno = *path ? EISDIR : ENOENT;
         return nullptr;
     }
+#ifndef _Q_WINDOWS
+    ErrnoOnReturn on_return;
+#endif
     std::unique_ptr<QorePinnedPath> rv(new QorePinnedPath);
     rv->given = path;
     rv->mode = mode;
+    rv->entry_only = flags & QORE_PIN_ENTRY;
     rv->work_gen = runtime_get_thread_generation();
     {
         size_t sep = q_pinned_path_last_sep(rv->given);
@@ -14501,9 +15250,18 @@ QorePinnedPath* qore_pin_path(const char* path, int mode, int flags, ExceptionSi
         // the policy of the calling code, which fails closed for governed code without a policy (qore#6942)
         QoreSandboxManagerHelper smh(QoreSandboxManagerHelper::Policy);
         if (smh) {
-            if (!smh->checkFilesystemAccess(path, mode, xsink)) {
+#ifdef _Q_WINDOWS
+            // the path is not pinned: this is the only check
+            if (!smh->checkFilesystemAccess(path, pin_mode, xsink)) {
                 return nullptr;
             }
+#else
+            // this check follows a link at the path; what lies below is checked for the path pinned, as the link itself
+            // has nothing below it.  For an operation with the entry, only the path pinned is checked
+            if (!(flags & QORE_PIN_ENTRY) && !smh->checkFilesystemAccess(path, mode, xsink)) {
+                return nullptr;
+            }
+#endif
             rv->sm = smh.get();
             rv->sm->ref();
         }
@@ -14517,7 +15275,8 @@ QorePinnedPath* qore_pin_path(const char* path, int mode, int flags, ExceptionSi
     // the file
     bool descriptor = false;
     bool* descp = rv->sm ? nullptr : &descriptor;
-    int rc = q_pin_path_intern(rv->sm, path, mode, true, pin, xsink, false, true, false, descp);
+    int rc = q_pin_path_intern(rv->sm, path, pin_mode, true, pin, xsink, false, true, false, descp);
+    int err = errno;
     if (!rc && !pin.alias) {
         struct stat sbuf;
         if (!fstatat(pin.dirfd, pin.leaf.c_str(), &sbuf, AT_SYMLINK_NOFOLLOW) && S_ISLNK(sbuf.st_mode)) {
@@ -14525,13 +15284,15 @@ QorePinnedPath* qore_pin_path(const char* path, int mode, int flags, ExceptionSi
                 // the chain of links is resolved once: the directory holding the file at its end (which need not
                 // exist) and its name are pinned and checked, as an open that follows a link (core File, qore#7518)
                 QoreSandboxPinnedPath opin;
-                rc = q_pin_path_intern(rv->sm, path, mode, false, opin, xsink, false, true, false, descp);
+                rc = q_pin_path_intern(rv->sm, path, pin_mode, false, opin, xsink, false, true, false, descp);
+                err = errno;
                 if (!rc) {
                     std::swap(pin.dirfd, opin.dirfd);
                     pin.leaf.swap(opin.leaf);
                     pin.canon.swap(opin.canon);
                     pin.alias = opin.alias;
                     pin.dir_required = opin.dir_required;
+                    pin.procfs = opin.procfs;
                 }
             } else {
                 // a link at the path is not followed, whatever it reaches (also a descriptor without a path, which
@@ -14556,18 +15317,20 @@ QorePinnedPath* qore_pin_path(const char* path, int mode, int flags, ExceptionSi
         return nullptr;
     }
     if (rc) {
-        // an error of the operating system (errno is set)
+        // an error of the operating system
+        on_return.set(err);
         return nullptr;
     }
     if (pin.alias) {
         // a descriptor alias names the file of a descriptor, which a pinned path does not keep
-        xsink->raiseException("FILESYSTEM-ACCESS-DENIED", "Access to '%s' denied: a descriptor alias cannot be "
+        qore_raise_access_refusal(xsink, QoreAccessKind::Filesystem,
+            "Access to '%s' denied: a descriptor alias cannot be "
             "pinned", qore_msg_path(path).c_str());
         return nullptr;
     }
     if (pin.leaf == "." || pin.leaf.empty() || pin.leaf.find('/') != std::string::npos) {
         // a link that reaches a directory such as '/'
-        errno = EISDIR;
+        on_return.set(EISDIR);
         return nullptr;
     }
     {
@@ -14578,6 +15341,23 @@ QorePinnedPath* qore_pin_path(const char* path, int mode, int flags, ExceptionSi
     // test hook: a concurrent change of the file system after the path was pinned
     q_dbg_fs_swap_point(path);
 #endif
+    if (rv->sm && (mode & (QSEC_DELETE | QSEC_CREATE))) {
+        ExceptionSink xsink2;
+        // a question: the refusal counts when the rename is refused
+        QoreAccessProbe probe(xsink2);
+#ifdef _Q_WINDOWS
+        rv->move_denied = !rv->sm->checkFilesystemAccess(path, mode | QSEC_PIN_TREE, &xsink2);
+#else
+        rv->move_denied = !QoreSandboxComposition::checkCanonicalFilesystemAccess(*rv->sm, pin.canon.c_str(), path,
+            mode | QSEC_PIN_TREE, pin.procfs, &xsink2);
+#endif
+        // only a denial is an answer; any other error, such as a cancellation, is raised
+        if (rv->move_denied && !probe.isRefused()) {
+            xsink->assimilate(xsink2);
+            return nullptr;
+        }
+        xsink2.clear();
+    }
     return rv.release();
 }
 
@@ -14682,6 +15462,10 @@ int qore_pinned_path_open(const QorePinnedPath* pin, const char* name, int flags
         errno = EINVAL;
         return -1;
     }
+    if (pin->isEntryOnly(name)) {
+        return pin->deny(name, EACCES, "the path was pinned for an operation with the entry itself, which does not "
+            "open it", xsink);
+    }
     int acc = flags & QORE_OPEN_ACCESS_MODE;
     int need = 0;
     if (acc == O_RDONLY || acc == O_RDWR) {
@@ -14740,7 +15524,7 @@ int qore_pinned_path_unlink(const QorePinnedPath* pin, const char* name, Excepti
 int qore_pinned_path_rename(const QorePinnedPath* pin, const char* from, const char* to, ExceptionSink* xsink) {
     assert(pin);
     // the file renamed leaves its name
-    if (pin->check(from, QSEC_DELETE, QSEC_DELETE, xsink)) {
+    if (pin->checkMove(from, QSEC_DELETE, xsink)) {
         return -1;
     }
     if (to && q_pinned_name_check(to)) {
@@ -14757,7 +15541,7 @@ int qore_pinned_path_rename(const QorePinnedPath* pin, const char* from, const c
     exists = !_stat(q_pinned_by_name(pin, to).c_str(), &sbuf);
 #endif
     int need = QSEC_WRITE | QSEC_CREATE | (exists ? QSEC_DELETE : 0);
-    if (pin->check(to, need, need, xsink)) {
+    if (pin->checkMove(to, need, xsink)) {
         return -1;
     }
     // test hook: a file that gets the new name after the check
@@ -14773,7 +15557,7 @@ int qore_pinned_path_rename(const QorePinnedPath* pin, const char* from, const c
         if (err == EEXIST) {
             // a file got the name: its replacement needs the deletion too
             need |= QSEC_DELETE;
-            if (pin->check(to, need, need, xsink)) {
+            if (pin->checkMove(to, need, xsink)) {
                 return -1;
             }
         } else if (!q_rename_no_replace_call_unsupported(fat.dirfd, fat.path.c_str(), err)) {
@@ -14792,7 +15576,7 @@ int qore_pinned_path_rename(const QorePinnedPath* pin, const char* from, const c
     DWORD err = GetLastError();
     if (!exists && (err == ERROR_ALREADY_EXISTS || err == ERROR_FILE_EXISTS)) {
         need |= QSEC_DELETE;
-        if (pin->check(to, need, need, xsink)) {
+        if (pin->checkMove(to, need, xsink)) {
             return -1;
         }
         if (MoveFileExA(f.c_str(), t.c_str(), MOVEFILE_REPLACE_EXISTING)) {
@@ -14809,6 +15593,11 @@ int qore_pinned_path_access(const QorePinnedPath* pin, const char* name, int amo
     if (amode & ~(R_OK | W_OK)) {
         errno = EINVAL;
         return -1;
+    }
+    // on some systems, the file is opened for this
+    if (amode && pin->isEntryOnly(name)) {
+        return pin->deny(name, EACCES, "the path was pinned for an operation with the entry itself, which does not "
+            "use its content", xsink);
     }
     int need = ((amode & R_OK) ? QSEC_READ : 0) | ((amode & W_OK) ? QSEC_WRITE : 0);
     if (pin->check(name, need, need ? need : QSEC_READ, xsink)) {
@@ -15098,31 +15887,31 @@ const QoreSandboxCapture* QoreCallerRestrictionSnapshot::getSandboxCapture() con
 }
 
 //! raises the exception of a check of a snapshot that could not be taken; returns false
-static bool qore_snapshot_failed(const char* err, ExceptionSink* xsink) {
-    xsink->raiseException(err, "the restrictions of the code that created the object could not be recorded (out of "
-        "memory): access denied");
+static bool qore_snapshot_failed(QoreAccessKind kind, ExceptionSink* xsink) {
+    qore_raise_access_refusal(xsink, kind, "the restrictions of the code that created the object could not be "
+        "recorded (out of memory): access denied");
     return false;
 }
 
-//! returns the policy manager that a check of the snapshot applies (referenced, or nullptr), or raises \a err and
-//! returns false if the check must be refused
+//! returns the policy manager that a check of the snapshot applies (referenced, or nullptr), or raises a refusal of
+//! \a kind and returns false if the check must be refused
 /** A snapshot of a sandboxed command issuer whose capture has no sandbox (the handler ran in the context of a target
     Program that no sandbox governs) cannot apply the issuer's policy: refused (fail closed); so is a check for which
     the policy manager cannot be resolved for lack of memory
 */
-static bool qore_snapshot_policy(const qore_caller_restriction_snapshot_private& priv, const char* err,
+static bool qore_snapshot_policy(const qore_caller_restriction_snapshot_private& priv, QoreAccessKind kind,
         QoreSandboxManager*& pm, ExceptionSink* xsink) {
     pm = nullptr;
     if (priv.sandboxed && !priv.capture.isSandboxed()) {
-        xsink->raiseException(err, "the code that created the object is sandboxed, and its sandbox was not "
+        qore_raise_access_refusal(xsink, kind, "the code that created the object is sandboxed, and its sandbox was not "
             "captured: access denied");
         return false;
     }
     try {
         pm = priv.capture.getPolicyManagerRef();
     } catch (std::bad_alloc&) {
-        xsink->raiseException(err, "the policy of the code that created the object could not be resolved (out of "
-            "memory): access denied");
+        qore_raise_access_refusal(xsink, kind, "the policy of the code that created the object could not be "
+            "resolved (out of memory): access denied");
         return false;
     }
     return true;
@@ -15131,15 +15920,16 @@ static bool qore_snapshot_policy(const qore_caller_restriction_snapshot_private&
 bool QoreCallerRestrictionSnapshot::checkFilesystemAccess(const char* path, int mode, ExceptionSink* xsink) const {
     assert(xsink);
     if (!priv) {
-        return qore_snapshot_failed("FILESYSTEM-ACCESS-DENIED", xsink);
+        return qore_snapshot_failed(QoreAccessKind::Filesystem, xsink);
     }
     if (priv->getRestrictedClasses() & QDOM_FILESYSTEM) {
-        xsink->raiseException("FILESYSTEM-ACCESS-DENIED", "Access to '%s' denied: the code that created the object is "
+        qore_raise_access_refusal(xsink, QoreAccessKind::Filesystem,
+            "Access to '%s' denied: the code that created the object is "
             "restricted from file-system access (PO_NO_FILESYSTEM)", path ? path : "<unknown>");
         return false;
     }
     QoreSandboxManager* policy;
-    if (!qore_snapshot_policy(*priv, "FILESYSTEM-ACCESS-DENIED", policy, xsink)) {
+    if (!qore_snapshot_policy(*priv, QoreAccessKind::Filesystem, policy, xsink)) {
         return false;
     }
     ReferenceHolder<QoreSandboxManager> pm(policy, xsink);
@@ -15150,17 +15940,18 @@ bool QoreCallerRestrictionSnapshot::checkNetworkAccess(const char* hostname, con
         socklen_t len, int proto, ExceptionSink* xsink) const {
     assert(xsink);
     if (!priv) {
-        return qore_snapshot_failed("NETWORK-ACCESS-DENIED", xsink);
+        return qore_snapshot_failed(QoreAccessKind::Network, xsink);
     }
     if (priv->getRestrictedClasses() & QDOM_NETWORK) {
         // a host that can hold credentials is masked (qore#8827)
-        xsink->raiseException("NETWORK-ACCESS-DENIED", "network access%s%s denied: the code that created the object "
+        qore_raise_access_refusal(xsink, QoreAccessKind::Network,
+            "network access%s%s denied: the code that created the object "
             "is restricted from network access (PO_NO_NETWORK)", hostname ? " to " : "",
             hostname ? qore_msg_host_text(hostname).c_str() : "");
         return false;
     }
     QoreSandboxManager* policy;
-    if (!qore_snapshot_policy(*priv, "NETWORK-ACCESS-DENIED", policy, xsink)) {
+    if (!qore_snapshot_policy(*priv, QoreAccessKind::Network, policy, xsink)) {
         return false;
     }
     ReferenceHolder<QoreSandboxManager> pm(policy, xsink);
@@ -15175,15 +15966,16 @@ bool QoreCallerRestrictionSnapshot::checkNetworkBind(const struct sockaddr* addr
         ExceptionSink* xsink) const {
     assert(xsink);
     if (!priv) {
-        return qore_snapshot_failed("NETWORK-ACCESS-DENIED", xsink);
+        return qore_snapshot_failed(QoreAccessKind::Network, xsink);
     }
     if (priv->getRestrictedClasses() & QDOM_NETWORK) {
-        xsink->raiseException("NETWORK-ACCESS-DENIED", "network bind denied: the code that created the object is "
+        qore_raise_access_refusal(xsink, QoreAccessKind::Network,
+            "network bind denied: the code that created the object is "
             "restricted from network access (PO_NO_NETWORK)");
         return false;
     }
     QoreSandboxManager* policy;
-    if (!qore_snapshot_policy(*priv, "NETWORK-ACCESS-DENIED", policy, xsink)) {
+    if (!qore_snapshot_policy(*priv, QoreAccessKind::Network, policy, xsink)) {
         return false;
     }
     ReferenceHolder<QoreSandboxManager> pm(policy, xsink);

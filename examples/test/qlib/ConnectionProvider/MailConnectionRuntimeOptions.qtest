@@ -1,0 +1,158 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright (C) 2026 - 2027 Qore Technologies, s.r.o.
+
+%modern
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+%requires Logger
+%requires ConnectionProvider
+%requires ImapClient
+%requires Pop3Client
+
+%exec-class MailConnectionRuntimeOptionsTest
+
+#! Keeps the messages that are logged
+class LogCapture inherits LoggerAppenderWithLayout {
+    private {
+        list<string> messages;
+        Mutex m();
+    }
+
+    constructor() : LoggerAppenderWithLayout("capture", new LoggerLayoutPattern("%m")) {
+        open();
+    }
+
+    processEventImpl(int type, auto params) {
+        if (type == EVENT_LOG) {
+            AutoLock al(m);
+            messages += params;
+        }
+    }
+
+    #! Returns the messages so far and removes them
+    string take() {
+        AutoLock al(m);
+        string rv = messages ? messages.join("\n") : "";
+        remove messages;
+        return rv;
+    }
+}
+
+#! The runtime options of IMAP and POP3 connections
+class MailConnectionRuntimeOptionsTest inherits QUnit::Test {
+    private {
+        #! Accepts connections in the kernel and never answers
+        Socket listener();
+        string target;
+
+        const Opts = {"username": "user", "password": "invented"};
+        const Large = 1048576;
+    }
+
+    constructor() : Test("MailConnectionRuntimeOptionsTest", "1.0") {
+        addTestCase("timeouts and sizes", \optionsTest());
+        addTestCase("the I/O timeout ends a wait", \ioTimeoutTest());
+        addTestCase("the logger", \loggerTest());
+        addTestCase("other options are ignored", \ignoredTest());
+
+        set_return_value(main());
+    }
+
+    globalSetUp() {
+        listener.bindINET("127.0.0.1", 0, True, AF_INET);
+        listener.listen();
+        target = sprintf("127.0.0.1:%d", listener.getSocketInfo().port);
+    }
+
+    globalTearDown() {
+        listener.close();
+    }
+
+    private AbstractConnection getConnection(string scheme, *hash<auto> opts) {
+        hash<auto> config = {"name": "mail", "url": scheme + "://" + target, "opts": Opts + opts};
+        return scheme == "imap" ? new ImapConnection(config) : new Pop3Connection(config);
+    }
+
+    optionsTest() {
+        # the values of the POP3 client can be read
+        AbstractConnection pop3 = getConnection("pop3", {"connect_timeout": 1000, "io_timeout": 2000});
+        foreach code get in ((\pop3.get(), \pop3.getAsync())) {
+            Pop3Client client = get(False);
+            assertEq((1000, 2000), (client.getConnectTimeoutMs(), client.getIoTimeoutMs()));
+            client = get(False, {"connect_timeout": 3000});
+            assertEq((3000, 2000), (client.getConnectTimeoutMs(), client.getIoTimeoutMs()));
+            client = get(False, {"io_timeout": 4000});
+            assertEq((1000, 4000), (client.getConnectTimeoutMs(), client.getIoTimeoutMs()));
+        }
+
+        # an option without a value leaves the connection's own
+        Pop3Client client = pop3.get(False, {"connect_timeout": NOTHING, "io_timeout": NOTHING});
+        assertEq((1000, 2000), (client.getConnectTimeoutMs(), client.getIoTimeoutMs()));
+
+        # each size reaches the client, which refuses a negative number; the connection's own is valid
+        foreach hash<auto> h in ((
+            {"scheme": "imap", "opt": "max_response_size", "err": "IMAP-CONFIG-ERROR"},
+            {"scheme": "pop3", "opt": "max_response_size", "err": "POP3-CONFIG-ERROR"},
+            {"scheme": "pop3", "opt": "max_mail_size", "err": "POP3-CONFIG-ERROR"},
+        )) {
+            AbstractConnection conn = getConnection(h.scheme, {h.opt: Large});
+            assertFalse(conn.get(False, {h.opt: Large * 2}).isConnected(), h.scheme + " " + h.opt);
+            assertThrows(h.err, \conn.get(), (False, {h.opt: -1}), h.scheme + " " + h.opt);
+            assertThrows(h.err, \conn.getAsync(), (False, {h.opt: -1}), h.scheme + " " + h.opt);
+        }
+    }
+
+    ioTimeoutTest() {
+        # the listener never sends a greeting; the connection's own timeout is longer than a test may take
+        foreach string scheme in ("imap", "pop3") {
+            AbstractConnection conn = getConnection(scheme, {"io_timeout": 3600000});
+            assertThrows("SOCKET-TIMEOUT", \conn.get(), (True, {"io_timeout": 20}), scheme);
+        }
+    }
+
+    loggerTest() {
+        # each client logs its user and its server when it is created
+        foreach string scheme in ("imap", "pop3") {
+            LogCapture own();
+            LogCapture runtime();
+            AbstractConnection conn = getConnection(scheme);
+            conn.setLogger(getLogger(own));
+            conn.get(False);
+            assertRegex("user: \"user\"", own.take(), scheme);
+            conn.get(False, {"logger": getLogger(runtime)});
+            assertRegex("user: \"user\"", runtime.take(), scheme);
+            assertEq("", own.take(), scheme + ": only the runtime logger is used");
+            conn.get(False, {"logger": NOTHING});
+            assertRegex("user: \"user\"", own.take(), scheme + ": no runtime logger");
+        }
+    }
+
+    ignoredTest() {
+        foreach string scheme in ("imap", "pop3") {
+            LogCapture log();
+            AbstractConnection conn = getConnection(scheme);
+            conn.setLogger(getLogger(log));
+            conn.get(False);
+            string expected = log.take();
+            assertRegex(target, expected, scheme);
+            conn.get(False, {
+                "url": scheme + "://127.0.0.1:1",
+                "username": "other",
+                "password": "other",
+                "token": "other",
+                "auth_mechanism": "other",
+                "tls": True,
+                "unknown": 1,
+            });
+            assertEq(expected, log.take(), scheme + ": same user, server and sign-in");
+        }
+    }
+
+    private Logger getLogger(LogCapture appender) {
+        Logger rv("test", LoggerLevel::getLevelDebug());
+        rv.addAppender(appender);
+        return rv;
+    }
+}

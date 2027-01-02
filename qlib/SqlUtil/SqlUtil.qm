@@ -45,7 +45,7 @@
 # enable all warnings
 
 module SqlUtil {
-    version = "3.45";
+    version = "3.46";
     desc = "user module for working with SQL data";
     author = "David Nichols <david@qore.org>";
     url = "http://qore.org";
@@ -140,6 +140,12 @@ module SqlUtil {
     A driver may reconnect but cannot restore the lost work.
 
     @code{.py}
+%requires SqlUtil
+
+AbstractDatasource ds;
+string key = "order-001";
+number amount = 100.00n;
+
 # orders.request_key has a unique constraint. Keep the same key across attempts.
 *hash<TransactionOutcome> outcome;
 try {
@@ -892,6 +898,13 @@ SandboxManager::transferObjectToProgram(ds, tenant_pgm);
     filtering is enabled, a filter that needs this clock must evaluate it on the database.
 */
 /** @page sqlutil_relnotes Release Notes for the SqlUtil Module
+
+    @section sqlutilv3_46 SqlUtil v3.46
+    - fixed @ref SqlUtil::AbstractTable::upsertFromSelectCommit() "AbstractTable::upsertFromSelectCommit()" with the
+      \c commit_block option when both tables have the same datasource: the source rows are read into memory before the
+      first commit, and each row is given once
+    - @ref SqlUtil::AbstractTable::parseDpqlSearchExpression() "DPQL comparisons" now preserve the grouping of
+      nested comparisons on PostgreSQL, MySQL, SQLite and Firebird and reject them on Oracle and SQL Server
 
     @section sqlutilv3_45 SqlUtil v3.45
     - @ref SqlUtil::RestartableTransaction "RestartableTransaction" and
@@ -6140,6 +6153,7 @@ printf("%Y\n", t.selectRow(sh, \sql));
         @return a column operator description hash corresponding to the arguments for use in the @ref select_option_columns "columns" argument of a @ref select_option_hash "select option hash"
 
         @since %SqlUtil 1.4.0
+        @throw COP-TRUNC-DATE-ERROR the requested date truncation format is not supported
     */
     public hash<ColumnOperatorInfo> sub cop_trunc_date(auto column, string mask) {
         if (!inlist(mask, DT_ALL_VALUES)) {
@@ -6179,7 +6193,7 @@ hash<auto> sh = (
 
         @note MySQL DB family: This analytic function is available only in MariaDB 10.2 and later only.
 
-        @return relative rank of the current row: (number of rows preceding or peer with current row) / (total rows)
+        @return a column expression for the cumulative distribution of the current row
 
         @since %SqlUtil 1.4.0
     */
@@ -6214,7 +6228,7 @@ hash<auto> sh = (
 
         @note MySQL DB family: This analytic function is available only in MariaDB 10.2 and later only.
 
-        @return rank of the current row without gaps; this function counts peer groups
+        @return a column expression for the rank without gaps between peer groups
 
         @since %SqlUtil 1.4.0
     */
@@ -6249,7 +6263,7 @@ hash<auto> sh = (
 
         @note MySQL DB family: This analytic function is available only in MariaDB 10.2 and later only.
 
-        @return returns value evaluated at the row that is the first row of the window frame
+        @return a column expression for the column value at the start of the window frame
 
         @since %SqlUtil 1.4.0
     */
@@ -6284,7 +6298,7 @@ hash<auto> sh = (
 
         @note MySQL DB family: This analytic function is available only in MariaDB 10.2 and later only.
 
-        @return returns value evaluated at the row that is the last row of the window frame
+        @return a column expression for the column value at the end of the window frame
 
         @since %SqlUtil 1.4.0
     */
@@ -6321,7 +6335,7 @@ hash<auto> sh = (
 
         @param value an integer value used as count of buckets
 
-        @return integer ranging from 1 to the argument value, dividing the partition as equally as possible
+        @return a column expression for the bucket number, from 1 to \a value, dividing the partition as evenly as possible
 
         @since %SqlUtil 1.4.0
     */
@@ -6356,7 +6370,7 @@ hash<auto> sh = (
 
         @note MySQL DB family: This analytic function is available only in MariaDB 10.2 and later only.
 
-        @return relative rank of the current row: (rank - 1) / (total rows - 1)
+        @return a column expression for the relative rank, (rank - 1) divided by (partition size - 1), or zero for a single row
 
         @since %SqlUtil 1.4.0
     */
@@ -6391,7 +6405,7 @@ hash<auto> sh = (
 
         @note MySQL DB family: This analytic function is available only in MariaDB 10.2 and later only.
 
-        @return rank of the current row with gaps; same as row_number of its first peer
+        @return a column expression for the rank with gaps after peer groups
 
         @since %SqlUtil 1.4.0
     */
@@ -6426,7 +6440,7 @@ hash<auto> sh = (
 
         @note MySQL DB family: This analytic function is available only in MariaDB 10.2 and later only.
 
-        @return number of the current row within its partition, counting from 1
+        @return a column expression for the row number within the partition, starting at one
 
         @since %SqlUtil 1.4.0
     */
@@ -7857,75 +7871,37 @@ int rows_updated = t.update(("counter": uop_divide(2)));
         OP_LT: {
             "exp": AbstractDataProvider::GenericExpressions{DP_SEARCH_OP_LT},
             "code": string sub (reference<hash<QueryInfo>> info, int role, list<auto> args) {
-                return sprintf("%s < %s",
-                    info.table.getExpressionArg(\info, role, args[0], AbstractDataProviderTypeMap."any"),
-                    info.table.getExpressionArg(\info, role, args[1], AbstractDataProviderTypeMap."any"));
+                return info.table.getComparisonExpression(\info, role, OP_LT, args);
             },
         },
         OP_LE: {
             "exp": AbstractDataProvider::GenericExpressions{DP_SEARCH_OP_LE},
             "code": string sub (reference<hash<QueryInfo>> info, int role, list<auto> args) {
-                return sprintf("%s <= %s",
-                    info.table.getExpressionArg(\info, role, args[0], AbstractDataProviderTypeMap."any"),
-                    info.table.getExpressionArg(\info, role, args[1], AbstractDataProviderTypeMap."any"));
+                return info.table.getComparisonExpression(\info, role, OP_LE, args);
             },
         },
         OP_GT: {
             "exp": AbstractDataProvider::GenericExpressions{DP_SEARCH_OP_GT},
             "code": string sub (reference<hash<QueryInfo>> info, int role, list<auto> args) {
-                return sprintf("%s > %s",
-                    info.table.getExpressionArg(\info, role, args[0], AbstractDataProviderTypeMap."any"),
-                    info.table.getExpressionArg(\info, role, args[1], AbstractDataProviderTypeMap."any"));
+                return info.table.getComparisonExpression(\info, role, OP_GT, args);
             },
         },
         OP_GE: {
             "exp": AbstractDataProvider::GenericExpressions{DP_SEARCH_OP_GE},
             "code": string sub (reference<hash<QueryInfo>> info, int role, list<auto> args) {
-                return sprintf("%s >= %s",
-                    info.table.getExpressionArg(\info, role, args[0], AbstractDataProviderTypeMap."any"),
-                    info.table.getExpressionArg(\info, role, args[1], AbstractDataProviderTypeMap."any"));
+                return info.table.getComparisonExpression(\info, role, OP_GE, args);
             },
         },
         OP_NE: {
             "exp": AbstractDataProvider::GenericExpressions{DP_SEARCH_OP_NE},
             "code": string sub (reference<hash<QueryInfo>> info, int role, list<auto> args) {
-                bool null0 = (args[0] === NULL || !exists args[0]);
-                bool null1 = (args[1] === NULL || !exists args[1]);
-                if (null0 && null1) {
-                    return "1 = 0";
-                }
-                if (null0) {
-                    return sprintf("%s is not null",
-                        info.table.getExpressionArg(\info, role, args[1], AbstractDataProviderTypeMap."any"));
-                }
-                if (null1) {
-                    return sprintf("%s is not null",
-                        info.table.getExpressionArg(\info, role, args[0], AbstractDataProviderTypeMap."any"));
-                }
-                string exp0 = info.table.getExpressionArg(\info, role, args[0], AbstractDataProviderTypeMap."any");
-                string exp1 = info.table.getExpressionArg(\info, role, args[1], AbstractDataProviderTypeMap."any");
-                return sprintf("%s != %s", exp0, exp1);
+                return info.table.getComparisonExpression(\info, role, OP_NE, args);
             },
         },
         OP_EQ: {
             "exp": AbstractDataProvider::GenericExpressions{DP_SEARCH_OP_EQ},
             "code": string sub (reference<hash<QueryInfo>> info, int role, list<auto> args) {
-                bool null0 = (args[0] === NULL || !exists args[0]);
-                bool null1 = (args[1] === NULL || !exists args[1]);
-                if (null0 && null1) {
-                    return "1 = 1";
-                }
-                if (null0) {
-                    return sprintf("%s is null",
-                        info.table.getExpressionArg(\info, role, args[1], AbstractDataProviderTypeMap."any"));
-                }
-                if (null1) {
-                    return sprintf("%s is null",
-                        info.table.getExpressionArg(\info, role, args[0], AbstractDataProviderTypeMap."any"));
-                }
-                string exp0 = info.table.getExpressionArg(\info, role, args[0], AbstractDataProviderTypeMap."any");
-                string exp1 = info.table.getExpressionArg(\info, role, args[1], AbstractDataProviderTypeMap."any");
-                return sprintf("%s = %s", exp0, exp1);
+                return info.table.getComparisonExpression(\info, role, OP_EQ, args);
             },
         },
         OP_BETWEEN: {
@@ -13625,6 +13601,8 @@ AbstractColumn c = cols.id;
         }
 
         #! returns a subset of the current columns according to the list<auto> argument
+        /** @throw SUBSET-ERROR the requested subset is not available
+        */
         Columns subset(softlist l) {
             hash nh = h{l};
             if (nh.size() != l.size())
@@ -13849,6 +13827,9 @@ column.setDdlName("order");
         }
 
         #! Records identity settings from a column declaration or from the database catalog
+        /** @throw COLUMN-ERROR the increment is zero or the generation policy is invalid
+            @throw UNSUPPORTED the driver cannot represent these identity settings
+        */
         setIdentity(string driver, int start = 1, int increment = 1, string generation = "by default") {
             if (!increment || !inlist(generation, ("by default", "always", "by default on null"))) {
                 throw "COLUMN-ERROR", sprintf("column %y has an invalid identity increment or generation policy", name);

@@ -71,6 +71,10 @@ public const string CCS_IN_PROGRESS = "in-progress";
 public const string CCS_CUSTOMIZED = "customized";
 #/@}
 
+# proves that the calling code is this module's (see AbstractConnection::grantEnvReferencesInModule()); not exported
+class ConnectionModuleKey {
+}
+
 #! Abstract base class for connections
 /** this class can be specialized to provide for user-defined connection types
 
@@ -390,6 +394,16 @@ public class AbstractConnection inherits Qore::Serializable, Logger::LoggerWrapp
         }, attributes);
     }
 
+    private {
+        #! True if the host permitted environment variable references with allowEnvReferences()
+        /** For a connection class that calls grantEnvReferences() only if there is something to grant.  It gives no
+            permission itself: grantEnvReferences() returns nothing for a connection without the permission
+
+            @since %ConnectionProvider 3.42
+        */
+        transient bool has_env_permission = False;
+    }
+
     private:internal {
         #! Refuses sandboxed callers a connection of a module with uncontrolled external I/O
         /** Created with the connection, also when it is deserialized, so that it runs with the connection's
@@ -416,6 +430,11 @@ public class AbstractConnection inherits Qore::Serializable, Logger::LoggerWrapp
         #! the trust stores that were made from paths of CA certificates; see getReadCaPaths()
         transient *hash<string, string> read_ca_paths;
 
+        #! The locations of schemas and credentials with references to environment variables, as they were written
+        /** See @ref ConnectionSchemeCache::FileLocationOptions; the code that reads them replaces the references
+        */
+        *hash<string, string> given_locations;
+
         #! The values with which the clients use these options: \c opts is public, and other code can change it
         *hash<string, string> used_opts;
 
@@ -429,6 +448,15 @@ public class AbstractConnection inherits Qore::Serializable, Logger::LoggerWrapp
 
         #! The path of the URL with the values of the environment variables
         *string used_path;
+
+        #! The path in \c urlh when the connection was created if it keeps its references: \c urlh is public as well
+        *string kept_path;
+
+        #! The host and the path of the URL that the connection was created with if they have a reference
+        /** A reference to an environment variable.  A relative path is parsed as a host and a path.  This is the only
+            path that setGivenPath() records as one that keeps its references
+        */
+        transient *string created_path;
 
         #! Serializes the changes of the connection's state (@ref up and @ref status) and their reads (issue #7236)
         transient Mutex state_lock();
@@ -461,6 +489,12 @@ public class AbstractConnection inherits Qore::Serializable, Logger::LoggerWrapp
         */
         transient *HttpClientIo::HttpClientCreatorProof creator_proof;
 
+        #! The host's permission to replace the environment variable references in the location options
+        /** Set only by allowEnvReferences(); it is never handed to the connection's class or its callers and is never
+            serialized
+        */
+        transient *EnvReferenceProof env_proof;
+
         #! The program id of the code that created the connection (qore#9213)
         /** Initialized from @ref Qore::SandboxManager::getCallerProgramId() at construction and reset in
             @ref deserializeMembers() in lockstep with \c creator_proof (which is only present for HTTP connections),
@@ -472,6 +506,11 @@ public class AbstractConnection inherits Qore::Serializable, Logger::LoggerWrapp
         /** Taken when the connection is created, also when it is deserialized; see checkLentTarget()
         */
         transient *hash<auto> creator_target;
+
+        #! The limits that the code that created the connection gave for its clients (qore#10305)
+        /** Assigned only when the connection is created, also when it is deserialized; see getClientLimits()
+        */
+        *hash<string, int> creator_limits;
 
         #! Whether the code that created the connection may load Java and Python classes and native code (qore#5742)
         /** Taken when the connection is created, also when it is deserialized: @ref False "False" if the creating code
@@ -519,6 +558,10 @@ public class AbstractConnection inherits Qore::Serializable, Logger::LoggerWrapp
         - url (required string): the connection URL
         - opts (optional hash): connection options
         - logger (optional LoggerInterface object): logger for the connection
+        - limits (optional hash): limits for the clients of the connection: names of size options of
+          @ref CreatorLimitOptions that the connection's scheme declares, each with a value in bytes greater than 0; the
+          clients use the lower of the option's value and the limit, whoever gives the option, and the options of the
+          connection are shown as given; see getClientLimits() (since %ConnectionProvider 3.43)
         @param attr optional connection attributes
         - monitor (optional bool): should the connection be monitored? Default: True
         - enabled (optional bool): is the connection enabled? Default: True
@@ -526,7 +569,8 @@ public class AbstractConnection inherits Qore::Serializable, Logger::LoggerWrapp
         - debug_data (optional bool): debug data? Default: False
         - tags (optional hash): tags for the connection; no default value
 
-        @throw CONNECTION-OPTION-ERROR missing or invalid connection option or attribute
+        @throw CONNECTION-OPTION-ERROR missing or invalid connection option or attribute; a key of \c limits is no size
+        option of the connection's scheme, or its value is not an integer greater than 0
         @throw OPTION-ARG-ERROR a \c monitor, \c enabled, \c locked or \c debug_data attribute that is not a
         \c bool or a string that is a boolean value (see @ref connectionprovider_bool_options)
         @throw CONNECTION-URL-ERROR URL is invalid, because it contains control characters
@@ -772,7 +816,13 @@ constructor(hash<auto> config) : RestConnection(config) {
         }
         # the redirect's location is derived from the connection's members (qore#7327)
         # no client is created here
-        return getLentTargetSourceIntern().getFileLocationRedirectImpl(path, write);
+        *hash<FileLocationRedirect> rv = getLentTargetSourceIntern().getFileLocationRedirectImpl(path, write);
+        # the options are given as the connection has them, which the options of a location are compared with; the
+        # location handler applies the limits (qore#10305)
+        if (rv && creator_limits) {
+            rv.limits = creator_limits;
+        }
+        return rv;
     }
 
     #! Returns @ref True if this connection provides a native file location handler
@@ -925,18 +975,17 @@ constructor(hash<auto> config) : RestConnection(config) {
 
         The file is read only when the option is set, and only as the TLS client files of a REST connection are:
         for a path (a value without a scheme), and not for code that is restricted or that the connection is lent to,
-        whose reads are left to the TLS handshake; the path is read as given, as the TLS handshake opens it (the
-        environment variables of the option are substituted when the options are validated).  A location with a
-        scheme (ex: \c file:// or \c https://) is not read here: it is read with the \c FileLocationHandler module
-        when the connection's client is created, and its content is checked then in the same way, with the same
-        errors (see @ref HttpClientIo::http_client_ca_trust_store() "http_client_ca_trust_store()").  The file is
-        opened once without waiting for a writer,
-        its type is checked on the opened file, and it is read only until more than 8 MiB of it are read (in blocks of
-        64 KiB), also when its size is not known (ex: a file of procfs, whose size is 0); a file of /proc or /sys is
-        not refused by its path, but by its content or its size, as any other file.  A file that cannot be opened or
-        read (ex: a missing file, or one that a file-system policy of a sandbox denies) or that is not a regular file
-        (ex: a FIFO or a device) is not checked, and fails at the handshake, as before; a file larger than 8 MiB is
-        refused.
+        whose reads are left to the TLS handshake; the path is read as given, as the TLS handshake opens it, with the
+        values of its references to environment variables (the option keeps its text).  A location with a scheme (ex:
+        \c file:// or \c https://) is not read here: it is read with the \c FileLocationHandler module when the
+        connection's client is created, and its content is checked then in the same way, with the same errors (see @ref
+        HttpClientIo::http_client_ca_trust_store() "http_client_ca_trust_store()").  The file is opened once without
+        waiting for a writer, its type is checked on the opened file, and it is read only until more than 8 MiB of it
+        are read (in blocks of 64 KiB), also when its size is not known (ex: a file of procfs, whose size is 0); a file
+        of /proc or /sys is not refused by its path, but by its content or its size, as any other file.  A file that
+        cannot be opened or read (ex: a missing file, or one that a file-system policy of a sandbox denies) or that is
+        not a regular file (ex: a FIFO or a device) is not checked, and fails at the handshake, as before; a file
+        larger than 8 MiB is refused.
 
         @param location the value of the \c ssl_ca_file option
 
@@ -952,10 +1001,11 @@ constructor(hash<auto> config) : RestConnection(config) {
         }
         # a location with a scheme is read and checked when the client is created (qore#8969); the same test as
         # HttpClientIo's, which gives a client a path to read itself and reads a location into a trust store
-        if (location =~ /^[A-Za-z][A-Za-z0-9+.\-]*:\/\//) {
+        # a reference to an environment variable is replaced for the check only
+        string path = location.find("$") < 0 ? location : substitute_env_vars(location);
+        if (path =~ /^[A-Za-z][A-Za-z0-9+.\-]*:\/\//) {
             return;
         }
-        string path = location;
         int max = 8 * 1024 * 1024;
         *binary content;
         try {
@@ -1133,6 +1183,7 @@ constructor(hash<auto> config) : RestConnection(config) {
         }
 
         date start = now_us();
+        *date previous_check = last_check;
         last_check = start;
 
         try {
@@ -1144,9 +1195,15 @@ constructor(hash<auto> config) : RestConnection(config) {
             if (path_error) {
                 ex = path_error;
             }
-            # issue #7236: a failed ping marks the connection down, also when the error is thrown; a connection made
-            # by the ping before it failed has marked it up
-            handlePingFailedIntern(delta, ex);
+            if (ex.err == "ENV-SUBSTITUTION-ERROR" && !env_vars_allowed()) {
+                # the calling code may not have the references in the connection's options replaced: this tells nothing
+                # about the connection, which other code uses as well
+                last_check = previous_check;
+            } else {
+                # issue #7236: a failed ping marks the connection down, also when the error is thrown; a connection
+                # made by the ping before it failed has marked it up
+                handlePingFailedIntern(delta, ex);
+            }
             if (ping_flags & PF_THROW_EXCEPTION) {
                 if (path_error) {
                     throw ex.err, ex.desc, ex.arg;
@@ -1187,6 +1244,8 @@ constructor(hash<auto> config) : RestConnection(config) {
     #! performs the ping by executing get(); returns a @ref PingInfo hash
     private hash<PingInfo> pingIntern(hash<PingInfo> rv) {
         date start = now_us();
+        # the clients that the ping creates may replace the references that the host permitted, as those of get()
+        *EnvReferenceGrant env_grant = env_proof ? env_proof.grant() : NOTHING;
         pingImpl();
         date delta = now_us() - start;
         handlePingSuccessIntern(delta);
@@ -2125,8 +2184,10 @@ constructor(hash<auto> config) : RestConnection(config) {
     }
 
     #! returns options for creating a new connection
+    /** A size option has at most the limit that the connection's creator gave for it; see getClientLimits()
+    */
     *hash<auto> getConnectionOptions(*hash<auto> rtopts) {
-        return orig_opts + rtopts;
+        return limitClientOptions(orig_opts + rtopts, True);
     }
 
     #! returns the underlying connection object
@@ -2141,12 +2202,20 @@ constructor(hash<auto> config) : RestConnection(config) {
         the functional domain of its clients (\c NETWORK or \c FILESYSTEM) and was not lent the connection (see
         checkCallerClientDomains(); qore#6954)
 
+        @note A size option for which the connection's creator gave a limit has at most this value also in \a rtopts: a
+        higher value, or none, gives the limit (see getClientLimits();
+        <a href="https://github.com/qoretechnologies/qore/issues/10305">issue 10305</a>)
+
         @since %ConnectionProvider 3.1 a connection that is made marks the connection up
     */
     object get(bool connect = True, *hash<auto> rtopts) {
         # the common path is one call: only a sandboxed caller is checked
         if (SandboxManager::isRestricted()) {
             requireSandboxAccess(True);
+        }
+        # a size option has at most the limit of the connection's creator (qore#10305)
+        if (creator_limits) {
+            rtopts = limitClientOptions(rtopts);
         }
         # the module's code creates the clients of its own connection classes only for code that may use their
         # domains itself, or that the connection was lent to (qore#6954)
@@ -2163,12 +2232,15 @@ constructor(hash<auto> config) : RestConnection(config) {
                 grant = creator_proof.grantNext();
             }
         }
+        # the client that the connection's code creates may replace the references that the host permitted
+        *EnvReferenceGrant env_grant = env_proof ? env_proof.grant() : NOTHING;
         # the object that the client is created from: the connection itself, or for restricted code that was lent it,
         # a private copy with its creator's target (see getLentTargetSource(); qore#7327)
         AbstractConnection src = getLentTargetSourceIntern(rtopts);
         if (!connect) {
             try {
                 object o = src.getReadCaSource(True, rtopts).getImpl(False, rtopts);
+                limitClient(o);
                 delegateClientLogger(src, o);
                 postProcess(o);
                 return o;
@@ -2185,6 +2257,7 @@ constructor(hash<auto> config) : RestConnection(config) {
 
         try {
             object o = src.getReadCaSource(True, rtopts).getImpl(True, rtopts);
+            limitClient(o);
             delegateClientLogger(src, o);
             postProcess(o);
             # issue #7236: a connection made with the connection proves that it is up
@@ -2242,6 +2315,10 @@ constructor(hash<auto> config) : RestConnection(config) {
         the functional domain of its clients (\c NETWORK or \c FILESYSTEM) and was not lent the connection (see
         checkCallerClientDomains(); qore#6954)
 
+        @note A size option for which the connection's creator gave a limit has at most this value also in \a rtopts: a
+        higher value, or none, gives the limit (see getClientLimits();
+        <a href="https://github.com/qoretechnologies/qore/issues/10305">issue 10305</a>)
+
         @since ConnectionProvider 2.2
 
         @see getAsyncImpl()
@@ -2250,6 +2327,10 @@ constructor(hash<auto> config) : RestConnection(config) {
         # the common path is one call: only a sandboxed caller is checked
         if (SandboxManager::isRestricted()) {
             requireSandboxAccess(True);
+        }
+        # a size option has at most the limit of the connection's creator (qore#10305)
+        if (creator_limits) {
+            rtopts = limitClientOptions(rtopts);
         }
         # the module's code creates the async clients of its own connection classes only for code that may use their
         # domains itself, or that the connection was lent to, as get() (qore#6954)
@@ -2267,12 +2348,15 @@ constructor(hash<auto> config) : RestConnection(config) {
                 grant = creator_proof.grantNext();
             }
         }
+        # the client that the connection's code creates may replace the references that the host permitted
+        *EnvReferenceGrant env_grant = env_proof ? env_proof.grant() : NOTHING;
         # the client is created from the connection's members, which restricted code that was lent the connection can
         # change: for such code, from a private copy with its creator's target (see getLentTargetSource(); qore#7327)
         AbstractConnection src = getLentTargetSourceIntern(rtopts);
         if (!connect) {
             try {
                 object o = src.getReadCaSource(False, rtopts).getAsyncImpl(False, rtopts);
+                limitClient(o);
                 delegateClientLogger(src, o);
                 postProcess(o);
                 watchFirstConnection(o);
@@ -2285,6 +2369,7 @@ constructor(hash<auto> config) : RestConnection(config) {
 
         try {
             object o = src.getReadCaSource(False, rtopts).getAsyncImpl(True, rtopts);
+            limitClient(o);
             delegateClientLogger(src, o);
             postProcess(o);
             # issue #7236: an async object does not prove that the connection is up, as async objects connect on
@@ -2352,13 +2437,34 @@ constructor(hash<auto> config) : RestConnection(config) {
     /** The status of the connection then gives the path as it was written
 
         @param given the path as it was written
-        @param used the path with the values of the environment variables
+        @param used the path with the values of the environment variables; if it is not given (since
+        %ConnectionProvider 3.41), it is determined for each error from the path in \c urlh, which then has the
+        references: no member of the connection has the values; the path is then the one of the URL that the
+        connection was created with, and \c urlh has it, also as an absolute path
+
+        @throw CONNECTION-ERROR a path that keeps its references was recorded already, or \a used is not given and the
+        path is not the one that the connection was created with
 
         @since %ConnectionProvider 3.26
     */
-    final private setGivenPath(string given, string used) {
+    final private setGivenPath(string given, *string used) {
+        if (exists kept_path) {
+            throw "CONNECTION-ERROR", sprintf("connection %y: the path was recorded when the connection was created",
+                name);
+        }
+        *string kept;
+        if (!exists used) {
+            # code in another thread can change the member, so it is read once; a derived class can call this method at
+            # any time, so the path is compared with the one of the URL
+            kept = urlh.path;
+            if (given !== created_path || (kept !== given && kept !== "/" + given && kept !== "c:\\" + given)) {
+                throw "CONNECTION-ERROR", sprintf("connection %y: the path with a reference to an environment variable "
+                    "is not the one that the connection was created with", name);
+            }
+        }
         given_path = given;
         used_path = used;
+        kept_path = kept;
     }
 
     #! Raises an error that names a path in which environment variables were replaced as the calling code may get it
@@ -2459,7 +2565,38 @@ constructor(hash<auto> config) : RestConnection(config) {
 
     #! Returns the paths in which environment variables were replaced
     private:internal GivenPaths getGivenPaths() {
-        return new GivenPaths(given_opts, used_opts, given_path, used_path);
+        *string used = used_path;
+        if (!exists used && exists given_path) {
+            # an error for code that gets no environment variables does not have the values
+            used = (*string value = getValueForErrors(kept_path ?? "")) ? normalize_dir(value) : given_path;
+        }
+        *hash<string, string> used_values = used_opts;
+        # the options that keep their text: only the errors of code that gets the values, or that uses the host's
+        # permission for them, can have them
+        foreach string name in (keys given_opts) {
+            if (!exists used_opts{name} && (*string value = getValueForErrors(given_opts{name}))) {
+                used_values{name} = value;
+            }
+        }
+        return new GivenPaths(given_opts, used_values, given_path, used);
+    }
+
+    #! Returns the text with the values of the variables, only to find it in errors, if errors for this code can have it
+    private:internal *string getValueForErrors(string text) {
+        bool allowed = env_vars_allowed();
+        if (!allowed && (!env_proof || !env_proof.covers(text))) {
+            return;
+        }
+        try {
+            return allowed
+                ? substitute_env_vars(text)
+                : EnvReferenceProof::useWith(env_proof, (text,), string sub (list<auto> l) { return l[0]; });
+        } catch (hash<ExceptionInfo> ex) {
+            # a variable that is not set gives no path that an error could name, and must not hide the error
+            if (ex.err != "ENV-SUBSTITUTION-ERROR") {
+                rethrow;
+            }
+        }
     }
 
     #! Marks the connection up when the async client that getAsync() created was first connected
@@ -2554,6 +2691,10 @@ constructor(hash<auto> config) : RestConnection(config) {
 
         @see hasDataProvider()
 
+        @note The data provider's client has at most the limits that the connection's creator gave for size options,
+        whatever \a constructor_options gives (see getClientLimits();
+        <a href="https://github.com/qoretechnologies/qore/issues/10305">issue 10305</a>)
+
         @since
         - ConnectionProvider 1.3
         - ConnectionProvider 2.0 added the optional \c constructor_options argument
@@ -2576,6 +2717,10 @@ constructor(hash<auto> config) : RestConnection(config) {
         - hasDataProvider()
         - getDataProviderSubtypes()
 
+        @note The data provider's client has at most the limits that the connection's creator gave for size options,
+        whatever \a constructor_options gives (see getClientLimits();
+        <a href="https://github.com/qoretechnologies/qore/issues/10305">issue 10305</a>)
+
         @since ConnectionProvider 2.0
     */
     AbstractDataProvider getDataProvider(string subtype, *hash<auto> constructor_options) {
@@ -2583,7 +2728,9 @@ constructor(hash<auto> config) : RestConnection(config) {
             return getDataProvider(constructor_options);
         }
         # the data provider's client is created from the connection's members (qore#7327)
-        return getLentDataProviderSource(constructor_options).getDataProviderImpl(subtype, constructor_options);
+        AbstractConnection src = getLentDataProviderSource(constructor_options);
+        # its size options have at most the limits of the connection's creator (qore#10305)
+        return src.getDataProviderImpl(subtype, limitClientOptions(constructor_options));
     }
 
     #! Returns a hash of data provider constructor option info, if applicable
@@ -2660,9 +2807,12 @@ constructor(hash<auto> config) : RestConnection(config) {
             checkLentClientTarget();
         }
         # the client is created from a private copy with the creator's target for restricted code (qore#7327)
+        *EnvReferenceGrant env_grant = env_proof ? env_proof.grant() : NOTHING;
         AbstractConnection src = getLentTargetSourceIntern().getReadCaSource(True);
         try {
-            return src.getImpl(False);
+            object o = src.getImpl(False);
+            limitClient(o);
+            return o;
         } catch (hash<ExceptionInfo> ex) {
             throwPathError(ex);
             rethrow;
@@ -2994,8 +3144,11 @@ constructor(hash<auto> config) : RestConnection(config) {
     #! Returns the names of the members that hold the options of the connection's clients
     private:internal list<string> getLentOptionMembers() {
         list<string> rv = ("opts",);
+        list<string> members = keys self;
         foreach string m in (getLentOptionMembersImpl()) {
-            if (self{m}.typeCode() == NT_HASH) {
+            # a connection class of another module does not have to declare the member (reading it is an error then), and
+            # one that is not public cannot be written by code that the connection was lent to
+            if (inlist(m, members) && self{m}.typeCode() == NT_HASH) {
                 push rv, m;
             }
         }
@@ -3252,6 +3405,236 @@ constructor(hash<auto> config) : RestConnection(config) {
         return src.getReadCaSource(False, constructor_options);
     }
 
+    #! Returns the object to create a client from: it can read its CA certificates, and its size options are limited
+    /** See getReadCaSourceIntern() and getLimitedSource()
+
+        @param sync @ref True for a synchronous client
+        @param rtopts the runtime options of the client
+
+        @return the connection, or a private copy
+    */
+    private:internal AbstractConnection getReadCaSource(bool sync = False, *hash<auto> rtopts) {
+        AbstractConnection src = getReadCaSourceIntern(sync, rtopts);
+        return creator_limits ? src.getLimitedSource() : src;
+    }
+
+    #! Returns the object to create a client from whose size options have at most the creator's limits (qore#10305)
+    /** The options of the connection stay as they were given, or as other code changed them since: they are lowered for
+        each client, on a private copy
+
+        @return the connection, or a private copy with lower options
+    */
+    private:internal AbstractConnection getLimitedSource() {
+        hash<auto> limited = {};
+        foreach string m in (getLentOptionMembers()) {
+            hash<auto> o = self{m} ?? {};
+            *hash<auto> l = limitClientOptions(o, True);
+            if (l !== o) {
+                limited{m} = l;
+            }
+        }
+        if (!limited) {
+            return self;
+        }
+        return copyWith(sub (AbstractConnection c) {
+            c.setLimitedOptions(limited);
+        });
+    }
+
+    #! Sets the options with the creator's limits; only on a private copy
+    /** If the copy has the members that the connection's creator set, the limited ones are those of the copy's creator
+        as well: the copy can be checked again when the client is created (see checkLentTarget())
+    */
+    private:internal setLimitedOptions(hash<auto> limited) {
+        bool own = creator_target === getLentTarget();
+        self += limited;
+        if (own) {
+            creator_target = getLentTarget();
+        }
+    }
+
+    #! The size options that the creator of a connection can limit for its clients (qore#10305)
+    /** See getClientLimits()
+
+        @since %ConnectionProvider 3.43
+    */
+    const list<string> CreatorLimitOptions = ("max_frame_size", "max_message_size", "max_response_body_size",
+        "max_response_size");
+
+    #! The methods with which a client takes a limit that it keeps, for options that a client can change afterwards
+    private:internal {
+        const ClientLimitMethods = {
+            "max_message_size": "limitMaxMessageSize",
+            "max_response_body_size": "limitMaxResponseBodySize",
+            "max_response_size": "limitMaxResponseSize",
+        };
+    }
+
+    #! Returns the limits that the connection's creator gave for its clients
+    /** The code that creates a connection can give limits for size options in the \c limits key of the constructor's
+        configuration.  Every client that the connection creates then uses the lower of the option's value and the
+        limit; an option without a value gives the lower of the option's default and the limit, and the value 0 gives
+        the limit unless it means a lower size (see getZeroSizeMeaningImpl()).  This is so whoever gives the value: the
+        connection's creator, code that changes the connection's options or gives runtime or data provider options, or
+        code that holds the client: a client whose class has a \c limitMaxResponseBodySize(),
+        \c limitMaxResponseSize() or \c limitMaxMessageSize() method keeps the limit, which can only be lowered.  Such a
+        limit is that of the client, so if a connection class returns a client that it shares with other code, it is
+        lower for that code too; a class that shares a client beyond its connection has to create a client of its own
+        for a connection with limits.
+
+        A higher value is no error.  getInfo() and getRealOptions() return the options as they were given, and
+        getConnectionOptions() with the limits.  Copies of the connection have its limits, and they are serialized with
+        it (a version of the module without limits ignores them).  getConfigHash() does not return the limits: a
+        connection that is made from its return value has none.
+
+        @note
+        - a limit has the meaning of its option: \c max_response_body_size limits a body that is received into memory as
+          a whole, not one that is read piece by piece from a stream
+        - the client of a data provider subtype that uses another protocol is not limited by an option that the
+          connection's scheme does not declare, as there can be no limit for it
+        - a token request with sealed OAuth2 credentials is not limited: the object with the credentials makes it, with
+          settings of its own, at the token server that the credentials name; neither are the token requests with which
+          clients for the cloud services of Azure and Google exchange their own credentials, nor the requests to the
+          Google Discovery service, whose answers are kept for the process
+        - the option of a scheme whose clients have a smaller default than the limit declares this default, otherwise an
+          option without a value gives the limit
+        - the clients of a connection with limits are created from a private copy of the connection if an option is
+          higher, also for unrestricted code: a connection class whose copy method copies the connection itself then
+          gets a \c CONNECTION-COPY-ERROR
+
+        @return the limits by option name, or @ref nothing if the connection has none
+
+        @since %ConnectionProvider 3.43
+    */
+    *hash<string, int> getClientLimits() {
+        return creator_limits;
+    }
+
+    #! Returns the size that the value 0 of the given size option means for the clients of the connection
+    /** A client with a limit of the connection's creator gets the limit in place of the value 0 if this value means a
+        higher size or no limit.  A connection class whose clients take 0 for a size of their own returns this size, and
+        one whose clients refuse the value returns @ref nothing, so that they still refuse it
+
+        @param option the name of the option, one of @ref CreatorLimitOptions
+
+        @return the size in bytes, or 0 if the value 0 means that there is no limit, as in this base class;
+        @ref nothing if the clients refuse the value 0
+
+        @since %ConnectionProvider 3.43
+    */
+    private *int getZeroSizeMeaningImpl(string option) {
+        return 0;
+    }
+
+    #! Returns options of a client whose size options have at most the limits of the connection's creator
+    /** A connection class that gives a client options that it does not take from the object of getLentTargetSource()
+        limits them with this method; see getClientLimits()
+
+        @param client_opts the options
+        @param add @ref True to add the options that have a limit and are not given; @ref False if the options are only
+        some of the client's
+
+        @return the options
+
+        @since %ConnectionProvider 3.43
+    */
+    final private *hash<auto> limitClientOptions(*hash<auto> client_opts, bool add = False) {
+        if (!creator_limits) {
+            return client_opts;
+        }
+        # not narrowed to the type of the values
+        hash<auto> rv = {};
+        rv += client_opts;
+        foreach string opt in (keys creator_limits) {
+            if (exists rv{opt}) {
+                rv{opt} = getLimitedValue(opt, rv{opt});
+            } else if (add || rv.hasKey(opt)) {
+                rv{opt} = getLimitedDefault(opt, getConnectionSchemeInfo().options{opt}.default_value)
+                    ?? creator_limits{opt};
+            }
+        }
+        return client_opts || rv ? rv : NOTHING;
+    }
+
+    #! Returns the lower of an option's default and its limit, or @ref nothing without a default
+    private:internal auto getLimitedDefault(string opt, auto default_value) {
+        return exists default_value ? getLimitedValue(opt, default_value) : NOTHING;
+    }
+
+    #! Returns the lower of an option's value and its limit
+    /** A negative number is returned as it is: the client refuses it.  A value that cannot be compared with the limit
+        (\c NaN) gives the limit.
+    */
+    private:internal auto getLimitedValue(string opt, auto value) {
+        *number size;
+        switch (value.typeCode()) {
+            case NT_INT:
+            case NT_FLOAT:
+            case NT_NUMBER:
+            # a client can convert text to a number; text without a number is 0
+            case NT_STRING:
+                size = value.toNumber();
+                break;
+        }
+        if (!exists size) {
+            return value;
+        }
+        int limit = creator_limits{opt};
+        # a fraction is 0 for a client that takes an integer
+        if (size > -1 && size < 1) {
+            *int zero = getZeroSizeMeaningImpl(opt);
+            return exists zero && (!zero || zero > limit) ? limit : value;
+        }
+        # not "size > limit": every comparison with NaN is false
+        return size <= limit ? value : limit;
+    }
+
+    #! Gives a new client the limits of the connection's creator, which it keeps
+    /** get(), getAsync() and getPollImpl() call this method for the clients that they return; a connection class that
+        returns a client from a method of its own, or from an override that does not call the method of this class,
+        calls it for the client before anything else uses it; see getClientLimits()
+
+        @param client the client; it has no limit if its class has no method for it
+
+        @since %ConnectionProvider 3.43
+    */
+    final private limitClient(object client) {
+        foreach hash<auto> i in (creator_limits.pairIterator()) {
+            *string method = ClientLimitMethods{i.key};
+            if (method && client.hasCallableMethod(method)) {
+                call_object_method(client, method, i.value);
+            }
+        }
+    }
+
+    #! Checks and returns the limits in the configuration of the connection; the errors name the options
+    private:internal *hash<string, int> checkLimits(auto limits) {
+        if (!exists limits) {
+            return;
+        }
+        string conn_name = DataProvider::AbstractDataProvider::getErrorName(name);
+        if (limits.typeCode() != NT_HASH) {
+            throw "CONNECTION-OPTION-ERROR", sprintf("connection %s: the limits are of type %y; expecting a hash",
+                conn_name, limits.type());
+        }
+        *hash<string, hash<ConnectionOptionInfo>> declared = getConnectionSchemeInfo().options;
+        *hash<string, int> rv;
+        foreach hash<auto> i in (limits.pairIterator()) {
+            if (!inlist(i.key, CreatorLimitOptions) || !declared{i.key}) {
+                throw "CONNECTION-OPTION-ERROR", sprintf("connection %s: the limits have the key %s, which is no size "
+                    "option of the connection that can be limited (options: %y)", conn_name,
+                    DataProvider::AbstractDataProvider::getErrorName(i.key),
+                    (select CreatorLimitOptions, exists declared{$1}));
+            }
+            if (i.value.typeCode() != NT_INT || i.value <= 0) {
+                throw "CONNECTION-OPTION-ERROR", sprintf("connection %s: the limit for the option %y must be an "
+                    "integer greater than 0", conn_name, i.key);
+            }
+            rv{i.key} = i.value;
+        }
+        return rv;
+    }
+
     #! Returns the object to create a client from that can read its CA certificates when it connects
     /** Under a sandbox file-system policy, such a client names the paths of its CA certificates in an error that no
         code of the connection sees.  If environment variables were replaced in them, and the calling code may not
@@ -3268,8 +3651,10 @@ constructor(hash<auto> config) : RestConnection(config) {
 
         @return the connection, or a private copy with a trust store in place of the paths
     */
-    private:internal AbstractConnection getReadCaSource(bool sync = False, *hash<auto> rtopts) {
-        if (!(exists given_opts.ssl_ca_file || exists given_opts.ssl_ca_path)
+    private:internal AbstractConnection getReadCaSourceIntern(bool sync, *hash<auto> rtopts) {
+        # each client is created from the object that this method returns
+        checkEnvReferences();
+        if (!(exists used_opts.ssl_ca_file || exists used_opts.ssl_ca_path)
             || SandboxManager::callerMayReceiveHostSecrets()
             # the clients of code that is restricted from the network as well read the paths that the connection's
             # creator gave, but for a synchronous client that is refused
@@ -3313,7 +3698,7 @@ constructor(hash<auto> config) : RestConnection(config) {
         # the sets of locations that cannot be read
         hash<string, bool> unreadable;
         foreach string m in (getLentOptionMembers()) {
-            hash<auto> o = self{m};
+            *hash<auto> o = self{m};
             # a location with a scheme, and data with a file, are read when a client is created, with errors that do
             # not name them
             if (o.ssl_ca_cert_data.val()
@@ -3469,6 +3854,264 @@ constructor(hash<auto> config) : RestConnection(config) {
         return self;
     }
 
+    #! Permits environment variable references in the connection's file locations; never for texts that a tenant gave
+    /** Never call this method for a connection whose URL or options came from a tenant or from sandboxed code, also not
+        through storage: the references in such a text would be replaced with values of the host's environment.
+
+        Code that a restricting sandbox governs gets no environment variables for a reference in a file location (see
+        @ref util_env_subst_callers "the rules"), also when it uses a connection that the host created.  A host that
+        created or loaded a connection of its own calls this method to let such code use the connection's clients that
+        read these locations.
+
+        The permission covers the file locations that the options have now, not a location with another scheme, such
+        as \c http, whose text is used as it is. A location that is given or set later is not covered. It is not
+        serialized, and only a copy that code makes that gets the values itself keeps it.
+
+        @return @ref True "True" if a location option has a reference, @ref False "False" if there is nothing to permit
+
+        @throw PERMISSION-DENIED the calling code gets no environment variables of the host itself
+
+        @see @ref Util::EnvReferenceProof "EnvReferenceProof"
+
+        @since %ConnectionProvider 3.42
+    */
+    final bool allowEnvReferences() {
+        # code that the connection was lent to can write its members: only a text that the connection was created with
+        # is covered
+        *hash<auto> given = bindEnvReferences(opts);
+        list<string> texts = map given{$1}, getEnvReferenceOptions(), given{$1}.typeCode() == NT_STRING;
+        # the URL of a file system connection names a directory, also with a reference
+        if (self instanceof FilesystemConnection && (*string path = getBoundPath())) {
+            texts += path;
+        }
+        env_proof = EnvReferenceProof::create(texts);
+        return has_env_permission = exists env_proof;
+    }
+
+    #! Refuses references to environment variables that were written into the options after the connection was created
+    /** An early check of the members; the options that a client gets are checked with bindEnvReferences()
+
+        @throw CONNECTION-ERROR as bindEnvReferences()
+    */
+    final private checkEnvReferences() {
+        foreach string m in (getLentOptionMembers()) {
+            bindEnvReferences(self{m});
+        }
+    }
+
+    #! Returns the given options if each reference to an environment variable in them is one of the connection's own
+    /** The options are public members, which code that the connection was lent to can write, also in another thread
+        while code of the host uses the connection: a reference of such code would be replaced with a value of the host.
+        Only the references in the options that the connection was created with are replaced (see @ref given_opts and
+        @ref given_locations).
+
+        A class whose clients replace references (see keepsEnvReferences()) creates them only from the hash that this
+        method returns, and does not read the members again.
+
+        @param options the options for a client, as read from the connection's members
+
+        @return \a options
+
+        @throw CONNECTION-ERROR the location of a file in the options has a reference that was not in it when the
+        connection was created
+
+        @since %ConnectionProvider 3.42
+    */
+    final private *hash<auto> bindEnvReferences(*hash<auto> options) {
+        *hash<string, hash<ConnectionOptionInfo>> infos;
+        foreach hash<auto> i in ((options ?? {}).pairIterator()) {
+            if (i.value.typeCode() != NT_STRING || i.value.find("$") < 0 || i.value === given_opts{i.key}
+                || i.value === given_locations{i.key} || !has_env_reference(i.value)) {
+                continue;
+            }
+            infos = infos ?? getConnectionSchemeInfo().options;
+            if (infos{i.key}.keep_env_refs || ConnectionSchemeCache::FileLocationOptions{i.key}) {
+                throw "CONNECTION-ERROR", sprintf("connection %y: the %y option has a reference to an "
+                    "environment variable that the connection was not created with, or the connection was serialized "
+                    "by an earlier version of ConnectionProvider; a reference is replaced only in the options that a "
+                    "connection is created with", name, i.key);
+            }
+        }
+        return options;
+    }
+
+    #! Returns the path of the URL; refuses a reference that was written into it after the connection was created
+    /** See bindEnvReferences(); for the connections whose class keeps the text of the path (see setGivenPath())
+
+        @throw CONNECTION-ERROR the path has a reference that was not in it when the connection was created
+    */
+    final private *string getBoundPath() {
+        # read once: code in another thread can change the member
+        *string path = urlh.path;
+        if (path.val() && path !== kept_path && has_env_reference(path)) {
+            throw "CONNECTION-ERROR", sprintf("connection %y: the path has a reference to an environment variable "
+                "that the connection was not created with, or the connection was serialized by an earlier version of "
+                "ConnectionProvider; such a reference is replaced only in the URL that a connection is created with",
+                name);
+        }
+        return path;
+    }
+
+    #! Returns the path that the connection keeps if the given one is the path that it was created with
+    /** For the class that keeps the text of the path, when the connection has been deserialized: the parsed URL is made
+        again from the URL then
+
+        @param given the host and the path of the URL
+
+        @return the path with which @ref isEnvReferencePath() is @ref True; no value if the URL is not the one that the
+        connection was created with, or if the connection was serialized by a version that kept no text
+    */
+    final private *string getKeptPath(string given) {
+        return exists kept_path && (kept_path === given || kept_path === "/" + given || kept_path === "c:\\" + given)
+            ? kept_path
+            : NOTHING;
+    }
+
+    #! Returns @ref True if the path has references to environment variables that are replaced when it is used
+    /** @param path a path that getBoundPath() returned
+    */
+    final private bool isEnvReferencePath(*string path) {
+        return exists kept_path && path === kept_path;
+    }
+
+    #! Returns the directory for an error or for information: as it was written if a reference was replaced in it
+    /** The decision does not depend on the path of the URL alone, which code in another thread can change after the
+        directory was used
+
+        @param dir the directory that was used
+    */
+    final private string getWrittenPath(string dir) {
+        return !exists kept_path || dir === urlh.path ? dir : kept_path;
+    }
+
+    #! Returns the names of the options whose references to environment variables are replaced when they are used
+    private:internal list<string> getEnvReferenceOptions() {
+        *hash<string, hash<ConnectionOptionInfo>> infos = getConnectionSchemeInfo().options;
+        return keys ConnectionSchemeCache::FileLocationOptions + (select keys infos, infos{$1}.keep_env_refs);
+    }
+
+    #! Returns the options with the environment variable references in the locations of files replaced
+    /** The connection keeps the locations of certificate and CA files as they were given, and replaces the references
+        to environment variables in them only while a client reads the file.  Code that passes such options on to a
+        client that does not replace references itself gets the locations to use from this method.
+
+        Only the texts that the host permitted with allowEnvReferences() on this connection are replaced, in the options
+        that keep their text (see
+        @ref ConnectionProvider::ConnectionOptionInfo::keep_env_refs "ConnectionOptionInfo::keep_env_refs"), and only
+        for
+        - code that gets environment variables of the host itself, and
+        - unrestricted or library code that calls this method, such as the connection's class
+
+        Everything else is returned as it was given, without an exception: options of other code, all options of a
+        connection without the permission, and all options for any other caller and for a connection whose class
+        sandboxed code declares.
+
+        @note The result has values of the host's environment.  Do not return it to code that a sandbox governs, and do
+        not store it.
+
+        @param options the options to use, for example those of getConnectionOptions(); if they are not given, the
+        options of the connection are used
+
+        @return the options
+
+        @throw ENV-SUBSTITUTION-ERROR a reference cannot be replaced; see substitute_env_vars()
+
+        @see getPathWithEnvValues()
+
+        @since %ConnectionProvider 3.42
+    */
+    final *hash<auto> getOptionsWithEnvValues(*hash<auto> options) {
+        *hash<auto> rv = options ?? opts;
+        # most connections have no permission, as they have no reference
+        if (!env_proof) {
+            return rv;
+        }
+        list<string> names = select keys rv, rv{$1}.typeCode() == NT_STRING && env_proof.covers(rv{$1});
+        if (!names || !mayGiveEnvValues()) {
+            return rv;
+        }
+        *hash<string, hash<ConnectionOptionInfo>> infos = getConnectionSchemeInfo().options;
+        names = select names, infos{$1}.keep_env_refs;
+        list<auto> values = EnvReferenceProof::useWith(env_proof, (map rv{$1}, names), list<auto> sub (list<auto> l) {
+            return l;
+        });
+        return rv + (map {$1: values[$#]}, names);
+    }
+
+    #! Returns the path of the connection's URL with the environment variable references in it replaced
+    /** For code that uses the directory of a file system connection itself: the connection keeps the text of the path
+        (see FilesystemConnection).  The rule is the one of getOptionsWithEnvValues(): the path is replaced only if the
+        host permitted it with allowEnvReferences() on this connection, which covers the path of a file system
+        connection only, and otherwise returned as it was given.
+
+        @note The result has values of the host's environment.  Do not return it to code that a sandbox governs, and do
+        not store it.
+
+        @return the path, if the URL has one; code that is restricted from external information gets <tt>"/"</tt> for a
+        file system connection, as from getInfo()
+
+        @throw ENV-SUBSTITUTION-ERROR a reference cannot be replaced; see substitute_env_vars()
+
+        @since %ConnectionProvider 3.42
+    */
+    final *string getPathWithEnvValues() {
+        if (self instanceof FilesystemConnection && !SandboxManager::callerMayReadExternalInfo()) {
+            return "/";
+        }
+        *string path = getBoundPath();
+        if (!path.val() || !env_proof || !env_proof.covers(path) || !mayGiveEnvValues()) {
+            return path;
+        }
+        return EnvReferenceProof::useWith(env_proof, (path,), string sub (list<auto> l) {
+            return normalize_dir(l[0]);
+        });
+    }
+
+    #! Returns @ref True if the code that called the module may get values of the host's environment for the connection
+    /** See getOptionsWithEnvValues(); only for texts that the host's permission covers
+    */
+    private:internal bool mayGiveEnvValues() {
+        # a class that sandboxed code declares could name other options in its scheme information
+        if (SandboxManager::isFromSandboxedProgram(self)) {
+            return False;
+        }
+        if (env_vars_allowed()) {
+            return True;
+        }
+        *hash<ImmediateCallerInfo> caller = SandboxManager::getImmediateCaller();
+        return caller && !caller.restricted;
+    }
+
+    #! Hands the host's permission for environment variable references on to a client that the calling code creates
+    /** For a method of a connection class that creates a client itself and not through get() or getAsync(); see
+        allowEnvReferences() and @ref Util::EnvReferenceProof::grant() "EnvReferenceProof::grant()"
+
+        @return an object to keep in a local variable until the client was created, or nothing if there is no
+        permission or the calling code is code that a sandbox governs
+
+        @since %ConnectionProvider 3.42
+    */
+    final private *EnvReferenceGrant grantEnvReferences() {
+        *hash<ImmediateCallerInfo> caller = env_proof ? SandboxManager::getImmediateCaller() : NOTHING;
+        return caller && !caller.restricted ? env_proof.grant() : NOTHING;
+    }
+
+    #! As grantEnvReferences(), for the connection classes of this module
+    /** The immediate caller of the module's own code is the code that called the module, so grantEnvReferences() gives
+        the module's own classes nothing when restricted code uses a connection that was lent to it.  The class of the
+        argument is not exported: no code of another module or Program can give it.
+
+        @param key proves that the calling code is the module's
+
+        @return an object to keep in a local variable until the client was created, or nothing if there is no
+        permission
+
+        @since %ConnectionProvider 3.42
+    */
+    final private *EnvReferenceGrant grantEnvReferencesInModule(ConnectionModuleKey key) {
+        return env_proof ? env_proof.grant() : NOTHING;
+    }
+
     #! Copies the connection: a copy that code restricted from the \c NETWORK domain makes has no creator proof
     /** The creator proof (see @ref creator_proof) is the proof of the code that created the connection: a copy that
         code that could not take a proof of its own makes (also of a connection that was lent to it) has none, so the
@@ -3488,10 +4131,17 @@ constructor(hash<auto> config) : RestConnection(config) {
         if (creator_proof && SandboxManager::isLentToRestricted(DOM_NETWORK)) {
             remove creator_proof;
         }
+        # the copy that copyWith() makes; the copy method of another base class can copy other connections before
+        bool private_copy = connection_copy.set && connection_copy.source === old;
+        # a copy that code makes that gets no environment variables itself has no permission to replace references; the
+        # private copy, which creates the clients of the connection for such code, keeps it
+        if (env_proof && !private_copy && !env_vars_allowed()) {
+            remove env_proof;
+            has_env_permission = False;
+        }
         # the copy keeps the forms of the sensitive values that it copied with its options, under a lock of its own
         redaction_cache_lock = new Mutex();
-        # the copy that copyWith() makes; the copy method of another base class can copy other connections before
-        if (connection_copy.set && connection_copy.source === old) {
+        if (private_copy) {
             code set = remove connection_copy.set;
             connection_copy.copy = self.uniqueHash();
             set(self);
@@ -3780,16 +4430,38 @@ constructor(hash<auto> config) : RestConnection(config) {
     }
 
     #! Returns options for each data provider subtype
-    /**
+    /** A size option has at most the limit that the connection's creator gave for it; see getClientLimits().  An option
+        that has a limit but neither a value nor a declared default is left out, as the limit could be higher than the
+        client's own default: if the client has no limit of its own without the option, the connection class adds it
+        with <tt>limitClientOptions(opts, True)</tt>
+
         @param subtype_options subtype option descriptions
         @param constructor_options any additional constructor options required by the data provider
     */
     private *hash<auto> getSubtypeOptions(*hash<string, hash<DataProviderOptionInfo>> subtype_options,
             *hash<auto> constructor_options) {
         *hash<auto> opts = getRealOptions();
-        return map {$1.key: $1.value},
+        *hash<auto> rv = map {$1.key: $1.value},
             (map {$1: constructor_options{$1} ?? opts{$1}}, keys subtype_options).pairIterator(),
             exists $1.value;
+        if (!creator_limits) {
+            return rv;
+        }
+        # the data provider's client has at most the limits of the connection's creator; an option that has no value and
+        # no declared default is left out, as the limit could be higher than the client's default (qore#10305)
+        hash<auto> limited = {};
+        limited += rv;
+        foreach string opt in (keys creator_limits) {
+            if (exists limited{opt}) {
+                limited{opt} = getLimitedValue(opt, limited{opt});
+            } else {
+                auto value = getLimitedDefault(opt, subtype_options{opt}.default_value);
+                if (exists value) {
+                    limited{opt} = value;
+                }
+            }
+        }
+        return limited;
     }
 
     #! performs the internal ping
@@ -4630,6 +5302,23 @@ scheme://user:pass@hostname:port/path
         return rv;
     }
 
+    #! Returns @ref True if the connection's clients replace the environment variable references in file locations
+    /** The options with @ref ConnectionProvider::ConnectionOptionInfo::keep_env_refs
+        "ConnectionOptionInfo::keep_env_refs" keep their text only in the connections of a class that returns
+        @ref True here; in all others, the references are replaced when the connection is created.  A class returns
+        @ref True if it gives these options only to code that replaces the references when it reads the file, such as
+        the clients of @ref httpclientiointro "HttpClientIo" and @ref restclientintro "RestClient", or to
+        @ref HttpConnection::getTlsFileOptions() "HttpConnection::getTlsFileOptions()" and
+        @ref getOptionsWithEnvValues().
+
+        @return @ref False "False"; the connection classes of %Qore's own modules return @ref True
+
+        @since %ConnectionProvider 3.42
+    */
+    private bool keepsEnvReferences() {
+        return False;
+    }
+
     #! performs options validation in the constructor
     /** @param options a hash with options from the constructor
         @param check_required check that all required options are set
@@ -4646,8 +5335,15 @@ scheme://user:pass@hostname:port/path
         @throw CONNECTION-OPTION-ERROR missing or invalid connection option
     */
     private hash<auto> validateOptions(hash<auto> options, bool check_required = True) {
-        hash<auto> rv = ConnectionSchemeCache::validateConnectionOptions(name, getConnectionSchemeInfo(), options,
-            check_required);
+        hash<ConnectionSchemeInfo> info = getConnectionSchemeInfo();
+        hash<auto> rv = ConnectionSchemeCache::validateConnectionOptions(name, info, options, check_required);
+        if (!keepsEnvReferences()) {
+            # the clients of this class use the options as they are
+            foreach string opt in (select keys rv, info.options{$1}.keep_env_refs && rv{$1}.typeCode() == NT_STRING
+                && rv{$1}.find("$") >= 0) {
+                rv{opt} = substitute_env_vars(rv{opt});
+            }
+        }
         if (exists rv.sensitive_headers) {
             try {
                 HttpClientIo::HttpClientConnectionManager::checkSensitiveHeaderNames(rv.sensitive_headers);
@@ -4705,6 +5401,10 @@ scheme://user:pass@hostname:port/path
         - url (required string): the connection URL
         - opts (optional hash): connection options
         - logger (optional LoggerInterface object): logger for the connection
+        - limits (optional hash): limits for the clients of the connection: names of size options of
+          @ref CreatorLimitOptions that the connection's scheme declares, each with a value in bytes greater than 0; the
+          clients use the lower of the option's value and the limit, whoever gives the option, and the options of the
+          connection are shown as given; see getClientLimits() (since %ConnectionProvider 3.43)
         @param attr optional connection attributes
         - monitor (optional bool): should the connection be monitored?
         - enabled (optional bool): is the connection enabled?
@@ -4739,6 +5439,12 @@ scheme://user:pass@hostname:port/path
                 "characters", mask_diagnostic_url(url));
         }
         urlh = parseUrl(self.url);
+        # the URL hash has the first part of a relative path as the host
+        string url_path = (urlh.host.typeCode() == NT_STRING ? urlh.host : "")
+            + (urlh.path.typeCode() == NT_STRING ? urlh.path : "");
+        if (has_env_reference(url_path)) {
+            created_path = url_path;
+        }
         # cleared by the base getSafeUrl(hash): a connection whose safe URL a reimplementation makes without it has its
         # own URL syntax (qore#9317)
         own_safe_url = True;
@@ -4764,12 +5470,29 @@ scheme://user:pass@hostname:port/path
         *hash<auto> given = getHash(config, "opts");
         opts = validateOptions(given ?? {});
         orig_opts = opts;
-        # the options in which environment variables were replaced, as they were written
+        # the limits are neither options nor shown as such (qore#10305)
+        creator_limits = checkLimits(config.limits);
+        # the options with references to environment variables, as they were written, and those in which they were
+        # replaced already with the values
+        *hash<string, hash<ConnectionOptionInfo>> infos;
         foreach hash<auto> i in (given.pairIterator()) {
-            if (i.value.typeCode() == NT_STRING && i.value.find("$") != -1 && opts{i.key}.typeCode() == NT_STRING
-                && opts{i.key} !== i.value) {
+            if (i.value.typeCode() != NT_STRING || i.value.find("$") == -1 || opts{i.key}.typeCode() != NT_STRING) {
+                continue;
+            }
+            if (opts{i.key} !== i.value) {
                 given_opts{i.key} = i.value;
                 used_opts{i.key} = opts{i.key};
+                continue;
+            }
+            infos = infos ?? getConnectionSchemeInfo().options;
+            if (infos{i.key}.keep_env_refs && has_env_reference(i.value)) {
+                given_opts{i.key} = i.value;
+            }
+        }
+
+        foreach string name in (keys ConnectionSchemeCache::FileLocationOptions) {
+            if (opts{name}.typeCode() == NT_STRING && has_env_reference(opts{name})) {
+                given_locations{name} = opts{name};
             }
         }
 
@@ -5043,6 +5766,8 @@ scheme://user:pass@hostname:port/path
         SandboxManager::restrictBorrowedMemberChanges(self);
         # the transient and internal members are the deserializing process's own, never the serialized data's
         self += members - TransientMembers;
+        # the limits are checked as when a connection is created (qore#10305)
+        creator_limits = checkLimits(members.creator_limits);
         # the target of the deserialized connection, which the deserializing code creates (qore#7327)
         creator_target = getLentTarget();
         # the parsed URL is made again from the URL, as when the connection is created, so that the url_hash of the
@@ -5106,7 +5831,8 @@ scheme://user:pass@hostname:port/path
     const TransientMembers = ("transient_info", "sandbox_check", "state_lock", "creator_restrictions",
         "creator_proof", "creator_program_id", "creator_target", "creator_may_load_classes",
         "creator_lent_restrictions", "own_safe_url", "creator_may_receive", "redaction_cache_lock", "redaction_cache",
-        "credential_redaction_cache", "read_ca_paths", "logger", "sandbox_access_app");
+        "credential_redaction_cache", "read_ca_paths", "logger", "sandbox_access_app",
+        "env_proof", "has_env_permission", "created_path");
 
     #! The functional domains that a connection's clients can use (see getConnectionDomainsImpl())
     const ConnectionDomains = (DOM_NETWORK, DOM_FILESYSTEM, DOM_DATABASE);

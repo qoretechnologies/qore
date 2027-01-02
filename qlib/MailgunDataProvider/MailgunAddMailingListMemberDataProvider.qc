@@ -124,9 +124,6 @@ public class MailgunAddMailingListMemberDataProvider inherits MailgunDataProvide
     #! Makes a request and returns the response
     private auto doRequestImpl(auto req, *hash<auto> request_options) {
         string list_address = req.list_address.value ?? req.list_address;
-        if (!list_address.val()) {
-            throw "MAILGUN-ERROR", "list_address is required";
-        }
 
         string address = req.address;
         if (!address.val()) {
@@ -144,17 +141,17 @@ public class MailgunAddMailingListMemberDataProvider inherits MailgunDataProvide
             body.vars = make_json(req.vars);
         }
         if (exists req.subscribed) {
-            body.subscribed = req.subscribed ? "yes" : "no";
+            body.subscribed = req.subscribed ? "true" : "false";
         }
         if (exists req.upsert) {
-            body.upsert = req.upsert ? "yes" : "no";
+            body.upsert = req.upsert ? "true" : "false";
         }
 
         @debug(log(LoggerLevel::DEBUG, "doRequestImpl: adding member to list %s with %d fields",
             list_address, body.size()));
 
-        string path = sprintf("%s/lists/%s/members", ApiV3, list_address);
-        hash<auto> response = doPostFormEncoded(path, body);
+        string path = sprintf("%s/lists/%s/members", ApiV3, addressSegment(list_address));
+        hash<auto> response = doPostMultipart(path, body, NOTHING);
 
         @debug(log(LoggerLevel::DEBUG, "doRequestImpl: response keys: %y", keys response));
 

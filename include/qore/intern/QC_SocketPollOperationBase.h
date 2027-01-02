@@ -84,6 +84,12 @@ DLLLOCAL void qore_socket_poll_op_release_claim_if_ended(SocketPollOperationBase
 DLLLOCAL QoreHashNode* qore_socket_poll_op_continue(SocketPollOperationBase* op, ExceptionSink* xsink,
         bool* rejected = nullptr, bool* terminal = nullptr);
 
+//! Makes a step of a poll operation for the Qore-language method continuePoll()
+/** As qore_socket_poll_op_continue(), but a refusal is reported only with its exception: if the method is called by
+    code that runs in the step of another operation, that step was not refused.
+*/
+DLLLOCAL QoreHashNode* qore_socket_poll_op_continue_from_code(SocketPollOperationBase* op, ExceptionSink* xsink);
+
 //! Aborts a poll operation at the boundary that every caller of abort() from outside the operation uses (the
 //! Qore-language abort(), the asynchronous I/O controller, a DelegatingPollOperation; qore#8311)
 /** For an operation that claims a socket, an abort and a step never overlap: an abort requested while a step runs is
@@ -193,6 +199,8 @@ enum class QoreDbgPollStepHoldPoint : int {
     Checked = 2,
     //! a step has ended and is about to make the abort that waited for it
     AbortDeferred = 3,
+    //! a step of a PollPipeline has been made, and the methods of the pipeline still give the state before it
+    PipelineStepped = 4,
 };
 
 //! holds the thread at @p point if a test armed it for @p op (DEBUG builds only)

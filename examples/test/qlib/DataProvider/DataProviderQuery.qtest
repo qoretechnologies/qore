@@ -176,6 +176,7 @@ class CountingRecordIterator inherits AbstractDataProviderRecordIterator {
 public class DataProviderQueryTest inherits QUnit::Test {
     constructor() : Test("DataProviderQueryTest", "1.0") {
         addTestCase("default provider unchanged and refused before read", \testDefaultProviderUnchanged());
+        addTestCase("query text uses the typed plan with bounded local groups", \testQueryText());
         addTestCase("delivery report end-to-end (where, group, having, order, limit, offset)", \testDeliveryReport());
         addTestCase("SQL three-valued logic (null, missing, exists, in, between, types)", \testThreeValuedLogic());
         addTestCase("exact decimal sum, 20-sig-digit half-up avg, float promotion, empty source", \testExactDecimalsAndEmpty());
@@ -186,6 +187,7 @@ public class DataProviderQueryTest inherits QUnit::Test {
         addTestCase("QoreGroupByProcessor legacy unchanged vs exact/null_groups mode", \testGroupByProcessorCompatibility());
         addTestCase("differential reference test (pushed vs forced-local vs independent reference)", \testDifferentialReference());
         addTestCase("review R2: NaN, NULL IN (), float vs exact, Min/Max max_bytes, operator/arity & text refusals", \testReviewR2Cases());
+        addTestCase("local arithmetic delegates to dp_* with numeric results preserved", \testLocalArithmeticNumericCompatibility());
         set_return_value(main());
     }
 
@@ -224,6 +226,41 @@ public class DataProviderQueryTest inherits QUnit::Test {
         list<hash<auto>> legacy = collect(prov.searchRecords({"id": 2}));
         assertEq(1, prov.read_calls);
         assertEq(({"id": 2, "name": "b"},), legacy);
+    }
+
+    testQueryText() {
+        InMemoryQueryProvider prov(({"g": "a", "n": 9}, {"g": "b", "n": 2}, {"g": "b", "n": 3},
+            {"n": 4}, {"g": NULL, "n": 1}));
+        string text = "where @n > 0 output @g, count() as n group by @g having @n > 1 "
+            "order by n desc, g limit 2 offset 0";
+        hash<DataProviderQueryOptions> opts = <DataProviderQueryOptions>{"allow_local": True,
+            "max_scan_records": 5};
+        assertFalse(prov.planDpqlQuery(text).executable);
+        hash<DataProviderQueryPlan> plan = prov.planDpqlQuery(text, opts);
+        assertTrue(plan.executable);
+        assertEq(10000, plan.execution_spec.query_opts.max_groups);
+        assertEq(67108864, plan.execution_spec.query_opts.max_bytes);
+        assertNothing(opts.max_groups);
+        assertNothing(prov.planQuery(plan.execution_spec.query, opts).execution_spec.query_opts.max_bytes);
+        assertNothing(prov.planDpqlQuery("output *", opts).execution_spec.query_opts.max_bytes);
+        assertEq(10000, prov.planDpqlQuery("output count() as n", opts).execution_spec.query_opts.max_groups);
+        assertEq(0, prov.read_calls);
+        list<hash<auto>> rows = collect(prov.searchDpqlQuery(text, opts));
+        assertEq(2, rows.size());
+        assertEq({"g": "b", "n": 2}, rows[0]);
+        assertEq(2, rows[1].n);
+        assertEq(collect(prov.searchQuery(plan.execution_spec.query, opts)), rows);
+        assertEq(({"a.b": 2},), collect(prov.searchDpqlQuery(
+            'output count() as "a.b" group by @g having @"a\.b" > 1 limit 1', opts)));
+        opts.max_groups = 0;
+        assertThrows("QUERY-LIMIT-EXCEEDED", sub () {
+            collect(prov.searchDpqlQuery(text, opts));
+        });
+        opts.max_groups = 3;
+        opts.max_bytes = 1;
+        assertThrows("QUERY-LIMIT-EXCEEDED", sub () {
+            collect(prov.searchDpqlQuery(text, opts));
+        });
     }
 
     testDeliveryReport() {
@@ -1090,5 +1127,118 @@ public class DataProviderQueryTest inherits QUnit::Test {
             )},
         }, opts));
         assertEq((1, 2, 3, 4), (map $1.id, r_not_nan_bet));
+
+        # S2: count_distinct stores seen sets in-place outside groups (O(N) without COW copying) and preserves limits
+        list<hash<DataProviderQueryOutput>> cd_specs = (
+            <DataProviderQueryOutput>{
+                "name": "uniq",
+                "expression": <DataProviderFieldReference>{"field": "k"},
+                "aggregate": DataProviderAggregate::CountDistinct,
+            },
+            <DataProviderQueryOutput>{
+                "name": "total",
+                "expression": <DataProviderFieldReference>{"field": "n"},
+                "aggregate": DataProviderAggregate::Sum,
+            },
+        );
+        DataProviderQueryAccumulator cd_acc(cd_specs, NOTHING, NOTHING, NOTHING);
+        for (int i = 0; i < 8000; ++i) {
+            cd_acc.addRecord({"k": "v" + string(i), "n": 1});
+        }
+        # Adding duplicates must not change distinct count or increase used_bytes
+        int bytes_after_8k = cd_acc.getUsedBytes();
+        for (int i = 0; i < 200; ++i) {
+            cd_acc.addRecord({"k": "v" + string(i), "n": 1});
+        }
+        assertEq(bytes_after_8k, cd_acc.getUsedBytes());
+        # Atomic rejection: non-numeric Sum on a record with a new CountDistinct key must not pollute distinct_seen
+        assertThrows("QUERY-TYPE-ERROR", sub () {
+            cd_acc.addRecord({"k": "should_not_be_stored", "n": "bad"});
+        });
+        assertEq(bytes_after_8k, cd_acc.getUsedBytes());
+        list<hash<auto>> cd_res = cd_acc.finish();
+        assertEq(1, cd_res.size());
+        assertEq(8000, cd_res[0].uniq);
+        assertEq(8200n, cd_res[0].total);
+
+        # S2: max_bytes enforced BEFORE storing new distinct key
+        DataProviderQueryAccumulator cd_lim((
+            <DataProviderQueryOutput>{
+                "name": "uniq",
+                "expression": <DataProviderFieldReference>{"field": "k"},
+                "aggregate": DataProviderAggregate::CountDistinct,
+            },
+        ), NOTHING, NOTHING, 300);
+        cd_lim.addRecord({"k": "a"});
+        int bytes_before_lim = cd_lim.getUsedBytes();
+        assertThrows("QUERY-LIMIT-EXCEEDED", sub () {
+            cd_lim.addRecord({"k": strmul("x", 500)});
+        });
+        assertEq(bytes_before_lim, cd_lim.getUsedBytes());
+        assertEq(1, cd_lim.finish()[0].uniq);
+
+        # L2: offset 1 with MAXINT limit must not overflow start + limit, and offset 1 with limit 0 must return ()
+        InMemoryQueryProvider lim_prov(({"id": 1}, {"id": 2}, {"id": 3}));
+        list<hash<auto>> r_max_lim = collect(lim_prov.searchQuery(<DataProviderQuery>{
+            "offset": 1,
+            "limit": 9223372036854775807,
+        }, opts));
+        assertEq((2, 3), (map $1.id, r_max_lim));
+
+        list<hash<auto>> r_zero_lim = collect(lim_prov.searchQuery(<DataProviderQuery>{
+            "offset": 1,
+            "limit": 0,
+        }, opts));
+        assertEq((), r_zero_lim);
+    }
+
+    private testLocalArithmeticNumericCompatibility() {
+        hash<DataProviderQueryOptions> opts = <DataProviderQueryOptions>{"allow_local": True, "max_scan_records": 100};
+        InMemoryQueryProvider prov((
+            {"id": 1, "i": 6, "j": 3, "f": 2.5, "n": 1.25n, "miss": NOTHING},
+        ));
+        list<hash<auto>> rows = collect(prov.searchQuery(<DataProviderQuery>{
+            "output": (
+                <DataProviderQueryOutput>{"name": "add_ii", "expression": <DataProviderExpression>{"exp": DP_OP_PLUS, "args": (<DataProviderFieldReference>{"field": "i"}, <DataProviderFieldReference>{"field": "j"})}},
+                <DataProviderQueryOutput>{"name": "sub_ii", "expression": <DataProviderExpression>{"exp": DP_OP_MINUS, "args": (<DataProviderFieldReference>{"field": "i"}, <DataProviderFieldReference>{"field": "j"})}},
+                <DataProviderQueryOutput>{"name": "mul_ii", "expression": <DataProviderExpression>{"exp": DP_OP_MULT, "args": (<DataProviderFieldReference>{"field": "i"}, <DataProviderFieldReference>{"field": "j"})}},
+                <DataProviderQueryOutput>{"name": "div_ii", "expression": <DataProviderExpression>{"exp": DP_OP_DIV, "args": (<DataProviderFieldReference>{"field": "i"}, <DataProviderFieldReference>{"field": "j"})}},
+                <DataProviderQueryOutput>{"name": "mul_if", "expression": <DataProviderExpression>{"exp": DP_OP_MULT, "args": (<DataProviderFieldReference>{"field": "j"}, <DataProviderFieldReference>{"field": "f"})}},
+                <DataProviderQueryOutput>{"name": "mul_in", "expression": <DataProviderExpression>{"exp": DP_OP_MULT, "args": (<DataProviderFieldReference>{"field": "j"}, <DataProviderFieldReference>{"field": "n"})}},
+                <DataProviderQueryOutput>{"name": "add_fn", "expression": <DataProviderExpression>{"exp": DP_OP_PLUS, "args": (<DataProviderFieldReference>{"field": "f"}, <DataProviderFieldReference>{"field": "n"})}},
+                <DataProviderQueryOutput>{"name": "mul_miss", "expression": <DataProviderExpression>{"exp": DP_OP_MULT, "args": (<DataProviderFieldReference>{"field": "i"}, <DataProviderFieldReference>{"field": "miss"})}},
+            ),
+        }, opts));
+        assertEq(1, rows.size());
+        assertEq(9, rows[0].add_ii);
+        assertEq("integer", rows[0].add_ii.type());
+        assertEq(3, rows[0].sub_ii);
+        assertEq("integer", rows[0].sub_ii.type());
+        assertEq(18, rows[0].mul_ii);
+        assertEq("integer", rows[0].mul_ii.type());
+        assertEq(2, rows[0].div_ii);
+        assertEq(7.5, rows[0].mul_if);
+        assertEq("float", rows[0].mul_if.type());
+        assertEq(3.75n, rows[0].mul_in);
+        assertEq("number", rows[0].mul_in.type());
+        assertEq(3.75n, rows[0].add_fn);
+        assertEq("number", rows[0].add_fn.type());
+        assertEq(NULL, rows[0].mul_miss);
+
+        # Text-number arithmetic via local query evaluator (#10484)
+        InMemoryQueryProvider txt_prov((
+            {"id": 1, "price": "2.25", "qty": 2},
+            {"id": 2, "price": " 2 ", "qty": 3},
+        ));
+        list<hash<auto>> txt_rows = collect(txt_prov.searchQuery(<DataProviderQuery>{
+            "output": (
+                <DataProviderQueryOutput>{"name": "id", "expression": <DataProviderFieldReference>{"field": "id"}},
+                <DataProviderQueryOutput>{"name": "total", "expression": <DataProviderExpression>{"exp": DP_OP_MULT, "args": (<DataProviderFieldReference>{"field": "price"}, <DataProviderFieldReference>{"field": "qty"})}},
+            ),
+        }, opts));
+        assertEq(4.5n, txt_rows[0].total);
+        assertEq("number", txt_rows[0].total.type());
+        assertEq(6, txt_rows[1].total);
+        assertEq("integer", txt_rows[1].total.type());
     }
 }

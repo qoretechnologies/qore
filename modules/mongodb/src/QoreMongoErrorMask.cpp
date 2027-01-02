@@ -978,6 +978,8 @@ bool QoreMongoErrorMask::checkUriHosts(const mongoc_uri_t* uri, QoreSandboxManag
         if (len) {
             // the denial is the URI's, with a fixed text: the policy's exception is not passed on
             ExceptionSink check_xsink;
+            // the caller of this function refuses the URI
+            QoreAccessProbe probe(check_xsink);
             bool allowed = policy.checkNetworkAccess(host->host, reinterpret_cast<const struct sockaddr*>(&addr),
                 len, QSEC_NET_TCP, &check_xsink);
             check_xsink.clear();
@@ -1025,7 +1027,8 @@ mongoc_uri_t* QoreMongoErrorMask::parseClientUri(const char* uri_string,
     // driver's log messages that no client's scope gives, of every client
     for (QoreSandboxManager* policy : policies) {
         if (policy && !checkUriHosts(uri.get(), *policy)) {
-            xsink->raiseException("NETWORK-ACCESS-DENIED", QORE_MONGO_DENIED_HOST);
+            QoreAccessDeciderHelper decider(*policy);
+            qore_raise_access_refusal(xsink, QoreAccessKind::Network, QORE_MONGO_DENIED_HOST);
             return nullptr;
         }
     }

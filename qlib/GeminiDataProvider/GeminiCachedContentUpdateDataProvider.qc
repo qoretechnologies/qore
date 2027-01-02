@@ -76,8 +76,10 @@ public class GeminiCachedContentUpdateDataProvider inherits GeminiDataProviderBa
         } else {
             throw "UPDATE-CACHED-CONTENT-ERROR", "missing 'cachedContent' option";
         }
-        if (name !~ /^cachedContents\//) {
-            name = "cachedContents/" + name;
+        name = "cachedContents/" + geminiResourceId("cachedContents", name);
+        *string mask = remove req.updateMask;
+        if (mask) {
+            name += "?updateMask=" + encode_url(mask, True);
         }
         return doRestCommand("PATCH", name, req).body;
     }

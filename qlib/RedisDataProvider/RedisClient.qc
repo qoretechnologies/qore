@@ -115,6 +115,12 @@ public class RedisClient inherits Qore::Serializable, Logger::LoggerWrapper {
         #! Maximum response size in bytes (0 = no limit)
         int max_response_size = DefaultMaxResponseSize;
 
+        #! The highest maximum response size in bytes (0 = any); it is only ever lowered (qore#10305)
+        int max_response_size_limit = 0;
+
+        #! Protects changes of the maximum response size and its limit
+        Mutex max_size_lock();
+
         #! Maximum nesting depth for RESP arrays (0 = no limit)
         int max_array_depth = DefaultMaxArrayDepth;
 
@@ -138,10 +144,12 @@ public class RedisClient inherits Qore::Serializable, Logger::LoggerWrapper {
         io_timeout = DefaultTimeout;
         tls = False;
         max_response_size = DefaultMaxResponseSize;
+        max_response_size_limit = 0;
+        max_size_lock = new Mutex();
         max_array_depth = DefaultMaxArrayDepth;
         max_array_elements = DefaultMaxArrayElements;
         # the socket and the connection state are not data, and the logger of the parent class is not this class's
-        self += members - ("sock", "connected", "logger");
+        self += members - ("sock", "connected", "logger", "max_size_lock");
         # a deserialized client is not connected
         connected = False;
     }
@@ -253,8 +261,55 @@ public class RedisClient inherits Qore::Serializable, Logger::LoggerWrapper {
     }
 
     #! Sets the maximum response size in bytes (0 = no limit)
+    /** A higher value than the limit of the client, or 0, sets the limit if there is one (see
+        @ref limitMaxResponseSize())
+    */
     setMaxResponseSize(int max_size) {
-        max_response_size = checkLimitOption(max_size, "max_response_size");
+        checkLimitOption(max_size, "max_response_size");
+        AutoLock al(max_size_lock);
+        max_response_size = getLimitedResponseSize(max_size);
+    }
+
+    #! Lowers the highest maximum response size that the client can have
+    /** After this call, setMaxResponseSize() with a higher value, or with 0 (no limit), sets the limit given here; a
+        maximum response size that is higher now, or not set, is lowered at once.  A limit is only ever lowered: a call
+        with a higher value than the current limit changes nothing, and there is no way to raise or remove a limit.
+
+        The code that made a client can use this to keep its bound when it gives the client to other code.  Every code
+        that has the client can lower the limit, for all users of the client.
+
+        @param limit the limit in bytes, which must be positive
+
+        @throw REDIS-OPTION-ERROR \a limit is not positive
+
+        @see @ref getMaxResponseSizeLimit()
+
+        @since RedisDataProvider 1.7
+    */
+    limitMaxResponseSize(int limit) {
+        if (limit <= 0) {
+            throw "REDIS-OPTION-ERROR", sprintf("the limit of the maximum response size must be positive; got %d",
+                limit);
+        }
+        AutoLock al(max_size_lock);
+        if (!max_response_size_limit || limit < max_response_size_limit) {
+            max_response_size_limit = limit;
+        }
+        max_response_size = getLimitedResponseSize(max_response_size);
+    }
+
+    #! Returns the highest maximum response size that the client can have; 0 means any
+    /** @since RedisDataProvider 1.7
+    */
+    int getMaxResponseSizeLimit() {
+        return max_response_size_limit;
+    }
+
+    #! Returns the given maximum response size, lowered to the limit of the client if there is one
+    private:internal int getLimitedResponseSize(int max_size) {
+        return max_response_size_limit && (!max_size || max_size > max_response_size_limit)
+            ? max_response_size_limit
+            : max_size;
     }
 
     #! Returns the maximum RESP array nesting depth (0 = no limit)
@@ -844,7 +899,9 @@ public class RedisClient inherits Qore::Serializable, Logger::LoggerWrapper {
     #! Reads a line from the socket (terminated by CRLF)
     private string readLine(timeout recv_timeout, RedisResponseState state) {
         string line = "";
-        int limit = max_response_size > 0 ? max_response_size - state.bytes : -1;
+        # the maximum can be lowered while a response is read
+        int max_size = max_response_size;
+        int limit = max_size > 0 ? max(max_size - state.bytes, 0) : -1;
         while (True) {
             string byte = sock.recv(1, recv_timeout);
             if (!byte.val()) {
@@ -860,7 +917,7 @@ public class RedisClient inherits Qore::Serializable, Logger::LoggerWrapper {
             }
             if (limit >= 0 && line.size() >= limit) {
                 throw "REDIS-RESPONSE-TOO-LARGE", sprintf("Redis response exceeds maximum response size of %d bytes "
-                    "(max_response_size)", max_response_size);
+                    "(max_response_size)", max_size);
             }
             line += byte;
         }
@@ -877,10 +934,12 @@ public class RedisClient inherits Qore::Serializable, Logger::LoggerWrapper {
             return NOTHING;
         }
         # Check the stated length before allocating or reading from the socket
-        if (max_response_size > 0) {
-            if (length > max_response_size || state.bytes > max_response_size - length) {
+        # the maximum can be lowered while a response is read
+        int max_size = max_response_size;
+        if (max_size > 0) {
+            if (length > max_size || state.bytes > max_size - length) {
                 throw "REDIS-RESPONSE-TOO-LARGE", sprintf("Redis bulk string of %d bytes exceeds maximum response size "
-                    "of %d bytes (max_response_size)", length, max_response_size);
+                    "of %d bytes (max_response_size)", length, max_size);
             }
             state.bytes += length;
         }

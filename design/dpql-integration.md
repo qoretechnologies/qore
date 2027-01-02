@@ -8,6 +8,53 @@ For the end-user syntax reference (fields, operators, values, template reference
 [DPQL Syntax Reference](dpql-syntax.md). For the high-level session architecture and action
 patterns, see [Action-Based Session Services](action-session-services.md).
 
+## Single-provider queries
+
+`DataProvider::parseDpqlQuery(text)` returns a `DataProviderQuery`.
+Use `serializeDpqlQuery(query)` for the inverse. For editors use
+`parseDpqlQueryWithInfo`, `validateDpqlQuery`, `getDpqlQueryTokens`,
+`getDpqlQueryCompletions` and `getDpqlQuerySignatureHelp`. The condition API
+continues to parse expressions.
+
+```qore
+string text = "output @supplier, count() as n group by @supplier order by n desc";
+hash<DataProviderQueryOptions> opts = <DataProviderQueryOptions>{
+    "allow_local": True, "max_scan_records": 50000,
+};
+hash<DataProviderQueryPlan> plan = provider.planDpqlQuery(text, opts);
+if (plan.executable) {
+    AbstractDataProviderRecordIterator rows = provider.searchDpqlQuery(text, opts);
+    while (rows.next()) {
+        printf("%y\n", rows.getValue());
+    }
+}
+```
+
+Both methods take provider search options as the third argument. Planning checks read
+access and may request metadata. It reads no records. A source must declare complete
+results. Local work needs explicit permission and a scan limit. Text queries with
+groups or aggregates default to 10,000 groups (`max_groups`) and 64 MiB of estimated
+state (`max_bytes`). Explicit limits including zero take precedence. Exceeding a limit
+raises `QUERY-LIMIT-EXCEEDED` with the option name and value. The structured methods
+`planQuery` and `searchQuery` keep both limits optional.
+
+For `dpql-parse`, `dpql-validate`, `dpql-format`, `dpql-serialize`, `dpql-get-tokens`,
+`dpql-get-completions` and `dpql-get-signature-help`, pass `kind: "query"`.
+The default is `"condition"`. Parse returns `query` in place of `expression` and
+serialize accepts that same member. `dpql-eval` handles expressions only.
+After `dpql-set-context`, `dpql-plan` accepts `text`, optional `query_options` and
+provider `options`. It returns `executable`, `steps`, `problems` and `warnings`.
+
+On WebSocket connections, first check for `"query"` in the session's `features`.
+Older servers may interpret a query as a condition. Send the kind on each request.
+For example, send `{"type":"parse","kind":"query","text":"output *"}`. The
+`plan` message spells the execution options `queryOptions`. See the
+[AsyncAPI schema](../qlib/DpqlWebSocket/DpqlApi.asyncapi.yaml).
+
+For the command line use `qdp --dpql-query "$provider" search 'output @name limit 5'`.
+Use `--query-options` to supply a hash of execution options. Put slicing in the query.
+The `--dpql` option still selects a condition.
+
 ## Overview
 
 DPQL integration is organized into three tiers of increasing complexity:

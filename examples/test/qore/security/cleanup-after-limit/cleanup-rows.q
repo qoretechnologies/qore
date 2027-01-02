@@ -281,6 +281,14 @@ class Row {
         return !entered && !notes.size();
     }
 
+    #! makes the next call a new one, after a call that tested nothing (see isUntested())
+    /** What the code of that call held must have been released before: its notes are dropped
+    */
+    again() {
+        entered = False;
+        notes.clear();
+    }
+
     #! the limits that the exception of the call names
     string reported() {
         return limits ? limits.join(" ") : "no limit";
@@ -990,11 +998,20 @@ add("the time of the inner sandbox's limit ends, that of the outer one's does no
 sub add_started(string form) {
     add("a " + form + " that the cleanup starts has no time of its own", string sub (Row r) {
         r.setLimit("wall");
-        Counter c(1);
+        bool started = False;
+        # the task has ended; one that is refused before its first statement, as its thread ran too late on a busy
+        # machine, has no exit block that says so: its end is noted where its exception arrives
+        Queue over();
         ThreadPool pool(2);
         on_exit { pool.stop(); pool.stopWait(); }
+        pool.setTaskErrorCallback(bool sub (code task, auto data, hash<ExceptionInfo> ex) {
+            over.push(True);
+            # an exception of a task that ran is reported, and the test fails
+            return !started && ex.err == "SANDBOX-TIMEOUT";
+        });
         code work = sub () {
-            on_exit c.dec();
+            on_exit over.push(True);
+            started = True;
             try {
                 while (True) {}
             } catch (hash<ExceptionInfo> ex) {}
@@ -1003,11 +1020,12 @@ sub add_started(string form) {
             Holder h(sub () {
                 try {
                     if (form == "thread") {
-                        background work();
+                        # its start takes the first calls of the thread: one that was started runs its first statement
+                        thread_join(background work());
                     } else {
                         pool.submit(work);
+                        over.get();
                     }
-                    c.waitForZero();
                 } catch (hash<ExceptionInfo> ex) {
                     # a thread that cannot be started any more is right, too
                 }
@@ -1160,12 +1178,22 @@ add("interrupt: the sandbox's own exit block gets nothing", string sub (Row r) {
 });
 
 # what the cleanups of Qore's own modules do: a loop with work, a wait, a lock and the wait for the end of a thread
-sub add_work(string kind, string name, code<auto(Row)> prepare, int held = 0) {
+/** With \a enters, the code of the call says when it has the object whose cleanup is tested (Row::enter()): a call
+    whose limit ran out before is made again with an object of its own; the row fails if this happens each time
+*/
+sub add_work(string kind, string name, code<auto(Row)> prepare, int held = 0, bool enters = False) {
     add(kind + ": " + name, string sub (Row r) {
         r.setLimit(kind);
         # what is needed is made before the call, so that the limit does not govern it
-        code c = prepare(r);
+        *code c = prepare(r);
         string err = kind == "interrupt" ? interrupt(r, c, held) : r.call(c, held);
+        for (int calls = 1; enters && r.isUntested() && calls < 10; ++calls) {
+            # the object that the call did not take goes with its code
+            remove c;
+            r.again();
+            c = prepare(r);
+            err = kind == "interrupt" ? interrupt(r, c, held) : r.call(c, held);
+        }
         return sprintf("%s; %s; %s", err, r.left(), r.took(0, 4000));
     });
 }
@@ -1223,15 +1251,17 @@ foreach string kind in ("wall", "cpu", "interrupt") {
         owner.push(new ThreadOwner(r, 300));
         return sub () {
             ThreadOwner o = owner.get();
+            r.enter();
             r.exceed(kind);
         };
-    });
+    }, 0, True);
     add_work(kind, "a destructor that waits for a thread of the call", code sub (Row r) {
         return sub () {
             ThreadOwner o(r, 0);
+            r.enter();
             r.exceed(kind);
         };
-    });
+    }, 0, True);
 }
 
 # the time is over where the stack is used up as well: the destructors run with what they have beyond both limits

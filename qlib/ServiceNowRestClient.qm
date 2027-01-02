@@ -223,8 +223,8 @@ ServiceNowRestClient rest({
             well. Example:
             @code{.py}
 # add new HTTP methods for WebDAV. Both of them require body posting to the server
-{"additional_methods": {"PROPFIND": True, "MKCOL": True}}
-            @endcode
+hash<auto> options = {"additional_methods": {"PROPFIND": True, "MKCOL": True}};
+@endcode
         - \c api: the API version for ServiceNow
         - \c oauth2_client_id: (required) the OAuth2 client ID
         - \c oauth2_client_secret: (required) the OAuth2 client secret

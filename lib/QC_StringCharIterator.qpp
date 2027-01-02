@@ -291,6 +291,17 @@ StringCharIterator::copy() {
 //! Advances to the next codepoint; returns True if a codepoint is available, False at end.
 /** @throw ITERATOR-THREAD-ERROR if called from another thread
     @throw INVALID-ENCODING if the source string contains malformed bytes
+
+    @par Example
+    @code{.py}
+StringCharIterator it("aπ");
+int count = 0;
+while (it.next()) {
+    ++count;
+}
+printf("%d\n", count);
+# Prints 2
+    @endcode
  */
 bool StringCharIterator::next() {
     if (i->check(xsink))
@@ -301,6 +312,15 @@ bool StringCharIterator::next() {
 //! Returns the current codepoint as an integer.
 /** @throw INVALID-ITERATOR the iterator is not pointing at a valid element
     @throw ITERATOR-THREAD-ERROR if called from another thread
+
+    @par Example
+    @code{.py}
+StringCharIterator it("π");
+if (it.next()) {
+    printf("%d\n", it.getValue());
+}
+# Prints 960
+    @endcode
  */
 int StringCharIterator::getValue() [flags=RET_VALUE_ONLY] {
     if (i->check(xsink))
@@ -310,6 +330,17 @@ int StringCharIterator::getValue() [flags=RET_VALUE_ONLY] {
 
 //! Returns True if the iterator is currently pointing at a valid codepoint.
 /** @return True if a codepoint is available via getValue(), False otherwise.
+
+    @par Example
+    @code{.py}
+StringCharIterator it("x");
+it.next();
+it.next();
+if (!it.valid()) {
+    printf("exhausted\n");
+}
+# Prints exhausted
+    @endcode
  */
 bool StringCharIterator::valid() [flags=CONSTANT] {
     return i->valid();
@@ -360,6 +391,17 @@ StringIterator::copy() {
 //! Advances to the next character; returns True if a character is available, False at end.
 /** @throw ITERATOR-THREAD-ERROR if called from another thread
     @throw INVALID-ENCODING if the source string contains malformed bytes
+
+    @par Example
+    @code{.py}
+StringIterator it("aπ");
+int count = 0;
+while (it.next()) {
+    ++count;
+}
+printf("%d\n", count);
+# Prints 2
+    @endcode
  */
 bool StringIterator::next() {
     if (i->check(xsink))
@@ -370,6 +412,15 @@ bool StringIterator::next() {
 //! Returns the current character.
 /** @throw INVALID-ITERATOR the iterator is not pointing at a valid element
     @throw ITERATOR-THREAD-ERROR if called from another thread
+
+    @par Example
+    @code{.py}
+StringIterator it("é");
+if (it.next()) {
+    printf("%s\n", it.getValue());
+}
+# Prints é
+    @endcode
  */
 char StringIterator::getValue() [flags=RET_VALUE_ONLY] {
     if (i->check(xsink))
@@ -379,6 +430,17 @@ char StringIterator::getValue() [flags=RET_VALUE_ONLY] {
 
 //! Returns True if the iterator is currently pointing at a valid character.
 /** @return True if a character is available via getValue(), False otherwise.
+
+    @par Example
+    @code{.py}
+StringIterator it("x");
+it.next();
+it.next();
+if (!it.valid()) {
+    printf("exhausted\n");
+}
+# Prints exhausted
+    @endcode
  */
 bool StringIterator::valid() [flags=CONSTANT] {
     return i->valid();

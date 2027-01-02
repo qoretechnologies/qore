@@ -28,6 +28,8 @@ public class Hl7v2CharactersTest inherits QUnit::Test {
     }
 
     constructor() : Test("Hl7v2CharactersTest", "1.0") {
+        addTestCase("raw segments and field boundaries", \fieldBoundaryTest());
+        addTestCase("changing the active delimiters", \delimiterChangeTest());
         addTestCase("parsing multi-byte characters", \parseTest());
         addTestCase("escape and unescape", \escapeTest());
         addTestCase("unterminated escape sequences", \unterminatedEscapeTest());
@@ -39,6 +41,52 @@ public class Hl7v2CharactersTest inherits QUnit::Test {
         addTestCase("large message", \largeTest());
         addTestCase("schema directory path", \schemaDirTest());
         set_return_value(main());
+    }
+
+    private fieldBoundaryTest() {
+        Hl7v2Base reader();
+        string note = "NTE|1||" + strmul("é😀", 2048);
+        string data = "\rPID|1|José\r\n\n" + note;
+        list<string> segments = reader.splitMessageSegments(data);
+        assertEq(NT_LIST, segments.typeCode());
+        assertEq(("PID|1|José", note), segments);
+        assertEq((), reader.splitMessageSegments(""));
+        assertEq((), reader.splitMessageSegments("\r\n\r"));
+        hash<Hl7v2MessageInfo> msg = reader.parseMessage(data);
+        string formatted = reader.formatMessage(msg);
+        assertEq(NT_STRING, formatted.typeCode());
+        assertEq("PID|1|José\r" + note + "\r", formatted);
+        assertEq("José", reader.getField(msg.segments[0], 2).raw);
+        assertNothing(reader.getField(msg.segments[0], 3));
+        foreach int n in (-1, 0) {
+            assertThrows("HL7V2-ADDRESS-ERROR", \reader.getField(), (msg.segments[0], n));
+        }
+
+        hash<Hl7v2Field> field = reader.parseField("α&β^^γ~x\\S\\y^");
+        assertEq(NT_HASH, field.typeCode());
+        assertEq((("α", "β"), "", "γ"), field.repetitions[0]);
+        assertEq(("x^y", ""), field.repetitions[1]);
+        assertEq(("",), reader.parseField("").repetitions[0]);
+        assertNothing(Hl7v2Base::validateSegmentTag("Z99"));
+        foreach string tag in ("", "PI", "pid", "É01", "PIDX", "A-1") {
+            assertThrows("HL7V2-PARSE-ERROR", \Hl7v2Base::validateSegmentTag(), (tag,));
+        }
+    }
+
+    private delimiterChangeTest() {
+        Hl7v2Delimiters d();
+        assertNothing(d.parseMshSegment("MSH§¤¦¬µ§Hôpital"));
+        assertEq("§", d.getFieldSeparator());
+        assertEq("¤¦¬µ", d.getEncodingCharacters());
+        foreach string ch in ("§", "¤", "¦", "¬", "µ") {
+            assertTrue(d.isDelimiterCharacter(ch));
+        }
+        foreach string ch in ("", "|", "§¤", "😀") {
+            assertFalse(d.isDelimiterCharacter(ch));
+        }
+        foreach string bad in ("", "MSH§¤¦¬", "PID§¤¦¬µ") {
+            assertThrows("HL7V2-DELIMITER-ERROR", \d.parseMshSegment(), (bad,));
+        }
     }
 
     private parseTest() {

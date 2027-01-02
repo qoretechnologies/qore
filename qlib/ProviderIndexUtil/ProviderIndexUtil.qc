@@ -104,7 +104,7 @@ const MetadataCacheTypeGraphVersion = 10;
     only by earlier versions, or are internal to the module
 */
 const ActionSummaryExcludedKeys = ("options", "data_provider_info", "output_type", "get_output_type",
-    "get_dynamic_options", IndexedTypeTableKey);
+    "get_options", "get_dynamic_options", IndexedTypeTableKey);
 
 #! The key of a restored chunk's action that holds the chunk's type description tables until the action is restored
 /** The key is removed when the action is restored, so it is never visible outside of the module
@@ -2129,7 +2129,7 @@ if (!info && !ProviderIndexUtil::hasIndexedFactoryInfo()) {
 
         @par Example:
         @code{.py}
-foreach hash<ProviderIndexFailureInfo> failure in (ProviderIndexUtil::getIndexedFailures()) {
+foreach *hash<ProviderIndexFailureInfo> failure in (ProviderIndexUtil::getIndexedFailures()) {
     printf("%s%s is unavailable: %s: %s\n", failure.app, failure.action ? "/" + failure.action : "",
         failure.error, failure.description);
 }
@@ -5963,6 +5963,11 @@ qore -l ProviderIndexUtil -e 'ProviderIndexUtil::dumpIndexYaml(NOTHING, NOTHING,
     */
     static private:internal hash<auto> getIndexedAction(hash<auto> action, hash<MetadataDeserializeContext> ctx,
             *bool indexed, *hash<auto> cached_options) {
+        # the action would be indexed as one without options
+        if (action.get_options) {
+            throw "PROVIDER-INDEX-ERROR", sprintf("the options of action %y of app %y have not been built; get the "
+                "action with DataProviderActionCatalog::getAppAction()", action.action, action.app);
+        }
         # the type description tables of the action's chunk, if it stores its type descriptions in tables; a
         # registered action is a typed hash without this key
         *IndexedTypeTable types = action.hasKey(IndexedTypeTableKey) ? action{IndexedTypeTableKey} : NOTHING;

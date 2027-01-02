@@ -46,7 +46,7 @@ module Schema {
     # EMBEDDED_LOGIC: the Program that the module creates to run the script of a migration step (MigrationExecutor);
     # never a Program, Expression or ProgramControl that a caller gives (the proxy check of qore#9125 guards that)
     domains = "EMBEDDED_LOGIC,DATABASE";
-    version = "1.20.1";
+    version = "1.20.2";
     desc = "user module for working with SQL schemas";
     author = "David Nichols <david@qore.org>";
     url = "http://qore.org";
@@ -106,14 +106,13 @@ module Schema {
 
     @par Example: Creating a schema from a .ysm file
     @code{.py}
-    %modern
-    %requires Schema
+%requires Schema
 
-    Datasource ds("pgsql:user/pass@host/db");
-    on_exit ds.commit();
+AbstractDatasource ds;
+on_exit ds.commit();
 
-    DataSchema schema(ds, "my_schema.ysm");
-    schema.align(True, 1);  # force=True, verbose=1
+DataSchema schema(ds, "my_schema.ysm");
+schema.align(True, 1);  # force=True, verbose=1
     @endcode
 
     @par Example: Using the qschema CLI tool
@@ -1161,6 +1160,9 @@ error: UNKNOWN-KEY at tables.customers.sequence_columns: table "customers": unkn
 */
 /** @page schema_relnotes Schema Module Release History
 
+    @section schema_v1_20_2 Schema Module v1.20.2
+    - @ref Schema::MigrationExecutor::getActionResults() "MigrationExecutor::getActionResults()" returns an empty list
+      before the first report
 
     @section schema_v1_20_1 Schema Module v1.20.1
     - the error for a populate expression that is too large names the limit that it breaks (see @ref dpql_levels and

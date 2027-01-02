@@ -170,7 +170,7 @@ hash<auto> result = coll.updateOne(
 printf("Modified: %d\n", result.modifiedCount);
 
 # With upsert
-hash<auto> result = coll.updateOne(
+result = coll.updateOne(
     {"name": "test"},
     {"$set": {"value": 1}},
     {"upsert": True}
@@ -201,7 +201,7 @@ hash<auto> result = coll.updateMany(
 printf("Modified %d documents\n", result.modifiedCount);
 
 # With upsert
-hash<auto> result = coll.updateMany(
+result = coll.updateMany(
     {"category": "new"},
     {"$set": {"reviewed": True}},
     {"upsert": True}
@@ -229,7 +229,7 @@ hash<auto> result = coll.replaceOne(
 printf("Replaced: %d\n", result.modifiedCount);
 
 # With upsert
-hash<auto> result = coll.replaceOne(
+result = coll.replaceOne(
     {"name": "test"},
     {"name": "test", "value": 1, "created": now()},
     {"upsert": True}

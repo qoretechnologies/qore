@@ -13,6 +13,7 @@
 
 public class TerminalColorTest inherits QUnit::Test {
     constructor() : Test("TerminalColorTest", "1.0") {
+        addTestCase("ANSI styles and nested value formatting", \styleTest());
         addTestCase("terminal detection", \terminalTest());
         addTestCase("NO_COLOR", \noColorTest());
         set_return_value(main());
@@ -54,5 +55,38 @@ public class TerminalColorTest inherits QUnit::Test {
         assertFalse(TerminalColor::isColorDisabled());
         setenv("NO_COLOR", "1");
         assertTrue(TerminalColor::isColorDisabled());
+    }
+
+    styleTest() {
+        TerminalColor color(False);
+        assertEq("{\n  items: [\n    -3,\n    \"猫\",\n    False\n  ]\n}",
+            color.formatValue({"items": (-3, "猫", False)}));
+        assertEq("{}", color.formatValue({}));
+        assertEq("[]", color.formatValue(()));
+        assertEq("NOTHING", color.formatValue(NOTHING));
+        assertEq("<binary: 3 bytes>", color.formatValue(<007fff>));
+
+        color.enabled = True;
+        foreach string text in (("", "-3", "é猫", strmul("x", 4096))) {
+            string tail = text + "\033[0m";
+            assertEq("\033[4m" + tail, color.apply("\033[4m", text));
+            assertEq("\033[32m" + tail, color.green(text));
+            assertEq("\033[33m" + tail, color.yellow(text));
+            assertEq("\033[34m" + tail, color.blue(text));
+            assertEq("\033[35m" + tail, color.magenta(text));
+            assertEq("\033[36m" + tail, color.cyan(text));
+            assertEq("\033[37m" + tail, color.white(text));
+            assertEq("\033[91m\033[1m" + tail, color.error(text));
+            assertEq("\033[92m" + tail, color.success(text));
+            assertEq("\033[93m" + tail, color.warning(text));
+            assertEq("\033[96m" + tail, color.info(text));
+            assertEq("\033[32m" + tail, color.value(text));
+            assertEq("\033[94m" + tail, color.number(text));
+            assertEq("\033[33m" + tail, color.str(text));
+            assertEq("\033[2m" + tail, color.dim(text));
+            assertEq("\033[1m" + tail, color.bold(text));
+        }
+        assertEq("\033[94m-42\033[0m", color.formatValue(-42));
+        assertEq("\033[33m\"猫\"\033[0m", color.formatValue("猫"));
     }
 }

@@ -181,6 +181,8 @@ public string sub a2aTranslateMethodToV03(string method) {
 #! Detect A2A protocol version from a JSON-RPC method name
 /** Checks if the method name is a known v1.0 method (e.g., \c "SendMessage", \c "GetTask").
     Unknown methods default to v0.3.
+    @param method the JSON-RPC method name to look up
+
     @return \c "1.0" if the method is a known v1.0 method name, \c "0.3" otherwise
 */
 public string sub a2aDetectVersionFromMethod(string method) {

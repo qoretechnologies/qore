@@ -137,6 +137,10 @@ public class DbTablesDataProvider inherits DbDataProviderBase {
                 return;
             }
         } catch (hash<ExceptionInfo> ex) {
+            # the end of the work of the thread says nothing about the child
+            if (ex.err.typeCode() == NT_STRING && AbstractDataProviderType::isCheckEnded(ex.err)) {
+                rethrow;
+            }
             rethrow "CHILD-PROVIDER-ERROR", sprintf("table %y cannot be acquired from %y: %s: %s", name, getName(),
                 ex.err, ex.desc), ex.arg;
         }

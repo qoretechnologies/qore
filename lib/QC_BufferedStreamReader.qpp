@@ -31,6 +31,7 @@
 #include "qore/Qore.h"
 #include "qore/InputStream.h"
 #include "qore/intern/BufferedStreamReader.h"
+#include "qore/intern/QoreSandboxMemory.h"
 #include "qore/intern/QoreObjectIntern.h"
 #include "qore/intern/QoreClassIntern.h"
 
@@ -81,7 +82,12 @@ BufferedStreamReader::constructor(Qore::InputStream[InputStream] input_stream, *
    if (q_get_encoding_errors(encoding_errors, ee, xsink)) {
       return;
    }
-   SimpleRefHolder<BufferedStreamReader> reader(new BufferedStreamReader(xsink, input_stream.release(),
+   SimpleRefHolder<InputStream> is_holder(input_stream.release());
+   if (buffer_size > 0
+         && qore_sb_check_large_alloc(static_cast<size_t>(buffer_size), xsink, "BufferedStreamReader buffer")) {
+      return;
+   }
+   SimpleRefHolder<BufferedStreamReader> reader(new BufferedStreamReader(xsink, is_holder.release(),
        encoding ? QEM.findCreate(encoding) : QCS_DEFAULT, buffer_size, ee));
    if (*xsink)
       return;

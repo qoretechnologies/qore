@@ -1,0 +1,49 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+#
+# Copyright 2026 Qore Technologies, s.r.o.
+
+%modern
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+%requires AsyncApi
+
+%exec-class AsyncApiEmptyListsTest
+
+class AsyncApiEmptyListsTest inherits QUnit::Test {
+    private {
+        const Doc = "asyncapi: 3.0.0\ninfo: {title: Orders, version: '1'}\nchannels: {}\n";
+    }
+
+    constructor() : Test("AsyncAPI collection names", "1.0", \ARGV) {
+        addTestCase("empty channels", \channelsTest());
+        addTestCase("omitted operations", \omittedTest());
+        addTestCase("empty operations", \operationsTest());
+        addTestCase("populated collections", \populatedTest());
+        set_return_value(main());
+    }
+
+    channelsTest() {
+        assertEq((), AsyncApi3Loader::fromString(Doc).getChannelNames());
+    }
+
+    omittedTest() {
+        assertEq((), AsyncApi3Loader::fromString(Doc).getOperationIds());
+    }
+
+    operationsTest() {
+        assertEq((), AsyncApi3Loader::fromString(Doc + "operations: {}\n").getOperationIds());
+    }
+
+    populatedTest() {
+        AsyncApi3Schema api("", {
+            "asyncapi": "3.0.0",
+            "info": {"title": "Orders", "version": "1"},
+            "channels": {"orders": {"address": "/orders"}},
+            "operations": {"publish": {"action": "send", "channel": {"$ref": "#/channels/orders"}}},
+        });
+        assertEq(("orders",), api.getChannelNames());
+        assertEq(("publish",), api.getOperationIds());
+    }
+}

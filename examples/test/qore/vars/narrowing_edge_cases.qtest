@@ -10,42 +10,42 @@ string sub auto_variant(string x) { return "string"; }
 int passed = 0;
 int failed = 0;
 
-# Test 1: Assignment in only one branch - should NOT retain parse-time narrowing after if/else
-# After if/else with different types in branches, the parse-time type should be auto (un-narrowed)
-# Runtime overload dispatch will select based on the actual runtime value, which is correct
-{
+# Test 1: Only one branch assigns a Mutex
+foreach bool use_mutex in (True, False) {
     auto x;
-    if (rand() > 0.5) {
+    if (use_mutex) {
         Mutex m();
-        x = m;  # narrowed to Mutex in this branch only
+        x = m;
     } else {
-        x = NOTHING;  # explicitly set to NOTHING in other branch
+        x = NOTHING;
     }
-    # After if/else, x's parse-time type should be auto (un-narrowed)
-    # Runtime overload dispatch is based on the actual value, so result depends on rand()
-    # Both "auto" (x=NOTHING) and "mutex" (x=Mutex) are correct
     string result = auto_variant(x);
-    if (result == "auto" || result == "mutex") {
+    string expected = use_mutex ? "mutex" : "auto";
+    if (result == expected) {
         ++passed;
     } else {
-        printf("FAIL: x in conditional with only one assignment incorrectly selected %s\n", result);
+        printf("FAIL: Mutex or NOTHING assignment selected %s, expected %s\n", result, expected);
         ++failed;
     }
 }
 
-# Test 2: Assignment in both branches but with different types
-{
+# Test 2: Both branches assign values with exact overloads
+foreach bool use_mutex in (True, False) {
     auto x;
-    if (rand() > 0.5) {
+    if (use_mutex) {
         Mutex m();
         x = m;
     } else {
         x = "string";
     }
-    # After if/else, x should be narrowed to union of Mutex | string?
-    # Or should it fall back to auto since the narrowed types conflict?
     string result = auto_variant(x);
-    ++passed;
+    string expected = use_mutex ? "mutex" : "string";
+    if (result == expected) {
+        ++passed;
+    } else {
+        printf("FAIL: Mutex or string assignment selected %s, expected %s\n", result, expected);
+        ++failed;
+    }
 }
 
 # Test 3: Loop without prior assignment
@@ -82,21 +82,22 @@ int failed = 0;
     }
 }
 
-# Test 5: Loop that may not execute - assignment in loop shouldn't narrow outside loop
-{
+# Test 5: Only an executed iteration replaces the original Mutex
+foreach int iterations in (0, 1) {
     Mutex m1();
-    auto x = m1;  # x initially narrowed to Mutex
-    for (int i = 0; i < 1; ++i) {  # loop may execute
+    auto x = m1;
+    for (int i = 0; i < iterations; ++i) {
         x = "string";
     }
-    # After the loop, what's x's type?
-    # If loop executes: x is string
-    # If loop doesn't execute: x is still Mutex
-    # The actual value at parse time is unknown, so either narrowing could be wrong
     string result = auto_variant(x);
-    ++passed;
+    string expected = iterations == 0 ? "mutex" : "string";
+    if (result == expected) {
+        ++passed;
+    } else {
+        printf("FAIL: loop assignment selected %s, expected %s\n", result, expected);
+        ++failed;
+    }
 }
-
 
 if (failed > 0) {
     exit(1);

@@ -10,7 +10,7 @@
 
 #include "SplitPreTokenizer.h"
 #include "utils/qore_helpers.h"
-#include "utils/TokenizerError.h"
+#include "utils/TokenizerRegex.h"
 
 #include <cctype>
 #include <cstdio>
@@ -72,16 +72,28 @@ static std::string extractPattern(const QoreHashNode* config, const std::string&
     if (ph) {
         // {"Regex": "pattern_string"} or {"String": "literal"}
         QoreValue rv = ph->getKeyValue("Regex");
-        if (!rv.isNullOrNothing()) {
+        bool regex = !rv.isNullOrNothing();
+        if (!regex) {
+            rv = ph->getKeyValue("String");
+        }
+        if (rv.getType() != NT_STRING) {
+            xsink->raiseException("PRETOKENIZER-CONFIG-ERROR", "%s.pattern must have a string in \"Regex\" or "
+                "\"String\"", path.c_str());
+            return "";
+        }
+        if (regex) {
+            if (checkOwnExpression("Split", path + ".pattern.Regex", xsink)) {
+                return "";
+            }
             return configString(rv, "Split pattern 'Regex'", xsink);
         }
-        rv = ph->getKeyValue("String");
-        if (!rv.isNullOrNothing()) {
-            std::string str = configString(rv, "Split pattern 'String'", xsink);
-            return *xsink ? std::string() : escapeLiteral(str);
-        }
+        std::string str = configString(rv, "Split pattern 'String'", xsink);
+        return *xsink ? std::string() : escapeLiteral(str);
     }
-    // Plain string
+    // a plain string is an expression, too
+    if (checkOwnExpression("Split", path + ".pattern", xsink)) {
+        return "";
+    }
     return configString(pv, "configuration value 'pattern'", xsink);
 }
 
@@ -99,8 +111,7 @@ SplitPreTokenizer::SplitPreTokenizer(const QoreHashNode* config, ExceptionSink* 
     PCRE2_SIZE erroroffset = 0;
     // the pattern is given with its length, so a pattern with a NUL character (ex: a String pattern splitting on
     // NUL characters) is used whole
-    re = pcre2_compile(reinterpret_cast<PCRE2_SPTR>(pat.data()), pat.size(),
-        PCRE2_UTF | PCRE2_UCP, &errornumber, &erroroffset, nullptr);
+    re = compileTokenizerRegex(pat, PCRE2_UTF | PCRE2_UCP, errornumber, erroroffset);
     if (!re) {
         PCRE2_UCHAR buf[256];
         pcre2_get_error_message(errornumber, buf, sizeof(buf));
@@ -138,13 +149,11 @@ std::vector<PreToken> SplitPreTokenizer::pretokenize(const std::string& text) co
         return result;
     }
 
-    pcre2_match_data* md = pcre2_match_data_create_from_pattern(re, nullptr);
-    if (!md) {
+    TokenizerRegexMatch matcher(re);
+    if (!matcher.isValid()) {
         return result;
     }
-    ON_BLOCK_EXIT(pcre2_match_data_free, md);
 
-    PCRE2_SPTR subject = reinterpret_cast<PCRE2_SPTR>(text.c_str());
     PCRE2_SIZE subject_len = text.size();
     PCRE2_SIZE offset = 0;
     size_t last_end = 0;
@@ -164,7 +173,7 @@ std::vector<PreToken> SplitPreTokenizer::pretokenize(const std::string& text) co
     };
 
     while (offset <= subject_len) {
-        int rc = pcre2_match(re, subject, subject_len, offset, 0, md, nullptr);
+        int rc = matcher.match(text, offset);
         if (rc == PCRE2_ERROR_NOMATCH) {
             // no further matches: any remaining text is emitted as the trailing segment
             break;
@@ -182,7 +191,7 @@ std::vector<PreToken> SplitPreTokenizer::pretokenize(const std::string& text) co
                 "of the text: %s", static_cast<size_t>(offset), reinterpret_cast<const char*>(buf));
             throw TokenizerError("PRETOKENIZER-MATCH-ERROR", desc);
         }
-        PCRE2_SIZE* ov = pcre2_get_ovector_pointer(md);
+        const PCRE2_SIZE* ov = matcher.offsets();
         size_t match_start = ov[0];
         size_t match_end = ov[1];
         size_t match_len = match_end - match_start;

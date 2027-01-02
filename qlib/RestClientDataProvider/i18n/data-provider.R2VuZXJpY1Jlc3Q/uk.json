@@ -403,6 +403,18 @@
           "source": "use no content encoding",
           "message": "не використовувати кодування вмісту"
         },
+        "app.R2VuZXJpY1Jlc3Q.action.Y2FsbA.option.c2VuZF9vbmNl.display_name": {
+          "source": "Send only once",
+          "message": "Надіслати лише один раз"
+        },
+        "app.R2VuZXJpY1Jlc3Q.action.Y2FsbA.option.c2VuZF9vbmNl.short_desc": {
+          "source": "Send the request at most once",
+          "message": "Надіслати запит щонайбільше один раз"
+        },
+        "app.R2VuZXJpY1Jlc3Q.action.Y2FsbA.option.c2VuZF9vbmNl.desc": {
+          "source": "If `true`, the request is sent to the server at most once: no redirect is followed, a refused login is not renewed, and nothing is sent again after an error. If the request may have reached the server and there is no complete response, the call fails with `REST-SEND-OUTCOME-UNKNOWN`. Cannot be used with `error_passthru` or `redirect_passthru`",
+          "message": "Якщо встановлено `true`, запит надсилається на сервер щонайбільше один раз. Клієнт не виконує переспрямувань, не повторює відхилену спробу входу й нічого не надсилає повторно після помилки. Якщо запит міг дійти до сервера, але повної відповіді немає, виклик завершується помилкою `REST-SEND-OUTCOME-UNKNOWN`. Цей параметр не можна використовувати разом з `error_passthru` або `redirect_passthru`"
+        },
         "app.R2VuZXJpY1Jlc3Q.action.Y2FsbA.option.b3BlbmFwaTM.display_name": {
           "source": "OpenApi 3 schema",
           "message": "Схема OpenApi 3"

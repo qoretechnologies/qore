@@ -38,7 +38,10 @@
 #include "qore/intern/QoreHttp1ClientConnection.h"
 
 #include <atomic>
+#include <memory>
 #include <string>
+
+class HttpClientReadPassWaiter;
 
 class QoreSocketObject;
 class Http2ClientPollOperationPriv;
@@ -240,6 +243,9 @@ public:
     //! Returns a description of the state of a stream of the connection, for the error of a request whose wait
     //! timed out (qore#7826); empty before the connection's poll operation exists
     DLLLOCAL std::string describeStream(int64_t stream_id) const;
+
+    //! Asks the I/O thread for a read pass, whose end \a waiter is told; false if the connection has closed
+    DLLLOCAL bool requestReadPass(const std::shared_ptr<HttpClientReadPassWaiter>& waiter);
 
     //! Pushes the configured idle timeout down to the H2 poll op priv,
     //! enabling its applyIdleTimeout proactive close path when no streams

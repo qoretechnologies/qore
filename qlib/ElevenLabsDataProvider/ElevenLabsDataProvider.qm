@@ -29,7 +29,7 @@
 
 %requires(reexport) DataProvider >= 3.67
 %requires(reexport) ElevenLabsRestClient
-%requires RestClientIo >= 1.42
+%requires RestClientIo >= 1.48
 # Mime 1.10 refuses a form-data part name, filename or content type with a line break (qore#9094)
 %requires Mime >= 1.10
 %requires json
@@ -38,7 +38,7 @@
 module ElevenLabsDataProvider {
     # the module registers process-wide functionality (data provider factories, types, apps or callbacks)
     domains = "PROCESS_CONTROL";
-    version = "1.5";
+    version = "1.6";
     desc = "user module providing a data provider API for ElevenLabs services";
     author = "Qore Technologies, s.r.o.";
     url = "https://qore.org";
@@ -663,6 +663,11 @@ sub set_masked_chain(*hash<auto> next) {
       provides text-to-speech conversion
 
     @section ElevenLabsDataProviderRelnotes Release Notes
+
+    @subsection ElevenLabsDataProviderv1_6 ElevenLabsDataProvider v1.6
+    - the limit of a connection or a client for the size of response bodies also applies to requests that upload
+      files or return audio
+      (<a href="https://github.com/qoretechnologies/qore/issues/10305">issue 10305</a>)
 
     @subsection ElevenLabsDataProviderv1_4 ElevenLabsDataProvider v1.4
     - calling \c setLogger() on a data provider now also forwards the logger to the underlying REST client(s)

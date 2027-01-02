@@ -35,6 +35,7 @@
 #include <qore/Qore.h>
 #include <qore/QoreSocketObject.h>
 
+#include "qore/intern/HttpClientProgress.h"
 #include "qore/intern/QorePollCompat.h"
 
 #include <algorithm>
@@ -88,6 +89,12 @@ public:
         return r == Result::Unknown ? QoreValue() : QoreValue(r == Result::Idle);
     }
 
+    //! Asks for a read pass, whose end \a waiter is told; can be called in any thread, which wakes the connection then
+    DLLLOCAL void requestPass(const std::shared_ptr<HttpClientReadPassWaiter>& waiter) {
+        waiters.add(waiter);
+        requested.store(true, std::memory_order_release);
+    }
+
     //! Records that the socket has no data to read if this was asked for; called in the I/O thread after a read pass
     /** The request stays if there is more to read: the pass that reads it answers the request.
 
@@ -95,24 +102,31 @@ public:
         @param poll_info the poll info that the pass returns; nullptr if the connection has ended
     */
     DLLLOCAL void finishReadPass(const QoreSocketObject& sock, const QoreHashNode* poll_info) {
-        if (!poll_info || !requested.load(std::memory_order_acquire)) {
+        // the request and its waiters are taken before the socket is checked: one that comes during the check is
+        // answered by the next pass
+        if (!poll_info || !requested.load(std::memory_order_acquire)
+            || !requested.exchange(false, std::memory_order_acq_rel)) {
             return;
         }
+        HttpClientReadPassWaiters::List asked = waiters.take();
         // read before the socket is checked: data that comes after that is not counted as seen, however late this
         // thread is between the two
         int64_t now = q_get_monotonic_us();
         // a pass that runs again at once has left data in the operation
         QoreValue timeout = poll_info->getKeyValue("poll_timeout_ms");
         if ((!timeout.isNothing() && !timeout.getAsBigInt()) || hasData(sock)) {
+            waiters.putBack(asked);
+            requested.store(true, std::memory_order_release);
             return;
         }
-        requested.store(false, std::memory_order_relaxed);
         empty_us.store(now, std::memory_order_release);
+        HttpClientReadPassWaiters::finish(asked);
     }
 
 private:
     std::atomic<int64_t> empty_us{0};
     std::atomic<bool> requested{false};
+    HttpClientReadPassWaiters waiters;
 
     //! Returns true if the socket has data to read, or if this cannot be said
     DLLLOCAL static bool hasData(const QoreSocketObject& sock) {

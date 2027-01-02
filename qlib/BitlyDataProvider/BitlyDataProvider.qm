@@ -35,7 +35,7 @@
 module BitlyDataProvider {
     # the module registers process-wide functionality (data provider factories, types, apps or callbacks)
     domains = "PROCESS_CONTROL";
-    version = "1.6";
+    version = "1.7";
     desc = "User module providing a data provider API for Bitly URL shortening and link management";
     author = "Qore Technologies <info@qoretechnologies.com>";
     url = "https://qore.org";
@@ -177,7 +177,7 @@ module BitlyDataProvider {
             "action_code": DPAT_API,
             "data_provider_info": BitlyCreateCustomBitlinkDataProvider::ProviderInfo,
             "get_output_type": AbstractDataProviderType sub () {
-                return new BitlyBitlinkDataType();
+                return new BitlyCustomBitlinkDataType();
             },
             "options": DataProviderActionCatalog::getActionOptionFromFields(
                 BitlyCreateCustomBitlinkRequestDataType::Fields),
@@ -534,7 +534,7 @@ module BitlyDataProvider {
             "groups": "QR Codes",
             "display_name": "Update a QR code",
             "short_desc": "Update an existing QR code",
-            "desc": "Update the title, destination, appearance, or archive status of a QR code",
+            "desc": "Update the title, appearance, tags, expiration, or archive status of a QR code",
             "action_code": DPAT_API,
             "data_provider_info": BitlyUpdateQrCodeDataProvider::ProviderInfo,
             "get_output_type": AbstractDataProviderType sub () {
@@ -567,6 +567,12 @@ module BitlyDataProvider {
                     "short_desc": "Group to list QR codes for",
                     "type": AbstractDataProviderTypeMap."*string",
                     "ref_data": "groups",
+                    "preselected": True,
+                },
+                "limit": <ActionOptionInfo>{
+                    "display_name": "Limit",
+                    "short_desc": "Maximum results",
+                    "type": AbstractDataProviderTypeMap."*int",
                     "preselected": True,
                 },
             },
@@ -626,6 +632,18 @@ module BitlyDataProvider {
     To use this module, use \c "%requires BitlyDataProvider" in your code.
 
     @section bitlydataproviderrelnotes Release Notes
+
+    @subsection bitlydataproviderv1_7 BitlyDataProvider v1.7
+    - \c create-custom-bitlink now returns @ref BitlyDataProvider::BitlyCustomBitlinkDataType "BitlyCustomBitlinkDataType"
+      matching Bitly's \c CustomBitlink response (\c custom_bitlink, nested \c bitlink, \c bitlink_history)
+    - \c list-bitlinks now sends \c keyword as the \c query parameter, emits \c tags as repeated \c tags query
+      parameters, and converts ISO 8601 \c created_after, \c created_before, and \c modified_after values to Unix
+      epoch seconds (refusing invalid timestamps before sending)
+    - \c list-qr-codes now accepts \c limit and stops pagination once enough matching records have been collected;
+      @ref BitlyDataProvider::BitlyQrCodeDataType "BitlyQrCodeDataType" now declares optional \c long_urls and
+      \c bitlink_id fields
+    - \c update-qr-code retains the \c destination option for compatibility with saved actions, but it has no effect
+      and is not sent to Bitly's \c PATCH /v4/qr-codes/{qrcode_id} endpoint
 
     @subsection bitlydataproviderv1_6 BitlyDataProvider v1.6
     - @ref DataProvider::AbstractDataProvider::updateConnectionObjects() "updateConnectionObjects()" raises

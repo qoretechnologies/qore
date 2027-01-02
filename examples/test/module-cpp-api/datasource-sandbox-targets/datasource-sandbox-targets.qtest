@@ -93,6 +93,7 @@ auto sub open_pool(string host) {
         addTestCase("a driver checks an address that its connection reached", \testConnectAddress());
         addTestCase("a driver opens a local path pinned against a concurrent change", \testPinnedPath());
         addTestCase("the rules of the DBI form of a pinned path", \testPinnedPathDbiRules());
+        addTestCase("a refused file counts once for the sandbox that decides", \testPathRefusalCount());
         addTestCase("a pin whose sink holds an exception already", \testPinnedPathPriorError());
         set_return_value(main());
     }
@@ -445,6 +446,41 @@ auto sub open_pool(string host) {
         File f();
         f.open2(path, O_CREAT | O_WRONLY | O_TRUNC);
         f.write(data);
+    }
+
+    #! trusted code opens a datasource that sandboxed code chose: no sandbox governs the code that is refused
+    testPathRefusalCount() {
+        TmpDir tmp("dbi-sandbox-count");
+        string dir = realpath(tmp.path);
+        string closed = dir + "/closed";
+        mkdir(closed);
+        writeFile(closed + "/test.db", "closed\n");
+        symlink("loop", closed + "/loop");
+        # both allow the directory, and the second one denies the directory in it
+        list<SandboxManager> policies = map new SandboxManager(), (1, 2);
+        foreach SandboxManager sm in (policies) {
+            sm.setNetworkDefaultPolicy(True);
+            sm.setFilesystemDefaultPolicy(False);
+            sm.addFilesystemAllowedPath(dir, QSEC_READ);
+        }
+        policies[1].addFilesystemDeniedPath(closed);
+        list<Program> pgms = map sandboxed($1), policies;
+        foreach string name in ("test.db", "none", "none/x", "loop", "loop/x") {
+            foreach list<int> order in (((0, 1), (1, 0))) {
+                # one sandbox chose the file and the other one the host
+                Datasource ds = pgms[order[0]].callFunction("make", "dbipinprobe", "", 0, closed + "/" + name);
+                pgms[order[1]].callFunction("set_host", ds, "127.0.0.1");
+                list<int> before = map $1.getAccessRefusals().filesystem, policies;
+                int thread_before = SandboxManager::getThreadAccessRefusals().filesystem;
+                string label = sprintf("%s, order %y", name, order);
+                assertThrows("FILESYSTEM-ACCESS-DENIED", \ds.open(), NOTHING, label);
+                # the second sandbox refuses; if it chose the host of the other one's datasource, it acts for both, and
+                # a refusal under a composition counts for each member
+                assertEq((order[0] ? 0 : 1, 1), (map $1.getAccessRefusals().filesystem - before[$#], policies),
+                    label);
+                assertEq(1, SandboxManager::getThreadAccessRefusals().filesystem - thread_before, label + ": thread");
+            }
+        }
     }
 
     testLocalOnly() {

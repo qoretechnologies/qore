@@ -43,7 +43,7 @@
     @code{.py}
 our Gate gate();
 
-sub check_error(bool error) {
+string sub check_error(bool error) {
     # note that the Gate is entered in the AutoGate constructor, and
     # the Gate will be exited as soon as the block is exited below.
     # (with either the throw statement or the return statement)

@@ -51,6 +51,7 @@
 #include "qore/intern/typed_hash_decl_private.h"
 #include "qore/intern/qore_list_private.h"
 #include "qore/intern/QoreHashNodeIntern.h"
+#include "qore/intern/QorePlainElementCopies.h"
 #include "qore/intern/QoreDotEvalOperatorNode.h"
 #include "qore/intern/FunctionCallNode.h"
 #include "qore/intern/Function.h"
@@ -79,7 +80,6 @@
 #include <optional>
 #include <set>
 #include <string>
-#include <tuple>
 #include <typeinfo>
 #include <unordered_map>
 
@@ -348,11 +348,37 @@ static void set_builtin_or_nothing_type(const QoreTypeInfo* typeInfo, const Qore
     typeInfo->setBuiltinOrNothingIndex(static_cast<uint16_t>(builtin_or_nothing_types.size()));
 }
 
+//! Returns the attributes of the complex type lock
+/** An error-checking lock in debug builds: a thread that takes it again (ex: that releases the last reference to a
+    declaration while it holds it) fails an assertion instead of waiting for itself.  Not where a child process created
+    with fork() needs a lock that it can release (see QoreForkThreadLock::child()):
+    - with ThreadSanitizer, for its record of the lock
+    - with musl, where a thread has a list of the error-checking and recursive locks that it holds.  A lock that is
+      initialized again while the forking thread holds it stays in the list; when the thread takes it again, its entry
+      refers to itself, and the thread never ends: pthread_exit() goes through the list with a lock of the C library
+      held, for which the other threads of the child then wait.  musl defines no macro of its own
+*/
+static const pthread_mutexattr_t* complex_type_lock_attr() {
+#if !defined(NDEBUG) && !defined(QORE_FORK_TSAN) && (!defined(__linux__) || defined(__GLIBC__))
+    static const pthread_mutexattr_t* attr = [] () -> const pthread_mutexattr_t* {
+        static pthread_mutexattr_t a;
+        if (pthread_mutexattr_init(&a) || pthread_mutexattr_settype(&a, PTHREAD_MUTEX_ERRORCHECK)) {
+            return nullptr;
+        }
+        return &a;
+    }();
+    return attr;
+#else
+    return nullptr;
+#endif
+}
+
 // complex type lock
-static QoreNeverDestroyed<QoreThreadLock> ctl_storage;
+static QoreNeverDestroyed<QoreThreadLock> ctl_storage(complex_type_lock_attr());
 static QoreThreadLock& ctl = ctl_storage.value;
 // the type caches can be used in a child process created with fork() (see QoreForkHandlers.h)
-static QoreNeverDestroyed<QoreForkThreadLock> ctl_fork_handler(ctl, QFLR_LEAF, "complex_types");
+static QoreNeverDestroyed<QoreForkThreadLock> ctl_fork_handler(ctl, QFLR_LEAF, "complex_types", QFLM_ACQUIRE, false,
+    std::initializer_list<QoreCondition*>{}, complex_type_lock_attr());
 
 const type_vec_t* QoreLegacyTypeVec::make(const orphanable_type_vec_t& src) const {
     // under the lock that refresh() takes: a copy made while the types are orphaned reads their tombstones
@@ -1742,22 +1768,23 @@ static bool non_cyclic_block_valid = false;
 static std::atomic<int64_t> qore_dbg_witness_cache_hits{0};
 #endif
 //! The scans that check the blockers of the negative result (type_owner_neg_blockers_unchanged()): one in this many,
-//! and every scan that drains all (the two scans of dbg_type_retirement_free(); qore#8923)
+//! the first scan of a burst (see type_scan_state) and every scan that drains all (the two scans of
+//! dbg_type_retirement_free(); qore#8923); not the scans in a pause
 static constexpr uint64_t QORE_TYPE_CYCLE_BLOCKER_CHECK_RATE = 16;
 //! The mortal derived types that were referenced when the negative result was cached, with the retired declaration
 //! that each is linked to, guarded by ctl (qore#8923)
 /** The release of a reference to a retired derived type does not drop the negative result: a release writes no
     shared state for it, so that threads that release values of retired types do not contend on it.  The reference
     counts of the blockers are read again instead, by one scan in \c QORE_TYPE_CYCLE_BLOCKER_CHECK_RATE (the scans
-    whose sequence number is a multiple of it) and by every scan that drains all (the debug hooks)
-    (type_owner_neg_blockers_unchanged()), whatever the order of the release and of the retirement or of the
-    caching of the result.  A released blocker therefore drops the result at the next such scan, which searches the
-    cycles again: the cycle is freed then if nothing else keeps it (another referenced derived type, an older active
-    epoch, a declaration with an extra reference), and otherwise when that is released.  As long as nothing changes,
-    the other scans cost a comparison, and the checks cost one read of each blocker per
-    \c QORE_TYPE_CYCLE_BLOCKER_CHECK_RATE scans on average.  The blockers cannot be freed while the result is valid:
-    only a scan frees a retired declaration's derived types, and it invalidates the result
-    (type_owner_cycle_cache_invalidate())
+    whose sequence number is a multiple of it), by the first scan of a burst (see type_scan_state) and by every scan
+    that drains all (the debug hooks), but by no scan in a pause (type_owner_neg_blockers_unchanged()), whatever the
+    order of the release and of the retirement or of the caching of the result.  A released blocker therefore drops the
+    result at the next such scan, which searches the cycles again: the cycle is freed then if nothing else keeps it
+    (another referenced derived type, an older active epoch, a declaration with an extra reference), and otherwise when
+    that is released.  As long as nothing changes, the other scans cost a comparison, and the checks cost one read of
+    each blocker per \c QORE_TYPE_CYCLE_BLOCKER_CHECK_RATE scans on average, and one per burst.  The blockers cannot be
+    freed while the result is valid: only a scan frees a retired declaration's derived types, and it invalidates the
+    result (type_owner_cycle_cache_invalidate())
 */
 using type_owner_cycle_blocker_list_t = std::vector<std::pair<QoreTypeOwner*, const QoreTypeInfo*>>;
 static QoreNeverDestroyed<type_owner_cycle_blocker_list_t> cycle_search_neg_blockers_storage;
@@ -1779,6 +1806,161 @@ static inline void type_owner_cycle_cache_invalidate() {
     non_cyclic_block_min = QoreTypeRetirementMin{};
 }
 
+//! With fewer retired declarations than this, every scan examines all of them
+static constexpr size_t QORE_TYPE_SCAN_ALL_MAX = 256;
+//! The full scans in a row that end a pause: a snapshot taken by one is confirmed by a later one
+static constexpr unsigned QORE_TYPE_SCAN_BURST = 3;
+//! A pause has one scan for this many retired declarations, and new ones are examined by at least this many scans
+static constexpr size_t QORE_TYPE_SCAN_PAUSE_RATE = 64;
+//! The longest pause, far below QORE_DERIVED_GROUP_MAX_WINDOW, so that a snapshot can be used after a pause
+static constexpr std::chrono::seconds QORE_TYPE_SCAN_PAUSE_MAX(60);
+//! The state of the scans of many retired declarations, guarded by ctl
+/** Of many retired declarations, most cannot be freed yet, so not every scan examines them all: full scans (a burst)
+    alternate with a pause, whose scans examine only the ones retired lately.  While waits are frequent, the cost of
+    scans that run one after another is therefore bounded on average, however many are left; every scan that begins
+    during a burst is full, also when many threads scan at once, and only one of them counts.  The first \c old ones
+    are not examined in a pause; the ones before \c mark join them when \c aged reaches QORE_TYPE_SCAN_PAUSE_RATE.  A
+    retirement appends to the list and changes nothing here
+*/
+struct QoreTypeScanState {
+    size_t old = 0;
+    size_t mark = 0;
+    size_t aged = 0;
+    //! the scans left in the pause
+    size_t pause = 0;
+    //! the full scans left in the burst; 0 = in a pause
+    unsigned burst = QORE_TYPE_SCAN_BURST;
+    //! changes when a burst starts and when a scan counts for it
+    uint64_t seq = 0;
+    std::chrono::steady_clock::time_point pause_start;
+};
+static_assert(std::is_trivially_destructible_v<QoreTypeScanState>,
+    "no destructor runs at exit: a declaration can be retired and scanned then");
+static QoreTypeScanState type_scan_state;
+#ifdef DEBUG
+static std::atomic<int64_t> qore_dbg_partial_scans{0};
+//! the pauses that ended because of their time
+static std::atomic<int64_t> qore_dbg_timed_scan_bursts{0};
+#endif
+
+//! What a scan examines
+struct QoreTypeScanPlan {
+    bool decided = false;
+    bool full = true;
+    //! the full scans that were left in the burst when the scan began; 0 = the scan does not count for a burst
+    unsigned burst = 0;
+    //! type_scan_state.seq when the scan began
+    uint64_t seq = 0;
+
+    //! Returns the index of the first retired declaration to examine; the caller holds ctl
+    size_t first() const {
+        return full ? 0 : type_scan_state.old;
+    }
+
+    //! A scan that could not do its work does not count for a burst; returns 0, the number of declarations freed
+    size_t abandon() {
+        burst = 0;
+        return 0;
+    }
+};
+
+//! Decides what a scan examines; the caller holds ctl
+static void type_owner_scan_begin(QoreTypeScanPlan& plan, bool drain_all) {
+    plan.decided = true;
+    size_t n = retired_type_owners.size();
+    auto& st = type_scan_state;
+    if (n < QORE_TYPE_SCAN_ALL_MAX) {
+        st.burst = QORE_TYPE_SCAN_BURST;
+        ++st.seq;
+        return;
+    }
+    if (drain_all) {
+        return;
+    }
+    if (!st.burst) {
+        bool timed = st.pause && std::chrono::steady_clock::now() - st.pause_start >= QORE_TYPE_SCAN_PAUSE_MAX;
+        if (st.pause && !timed) {
+            --st.pause;
+            if (++st.aged >= QORE_TYPE_SCAN_PAUSE_RATE) {
+                st.aged = 0;
+                st.old = st.mark;
+                st.mark = n;
+            }
+            plan.full = false;
+#ifdef DEBUG
+            qore_dbg_partial_scans.fetch_add(1, std::memory_order_relaxed);
+#endif
+            return;
+        }
+#ifdef DEBUG
+        if (timed) {
+            qore_dbg_timed_scan_bursts.fetch_add(1, std::memory_order_relaxed);
+        }
+#endif
+        st.burst = QORE_TYPE_SCAN_BURST;
+        ++st.seq;
+    }
+    plan.burst = st.burst;
+    plan.seq = st.seq;
+}
+
+//! Counts a full scan of a burst that freed \a freed declarations; the caller does not hold ctl
+/** Only a scan that began after the last one that counted does, so that the scans of a burst run one after another.  A
+    scan that frees many does not count, as it can make others freeable
+*/
+static void type_owner_scan_end(const QoreTypeScanPlan& plan, size_t freed) {
+    if (!plan.burst) {
+        return;
+    }
+    AutoLocker al(ctl);
+    auto& st = type_scan_state;
+    size_t n = retired_type_owners.size();
+    if (st.seq != plan.seq || n < QORE_TYPE_SCAN_ALL_MAX || freed >= n / QORE_TYPE_SCAN_PAUSE_RATE) {
+        return;
+    }
+    ++st.seq;
+    if (--st.burst) {
+        return;
+    }
+    st.pause = n / QORE_TYPE_SCAN_PAUSE_RATE;
+    st.old = st.mark = n;
+    st.aged = 0;
+    st.pause_start = std::chrono::steady_clock::now();
+}
+
+#ifdef DEBUG
+bool qore_dbg_type_scan_pause_expire() {
+    AutoLocker al(ctl);
+    if (type_scan_state.burst) {
+        return false;
+    }
+    type_scan_state.pause_start -= QORE_TYPE_SCAN_PAUSE_MAX;
+    return true;
+}
+#endif
+
+//! Returns the place of a pointer among the retired declarations, or the end; the caller holds ctl
+/** In a pause, the ones that are freed are near the end; the pointer is only compared
+*/
+static std::vector<QoreTypeOwner*>::iterator type_owner_find_retired(const QoreTypeOwner* o, bool full) {
+    auto& v = retired_type_owners;
+    if (full) {
+        return std::find(v.begin(), v.end(), o);
+    }
+    auto i = std::find(v.rbegin(), v.rend(), o);
+    return i == v.rend() ? v.end() : std::prev(i.base());
+}
+
+//! Takes a declaration that is freed off the retired ones; the caller holds ctl
+static void type_owner_erase_retired(std::vector<QoreTypeOwner*>::iterator i) {
+    assert(i != retired_type_owners.end());
+    size_t pos = i - retired_type_owners.begin();
+    type_scan_state.old -= pos < type_scan_state.old;
+    type_scan_state.mark -= pos < type_scan_state.mark;
+    retired_type_owners.erase(i);
+    type_owner_cycle_cache_invalidate();
+}
+
 //! Returns true if every derived type that was referenced when the negative result of the cycle search was cached is
 //! still linked to its retired declaration, mortal and referenced; the caller holds ctl and has checked that the
 //! result is valid (qore#8923)
@@ -1788,7 +1970,8 @@ static inline void type_owner_cycle_cache_invalidate() {
     thread changes them can be wrong either way, and costs no more than that: a type found referenced when it is not
     uses the cached result once more, and the cycle is freed by a later scan; a type found unreferenced when it is
     referenced drops the result, and the next search finds the same blockers again.  The check reads every blocker, so
-    it is made by one scan in QORE_TYPE_CYCLE_BLOCKER_CHECK_RATE, and by the scans that drain all
+    it is made by one scan in QORE_TYPE_CYCLE_BLOCKER_CHECK_RATE, by the first scan of a burst and by the scans that
+    drain all; the scans in a pause do not search for cycles and do not make it
 */
 static bool type_owner_neg_blockers_unchanged() {
     for (auto& b : cycle_search_neg_blockers) {
@@ -1837,7 +2020,8 @@ static void type_owner_release_keeps(QoreTypeOwner* keeper) {
 
 //! Returns true if a declaration is retired, not freed, when its last reference is released; the caller holds ctl
 static bool type_owner_retires(const QoreTypeOwner* o) {
-    return o->type_owner_kept_by || o->type_owner_retire_always || type_owner_derived(o);
+    // a type that is kept until library cleanup can point to a declaration that is kept as well
+    return o->type_owner_kept_by || o->type_owner_retire_always || o->type_owner_unfreeable || type_owner_derived(o);
 }
 
 //! Adds the declarations that a declaration keeps until it is freed, once it is retired, to \a names; the caller
@@ -1872,7 +2056,7 @@ static void type_owner_get_kept_names(const QoreTypeOwner* o, std::vector<QoreTy
 
     It is called while every declaration that the declaration reaches is alive: before the first one of the declarations
     that are released together is released (QoreTypeOwnerBatch, type_owner_group_sweep(), type_owner_collect_group()),
-    or while the declaration holds what it names (qore_type_owner_released()).
+    or while the declaration holds what it names (qore_type_owner_release_last()).
 
     If an exception is thrown (std::bad_alloc), what is kept by then stays counted, and each of them is walked again by
     the next call, which counts nothing twice
@@ -1961,7 +2145,7 @@ static void type_owner_group_clear_held(QoreTypeOwner* o) {
 //! (QoreTypeOwner::type_owner_group_held), when it leaves the group or before it is destroyed; the
 //! caller holds ctl (qore#8817)
 /** Each of them is a member of the group, or a former member that the declaration kept alive with the group until now:
-    it is referenced (live), held for the group, or being decided by the caller (qore_type_owner_released())
+    it is referenced (live), held for the group, or being decided by the caller (qore_type_owner_release_last())
 */
 static void type_owner_group_retake_held(QoreTypeOwner* o) {
     for (QoreTypeOwner* n : o->type_owner_group_held) {
@@ -2457,6 +2641,21 @@ public:
             }
         } else if (const QoreWildcardTypeInfo* wti = dynamic_cast<const QoreWildcardTypeInfo*>(ti)) {
             orphanType(wti->getOrphanableBound());
+        } else if (const QoreTypeParameterTypeInfo* tpi = dynamic_cast<const QoreTypeParameterTypeInfo*>(ti)) {
+            // its pointer to its declaration has no tombstone: it is cleared, as qore_purge_derived_types_intern() does
+            // for the type parameter types in the cache, which one that became immortal has left
+            const QoreClass* qc = tpi->getOwnerClass();
+            const TypedHashDecl* hd = tpi->getOwnerHashDecl();
+            if (isSkipped(qc) || isSkipped(hd)) {
+                if (!keep) {
+                    tpi->orphan();
+                }
+            } else {
+                QoreTypeOwner* o = qc ? qore_user_class_owner(qc) : qore_user_hashdecl_owner(hd);
+                if (o && isRetiring(o)) {
+                    tpi->orphan();
+                }
+            }
         } else if (const QoreComplexSoftListTypeInfo* sti = dynamic_cast<const QoreComplexSoftListTypeInfo*>(ti)) {
             // a soft list type made from its accept and return specs (the soft auto list singletons) has no element
             // cell: its specs, walked above, are all that it names (qore#7533)
@@ -2517,7 +2716,7 @@ private:
 
     const QoreTypeInfo* tombType(const QoreTypeInfo* ti, QoreTypeOwner* o) {
         bool ok;
-        const QoreTypeInfo* t = qore_type_tombstone(ti, ok);
+        const QoreTypeInfo* t = qore_type_tombstone(ti, ok, o);
         if (!ok || t == ti) {
             unfreeable.push_back(o);
             return nullptr;
@@ -2684,7 +2883,7 @@ bool qore_type_dbg_retirement_hold_release(int point, int64_t done_timeout_ms) {
 //! Holds the calling thread at \a point if it is armed for it, until it is released; returns true if it was held
 /** The caller holds no type lock
 */
-bool qore_type_dbg_retirement_hold(int point) {
+bool qore_type_dbg_retirement_hold(int point, void (*start)()) {
     QoreTypeRetirementHold& h = type_retirement_hold();
     if (!h.any_armed.load(std::memory_order_acquire)) {
         return false;
@@ -2697,6 +2896,12 @@ bool qore_type_dbg_retirement_hold(int point) {
     // once only
     p.armed = false;
     h.updateArmed();
+    if (start) {
+        // it takes the type lock, which is never taken with this one held
+        lock.unlock();
+        start();
+        lock.lock();
+    }
     p.held = true;
     h.cond.notify_all();
     // a test releases it in every case; the limit is reached only if one does not
@@ -2710,6 +2915,52 @@ static void qore_type_dbg_retirement_hold_done(int point) {
     std::lock_guard<std::mutex> lock(h.m);
     h.points[point].done = true;
     h.cond.notify_all();
+}
+
+//! What the declarations' lifetimes decide while a thread is held at QTRH_RELEASE_LAST; guarded by the type lock
+/** The held thread has a reference to its declaration, so no other thread may decide it.  Declarations are entered by
+    address, and the held thread compares only the address of its own.
+*/
+struct QoreTypeDecisionRecord {
+    bool on = false;
+    std::vector<const QoreTypeOwner*> decided;
+    int64_t twice = 0;
+
+    //! Enters a declaration that the caller decided to free or to retire; the type lock is held
+    void add(const QoreTypeOwner* owner) {
+        if (on) {
+            decided.push_back(owner);
+        }
+    }
+
+    //! Ends the record for the thread that was held; returns true if another thread decided \a owner
+    /** The type lock is held; nothing is read from \a owner
+    */
+    bool end(const QoreTypeOwner* owner) {
+        on = false;
+        if (std::find(decided.begin(), decided.end(), owner) == decided.end()) {
+            return false;
+        }
+        ++twice;
+        return true;
+    }
+};
+// not destroyed: declarations are released at static destruction too
+static QoreNeverDestroyed<QoreTypeDecisionRecord> dbg_type_decisions_storage;
+static QoreTypeDecisionRecord& dbg_type_decisions = dbg_type_decisions_storage.value;
+
+//! Starts an empty record of decisions, when a thread is held
+static void dbg_type_decisions_start() {
+    AutoLocker al(ctl);
+    dbg_type_decisions.decided.clear();
+    dbg_type_decisions.on = true;
+}
+
+int64_t qore_type_dbg_decided_twice() {
+    AutoLocker al(ctl);
+    int64_t rv = dbg_type_decisions.twice;
+    dbg_type_decisions.twice = 0;
+    return rv;
 }
 
 //! One-shot ABA simulation state for qore_type_retirement_free() (qore#9622): >= 0 armed for that tid (0: any), -1 disarmed
@@ -2877,6 +3128,9 @@ static void qore_record_named_decl(const std::pair<QoreTypeOwner*, const QoreTyp
     }
     try {
         retired_derived_naming[o].insert(n.second);
+        // it is retired when it is released, not freed at once, so that the type is orphaned from it: a type parameter
+        // type has no entry in derived_type_keys that shows this (see type_owner_derived())
+        o->type_owner_retire_always = true;
     } catch (std::bad_alloc&) {
         // not recorded: kept until library cleanup
         o->type_owner_unfreeable = true;
@@ -3069,28 +3323,46 @@ static void qore_purge_and_orphan_derived_types(const void* key, const QoreTypeI
     }
 }
 
-bool qore_type_owner_released(QoreTypeOwner* owner) {
-    if (type_owner_cleanup.load(std::memory_order_acquire) || owner->isTypeOwnerSystem()) {
-        return false;
-    }
-    // a retired declaration freed by qore_type_retirement_free(), in this thread
-    if (owner->type_owner_freeing) {
-        return false;
+QoreTypeOwnerRelease qore_type_owner_release_last(QoreTypeOwner* owner, const QoreTypeOwnerReferenceCounter& refs,
+        bool destroying) {
+    // not decided, so released without the lock; read before the release, as the caller's reference keeps the
+    // declaration until then.  type_owner_freeing: a retired declaration freed by qore_type_retirement_free(), in this
+    // thread
+    if (destroying || type_owner_cleanup.load(std::memory_order_acquire) || owner->isTypeOwnerSystem()
+            || owner->type_owner_freeing) {
+        return refs.ROdereference() ? QoreTypeOwnerRelease::Free : QoreTypeOwnerRelease::Referenced;
     }
     std::vector<QoreTypeOwner*> release_list;
     // the mortal derived types retired with it, whose entries the generic caches drop (below)
     std::set<const QoreTypeInfo*> retired_mortal;
     bool rv;
+#ifdef DEBUG
+    // a test can hold the release here, while the caller still has its reference
+    bool held = qore_type_dbg_retirement_hold(QTRH_RELEASE_LAST, dbg_type_decisions_start);
+#endif
     {
+        // the lock is held from before the release until the declaration is decided: code that references a declaration
+        // again under the lock without having a reference to it (the maps of derived types, a member of its group)
+        // finds the declaration either referenced or decided.  Some references are taken without the lock: the count is
+        // read again below
         AutoLocker al(ctl);
+#ifdef DEBUG
+        if (held && dbg_type_decisions.end(owner)) {
+            // decided by another thread, which never happens: counted for the test, and nothing of it is read
+            return QoreTypeOwnerRelease::Kept;
+        }
+#endif
+        if (!refs.ROdereference()) {
+            return QoreTypeOwnerRelease::Referenced;
+        }
         // a reference taken meanwhile in another thread (ex: by the reflection API) decides when it is released
         if (owner->hasTypeOwnerReferences()) {
-            return true;
+            return QoreTypeOwnerRelease::Kept;
         }
         if (owner->type_owner_retired) {
             // a reference taken to the declaration while it was being retired was released; the retiring thread
             // decides
-            return true;
+            return QoreTypeOwnerRelease::Kept;
         }
         bool derived = type_owner_retires(owner);
         QoreTypeOwnerGroup* g = owner->type_owner_group;
@@ -3132,17 +3404,28 @@ bool qore_type_owner_released(QoreTypeOwner* owner) {
                     derived = true;
                 }
                 if (!derived) {
+#ifdef DEBUG
+                    if (!rv) {
+                        dbg_type_decisions.add(owner);
+                    }
+#endif
                     goto release;
                 }
             }
         } else if (!derived) {
             // a declaration that other declarations name directly is referenced by them; only a derived type, which
             // is never freed before library cleanup, can name the types of a declaration without a reference
-            return false;
+#ifdef DEBUG
+            dbg_type_decisions.add(owner);
+#endif
+            return QoreTypeOwnerRelease::Free;
         }
         // no member that is not retired holds it without a reference
         assert(!owner->type_owner_group_held_by);
         owner->type_owner_retired = true;
+#ifdef DEBUG
+        dbg_type_decisions.add(owner);
+#endif
         // a retired declaration keeps what it holds until it is freed, without references: its type checks read its
         // base classes, for example (qore#8817)
         type_owner_retire_held(owner, release_list);
@@ -3214,7 +3497,7 @@ release:
     // no scan here: this thread usually runs Qore code since before the retirement, which holds it back, and the
     // caller can hold locks of the Program being deleted; the declaration is freed by a later scan (see
     // qore_type_retirement_free())
-    return rv;
+    return rv ? QoreTypeOwnerRelease::Kept : QoreTypeOwnerRelease::Free;
 }
 
 void qore_type_owner_destroying(QoreTypeOwner* owner) {
@@ -4560,9 +4843,11 @@ QoreTypeOwnerBatch::~QoreTypeOwnerBatch() {
     if (owners.empty()) {
         return;
     }
-    // the tombstones of the declarations that derived types name are made now, while this batch keeps every
-    // declaration of the Program: a tombstone is made from what the declaration names (the bounds of its type
-    // parameters, for example), which can be freed before the declaration is retired (issue #6419)
+    // the tombstones of the declarations that do not make the types built on them mortal (those of a Program that an
+    // embedder creates, for example) are made now, if derived types name them: each of these types is kept until
+    // library cleanup and is orphaned (issue #6419).  The types built on the others are freed with them and need no
+    // tombstone; one that is made immortal gets it when it is orphaned: everything that a tombstone is made from is
+    // kept until the declaration is freed (type_owner_walk_names(), qore_type_owner_keep_names())
     if (!type_owner_cleanup.load(std::memory_order_acquire) && !type_retirement_off.load(std::memory_order_acquire)) {
         // and the concrete declarations of the Program's generic hashdecls (HD<X>), which their caches hold and
         // release when the generic hashdecl is destroyed (referenced here while their tombstones are made)
@@ -4575,7 +4860,7 @@ QoreTypeOwnerBatch::~QoreTypeOwnerBatch() {
             AutoLocker al(ctl);
             for (std::vector<QoreTypeOwner*>* v : {&owners, &concrete}) {
                 for (QoreTypeOwner* o : *v) {
-                    if (type_owner_retires(o)) {
+                    if (!qore_type_owner_is_mortal_base(o) && type_owner_retires(o)) {
                         named.push_back(o);
                     }
                 }
@@ -4587,6 +4872,9 @@ QoreTypeOwnerBatch::~QoreTypeOwnerBatch() {
                 qore_type_owner_make_tombstone(o);
             }
         }
+#ifdef DEBUG
+        qore_type_dbg_retirement_hold(QTRH_BATCH);
+#endif
         std::vector<QoreTypeOwner*> release_concrete;
         release_concrete.swap(concrete);
         type_owner_release(release_concrete);
@@ -4990,9 +5278,11 @@ bool qore_dbg_type_ref_counts_compare(const QoreTypeInfo* ti, bool& same_unchang
     thread in Qore code has passed one of these points after the snapshot.  The declaration is freed first, then its
     derived types, which its destructor can read.
 
+    The first call of a scan decides what the scan examines (\a plan).
+
     @return the number of declarations freed
 */
-static size_t qore_free_derived_type_groups() {
+static size_t qore_free_derived_type_groups(QoreTypeScanPlan& plan, bool drain_all) {
     std::vector<const QoreTypeInfo*> immortal;
     // true if a group has a snapshot that phase 2 can free
     bool have_snaps = false;
@@ -5003,9 +5293,13 @@ static size_t qore_free_derived_type_groups() {
         // the snapshots of phase 1 are made before anything is changed, so that a failed allocation changes nothing
         std::vector<std::pair<QoreTypeOwner*, std::unique_ptr<QoreDerivedGroupSnapshot>>> fresh;
         AutoLocker al(ctl);
+        if (!plan.decided) {
+            type_owner_scan_begin(plan, drain_all);
+        }
         start_gen = retired_type_owners_gen;
         std::chrono::steady_clock::time_point now = std::chrono::steady_clock::now();
-        for (QoreTypeOwner* o : retired_type_owners) {
+        for (size_t i = plan.first(), e = retired_type_owners.size(); i < e; ++i) {
+            QoreTypeOwner* o = retired_type_owners[i];
             if (!type_owner_derived_group_ready(o)) {
                 continue;
             }
@@ -5085,7 +5379,7 @@ static size_t qore_free_derived_type_groups() {
         }
     } catch (std::bad_alloc&) {
         // nothing was changed but immortal flags, which only keep types: a later scan takes the snapshots
-        return 0;
+        return plan.abandon();
     }
     if (!immortal.empty()) {
         try {
@@ -5109,7 +5403,7 @@ static size_t qore_free_derived_type_groups() {
                     }
                 }
             }
-            return 0;
+            return plan.abandon();
         }
         // the generic caches drop the entries made for the types handed off, as the purge of a declaration does for
         // the derived types that it retires (issue #5765)
@@ -5161,11 +5455,12 @@ static size_t qore_free_derived_type_groups() {
         if (qore_type_orphanings_active) {
             // a retirement orphans types that it took from the records where this scan would find them: none is
             // freed meanwhile; the snapshots stay, and a later scan frees the groups
-            return 0;
+            return plan.abandon();
         }
         std::chrono::steady_clock::time_point now = std::chrono::steady_clock::now();
         try {
-            for (QoreTypeOwner* o : retired_type_owners) {
+            for (size_t i = plan.first(), e = retired_type_owners.size(); i < e; ++i) {
+                QoreTypeOwner* o = retired_type_owners[i];
                 QoreDerivedGroupSnapshot* snap = o->type_owner_derived_snap.get();
                 if (!snap || snap->epoch > scan_epoch || (min_epoch && min_epoch < snap->epoch)) {
                     // no snapshot, a snapshot taken after the threads were read, or a thread in Qore code has not
@@ -5224,7 +5519,7 @@ static size_t qore_free_derived_type_groups() {
             }
         } catch (std::bad_alloc&) {
             // nothing was freed; the snapshots that were found changed were dropped, and a later scan takes them again
-            return 0;
+            return plan.abandon();
         }
         if (to_free.empty()) {
             if (scan_min.epoch && min_snap_epoch && scan_min.epoch < min_snap_epoch
@@ -5242,7 +5537,7 @@ static size_t qore_free_derived_type_groups() {
         // their snapshots stay, and a later scan frees them; what the caches removed is released after the locks are
         // released (release is destroyed after al), as the purge of a destroyed declaration's types does
         if (!qore_generic_cache_registry().evict(dead, release)) {
-            return 0;
+            return plan.abandon();
         }
         // the entries keyed by the types or naming them are removed before the types and the declarations are
         // freed, whose addresses can then be reused
@@ -5259,8 +5554,7 @@ static size_t qore_free_derived_type_groups() {
             QoreTypeOwner* o = f.first;
             assert(!o->type_owner_derived_head);
             o->type_owner_derived_snap.reset();
-            retired_type_owners.erase(std::find(retired_type_owners.begin(), retired_type_owners.end(), o));
-            type_owner_cycle_cache_invalidate();
+            type_owner_erase_retired(type_owner_find_retired(o, plan.full));
             o->type_owner_freeing = true;
             o->type_owner_retirement_ref = false;
             type_owner_release_keeps(o);
@@ -5535,9 +5829,9 @@ static bool qore_drain_unswept_groups(bool drain_all, uint64_t scan) {
     \c type_owner_kept_by. Repeated scans while a retired cycle is held back by an unchanged oldest active epoch
     or unchanged retired-set topology short-circuit via the negative cache (\c cycle_search_neg_valid) without
     rebuilding the cycle-search containers.  The release of a derived type that blocked the search does not drop the
-    cached result: the scans that check its blockers (one in \c QORE_TYPE_CYCLE_BLOCKER_CHECK_RATE, and every scan
-    that drains all) find it released and search again, so a cycle that only it kept is freed by such a scan, or by a
-    scan after it once no thread runs from an epoch before the search.
+    cached result: the scans that check its blockers (one in \c QORE_TYPE_CYCLE_BLOCKER_CHECK_RATE, the first scan of a
+    burst and every scan that drains all, but none in a pause) find it released and search again, so a cycle that only
+    it kept is freed by such a scan, or by a scan after it once no thread runs from an epoch before the search.
 
     Lock order (identical to qore_free_derived_type_groups()):
     - Phase 1 acquires \c ctl only to compute the closed candidate set and attach derived-type snapshots, then releases
@@ -5552,7 +5846,7 @@ static bool qore_drain_unswept_groups(bool drain_all, uint64_t scan) {
 
     @return the number of declarations freed
 */
-static size_t qore_free_retired_cycles(bool drain_all, uint64_t scan) {
+static size_t qore_free_retired_cycles(QoreTypeScanPlan& plan, bool check_blockers, uint64_t scan) {
 #ifdef DEBUG
     DbgOwnerRefInjectionCall inject_call;
 #endif
@@ -5562,7 +5856,7 @@ static size_t qore_free_retired_cycles(bool drain_all, uint64_t scan) {
         AutoLocker al(ctl);
         start_gen = retired_type_owners_gen;
         if (cycle_search_neg_valid && cycle_search_neg_gen == start_gen) {
-            if ((drain_all || !(scan % QORE_TYPE_CYCLE_BLOCKER_CHECK_RATE))
+            if ((check_blockers || !(scan % QORE_TYPE_CYCLE_BLOCKER_CHECK_RATE))
                     && !type_owner_neg_blockers_unchanged()) {
                 // a blocker was released
                 type_owner_cycle_cache_invalidate();
@@ -5692,7 +5986,7 @@ static size_t qore_free_retired_cycles(bool drain_all, uint64_t scan) {
             }
         }
     } catch (std::bad_alloc&) {
-        return 0;
+        return plan.abandon();
     }
     if (!immortal.empty()) {
         try {
@@ -5711,7 +6005,7 @@ static size_t qore_free_retired_cycles(bool drain_all, uint64_t scan) {
                     }
                 }
             }
-            return 0;
+            return plan.abandon();
         }
         try {
             std::set<const QoreTypeInfo*> ds(immortal.begin(), immortal.end());
@@ -5748,6 +6042,7 @@ static size_t qore_free_retired_cycles(bool drain_all, uint64_t scan) {
                     return false;
                 }
                 if (qore_type_orphanings_active) {
+                    plan.abandon();
                     return true;
                 }
                 QoreDerivedGroupSnapshot* snap = o->type_owner_derived_snap.get();
@@ -5796,7 +6091,7 @@ static size_t qore_free_retired_cycles(bool drain_all, uint64_t scan) {
                 dead_vec.push_back(const_cast<QoreTypeInfo*>(d));
             }
         } catch (std::bad_alloc&) {
-            return 0;
+            return plan.abandon();
         }
         if (to_free.empty()) {
             if (min_epoch && !snap_changed && immortal.empty() && !qore_type_orphanings_active
@@ -5828,7 +6123,7 @@ static size_t qore_free_retired_cycles(bool drain_all, uint64_t scan) {
         }
         if (!dead.empty()) {
             if (!qore_generic_cache_registry().evict(dead, release)) {
-                return 0;
+                return plan.abandon();
             }
             qore_remove_derived_types_from_caches(dead);
             qore_unregister_freed_derived_types(dead, dead_vec);
@@ -5840,10 +6135,7 @@ static size_t qore_free_retired_cycles(bool drain_all, uint64_t scan) {
         for (QoreTypeOwner* o : to_free) {
             assert(!o->type_owner_derived_head);
             o->type_owner_derived_snap.reset();
-            auto i = std::find(retired_type_owners.begin(), retired_type_owners.end(), o);
-            assert(i != retired_type_owners.end());
-            retired_type_owners.erase(i);
-            type_owner_cycle_cache_invalidate();
+            type_owner_erase_retired(type_owner_find_retired(o, plan.full));
             o->type_owner_freeing = true;
             o->type_owner_retirement_ref = false;
             // re-references type_owner_retired_held (e.g., parent hashdecl) before dropping kept_by so each child
@@ -5888,6 +6180,7 @@ size_t qore_type_retirement_free(bool drain_all) {
     // the drains of this scan count once in the passes of a group (qore_drain_unswept_groups())
     uint64_t scan = qore_type_drain_scan_seq.fetch_add(1, std::memory_order_relaxed) + 1;
     size_t freed = 0;
+    QoreTypeScanPlan plan;
 #ifdef DEBUG
     // true if this call was held after it read the candidates (the hold is signaled when it returns)
     bool dbg_held_free = false;
@@ -5901,7 +6194,10 @@ size_t qore_type_retirement_free(bool drain_all) {
         // a free releases what the declaration keeps, which can make another one freeable: repeated while it does
         while (true) {
             // the declarations that only their mortal derived types keep, freed with them (issue #6419)
-            freed += qore_free_derived_type_groups();
+            freed += qore_free_derived_type_groups(plan, drain_all);
+            // the first scan of a burst checks the blockers of the cached result of the cycle search, as the scans
+            // whose number says so can all be in the pauses
+            bool check_blockers = drain_all || plan.burst == QORE_TYPE_SCAN_BURST;
             // the candidates are read before the threads are scanned (see qore_type_retirement_info())
             std::vector<std::pair<QoreTypeOwner*, uint64_t>> candidates;
             bool has_kept = false;
@@ -5918,9 +6214,11 @@ size_t qore_type_retirement_free(bool drain_all) {
                         break;
                     }
                 }
-                for (QoreTypeOwner* o : retired_type_owners) {
+                for (size_t i = plan.first(), e = retired_type_owners.size(); i < e; ++i) {
+                    QoreTypeOwner* o = retired_type_owners[i];
                     if (o->type_owner_kept_by) {
-                        has_kept = true;
+                        // the cycles are searched among all retired declarations: not in a pause
+                        has_kept = plan.full;
                         continue;
                     }
                     // a member of a group of survivors is named by the other members without references: it is freed
@@ -5948,7 +6246,7 @@ size_t qore_type_retirement_free(bool drain_all) {
                     continue;
                 }
                 if (has_kept) {
-                    size_t cyc = qore_free_retired_cycles(drain_all, scan);
+                    size_t cyc = qore_free_retired_cycles(plan, check_blockers, scan);
                     if (cyc) {
                         freed += cyc;
                         continue;
@@ -5965,7 +6263,7 @@ size_t qore_type_retirement_free(bool drain_all) {
                         continue;
                     }
                     if (has_kept) {
-                        size_t cyc = qore_free_retired_cycles(drain_all, scan);
+                        size_t cyc = qore_free_retired_cycles(plan, check_blockers, scan);
                         if (cyc) {
                             freed += cyc;
                             continue;
@@ -6072,7 +6370,7 @@ size_t qore_type_retirement_free(bool drain_all) {
                     // a concurrent qore_type_retirement_free() can erase and free o while ctl was dropped, and a
                     // reused address subsequently retired into retired_type_owners is caught by the monotonic retire
                     // epoch check below (qore#9622).
-                    auto i = std::find(retired_type_owners.begin(), retired_type_owners.end(), o);
+                    auto i = type_owner_find_retired(o, plan.full);
                     if (i == retired_type_owners.end()) {
                         continue;
                     }
@@ -6086,8 +6384,7 @@ size_t qore_type_retirement_free(bool drain_all) {
                             || o->getTypeOwnerReferenceCount() != 1) {
                         continue;
                     }
-                    retired_type_owners.erase(i);
-                    type_owner_cycle_cache_invalidate();
+                    type_owner_erase_retired(i);
                     o->type_owner_freeing = true;
                     o->type_owner_retirement_ref = false;
                     type_owner_release_keeps(o);
@@ -6106,7 +6403,7 @@ size_t qore_type_retirement_free(bool drain_all) {
                     continue;
                 }
                 if (has_kept) {
-                    size_t cyc = qore_free_retired_cycles(drain_all, scan);
+                    size_t cyc = qore_free_retired_cycles(plan, check_blockers, scan);
                     if (cyc) {
                         freed += cyc;
                         continue;
@@ -6115,7 +6412,7 @@ size_t qore_type_retirement_free(bool drain_all) {
                 break;
             }
             for (QoreTypeOwner* o : to_free) {
-                // the last reference: qore_type_owner_released() returns false for it, and it is freed
+                // the last reference: qore_type_owner_release_last() decides nothing for it, and it is freed
                 o->derefTypeOwner();
             }
             freed += to_free.size();
@@ -6123,7 +6420,9 @@ size_t qore_type_retirement_free(bool drain_all) {
         }
     } catch (std::bad_alloc&) {
         // nothing was changed by the step that failed: a later scan frees what is left
+        plan.abandon();
     }
+    type_owner_scan_end(plan, freed);
     return freed;
 }
 
@@ -6136,10 +6435,14 @@ size_t qore_type_retirement_free(bool drain_all) {
     wildcard type is at the depth of the wildcard, as they are one level of a type name; only a wildcard that is itself
     the bound of one is a level of its own.
 
+    With \a type_param_owners, the declaration that a type parameter type belongs to is added also if the type is not
+    mortal.
+
     @return the number of types read
 */
 static size_t type_owner_collect_named(std::vector<QoreTypeOwner*>& owners,
-        const std::vector<const QoreTypeInfo*>& types, int max_depth = QORE_TYPE_WALK_MAX_DEPTH) {
+        const std::vector<const QoreTypeInfo*>& types, int max_depth = QORE_TYPE_WALK_MAX_DEPTH,
+        bool type_param_owners = false) {
     std::unordered_set<const QoreTypeInfo*> seen;
     // ordered by depth
     std::deque<std::pair<const QoreTypeInfo*, int>> todo;
@@ -6168,6 +6471,15 @@ static size_t type_owner_collect_named(std::vector<QoreTypeOwner*>& owners,
         if (QoreTypeInfo::isMortal(ti)) {
             const std::vector<QoreTypeOwner*>* b = ti->getBaseOwners();
             owners.insert(owners.end(), b->begin(), b->end());
+        } else if (type_param_owners) {
+            if (const QoreTypeParameterTypeInfo* tpi = dynamic_cast<const QoreTypeParameterTypeInfo*>(ti)) {
+                // null once the declaration is retired
+                if (QoreTypeOwner* o = qore_user_class_owner(tpi->getOwnerClass())) {
+                    owners.push_back(o);
+                } else if (QoreTypeOwner* o = qore_user_hashdecl_owner(tpi->getOwnerHashDecl())) {
+                    owners.push_back(o);
+                }
+            }
         }
         ti->anyNamingSpec([&] (const QoreTypeSpec& spec) {
             if (QoreTypeOwner* o = qore_user_class_owner(spec.getClass())) {
@@ -6232,7 +6544,8 @@ void qore_type_owner_keep_names(QoreTypeOwner* keeper, const std::vector<const Q
     if (!generic->isTypeOwnerSystem()) {
         owners.push_back(generic);
     }
-    type_owner_collect_named(owners, types);
+    // also those of the type parameters that are not mortal: a tombstone of the concrete declaration is made from them
+    type_owner_collect_named(owners, types, QORE_TYPE_WALK_MAX_DEPTH, true);
     // each declaration once, however many of the types name it: type_owner_keep() searches what is kept already
     std::sort(owners.begin(), owners.end(), std::less<QoreTypeOwner*>());
     owners.erase(std::unique(owners.begin(), owners.end()), owners.end());
@@ -6296,6 +6609,8 @@ void qore_type_retirement_info(QoreTypeRetirementInfo& info) {
 #ifdef DEBUG
     info.full_thread_scans = qore_dbg_type_retirement_full_scans();
     info.witness_cache_hits = qore_dbg_witness_cache_hits.load(std::memory_order_relaxed);
+    info.partial_scans = qore_dbg_partial_scans.load(std::memory_order_relaxed);
+    info.timed_scan_bursts = qore_dbg_timed_scan_bursts.load(std::memory_order_relaxed);
 #endif
     // the threads are scanned after the items are read: a thread that entered Qore code since then published an epoch
     // after theirs, which cannot read them (see qore_type_retire_epoch)
@@ -6572,6 +6887,7 @@ void delete_qore_types() {
             AutoLocker al(ctl);
             type_owner_cleanup.store(true, std::memory_order_release);
             owners.swap(retired_type_owners);
+            type_scan_state = {};
             qore_type_retirement_pending.store(false, std::memory_order_relaxed);
             // the cycle scan's cached result and its blockers name the declarations taken above
             type_owner_cycle_cache_invalidate();
@@ -6762,6 +7078,8 @@ void delete_qore_types() {
     type_param_owner_keys.clear();
     // the derived types named by declarations, which the loops above deleted
     retired_derived_naming.clear();
+    // the tombstones of the type parameters of functions, which the derived types deleted above can name
+    qore_free_type_param_tombstones();
 }
 
 void add_to_type_map(qore_type_t t, const QoreTypeInfo* typeInfo) {
@@ -7530,6 +7848,12 @@ static const QoreTypeInfo* qore_parse_type_limit_error(const QoreProgramLocation
     return autoTypeInfo;
 }
 
+int qore_parse_raise_type_limit_error(const QoreProgramLocation* loc, const char* name) {
+    int err = 0;
+    qore_parse_type_limit_error(loc, name, err);
+    return err;
+}
+
 //! returns the type that was resolved, or raises the parse error if it is beyond a limit of types
 static const QoreTypeInfo* qore_parse_check_type_limits(const QoreProgramLocation* loc, const char* name,
         const QoreTypeInfo* ti, int& err) {
@@ -8109,7 +8433,8 @@ QoreTypeParameterTypeInfo::QoreTypeParameterTypeInfo(const QoreClass* owner, siz
         owner_class(owner),
         index(n_index),
         param_name(name),
-        or_nothing(n_or_nothing) {
+        or_nothing(n_or_nothing),
+        owner_serial(qore_class_private::get(*owner)->getInstanceSerial()) {
     assert(getOwnerClass());
     assert(name && *name);
     assert(!or_nothing || value_type);
@@ -8126,7 +8451,8 @@ QoreTypeParameterTypeInfo::QoreTypeParameterTypeInfo(const TypedHashDecl* owner,
         owner_hashdecl(owner),
         index(n_index),
         param_name(name),
-        or_nothing(n_or_nothing) {
+        or_nothing(n_or_nothing),
+        owner_serial(typed_hash_decl_private::get(*owner)->getInstanceSerial()) {
     assert(getOwnerHashDecl());
     assert(name && *name);
     assert(!or_nothing || value_type);
@@ -8143,10 +8469,28 @@ QoreTypeParameterTypeInfo::QoreTypeParameterTypeInfo(const UserSignature* owner,
         owner_signature(owner),
         index(n_index),
         param_name(name),
-        or_nothing(n_or_nothing) {
+        or_nothing(n_or_nothing),
+        owner_serial(0) {
     assert(getOwnerSignature());
     assert(name && *name);
     assert(!or_nothing || value_type);
+    pname = tname.c_str();
+    type_parameter = true;
+}
+
+QoreTypeParameterTypeInfo::QoreTypeParameterTypeInfo(size_t n_index, const char* name,
+        const QoreTypeParameterTypeInfo* value_type)
+        : QoreTypeInfo(
+            make_type_parameter_accept_vec(value_type ? value_type : this, value_type),
+            make_type_parameter_return_vec(value_type ? value_type : this, value_type),
+            build_type_parameter_name(name, value_type)),
+        index(n_index),
+        param_name(name),
+        or_nothing(value_type),
+        owner_serial(0) {
+    assert(isOrphaned());
+    assert(name && *name);
+    assert(!value_type || (value_type->isOrphaned() && !value_type->isOrNothing()));
     pname = tname.c_str();
     type_parameter = true;
 }
@@ -8577,10 +8921,77 @@ public:
         return walk<true>(nullptr, ti, 0);
     }
 
+    //! Appends the parts of a wildcard or union type that its return specs do not lead to, with their depths, and
+    //! returns -1 if wildcard and union types are nested in it more deeply than the walks read
+    /** The specs of "? extends X" and of a union are copies of those of X and of the members, also through nested
+        unions and wildcards, so they lead to all but the signature of a code type and the target of a reference type
+        that is not the first one (\a target is that of the first one, or null); those of "? super X" do not lead to X.
+        The other parts are not given, as the types nested in them would then be visited twice for each such type on a
+        path.  Each nested union or wildcard is read once, and first where it is nested the least.
+    */
+    DLLLOCAL static int addHiddenParts(std::vector<std::pair<const QoreTypeInfo*, int>>& parts,
+            const QoreTypeInfo* ti, const QoreTypeInfo* target, int depth) {
+        // a wildcard or union type: its own parts are read in its place; a union is told by its flag, as
+        // QoreTypeInfo::getUnionType() gives none for a union whose first member takes any value
+        auto is_open = [] (const QoreTypeInfo* t) -> bool {
+            return t->isUnion() || QoreTypeInfo::getWildcardType(t) == t;
+        };
+        // before anything is allocated, as most types are neither
+        if (!is_open(ti)) {
+            return 0;
+        }
+        std::vector<std::pair<const QoreTypeInfo*, int>> todo {{ti, depth}};
+        std::unordered_set<const QoreTypeInfo*> seen {ti};
+        std::unordered_set<const QoreTypeInfo*> seen_targets {target};
+        auto part = [&parts, &todo, &seen, &seen_targets, &is_open] (const QoreTypeInfo* t, int d) {
+            if (!t) {
+                return;
+            }
+            if (is_open(t)) {
+                if (seen.insert(t).second) {
+                    todo.emplace_back(t, d);
+                }
+            } else if (t->isComplexCode()) {
+                if (seen.insert(t).second) {
+                    parts.emplace_back(t, d);
+                }
+            } else if (const QoreTypeInfo* rt = QoreTypeInfo::getReferenceTarget(t)) {
+                if (seen_targets.insert(rt).second) {
+                    parts.emplace_back(t, d);
+                }
+            }
+        };
+        for (size_t i = 0; i < todo.size(); ++i) {
+            const auto [t, d] = todo[i];
+            if (d > QORE_TYPE_WALK_MAX_DEPTH) {
+                return -1;
+            }
+            if (t->isUnion()) {
+                const QoreUnionTypeInfo* uti = static_cast<const QoreUnionTypeInfo*>(t);
+                for (const QoreOrphanablePtr<const QoreTypeInfo>& m : uti->getOrphanableMemberTypes()) {
+                    part(m.get(), d + 1);
+                }
+                continue;
+            }
+            // is_open() was true, so a type that is not a union is a wildcard type itself
+            assert(QoreTypeInfo::getWildcardType(t) == t);
+            const QoreWildcardTypeInfo* wti = static_cast<const QoreWildcardTypeInfo*>(t);
+            const QoreTypeInfo* bound = wti->getBound();
+            if (wti->getKind() != QoreWildcardKind::Super) {
+                part(bound, d + 1);
+            } else if (bound && seen.insert(bound).second) {
+                // given whole: nothing of it is in the specs, and its own hidden parts are read with it
+                parts.emplace_back(bound, d + 1);
+            }
+        }
+        return 0;
+    }
+
     //! Adds the declarations of the targets of the reference types in \a ti, at any depth, to \a p, and returns -1
     //! if the walk of add() would stop at its depth limit in \a ti or in such a target (qore#6948)
     /** For qore_type_for_each_declaration(), which must not take a walk that was cut short for one that finds every
-        declaration; the caller holds the type lock
+        declaration; the caller holds the type lock.  The type arguments of a hashdecl are not walked, as its members
+        are not: \a f of that function gets the hashdecl and reads what it needs of it.
     */
     DLLLOCAL static int addCheckedTargets(std::unique_ptr<qore_type_decl_refs_private>& p, const QoreTypeInfo* ti,
             int depth, int targets) {
@@ -8590,12 +9001,24 @@ public:
         if (depth > QORE_TYPE_WALK_MAX_DEPTH) {
             return -1;
         }
-        if (const QoreTypeInfo* target = QoreTypeInfo::getReferenceTarget(ti)) {
+        const QoreTypeInfo* target = QoreTypeInfo::getReferenceTarget(ti);
+        if (target) {
             // a reference of a reference of ...: bounded like the walk
             if (targets > QORE_TYPE_WALK_MAX_DEPTH || addCheckedTargets(p, target, 0, targets + 1)) {
                 return -1;
             }
             add(p, target, 0);
+        }
+        // also what the specs of a wildcard or union type do not lead to
+        std::vector<std::pair<const QoreTypeInfo*, int>> parts;
+        if (addHiddenParts(parts, ti, target, depth)) {
+            return -1;
+        }
+        for (const auto& i : parts) {
+            if (addCheckedTargets(p, i.first, i.second, targets)) {
+                return -1;
+            }
+            add(p, i.first, 0);
         }
         for (const QoreReturnSpec& rs : ti->return_vec) {
             const QoreTypeSpec& spec = rs.spec;
@@ -8639,6 +9062,10 @@ public:
             int depth) {
         if (!ti || depth > QORE_TYPE_WALK_MAX_DEPTH) {
             return;
+        }
+        if (QoreTypeInfo::isMortal(ti)) {
+            // also below the root: the type arguments of a hashdecl are not in a base set of its own type
+            addBaseSet(p, ti);
         }
         for (const QoreReturnSpec& rs : ti->return_vec) {
             const QoreTypeSpec& spec = rs.spec;
@@ -8778,6 +9205,13 @@ private:
             return false;
         }
         bool found = false;
+        if (!depth && QoreTypeInfo::isMortal(ti)) {
+            // never marked, also if the specs lead to no declaration
+            found = true;
+            if (!Probe) {
+                addBaseSet(*p, ti);
+            }
+        }
         for (const QoreReturnSpec& rs : ti->return_vec) {
             const QoreTypeSpec& spec = rs.spec;
             if (const TypedHashDecl* hd = spec.getHashDecl()) {
@@ -8858,6 +9292,29 @@ private:
         if (std::find(enums.begin(), enums.end(), ed) == enums.end()) {
             enums.push_back(ed);
             qore_enum_decl_private::get(*ed)->ref();
+        }
+    }
+
+    //! References every declaration of the base set of a mortal type; the caller holds the type lock
+    /** The specs of a type do not lead to all that it is built on: those of "? super X" are the specs of any type, and
+        those of "? extends X" and of a union are copies, without the signature of a code type.  The base set has every
+        mortal declaration that the type is built on, at any depth, and those that the type names itself, but not one
+        that is not mortal and is nested more deeply: only the specs can lead to that one.  A mortal type is freed only
+        when one of its bases has no reference left but that of its retirement (type_owner_derived_group_ready()), so a
+        holder that references all of them keeps the type as well.
+        The declaration is taken from the owner, as the type of a pending class can name the class that it was bound to.
+    */
+    DLLLOCAL static void addBaseSet(std::unique_ptr<qore_type_decl_refs_private>& p, const QoreTypeInfo* ti) {
+        for (const QoreTypeOwner* o : *ti->getBaseOwners()) {
+            if (auto c = dynamic_cast<const QoreTypeOwnerOf<qore_class_private>*>(o)) {
+                get(p).addClass(c->getOwner()->cls);
+            } else if (auto h = dynamic_cast<const QoreTypeOwnerOf<typed_hash_decl_private>*>(o)) {
+                get(p).addHashDecl(h->getOwner()->getHashDecl());
+            } else {
+                auto e = dynamic_cast<const QoreTypeOwnerOf<qore_enum_decl_private>*>(o);
+                assert(e);
+                get(p).addEnum(e->getOwner()->getEnumDecl());
+            }
         }
     }
 
@@ -9074,7 +9531,7 @@ QoreExternalTypeDeclRefs::QoreExternalTypeDeclRefs(const QoreTypeInfo* ti) {
     }
     // nothing is allocated for a type without declarations, such as a builtin type
     std::unique_ptr<qore_type_decl_refs_private> p;
-    // the references are taken under the type lock: a declaration reached through a type can be a member of a group
+    // these references are taken under the type lock: a declaration reached through a type can be a member of a group
     // of declarations of a deleted Program, whose collection and sweeps read the references of its members under the
     // lock (issue #5790)
     AutoLocker al(ctl);
@@ -11465,11 +11922,12 @@ namespace {
 */
 class QoreElementMatches {
 public:
-    //! nothing is remembered before this number of containers was matched
-    static constexpr size_t MinContainers = 1000;
+    //! nothing is remembered before this number of entries was matched
+    static constexpr size_t MinEntries = 10000;
 
     //! Matches the elements of a container with a type
     /** @param node the list or hash
+        @param size its number of entries
         @param elem_ti the type of the elements
         @param kind what else decides the result: the function and its policy
         @param quality it is lowered to the lowest quality of an element
@@ -11478,15 +11936,19 @@ public:
         @return true if all elements match
     */
     template <typename F>
-    static bool match(const AbstractQoreNode* node, const QoreTypeInfo* elem_ti, unsigned kind, int& quality,
-            F match) {
+    static bool match(const AbstractQoreNode* node, size_t size, const QoreTypeInfo* elem_ti, unsigned kind,
+            int& quality, F match) {
         QoreElementMatches* m = current;
         if (!m) {
             QoreElementMatches first;
             return match(quality);
         }
+        if (m->entries < MinEntries) {
+            m->entries += size + 1;
+            return match(quality);
+        }
         // a container with one reference is in the value once
-        if (++m->containers <= MinContainers || node->is_unique()) {
+        if (node->is_unique()) {
             return match(quality);
         }
         const Key key{node, elem_ti, kind};
@@ -11536,7 +11998,7 @@ private:
 
     static thread_local constinit QoreElementMatches* current;
 
-    size_t containers = 0;
+    size_t entries = 0;
     std::unordered_map<Key, Result, KeyHash> results;
 
     QoreElementMatches() {
@@ -12036,11 +12498,17 @@ bool QoreTypeSpec::acceptInputComplexHashImpl(ExceptionSink* xsink, const QoreTy
     }
 
     // now we have to fold the value types into our type
+    QorePlainElementCopies copies(uTi());
     HashIterator i(h);
     while (i.next()) {
         hash_assignment_priv ha(*qore_hash_private::get(*h), qhi_priv::get(i)->i);
         QoreValue hn(ha.swap(QoreValue()));
         ConversionElementOwner hn_owner(hn, [&ha] (QoreValue& v) { ha.swap(v); });
+        if (copies.convert(hn, xsink)) {
+            hn_owner.putBack();
+            err = true;
+            return true;
+        }
 
         if (policy.value(uTi(), hn, true) == QTI_NOT_EQUAL
                 && !policy.retype(hn, uTi(), xsink)) {
@@ -12164,9 +12632,15 @@ bool QoreTypeSpec::acceptInputComplexListImpl(ExceptionSink* xsink, const QoreTy
     }
 
     // now we have to fold the value types into our type
+    QorePlainElementCopies copies(uTi());
     for (size_t i = 0; i < l->size(); ++i) {
         QoreValue ln(lp->takeExists(i));
         ConversionElementOwner ln_owner(ln, [lp, i] (QoreValue& v) { lp->swap(i, v); });
+        if (copies.convert(ln, xsink)) {
+            ln_owner.putBack();
+            err = true;
+            return true;
+        }
         if (policy.value(uTi(), ln, true) == QTI_NOT_EQUAL
                 && !policy.retype(ln, uTi(), xsink)) {
             ln_owner.putBack();
@@ -12830,7 +13304,9 @@ signed char QoreTypeInfo::getStoreCheckIntern(const QoreTypeInfo* ti) {
             c = StoreCheckIterator;
         }
     }
-    ti->store_check_cache.store(c, std::memory_order_relaxed);
+    if (!typed_hash_decl_private::initInProgress()) {
+        ti->store_check_cache.store(c, std::memory_order_relaxed);
+    }
     return c;
 }
 
@@ -13229,9 +13705,15 @@ bool QoreTypeInfo::storeMayReadIteratorIntern(const QoreTypeInfo* ti, const Qore
         ti->store_entries_cache.fetch_or(StoreEntriesOrNothing, std::memory_order_relaxed);
         return false;
     };
-    auto note_hash_known = [ti, nt]() {
+    // the answers that depend on the members of a hashdecl are not kept while one is being initialized
+    auto note_entries = [ti](unsigned char bits) {
+        if (!typed_hash_decl_private::initInProgress()) {
+            ti->store_entries_cache.fetch_or(bits, std::memory_order_relaxed);
+        }
+    };
+    auto note_hash_known = [ti, nt, &note_entries]() {
         if (nt == NT_HASH && !(ti->store_entries_cache.load(std::memory_order_relaxed) & StoreEntriesHashKnown)) {
-            ti->store_entries_cache.fetch_or(StoreEntriesHashKnown, std::memory_order_relaxed);
+            note_entries(StoreEntriesHashKnown);
         }
     };
     if (hd) {
@@ -13246,7 +13728,7 @@ bool QoreTypeInfo::storeMayReadIteratorIntern(const QoreTypeInfo* ti, const Qore
                     }
                 }
             }
-            ti->store_entries_cache.fetch_or(bits, std::memory_order_relaxed);
+            note_entries(bits);
         }
         note_hash_known();
         return storeMayReadIteratorHashDecl(hd, *n.get<const QoreHashNode>(), depth, nested);
@@ -13262,7 +13744,7 @@ bool QoreTypeInfo::storeMayReadIteratorIntern(const QoreTypeInfo* ti, const Qore
         // storeMayReadIterator() looks at the next value of the type
         const unsigned char bit = nt == NT_LIST ? StoreEntriesList : StoreEntriesHash;
         if (entries_unknown(bit)) {
-            ti->store_entries_cache.fetch_or(bit, std::memory_order_relaxed);
+            note_entries(bit);
         }
     }
     note_hash_known();
@@ -13334,33 +13816,42 @@ static bool type_takes_any_hash(const QoreTypeInfo* ti) {
     return false;
 }
 
+void QoreStoreContainers::lockChangesIntern() {
+    qore_weak_read_lock();
+}
+
+void QoreStoreContainers::unlockChangesIntern() noexcept {
+    qore_weak_read_unlock();
+}
+
 bool QoreTypeInfo::storeReadsIterator(const QoreTypeInfo* ti, const QoreValue& n) {
+    QoreStoreContainers found;
+    return storeReadsIterator(ti, n, found);
+}
+
+bool QoreTypeInfo::storeReadsIterator(const QoreTypeInfo* ti, const QoreValue& n, QoreStoreContainers& found) {
+    typedef QoreStoreContainers::Kind Kind;
     // a value left to look at with the type that its check has
     struct StoredValue {
         const QoreTypeInfo* ti;
         QoreValue value;
-        // true if a hash without a hashdecl is converted to the hashdecl that the type has: the check of a value does
+        // whether a hash without a hashdecl is converted to the hashdecl that the type has: the check of a value does
         // that for the elements of a list and the members of a hash, and refuses such a hash as a member of a hashdecl
-        bool to_hashdecl;
+        Kind kind;
     };
     // not recursive, as a value of a hashdecl that refers to itself can be nested at any depth.  Only the parts of a
     // value whose types can read an iterator are looked at, and only those that the check of the value converts
     std::vector<StoredValue> todo;
-    // the containers that were found already: a value can hold the same list or hash any number of times.  Most values
-    // are small, so the first ones are only counted
-    std::set<std::tuple<const AbstractQoreNode*, const QoreTypeInfo*, bool>> seen;
-    size_t found = 0;
-    // the lock of the changes that other threads make through weak references, from the first container that one
-    // designates to the end of the walk, as the values left to look at are only borrowed from their containers; no
-    // code runs meanwhile, and nothing is released (qore#9670)
-    std::optional<QoreWeakReadGuard> guard;
-    auto lock_changes = [&guard](const std::atomic<unsigned>& holders) {
-        if (!guard && store_container_is_designated(holders)) [[unlikely]] {
-            guard.emplace(true);
+    // the changes that other threads make through weak references are kept out from the first container that one
+    // designates, as the values left to look at, and those found before, are only borrowed from their containers
+    // (qore#9670)
+    auto lock_changes = [&found](const std::atomic<unsigned>& holders) {
+        if (store_container_is_designated(holders)) [[unlikely]] {
+            found.lockChanges();
         }
     };
     // returns true for an iterator
-    auto look = [&](const QoreTypeInfo* vti, const QoreValue& v, bool to_hashdecl) -> bool {
+    auto look = [&](const QoreTypeInfo* vti, const QoreValue& v, Kind kind) -> bool {
         signed char c = getStoreCheck(vti);
         if (c < 0) {
             c = getStoreCheckIntern(vti);
@@ -13369,6 +13860,7 @@ bool QoreTypeInfo::storeReadsIterator(const QoreTypeInfo* ti, const QoreValue& n
             return false;
         }
         const QoreTypeInfo* t;
+        size_t size;
         switch (v.getType()) {
             case NT_OBJECT: {
                 bool priv;
@@ -13377,10 +13869,12 @@ bool QoreTypeInfo::storeReadsIterator(const QoreTypeInfo* ti, const QoreValue& n
             case NT_LIST:
                 lock_changes(qore_list_private::get(*v.get<const QoreListNode>())->weak_holders);
                 t = v.get<const QoreListNode>()->getTypeInfo();
+                size = v.get<const QoreListNode>()->size();
                 break;
             case NT_HASH:
                 lock_changes(qore_hash_private::get(*v.get<const QoreHashNode>())->weak_holders);
                 t = v.get<const QoreHashNode>()->getTypeInfo();
+                size = v.get<const QoreHashNode>()->size();
                 break;
             case NT_WEAKREF_LIST:
             case NT_WEAKREF_HASH:
@@ -13392,30 +13886,26 @@ bool QoreTypeInfo::storeReadsIterator(const QoreTypeInfo* ti, const QoreValue& n
         }
         // a value of the type itself is not converted
         if (c != StoreCheckIterator && t != vti && t != get_or_nothing_base_type(vti)
-                && (++found <= StoreContainersCounted || v.getInternalNode()->is_unique()
-                    || seen.emplace(v.getInternalNode(), vti, to_hashdecl).second)) {
-            todo.push_back(StoredValue{vti, v, to_hashdecl});
+                && found.add(v.getInternalNode(), size, vti, kind)) {
+            todo.push_back(StoredValue{vti, v, kind});
         }
         return false;
     };
     // += adds the members of n to a hashdecl one by one
-    if (look(ti, n, true)) {
+    if (look(ti, n, Kind::Top)) {
         return true;
     }
-    bool top = true;
     while (!todo.empty()) {
-        const auto [vti, v, to_hashdecl] = todo.back();
+        const auto [vti, v, kind] = todo.back();
         todo.pop_back();
         const bool list = v.getType() == NT_LIST;
-        const bool is_top = top;
-        top = false;
         for (const auto& a : vti->getAcceptSpecs()) {
             const QoreTypeSpec& spec = a.spec;
             switch (spec.getTypeSpec()) {
                 case QTS_COMPLEXSOFTLIST:
                     if (!list) {
                         // the hash becomes the element of a list
-                        if (look(spec.getElementType(), v, true)) {
+                        if (look(spec.getElementType(), v, Kind::Element)) {
                             return true;
                         }
                         break;
@@ -13425,7 +13915,7 @@ bool QoreTypeInfo::storeReadsIterator(const QoreTypeInfo* ti, const QoreValue& n
                     if (list && getStoreCheckIntern(spec.getElementType()) != StoreCheckPlain) {
                         ConstListIterator i(v.get<const QoreListNode>());
                         while (i.next()) {
-                            if (look(spec.getElementType(), i.getValue(), true)) {
+                            if (look(spec.getElementType(), i.getValue(), Kind::Element)) {
                                 return true;
                             }
                         }
@@ -13436,7 +13926,7 @@ bool QoreTypeInfo::storeReadsIterator(const QoreTypeInfo* ti, const QoreValue& n
                     if (!list && getStoreCheckIntern(spec.getElementType()) != StoreCheckPlain) {
                         ConstHashIterator i(v.get<const QoreHashNode>());
                         while (i.next()) {
-                            if (look(spec.getElementType(), i.get(), true)) {
+                            if (look(spec.getElementType(), i.get(), Kind::Element)) {
                                 return true;
                             }
                         }
@@ -13445,13 +13935,13 @@ bool QoreTypeInfo::storeReadsIterator(const QoreTypeInfo* ti, const QoreValue& n
 
                 case QTS_HASHDECL:
                     // a hash without the hashdecl is converted member by member, unless the type keeps it as it is
-                    if (!list && to_hashdecl && (is_top || !type_takes_any_hash(vti))) {
+                    if (!list && (kind == Kind::Top || (kind == Kind::Element && !type_takes_any_hash(vti)))) {
                         const typed_hash_decl_private* hd = typed_hash_decl_private::get(*spec.getHashDecl());
                         ConstHashIterator i(v.get<const QoreHashNode>());
                         while (i.next()) {
                             // a key that the hashdecl does not declare is refused
                             const HashDeclMemberInfo* m = hd->findMember(i.getKey());
-                            if (m && look(m->getTypeInfo(), i.get(), false)) {
+                            if (m && look(m->getTypeInfo(), i.get(), Kind::Member)) {
                                 return true;
                             }
                         }
@@ -13524,7 +14014,9 @@ signed char QoreTypeInfo::convertMayRunCodeWalk(const QoreTypeInfo* ti, std::vec
 signed char QoreTypeInfo::convertMayRunCodeIntern(const QoreTypeInfo* ti) {
     std::vector<const void*> seen;
     const signed char rv = convertMayRunCodeWalk(ti, seen);
-    ti->convert_runs_code_cache.store(rv, std::memory_order_relaxed);
+    if (!typed_hash_decl_private::initInProgress()) {
+        ti->convert_runs_code_cache.store(rv, std::memory_order_relaxed);
+    }
     return rv;
 }
 
@@ -14031,7 +14523,8 @@ template <typename MatchPolicy>
 static bool qore_runtime_hash_elements_accepted(const QoreTypeInfo* elem_ti, const QoreHashNode* h,
         MatchPolicy policy) {
     int quality = QTI_IDENT;
-    return QoreElementMatches::match(h, elem_ti, qore_match_policy_kind(policy), quality, [&](int&) -> bool {
+    return QoreElementMatches::match(h, h->size(), elem_ti, qore_match_policy_kind(policy), quality,
+            [&](int&) -> bool {
         QoreMatchSnapshot<QoreHashNode, qore_hash_private> snapshot(h);
         ConstHashIterator hi(*snapshot);
         while (hi.next()) {
@@ -14292,7 +14785,8 @@ template <typename MatchPolicy>
 static bool qore_runtime_list_elements_accepted(const QoreTypeInfo* elem_ti, const QoreListNode* l,
         MatchPolicy policy) {
     int quality = QTI_IDENT;
-    return QoreElementMatches::match(l, elem_ti, qore_match_policy_kind(policy), quality, [&](int&) -> bool {
+    return QoreElementMatches::match(l, l->size(), elem_ti, qore_match_policy_kind(policy), quality,
+            [&](int&) -> bool {
         QoreMatchSnapshot<QoreListNode, qore_list_private> snapshot(l);
         l = *snapshot;
         for (size_t i = 0, e = l->size(); i < e; ++i) {
@@ -14850,8 +15344,8 @@ static bool qore_call_arg_elements_accepted(const QoreTypeInfo* elem_ti, const Q
         return true;
     };
     assert(l || h);
-    return QoreElementMatches::match(l ? static_cast<const AbstractQoreNode*>(l) : h, elem_ti,
-        qore_match_policy_kind(policy) | 1, quality, [&](int& result) -> bool {
+    return QoreElementMatches::match(l ? static_cast<const AbstractQoreNode*>(l) : h, l ? l->size() : h->size(),
+        elem_ti, qore_match_policy_kind(policy) | 1, quality, [&](int& result) -> bool {
             quality_ptr = &result;
             if (l) {
                 QoreMatchSnapshot<QoreListNode, qore_list_private> snapshot(l);
@@ -16828,6 +17322,7 @@ const QoreTypeInfo* QoreParseTypeInfo::resolveClass(const QoreProgramLocation* l
 }
 
 QoreValue QoreHashDeclTypeInfo::getDefaultQoreValueImpl() const {
+    assert(!typed_hash_decl_private::get(*getNamingSpec().getHashDecl())->isUnfinished());
     return qore_hash_private::newHashDecl(getNamingSpec().getHashDecl());
     //return new QoreHashNode(getNamingSpec().getHashDecl(), xsink);
 }

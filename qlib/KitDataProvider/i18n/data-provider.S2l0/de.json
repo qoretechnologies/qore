@@ -1664,8 +1664,8 @@
           "message": "Einen neuen Kaufeintrag erstellen"
         },
         "app.S2l0.action.Y3JlYXRlLXB1cmNoYXNl.desc": {
-          "source": "Create a new purchase record in Kit for e-commerce tracking",
-          "message": "Einen neuen Kaufeintrag in Kit für das E-Commerce-Tracking erstellen"
+          "source": "Create a purchase for e-commerce tracking. Kit requires the buyer's email, transaction ID, status, subtotal, tax, shipping, discount, total, currency, transaction time and products. For each product supply name, pid, lid, quantity, unit_price and sku.",
+          "message": "Einen Kauf für das E-Commerce-Tracking erstellen. Kit benötigt die E-Mail-Adresse des Käufers, die Transaktions-ID, den Status, die Zwischensumme, den Steuerbetrag, die Versandkosten, den Rabatt, den Gesamtbetrag, die Währung, den Transaktionszeitpunkt und die Produkte. Geben Sie für jedes Produkt name, pid, lid, quantity, unit_price und sku an."
         },
         "app.S2l0.action.Y3JlYXRlLXB1cmNoYXNl.option.ZW1haWxfYWRkcmVzcw.display_name": {
           "source": "Email address",
@@ -1700,8 +1700,8 @@
           "message": "Liste der Produkte im Kauf"
         },
         "app.S2l0.action.Y3JlYXRlLXB1cmNoYXNl.option.cHJvZHVjdHM.desc": {
-          "source": "A list of products in the purchase, each containing product details such as `name`, `pid`, `lid`, `quantity`, and `unit_price`",
-          "message": "Eine Liste der Produkte im Kauf, jeweils mit Produktdetails wie `name`, `pid`, `lid`, `quantity` und `unit_price`"
+          "source": "A list of products in the purchase, each containing product details such as `name`, `pid`, `lid`, `quantity`, `unit_price`, and `sku`",
+          "message": "Liste der gekauften Produkte mit Angaben wie `name`, `pid`, `lid`, `quantity`, `unit_price` und `sku` für jedes Produkt"
         },
         "app.S2l0.action.Y3JlYXRlLXB1cmNoYXNl.option.cHJvZHVjdHM.field.bGlk.display_name": {
           "source": "Line item ID",
@@ -1784,8 +1784,8 @@
           "message": "Der Währungscode"
         },
         "app.S2l0.action.Y3JlYXRlLXB1cmNoYXNl.option.Y3VycmVuY3k.desc": {
-          "source": "The ISO 4217 currency code for the purchase (defaults to `USD`)",
-          "message": "Der ISO-4217-Währungscode für den Kauf (Standardwert ist `USD`)"
+          "source": "The three-letter ISO 4217 currency code required by Kit",
+          "message": "Der von Kit benötigte Währungscode aus drei Buchstaben gemäß ISO 4217"
         },
         "app.S2l0.action.Y3JlYXRlLXB1cmNoYXNl.option.dHJhbnNhY3Rpb25fdGltZQ.display_name": {
           "source": "Transaction time",
@@ -1796,8 +1796,8 @@
           "message": "Wann die Transaktion stattgefunden hat"
         },
         "app.S2l0.action.Y3JlYXRlLXB1cmNoYXNl.option.dHJhbnNhY3Rpb25fdGltZQ.desc": {
-          "source": "The timestamp when the transaction occurred",
-          "message": "Der Zeitstempel, wann die Transaktion stattgefunden hat"
+          "source": "The timestamp when the transaction occurred. Kit requires this field",
+          "message": "Der Zeitstempel der Transaktion. Kit benötigt dieses Feld"
         },
         "app.S2l0.action.Y3JlYXRlLXB1cmNoYXNl.option.c3VidG90YWw.display_name": {
           "source": "Subtotal",
@@ -1808,8 +1808,8 @@
           "message": "Die Kauf-Zwischensumme"
         },
         "app.S2l0.action.Y3JlYXRlLXB1cmNoYXNl.option.c3VidG90YWw.desc": {
-          "source": "The subtotal amount of the purchase before tax, shipping, and discount",
-          "message": "Der Zwischensummenbetrag des Kaufs vor Steuern, Versand und Rabatt"
+          "source": "The subtotal amount of the purchase before tax, shipping, and discount. Kit requires this field",
+          "message": "Die Zwischensumme des Kaufs vor Steuern, Versandkosten und Rabatt. Kit benötigt dieses Feld"
         },
         "app.S2l0.action.Y3JlYXRlLXB1cmNoYXNl.option.dGF4.display_name": {
           "source": "Tax",
@@ -1820,8 +1820,8 @@
           "message": "Der Steuerbetrag"
         },
         "app.S2l0.action.Y3JlYXRlLXB1cmNoYXNl.option.dGF4.desc": {
-          "source": "The tax amount applied to the purchase",
-          "message": "Der auf den Kauf angewendete Steuerbetrag"
+          "source": "The tax amount applied to the purchase. Kit requires this field",
+          "message": "Der Steuerbetrag für den Kauf. Kit benötigt dieses Feld"
         },
         "app.S2l0.action.Y3JlYXRlLXB1cmNoYXNl.option.c2hpcHBpbmc.display_name": {
           "source": "Shipping",
@@ -1832,8 +1832,8 @@
           "message": "Die Versandkosten"
         },
         "app.S2l0.action.Y3JlYXRlLXB1cmNoYXNl.option.c2hpcHBpbmc.desc": {
-          "source": "The shipping cost for the purchase",
-          "message": "Die Versandkosten für den Kauf"
+          "source": "The shipping cost for the purchase. Kit requires this field",
+          "message": "Die Versandkosten für den Kauf. Kit benötigt dieses Feld"
         },
         "app.S2l0.action.Y3JlYXRlLXB1cmNoYXNl.option.ZGlzY291bnQ.display_name": {
           "source": "Discount",
@@ -1844,8 +1844,8 @@
           "message": "Der Rabattbetrag"
         },
         "app.S2l0.action.Y3JlYXRlLXB1cmNoYXNl.option.ZGlzY291bnQ.desc": {
-          "source": "The discount amount applied to the purchase",
-          "message": "Der auf den Kauf angewendete Rabattbetrag"
+          "source": "The discount amount applied to the purchase. Kit requires this field",
+          "message": "Der Rabattbetrag für den Kauf. Kit benötigt dieses Feld"
         },
         "app.S2l0.action.Y3JlYXRlLXB1cmNoYXNl.option.dG90YWw.display_name": {
           "source": "Total",
@@ -1856,8 +1856,8 @@
           "message": "Der Gesamtbetrag"
         },
         "app.S2l0.action.Y3JlYXRlLXB1cmNoYXNl.option.dG90YWw.desc": {
-          "source": "The total amount of the purchase",
-          "message": "Der Gesamtbetrag des Kaufs"
+          "source": "The total amount of the purchase. Kit requires this field",
+          "message": "Der Gesamtbetrag des Kaufs. Kit benötigt dieses Feld"
         },
         "app.S2l0.action.Y3JlYXRlLXB1cmNoYXNl.option.c3RhdHVz.display_name": {
           "source": "Status",
@@ -1868,8 +1868,8 @@
           "message": "Der Kaufstatus"
         },
         "app.S2l0.action.Y3JlYXRlLXB1cmNoYXNl.option.c3RhdHVz.desc": {
-          "source": "The current status of the purchase",
-          "message": "Der aktuelle Status des Kaufs"
+          "source": "The current status of the purchase. Kit requires this field",
+          "message": "Der aktuelle Status des Kaufs. Kit benötigt dieses Feld"
         },
         "app.S2l0.action.bGlzdC1wdXJjaGFzZXM.display_name": {
           "source": "List purchases",

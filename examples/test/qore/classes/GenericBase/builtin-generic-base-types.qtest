@@ -93,6 +93,33 @@ class InternalList<T> inherits private:internal ListIterator<T>, HashPairIterato
 class DerivedInternalList inherits InternalList<string> {
     constructor(list<string> l, hash<string, int> h) : InternalList(l, h) {}
 }
+class PrivateListWithOffset<T> inherits private ListIterator<T>, HashPairIterator<int> {
+    constructor(list<T> l, hash<string, int> h) : ListIterator(l), HashPairIterator(h) {}
+    int getValue(int offset) { return offset; }
+    list<auto> getOwn() { return map $1, self; }
+}
+class PrivateListWithStep<T> inherits private ListIterator<T>, HashPairIterator<int> {
+    constructor(list<T> l, hash<string, int> h) : ListIterator(l), HashPairIterator(h) {}
+    bool next(int step) { return step > 0; }
+}
+# ListIterator is inherited privately through the first parent class and publicly after it
+class PairsBeforeList inherits PrivateListWithOffset<hash<KeyValueInfo<int>>>, ListIterator<hash<KeyValueInfo<int>>> {
+    constructor(list<hash<KeyValueInfo<int>>> l, hash<string, int> h)
+        : PrivateListWithOffset(l, h), ListIterator(l) {}
+}
+# no parent class has a method for code outside of the class
+class OnlyPrivateList inherits private ListIterator<int> {
+    constructor(list<int> l) : ListIterator(l) {}
+    int getValue(int offset) { return offset; }
+}
+class OwnPrivateNext inherits ListIterator<int> {
+    constructor(list<int> l) : ListIterator(l) {}
+    private bool next() { return False; }
+}
+class OwnPrivateValue inherits ListIterator<int> {
+    constructor(list<int> l) : ListIterator(l) {}
+    private int getValue() { return -1; }
+}
 class PairsWithOffset inherits HashPairIterator<int> {
     constructor(hash<string, int> h) : HashPairIterator(h) {}
     int getValue(int offset) { return HashPairIterator::getValue().value + offset; }
@@ -497,6 +524,30 @@ list<int> sub get() {
         };
         assertEq(l, rows(new ListThenPairs<string>(l, h)), "list first, at run time");
         check(pairs, rows(new PrivateList<string>(l, h)), "private list, at run time");
+        check(pairs, rows(new PrivateListWithOffset<string>(l, h)), "private list, another variant, at run time");
+        assertEq(l, new PrivateListWithOffset<string>(l, h).getOwn(), "private list, another variant, in the class");
+        check(pairs, rows(new PrivateListWithStep<string>(l, h)), "private list, another next(), at run time");
+        assertEq((1, 2), (map $1.value, rows(new PrivateListWithOffset<string>(l, h))),
+            "private list, another variant: the pairs");
+        assertEq((1, 2), (map $1.value, rows(new PrivateListWithStep<string>(l, h))),
+            "private list, another next(): the pairs");
+        list<hash<KeyValueInfo<int>>> other_pairs = map $1, new HashPairIterator<int>({"c": 3, "d": 4});
+        PairsBeforeList pairs_before(other_pairs, h);
+        assertEq((1, 2), (map $1.value, rows(pairs_before)), "private and public list: the pairs");
+        code any_rows = list<auto> sub (auto it) { return (select it, True); };
+        assertThrows("RUNTIME-OVERLOAD-ERROR", "getValue", any_rows, new OnlyPrivateList((1, 2)),
+            "only a private list");
+        # a private method that overrides the one of the iterator is not skipped
+        foreach AbstractIterator it in ((new OwnPrivateNext((1, 2)), new OwnPrivateValue((1, 2)))) {
+            string err = "none";
+            try {
+                rows(it);
+            } catch (hash<ExceptionInfo> ex) {
+                err = ex.err;
+            }
+            # the error has the name of the operator, or of the statement that the compiled code uses for it
+            assertRegex("-ITERATOR-ERROR$", err, it.className() + ": private method");
+        }
         check(pairs, rows(new PairsWithOffset(h)), "another variant, at run time");
         check(pairs, rows(new PairsOfSource(h)), "abstract method, at run time");
         check(pairs, rows(new OwnPairsReverse(h)), "own pairs, in reverse order, at run time");

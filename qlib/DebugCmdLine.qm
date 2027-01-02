@@ -34,7 +34,7 @@
 %no-debugging
 
 module DebugCmdLine {
-    version = "0.2.4";
+    version = "0.2.5";
     desc = "user module providing common command line debug stuff";
     author = "Tomas Mandys <tomas.mandys@qoretechnologies.org>";
     url = "http://qoretechnologies.org";
@@ -48,6 +48,40 @@ module DebugCmdLine {
     @section debugcmdlineintro Introduction to the DebugCmdLine Module
 
     The %DebugCmdLine module provides common functionality for implementing debugger client utilities
+
+    @par Example:
+    @code{.py}
+%requires DebugCmdLine
+
+class LocalDebugCmdLine inherits DebugCmdLine::DebugCommandLine {
+    public {
+        list<string> output = ();
+    }
+
+    public printfImpl(string fmt, ...) {
+        push output, vsprintf(fmt, argv);
+    }
+
+    public *hash<auto> doCommandImpl(hash<auto> data) {
+        return {"type": "response", "result": {}};
+    }
+}
+
+LocalDebugCmdLine cli(NOTHING, False);
+printf("location: %s\n", cli.formatLocation("sample.qr", 12, 4));
+printf("breakpoint: %s", cli.formatBreakpoint({
+    "id": 1,
+    "programId": 2,
+    "enabled": "true",
+    "policy": "none",
+    "threads": (),
+}));
+# location: sample.qr:12:5
+# breakpoint:  id: 1     pgmId: 2    enabled: true  policy: none   threads: []
+    @endcode
+
+    @subsection dcl_v0_2_5 v0.2.5
+    - getVariantHelp() and listVariantCmds() return an empty string when there are no commands to show
 
     @subsection dcl_v0_2_4 v0.2.4
     - cleared \c autoResumed state when starting the background resume thread fails
@@ -1998,6 +2032,11 @@ Commands can be shortened while they stay unique, such as \"br cr 10\" for \"bre
             }
         }
 
+        #! Formats a breakpoint description hash for display
+        /** @param b breakpoint info hash; \c enabled must be text (\c "true" or \c "false") or omitted
+            (@ref nothing); passing a boolean value (\c True or \c False) raises \c RUNTIME-OVERLOAD-ERROR
+            @return the formatted single-line breakpoint description ending with a newline
+        */
         public string formatBreakpoint(hash<auto> b) {
             string enabledStr = b.enabled == "true" ? tc.success("true") : tc.warning(b.enabled ?? "");
             string rv = sprintf(" id: %s  pgmId: %s enabled: %-5s policy: %-6s threads: %y",
@@ -3130,7 +3169,7 @@ Commands can be shortened while they stay unique, such as \"br cr 10\" for \"bre
                 }
             }
             int width = max(map $1.length(), names.iterator()) ?? 0;
-            string rv;
+            string rv = "";
             foreach hash<auto> i in (names.pairIterator()) {
                 *string desc = DebugCommandLine::getCmdDesc(v{i.key});
                 # the description without its usage, which "help <command>" shows
@@ -3143,7 +3182,7 @@ Commands can be shortened while they stay unique, such as \"br cr 10\" for \"bre
         }
 
         public string listVariantCmds(hash<auto> v) {
-            list<auto> r;
+            list<auto> r = ();
             foreach string k in (sort(keys(v))) {
                 if (!exists v{k}.aliasOf) {
                     if (v{k}.aliases) {

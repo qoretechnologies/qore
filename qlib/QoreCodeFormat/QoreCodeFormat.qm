@@ -204,9 +204,9 @@ class Foo inherits Bar {
     @code{.py}
 %requires QoreCodeFormat
 
-hash<auto> cst_node = ...; # tree-sitter CST node from astparser
-hash<auto> ast_node = QoreCodeFormat::CSTTranslator::translate(cst_node);
-# ast_node now has "nodetype", "kind", "loc", etc. fields
+list<hash<auto>> cst_nodes = ...; # tree-sitter CST nodes from tree.getNodesInfo()
+list<hash<auto>> ast_nodes = QoreCodeFormat::CSTTranslator::translate(cst_nodes, source);
+# each node in ast_nodes has "nodetype", "kind", "loc", etc. fields
     @endcode
 
     @section qorecodeformatrelnotes Release Notes

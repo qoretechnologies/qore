@@ -1,16 +1,11 @@
 #!/usr/bin/env qore
 # -*- mode: qore; indent-tabs-mode: nil -*-
 
-/** schema
+# Manage database objects using the Schema module.
+# Run   qore examples/schema [options] DATASOURCE
+# Use a disposable database with its DBI driver and DatasourceProvider. This changes the schema.
 
-    This example file shows how to use the Schema module to implement automatic
-    schema management
-*/
-
-%new-style
-%enable-all-warnings
-%require-types
-%strict-args
+%modern
 
 %requires DatasourceProvider
 
@@ -300,7 +295,7 @@ end",
 
 sub main() {
     GetOpt g(Opts);
-    *hash o = g.parse3(\ARGV);
+    *hash<auto> o = g.parse3(\ARGV);
     if (o.help)
         usage();
 

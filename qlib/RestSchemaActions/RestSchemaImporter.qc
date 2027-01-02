@@ -1099,9 +1099,12 @@ public class RestSchemaImporter {
         @return a reference that neither the document nor another declaration uses
     */
     private static string getRetainedName(string ref, hash<auto> schema, hash<string, auto> needed) {
+        # a reference can write a name in more than one form
+        hash<string, bool> used = map {RestSchemaImporter::getCanonicalReference($1): True}, keys needed;
         string base = ref + RetainedSuffix;
         string rv = base;
-        for (int i = 2; exists RestSchemaPruner::resolveRef(schema, rv) || needed.hasKey(rv); ++i) {
+        for (int i = 2; exists RestSchemaPruner::resolveRef(schema, rv)
+            || used{RestSchemaImporter::getCanonicalReference(rv)}; ++i) {
             rv = base + i;
         }
         return rv;
@@ -1217,11 +1220,19 @@ public class RestSchemaImporter {
     private static list<string> getPointerTokens(string pointer) {
         list<string> tokens = ();
         foreach string raw in (split("/", pointer.substr(2), False, True)) {
-            raw =~ s/~1/\//g;
-            raw =~ s/~0/~/g;
-            push tokens, raw;
+            push tokens, AbstractRestSchemaValidator::decodeReferenceToken(raw);
         }
         return tokens;
+    }
+
+    #! Returns a reference with its names in the form that encodeReferenceToken() gives them
+    /** One in another file is returned as it is
+    */
+    private static string getCanonicalReference(string ref) {
+        return ref.equalPartial("#/")
+            ? "#/" + (map AbstractRestSchemaValidator::encodeReferenceToken($1),
+                RestSchemaImporter::getPointerTokens(ref)).join("/")
+            : ref;
     }
 
     #! Returns the reference to the declaration that a reference points to or into
@@ -1268,13 +1279,14 @@ public class RestSchemaImporter {
     #! Returns the discriminator of a schema in which the references to the given declarations are changed
     private static hash<auto> getRenamedDiscriminator(hash<auto> node, hash<string, string> renamed) {
         hash<auto!> rv = node.discriminator;
-        # as in RestSchemaPruner::collectRefs(): the values of the mapping are references too
+        # as in RestSchemaPruner::collectRefs(): the values of the mapping are references too; by the names in them, as
+        # a reference can write one name in several ways
         hash<string, bool> mapped = {};
         if (node.discriminator.mapping.typeCode() == NT_HASH) {
             foreach hash<auto> i in (node.discriminator.mapping.pairIterator()) {
                 if (i.value.typeCode() == NT_STRING) {
                     string ref = OpenApi3::SchemaObject::getDiscriminatorReference(i.value);
-                    mapped{ref} = True;
+                    mapped{RestSchemaImporter::getCanonicalReference(ref)} = True;
                     string target = RestSchemaImporter::renameReference(ref, renamed);
                     if (target != ref) {
                         rv.mapping{i.key} = target;
@@ -1285,7 +1297,8 @@ public class RestSchemaImporter {
         # the name of an alternative that the mapping does not have is its value, which has to stay the same
         foreach auto alternative in ((node.oneOf ?? ()) + (node.anyOf ?? ())) {
             auto ref = alternative."$ref";
-            if (ref.typeCode() != NT_STRING || !renamed{ref} || mapped{ref}) {
+            if (ref.typeCode() != NT_STRING || !renamed{ref}
+                    || mapped{RestSchemaImporter::getCanonicalReference(ref)}) {
                 continue;
             }
             string name = RestSchemaImporter::getPointerTokens(ref).last();
@@ -1395,13 +1408,7 @@ public class RestSchemaImporter {
         } else {
             remove node.required;
         }
-        list<string> tokens;
-        foreach string raw in (split("/", repair.pointer.substr(2), False, True)) {
-            raw =~ s/~1/\//g;
-            raw =~ s/~0/~/g;
-            push tokens, raw;
-        }
-        return RestSchemaImporter::setAtPath(schema, tokens, node);
+        return RestSchemaImporter::setAtPath(schema, RestSchemaImporter::getPointerTokens(repair.pointer), node);
     }
 
     #! Turns a \c "oneOf" composition into an \c "anyOf" at the given JSON pointer
@@ -1424,18 +1431,11 @@ public class RestSchemaImporter {
                 "declares none; the document has been corrected upstream, so the repair must be removed",
                 reason, ptr);
         }
-        # a pointer is a path of member names; rebuild the document along it, because %Qore hashes are
-        # values and a nested assignment through a temporary would be discarded
-        list<string> tokens = ();
-        foreach string raw in (split("/", ptr.substr(2), False, True)) {
-            string token = raw;
-            token =~ s/~1/\//g;
-            token =~ s/~0/~/g;
-            tokens += token;
-        }
         hash<auto> replacement = node - "oneOf";
         replacement.anyOf = node.oneOf;
-        return RestSchemaImporter::setAtPath(schema, tokens, replacement);
+        # a pointer is a path of member names; rebuild the document along it, because %Qore hashes are
+        # values and a nested assignment through a temporary would be discarded
+        return RestSchemaImporter::setAtPath(schema, RestSchemaImporter::getPointerTokens(ptr), replacement);
     }
 
     #! Returns a copy of a document with the value at a path of member names replaced

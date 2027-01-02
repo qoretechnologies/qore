@@ -1,0 +1,414 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# test-platform: macos - connections to a loopback test server
+# Copyright 2026 Qore Technologies, s.r.o.
+
+%modern
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires ../../TestConnectionCount.qm
+%requires QUnit
+%requires DataProvider
+%requires Logger
+%requires HttpServerUtil
+%requires HttpServer
+%requires json
+%requires UnbounceDataProvider
+%exec-class UnbounceActionRequests
+
+#! Answer only requests sent to this test's listener.
+class UnbounceRecorder inherits AbstractHttpRequestHandler {
+    public {
+        list<hash<auto>> calls = ();
+        list<auto> replies = ();
+        bool reject;
+    }
+
+    hash<HttpResponseInfo> handleRequest(hash<auto> cx, hash<auto> hdr, *data body) {
+        if (TestConnectionCount::foreignTcpRequest(cx)) {
+            return <HttpResponseInfo>{"code": 404};
+        }
+        hash<auto> uri = parse_uri_query(hdr.path);
+        int index = calls.size();
+        push calls, {"method": hdr.method, "path": uri.method, "query": uri.params ?? {},
+            "body": body ? parse_json(body.toString()) : NOTHING};
+        return <HttpResponseInfo>{
+            "code": reject ? 400 : 200,
+            "hdr": {"Content-Type": MimeTypeJson},
+            "body": make_json(reject ? {"status": 400, "title": "invalid sample"} : replies[index] ?? {}),
+        };
+    }
+}
+
+public class UnbounceActionRequests inherits QUnit::Test {
+    constructor() : Test("UnbounceActionRequests", "1.0", \ARGV) {
+        HttpServer server(<HttpServerOptionInfo>{"logger": new Logger("server", LoggerLevel::getLevelError())});
+        on_exit server.stop();
+        int port = server.addListener(<HttpListenerOptionInfo>{"node": "127.0.0.1", "service": 0}).port;
+        UnbounceRecorder handler();
+        server.setDefaultHandler("unbounce", handler);
+        UnbounceDataProvider::UnbounceDataProvider root({"restclient_options": {
+            "url": "http://127.0.0.1:" + port + "", "token": "test-token",
+        }});
+        addTestCase("provider-specific non-event actions have request cases", sub () {
+            list<hash<DataProviderActionInfo>> actions = DataProviderActionCatalog::getActions(
+                UnbounceDataProvider::AppName);
+            assertEq(sort(map $1.action, actions, $1.action_code != DPAT_EVENT
+                && $1.action != AbstractDataProvider::GenericApiCallActionName), sort(map $1.name, cases(), !$1.extra));
+        });
+        foreach hash<auto> item in (cases()) {
+            hash<auto> row = item;
+            addTestCase(row.name + (row.extra ? " range" : ""), sub () { checkAction(root, handler, row); });
+        }
+        set_return_value(main());
+    }
+
+    # https://developer.unbounce.com/api_reference/
+    private list<hash<auto>> cases() {
+        return (
+            {
+                "name": "list-accounts",
+                "input": {"limit": 1},
+                "method": "GET",
+                "path": "accounts",
+                "query": {"limit": "1", "offset": "0"},
+                "reply": {"accounts": ({"id": "a", "name": "Sample"},)},
+                "expected": ({"id": "a", "name": "Sample"},),
+                "find": True,
+                "empty": {"accounts": ()},
+                "record": new UnbounceAccountDataType(),
+            },
+            {
+                "name": "get-account",
+                "input": {"account_id": "a"},
+                "method": "GET",
+                "path": "accounts/a",
+                "reply": {"id": "a", "name": "Sample"},
+                "expected": ({"id": "a", "name": "Sample"},),
+                "find": True,
+                "record": new UnbounceAccountDataType(),
+                "bad": ({"account_id": "../x"},),
+            },
+            {
+                "name": "list-sub-accounts",
+                "input": {"account_id": "a", "limit": 1},
+                "method": "GET",
+                "path": "accounts/a/sub_accounts",
+                "query": {"limit": "1", "offset": "0"},
+                "reply": {"sub_accounts": ({"id": "s", "name": "Sample"},)},
+                "expected": ({"id": "s", "name": "Sample"},),
+                "find": True,
+                "empty": {"sub_accounts": ()},
+                "record": new UnbounceSubAccountDataType(),
+            },
+            {
+                "name": "get-sub-account",
+                "input": {"sub_account_id": "s"},
+                "method": "GET",
+                "path": "sub_accounts/s",
+                "reply": {"id": "s", "name": "Sample"},
+                "expected": ({"id": "s", "name": "Sample"},),
+                "find": True,
+                "record": new UnbounceSubAccountDataType(),
+                "bad": ({"sub_account_id": "../x"},),
+            },
+            {
+                "name": "list-domains",
+                "input": {"sub_account_id": "s", "limit": 1},
+                "method": "GET",
+                "path": "sub_accounts/s/domains",
+                "query": {"limit": "1", "offset": "0"},
+                "reply": {"domains": ({"id": "d", "name": "Sample"},)},
+                "expected": ({"id": "d", "name": "Sample"},),
+                "find": True,
+                "empty": {"domains": ()},
+                "record": new UnbounceDomainDataType(),
+            },
+            {
+                "name": "get-domain",
+                "input": {"domain_id": "d"},
+                "method": "GET",
+                "path": "domains/d",
+                "reply": {"id": "d", "name": "Sample"},
+                "expected": ({"id": "d", "name": "Sample"},),
+                "find": True,
+                "record": new UnbounceDomainDataType(),
+                "bad": ({"domain_id": "../x"},),
+            },
+            {
+                "name": "list-page-groups",
+                "input": {"sub_account_id": "s", "limit": 1},
+                "method": "GET",
+                "path": "sub_accounts/s/page_groups",
+                "query": {"limit": "1", "offset": "0"},
+                "reply": {"page_groups": ({"id": "p", "name": "Sample"},)},
+                "expected": ({"id": "p", "name": "Sample"},),
+                "find": True,
+                "empty": {"page_groups": ()},
+                "record": new UnbouncePageGroupDataType(),
+            },
+            {
+                "name": "list-pages",
+                "input": {"limit": 1},
+                "method": "GET",
+                "path": "pages",
+                "query": {"limit": "1", "offset": "0"},
+                "reply": {"pages": ({"id": "p", "name": "Sample"},)},
+                "expected": ({"id": "p", "name": "Sample"},),
+                "find": True,
+                "empty": {"pages": ()},
+                "record": new UnbouncePageDataType(),
+            },
+            {
+                "name": "get-page",
+                "input": {"page_id": "p"},
+                "method": "GET",
+                "path": "pages/p",
+                "reply": {"id": "p", "name": "Sample"},
+                "expected": ({"id": "p", "name": "Sample"},),
+                "find": True,
+                "record": new UnbouncePageDataType(),
+                "bad": ({"page_id": "../x"},),
+            },
+            {
+                "name": "list-form-fields",
+                "input": {"page_id": "p", "limit": 1},
+                "method": "GET",
+                "path": "pages/p/form_fields",
+                "reply": {"form_fields": ({"id": "f", "name": "Sample"}, {"id": "second"})},
+                "expected": ({"id": "f", "name": "Sample"},),
+                "find": True,
+                "empty": {"form_fields": ()},
+                "record": new UnbounceFormFieldDataType(),
+            },
+            {
+                "name": "list-leads",
+                "input": {"page_id": "p", "limit": 1},
+                "method": "GET",
+                "path": "pages/p/leads",
+                "query": {"limit": "1", "offset": "0"},
+                "reply": {"leads": ({"id": "l", "page_id": "p", "extra_data": {"created_by": "api"}},)},
+                "expected": ({"id": "l", "page_id": "p", "extra_data": {"created_by": "api"}},),
+                "find": True,
+                "empty": {"leads": ()},
+                "record": new UnbounceLeadDataType(),
+            },
+            {
+                "name": "get-lead",
+                "input": {"lead_id": "l"},
+                "method": "GET",
+                "path": "leads/l",
+                "reply": {"id": "l", "page_id": "p", "extra_data": {"created_by": "api"}},
+                "expected": ({"id": "l", "page_id": "p", "extra_data": {"created_by": "api"}},),
+                "find": True,
+                "record": new UnbounceLeadDataType(),
+                "bad": ({"lead_id": "../x"},),
+            },
+            {
+                "name": "get-user",
+                "input": {"user_id": "u"},
+                "method": "GET",
+                "path": "users/u",
+                "reply": {"id": "u"},
+                "expected": ({"id": "u"},),
+                "find": True,
+                "record": new UnbounceUserDataType(),
+                "bad": ({"user_id": "../x"},),
+            },
+            {
+                "name": "create-lead",
+                "input": {
+                    "page_id": "p",
+                    "form_submission": {"variant_id": "a", "submitter_ip": "192.0.2.1", "form_data": {"name": "Lee"}},
+                    "conversion": False,
+                },
+                "method": "POST",
+                "path": "pages/p/leads",
+                "body": {
+                    "form_submission": {"variant_id": "a", "submitter_ip": "192.0.2.1", "form_data": {"name": "Lee"}},
+                    "conversion": False,
+                },
+                "reply": {"id": "l", "page_id": "p", "extra_data": {"created_by": "api"}},
+                "expected": {"id": "l", "page_id": "p", "extra_data": {"created_by": "api"}},
+                "bad": (
+                    {
+                        "page_id": "",
+                        "form_submission": {
+                                "variant_id": "a",
+                                "submitter_ip": "192.0.2.1",
+                                "form_data": {"name": "Lee"},
+                            },
+                        "conversion": False,
+                    },
+                ),
+            },
+            {
+                "name": "delete-lead",
+                "input": {"page_id": "p", "lead_id": "l"},
+                "method": "DELETE",
+                "path": "pages/p/leads/l",
+                "reply": {},
+                "expected": {
+                    "status": "accepted",
+                    "message": "Lead deletion has been accepted and will be processed asynchronously",
+                },
+                "bad": ({"page_id": "p", "lead_id": ""}, {"page_id": "..", "lead_id": "l"}),
+            },
+            {
+                "name": "get-lead-deletion-request",
+                "input": {"page_id": "p", "deletion_request_id": "r"},
+                "method": "GET",
+                "path": "pages/p/lead_deletion_request/r",
+                "reply": {
+                    "id": "r",
+                    "page_id": "p",
+                    "status": "pending",
+                    "query": {"lead_ids": ("l",)},
+                    "metadata": {"location": "https://example.invalid/r"},
+                },
+                "expected": (
+                    {
+                        "id": "r",
+                        "page_id": "p",
+                        "status": "pending",
+                        "query": {"lead_ids": ("l",)},
+                        "metadata": {"location": "https://example.invalid/r"},
+                    },
+                ),
+                "find": True,
+                "record": new UnbounceLeadDeletionRequestDataType(),
+                "bad": ({"page_id": "p", "deletion_request_id": "../x"},),
+            },
+            {
+                "name": "create-lead-deletion-request",
+                "input": {"page_id": "p", "lead_ids": ("l",)},
+                "method": "POST",
+                "path": "pages/p/lead_deletion_request",
+                "body": {"lead_ids": ("l",)},
+                "reply": {
+                    "id": "r",
+                    "page_id": "p",
+                    "status": "pending",
+                    "query": {"lead_ids": ("l",)},
+                    "metadata": {"location": "https://example.invalid/r"},
+                },
+                "expected": {
+                    "id": "r",
+                    "page_id": "p",
+                    "status": "pending",
+                    "query": {"lead_ids": ("l",)},
+                    "metadata": {"location": "https://example.invalid/r"},
+                },
+                "bad": (
+                    {"page_id": "p"},
+                    {"page_id": "p", "lead_ids": ()},
+                    {"page_id": "p", "lead_ids": ("",), "all_leads": True},
+                ),
+            },
+            {
+                "name": "create-lead-deletion-request",
+                "input": {
+                    "page_id": "p",
+                    "from": "2026-01-01T00:00:00.000+00:00",
+                    "to": "2026-02-01T00:00:00.000+00:00",
+                    "all_leads": True,
+                },
+                "method": "POST",
+                "path": "pages/p/lead_deletion_request",
+                "body": {
+                    "from": "2026-01-01T00:00:00.000+00:00",
+                    "to": "2026-02-01T00:00:00.000+00:00",
+                    "all_leads": True,
+                },
+                "reply": {
+                    "id": "r",
+                    "page_id": "p",
+                    "status": "pending",
+                    "query": {
+                        "from": "2026-01-01T00:00:00.000+00:00",
+                        "to": "2026-02-01T00:00:00.000+00:00",
+                        "all_leads": True,
+                    },
+                    "metadata": {"location": "https://example.invalid/r"},
+                },
+                "expected": {
+                    "id": "r",
+                    "page_id": "p",
+                    "status": "pending",
+                    "query": {
+                        "from": "2026-01-01T00:00:00.000+00:00",
+                        "to": "2026-02-01T00:00:00.000+00:00",
+                        "all_leads": True,
+                    },
+                    "metadata": {"location": "https://example.invalid/r"},
+                },
+                "extra": True,
+                "bad": (
+                    {"page_id": "p", "all_leads": True, "from": "2026-01-01T00:00:00.000+00:00"},
+                    {"page_id": "p", "all_leads": True, "to": "2026-02-01T00:00:00.000+00:00"},
+                ),
+            },
+        );
+    }
+
+    private auto invoke(AbstractDataProvider op, hash<auto> row) {
+        if (row.find) {
+            return map $1, op.searchRecords(NOTHING, row.input);
+        }
+        return op.doRequest(row.input);
+    }
+
+    private checkAction(AbstractDataProvider root, UnbounceRecorder handler, hash<auto> row) {
+        hash<DataProviderActionInfo> action = DataProviderActionCatalog::getAppActionEx(
+            UnbounceDataProvider::AppName, row.name);
+        AbstractDataProvider op = root.getChildProviderPath(action.path);
+        handler.calls = ();
+        handler.reject = False;
+        handler.replies = (row.reply,);
+        auto result = invoke(op, row);
+        assertEq(handler.replies.size(), handler.calls.size(), row.name);
+        hash<auto> call = handler.calls[0];
+        assertEq(row.method, call.method, row.name);
+        assertEq("" + row.path, call.path, row.name);
+        assertEq(row.query ?? {}, call.query, row.name);
+        assertEq(row.body, call.body, row.name);
+        assertEq(row.expected, result, row.name);
+        if (action.action_code == DPAT_API) {
+            op.getResponseType().acceptsValue(result);
+        }
+        if (row.find) {
+            foreach auto item in (result) {
+                row.record.acceptsValue(item);
+            }
+            assertThrows("SEARCH-OPTION-ERROR", sub () {
+                op.searchRecords(NOTHING, row.input + {"unknown_option": True});
+            });
+        } else {
+            assertThrows("REQUEST-OPTION-ERROR", sub () {
+                op.doRequest(row.input, {"unknown_option": True});
+            });
+        }
+        foreach auto bad in (row.bad) {
+            assertThrows("INVALID-REQUEST", sub () { invoke(op, row + {"input": bad}); });
+        }
+        assertEq(1, handler.calls.size());
+        handler.calls = ();
+        if (exists row.empty) {
+            handler.replies = (row.empty,);
+            assertEq((), invoke(op, row), row.name);
+            assertEq(1, handler.calls.size(), row.name);
+            handler.calls = ();
+            assertEq((), (map $1, op.searchRecords(NOTHING, row.input + {"limit": 0})), row.name);
+            assertEq(0, handler.calls.size(), row.name);
+        }
+        handler.reject = True;
+        try {
+            invoke(op, row);
+            fail(row.name);
+        } catch (hash<ExceptionInfo> ex) {
+            assertEq("REST-RESPONSE-ERROR", ex.err, row.name);
+            assertEq(400, ex.arg.status_code, row.name);
+            assertEq("invalid sample", ex.arg.body.title, row.name);
+        }
+        assertEq(1, handler.calls.size(), row.name);
+    }
+}

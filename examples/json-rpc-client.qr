@@ -1,7 +1,9 @@
 #!/usr/bin/env qore
 
-# a generic JSON-RPC client
-# usage: json-rpc-client.qr [-u URL] method [parameters...]
+# Call a JSON-RPC method and print the result.
+# Run   qore examples/json-rpc-client.qr -u URL method [parameters...]
+# Needs the json module and a reachable JSON-RPC endpoint.
+
 # each parameter is a Qore value expression (ex: 1, '{"moe": 1}', '("a", "b")'), a key=value pair for a hash, or else
 # a string
 
@@ -52,7 +54,7 @@ class JsonRpcClientApp {
             if (opt.json) {
                 printf("outgoing message:\n%s\n", info.request);
             } else {
-                printf("args: %N\n", args);
+                printf("args: %Y\n", args);
             }
         }
         if (opt.json) {
@@ -72,7 +74,7 @@ class JsonRpcClientApp {
                 print("\n");
             }
         } else {
-            printf("%N\n", rs.result);
+            printf("%Y\n", rs.result);
         }
     }
 

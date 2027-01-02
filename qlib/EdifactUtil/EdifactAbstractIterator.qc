@@ -216,6 +216,7 @@ while (i.next()) {
             If \c extended_record option is True:
             - \c type: the segment tag
             - \c record: hash with tag, data_elements, raw
+            @throw INVALID-ITERATOR the iterator is not on a segment
         */
         hash<auto> getValue() {
             if (!valid()) {
@@ -234,6 +235,7 @@ while (i.next()) {
 
         #! Returns the current segment tag
         /** @return the segment tag (e.g., "BGM", "DTM", "NAD")
+            @throw INVALID-ITERATOR the iterator is not on a segment
         */
         string getTag() {
             if (!valid()) {
@@ -244,6 +246,7 @@ while (i.next()) {
 
         #! Returns the current segment's elements
         /** @return list of elements
+            @throw INVALID-ITERATOR the iterator is not on a segment
         */
         list<auto> getElements() {
             if (!valid()) {
@@ -254,6 +257,7 @@ while (i.next()) {
 
         #! Returns the raw segment string
         /** @return the raw segment string (without terminator)
+            @throw INVALID-ITERATOR the iterator is not on a segment
         */
         string getRawSegment() {
             if (!valid()) {

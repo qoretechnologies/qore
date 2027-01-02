@@ -40,6 +40,7 @@ class Test inherits QUnit::Test {
 
     constructor() : QUnit::Test("HashListIterator", "1.0") {
         addTestCase("simple tests", \simpleTests());
+        addTestCase("set() tests", \setTests());
         set_return_value(main());
     }
 
@@ -57,5 +58,107 @@ class Test inherits QUnit::Test {
         assertEq((), map $1, HashListEmpty.contextIterator());
 
         assertThrows("HASHLISTITERATOR-ERROR", sub () { map $1, HashListBad.contextIterator(); });
+    }
+
+    setTests() {
+        # test set() across all six iterators that expose set()
+        list<hash<auto>> cases = (
+            {
+                "name": "HashListIterator",
+                "make": AbstractIterator sub () { return new HashListIterator(HashList); },
+                "make_empty": AbstractIterator sub () { return new HashListIterator({}); },
+                "expected": ListHash,
+            },
+            {
+                "name": "HashListReverseIterator",
+                "make": AbstractIterator sub () { return new HashListReverseIterator(HashList); },
+                "make_empty": AbstractIterator sub () { return new HashListReverseIterator({}); },
+                "expected": ListHash,
+            },
+            {
+                "name": "ListHashIterator",
+                "make": AbstractIterator sub () { return new ListHashIterator(ListHash); },
+                "make_empty": AbstractIterator sub () { return new ListHashIterator(()); },
+                "expected": ListHash,
+            },
+            {
+                "name": "ListHashReverseIterator",
+                "make": AbstractIterator sub () { return new ListHashReverseIterator(ListHash); },
+                "make_empty": AbstractIterator sub () { return new ListHashReverseIterator(()); },
+                "expected": ListHash,
+            },
+            {
+                "name": "ListIterator",
+                "make": AbstractIterator sub () { return new ListIterator((10, 20)); },
+                "make_empty": AbstractIterator sub () { return new ListIterator(()); },
+                "expected": (10, 20),
+            },
+            {
+                "name": "ListReverseIterator",
+                "make": AbstractIterator sub () { return new ListReverseIterator((10, 20)); },
+                "make_empty": AbstractIterator sub () { return new ListReverseIterator(()); },
+                "expected": (10, 20),
+            },
+        );
+
+        foreach hash<auto> c in (cases) {
+            string name = c.name;
+            auto it = c.make();
+            assertFalse(it.valid(), name + ": starts invalid");
+
+            # valid positions
+            assertTrue(it.set(0), name + ": set(0) returns True");
+            assertTrue(it.valid(), name + ": valid() after set(0)");
+            assertEq(0, it.index(), name + ": index() after set(0)");
+            assertEq(c.expected[0], it.getValue(), name + ": getValue() after set(0)");
+
+            assertTrue(it.set(1), name + ": set(1) returns True");
+            assertTrue(it.valid(), name + ": valid() after set(1)");
+            assertEq(1, it.index(), name + ": index() after set(1)");
+            assertEq(c.expected[1], it.getValue(), name + ": getValue() after set(1)");
+
+            # negative positions
+            assertFalse(it.set(-1), name + ": set(-1) returns False");
+            assertFalse(it.valid(), name + ": invalid after set(-1)");
+            assertEq(-1, it.index(), name + ": index() after set(-1)");
+
+            assertTrue(it.set(0), name + ": set(0) restores valid state");
+            assertFalse(it.set(-5), name + ": set(-5) returns False");
+            assertFalse(it.valid(), name + ": invalid after set(-5)");
+
+            # too large positions
+            assertTrue(it.set(0), name + ": set(0) restores valid state before overflow test");
+            assertFalse(it.set(2), name + ": set(2) returns False");
+            assertFalse(it.valid(), name + ": invalid after set(2)");
+            assertEq(-1, it.index(), name + ": index() after set(2)");
+
+            assertFalse(it.set(100), name + ": set(100) returns False");
+            assertFalse(it.valid(), name + ": invalid after set(100)");
+
+            # empty container
+            auto empty_it = c.make_empty();
+            assertFalse(empty_it.set(0), name + ": empty set(0) returns False");
+            assertFalse(empty_it.valid(), name + ": empty invalid after set(0)");
+            assertFalse(empty_it.set(-1), name + ": empty set(-1) returns False");
+            assertFalse(empty_it.valid(), name + ": empty invalid after set(-1)");
+        }
+
+        # HashListIterator corner cases: scalar-only (max == 1) and empty-list value (max == 0)
+        HashListIterator scalar_it({"a": 1, "b": "x"});
+        assertEq(1, scalar_it.max(), "scalar HashListIterator max()");
+        assertTrue(scalar_it.set(0), "scalar HashListIterator set(0) returns True");
+        assertTrue(scalar_it.valid(), "scalar HashListIterator valid() after set(0)");
+        assertFalse(scalar_it.set(1), "scalar HashListIterator set(1) returns False");
+        assertFalse(scalar_it.valid(), "scalar HashListIterator valid() after set(1)");
+
+        HashListIterator empty_list_it(HashListEmpty);
+        assertEq(0, empty_list_it.max(), "empty-list HashListIterator max()");
+        assertFalse(empty_list_it.set(0), "empty-list HashListIterator set(0) returns False");
+        assertFalse(empty_list_it.valid(), "empty-list HashListIterator valid() after set(0)");
+
+        HashListIterator default_it();
+        assertEq(0, default_it.max(), "default HashListIterator max()");
+        assertFalse(default_it.set(0), "default HashListIterator set(0) returns False");
+        assertFalse(default_it.valid(), "default HashListIterator valid() after set(0)");
     }
 }

@@ -639,7 +639,7 @@ public class EmpathicBuildingRestClientIo inherits RestClientIo::RestClientIo {
         log(LoggerLevel::DEBUG, "Haltian: POST %s%s", http_mask_url(get_masked_url(url)), http_mask_url(path));
         # a redirect is not followed, as it would send the credentials in the body again to its target
         hash<auto> raw = mgr.request(url, "POST", path, hdr, mime_get_form_urlencoded_string(args), NOTHING, True,
-            <HttpClientIo::HttpClientRequestOptions>{"max_redirects": 0});
+            limitRequestOptions(<HttpClientIo::HttpClientRequestOptions>{"max_redirects": 0}));
         auto body = raw.body;
         if (body.typeCode() == NT_BINARY) {
             body = body.toString();

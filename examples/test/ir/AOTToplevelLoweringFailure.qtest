@@ -133,7 +133,7 @@ printf(\"%d\\n\", aot_hook_target(40, 2));
             assertFalse(is_file(exe), "qcc -O" + opt + " wrote no executable");
             assertTrue(out =~ /aot_hook_target/ && out =~ /QORE_AOT_TEST_FAIL_LOWERING/,
                 "the error names the function and the reason: " + out);
-            assertRegex("the code starts at " + src + ":[0-9]+", out, "the error names the source file and line");
+            assertRegex("the code starts at " + regex_escape(src) + ":[0-9]+", out, "the error names the source file and line");
         }
     }
 

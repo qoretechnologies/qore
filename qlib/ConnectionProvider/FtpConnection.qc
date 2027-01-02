@@ -318,7 +318,15 @@ public class FtpConnection inherits AbstractConnectionWithInfo {
         hash<auto> opts = getSubtypeOptions(subtype_info{subtype},
             constructor_options - SubtypeTargetOptions - ("ssl_verify_cert", "max_response_body_size")
                 - HttpConnection::ProtocolTrustOptionNames) + {"url": url};
-        if (*SSLTrustStore store = getCaTrustStore(opts)) {
+        # the subtype makes a client of its own: with the limit of the connection's creator, also if the connection has
+        # no value (qore#10305)
+        opts = limitClientOptions(opts, True);
+        # only the connection gives the file, so the host's permission for a reference in its location holds here
+        *EnvReferenceGrant env_grant = has_env_permission
+            ? grantEnvReferencesInModule(new ConnectionModuleKey())
+            : NOTHING;
+        if (*SSLTrustStore store
+                = getCaTrustStore(bindEnvReferences(opts{HttpConnection::ProtocolTrustOptionNames}))) {
             opts.ssl_trust_store = store;
         }
         return create_object(conf."class", opts - HttpConnection::ProtocolTrustOptionNames);
@@ -376,9 +384,12 @@ public class FtpConnection inherits AbstractConnectionWithInfo {
         }
 
         # the limit of the data received is the connection's (qore#10296): a caller can repeat it, but not set another
-        # one; no limit is the same as 0
+        # one; no limit is the same as 0; the value of the caller was lowered to the limit of the connection's creator,
+        # if any, and so it is compared with the connection's lowered value (qore#10305)
         auto mv = constructor_options.max_response_body_size;
-        if (exists mv && (mv.typeCode() != NT_INT || mv != (ropts.max_response_body_size ?? 0))) {
+        if (exists mv && (mv.typeCode() != NT_INT || mv != limitClientOptions({
+            "max_response_body_size": ropts.max_response_body_size ?? 0,
+        }).max_response_body_size)) {
             throw "DATA-PROVIDER-ERROR", sprintf("ftp connection %y: the %y data provider uses the "
                 "\"max_response_body_size\" option of the connection; an option of the data provider cannot set another "
                 "limit; use a connection with that setting instead", name, subtype);
@@ -518,7 +529,7 @@ public class FtpConnection inherits AbstractConnectionWithInfo {
         FtpClient fc(url);
         # only when set: without it, the process-wide TLS verification mode applies (qore#8744)
         # the CA certificates turn the verification on unless ssl_verify_cert is False (qore#10227)
-        *SSLTrustStore store = AbstractConnection::getCaTrustStore(opts);
+        *SSLTrustStore store = AbstractConnection::getCaTrustStore(bindEnvReferences(opts));
         if (store) {
             fc.setSslTrustStore(store);
         }
@@ -576,7 +587,7 @@ public class FtpConnection inherits AbstractConnectionWithInfo {
         bool secure = urlh.protocol == "ftps";
         # without ssl_verify_cert, the process-wide TLS verification mode applies (qore#8744)
         # the CA certificates turn the verification on unless ssl_verify_cert is False (qore#10227)
-        *SSLTrustStore store = AbstractConnection::getCaTrustStore(opts);
+        *SSLTrustStore store = AbstractConnection::getCaTrustStore(bindEnvReferences(opts));
         return new FtpClientIo::FtpClientPollOperation(urlh.host, urlh.port ?? 21, secure, secure,
             username, password, rtpath, opts.ssl_verify_cert ?? (store ? True : NOTHING), store,
             opts.max_response_body_size);
@@ -631,11 +642,12 @@ public class FtpConnection inherits AbstractConnectionWithInfo {
         # without them, the process-wide TLS verification mode and CA certificates apply (qore#8744, qore#10227), and
         # there is no limit; a location option cannot set other ones, as for the ftppoller data provider; only a read
         # has the limit (qore#10295)
+        *hash<auto> given = bindEnvReferences(opts);
         return <FileLocationRedirect>{
             "scheme": urlh.protocol.val() ? urlh.protocol : "ftp",
             "location": authority + file_path,
-            "opts": (map {$1: opts{$1}}, FileLocationOptions,
-                exists opts{$1} && !(write && $1 == "max_response_body_size")) ?* NOTHING,
+            "opts": (map {$1: given{$1}}, FileLocationOptions,
+                exists given{$1} && !(write && $1 == "max_response_body_size")) ?* NOTHING,
             "fixed_opts": FileLocationOptions,
             "secret_opts": FileLocationSecretOptions,
         };
@@ -651,6 +663,11 @@ public class FtpConnection inherits AbstractConnectionWithInfo {
     #! Returns the ConnectionSchemeInfo hash for this object
     private hash<ConnectionSchemeInfo> getConnectionSchemeInfoImpl() {
         return ConnectionScheme;
+    }
+
+    #! Returns @ref True "True": the clients replace the environment variable references in the file locations
+    private bool keepsEnvReferences() {
+        return True;
     }
 }
 } # ConnectionProvider namespace

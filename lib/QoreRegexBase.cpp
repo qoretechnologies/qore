@@ -37,8 +37,10 @@
 #include "qore/intern/qore_thread_intern.h"
 
 #include <algorithm>
+#include <chrono>
 #include <cstdlib>
 #include <cstring>
+#include <limits>
 #include <memory>
 #include <new>
 #include <string>
@@ -235,7 +237,8 @@ size_t cached_entry_footprint(const QoreRegexBase::CachedPcre2Entry& entry) {
     size_t rv = 0;
     for (const pcre2_code* code : {static_cast<const pcre2_code*>(entry.p),
             static_cast<const pcre2_code*>(entry.limited.start_code.load(std::memory_order_acquire)),
-            static_cast<const pcre2_code*>(entry.limited.stop_code.load(std::memory_order_acquire))}) {
+            static_cast<const pcre2_code*>(entry.limited.stop_code.load(std::memory_order_acquire)),
+            static_cast<const pcre2_code*>(entry.limited.window_code.load(std::memory_order_acquire))}) {
         rv += code ? pcre2_compiled_footprint(code) : 0;
     }
     return rv;
@@ -252,6 +255,30 @@ void evict_cached_regex_entry(const QoreRegexBase::CachedPcre2Entry* target) {
             return;
         }
     }
+}
+
+//! Returns PCRE2's default match limit
+static uint32_t qore_pcre2_default_match_limit() {
+    static constinit QoreLazyValue<uint32_t> match_limit([]() -> uint32_t {
+        uint32_t limit = 0;
+        return pcre2_config(PCRE2_CONFIG_MATCHLIMIT, &limit) < 0 || !limit ? 10000000 : limit;
+    });
+    return match_limit.get();
+}
+
+//! The match limit of the thread's match context: PCRE2's own one is used when a match needs more steps
+/** A match that reaches it is made again so that it can be cancelled (QoreRegexBase::matchLong()).  The limit counts
+    for each attempt, so all attempts together on a subject that is shorter than qore_regex_long_subject take a second
+    or two at most.  It is always set, so an ordinary match costs nothing more, and one that is made again has lost no
+    more than the time of these steps for each attempt.
+*/
+static uint32_t qore_regex_first_match_limit() {
+    return std::min<uint32_t>(2000, qore_pcre2_default_match_limit());
+}
+
+//! The match limit of an attempt between two checks for a cancellation: it takes a few milliseconds
+static uint32_t qore_regex_checked_match_limit() {
+    return std::min<uint32_t>(400000, qore_pcre2_default_match_limit());
 }
 
 //! Returns the calling thread's match context, creating it on first use
@@ -279,6 +306,7 @@ pcre2_match_context* qore_pcre2_thread_match_context() {
     if (q_pcre2_td.js) {
         pcre2_jit_stack_assign(mc, nullptr, q_pcre2_td.js);
     }
+    pcre2_set_match_limit(mc, qore_regex_first_match_limit());
     q_pcre2_td.mc = mc;
     return mc;
 }
@@ -425,7 +453,9 @@ int QoreRegexGlobalMatch::handleMatchError(int rc, ExceptionSink* xsink) {
             || rc == PCRE2_ERROR_HEAPLIMIT || rc == PCRE2_ERROR_RECURSELOOP)) {
         QoreRegexBase* fallback = jit_fallback;
         jit_fallback = nullptr;
-        if (qore_pcre2_jit_compile_deferred(fallback)) {
+        // without JIT code, a match that reached the first match limit of the thread's match context goes on with
+        // PCRE2's own one (QoreRegexBase::matchLong())
+        if (qore_pcre2_jit_compile_deferred(fallback) || rc == PCRE2_ERROR_MATCHLIMIT) {
             // The interpreter already validated UTF-8 before hitting the limit / recursion loop.
             utf_checked = true;
             rc = qore_regex_match(re, reinterpret_cast<PCRE2_SPTR8>(subject), length, start,
@@ -636,6 +666,69 @@ static PCRE2_SIZE qore_pcre2_last_code_unit(PCRE2_SPTR8 subject, PCRE2_SIZE from
 #endif
 }
 
+//! Finds the last start offset at which a match of the pattern can start: that of its required code unit
+/** The code unit counts in either case, if it is a letter: the pattern does not tell whether it is caseless.
+
+    @param code the pattern; with \a scan, it is the same for all matches of the sequence
+    @param last the offset of the last occurrence at or after \a startoffset, or PCRE2_UNSET if there is none, so that
+    no match can start at or after \a startoffset
+
+    @return false if the pattern has no required code unit; \a last is not set then
+*/
+static bool qore_pcre2_last_start(const pcre2_code* code, PCRE2_SPTR8 subject, PCRE2_SIZE length,
+        PCRE2_SIZE startoffset, QorePcre2SubjectScan* scan, PCRE2_SIZE& last) {
+    uint32_t all_options = 0, last_type = 0, last_cu = 0;
+    if (pcre2_pattern_info(code, PCRE2_INFO_ALLOPTIONS, &all_options)
+            || pcre2_pattern_info(code, PCRE2_INFO_LASTCODETYPE, &last_type) || last_type != 1
+            || pcre2_pattern_info(code, PCRE2_INFO_LASTCODEUNIT, &last_cu) || last_cu > 0xff
+            // the other case of a code unit above 127 is a Unicode one only in this mode, which Qore does not use
+            || (last_cu > 127 && (all_options & PCRE2_UCP) && !(all_options & PCRE2_UTF))) {
+        return false;
+    }
+    uint8_t cu = static_cast<uint8_t>(last_cu);
+    // the other case of an ASCII letter, which PCRE2's default character tables give a caseless pattern
+    uint8_t cu2 = (cu >= 'a' && cu <= 'z') || (cu >= 'A' && cu <= 'Z') ? cu ^ 0x20 : cu;
+
+    if (scan && scan->code == code && scan->subject == subject && scan->length == length
+            && startoffset >= scan->from) {
+        last = scan->last;
+        if (last != PCRE2_UNSET && last < startoffset) {
+            last = PCRE2_UNSET;
+        }
+        return true;
+    }
+    last = qore_pcre2_last_code_unit(subject, startoffset, length, cu, cu2);
+    if (scan) {
+        scan->code = code;
+        scan->subject = subject;
+        scan->length = length;
+        scan->from = startoffset;
+        scan->last = last;
+    }
+    return true;
+}
+
+//! Returns the result of a match for which there is no start offset
+/** A subject that is not valid UTF-8 still gives PCRE2's error, which PCRE2 gives before it matches: with a match limit
+    of 0, it then stops at its first step (one attempt of the pattern could take time quadratic in the size of the
+    subject itself, as /\w+\w+@/)
+*/
+static int qore_pcre2_no_start(const pcre2_code* code, PCRE2_SPTR8 subject, PCRE2_SIZE length, PCRE2_SIZE startoffset,
+        uint32_t options, pcre2_match_data* md, pcre2_match_context* mc) {
+    if (options & PCRE2_NO_UTF_CHECK) {
+        return PCRE2_ERROR_NOMATCH;
+    }
+    options |= PCRE2_ANCHORED | PCRE2_NO_JIT;
+    if (!mc) {
+        // without a match context; a match at the start offset would be the match
+        return pcre2_match(code, subject, length, startoffset, options, md, mc);
+    }
+    pcre2_set_match_limit(mc, 0);
+    int rc = pcre2_match(code, subject, length, startoffset, options, md, mc);
+    pcre2_set_match_limit(mc, qore_regex_first_match_limit());
+    return qore_pcre2_invalid_utf_error(rc) ? rc : PCRE2_ERROR_NOMATCH;
+}
+
 //! Runs a match with PCRE2's interpreter, which looks for the pattern's required code unit itself only on a subject
 //! shorter than qore_pcre2_req_cu_cliff after the start offset (see QorePcre2SubjectScan)
 /** On a longer subject, the match fails at once if the required code unit (in either case, if it is a letter: the
@@ -655,53 +748,14 @@ static __attribute__((noinline)) int qore_pcre2_interpreter_match(const pcre2_co
             || (options & (PCRE2_ANCHORED | PCRE2_PARTIAL_SOFT | PCRE2_PARTIAL_HARD))) {
         return pcre2_match(code, subject, length, startoffset, options, md, mc);
     }
-    uint32_t all_options = 0, last_type = 0, last_cu = 0;
-    if (pcre2_pattern_info(code, PCRE2_INFO_ALLOPTIONS, &all_options)
-            || (all_options & PCRE2_ANCHORED)
-            || pcre2_pattern_info(code, PCRE2_INFO_LASTCODETYPE, &last_type) || last_type != 1
-            || pcre2_pattern_info(code, PCRE2_INFO_LASTCODEUNIT, &last_cu) || last_cu > 0xff
-            // the other case of a code unit above 127 is a Unicode one only in this mode, which Qore does not use
-            || (last_cu > 127 && (all_options & PCRE2_UCP) && !(all_options & PCRE2_UTF))) {
+    uint32_t all_options = 0;
+    PCRE2_SIZE last;
+    if (pcre2_pattern_info(code, PCRE2_INFO_ALLOPTIONS, &all_options) || (all_options & PCRE2_ANCHORED)
+            || !qore_pcre2_last_start(code, subject, length, startoffset, scan, last)) {
         return pcre2_match(code, subject, length, startoffset, options, md, mc);
     }
-    uint8_t cu = static_cast<uint8_t>(last_cu);
-    // the other case of an ASCII letter, which PCRE2's default character tables give a caseless pattern
-    uint8_t cu2 = (cu >= 'a' && cu <= 'z') || (cu >= 'A' && cu <= 'Z') ? cu ^ 0x20 : cu;
-
-    PCRE2_SIZE last;
-    if (scan && scan->code == code && scan->subject == subject && scan->length == length
-            && startoffset >= scan->from) {
-        last = scan->last;
-        if (last != PCRE2_UNSET && last < startoffset) {
-            last = PCRE2_UNSET;
-        }
-    } else {
-        last = qore_pcre2_last_code_unit(subject, startoffset, length, cu, cu2);
-        if (scan) {
-            scan->code = code;
-            scan->subject = subject;
-            scan->length = length;
-            scan->from = startoffset;
-            scan->last = last;
-        }
-    }
     if (last == PCRE2_UNSET) {
-        // no match can start at or after the start offset; a subject that is not valid UTF-8 still gives PCRE2's
-        // error, which PCRE2 gives before it matches: with a match limit of 0, it then stops at its first step (one
-        // attempt of the pattern could take time quadratic in the size of the subject itself, as /\w+\w+@/)
-        if (!(options & PCRE2_NO_UTF_CHECK) && mc) {
-            uint32_t match_limit = 0;
-            pcre2_config(PCRE2_CONFIG_MATCHLIMIT, &match_limit);
-            pcre2_set_match_limit(mc, 0);
-            int rc = pcre2_match(code, subject, length, startoffset, options | PCRE2_ANCHORED, md, mc);
-            pcre2_set_match_limit(mc, match_limit);
-            return qore_pcre2_invalid_utf_error(rc) ? rc : PCRE2_ERROR_NOMATCH;
-        }
-        if (!(options & PCRE2_NO_UTF_CHECK)) {
-            // without a match context; a match at the start offset would be the match
-            return pcre2_match(code, subject, length, startoffset, options | PCRE2_ANCHORED, md, mc);
-        }
-        return PCRE2_ERROR_NOMATCH;
+        return qore_pcre2_no_start(code, subject, length, startoffset, options, md, mc);
     }
     // the interpreter finds the code unit itself for the starts from which the rest of the subject is shorter
     if (!mc || !(all_options & PCRE2_USE_OFFSET_LIMIT) || length - last <= qore_pcre2_req_cu_cliff) {
@@ -718,14 +772,12 @@ static __attribute__((noinline)) int qore_pcre2_interpreter_match(const pcre2_co
 static __attribute__((noinline)) int qore_pcre2_match_other(const pcre2_code* code, PCRE2_SPTR8 subject,
         PCRE2_SIZE length, PCRE2_SIZE startoffset, uint32_t options, pcre2_match_data* md,
         QorePcre2SubjectScan* scan) {
-    bool large = startoffset < length && length - startoffset >= qore_pcre2_req_cu_cliff;
-    if (!qore_pcre2_jit_enabled()) {
-        // Also covers patterns with JIT code attached by an embedding application; the thread's match context carries
-        // the offset limit of a match on a large subject
-        return qore_pcre2_interpreter_match(code, subject, length, startoffset, options, md,
-            large ? qore_pcre2_thread_match_context() : nullptr, scan);
-    }
+    // carries the match limit, and the offset limit of a match on a large subject
     pcre2_match_context* mc = qore_pcre2_thread_match_context();
+    if (!qore_pcre2_jit_enabled()) {
+        // also covers patterns with JIT code attached by an embedding application
+        return qore_pcre2_interpreter_match(code, subject, length, startoffset, options, md, mc, scan);
+    }
     // a pattern without JIT code (one that the JIT could not compile, or that was compiled without it) is matched by
     // the interpreter
     size_t jit_size = 0;
@@ -739,15 +791,22 @@ static __attribute__((noinline)) int qore_pcre2_match_other(const pcre2_code* co
     return rc;
 }
 
-int qore_pcre2_match(const pcre2_code* code, PCRE2_SPTR8 subject, PCRE2_SIZE length,
-        PCRE2_SIZE startoffset, uint32_t options, pcre2_match_data* md, QorePcre2SubjectScan* scan) {
+//! Counts the bytes that a match checks for UTF-8 in a debug build
+/** Qore compiles every pattern with PCRE2_UTF; without PCRE2_NO_UTF_CHECK, PCRE2 checks the subject from the start
+    offset to its end
+*/
+static inline void qore_regex_count_utf_check([[maybe_unused]] PCRE2_SIZE length,
+        [[maybe_unused]] PCRE2_SIZE startoffset, [[maybe_unused]] uint32_t options) {
 #ifdef DEBUG
-    // Qore compiles every pattern with PCRE2_UTF; without PCRE2_NO_UTF_CHECK, PCRE2 checks the subject from the start
-    // offset to its end
     if (!(options & PCRE2_NO_UTF_CHECK) && startoffset < length) {
         regex_utf_check_bytes += static_cast<int64>(length - startoffset);
     }
 #endif
+}
+
+int qore_pcre2_match(const pcre2_code* code, PCRE2_SPTR8 subject, PCRE2_SIZE length,
+        PCRE2_SIZE startoffset, uint32_t options, pcre2_match_data* md, QorePcre2SubjectScan* scan) {
+    qore_regex_count_utf_check(length, startoffset, options);
     if (!qore_pcre2_jit_enabled() || (startoffset < length && length - startoffset >= qore_pcre2_req_cu_cliff)) {
         return qore_pcre2_match_other(code, subject, length, startoffset, options, md, scan);
     }
@@ -782,26 +841,53 @@ struct QoreRegexCalloutData {
     ExceptionSink* xsink;
     //! where the last attempt started
     PCRE2_SIZE start;
+    //! the work done since the thread was cancelled; see qore_check_work_cancel()
+    size_t cancelled_work = 0;
+    //! the bytes of the rest of the subject that count as one part of the work of an attempt
+    size_t part_size = 100;
 };
 }
 
-//! Checks the limits before an attempt or an item of the pattern; a value other than 0 ends the match with this value
+//! The number of start offsets that QoreRegexBase::matchLong() tries before it looks for a cancellation the first time
+constexpr PCRE2_SIZE qore_regex_first_window = 256;
+//! The same when an attempt has many steps
+constexpr PCRE2_SIZE qore_regex_max_slow_window = 1024;
+//! The number of start offsets that it can always try at once, if they take no time
+/** On a large subject, it is a part of the subject, as each window can read the whole rest of it once
+*/
+constexpr PCRE2_SIZE qore_regex_max_window = 65536;
+
+//! The bytes that an attempt without a check for a cancellation can read: this takes about two seconds
+/** Each step can read the rest of the subject
+*/
+constexpr size_t qore_regex_unchecked_work = 20000000000;
+
+//! The value of QoreRegexCalloutData::part_size when an attempt needed more steps than the first limit
+/** Such attempts take much longer than it takes to read the subject
+*/
+constexpr size_t qore_regex_slow_part_size = 10;
+
+//! Checks the limits and the cancellation of the thread after the given work, in parts of 100 bytes
+/** @return 0 to go on, or -1 if an exception was raised
+*/
+static int qore_regex_check(QoreRegexCalloutData& data, size_t parts) {
+    return qore_check_walk_limits(data.xsink, "regular expression match", parts)
+        || qore_check_work_cancel(*data.xsink, "regular expression match", parts, data.cancelled_work) ? -1 : 0;
+}
+
+//! Checks the limits and the cancellation of the thread before an attempt or an item of the pattern
+/** A match is no cancellation point, so that code that cleans up on a cancelled thread can use it: only one that goes
+    on for long after the thread was cancelled ends with THREAD-CANCELLED
+
+    @return 0 to go on; another value ends the match with this value
+*/
 static int qore_regex_callout(pcre2_callout_block* block, void* ptr) {
     QoreRegexCalloutData* data = static_cast<QoreRegexCalloutData*>(ptr);
     data->start = block->start_match;
     // an attempt or an item can read the rest of the subject
-    return qore_check_walk_limits(data->xsink, "regular expression match",
-        1 + (block->subject_length - std::min(block->current_position, block->subject_length)) / 100)
-        ? PCRE2_ERROR_CALLOUT : 0;
-}
-
-//! Returns PCRE2's default match limit
-static uint32_t qore_pcre2_default_match_limit() {
-    static constinit QoreLazyValue<uint32_t> match_limit([]() -> uint32_t {
-        uint32_t limit = 0;
-        return pcre2_config(PCRE2_CONFIG_MATCHLIMIT, &limit) < 0 || !limit ? 10000000 : limit;
-    });
-    return match_limit.get();
+    const size_t parts = 1 + (block->subject_length - std::min(block->current_position, block->subject_length))
+        / data->part_size;
+    return qore_regex_check(*data, parts) ? PCRE2_ERROR_CALLOUT : 0;
 }
 
 //! Returns true if a match that starts further on in the subject finds the matches that one from the start would find
@@ -816,6 +902,43 @@ static bool qore_regex_can_start_anywhere(const std::string& pattern) {
     return newline_lf.get() && pattern.find("(*") == std::string::npos && pattern.find("\\G") == std::string::npos;
 }
 
+//! Returns true if matches that each try a part of the start offsets find what one match finds that tries all of them
+/** Not with \\G and NOTEMPTY_ATSTART, which mean the start offset of the match, and not with a backtracking verb, with
+    which an attempt can decide about the start offsets after it
+*/
+static bool qore_regex_can_divide(const std::string& pattern) {
+    return !pattern_has_backtracking_control_verb(pattern.c_str(), pattern.size())
+        && pattern.find("\\G") == std::string::npos && pattern.find("(*NOTEMPTY_ATSTART)") == std::string::npos;
+}
+
+//! Returns true if a callout at the start of the pattern always tells where the attempt started
+/** Not if a pattern that calls itself as a whole has \\K, which sets the start that a later callout gets
+*/
+static bool qore_regex_callout_has_start(const std::string& pattern) {
+    return pattern.find("\\K") == std::string::npos || (pattern.find("(?R") == std::string::npos
+        && pattern.find("(?0") == std::string::npos && pattern.find("\\g") == std::string::npos);
+}
+
+//! Returns true if PCRE2's interpreter runs the code
+static bool qore_regex_is_interpreted(const pcre2_code* code) {
+    size_t jit_size = 0;
+    return !qore_pcre2_jit_enabled() || pcre2_pattern_info(code, PCRE2_INFO_JITSIZE, &jit_size) || !jit_size;
+}
+
+//! Returns the size of the settings at the start of the pattern, such as (*CRLF), which nothing can stand before
+static size_t qore_regex_settings_size(const std::string& pattern) {
+    size_t rv = 0;
+    while (!pattern.compare(rv, 2, "(*")) {
+        const size_t end = pattern.find_first_not_of("ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_=", rv + 2);
+        if (end == std::string::npos || pattern[end] != ')'
+                || pattern_has_backtracking_control_verb(pattern.c_str() + rv, end + 1 - rv)) {
+            break;
+        }
+        rv = end + 1;
+    }
+    return rv;
+}
+
 const pcre2_code* QoreRegexBase::getLimitedCode(std::atomic<pcre2_code*>& code) const {
     pcre2_code* rv = code.load(std::memory_order_acquire);
     if (rv) {
@@ -827,12 +950,14 @@ const pcre2_code* QoreRegexBase::getLimitedCode(std::atomic<pcre2_code*>& code) 
     if (&code == &codes.start_code) {
         // PCRE2 passes over a callout when it looks for the characters with which a match can start.  The first
         // alternative of a pattern is tried in every attempt
-        const std::string source = "(?C" QORE_REGEX_START_CALLOUT ")" + codes.source;
-        rv = pcre2_compile(reinterpret_cast<PCRE2_SPTR8>(source.data()), source.size(), codes.options, &errorcode,
-            &erroroffset, nullptr);
+        std::string source = codes.source;
+        source.insert(qore_regex_settings_size(source), "(?C" QORE_REGEX_START_CALLOUT ")");
+        rv = pcre2_compile(reinterpret_cast<PCRE2_SPTR8>(source.data()), source.size(),
+            codes.options | PCRE2_USE_OFFSET_LIMIT, &errorcode, &erroroffset, nullptr);
     } else {
         rv = pcre2_compile(reinterpret_cast<PCRE2_SPTR8>(codes.source.data()), codes.source.size(),
-            codes.options | PCRE2_AUTO_CALLOUT, &errorcode, &erroroffset, nullptr);
+            codes.options | PCRE2_USE_OFFSET_LIMIT | (&code == &codes.stop_code ? PCRE2_AUTO_CALLOUT : 0), &errorcode,
+            &erroroffset, nullptr);
     }
     if (!rv) {
         return nullptr;
@@ -872,7 +997,15 @@ int QoreRegexBase::matchLimited(PCRE2_SPTR8 subject, PCRE2_SIZE length, PCRE2_SI
     // a pattern of characters only reads at most its own size at each start offset
     if (!mc || (rest * source.size() <= qore_regex_attempt_work
             && source.find_first_of("*+{?(\\") == std::string::npos)) {
-        return qore_pcre2_match(p, subject, length, start, options, md, scan);
+        return matchUnlimited(subject, length, start, options, md, scan);
+    }
+
+    // PCRE2's JIT looks for a character that each match needs only in a subject that is not large, and with a callout
+    // at the start of the pattern it reads a run of characters again at each start offset
+    PCRE2_SIZE last;
+    if (rest >= qore_regex_long_subject && !(options & (PCRE2_PARTIAL_SOFT | PCRE2_PARTIAL_HARD))
+            && qore_pcre2_last_start(p, subject, length, start, scan, last) && last == PCRE2_UNSET) {
+        return qore_pcre2_no_start(p, subject, length, start, options, md, mc);
     }
 
     QoreRegexCalloutData data{xsink, start};
@@ -885,7 +1018,7 @@ int QoreRegexBase::matchLimited(PCRE2_SPTR8 subject, PCRE2_SIZE length, PCRE2_SI
             rc = pcre2_match(code, subject, length, start, options | PCRE2_NO_JIT, md, mc);
         }
         pcre2_set_callout(mc, nullptr, nullptr);
-        pcre2_set_match_limit(mc, qore_pcre2_default_match_limit());
+        pcre2_set_match_limit(mc, qore_regex_first_match_limit());
         return rc;
     };
     // the steps of an attempt, so that all of them read no more than the given number of bytes
@@ -919,6 +1052,240 @@ int QoreRegexBase::matchLimited(PCRE2_SPTR8 subject, PCRE2_SIZE length, PCRE2_SI
     const pcre2_code* code = getLimitedCode(codes.start_code);
     return code ? run(code, get_steps(qore_regex_large_attempt_work, qore_regex_large_min_steps))
         : PCRE2_ERROR_MATCHLIMIT;
+}
+
+int QoreRegexBase::matchUnlimited(PCRE2_SPTR8 subject, PCRE2_SIZE length, PCRE2_SIZE start, uint32_t options,
+        pcre2_match_data* md, QorePcre2SubjectScan* scan) const {
+    int rc = qore_pcre2_match(p, subject, length, start, options, md, scan);
+    pcre2_match_context* mc;
+    if (rc == PCRE2_ERROR_MATCHLIMIT && (mc = qore_pcre2_thread_match_context())) {
+        pcre2_set_match_limit(mc, qore_pcre2_default_match_limit());
+        rc = qore_pcre2_match(p, subject, length, start, options, md, scan);
+        pcre2_set_match_limit(mc, qore_regex_first_match_limit());
+    }
+    return rc;
+}
+
+//! Returns the last start offset of a match whose last one should be \a last; \a end is the last possible one
+static PCRE2_SIZE qore_regex_window_end(PCRE2_SPTR8 subject, PCRE2_SIZE length, PCRE2_SIZE end, PCRE2_SIZE last) {
+    // whether a match can start between CR and LF is left to PCRE2, which looks at the newline setting
+    if (last < end && last + 1 < length && subject[last] == '\r' && subject[last + 1] == '\n') {
+        ++last;
+    }
+    // no match starts at the end of the subject only: with binary data that ends with bytes that are not valid
+    // UTF-8, it can find an empty match there that a match from further on does not find
+    return last + 1 == length && end == length ? end : last;
+}
+
+//! Returns the start offset of the match that goes on after a match with the last start offset \a last
+static PCRE2_SIZE qore_regex_next_start(PCRE2_SPTR8 subject, PCRE2_SIZE length, PCRE2_SIZE last, bool is_utf) {
+    ++last;
+    while (is_utf && last < length && (subject[last] & 0xc0) == 0x80) {
+        ++last;
+    }
+    return last;
+}
+
+int QoreRegexBase::matchLong(PCRE2_SPTR8 subject, PCRE2_SIZE length, PCRE2_SIZE start, uint32_t options,
+        pcre2_match_data* md, QorePcre2SubjectScan* scan, ExceptionSink* xsink, bool many_steps) const {
+    assert(p);
+    pcre2_match_context* mc = qore_pcre2_thread_match_context();
+    if (!xsink || !mc) {
+        return matchUnlimited(subject, length, start, options, md, scan);
+    }
+    const LimitedCodes& codes = getLimitedCodes();
+    const bool use_windows = codes.use_windows.load(std::memory_order_acquire) && !(options & PCRE2_ANCHORED);
+    if (use_windows && !many_steps && length - start > qore_regex_first_window + 1) {
+        // most matches of a global match are found here: the first window, with nothing else around it; it does not
+        // reach the end of the subject, also if it ends between CR and LF
+        const PCRE2_SIZE last = qore_regex_window_end(subject, length, length, start + qore_regex_first_window - 1);
+        qore_regex_count_utf_check(length, start, options);
+        pcre2_set_offset_limit(mc, last);
+        const int rc = pcre2_match(codes.window_code.load(std::memory_order_relaxed), subject, length, start, options,
+            md, mc);
+        pcre2_set_offset_limit(mc, PCRE2_UNSET);
+        if (rc >= 0) {
+            return rc;
+        }
+        if (rc == PCRE2_ERROR_NOMATCH) {
+            // an empty match is excluded at the start offset of the first match only
+            options = (options & ~PCRE2_NOTEMPTY_ATSTART) | PCRE2_NO_UTF_CHECK;
+            start = qore_regex_next_start(subject, length, last, codes.options & PCRE2_UTF);
+        }
+    }
+
+    assert(start <= length);
+    QoreRegexCalloutData data{xsink, start};
+    PCRE2_SIZE offset_limit = PCRE2_UNSET;
+    // runs the code with a match limit, and leaves nothing behind for the next match
+    auto run = [&](const pcre2_code* code, uint32_t steps) -> int {
+        // no offset limit for a pattern that was compiled without PCRE2_USE_OFFSET_LIMIT: it stays unset then
+        pcre2_set_match_limit(mc, steps);
+        pcre2_set_offset_limit(mc, offset_limit);
+        pcre2_set_callout(mc, qore_regex_callout, &data);
+        const uint32_t no_jit = qore_pcre2_jit_enabled() ? 0 : PCRE2_NO_JIT;
+        qore_regex_count_utf_check(length, start, options);
+        int rc = pcre2_match(code, subject, length, start, options | no_jit, md, mc);
+        if (rc == PCRE2_ERROR_JIT_STACKLIMIT) {
+            rc = pcre2_match(code, subject, length, start, options | PCRE2_NO_JIT, md, mc);
+        }
+        pcre2_set_callout(mc, nullptr, nullptr);
+        pcre2_set_offset_limit(mc, PCRE2_UNSET);
+        pcre2_set_match_limit(mc, qore_regex_first_match_limit());
+        if (!qore_pcre2_invalid_utf_error(rc)) {
+            // the whole subject has been checked
+            options |= PCRE2_NO_UTF_CHECK;
+        }
+        return rc;
+    };
+    // an attempt with many steps, with a callout before each item if the pattern is not too large for that
+    auto run_attempt = [&](const pcre2_code* other) -> int {
+        const pcre2_code* code = getLimitedCode(codes.stop_code);
+        return run(code ? code : other, qore_pcre2_default_match_limit());
+    };
+
+    // the steps before an attempt is made with callouts
+    auto get_steps = [&]() -> uint32_t {
+        const size_t most = qore_regex_unchecked_work / std::max<size_t>(length - std::min(start, length), 1);
+        return static_cast<uint32_t>(std::clamp<size_t>(most, qore_regex_first_match_limit(),
+            qore_regex_checked_match_limit()));
+    };
+
+    uint32_t all_options = 0;
+    const bool anchored = pcre2_pattern_info(p, PCRE2_INFO_ALLOPTIONS, &all_options)
+        || ((all_options | options) & PCRE2_ANCHORED);
+    PCRE2_SIZE end = length;
+    if (!anchored && qore_pcre2_last_start(p, subject, length, start, scan, end) && end == PCRE2_UNSET) {
+        return qore_pcre2_no_start(p, subject, length, start, options, md, mc);
+    }
+
+    const pcre2_code* code = use_windows || (!anchored && qore_regex_can_divide(codes.source))
+        ? getLimitedCode(codes.window_code) : nullptr;
+    if (!code) {
+        // all attempts in one match: there is only one, or the next one depends on those before it and has a callout
+        code = anchored ? nullptr : getLimitedCode(codes.start_code);
+        if (code) {
+            // PCRE2 looks for a character that each match needs only in the last 5,000,000 bytes (qore#8508)
+            offset_limit = end;
+        } else {
+            code = p;
+        }
+        int rc = PCRE2_ERROR_MATCHLIMIT;
+        if (code != p && !many_steps) {
+            rc = run(code, qore_regex_first_match_limit());
+        }
+        if (rc == PCRE2_ERROR_MATCHLIMIT) {
+            data.part_size = qore_regex_slow_part_size;
+            rc = run(code, get_steps());
+        }
+        return rc == PCRE2_ERROR_MATCHLIMIT ? run_attempt(code) : rc;
+    }
+
+    // goes on after the given start offset
+    auto start_after = [&](PCRE2_SIZE last) {
+        // an empty match is excluded at the start offset of the first match only
+        options &= ~PCRE2_NOTEMPTY_ATSTART;
+        start = qore_regex_next_start(subject, length, last, all_options & PCRE2_UTF);
+    };
+
+    if (!use_windows && !qore_regex_is_interpreted(code)) {
+        // not if only the pattern itself asks for UTF-8, as with (*UTF): the kept options do not say so
+        if (!((all_options ^ codes.options) & PCRE2_UTF)) {
+            codes.use_windows.store(true, std::memory_order_release);
+        }
+    } else if (!use_windows && qore_regex_callout_has_start(codes.source)) {
+        // PCRE2's interpreter looks for the next start up to the end of the subject, not up to the offset limit, so
+        // windows would read the subject again and again; it does not have the disadvantage of a callout at the start
+        // of the pattern.  The callout tells which attempt needs many steps: the code that can be cancelled at any
+        // time goes on there.  It tries twice as many start offsets each time, as each match of binary data reads the
+        // rest of the subject once to find what is not valid UTF-8
+        if (const pcre2_code* start_code = getLimitedCode(codes.start_code)) {
+            uint32_t steps = qore_regex_first_match_limit();
+            if (many_steps) {
+                data.part_size = qore_regex_slow_part_size;
+                steps = get_steps();
+            }
+            PCRE2_SIZE slow_window = 1;
+            while (true) {
+                offset_limit = end;
+                int rc = run(start_code, steps);
+                if (rc != PCRE2_ERROR_MATCHLIMIT) {
+                    return rc;
+                }
+                if (data.start > start) {
+                    start = data.start;
+                    options &= ~PCRE2_NOTEMPTY_ATSTART;
+                }
+                if (data.part_size != qore_regex_slow_part_size) {
+                    // the same start offset again with more steps, which count for more
+                    data.part_size = qore_regex_slow_part_size;
+                    steps = get_steps();
+                    continue;
+                }
+                const PCRE2_SIZE last = offset_limit = end - start < slow_window ? end
+                    : qore_regex_window_end(subject, length, end, start + slow_window - 1);
+                slow_window *= 2;
+                rc = run_attempt(start_code);
+                if (rc != PCRE2_ERROR_NOMATCH || last >= end) {
+                    return rc;
+                }
+                start_after(last);
+                if (start > end) {
+                    return rc;
+                }
+            }
+        }
+    }
+
+    // a window of start offsets for each match; its size depends on the time that the one before took
+    PCRE2_SIZE window = qore_regex_first_window;
+    uint32_t steps = many_steps ? qore_regex_checked_match_limit() : qore_regex_first_match_limit();
+    int64 least = std::numeric_limits<int64>::max();
+    while (true) {
+        const PCRE2_SIZE rest = length - start;
+        const bool is_last = end - start < window;
+        offset_limit = is_last ? end : qore_regex_window_end(subject, length, end, start + window - 1);
+        const auto begin = std::chrono::steady_clock::now();
+        int rc = run(code, steps);
+        if (rc == PCRE2_ERROR_MATCHLIMIT) {
+            // the same start offsets again with more steps, then less of them, until the attempt is found
+            if (steps < qore_regex_checked_match_limit()) {
+                steps = qore_regex_checked_match_limit();
+                window = std::min(window, qore_regex_first_window);
+                continue;
+            }
+            if (window > 1) {
+                window = std::max<PCRE2_SIZE>(window / 16, 1);
+                continue;
+            }
+            rc = run_attempt(code);
+        }
+        if (rc != PCRE2_ERROR_NOMATCH || is_last) {
+            return rc;
+        }
+        // an attempt that needs more steps than the first limit takes much longer than it takes to read the subject
+        const size_t part_size = steps == qore_regex_checked_match_limit() ? qore_regex_slow_part_size : data.part_size;
+        if (qore_regex_check(data, window * (1 + rest / part_size))) {
+            return PCRE2_ERROR_CALLOUT;
+        }
+        start_after(offset_limit);
+        if (start > end) {
+            return rc;
+        }
+        // a window takes the time to read a part of the subject once, however small it is, and the time of its attempts
+        const int64 us = std::chrono::duration_cast<std::chrono::microseconds>(
+            std::chrono::steady_clock::now() - begin).count();
+        least = std::min(least, us);
+        if (us < 1000) {
+            window *= 8;
+        } else if (us < 10000 || us / 3 < least) {
+            window *= 2;
+        } else if (us > 50000) {
+            window = std::max<PCRE2_SIZE>(window / 2, 1);
+        }
+        window = std::min(window, steps == qore_regex_checked_match_limit() ? qore_regex_max_slow_window
+            : std::max(qore_regex_max_window, rest / 16));
+    }
 }
 
 int qore_pcre2_check_match_error(int rc, ExceptionSink* xsink, const char* subject, size_t len) {

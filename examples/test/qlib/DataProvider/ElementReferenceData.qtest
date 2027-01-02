@@ -95,11 +95,10 @@ public class ElementReferenceDataTest inherits QUnit::Test {
         map load_module($1), keys modules;
 
         foreach hash<DataProviderAppInfo> app in (DataProviderActionCatalog::getAllAppsNoInit()) {
-            # the NoInit getter does not run an app's lazy action registrations; using the app does
-            if (DataProviderActionCatalog::hasLazyAppActions(app.name)) {
-                DataProviderActionCatalog::getApp(app.name);
-            }
-            foreach hash<DataProviderActionInfo> action in (DataProviderActionCatalog::getActionsNoInit(app.name)) {
+            # the actions with their options, which are built on first use for the actions of REST schemas; no output type
+            # is built
+            foreach hash<DataProviderActionInfo> action in (DataProviderActionCatalog::getActions(app.name, False,
+                    False)) {
                 *list<string> names = map $1.key, (action.options ?? {}).pairIterator(),
                     $1.value.element_ref_data.val();
                 if (!names) {

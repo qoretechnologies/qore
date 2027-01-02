@@ -24,6 +24,7 @@ int failed = 0;
 }
 
 # Test 2: unassigned non-nullable Mutex should select auto variant
+%disable-warning unassigned-variable
 {
     Mutex m;
     string result = auto_variant(m);
@@ -54,6 +55,7 @@ int failed = 0;
     auto x = m;
     string result = auto_variant(x);
     if (result == "auto") {
+%enable-warning unassigned-variable
         ++passed;
     } else {
         printf("FAIL: auto assigned from unassigned Mutex selected %s variant\n", result);

@@ -1,0 +1,295 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright 2026 Qore Technologies, s.r.o. SPDX-License-Identifier: MIT
+%modern
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+
+%requires QUnit
+%requires AsyncApi
+%requires json
+
+%exec-class AsyncApiNullForArray
+
+#! An array accepts null, but does not count in a "oneOf" if exactly one alternative accepts null without that
+class AsyncApiNullForArray inherits QUnit::Test {
+    private {
+        #! The result of a value that is refused, and of one whose "not" is not decided
+        const Refused = "refused";
+        const Undecided = "undecided";
+
+        const Text = {"type": "string"};
+        const Integer = {"type": "integer"};
+        const Null = {"type": "null"};
+        const Date = {"type": "string", "format": "date"};
+        const Object = {"type": "object"};
+        const Array = {"type": "array"};
+        const Texts = {"type": "array", "items": Text};
+        const NullableArray = Array + {"nullable": True};
+        const ArrayOrNull = {"oneOf": (Array, Null)};
+
+        #! A "not" that is not decided: the reference is not one to the schemas of the document beside an "$id"
+        const Open = {"not": {"$id": "https://example.com/s", "$ref": "#/components/schemas/text"}};
+
+        const Any = {"description": "any"};
+
+        #! Objects that differ in what a property is
+        const ListProp = {"type": "object", "properties": {"p": Array}};
+        const NullProp = {"type": "object", "properties": {"p": Null}};
+        const TextProp = {"type": "object", "properties": {"p": Text}};
+        const ListProps = {"type": "object", "properties": {"p": Array, "q": Array}};
+        const TextAndList = {"type": "object", "properties": {"p": Text, "q": Array}, "not": ListProp};
+        const DateBesideArrayOrNull = {"type": "object", "properties": {"q": ArrayOrNull, "d": Date}};
+        const DateBesideArray = {"type": "object", "properties": {"q": Array, "d": Date}};
+        const ByteBesideArray = {"type": "object", "properties": {"q": Array, "d": {"type": "string",
+            "format": "byte"}}};
+        const AbcBesideNullOrArray = {"oneOf": (
+            {"type": "object", "properties": {"q": Null, "d": Text + {"pattern": "^abc$"}}},
+            {"type": "object", "properties": {"q": Array, "d": Text}})};
+        const TextBesideNull = {"type": "object", "properties": {"q": Null, "d": Text}};
+
+        #! The values that rows check
+        const NoP = {"p": NOTHING};
+        const NoQ = {"d": "2026-01-02", "q": NOTHING};
+        const TextWithoutQ = {"d": "abc", "q": NOTHING};
+
+        #! The name, the schema, the value and what the caller gets
+        const Rows = (
+            ("array", Array, NOTHING, NOTHING),
+            ("list of texts", Texts, NOTHING, NOTHING),
+            ("nullable array", NullableArray, NOTHING, NOTHING),
+            ("array with an element", Array + {"minItems": 1}, NOTHING, Refused),
+            ("array or null", ArrayOrNull, NOTHING, NOTHING),
+            ("null or array", {"oneOf": (Null, Array)}, NOTHING, NOTHING),
+            ("array or null: a list", ArrayOrNull, ("a",), ("a",)),
+            ("list of texts or null", {"oneOf": (Texts, Null)}, NOTHING, NOTHING),
+            ("array or null in a property", {"type": "object", "properties": {"p": ArrayOrNull}}, NoP, NoP),
+            ("array or null in an element", {"type": "array", "items": ArrayOrNull}, (NOTHING, ("a",)),
+                (NOTHING, ("a",))),
+            ("array or null, not an integer", ArrayOrNull + {"not": Integer}, NOTHING, NOTHING),
+            ("array or null, not null", ArrayOrNull + {"not": Null}, NOTHING, Refused),
+            ("not an array or null", {"not": ArrayOrNull}, NOTHING, Refused),
+            ("array in an anyOf, or null", {"oneOf": ({"anyOf": (Array, Integer)}, Null)}, NOTHING, NOTHING),
+            ("array last in an anyOf, or null", {"oneOf": ({"anyOf": (Integer, Array)}, Null)}, NOTHING, NOTHING),
+            ("array in an anyOf, or null, not an integer", {"oneOf": ({"anyOf": (Array, Integer), "not": Integer},
+                Null), "not": Integer}, NOTHING, NOTHING),
+            ("array in an allOf, or null", {"oneOf": ({"allOf": (Array,)}, Null)}, NOTHING, NOTHING),
+            ("two arrays or null", {"oneOf": (Array, Array, Null)}, NOTHING, NOTHING),
+            ("the property is an array or null", {"oneOf": (ListProp, NullProp)}, NoP, NoP),
+            ("the property is null or an array", {"oneOf": (NullProp, ListProp)}, NoP, NoP),
+            # what another property accepted does not count for this one
+            ("array or null after another array", {"type": "object", "properties": {"a": Array, "p": ArrayOrNull}},
+                {"a": NOTHING, "p": NOTHING}, {"a": NOTHING, "p": NOTHING}),
+
+            # only the array accepts null
+            ("array or text", {"oneOf": (Array, Text)}, NOTHING, NOTHING),
+            ("text or array", {"oneOf": (Text, Array)}, NOTHING, NOTHING),
+            ("array or text in an anyOf", {"anyOf": (Array, Text)}, NOTHING, NOTHING),
+            ("text or array in an anyOf", {"anyOf": (Text, Array)}, NOTHING, NOTHING),
+
+            # no alternative or more than one accepts null without that
+            ("two arrays", {"oneOf": (Array, Array)}, NOTHING, Refused),
+            ("nullable array or null", {"oneOf": (NullableArray, Null)}, NOTHING, Refused),
+            ("null or nullable array", {"oneOf": (Null, NullableArray)}, NOTHING, Refused),
+            ("array, nullable array or null", {"oneOf": (Array, NullableArray, Null)}, NOTHING, Refused),
+            ("anything or null", {"oneOf": (Any, Null)}, NOTHING, Refused),
+            ("the property is missing", {"oneOf": (ListProp, NullProp)}, {}, Refused),
+            # the array of an alternative that refuses the object does not count for the next one
+            ("the first object is refused", {"oneOf": ({"type": "object", "properties": {"p": Array, "q": Integer}},
+                Object, NullProp)}, {"p": NOTHING, "q": "x"}, Refused),
+            # two alternatives of the outer "oneOf" accept null
+            ("array or null inside, or null", {"oneOf": (ArrayOrNull, Null)}, NOTHING, Refused),
+            ("null, or array or null inside", {"oneOf": (Null, ArrayOrNull)}, NOTHING, Refused),
+            # an "anyOf" takes the array, but another alternative of it accepts null, too
+            ("array or null in an anyOf, or null", {"oneOf": ({"anyOf": (Array, Null)}, Null)}, NOTHING, Refused),
+            # it is not known if the schema itself accepts what the check accepts
+            ("array, or a condition that refuses null", {"oneOf": (Array, {"if": {}, "then": False})}, NOTHING,
+                Refused),
+            ("array, or nullable text with an enum without null", {"oneOf": (Array, Text + {"nullable": True,
+                "enum": ("a",)})}, NOTHING, Refused),
+            ("array, or nullable text with null in the enum", {"oneOf": (Array, Text + {"nullable": True,
+                "enum": ("a", NOTHING)})}, NOTHING, NOTHING),
+            ("array, or a nullable text that is not null", {"oneOf": (Array, Text + {"nullable": True,
+                "allOf": (Text,)})}, NOTHING, Refused),
+            ("SQL null for a nullable text with an enum without null", {"oneOf": (
+                {"type": "object", "properties": {"q": Null, "d": Text + {"nullable": True, "enum": ("a",)}}},
+                {"type": "object", "properties": {"q": Array, "d": Text + {"nullable": True}}})},
+                {"q": NOTHING, "d": NULL}, Refused),
+            # the expression of a pattern can match a text with a line feed that the pattern does not match
+            ("text with a pattern", AbcBesideNullOrArray, TextWithoutQ, TextWithoutQ),
+            ("text with a line feed and a pattern", AbcBesideNullOrArray, {"d": "abc\n", "q": NOTHING}, Refused),
+            # the length of a date is not checked
+            ("date for a text with a limit", {"oneOf": (
+                {"type": "object", "properties": {"q": Null, "d": Text + {"maxLength": 3}}},
+                {"type": "object", "properties": {"q": Array, "d": Text}})},
+                {"q": NOTHING, "d": 2026-01-02Z}, Refused),
+            ("list in p, or too few properties", {"oneOf": (ListProp, NullProp + {"minProperties": 5})}, NoP, Refused),
+            ("array, or null with an extension", {"oneOf": (Array, Null + {"x-note": "any"})}, NOTHING, NOTHING),
+            ("null or array in an anyOf, or null", {"oneOf": ({"anyOf": (Null, Array)}, Null)}, NOTHING, Refused),
+            ("array or anything in an anyOf, or null", {"oneOf": ({"anyOf": (Array, Any)}, Null)},
+                NOTHING, Refused),
+            ("array or nullable text in an anyOf, or null", {"oneOf": ({"anyOf": (Array, Text + {"nullable": True})},
+                Null)}, NOTHING, Refused),
+            ("two objects in an anyOf, or one", {"oneOf": ({"anyOf": (ListProp, NullProp)}, NullProp)}, NoP, Refused),
+            # no alternative accepts null without that, but one of the "anyOf" is not known to refuse it
+            ("two objects in an anyOf, or the one with a list", {"oneOf": ({"anyOf": (ListProp, TextProp)}, ListProp)},
+                NoP, Refused),
+            ("the same inside, or any object", {"oneOf": ({"oneOf": ({"anyOf": (ListProp, TextProp)}, ListProp)},
+                Object)}, NoP, NoP),
+            ("array or a number in an anyOf, or array", {"oneOf": ({"anyOf": (Array, {"enum": (1,)})}, Array)}, NOTHING,
+                Refused),
+            ("the same inside, or anything", {"oneOf": ({"oneOf": ({"anyOf": (Array, {"enum": (1,)})}, Array)}, Any)},
+                NOTHING, NOTHING),
+
+            # an alternative whose "not" is not decided
+            ("array or not decided", {"oneOf": (Array, Open)}, NOTHING, Undecided),
+            ("array, null or not decided", {"oneOf": (Array, Null, Open)}, NOTHING, Undecided),
+            ("array, null or not decided inside, or anything", {"oneOf": ({"oneOf": (Array, Null, Open)}, Any)},
+                NOTHING, Undecided),
+            # the one that is not decided can be the only one that accepts null without an array
+            ("two arrays or not decided", {"oneOf": (Array, Array, Open)}, NOTHING, Undecided),
+            ("two arrays or not decided inside, or anything", {"oneOf": ({"oneOf": (Array, Array, Open)}, Any)},
+                NOTHING, Undecided),
+            ("nullable array, null or not decided", {"oneOf": (NullableArray, Null, Open)}, NOTHING, Refused),
+            ("not decided or array in an anyOf, or null", {"oneOf": ({"anyOf": (Open, Array)}, Null)}, NOTHING,
+                Refused),
+
+            # an object with a composition of its own and another one with null for an array
+            ("null for an array in the second object", {"oneOf": (
+                {"type": "object", "properties": {"q": Null}, "oneOf": (ListProp, TextProp)},
+                {"type": "object", "properties": {"p": Text, "q": Array}})}, {"p": "a", "q": NOTHING},
+                {"p": "a", "q": NOTHING}),
+
+            # null for an array does not make lists of the other single values
+            ("two objects with null for an array", {"oneOf": (ListProps, TextAndList)}, {"p": "a", "q": NOTHING},
+                {"p": "a", "q": NOTHING}),
+            ("two objects with null for an array, other order", {"oneOf": (TextAndList, ListProps)},
+                {"p": "a", "q": NOTHING}, {"p": "a", "q": NOTHING}),
+        );
+
+        #! Rows for the values that the check converts to Qore values
+        const ConvertedRows = (
+            # the first alternative of an "anyOf" that accepts the object makes the date
+            ("date beside an array or null, or any object", {"anyOf": (DateBesideArrayOrNull, Object)}, NoQ,
+                NoQ + {"d": date("2026-01-02")}),
+            ("any object, or a date beside an array or null", {"anyOf": (Object, DateBesideArrayOrNull)}, NoQ, NoQ),
+            ("date beside an array, or any object", {"anyOf": (DateBesideArray, Object)}, NoQ,
+                NoQ + {"d": date("2026-01-02")}),
+        );
+
+        #! Rows for sent values: the alternative that is taken sends the text as it is, the other one as base64 text
+        const SentRows = (
+            ("base64 text beside an array, or a text beside null", {"oneOf": (ByteBesideArray, TextBesideNull)},
+                TextWithoutQ, TextWithoutQ),
+            ("the same, not this text", {"oneOf": (ByteBesideArray, TextBesideNull),
+                "not": {"properties": {"d": {"const": "abc"}}}}, TextWithoutQ, Refused),
+            ("the same, not the base64 text", {"oneOf": (ByteBesideArray, TextBesideNull),
+                "not": {"properties": {"d": {"const": "YWJj"}}}}, TextWithoutQ, TextWithoutQ),
+            ("other order, not this text", {"oneOf": (TextBesideNull, ByteBesideArray),
+                "not": {"properties": {"d": {"const": "abc"}}}}, TextWithoutQ, Refused),
+            ("other order, not the base64 text", {"oneOf": (TextBesideNull, ByteBesideArray),
+                "not": {"properties": {"d": {"const": "YWJj"}}}}, TextWithoutQ, TextWithoutQ),
+            # a single value for another property is made a list in the second step
+            ("with a list for another property, not this text", {"oneOf": (
+                {"type": "object", "properties": ByteBesideArray.properties + {"l": Array}},
+                {"type": "object", "properties": TextBesideNull.properties + {"l": Array}}),
+                "not": {"properties": {"d": {"const": "abc"}}}}, TextWithoutQ + {"l": "a"}, Refused),
+            ("with a list for another property, not the base64 text", {"oneOf": (
+                {"type": "object", "properties": ByteBesideArray.properties + {"l": Array}},
+                {"type": "object", "properties": TextBesideNull.properties + {"l": Array}}),
+                "not": {"properties": {"d": {"const": "YWJj"}}}}, TextWithoutQ + {"l": "a"},
+                TextWithoutQ + {"l": ("a",)}),
+        );
+    }
+
+    constructor() : Test("null for arrays in AsyncApi", "1.0", \ARGV) {
+        addTestCase("sent messages", \sentTest());
+        addTestCase("received messages", \receivedTest());
+        addTestCase("deep values", \deepTest());
+        addTestCase("converted values", \convertedTest());
+        set_return_value(main());
+    }
+
+    sentTest() {
+        assertEq((), getWrong(Rows + SentRows, auto sub (AsyncApi3Schema api, auto value) {
+            hash<auto> headers = {};
+            api.validateOutgoingMessage("c", \value, \headers);
+            return value;
+        }));
+    }
+
+    receivedTest() {
+        assertEq((), getWrong(Rows, auto sub (AsyncApi3Schema api, auto value) {
+            api.validateIncomingMessage("c", \value, {});
+            return value;
+        }));
+    }
+
+    #! The check of "uniqueItems" ends without a result for a deep value, so that each match counts
+    deepTest() {
+        hash<auto> schema = {"oneOf": (ListProp, NullProp)};
+        hash<auto> unique = {"oneOf": ({"type": "object", "properties": {"p": Null,
+            "q": Array + {"uniqueItems": True}}}, NullProp, ListProp)};
+        hash<auto> value = parse_json("{\"p\": null, \"q\": " + strmul("[", 60) + strmul("]", 60) + "}");
+        hash<auto> deep = parse_json("{\"p\": null, \"q\": " + strmul("[", 140) + strmul("]", 140) + "}");
+        list<auto> rows = (
+            ("60 levels", schema, value, value),
+            ("140 levels", schema, deep, Refused),
+            ("140 levels with uniqueItems", unique, deep, Refused),
+        );
+        assertEq((), getWrong(rows, auto sub (AsyncApi3Schema api, auto sent) {
+            api.components.schemas.a.check(True, False, "/", "POST", "value", \sent);
+            return sent;
+        }));
+        assertEq((), getWrong(rows, auto sub (AsyncApi3Schema api, auto received) {
+            api.components.schemas.a.check(False, False, "/", "POST", "value", \received);
+            return received;
+        }));
+    }
+
+    convertedTest() {
+        assertEq((), getWrong(Rows + ConvertedRows, auto sub (AsyncApi3Schema api, auto value) {
+            api.components.schemas.a.check(False, False, "/", "POST", "value", \value);
+            return value;
+        }));
+    }
+
+    #! Returns the rows with another result than the expected one
+    private static list<string> getWrong(list<auto> rows, code check) {
+        list<string> wrong = ();
+        foreach list<auto> row in (rows) {
+            string result = sprintf("%y", getResult(check, load(row[1]), row[2]));
+            if (result != sprintf("%y", row[3])) {
+                push wrong, row[0] + ": " + result;
+            }
+        }
+        return wrong;
+    }
+
+    #! Returns what the caller gets, or how the value is refused
+    private static auto getResult(code check, AsyncApi3Schema api, auto value) {
+        try {
+            return check(api, value);
+        } catch (hash<ExceptionInfo> ex) {
+            if (ex.err != "SCHEMA-VALIDATION-ERROR") {
+                rethrow;
+            }
+            return NotSchemaCheck::getUndecided(ex) ? Undecided : Refused;
+        }
+    }
+
+    private static AsyncApi3Schema load(hash<auto> schema) {
+        list<auto> messages = ({"$ref": "#/channels/c/messages/m"},);
+        return AsyncApi3Loader::fromString(make_json({
+            "asyncapi": "3.0.0",
+            "info": {"title": "test", "version": "1"},
+            "defaultContentType": "application/json",
+            "channels": {"c": {"address": "c", "messages": {"m": {
+                "payload": {"$ref": "#/components/schemas/a"}}}}},
+            "operations": {
+                "in": {"action": "receive", "channel": {"$ref": "#/channels/c"}, "messages": messages},
+                "out": {"action": "send", "channel": {"$ref": "#/channels/c"}, "messages": messages},
+            },
+            "components": {"schemas": {"text": Text, "a": schema}},
+        }), True);
+    }
+}

@@ -51,6 +51,8 @@ qclass TextFeatures [arg=QoreTextFeatures* tf; ns=Qore::ML; vparent=AbstractMLTr
         module (must be loaded and tokenizer_config provided)
     - \c tokenizer_config (*hash): parsed tokenizer.json config hash for subword mode
       (required when tokenizer_mode is "subword")
+
+    @throw ML-TEXT-FEATURES-ERROR invalid vectorizer or tokenizer options
 */
 TextFeatures::constructor(*hash<auto> options) {
     std::string mode = "tfidf";

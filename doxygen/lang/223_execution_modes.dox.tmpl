@@ -471,9 +471,9 @@ valgrind ./app -b arg1 arg2
     |Executable|<tt>qcc -o app script.qr</tt>|Native launcher for one script
     |Executable from sources|<tt>qcc -o app lib.qr main.qr</tt>|One-shot native launcher for multiple script/application sources
     |Executable from objects|<tt>qcc -o app *.qo</tt>|Generated host that registers linked Qore objects
-    |<tt>.qmod|<tt>qcc</tt> -m Module.qm</tt> or <tt>qcc -m qlib/Module</tt>|Binary user module
-    |<tt>.qo|<tt>qcc</tt> -c file.qr</tt>|Relocatable object with native code and AOT metadata
-    |<tt>.qoa|<tt>qcc</tt> -a --context=DIR *.qo</tt>|Static archive for C/C++ hosts
+    |<tt>.qmod</tt>|<tt>qcc -m Module.qm</tt> or <tt>qcc -m qlib/Module</tt>|Binary user module
+    |<tt>.qo</tt>|<tt>qcc -c file.qr</tt>|Relocatable object with native code and AOT metadata
+    |<tt>.qoa</tt>|<tt>qcc -a --context=DIR *.qo</tt>|Static archive for C/C++ hosts
 
     Multi-file applications can be compiled directly to an executable:
 
@@ -534,12 +534,14 @@ int sub bump() {
     failed only when the code ran).  A change of such a name that is the name of a constant raises a
     \c CONSTANT-ERROR exception when the code runs.\n\n
 
-    For incremental per-file builds, use \c -L to preload sibling <tt>.qo</tt>
-    declarations before parsing the changed source:
+    For incremental builds, compile the sources one at a time into a separate directory such as <tt>build/perfile</tt>.
+    A single-source compile writes <tt>worker.qo</tt> for <tt>worker.qr</tt>. A batch compile uses a name
+    derived from the source path. Mixing the outputs can link two copies of the same function.
+    Use \c -L to preload sibling declarations before parsing the changed source:
 
     @code{.sh}
-qcc -c -L build/aot --output-dir=build/aot src/worker.qr
-qcc -o app build/aot/*.qo
+qcc -c -L build/perfile --output-dir=build/perfile src/worker.qr
+qcc -o app build/perfile/*.qo
     @endcode
 
     Each <tt>.qo</tt> object is written atomically: \c qcc compiles to a temporary
@@ -768,6 +770,7 @@ warning: a debugger is attached while code compiled without debugging (qcc -g) i
     |\c --jobs=N|Parallel backend-codegen threads for the parts of a split module (split-after-opt); default CPU count, throttled by the GNU make jobserver; does not change the output
     |\c -e, <tt>\--entry=FN</tt>|Entry function for multiple sources or linked <tt>.qo</tt> objects (default: the class of <tt>%exec-class</tt>, or \c main() without one). Rejected for single scripts, modules and \c -c. See @ref aot_artifacts
     |\c -r, \c --warnings-are-errors|Treat Qore parser warnings as fatal compile errors
+    |\c -w, <tt>--enable-warning=NAME</tt>|Enable %Qore parser warning \c NAME (repeatable); a warning enabled with \c -w stops the compilation of a module (\c -m), where warnings are errors, whereas for a script it is only reported unless \c -r is given
     |\c --diag-format=json|Report the parse errors and warnings of the compiled code as one JSON array on stdout at the end of the run, in the form of <tt>qore --diag-format=json</tt> (also with the environment variable \c QORE_DIAG_FORMAT=json); the other output of the run goes to stderr
     |\c --code-frames|Report the parse errors and warnings of the compiled code as code frames on stderr (also with the environment variable \c QORE_CODE_FRAMES)
     |\c --dump-info|Inspect embedded AOT metadata without executing code
@@ -919,6 +922,20 @@ warning: a debugger is attached while code compiled without debugging (qcc -g) i
     \c QORE_AOT_BATCH_TIMING set, \c qcc prints how many threads ran at once and how many objects were admitted,
     admitted alone and deferred for memory.
 
+    Set \c QORE_AOT_BATCH_TIMING to print phase times and memory diagnostics to standard error for
+    a multi-source script batch.  Compiling a module with \c -m bypasses this batch governor.
+    The \c AOT-BATCH-PEAKS lines report sampled peaks in KiB at phase boundaries
+    and every 20 ms while the sampler runs.  These are lower bounds.  The last workers can still generate code
+    while the coordinator joins them, so the code generation peak includes the join interval.  A serial compile
+    has no worker join and only a batch with an aggregate output has an aggregate phase.
+
+    On Linux, \c RssAnon and \c RssFile count anonymous and file-backed resident pages of this process.
+    The cgroup figures include other processes in the same group and use the anonymous and file counters of
+    \c memory.stat (RSS and cache on cgroup v1).  Each counter peaks independently.  \c VmHWM is the kernel's
+    resident high-water mark over the process lifetime up to the report.  Missing counters and skipped phases
+    show as "not available".  An early error reports the phases reached up to that point.
+    By default there is no sampler.  Sampling does not change the admission rules.
+
     @subsection aot_builds Incremental and Parallel Object Builds
 
     A <tt>.qo</tt> fragment carries declarations rather than executable bodies.  Preloading sibling
@@ -1000,8 +1017,6 @@ qcc --dump-info --dump-sections build/file.qo
     Execution mode can be controlled through @ref Qore::Program "Program":
 
     @code{.py}
-%modern
-
 Program pgm(PO_MODERN);
 pgm.setExecMode(ExecMode::EM_JIT);
 pgm.parse("int sub compute() { return 42; }", "code");

@@ -151,7 +151,7 @@ public class CohereSchema {
         if (!action_set) {
             action_set = new RestSchemaActions::RestSchemaActionSet(CohereSchema::getSchemaIntern(),
                 CohereManifest::Manifest, CohereManifest::ReferenceData,
-                NOTHING, NOTHING, RestSchemaActions::RestSchemaActionSet::LazyResponseTypes);
+                NOTHING, NOTHING, RestSchemaActions::RestSchemaActionSet::LazyTypes);
         }
         return action_set;
     }

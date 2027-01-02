@@ -1,0 +1,304 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+
+%modern
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+
+%requires Util
+%requires FsUtil
+%requires QUnit
+%requires RestSchemaValidator
+%requires OpenApi3
+%requires Swagger
+
+%requires json
+
+%exec-class ExternalSchemaCirclesTest
+
+#! Schemas in other files that refer back to themselves
+public class ExternalSchemaCirclesTest inherits QUnit::Test {
+    private {
+        const Text = {"type": "string"};
+
+        #! The names of the schemas in a document
+        const Places = {"OpenApi3": "#/components/schemas/", "Swagger": "#/definitions/"};
+
+        #! The directory of the files
+        TmpDir dir();
+
+        #! The documents, as the schemas need them
+        list<object> documents = ();
+    }
+
+    constructor() : Test("ExternalSchemaCircles", "1.0", \ARGV) {
+        addTestCase("a circle through a composition", \compositionTest());
+        addTestCase("files that refer to each other", \filesTest());
+        addTestCase("references that lead only back to themselves", \referenceTest());
+        addTestCase("definitions that lead only back to themselves", \definitionTest());
+        addTestCase("a tree", \treeTest());
+        addTestCase("one object for each reference", \objectTest());
+        addTestCase("a discriminator mapping", \mappingTest());
+        addTestCase("a reference resolved after the document is read", \lateTest());
+        addTestCase("a serialized document", \serializationTest());
+        set_return_value(main());
+    }
+
+    globalTearDown() {
+        documents = ();
+    }
+
+    #! Writes a file and returns its path; DIR in it is the directory of the files
+    private string write(string name, hash<auto> schemas) {
+        string path = dir.path + "/" + name;
+        File f();
+        f.open2(path, O_CREAT | O_WRONLY | O_TRUNC);
+        f.write(replace(make_json(schemas), "DIR", dir.path));
+        return path;
+    }
+
+    private object document(string api, hash<auto> schemas) {
+        object doc = api == "Swagger"
+            ? SwaggerLoader::fromString(make_json({"swagger": "2.0", "info": {"title": "t", "version": "1"},
+                "paths": {}, "definitions": schemas}), True)
+            : OpenApi3Loader::fromString(make_json({"openapi": "3.1.0", "info": {"title": "t", "version": "1"},
+                "servers": ({"url": "http://localhost"},), "paths": {}, "components": {"schemas": schemas}}), True);
+        push documents, doc;
+        return doc;
+    }
+
+    private static hash<auto> getSchemas(object doc) {
+        return doc instanceof SwaggerSchema ? doc.definitions : doc.components.schemas;
+    }
+
+    #! Returns the error of a call, or its result
+    private static hash<auto> run(code call) {
+        try {
+            return {"value": call()};
+        } catch (hash<ExceptionInfo> ex) {
+            return {"err": ex.err, "desc": ex.desc, "arg": ex.arg};
+        }
+    }
+
+    private static hash<auto> check(object schema, bool send, auto value) {
+        return run(auto sub () {
+            schema.check(send, send, "/", "POST", "value", \value);
+            return value;
+        });
+    }
+
+    private assertRefused(string way, object schema, auto value, string label) {
+        foreach bool send in (True, False) {
+            hash<auto> result = check(schema, send, value);
+            assertEq("INVALID-REFERENCE", result.err, label);
+            # a circle of two schemas can be shown from each of them
+            list<string> parts = way.split(" -> allOf/0 -> ");
+            list<string> ways = (way,);
+            if (parts.size() == 3) {
+                push ways, (parts[1], parts[0], parts[1]).join(" -> allOf/0 -> ");
+            }
+            assertTrue(inlist(result.arg.schema_circle, ways), sprintf("%s: %y", label, result.arg.schema_circle));
+        }
+    }
+
+    private compositionTest() {
+        write("circle.json", {
+            "all": {"type": "object", "allOf": ({"$ref": "DIR/circle.json#/all"},)},
+            "any": {"anyOf": ({"$ref": "DIR/circle.json#/any"}, {"type": "object"})},
+            "one": {"oneOf": (Text, {"$ref": "DIR/circle.json#/one"})},
+        });
+        hash<auto> ways = {"all": "allOf/0", "any": "anyOf/0", "one": "oneOf/1"};
+        foreach hash<auto> i in (ways.pairIterator()) {
+            foreach string api in (keys Places) {
+                # Swagger has only "allOf"
+                if (api == "Swagger" && i.key != "all") {
+                    continue;
+                }
+                string label = api + ", " + i.key;
+                string ref = dir.path + "/circle.json#/" + i.key;
+                hash<auto> schemas = getSchemas(document(api, {
+                    "holder": {"type": "object", "properties": {"n": Text, "sub": {"$ref": ref}}},
+                    "direct": {"$ref": ref},
+                    "composed": {"allOf": ({"$ref": ref},)},
+                }));
+                # the name in the document comes first
+                string way = "direct -> " + i.value + " -> direct";
+                assertEq({"value": {"n": "x"}}, check(schemas.holder, True, {"n": "x"}), label);
+                assertRefused(way, schemas.holder, {"sub": {"a": 1}}, label);
+                assertRefused(way, schemas.direct, {"a": 1}, label);
+                assertRefused(way, schemas.composed, {"a": 1}, label);
+                # without a name in the document, the error has the reference
+                schemas = getSchemas(document(api, {
+                    "holder": {"type": "object", "properties": {"sub": {"$ref": ref}}},
+                }));
+                assertRefused(ref + " -> " + i.value + " -> " + ref, schemas.holder, {"sub": {"a": 1}}, label);
+            }
+        }
+    }
+
+    private filesTest() {
+        write("a.json", {"S": {"type": "object", "allOf": ({"$ref": "DIR/b.json#/S"},)}});
+        write("b.json", {"S": {"type": "object", "allOf": ({"$ref": "DIR/a.json#/S"},)}});
+        # through a definition of the document
+        foreach string api in (keys Places) {
+            string a = dir.path + "/a.json#/S";
+            string b = dir.path + "/b.json#/S";
+            hash<auto> schemas = getSchemas(document(api, {
+                "holder": {"type": "object", "properties": {"a": {"$ref": a}, "b": {"$ref": b}}},
+            }));
+            assertRefused(a + " -> allOf/0 -> " + b + " -> allOf/0 -> " + a, schemas.holder, {"a": {}}, api);
+            assertRefused(b + " -> allOf/0 -> " + a + " -> allOf/0 -> " + b, schemas.holder, {"b": {}}, api);
+
+            string back = write("back.json", {"S": {"type": "object",
+                "allOf": ({"$ref": Places{api} + "own"},)}}) + "#/S";
+            schemas = getSchemas(document(api, {"own": {"type": "object", "allOf": ({"$ref": back},)}}));
+            assertRefused("own -> allOf/0 -> " + back + " -> allOf/0 -> own", schemas.own, {"a": 1}, api);
+        }
+    }
+
+    #! Such references name no schema: the document is refused
+    private referenceTest() {
+        string own = write("own.json", {"S": {"$ref": "DIR/own.json#/S"}}) + "#/S";
+        string first = write("first.json", {"S": {"$ref": "DIR/second.json#/S"}}) + "#/S";
+        string second = write("second.json", {"S": {"$ref": "DIR/first.json#/S"}}) + "#/S";
+        foreach string api in (keys Places) {
+            foreach list<auto> i in (((own, own + " -> " + own), (first, first + " -> " + second + " -> " + first))) {
+                foreach hash<auto> schema in ({"$ref": i[0]}, {"type": "object", "properties": {"p": {"$ref": i[0]}}}) {
+                    hash<auto> result = run(auto sub () { return document(api, {"holder": schema}); });
+                    assertEq("INVALID-REFERENCE", result.err, api);
+                    assertRegex("only refers back to itself: .*" + i[1] + "$", result.desc, api);
+                }
+            }
+            # through a definition of the document
+            string back = write("alias.json", {"S": {"$ref": Places{api} + "own"}}) + "#/S";
+            hash<auto> result = run(auto sub () { return document(api, {"own": {"$ref": back}}); });
+            assertEq("INVALID-REFERENCE", result.err, api);
+            assertRegex("\"own\" only refers back to itself: own -> own$", result.desc, api);
+            # a chain with an end
+            string last = write("last.json", {"S": Text}) + "#/S";
+            string start = write("start.json", {"S": {"$ref": "DIR/last.json#/S"}}) + "#/S";
+            hash<auto> schemas = getSchemas(document(api, {"start": {"$ref": start}, "last": {"$ref": last}}));
+            assertEq({"value": "abc"}, check(schemas.start, True, "abc"), api);
+            assertEq("SCHEMA-VALIDATION-ERROR", check(schemas.start, True, {"a": 1}).err, api);
+        }
+    }
+
+    private definitionTest() {
+        foreach string api in (keys Places) {
+            string place = Places{api};
+            hash<auto> result = run(auto sub () { return document(api, {"a": {"$ref": place + "a"}}); });
+            assertEq("INVALID-REFERENCE", result.err, api);
+            assertRegex("\"a\" only refers back to itself: a -> a$", result.desc, api);
+            result = run(auto sub () {
+                return document(api, {"a": {"$ref": place + "b"}, "b": {"$ref": place + "a"}});
+            });
+            assertEq("INVALID-REFERENCE", result.err, api);
+            assertRegex("\"a\" only refers back to itself: a -> b -> a$", result.desc, api);
+            # in any order
+            hash<auto> schemas = getSchemas(document(api, {"a": {"$ref": place + "b"}, "b": {"$ref": place + "c"},
+                "c": Text, "d": {"$ref": place + "a"}}));
+            foreach string name in (keys schemas) {
+                assertEq({"value": "abc"}, check(schemas{name}, True, "abc"), api + ", " + name);
+                assertEq("SCHEMA-VALIDATION-ERROR", check(schemas{name}, True, {"a": 1}).err, api + ", " + name);
+            }
+        }
+    }
+
+    #! A schema can refer to itself for a part of its value
+    private treeTest() {
+        string ref = write("tree.json", {"S": {"type": "object", "required": ("n",), "properties": {"n": Text,
+            "next": {"$ref": "DIR/tree.json#/S"},
+            "composed": {"type": "object", "allOf": ({"$ref": "DIR/tree.json#/S"},)},
+            "all": {"type": "array", "items": {"$ref": "DIR/tree.json#/S"}}}}}) + "#/S";
+        foreach string api in (keys Places) {
+            object schema = getSchemas(document(api, {"holder": {"type": "object",
+                "properties": {"tree": {"$ref": ref}}}})).holder;
+            hash<auto> value = {"tree": {"n": "a", "next": {"n": "b", "composed": {"n": "c"}},
+                "all": ({"n": "d", "next": {"n": "e"}},)}};
+            assertEq({"value": value}, check(schema, True, value), api);
+            foreach hash<auto> wrong in ({"next": {"n": {}}}, {"next": {"next": {}}}, {"composed": {}},
+                {"all": ({"n": "a"}, {})}) {
+                assertEq("SCHEMA-VALIDATION-ERROR", check(schema, True, {"tree": {"n": "a"} + wrong}).err, api);
+            }
+        }
+    }
+
+    #! All uses of a reference have the same schema object, also those in the file itself
+    private objectTest() {
+        string ref = write("one.json", {"S": {"type": "object", "properties": {
+            "k": {"$ref": "DIR/one.json#/S"}}}}) + "#/S";
+        foreach string api in (keys Places) {
+            hash<auto> schemas = getSchemas(document(api, {"x": {"type": "object",
+                "properties": {"a": {"$ref": ref}, "b": {"$ref": ref}}}, "y": {"$ref": ref}}));
+            object schema = schemas.x.properties.a;
+            assertTrue(schema === schemas.x.properties.b, api);
+            assertTrue(schema === schemas.y, api);
+            assertTrue(schema === schema.properties.k, api);
+            assertEq(ref, schema.getSchemaIdentity(), api);
+        }
+    }
+
+    private static hash<auto> getMappingDocument(string ref) {
+        hash<auto> json = {"content": {"application/json": {"schema": {"$ref": "#/components/schemas/pet"}}}};
+        return {"openapi": "3.1.0", "info": {"title": "t", "version": "1"}, "servers": ({"url": "http://localhost"},),
+            "paths": {"/p": {"post": {"requestBody": json, "responses": {"200": {"description": "ok"}}}}},
+            "components": {"schemas": {"pet": {"type": "object", "properties": {"kind": Text},
+                "discriminator": {"propertyName": "kind", "mapping": {"a": ref}}}}}};
+    }
+
+    #! The document can be used; the value that needs the mapping is refused
+    private mappingTest() {
+        hash<string, hash<auto>> files = {
+            "all": {"type": "object", "allOf": ({"$ref": "DIR/map.json#/all"},)},
+            "any": {"anyOf": ({"$ref": "DIR/map.json#/any"}, {"type": "object"})},
+            "ref": {"$ref": "DIR/map.json#/ref"},
+            "tree": {"type": "object", "properties": {"kind": Text, "n": Text,
+                "next": {"$ref": "DIR/map.json#/tree"}}},
+        };
+        string path = write("map.json", files);
+        foreach string name in (keys files) {
+            OpenApi3Schema doc = OpenApi3Loader::fromString(make_json(getMappingDocument(path + "#/" + name)), True);
+            foreach int i in (xrange(0, 2)) {
+                hash<auto> result = run(auto sub () { return doc.processRequest("POST", "/p", {"kind": "a"}); });
+                assertEq(name == "tree" ? NOTHING : "INVALID-REFERENCE", result.err, name);
+            }
+            if (name == "tree") {
+                hash<auto> result = run(auto sub () {
+                    return doc.processRequest("POST", "/p", {"kind": "a", "next": {"next": {"n": {}}}});
+                });
+                assertEq("SCHEMA-VALIDATION-ERROR", result.err);
+            }
+        }
+    }
+
+    #! A reference that the document does not name
+    private lateTest() {
+        string ref = write("late.json", {"S": {"type": "object", "allOf": ({"$ref": "DIR/late.json#/S"},)},
+            "R": {"$ref": "DIR/late.json#/R"}, "T": Text});
+        foreach string api in (keys Places) {
+            object doc = document(api, {"a": Text});
+            foreach int i in (xrange(0, 2)) {
+                object schema = doc.resolveSchemaObject("late" + i, ref + "#/S", {});
+                assertRefused(ref + "#/S -> allOf/0 -> " + ref + "#/S", schema, {"a": 1}, api);
+            }
+            assertEq("INVALID-REFERENCE", run(auto sub () {
+                return doc.resolveSchemaObject("late", ref + "#/R", {});
+            }).err, api);
+            assertEq({"value": "a"}, check(doc.resolveSchemaObject("late", ref + "#/T", {}), True, "a"), api);
+        }
+    }
+
+    private serializationTest() {
+        string ref = write("saved.json", {"S": {"type": "object", "allOf": ({"$ref": "DIR/saved.json#/S"},)},
+            "T": {"type": "object", "properties": {"n": Text, "k": {"$ref": "DIR/saved.json#/T"}}}});
+        foreach string api in (keys Places) {
+            object doc = document(api, {"holder": {"type": "object", "properties": {"s": {"$ref": ref + "#/S"},
+                "t": {"$ref": ref + "#/T"}}}});
+            object copy = Serializable::deserialize(doc.serialize());
+            push documents, copy;
+            object schema = getSchemas(copy).holder;
+            assertRefused(ref + "#/S -> allOf/0 -> " + ref + "#/S", schema, {"s": {"a": 1}}, api);
+            assertEq({"value": {"t": {"k": {"n": "a"}}}}, check(schema, True, {"t": {"k": {"n": "a"}}}), api);
+            assertEq("SCHEMA-VALIDATION-ERROR", check(schema, True, {"t": {"k": {"n": {}}}}).err, api);
+        }
+    }
+}

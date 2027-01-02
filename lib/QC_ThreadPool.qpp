@@ -1043,6 +1043,14 @@ ThreadPool::constructor(int max_threads = 0, int min_idle_threads = 0, int max_i
         } else {
             pool_sm = qore_program_private::get(*getProgram())->getSandboxManagerRef();
         }
+        if (pool_sm) {
+            // and against the sandbox of every enclosing call with a thread limit, for the life of the pool
+            ReferenceHolder<QoreSandboxManager> sm(pool_sm, nullptr);
+            pool_sm = qore_sandbox_thread_account_ref(pool_sm, xsink);
+            if (!pool_sm) {
+                return;
+            }
+        }
     } catch (std::bad_alloc&) {
         xsink->outOfMemory();
         return;
@@ -1246,8 +1254,14 @@ ThreadPool::submit(code task, *code cancel_callback, auto cancel_data) [flags=NA
         xsink->outOfMemory();
         return QoreValue();
     }
+    // and against the sandbox of every enclosing call with a thread limit
+    ReferenceHolder<QoreSandboxManager> account(qore_sandbox_thread_account_ref(caller->manager, xsink, self),
+        nullptr);
+    if (*xsink) {
+        return QoreValue();
+    }
     tp->submit(task->refRefSelf(), cancel_callback ? cancel_callback->refRefSelf() : 0, xsink, false,
-        cancel_data.refSelf(), caller->manager);
+        cancel_data.refSelf(), *account);
     rs.end();
 }
 

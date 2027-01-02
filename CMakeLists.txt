@@ -1879,13 +1879,21 @@ option(QORE_DOX_TABLE_STRICT "treat malformed documentation tables as errors" ON
 # The functional domains of the builtins of every configuration are covered by the AOT runtime identity (qore#7508); the
 # optional sources are left out of it, so that the identity does not depend on the configuration: a module that calls
 # their builtins records their domains itself, and a build without them cannot run it.
-set(_qore_builtin_domain_qpp_src ${LIBQORE_QPP_SRC} ${PSEUDO_QPP_SRC})
+# Internal QPP classes omitted from public documentation and installed metadata,
+# while still contributing to AOT builtin domains and API identity
+set(LIBQORE_INTERNAL_QPP_SRC
+    lib/QC_HttpConnectionLimit.qpp
+)
+
+set(_qore_builtin_domain_qpp_src ${LIBQORE_QPP_SRC} ${LIBQORE_INTERNAL_QPP_SRC} ${PSEUDO_QPP_SRC})
 if (ENABLE_ALLOC_TRACKING AND Backtrace_FOUND)
     set(LIBQORE_QPP_SRC ${LIBQORE_QPP_SRC} lib/ql_alloc_tracking.qpp)
 endif ()
 
 qore_wrap_qpp_value(LIBQORE_QPP_CPP_SRC DOXLIST QPP_DOX_SRC METALIST QPP_META_SRC APILIST QPP_API_SRC
     ${LIBQORE_QPP_SRC})
+qore_wrap_qpp_value(LIBQORE_QPP_CPP_SRC APILIST QPP_API_SRC
+    ${LIBQORE_INTERNAL_QPP_SRC})
 qore_wrap_qpp_value(PSEUDO_QPP_CPP_SRC DOXLIST QPP_DOX_SRC METALIST QPP_META_SRC APILIST QPP_API_SRC
     ${PSEUDO_QPP_SRC})
 
@@ -2723,6 +2731,7 @@ if (SINGLE_COMPILATION_UNIT)
 #include \"${CMAKE_BINARY_DIR}/QC_Http1ClientPollOperationBase.cpp\"
 #include \"${CMAKE_BINARY_DIR}/QC_Http3ClientPollOperationBase.cpp\"
 #include \"${CMAKE_BINARY_DIR}/QC_Http3ServerPollOperation.cpp\"
+#include \"${CMAKE_BINARY_DIR}/QC_HttpConnectionLimit.cpp\"
 #include \"${CMAKE_BINARY_DIR}/QC_Http2ClientPollOperationBase.cpp\"
 #include \"${CMAKE_BINARY_DIR}/QC_HttpClientPingPollOperationBase.cpp\"
 #include \"${CMAKE_BINARY_DIR}/QC_HttpClientConnection.cpp\"
@@ -3514,6 +3523,10 @@ target_include_directories(qore-quic-poll-timeout-test PRIVATE
 add_executable(qore-http-fast-published-test examples/test/qore/misc/http_fast_published.cpp)
 target_include_directories(qore-http-fast-published-test PRIVATE ${CMAKE_SOURCE_DIR}/include)
 target_link_libraries(qore-http-fast-published-test PRIVATE Threads::Threads)
+# shared HTTP/QUIC connection counter and move-only RAII slot (qore#10346)
+add_executable(qore-http-connection-limit-test examples/test/cpp/http_connection_limit_test.cpp)
+target_include_directories(qore-http-connection-limit-test PRIVATE ${CMAKE_SOURCE_DIR}/include)
+target_link_libraries(qore-http-connection-limit-test PRIVATE Threads::Threads)
 add_executable(qore-asn1-time-test EXCLUDE_FROM_ALL
     examples/test/qore/classes/SSLCertificate/asn1_time.cpp)
 target_include_directories(qore-asn1-time-test PRIVATE
@@ -4028,6 +4041,8 @@ set(_qcc_format_sources
 #                      the calls and emits nothing; their declarations, which
 #                      generated code calls, are in JITRuntime.h.
 set(_qcc_format_excluded_sources
+    # Diagnostic memory samples only, no influence on emitted objects.
+    ${CMAKE_SOURCE_DIR}/include/qore/intern/QoreAOTBatchPeaks.h
     ${CMAKE_SOURCE_DIR}/lib/QoreAOTStringRuntime.cpp
     ${CMAKE_SOURCE_DIR}/include/qore/intern/QoreAOTBatchMemory.h
     ${CMAKE_SOURCE_DIR}/include/qore/intern/QoreAOTMethodDispatchReclaim.h
@@ -4737,6 +4752,11 @@ if (QORE_BUILD_AOT_MODULES)
     QORE_QMOD_CACHE_SETUP(${MODULE_VER_DIR} ${USER_MODULE_VER_DIR} ${MODULE_DIR} ${USER_MODULE_DIR})
 endif()
 
+# Enable unassigned-variable warnings as build errors for Qore's own qlib AOT modules (qore#10491).
+# Set only here in Qore's root CMakeLists.txt so external module repositories and Qorus, which include
+# QoreMacros.cmake, are not affected.
+set(QORE_QMOD_EXTRA_FLAGS -w unassigned-variable)
+
 # base modules
 qore_user_module("qlib/DatasourceProvider.qm")
 qore_user_module("qlib/DebugUtil.qm")
@@ -4762,7 +4782,7 @@ qore_user_module("qlib/QoreCodeFormat")
 qore_user_module("qlib/QLS")
 
 # base 2 modules
-set(QORE_DOC_EXTRA_MODULES_FileLocationHandler HttpClientIo RestClient RestClientIo)
+set(QORE_DOC_EXTRA_MODULES_FileLocationHandler FtpLocationIo HttpClientIo RestClient RestClientIo)
 qore_user_module("qlib/FileLocationHandler")
 qore_user_module("qlib/Charts.qm")
 qore_user_module("qlib/Diff.qm")
@@ -4917,10 +4937,14 @@ qore_user_module("qlib/HttpServer.qm")
 set(QORE_DOC_EXTRA_MODULES_HttpServerAsyncIo DataProvider HttpServer ServerSentEventHandler)
 qore_user_module("qlib/HttpServerAsyncIo")
 qore_user_module("qlib/FtpClientIo")
+set(QORE_DOC_EXTRA_MODULES_FtpLocationIo FtpClientIo FileLocationHandler)
+qore_user_module("qlib/FtpLocationIo.qm")
 set(QORE_DOC_EXTRA_MODULES_HttpClientIo ConnectionProvider HttpClientStreamingIo RestClientIo WebSocketClient)
 qore_user_module("qlib/HttpClientIo")
 qore_user_module("qlib/HttpClientStreamingIo")
 qore_user_module("qlib/UrlDownloader")
+set(QORE_DOC_EXTRA_MODULES_Qget UrlDownloader TerminalFormat)
+qore_user_module("qlib/Qget.qm")
 qore_user_module("qlib/ImapClient")
 set(QORE_DOC_EXTRA_MODULES_Pop3Client FtpClientIo)
 qore_user_module("qlib/Pop3Client.qm")
@@ -4948,6 +4972,8 @@ qore_user_module("qlib/Sqlite3SqlUtil.qm")
 qore_user_module("qlib/XdbcFirebirdSqlUtilBase.qm")
 set(QORE_DOC_EXTRA_MODULES_WebSocketClient HttpServer RestClientIo)
 qore_user_module("qlib/WebSocketClient.qm")
+set(QORE_DOC_EXTRA_MODULES_DebugWebSocket DebugUtil WebSocketClient)
+qore_user_module("qlib/DebugWebSocket.qm")
 qore_user_module("qlib/TableMapper.qm")
 qore_user_module("qlib/DbDataProvider")
 qore_user_module("qlib/FtpPoller.qm")
@@ -5221,6 +5247,7 @@ if (TARGET mongodb)
 else()
     message(STATUS "mongodb module not built - MongoDbDataProvider module will not be built")
 endif()
+qore_user_module("qlib/RedditDataProvider" "reddit-logo.svg")
 qore_user_module("qlib/RedisDataProvider" "redis-logo.svg")
 
 # base 8 modules

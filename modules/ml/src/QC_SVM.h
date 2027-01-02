@@ -96,8 +96,9 @@ private:
     DLLLOCAL double kernelFunc(const RowVectorXd& a, const RowVectorXd& b) const;
 
     //! Train a binary SVM via simplified SMO
+    /** @param held the bytes that the caller has for the same fit */
     DLLLOCAL BinarySVM trainBinary(const MatrixXd& X, const VectorXd& y,
-        double pos_class, double neg_class, ExceptionSink* xsink);
+        double pos_class, double neg_class, size_t held, ExceptionSink* xsink);
 
     //! Predict with a binary model: returns decision value
     DLLLOCAL double predictBinary(const BinarySVM& model,

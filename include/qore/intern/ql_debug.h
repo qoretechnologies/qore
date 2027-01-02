@@ -1330,9 +1330,11 @@ DLLLOCAL bool qore_dbg_process_end_wait_waiter(int64 timeout_ms);
 //! qore_register_process_end_callback()
 DLLLOCAL void* qore_dbg_process_end_cbs_new(int64 wait_ms);
 DLLLOCAL void qore_dbg_process_end_cbs_delete(void* cbs);
-DLLLOCAL int64 qore_dbg_process_end_cbs_add(void* cbs, qore_process_end_callback_t cb, void* arg, pid_t pid);
+DLLLOCAL int64 qore_dbg_process_end_cbs_add(void* cbs, qore_process_end_callback_t cb, void* arg, pid_t pid,
+    unsigned generation = 0);
 DLLLOCAL int qore_dbg_process_end_cbs_remove(void* cbs, int64 id);
-DLLLOCAL bool qore_dbg_process_end_cbs_run(void* cbs, qore_process_end_e reason, pid_t pid);
+DLLLOCAL bool qore_dbg_process_end_cbs_run(void* cbs, qore_process_end_e reason, pid_t pid,
+    unsigned generation = 0);
 DLLLOCAL bool qore_dbg_process_end_cbs_wait_started(void* cbs, int64 timeout_ms);
 DLLLOCAL bool qore_dbg_process_end_cbs_wait_waiter(void* cbs, int64 timeout_ms);
 
@@ -1392,9 +1394,13 @@ DLLLOCAL QoreHashNode* qore_dbg_read_stacks_at_frame(const QoreListNode* names, 
     int64 timeout_ms, const ResolvedCallReferenceNode* on_armed, const ResolvedCallReferenceNode* on_parked,
     ExceptionSink* xsink);
 
-//! returns the process-wide count of buffer<string> storage builds (assignStringStorageImpl); implemented in
-//! lib/QoreBufferNode.cpp
+//! returns the process-wide count of buffer<string> storage builds; implemented in lib/QoreBufferNode.cpp
 DLLLOCAL int64 qore_dbg_get_buffer_string_storage_builds();
+
+//! returns the bytes of the storage of a buffer<string>: "size", and of its records "used" and "dead" (no longer used)
+/** "text" has the bytes of the strings in use
+*/
+DLLLOCAL QoreHashNode* qore_dbg_get_buffer_string_storage_info(const QoreBufferNode* b);
 #endif
 
 inline QoreRecordedValueReadLocker::QoreRecordedValueReadLocker(QoreThreadLock& lck, const void* target, bool value)

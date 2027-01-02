@@ -127,7 +127,6 @@ public class VertexAiDataProviderCommon inherits DataProvider::AbstractDataProvi
     }
 
     private {
-        *RestClientIo::RestClientIo rest;
         #! The project, if the connection has one; every request to Vertex AI needs it
         *string project_id;
         string region = DefaultRegion;
@@ -143,6 +142,17 @@ public class VertexAiDataProviderCommon inherits DataProvider::AbstractDataProvi
         *hash<auto> token_tls;
     }
 
+    private:internal {
+        #! the REST client that makes the requests
+        /** A derived class gets it with getRestClient(), but cannot replace the one of another object, which gets the
+            requests with a login
+        */
+        *RestClientIo::RestClientIo rest;
+
+        #! the permission to replace the references in the credential location, if there is one
+        transient *EnvReferenceProof env_proof;
+    }
+
     constructor(RestClientIo::RestClientIo rest, *string project_id,
             *string region, *string sa_json_path, *list<string> scopes, *string sa_json,
             *hash<string, string> model_locations, *string quota_project_id) {
@@ -153,6 +163,13 @@ public class VertexAiDataProviderCommon inherits DataProvider::AbstractDataProvi
         self.project_id = project_id;
         if (region.val()) {
             self.region = region;
+        }
+        # the code that creates the object may hand on the permission to replace the references in the location
+        env_proof = EnvReferenceProof::takeGranted(sa_json_path);
+        # a reference to an environment variable is refused for the code that creates the object; the location is not
+        # used with a key
+        if (!sa_json.val() && sa_json_path.val() && !env_proof) {
+            FileLocationHandler::checkEnvironmentReferences(sa_json_path);
         }
         self.sa_json_path = sa_json_path;
         self.sa_json = sa_json;
@@ -174,6 +191,13 @@ public class VertexAiDataProviderCommon inherits DataProvider::AbstractDataProvi
         model_locations = VertexAiRestClient::checkLocationOptions(copts, region);
         quota_project_id = copts.gcp_quota_project_id;
         sa_json = VertexAiRestClient::getServiceAccountKey(copts);
+        # the code that creates the object may hand on the permission to replace the references in the location
+        env_proof = EnvReferenceProof::takeGranted(copts.gcp_sa_json_path);
+        # a reference to an environment variable is refused for the code that creates the object; the location is not
+        # used with a key
+        if (!sa_json.val() && copts.gcp_sa_json_path.val() && !env_proof) {
+            FileLocationHandler::checkEnvironmentReferences(copts.gcp_sa_json_path);
+        }
         sa_json_path = copts.gcp_sa_json_path;
         list<auto> raw_scopes = copts.gcp_scopes ?? DefaultScopes;
         scopes = ();
@@ -194,8 +218,29 @@ public class VertexAiDataProviderCommon inherits DataProvider::AbstractDataProvi
         token_tls = rest.getCredentialTlsOptions();
     }
 
+    #! Returns the REST client that makes the requests
     *RestClientIo::RestClientIo getRestClient() {
         return rest;
+    }
+
+    #! Returns the client that the object uses, also if a derived class overrides getRestClient()
+    final private *RestClientIo::RestClientIo getOwnRestClient() {
+        return rest;
+    }
+
+    #! Returns the REST client for the action "Make an API call"
+    /** The client is a member for internal use only, which the default implementation does not find
+    */
+    private *object getRestClientForGenericCallImpl() {
+        return rest;
+    }
+
+    #! Hands the permission for the credential location on to a child provider that the calling code creates
+    /** @return an object to keep in a local variable until the child was created, or nothing
+    */
+    private *EnvReferenceGrant grantEnvReferences() {
+        *hash<ImmediateCallerInfo> caller = env_proof ? SandboxManager::getImmediateCaller() : NOTHING;
+        return caller && !caller.restricted ? env_proof.grant() : NOTHING;
     }
 
     #! Returns the GCP project ID, or @ref nothing if the connection has none
@@ -218,16 +263,41 @@ public class VertexAiDataProviderCommon inherits DataProvider::AbstractDataProvi
     }
 
     #! Returns the Authorization header with a fresh GCP access token, and the header with the quota project, if any
-    /** @throw VERTEX-AI-CONFIG-ERROR the address of the client is not one with HTTPS
+    /** The host's permission for the credential location is not used if code that a sandbox governs calls the method.
+        A request that such code makes through a data provider of the host has it if the \c DataProvider module calls
+        the implementation (\c doRequestImpl()); a class that implements the public method calls getRequestAuthHeader()
+
+        @throw VERTEX-AI-CONFIG-ERROR the address of the client is not one with HTTPS
     */
     private hash<auto> getAuthHeader() {
+        *hash<ImmediateCallerInfo> caller = env_proof ? SandboxManager::getImmediateCaller() : NOTHING;
+        return getAuthHeaderIntern(caller && !caller.restricted ? True : False);
+    }
+
+    #! Returns the headers of getAuthHeader() for a request that the code of this module sends with them
+    /** Reserved for the code of this module, which gives no header to the code that calls it: the permission is used
+        for whichever code makes the request
+
+        @throw PERMISSION-DENIED the object is not the token of @ref VertexAiModuleAccess
+        @throw VERTEX-AI-CONFIG-ERROR the address of the client is not one with HTTPS
+    */
+    final private hash<auto> getRequestAuthHeader(object access) {
+        VertexAiModuleAccess::check(access);
+        return getAuthHeaderIntern(exists env_proof);
+    }
+
+    private:internal hash<auto> getAuthHeaderIntern(bool permitted) {
         VertexAiRestClient::checkTokenUrl(rest.getUrl());
         # the token exchange carries credentials to another server: it takes the credential TLS options of the REST
         # client, also of a client object given by the caller (qore#8724), and its proxy
         *hash<auto> proxy = rest.getCredentialProxyOptions();
         string token = sa_json.val()
             ? GcpAuth::getAccessTokenInfoFromServiceAccountKey(sa_json, scopes, proxy, token_tls).access_token
-            : GcpAuth::getAccessToken(sa_json_path, scopes, proxy, token_tls);
+            : (permitted
+                ? env_proof.readWith(sa_json_path, string sub (string location) {
+                    return GcpAuth::getAccessToken(location, scopes, proxy, token_tls);
+                })
+                : GcpAuth::getAccessToken(sa_json_path, scopes, proxy, token_tls));
         return VertexAiRestClient::vertexAuthHeaders(token, quota_project_id);
     }
 
@@ -253,6 +323,31 @@ public class VertexAiDataProviderCommon inherits DataProvider::AbstractDataProvi
             encode_url(publisher, True),
             encode_url(model, True),
             suffix);
+    }
+}
+
+#! The access of this module's code to the headers with a login for the requests that it sends
+/** Not exported: only the code of this module can name it, and so get its token
+*/
+class VertexAiModuleAccess {
+    private:internal {
+        #! the token
+        static object token = new Mutex();
+    }
+
+    #! Raises an exception if the given object is not the token
+    /** @throw PERMISSION-DENIED the object is not the token
+    */
+    static check(object access) {
+        if (access !== token) {
+            throw "PERMISSION-DENIED", "this method of a Vertex AI data provider is reserved for the code of the "
+                "VertexAiDataProvider module";
+        }
+    }
+
+    #! Returns the token, for a call of a method that only takes it and does not give it to other code
+    static object get() {
+        return token;
     }
 }
 }

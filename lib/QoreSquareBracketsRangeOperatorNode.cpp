@@ -29,6 +29,7 @@
 */
 
 #include <qore/Qore.h>
+#include "qore/intern/QoreSandboxMemory.h"
 #include "qore/intern/QoreNeverDestroyed.h"
 #include "qore/intern/qore_string_private.h"
 #include "qore/intern/qore_program_private.h"
@@ -306,6 +307,15 @@ QoreValue QoreSquareBracketsRangeOperatorNode::slice(const QoreValue& seq_value,
             ReferenceHolder<QoreListNode> rv(new QoreListNode(out_of_range
                 ? get_or_nothing_type_check(l->getValueTypeInfo()) : l->getValueTypeInfo()), xsink);
             if (!empty || broken_list_range) {
+                // a range outside of the list has as many elements as the range (%broken-list-range)
+                if (out_of_range) {
+                    uint64_t span = start < stop ? static_cast<uint64_t>(stop) - static_cast<uint64_t>(start)
+                        : static_cast<uint64_t>(start) - static_cast<uint64_t>(stop);
+                    if (qore_sb_check_large_alloc(qore_sb_mul(qore_sb_add(span, 1), sizeof(QoreValue)), xsink,
+                            "list range")) {
+                        return QoreValue();
+                    }
+                }
                 // a list whose element type does not take NOTHING holds no NOTHING element (qore#6435), so every
                 // element in range has the element type of the slice
                 // with %broken-list-range, the end can be the largest integer: the loops end at the end instead of

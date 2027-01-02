@@ -136,7 +136,7 @@ cond.broadcast();
 m.unlock();
     @endcode
 
-    @throw CONDITION-SIGNAL-ERROR This exception should never be thrown; it indicates a low-level error in executing
+    @throw CONDITION-BROADCAST-ERROR This exception should never be thrown; it indicates a low-level error in executing
     the method
  */
 nothing Condition::broadcast() {

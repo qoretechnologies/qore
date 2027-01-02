@@ -183,7 +183,7 @@ public class MigrationExecutor {
         SqlUtil::Tables migration_table_cache;
 
         #! Bounded reports returned by migration actions with deterministic verification
-        list<hash<auto>> action_results;
+        list<hash<auto>> action_results = ();
     }
 
     #! Creates the executor
@@ -269,7 +269,7 @@ public class MigrationExecutor {
         \c reconcile_table return deterministic aggregate verification without
         exposing row values.
 
-        @return reports accumulated by the executor
+        @return reports accumulated by the executor, or an empty list if no action has produced a report
 
         @since Schema 1.7
     */

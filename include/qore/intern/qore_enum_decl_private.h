@@ -297,16 +297,17 @@ public:
     }
 
     DLLLOCAL bool deref() {
-        if (refs.ROdereference()) {
-            assert(ed->priv == this);
-            // an enum whose types are still named is retired, with its members, as the type checks of its types
-            // compare values with them (issue #5790)
-            if (!qore_type_owner_released(&type_owner)) {
-                delete ed;
-            }
-            return true;
+        if (refs.derefShared()) {
+            return false;
         }
-        return false;
+        assert(ed->priv == this);
+        // an enum whose types are still named is retired, with its members, as the type checks of its types compare
+        // values with them (issue #5790)
+        QoreTypeOwnerRelease r = qore_type_owner_release_last(&type_owner, refs);
+        if (r == QoreTypeOwnerRelease::Free) {
+            delete ed;
+        }
+        return r != QoreTypeOwnerRelease::Referenced;
     }
 
     //! Resolves and evaluates the member value expressions of a parsed enum, and checks the values (qore#9207)
@@ -468,6 +469,11 @@ public:
         return name;
     }
 
+    //! Returns the enum declaration
+    DLLLOCAL const QoreEnumDecl* getEnumDecl() const {
+        return ed;
+    }
+
     DLLLOCAL const QoreProgramLocation* getParseLocation() const {
         return loc;
     }
@@ -622,7 +628,7 @@ public:
 
 protected:
     // references
-    mutable QoreReferenceCounter refs;
+    mutable QoreTypeOwnerReferenceCounter refs;
     //! the identity of this private enum instance for the lifetime of the process
     /** Declared after refs so that the reference count stays at the start of the object, as ref() and deref()
         are frequent; it must be declared before the types, as their constructors take it.
@@ -654,8 +660,10 @@ protected:
     // the module that defined this enum, if any
     std::string from_module;
 
-    // original declaration; only its address is used (isSystem()): the original can be freed with its Program while a
-    // copy in the namespace of another Program lives on, so nothing is read through it
+    // original declaration.  The constructor of a copy reads it, to decide if the copy references it (orig_ref); it is
+    // alive then, as a child Program keeps the enums of its parent, and user modules live until the end of the process.
+    // Afterwards only its address is used (isSystem()) unless the copy references it: the original can be freed with
+    // its Program while a copy in the namespace of another Program lives on
     const qore_enum_decl_private* orig;
 
     //! the order of declaration: the serial number of the original declaration, which a copy keeps by value (issue

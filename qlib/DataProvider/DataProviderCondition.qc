@@ -205,7 +205,8 @@ public final class DataProviderCondition {
         - more levels or places than an expression can have (@ref dpql_levels, @ref dpql_places); the values of template
           references are counted (since %DataProvider 3.71)
         @throw TEMPLATE-RESOLUTION-ERROR a template reference cannot be resolved; the description names the field, but
-        not the reason, which could contain a value
+        not the reason, which could contain a value; a sandbox or security policy denial and an error that ended the
+        work of the thread (see @ref AbstractDataProviderType::isCheckEnded()) have their own code
     */
     static *DataProviderCondition prepare(*hash<auto> where_cond, *hash<string, AbstractDataField> record_type,
             *hash<auto> template_context, bool search = False) {
@@ -384,8 +385,8 @@ public final class DataProviderCondition {
                     cast<hash<DataProviderTemplateReference>>(val), template_context);
             } catch (hash<ExceptionInfo> ex) {
                 # the error is raised by code that has the value, so nothing of it is given on; a sandbox or security
-                # policy denial keeps its code
-                throw dp_is_sandbox_denial_error(ex.err) ? ex.err : "TEMPLATE-RESOLUTION-ERROR", sprintf(
+                # policy denial and an error that ended the work of the thread keep their code
+                throw dp_raise_unchanged(ex.err) ? ex.err : "TEMPLATE-RESOLUTION-ERROR", sprintf(
                     "field %y: a template reference in the condition cannot be resolved", field);
             }
             if (*string problem = DpqlParser::addPlaces(rv, \places)) {
@@ -691,8 +692,8 @@ public final class DataProviderCondition {
                     bool valid = regex("", optimized, options);
                     remove valid;
                 } catch (hash<ExceptionInfo> ex) {
-                    throw "WHERE-ERROR", sprintf("field %y: operator %y has an invalid pattern: %s", field, op,
-                        ex.err);
+                    throw dp_raise_unchanged(ex.err) ? ex.err : "WHERE-ERROR", sprintf("field %y: operator %y has "
+                        "an invalid pattern: %s", field, op, ex.err);
                 }
                 rv.arg = optimized;
                 rv.regex_options = options;
@@ -859,7 +860,7 @@ public final class DataProviderCondition {
             # wrong options are found here, and not when the first record is compared
             dp_eval_locale_string_predicate("", op, text, rv.locale_options);
         } catch (hash<ExceptionInfo> ex) {
-            throw dp_is_sandbox_denial_error(ex.err) ? ex.err : "WHERE-ERROR", sprintf("field %y: operator %y has "
+            throw dp_raise_unchanged(ex.err) ? ex.err : "WHERE-ERROR", sprintf("field %y: operator %y has "
                 "locale options that cannot be used: %s", field, op, ex.err);
         }
         rv.arg = text;

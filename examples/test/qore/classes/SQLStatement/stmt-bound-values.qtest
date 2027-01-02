@@ -1,0 +1,412 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+%modern
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../../qlib"
+%requires QUnit
+%requires dbitest
+
+%exec-class StmtBoundValuesTest
+
+#! The values bound to a statement stay bound to it after the end of a transaction
+/** The mock dbitest driver keeps the text of what is bound to each marker, so that the rows show what an execution
+    ran with, and needs no external database.
+*/
+public class StmtBoundValuesTest inherits QUnit::Test {
+    public {
+        const ConnStr = "dbitest:u/p@db";
+        const Sql = "insert into t values (%v, %v)";
+
+        #! what ends the transaction
+        const Ends = {
+            "SQLStatement::commit()": sub (AbstractDatasource ds, SQLStatement s) { s.commit(); },
+            "SQLStatement::rollback()": sub (AbstractDatasource ds, SQLStatement s) { s.rollback(); },
+            "commit()": sub (AbstractDatasource ds, SQLStatement s) { ds.commit(); },
+            "rollback()": sub (AbstractDatasource ds, SQLStatement s) { ds.rollback(); },
+        };
+
+        #! what binds the values "1" and "2"
+        const Binds = {
+            "bind()": sub (SQLStatement s) { s.bind(1, 2); },
+            "bindArgs()": sub (SQLStatement s) { s.bindArgs((1, 2)); },
+            "bindValues()": sub (SQLStatement s) { s.bindValues(1, 2); },
+            "bindValuesArgs()": sub (SQLStatement s) { s.bindValuesArgs((1, 2)); },
+            "exec()": sub (SQLStatement s) { s.exec(1, 2); },
+            "execArgs()": sub (SQLStatement s) { s.execArgs((1, 2)); },
+        };
+    }
+
+    constructor() : Test("StmtBoundValuesTest", "1.0", \ARGV) {
+        addTestCase("the end of a transaction", \transactionTest());
+        addTestCase("several transactions", \repeatTest());
+        addTestCase("placeholders", \placeholdersTest());
+        addTestCase("the last values are used", \newestTest());
+        addTestCase("what discards the values", \discardTest());
+        addTestCase("another connection of a pool", \poolTest());
+        addTestCase("a result that ended with its transaction", \resultTest());
+        addTestCase("an error when the values are bound again", \errorTest());
+        addTestCase("an error when a statement that was read is executed again", \againErrorTest());
+        addTestCase("an error when a statement that was read is executed with new values", \againArgsErrorTest());
+        set_return_value(main());
+    }
+
+    private list<AbstractDatasource> getDatasources() {
+        Datasource ds(ConnStr);
+        ds.open();
+        return (ds, new DatasourcePool(ConnStr + "{min=1,max=2}"));
+    }
+
+    #! executes the statement and checks what it ran with
+    private checkExec(AbstractDatasource ds, SQLStatement stmt, list<string> values, string label) {
+        stmt.exec();
+        # the option is that of the connection of the statement, which this thread holds
+        assertEq(values, ds.getOption("bound-stats").values, label);
+    }
+
+    transactionTest() {
+        foreach AbstractDatasource ds in (getDatasources()) {
+            foreach hash<auto> end in (Ends.pairIterator()) {
+                foreach hash<auto> bind in (Binds.pairIterator()) {
+                    # nothing, an execution, or a description between the bind and the end
+                    foreach string action in (("", "exec", "fetch", "describe")) {
+                        SQLStatement stmt(ds);
+                        on_exit stmt.rollback();
+                        stmt.prepare(Sql);
+                        code run = bind.value;
+                        run(stmt);
+                        switch (action) {
+                            case "exec": stmt.exec(); break;
+                            case "fetch": stmt.fetchRows(-1); break;
+                            case "describe": {
+                                if (bind.key =~ /exec/) {
+                                    stmt.exec();
+                                }
+                                stmt.describe();
+                                break;
+                            }
+                        }
+                        run = end.value;
+                        run(ds, stmt);
+                        checkExec(ds, stmt, ("1", "2"), sprintf("%s: %s, %y, %s", ds.className(), bind.key, action,
+                            end.key));
+                    }
+                }
+            }
+        }
+    }
+
+    repeatTest() {
+        foreach AbstractDatasource ds in (getDatasources()) {
+            SQLStatement stmt(ds);
+            on_exit stmt.rollback();
+            stmt.prepare(Sql);
+            stmt.bind(1, 2);
+            for (int i = 0; i < 5; ++i) {
+                checkExec(ds, stmt, ("1", "2"), sprintf("%s: transaction %d", ds.className(), i));
+                # ended twice: no connection is held the second time
+                ds.commit();
+                ds.rollback();
+            }
+        }
+    }
+
+    placeholdersTest() {
+        foreach AbstractDatasource ds in (getDatasources()) {
+            foreach hash<auto> end in (Ends.pairIterator()) {
+                SQLStatement stmt(ds);
+                on_exit stmt.rollback();
+                stmt.prepare(Sql);
+                stmt.bindPlaceholders("x", "y");
+                stmt.bindValues(1, 2);
+                code run = end.value;
+                run(ds, stmt);
+                string label = ds.className() + ": " + end.key;
+                checkExec(ds, stmt, ("1", "2"), label);
+                assertEq(("x", "y"), ds.getOption("bound-stats").placeholders, label);
+                # each kind can be replaced alone
+                run(ds, stmt);
+                stmt.bindValues(3, 4);
+                checkExec(ds, stmt, ("3", "4"), label);
+                assertEq(("x", "y"), ds.getOption("bound-stats").placeholders, label);
+                run(ds, stmt);
+                stmt.bindPlaceholders("z", "w");
+                checkExec(ds, stmt, ("3", "4"), label);
+                assertEq(("z", "w"), ds.getOption("bound-stats").placeholders, label);
+            }
+        }
+    }
+
+    newestTest() {
+        foreach AbstractDatasource ds in (getDatasources()) {
+            foreach hash<auto> bind in (Binds.pairIterator()) {
+                SQLStatement stmt(ds);
+                on_exit stmt.rollback();
+                string label = ds.className() + ": " + bind.key;
+                stmt.prepare(Sql, 7, 8);
+                stmt.bind("a", "b");
+                stmt.commit();
+                # bound in the next transaction, instead of the values that were kept
+                code run = bind.value;
+                run(stmt);
+                stmt.commit();
+                checkExec(ds, stmt, ("1", "2"), label);
+                # fewer values: the others are not bound
+                stmt.commit();
+                stmt.bind(5);
+                stmt.commit();
+                checkExec(ds, stmt, ("5", "null"), label);
+            }
+        }
+    }
+
+    discardTest() {
+        foreach AbstractDatasource ds in (getDatasources()) {
+            foreach hash<auto> end in (Ends.pairIterator()) {
+                string label = ds.className() + ": " + end.key;
+                SQLStatement stmt(ds);
+                on_exit stmt.rollback();
+                stmt.prepare(Sql);
+                stmt.bind(1, 2);
+                code run = end.value;
+                run(ds, stmt);
+                stmt.close();
+                checkExec(ds, stmt, ("null", "null"), label + ", close()");
+                # closed before the end of the transaction
+                stmt.bind(1, 2);
+                stmt.close();
+                run(ds, stmt);
+                checkExec(ds, stmt, ("null", "null"), "close(), " + label);
+                stmt.bind(1, 2);
+                run(ds, stmt);
+                stmt.prepare("insert into u values (%v)", 5);
+                checkExec(ds, stmt, list("5"), label + ", prepare()");
+                # values given to prepare() belong to the statement
+                run(ds, stmt);
+                checkExec(ds, stmt, list("5"), label + ", values of prepare()");
+            }
+        }
+    }
+
+    poolTest() {
+        DatasourcePool pool(ConnStr + "{min=2,max=2}");
+        # another thread has the first connection, so that the values are bound in the second one, and then the second
+        Queue held();
+        Counter bound(1);
+        Counter release(1);
+        Counter done(1);
+        background sub () {
+            on_exit done.dec();
+            pool.beginTransaction();
+            on_exit pool.rollback();
+            held.push(True);
+            bound.waitForZero();
+            pool.rollback();
+            pool.beginTransaction();
+            held.push(True);
+            release.waitForZero();
+        }();
+        on_exit {
+            # also after an error before the values were bound
+            while (bound.getCount() > 0) {
+                bound.dec();
+            }
+            release.dec();
+            done.waitForZero();
+        }
+        held.get();
+        SQLStatement stmt(pool);
+        on_exit stmt.rollback();
+        stmt.prepare(Sql);
+        stmt.bindPlaceholders("x");
+        stmt.bindValues(1, 2);
+        stmt.commit();
+        # the pool gives the connection that has been free for the longest time
+        bound.dec();
+        held.get();
+        # the option is that of the first connection, in which nothing was executed yet
+        assertEq((), pool.getOption("bound-stats").values);
+        checkExec(pool, stmt, ("1", "2"), "another connection");
+        assertEq(list("x"), pool.getOption("bound-stats").placeholders);
+    }
+
+    #! A method that reads a result does not execute a statement again that was executed in a transaction that ended
+    resultTest() {
+        const auto Readers = {
+            "affectedRows()": sub (SQLStatement s) { s.affectedRows(); },
+            "getOutput()": sub (SQLStatement s) { s.getOutput(); },
+            "getOutputRows()": sub (SQLStatement s) { s.getOutputRows(); },
+            "define()": sub (SQLStatement s) { s.define(); },
+            "next()": sub (SQLStatement s) { s.next(); },
+            "fetchRow()": sub (SQLStatement s) { s.fetchRow(); },
+            "fetchRows()": sub (SQLStatement s) { s.fetchRows(-1); },
+            "fetchColumns()": sub (SQLStatement s) { s.fetchColumns(-1); },
+            "fetchColumnar()": sub (SQLStatement s) { s.fetchColumnar(-1); },
+        };
+        const string Ended = "the result of its last execution has ended";
+
+        foreach AbstractDatasource ds in (getDatasources()) {
+            # the driver counts its metadata callback as an execution too
+            code execs = int sub () {
+                hash<auto> stats = ds.getOption("bulk-load-stats");
+                return stats.stmt_execs - stats.stmt_exec_describes;
+            };
+            foreach hash<auto> end in (Ends.pairIterator()) {
+                # executed by exec(), by reading a result, and without any value
+                foreach string how in (("exec", "next", "no values")) {
+                    SQLStatement stmt(ds);
+                    on_exit stmt.rollback();
+                    string label = sprintf("%s: %s, %s", ds.className(), how, end.key);
+                    if (how == "no values") {
+                        stmt.prepare("insert into t values (1)");
+                        stmt.exec();
+                    } else {
+                        stmt.prepare(Sql);
+                        stmt.bind(1, 2);
+                        how == "exec" ? stmt.exec() : stmt.next();
+                    }
+                    code run = end.value;
+                    run(ds, stmt);
+                    # a transaction that has work of another statement
+                    ds.exec("insert into other values (1)");
+                    int before = execs();
+                    foreach hash<auto> reader in (Readers.pairIterator()) {
+                        assertThrows("SQLSTATEMENT-ERROR", Ended, reader.value, stmt, label + ", " + reader.key);
+                    }
+                    if (how != "no values") {
+                        # a description executes nothing, and changes nothing
+                        stmt.describe();
+                        assertThrows("SQLSTATEMENT-ERROR", Ended, \stmt.next(), NOTHING, label + ", described");
+                    }
+                    assertEq(before, execs(), label + ": not executed");
+                    # ended once more, without an execution
+                    run(ds, stmt);
+                    assertThrows("SQLSTATEMENT-ERROR", Ended, \stmt.affectedRows(), NOTHING, label + ", ended twice");
+                    before = execs();
+                    stmt.exec();
+                    stmt.affectedRows();
+                    stmt.next();
+                    assertEq(before + 1, execs(), label + ": executed once more by exec()");
+                    if (how == "no values") {
+                        continue;
+                    }
+                    assertEq(("1", "2"), ds.getOption("bound-stats").values, label);
+                    # a statement that is bound again is executed by reading its result, as a new one
+                    run(ds, stmt);
+                    stmt.bind(3, 4);
+                    before = execs();
+                    stmt.next();
+                    assertEq(before + 1, execs(), label + ": executed after a bind");
+                    assertEq(("3", "4"), ds.getOption("bound-stats").values, label);
+                    run(ds, stmt);
+                    stmt.close();
+                    stmt.next();
+                    assertEq(before + 2, execs(), label + ": executed after close()");
+                }
+                # a statement that was not executed is executed after the end of a transaction
+                SQLStatement stmt(ds);
+                on_exit stmt.rollback();
+                stmt.prepare(Sql);
+                stmt.bind(1, 2);
+                code run = end.value;
+                run(ds, stmt);
+                int before = execs();
+                stmt.next();
+                assertEq(before + 1, execs(), ds.className() + ": not executed before, " + end.key);
+                assertEq(("1", "2"), ds.getOption("bound-stats").values);
+            }
+        }
+    }
+
+    #! An execution fails before the statement is executed: a method that reads a result does not do it instead
+    againErrorTest() {
+        Datasource ds(ConnStr);
+        ds.open();
+        on_exit ds.rollback();
+        SQLStatement stmt(ds);
+        stmt.prepare(Sql);
+        stmt.bind(1, 2);
+        stmt.exec();
+        stmt.next();
+        ds.setOption("fault", "stop-bind");
+        int execs = ds.getOption("bound-stats").execs;
+        {
+            CancellationScope scope();
+            scope.cancel("test");
+            *hash<ExceptionInfo> error;
+            try {
+                stmt.exec();
+            } catch (hash<ExceptionInfo> ex) {
+                error = ex;
+            }
+            assertTrue(exists error, "an error is raised");
+        }
+        ds.setOption("fault", "");
+        for (int i = 0; i < 2; ++i) {
+            assertThrows("SQLSTATEMENT-ERROR", "the result of its last execution has ended", \stmt.next());
+        }
+        assertEq(execs, ds.getOption("bound-stats").execs, "not executed");
+        stmt.exec();
+        assertEq(execs + 1, ds.getOption("bound-stats").execs, "executed by exec()");
+        assertEq(("1", "2"), ds.getOption("bound-stats").values);
+    }
+
+    #! An execution with new values fails after they were bound: a method that reads a result does not execute them
+    againArgsErrorTest() {
+        Datasource ds(ConnStr);
+        ds.open();
+        on_exit ds.rollback();
+        SQLStatement stmt(ds);
+        stmt.prepare(Sql);
+        stmt.exec(1, 2);
+        stmt.next();
+        ds.setOption("fault", "stmt-exec");
+        assertThrows("DBI-TEST-STMT-EXEC-ERROR", \stmt.exec(), (3, 4));
+        assertThrows("DBI-TEST-STMT-EXEC-ERROR", \stmt.execArgs(), ((5, 6),));
+        ds.setOption("fault", "");
+        int execs = ds.getOption("bound-stats").execs;
+        for (int i = 0; i < 2; ++i) {
+            assertThrows("SQLSTATEMENT-ERROR", "the result of its last execution has ended", \stmt.next());
+        }
+        assertEq(execs, ds.getOption("bound-stats").execs, "not executed");
+        stmt.exec();
+        assertEq(execs + 1, ds.getOption("bound-stats").execs, "executed by exec()");
+        assertEq(("5", "6"), ds.getOption("bound-stats").values, "with the newest values");
+
+        # a statement that was closed has no result that ended
+        stmt.close();
+        stmt.prepare(Sql);
+        stmt.bind(7, 8);
+        stmt.next();
+        assertEq(("7", "8"), ds.getOption("bound-stats").values, "a new statement is executed by next()");
+    }
+
+    #! The values cannot be bound again: the statement is not executed without them
+    errorTest() {
+        Datasource ds(ConnStr);
+        ds.open();
+        on_exit ds.rollback();
+        SQLStatement stmt(ds);
+        stmt.prepare(Sql);
+        stmt.bind(1, 2);
+        stmt.commit();
+        ds.setOption("fault", "stop-bind");
+        int execs = ds.getOption("bound-stats").execs;
+        {
+            CancellationScope scope();
+            scope.cancel("test");
+            *hash<ExceptionInfo> error;
+            try {
+                stmt.exec();
+            } catch (hash<ExceptionInfo> ex) {
+                error = ex;
+            }
+            assertTrue(exists error, "an error is raised");
+        }
+        assertEq(execs, ds.getOption("bound-stats").execs, "not executed");
+        ds.setOption("fault", "");
+        checkExec(ds, stmt, ("1", "2"), "the values are kept for the next try");
+    }
+}

@@ -27,6 +27,7 @@
 %prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
 %requires QUnit
 %requires QLS
+%requires json
 
 %exec-class DocumentTest
 
@@ -48,6 +49,13 @@ class DocumentTest inherits QUnit::Test {
         addTestCase("incremental edits", \testApplyEdit());
         addTestCase("didChange with incremental changes", \testIncrementalDidChange());
 
+        addTestCase("document ranges and parse defines", \testDocumentRanges());
+        addTestCase("source declarations and local references", \testDocumentSymbols());
+        addTestCase("documentation and hover rendering", \testDocumentation());
+        addTestCase("directive spans and module dependencies", \testDocumentPaths());
+        addTestCase("document and workspace request parameters", \testDocumentParams());
+        addTestCase("request failure codes and correlation", \testDocumentErrors());
+        addTestCase("indexed document names and inheritance", \testDocumentIndex());
         set_return_value(main());
     }
 
@@ -320,5 +328,175 @@ sub broken(int x) {
         doc.didChange({"text": "class C {}\n"});
         assertEq("class C {}\n", doc.getText(), "a change without a range replaces the text");
         assertEq(1, doc.findMatchingSymbols("C", True).size());
+    }
+
+    testDocumentRanges() {
+        string text = "int count_total = 0;\nint count = 2;\n";
+        QLS::Document doc("file:///ranges.q", text, "qore", 1);
+        hash<auto> start = {"line": 1, "character": 4};
+        hash<auto> span = {"start": start, "end": {"line": 1, "character": 9}};
+        hash<auto> both = {"start": {"line": 0, "character": 0}, "end": span.end};
+        assertEq(start, doc.findNamePosition("count", both));
+        assertEq(NOTHING, doc.findNamePosition("total", both));
+        assertEq(span, QLS::QLSServer::getIdentifierRange(doc, {"line": 1, "character": 6}));
+        assertEq(NOTHING, QLS::QLSServer::getIdentifierRange(doc, {"line": 1, "character": 11}));
+        assertEq("count", QLS::QLSServer::getRangeText(doc, span));
+        assertEq(NOTHING, QLS::QLSServer::getRangeText(doc, both));
+        assertEq("", QLS::QLSServer::getRangeText(doc, {"start": start, "end": start}));
+        assertEq((), doc.getDefines());
+        doc.setDefines(("Debug", "Trace"));
+        assertEq(("Debug", "Trace"), doc.getDefines());
+        doc.setDefines(NOTHING);
+        assertEq((), doc.getDefines());
+        string longName = "a" + sprintf("%04095d", 1);
+        QLS::Document large("file:///large.q", "int " + longName + " = 1;\n", "qore", 1);
+        assertEq({"start": {"line": 0, "character": 4}, "end": {"line": 0, "character": 4100}},
+            QLS::QLSServer::getIdentifierRange(large, {"line": 0, "character": 2048}));
+    }
+
+    testDocumentSymbols() {
+        string text = "#! Double a number\nint sub twice(int value) {\n    return value * 2;\n}\n";
+        QLS::Document doc("file:///numbers.q", text, "qore", 1);
+        hash<auto> use = {"line": 2, "character": 12};
+        hash<auto> comment = {"line": 0, "character": 4};
+        hash<auto> decl = {"line": 1, "character": 8};
+        hash<auto> fn = QLS::QLSServer::getEnclosingCallable(doc, use);
+        assertEq("twice", fn.name);
+        assertEq(NOTHING, QLS::QLSServer::getEnclosingCallable(doc, comment));
+        hash<auto> local = QLS::QLSServer::getLocalDefinition(doc, use);
+        assertEq("twice", local.callable.name);
+        assertEq({"start": {"line": 1, "character": 18}, "end": {"line": 1, "character": 23}}, local.def);
+        assertEq(NOTHING, QLS::QLSServer::getLocalDefinition(doc, decl));
+        hash<auto> hover = doc.hoverInfo(QLS::ASTSymbolKind.Function, decl);
+        assertRegex("twice", hover.description);
+        assertRegex("Double a number", hover.docComment);
+        assertEq(NOTHING, doc.hoverInfo(QLS::ASTSymbolKind.Class, comment));
+
+        QLS::Document child("file:///child.q", "class Child inherits Base {\n}\n", "qore", 1);
+        assertEq(("Base",), child.getSuperclassNames({"line": 0, "character": 7}));
+        QLS::Document chain("file:///expr.q", "sub f(string word) { return word.size(); }\n", "qore", 1);
+        list<auto> links = chain.getExpressionChain({"line": 0, "character": 34});
+        assertEq("word", links[0].name);
+        assertEq("size", links.last().name);
+        assertEq("member", links.last().kind);
+    }
+
+    testDocumentation() {
+        hash<auto> parsed = QLS::QLSServer::parseDocComment("#! Résumé\n#! @param item the entry");
+        assertEq("the entry", parsed.params[0].description);
+        assertEq({}, QLS::QLSServer::parseDocComment(NOTHING));
+        assertEq({}, QLS::QLSServer::parseDocComment(""));
+        string hover = QLS::QLSServer::formatSourceHover({"description": "int size()",
+            "docComment": "#! Counts café orders"});
+        assertEq("```qore\nint size()\n```\n\nCounts café orders", hover);
+        assertEq({"kind": "plaintext", "value": "size"},
+            QLS::QLSServer::makeMarkupContent("`size`", "plaintext"));
+        assertEq({"kind": "markdown", "value": "**size**"},
+            QLS::QLSServer::makeMarkupContent("**size**", "markdown"));
+    }
+
+    testDocumentPaths() {
+        string path = "/work/src/main.q";
+        string text = "%requires Util\n%include \"a b.qc\"\n%requires ../lib/Math.qm\n";
+        list<hash<auto>> refs = QLS::DocumentLinks::getPathDirectives(path, text);
+        assertEq(2, refs.size());
+        assertEq(1, refs[0].line);
+        assertEq(10, refs[0].start);
+        assertEq(6, refs[0].length);
+        assertEq("a b.qc", refs[0].arg);
+        assertEq("/work/src/a b.qc", refs[0].path);
+        assertTrue(refs[1].module);
+        assertEq("/work/lib/Math.qm", refs[1].path);
+        assertEq((), QLS::DocumentLinks::getPathDirectives(path, ""));
+        assertEq("/work/src/π.qc", QLS::DocumentLinks::absolute("π.qc", "/work/src"));
+        assertEq("/lib/x.qc", QLS::DocumentLinks::absolute("/lib/x.qc", "/work/src"));
+        hash<auto> info = QLS::FileIndex::extractLoadInfo("file:///work/src/Demo.qm", "%requires Util\n");
+        assertTrue(info.isModule);
+        assertEq("Demo", info.moduleName);
+        assertEq(("Util",), info.requiredModules);
+        assertTrue(QLS::FileIndex::extractLoadInfo("file:///work/src/tools.ql", NOTHING).isLibrary);
+        assertEq("Widget", QLS::FileIndex::getLastComponent("UI::Views::Widget"));
+        assertEq("UI::Views", QLS::FileIndex::getParentNamespace("UI::Views::Widget"));
+        assertEq("", QLS::FileIndex::getParentNamespace("Widget"));
+        QLS::Document doc("file:///work/src/main.q", "%requires Util\n", "qore", 1);
+        assertEq(("Util",), doc.getLoadInfo().requiredModules);
+        doc.didChange({"text": "%requires json\n"});
+        assertEq(("json",), doc.getLoadInfo().requiredModules);
+
+        # An empty path component would introduce the current working directory.
+        list<string> dirs = QLS::DocumentLinks::getLibraryModuleDirs();
+        assertFalse(dirs.contains(""));
+        if (get_qore_library_info().ModulePath) {
+            assertGt(0, dirs.size());
+        }
+    }
+
+    testDocumentParams() {
+        hash<auto> req = {"jsonrpc": "2.0", "id": 41};
+        hash<auto> file = {"uri": "file:///test.q"};
+        hash<auto> pos = {"line": 0, "character": 3};
+        hash<auto> base = {"textDocument": file};
+        assertEq(NOTHING, QLS::ParamValidator::renameParams(req, base + {"position": pos, "newName": "café"}));
+        assertEq(NOTHING, QLS::ParamValidator::selectionRangeParams(req, base + {"positions": (pos,)}));
+        assertEq(NOTHING, QLS::ParamValidator::workspaceSymbolResolveParams(req, {"name": "f", "location": file}));
+        assertEq(NOTHING, QLS::ParamValidator::workspaceDiagnosticParams(req, {}));
+        assertEq(NOTHING, QLS::ParamValidator::workspaceDiagnosticParams(req, {"previousResultIds": ()}));
+        assertEq(NOTHING, QLS::ParamValidator::workspaceDiagnosticParams(req,
+            {"previousResultIds": (file + {"value": "v1"},)}));
+
+        list<string> errors = (
+            QLS::ParamValidator::renameParams(req, base + {"position": pos}),
+            QLS::ParamValidator::selectionRangeParams(req, base + {"positions": (42,)}),
+            QLS::ParamValidator::workspaceDiagnosticParams(req, {"previousResultIds": "invalid"}),
+            QLS::ParamValidator::renameParams(req, base + {"position": pos, "newName": 42}),
+            QLS::ParamValidator::selectionRangeParams(req, base + {"positions": (pos, {"line": 2})}),
+            QLS::ParamValidator::workspaceSymbolResolveParams(req, {"name": "f", "location": {}}),
+            QLS::ParamValidator::workspaceDiagnosticParams(req, {"previousResultIds": (file,)}),
+        );
+        foreach string err in (errors) {
+            hash<auto> response = parse_json(err);
+            assertEq(41, response.id);
+            assertEq(-32600, response.error.code);
+        }
+    }
+
+    testDocumentErrors() {
+        hash<auto> req = {"jsonrpc": "2.0", "id": "request-7"};
+        hash<auto> cancelled = parse_json(QLS::ErrorResponse::requestCancelled(req));
+        assertEq(-32800, cancelled.error.code);
+        assertEq("request-7", cancelled.id);
+        assertFalse(cancelled.hasKey("result"));
+        hash<auto> internal = parse_json(QLS::ErrorResponse::requestInternalError(req, "échec"));
+        assertEq(-32603, internal.error.code);
+        assertEq("échec", internal.error.message);
+        assertEq("request-7", internal.id);
+        hash<auto> malformed = parse_json(QLS::ErrorResponse::parseError("2.0", NOTHING));
+        assertEq(-32700, malformed.error.code);
+        assertEq("2.0", malformed.jsonrpc);
+    }
+
+    testDocumentIndex() {
+        string text = "namespace Shop {\nclass Base {}\nclass Cart inherits Base {\n"
+            "    int total() { return 1; }\n}\n}\n";
+        QLS::Document doc("file:///work/cart.ql", text, "qore", 1);
+        QLS::FileIndex index(doc, text.size());
+        assertTrue(index.getLoadInfo().isLibrary);
+        assertEq(("Shop::Cart",), index.getQualifiedClassesWithMember("total"));
+        assertEq((), index.getQualifiedClassesWithMember("absent"));
+        assertEq(("Shop::Cart",), index.getQualifiedTopLevelDecls("Cart"));
+        assertEq((), index.getQualifiedTopLevelDecls("total"));
+        hash<string, hash<string, bool>> names = {};
+        index.addTopLevelDeclsToMap(\names);
+        assertEq({"Shop::Base": True}, names.Base);
+        assertFalse(names.hasKey("total"));
+        hash<QLS::ClassGraph> graph();
+        index.addToClassGraph(\graph);
+        QLS::FileIndex::finalizeQualifiedClassGraph(\graph);
+        assertEq({"Shop::Base": True}, graph.qualifiedParents."Shop::Cart");
+        assertEq({"Shop::Cart": True}, graph.qualifiedChildren."Shop::Base");
+        hash<string, auto> known = {"Shop::Item": True, "Item": True};
+        assertEq("Shop::Item", QLS::FileIndex::resolveQualifiedName("Shop::UI", False, "Item", known));
+        assertEq("Item", QLS::FileIndex::resolveQualifiedName("Shop::UI", True, "Item", known));
+        assertEq(NOTHING, QLS::FileIndex::resolveQualifiedName("Shop", False, "Other::Item", known));
     }
 }

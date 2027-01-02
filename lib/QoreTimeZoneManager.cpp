@@ -48,6 +48,7 @@
 #include <ctime>
 #include <map>
 #include <memory>
+#include <optional>
 #include <sys/stat.h>
 #include <sys/types.h>
 #include <unistd.h>
@@ -62,9 +63,6 @@
 #ifndef _Q_WINDOWS
 #include <dirent.h>
 #include <strings.h>
-#endif
-#ifdef __APPLE__
-#include <sys/attr.h>
 #endif
 #else
 #include <direct.h>
@@ -2577,7 +2575,7 @@ static constexpr unsigned QORE_TZ_MAX_SYMLINKS = 40;
 /** The directory reaches the same entry with the case of the letters of \a comp swapped: a directory with case
     folding (ext4, f2fs and tmpfs casefold), a file system that does not distinguish case (vfat, exFAT, NTFS, SMB
     shares); a name without letters has no other spelling.  On a file system that distinguishes case, both names
-    reach the same entry only if they are links to the same file, which find_stored_entry_name() then resolves to
+    reach the same entry only if they are links to the same file, which q_find_stored_entry_name() then resolves to
     \a comp
 */
 static bool dir_folds_case(int dirfd, const std::string& comp) {
@@ -2603,14 +2601,21 @@ static bool dir_folds_case(int dirfd, const std::string& comp) {
     return a.st_dev == b.st_dev && a.st_ino == b.st_ino;
 }
 
-//! sets \a name to the stored name of the entry of \a comp in a directory that does not distinguish case
+#endif
+
+#ifndef _Q_WINDOWS
+//! sets \a name to the stored name of the entry that \a comp reaches in the directory
 /** The entries of the directory are read: \a comp itself if it is an entry, otherwise the entry whose name differs
     from it only in the case of ASCII letters (region names are ASCII; see QoreTimeZoneManager::isRegionName()),
     otherwise the entry that reaches the same file as \a comp (another name of the file: the long name of a vfat
     short name such as \c LOS_AN~1).  Returns false if there is none (the name is then taken as given) or the
-    directory cannot be read
+    directory cannot be read.
+
+    With \a unique, the name is known for sure or false is returned: another case of ASCII letters is the same entry
+    only in a directory that does not distinguish case, and if more than one entry reaches the same file, it is not
+    known which one \a comp names
 */
-static bool find_stored_entry_name(int dirfd, const std::string& comp, std::string& name) {
+bool q_find_stored_entry_name(int dirfd, const std::string& comp, std::string& name, bool unique) {
     int fd;
     do {
         fd = qore_move_internal_descriptor(openat(dirfd, ".", O_RDONLY | O_DIRECTORY | O_CLOEXEC));
@@ -2631,12 +2636,27 @@ static bool find_stored_entry_name(int dirfd, const std::string& comp, std::stri
     }
     std::string match;
     bool found = false;
-    while (struct dirent* de = readdir(dir.get())) {
+    bool ascii = !unique;
+#ifdef _PC_CASE_SENSITIVE
+    if (unique) {
+        ascii = !fpathconf(dirfd, _PC_CASE_SENSITIVE);
+    }
+#endif
+    while (true) {
+        errno = 0;
+        struct dirent* de = readdir(dir.get());
+        if (!de) {
+            if (unique && errno) {
+                // the rest of the entries is not known
+                return false;
+            }
+            break;
+        }
         if (!strcmp(de->d_name, comp.c_str())) {
             name = comp;
             return true;
         }
-        if (!found && !strcasecmp(de->d_name, comp.c_str())) {
+        if (ascii && !found && !strcasecmp(de->d_name, comp.c_str())) {
             match = de->d_name;
             found = true;
         }
@@ -2646,16 +2666,36 @@ static bool find_stored_entry_name(int dirfd, const std::string& comp, std::stri
         struct stat cs;
         if (!fstatat(dirfd, comp.c_str(), &cs, AT_SYMLINK_NOFOLLOW)) {
             rewinddir(dir.get());
-            while (struct dirent* de = readdir(dir.get())) {
+            while (true) {
+                errno = 0;
+                struct dirent* de = readdir(dir.get());
+                if (!de) {
+                    if (unique && errno) {
+                        // the rest of the entries is not known
+                        return false;
+                    }
+                    break;
+                }
                 if (!strcmp(de->d_name, ".") || !strcmp(de->d_name, "..")) {
                     continue;
                 }
                 struct stat es;
-                if (!fstatat(dirfd, de->d_name, &es, AT_SYMLINK_NOFOLLOW) && es.st_dev == cs.st_dev
-                        && es.st_ino == cs.st_ino) {
+                if (fstatat(dirfd, de->d_name, &es, AT_SYMLINK_NOFOLLOW)) {
+                    if (unique && errno != ENOENT) {
+                        // it can be the same file
+                        return false;
+                    }
+                    continue;
+                }
+                if (es.st_dev == cs.st_dev && es.st_ino == cs.st_ino) {
+                    if (found) {
+                        return false;
+                    }
                     match = de->d_name;
                     found = true;
-                    break;
+                    if (!unique) {
+                        break;
+                    }
                 }
             }
         }
@@ -2676,35 +2716,11 @@ static bool find_stored_entry_name(int dirfd, const std::string& comp, std::stri
 */
 static void get_entry_name(int dirfd, const std::string& comp, std::string& name) {
 #ifdef __APPLE__
-    struct attrlist al;
-    memset(&al, 0, sizeof al);
-    al.bitmapcount = ATTR_BIT_MAP_COUNT;
-    al.commonattr = ATTR_CMN_NAME;
-    // the length of the returned attributes, the reference to the name, and the name (at most NAME_MAX bytes and a
-    // NUL character in UTF-8 on the file systems of macOS)
-    struct NameBuf {
-        uint32_t len;
-        attrreference_t ref;
-        char buf[NAME_MAX * 3 + 1];
-    } __attribute__((aligned(4), packed));
-    NameBuf nb;
-    if (!getattrlistat(dirfd, comp.c_str(), &al, &nb, sizeof nb, FSOPT_NOFOLLOW)) {
-        // the name must be within the returned data and end with a NUL character; the offset is relative to the
-        // reference
-        size_t avail = std::min(static_cast<size_t>(nb.len), sizeof nb);
-        size_t ref_pos = offsetof(NameBuf, ref);
-        int32_t off = nb.ref.attr_dataoffset;
-        size_t len = nb.ref.attr_length;
-        if (off >= static_cast<int32_t>(sizeof nb.ref) && len && ref_pos + static_cast<size_t>(off) + len <= avail) {
-            const char* start = reinterpret_cast<const char*>(&nb) + ref_pos + off;
-            if (!start[len - 1]) {
-                name.assign(start, len - 1);
-                return;
-            }
-        }
+    if (q_get_stored_entry_name(dirfd, comp.c_str(), name)) {
+        return;
     }
 #else
-    if (dir_folds_case(dirfd, comp) && find_stored_entry_name(dirfd, comp, name)) {
+    if (dir_folds_case(dirfd, comp) && q_find_stored_entry_name(dirfd, comp, name)) {
         return;
     }
 #endif
@@ -3449,6 +3465,7 @@ int QoreTimeZoneManager::checkPathPolicy(const char* name, const std::string& pa
     }
     // errors name the path as given, not the path that is checked
     ExceptionSink xsink2;
+    QoreAccessProbe probe(xsink2);
     if (qore_qf_private::checkOpenAccess(path.c_str(), O_RDONLY, &xsink2)) {
         // the error code can be an inline short string, which has no QoreStringNode
         QoreStringDataHelper err(xsink2.getExceptionErr());
@@ -3461,8 +3478,13 @@ int QoreTimeZoneManager::checkPathPolicy(const char* name, const std::string& pa
 }
 
 void QoreTimeZoneManager::raisePathDenied(const char* name, const char* code, ExceptionSink* xsink) {
-    xsink->raiseException(code, "access to time zone path '%s' is not permitted by the security policy",
-        qore_msg_path(name).c_str());
+    static constexpr const char* fmt = "access to time zone path '%s' is not permitted by the security policy";
+    // any other code is that of a check that could not be made
+    if (!strcmp(code, "FILESYSTEM-ACCESS-DENIED")) {
+        qore_raise_access_refusal(xsink, QoreAccessKind::Filesystem, fmt, qore_msg_path(name).c_str());
+    } else {
+        xsink->raiseException(code, fmt, qore_msg_path(name).c_str());
+    }
 }
 
 const AbstractQoreZoneInfo* QoreTimeZoneManager::loadPath(const char* name, const std::string& path,
@@ -3506,6 +3528,8 @@ const AbstractQoreZoneInfo* QoreTimeZoneManager::loadPath(const char* name, cons
         // the policies of the Program that is parsed decide, for the file that was opened (qore#7566)
         for (QoreSandboxManager* sm : charge->policy_managers) {
             ExceptionSink xsink2;
+            QoreAccessProbe probe(xsink2);
+            QoreAccessDeciderHelper decider(*sm);
             if (!QoreSandboxComposition::checkCanonicalFilesystemAccess(*sm, canon.c_str(), name, QSEC_READ,
                     procfs, &xsink2)) {
                 QoreStringDataHelper err(xsink2.getExceptionErr());
@@ -3522,6 +3546,7 @@ const AbstractQoreZoneInfo* QoreTimeZoneManager::loadPath(const char* name, cons
         QoreSandboxManagerHelper smh(QoreSandboxManagerHelper::Policy);
         if (smh && procfs) {
             ExceptionSink xsink2;
+            QoreAccessProbe probe(xsink2);
             if (!QoreSandboxComposition::checkCanonicalFilesystemAccess(*smh.get(), canon.c_str(), name, QSEC_READ,
                     procfs, &xsink2)) {
                 xsink2.clear();
@@ -3879,15 +3904,21 @@ const AbstractQoreZoneInfo* QoreTimeZoneManager::findLoadRegionFromPath(const ch
 }
 
 int QoreTimeZoneManager::checkPolicyManagers(const char* name, const SandboxTzCharge& charge, ExceptionSink* xsink) {
-    for (QoreSandboxManager* sm : charge.policy_managers) {
-        ExceptionSink xsink2;
-        if (!sm->checkFilesystemAccess(name, QSEC_READ, &xsink2)) {
-            QoreStringDataHelper err(xsink2.getExceptionErr());
-            QoreString code(err ? err.c_str() : "FILESYSTEM-ACCESS-DENIED");
-            xsink2.clear();
-            raisePathDenied(name, code.c_str(), xsink);
-            return -1;
+    ExceptionSink xsink2;
+    QoreAccessProbe probe(xsink2);
+    QoreSandboxManager* denied_by = nullptr;
+    if (!QoreSandboxComposition::checkFilesystemAccess(charge.policy_managers, name, QSEC_READ, &xsink2,
+            &denied_by)) {
+        // the refusal is raised again with another text: it counts for the sandbox that decided
+        std::optional<QoreAccessDeciderHelper> decider;
+        if (denied_by) {
+            decider.emplace(*denied_by);
         }
+        QoreStringDataHelper err(xsink2.getExceptionErr());
+        QoreString code(err ? err.c_str() : "FILESYSTEM-ACCESS-DENIED");
+        xsink2.clear();
+        raisePathDenied(name, code.c_str(), xsink);
+        return -1;
     }
     return 0;
 }

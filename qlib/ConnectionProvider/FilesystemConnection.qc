@@ -50,8 +50,8 @@ public namespace ConnectionProvider {
     getExtendedInfo(), getExtendedInfoAsData(), getConfigHash(), ping(), startPollConnect() and startPollRequest()
     give the URL as <tt>file://</tt> (with the connection's scheme) and the \c path of the \c url_hash as
     <tt>"/"</tt>, and the \c CONNECTION-ERROR of get() does not name the directory; the data provider of the
-    connection gives it the paths of its responses and errors relative to the connection's directory (see its
-    documentation).  The \c url, \c safe_url, \c real_url and \c urlh members are public, and reading them is not
+    connection gives it the paths of its responses relative to the connection's directory, and errors without it (see
+    its documentation).  The \c url, \c safe_url, \c real_url and \c urlh members are public, and reading them is not
     restricted (<a href="https://github.com/qoretechnologies/qore/issues/7945">issue 7945</a>); neither is the
     location of getFileLocationRedirect(), which the file location handlers use to reach the file, and the path of
     the @ref Qore::Dir "Dir" that get() returns (qore#7954).  As such code is given <tt>file://</tt> as the URL, a
@@ -60,7 +60,12 @@ public namespace ConnectionProvider {
 
     @note the path is subject to environment variable substitution via @ref Util::substitute_env_vars()
     (\c $VAR, \c ${VAR}, <tt>\$(VAR)</tt>); an undefined variable becomes an empty string, and \c $ has no escape
-    syntax
+    syntax.  Since %ConnectionProvider 3.41, the connection keeps the text of the path (also in getInfo()
+    and in its members), and the references are replaced each time that the directory is used.  Code that gets no
+    environment variables (see @ref Util::env_vars_allowed() "env_vars_allowed()") and that such a connection is lent
+    to can use its \c FileDataProvider and ping() if the host permitted it with allowEnvReferences(); get(), file
+    locations in the connection and the \c "filepoller" subtype, whose results name the directory, are refused to it
+    with \c ENV-SUBSTITUTION-ERROR
 
     @note a path that is not absolute after the substitution is taken from the root directory, not from the current
     directory: <tt>dir://reports</tt> is the directory \c /reports, the same as <tt>dir:///reports</tt>
@@ -116,9 +121,6 @@ public class FilesystemConnection inherits AbstractConnectionWithInfo {
     private:internal {
         #! Data provider subtype lock
         static Mutex subtype_lck();
-
-        #! The directory as the URL gives it if environment variables were replaced in it
-        *string path_given;
     }
 
     #! creates the FilesystemConnection object
@@ -237,12 +239,16 @@ public class FilesystemConnection inherits AbstractConnectionWithInfo {
         # that was lent the connection, from its creator's members, and with options that cannot change the target
         # (qore#7327)
         AbstractConnection src = getLentDataProviderSource(constructor_options);
+        *string path = cast<FilesystemConnection>(src).getBoundPath();
         load_module("FileDataProvider");
+        *EnvReferenceGrant env_grant = has_env_permission
+            ? grantEnvReferencesInModule(new ConnectionModuleKey())
+            : NOTHING;
         # the connection defines the location and the access of the data provider: its directory is the root that the
         # provider is locked to, and a read-only connection gives a read-only provider; the caller's options cannot
         # change them (qore#7806)
         hash<auto> dp_opts = constructor_options + {
-            "root": src.urlh.path ?? "/",
+            "root": path ?? "/",
             "lock": True,
         };
         if (src.opts.readonly) {
@@ -252,16 +258,14 @@ public class FilesystemConnection inherits AbstractConnectionWithInfo {
         try {
             dp = create_object("FileDataProvider", dp_opts);
         } catch (hash<ExceptionInfo> ex) {
-            cast<FilesystemConnection>(src).throwError(ex);
+            throwPathError(ex);
             rethrow;
         }
-        if (exists cast<FilesystemConnection>(src).path_given) {
-            if (dp.hasCallableMethod("setRootExpanded")) {
-                dp.setRootExpanded();
-            } else if (!SandboxManager::callerMayReceiveHostSecrets()) {
-                throw "CONNECTION-VERSION-ERROR", sprintf("connection %y: the version of the FileDataProvider "
-                    "module that is loaded cannot hide the connection's directory from the calling code", name);
-            }
+        # the provider gets the text of the directory, and replaces the references in it
+        if (has_env_reference(dp_opts.root) && !dp.hasCallableMethod("setRootExpanded")
+            && !SandboxManager::callerMayReceiveHostSecrets()) {
+            throw "CONNECTION-VERSION-ERROR", sprintf("connection %y: the version of the FileDataProvider module that "
+                "is loaded cannot hide the connection's directory from the calling code", name);
         }
         return dp;
     }
@@ -272,8 +276,13 @@ public class FilesystemConnection inherits AbstractConnectionWithInfo {
 
         @return a @ref FileLocationRedirect hash for the \c "file" scheme
 
-        @throw LOCATION-ERROR empty path; path resolves outside the connection's directory
+        References to environment variables in \a path are replaced for the calling code before the path is checked
+        (see @ref Util::substitute_env_vars() "substitute_env_vars()")
+
+        @throw LOCATION-ERROR empty path; path resolves outside the connection's directory, or to a path with a
+        reference to an environment variable that the replaced \a path did not have
         @throw CONNECTION-ERROR the connection is read-only and \a write is @ref True
+        @throw ENV-SUBSTITUTION-ERROR a reference in \a path cannot be replaced
 
         @since ConnectionProvider 3.1
     */
@@ -282,9 +291,29 @@ public class FilesystemConnection inherits AbstractConnectionWithInfo {
             throw "CONNECTION-ERROR", sprintf("connection %y is read-only; cannot write to a file location in it",
                 name);
         }
+        string dir = getDirectory("a file location in it");
+        # the path that is checked is the one that is used
+        string used = path.find("$") < 0 ? path : substitute_env_vars(path);
+        string location;
+        try {
+            location = AbstractConnection::getConfinedFileLocationPath(name, dir, used);
+        } catch (hash<ExceptionInfo> ex) {
+            if (used == path) {
+                rethrow;
+            }
+            # the error gives the path as it was written
+            throw ex.err, sprintf("connection %y: file location path %y is empty or resolves outside the connection's "
+                "base directory", name, path);
+        }
+        # the handler replaces the references in a location, and a path that has none can get one when its ".." parts
+        # are resolved or when it is added to the directory: it would name another file than the one checked here
+        if (has_env_reference(location)) {
+            throw "LOCATION-ERROR", sprintf("connection %y: file location path %y has a reference to an environment "
+                "variable after its \"..\" parts are resolved in the connection's base directory", name, path);
+        }
         return <FileLocationRedirect>{
             "scheme": "file",
-            "location": AbstractConnection::getConfinedFileLocationPath(name, urlh.path ?? "/", path),
+            "location": location,
         };
     }
 
@@ -331,27 +360,63 @@ public class FilesystemConnection inherits AbstractConnectionWithInfo {
         };
     }
 
-    #! Returns the connection's directory for an error: as it was written for code that may not know its real path
-    private:internal string getShownPath(string dir) {
-        return exists path_given && !SandboxManager::callerMayReceiveHostSecrets() ? path_given : dir;
-    }
-
     #! Raises an error of the connection's directory as code that may not know its real path gets it
     /** Returns if the error can be given as it is; see @ref Util::get_expanded_path_error()
         "get_expanded_path_error()"
+
+        @param dir the directory that was used
+        @param ex the error
     */
-    private:internal throwError(hash<ExceptionInfo> ex) {
-        if (exists path_given && (*hash<auto> e = get_expanded_path_error(path_given, urlh.path ?? "", ex))) {
+    private:internal throwError(string dir, hash<ExceptionInfo> ex) {
+        string written = getWrittenPath(dir);
+        if (written != dir && (*hash<auto> e = get_expanded_path_error(written, dir, ex))) {
             throw e.err, e.desc, e.arg;
         }
     }
 
     #! Normalizes the parsed filesystem URL after deserialization
+    /** A reference to an environment variable in the path stays as it is; if the connection was not created with it,
+        the use of the connection raises an error (see getBoundPath())
+    */
     private:internal deserializeMembers(hash<auto> members) {
-        remove path_given;
-        if (urlh.host.val() || urlh.path.val()) {
-            setupFsOpts();
+        # the first part of a relative path is parsed as the host
+        string given = (urlh.host ?? "") + (urlh.path ?? "");
+        if (!given.val()) {
+            return;
         }
+        if (has_env_reference(given)) {
+            remove urlh.host;
+            urlh.path = getKeptPath(given) ?? given;
+            takeLentTargetSnapshot();
+            return;
+        }
+        setupFsOpts();
+    }
+
+    #! Returns the connection's directory for an error: as it was written for code that may not know its real path
+    private:internal string getShownPath(string dir) {
+        return SandboxManager::callerMayReceiveHostSecrets() ? dir : getWrittenPath(dir);
+    }
+
+    #! Returns the connection's directory for code that may see it
+    /** @param use what the directory is needed for, for the error
+
+        @throw ENV-SUBSTITUTION-ERROR the URL of the connection has a reference to an environment variable, and the
+        calling code gets no environment variables: such code uses the connection's data provider, which does not show
+        the directory
+        @throw CONNECTION-ERROR a reference was written into the path after the connection was created
+    */
+    private:internal string getDirectory(string use) {
+        string dir = getBoundPath() ?? "/";
+        if (!isEnvReferencePath(dir)) {
+            return dir;
+        }
+        if (has_env_reference(dir) && !env_vars_allowed()) {
+            throw "ENV-SUBSTITUTION-ERROR", sprintf("connection %y: the directory is given with a reference to an "
+                "environment variable, and the calling code gets no environment variables, so it cannot get %s; use "
+                "the data provider of the connection", name, use);
+        }
+        return normalize_dir(substitute_env_vars(dir));
     }
 
     #! Common constructor initialization
@@ -359,12 +424,28 @@ public class FilesystemConnection inherits AbstractConnectionWithInfo {
         # the URL hash is parsed with parse_url() which will put a string in the
         # "host" key if it does not look like an absolute path, in which case "host"
         # needs to be prepended back to the path
-        if (urlh.host)
+        if (exists urlh.host) {
             urlh.path = (remove urlh.host) + urlh.path;
+        }
 
-        string given = urlh.path;
-        urlh.path = substitute_env_vars(given);
-        bool replaced = urlh.path != given;
+        if (urlh.path.val() && has_env_reference(urlh.path)) {
+            # the connection keeps the text: the reference is replaced when the directory is used; refused here for
+            # code that gets no environment variables
+            string given = urlh.path;
+            string used = substitute_env_vars(given);
+            if (!absolute_path(used)) {
+%ifdef Windows
+                string prefix = "c:\\";
+%else
+                string prefix = "/";
+%endif
+                urlh.path = prefix + given;
+            }
+            # the status after an error, which any code can read, gives the path as it was written
+            setGivenPath(given);
+            takeLentTargetSnapshot();
+            return;
+        }
 
         if (!absolute_path(urlh.path)) {
 %ifdef Windows
@@ -377,11 +458,6 @@ public class FilesystemConnection inherits AbstractConnectionWithInfo {
 
         # sanitize / normalize the path
         urlh.path = normalize_dir(urlh.path);
-        if (replaced) {
-            # errors name the path in its final form
-            path_given = given;
-            setGivenPath(given, urlh.path);
-        }
         # the members are normalized after the base class took its snapshot of them (qore#7327)
         takeLentTargetSnapshot();
     }
@@ -454,7 +530,7 @@ public class FilesystemConnection inherits AbstractConnectionWithInfo {
             # told so rather than having its path replaced, as the poller hands the files of the directory that it
             # polls to handlers that move or delete them (qore#7806); a relative path is refused, so that the result
             # does not depend on the process's working directory
-            string dir = urlh.path ?? "/";
+            string dir = getDirectory(sprintf("a data provider of the type %y", subtype));
             auto path = constructor_options.path;
             if (exists path && path !== ""
                 && (path.typeCode() != NT_STRING || !absolute_path(cast<string>(path))
@@ -474,7 +550,7 @@ public class FilesystemConnection inherits AbstractConnectionWithInfo {
         try {
             return create_object(conf."class", dp_opts);
         } catch (hash<ExceptionInfo> ex) {
-            throwError(ex);
+            throwError(constructor_options.path ?? "", ex);
             rethrow;
         }
     }
@@ -498,21 +574,29 @@ public class FilesystemConnection inherits AbstractConnectionWithInfo {
         @return a @ref Qore::Dir object
     */
     private Dir getImpl(bool connect = True, *hash rtopts) {
+        return getCheckedDir(urlh.path.val() ? getDirectory("a Dir object") : NOTHING, connect);
+    }
+
+    #! Returns the object for the directory
+    /** @param path the path of the directory
+        @param check if the directory is checked for existence and if it is writable
+    */
+    private:internal Dir getCheckedDir(*string path, bool check) {
         Dir dir();
-        if (urlh.path.val()) {
+        if (path.val()) {
             try {
-                dir.chdir(urlh.path);
+                dir.chdir(path);
             } catch (hash<ExceptionInfo> ex) {
-                throwError(ex);
+                throwError(path, ex);
                 rethrow;
             }
         }
-        if (connect) {
+        if (check) {
             bool usable;
             try {
-                usable = opts.readonly || (is_writeable(urlh.path) && dir.exists());
+                usable = opts.readonly || (is_writeable(path) && dir.exists());
             } catch (hash<ExceptionInfo> ex) {
-                throwError(ex);
+                throwError(path ?? "", ex);
                 rethrow;
             }
             if (!usable) {
@@ -525,10 +609,30 @@ public class FilesystemConnection inherits AbstractConnectionWithInfo {
                 }
                 throw "CONNECTION-ERROR", sprintf("connection %y (type %y url %y) points to non-existent, "
                     "inaccessible, or read-only directory %y", name, get_masked_url_scheme(urlh.protocol),
-                    safe_url, getShownPath(urlh.path));
+                    safe_url, getShownPath(path ?? ""));
             }
         }
         return dir;
+    }
+
+    #! Performs the internal ping
+    /** Code that gets no environment variables gets no @ref Qore::Dir "Dir" object of a connection whose URL has a
+        reference to one: the directory is then only checked, with the permission of the host (see
+        @ref AbstractConnection::allowEnvReferences())
+    */
+    private pingImpl() {
+        if (!isEnvReferencePath(getBoundPath()) || env_vars_allowed()) {
+            AbstractConnectionWithInfo::pingImpl();
+            return;
+        }
+        FilesystemConnection src = cast<FilesystemConnection>(getLentTargetSource());
+        *EnvReferenceGrant env_grant = has_env_permission
+            ? grantEnvReferencesInModule(new ConnectionModuleKey())
+            : NOTHING;
+        EnvReferenceProof::readLocation(src.getBoundPath(), bool sub (string path) {
+            src.getCheckedDir(normalize_dir(path), True);
+            return True;
+        });
     }
 
     #! Returns the ConnectionSchemeInfo hash for this object

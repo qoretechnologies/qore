@@ -239,6 +239,88 @@ static TSNode getNameNode(TSNode node) {
     return ts_node_is_null(nameNode) ? node : nameNode;
 }
 
+//! Calls <tt>bool fn(TSNode nameNode, std::string name)</tt> for each variable that a list_assignment declares
+/** "my (list a, $b) = ...", "our (...)" and "thread_local (...)" declare every name in the list; without a keyword,
+    "(list a, b) = ..." declares only the names with a type, and the other names are existing variables that it
+    assigns.  The type of a declared variable is the type node before its name, if any, past any comments.
+
+    @return false if \c fn or the cancellation check ended the iteration
+*/
+template <typename F>
+static bool cst_for_each_list_assignment_binding(TSNode decl, const AstParseResult* result, CSTCancelCheck& cancel,
+        F&& fn) {
+    // the keyword is the first non-extra child; stop at ")" so identifiers in the RHS expression are never visited
+    bool sawFirstNonExtra = false;
+    bool declaresAll = false;
+    bool stopped = false;
+    TSNode prevNamed = {};
+    cst_for_each_child(decl, false, cancel, [&](TSNode child) {
+        if (ts_node_is_extra(child)) {
+            return true;
+        }
+        const char* type = ts_node_type(child);
+        if (!sawFirstNonExtra) {
+            sawFirstNonExtra = true;
+            declaresAll = !strcmp(type, "my") || !strcmp(type, "our") || !strcmp(type, "thread_local");
+        }
+        if (strcmp(type, ")") == 0) {
+            return false;
+        }
+        if (!ts_node_is_named(child)) {
+            return true;
+        }
+        TSNode prev = prevNamed;
+        prevNamed = child;
+        if (strcmp(type, "identifier") && strcmp(type, "variable_name")) {
+            return true;
+        }
+        if (!declaresAll && (ts_node_is_null(prev) || strcmp(ts_node_type(prev), "type"))) {
+            return true;
+        }
+        // an old-style "$name" is named with its "$", like the name of a variable_declarator and its uses
+        std::string name = result->getNodeText(child);
+        if (!name.empty() && !fn(child, std::move(name))) {
+            stopped = true;
+            return false;
+        }
+        return true;
+    });
+    return !stopped && !cancel.failed();
+}
+
+//! Returns the type of a variable declared by a list_assignment: the type node before its name, past any comments, or
+//! an empty string
+static std::string get_list_assignment_binding_type(TSNode nameNode, const AstParseResult* result) {
+    TSNode parent = ts_node_parent(nameNode);
+    if (ts_node_is_null(parent)) {
+        return std::string();
+    }
+    CSTCursorHolder holder(parent);
+    TSTreeCursor* cursor = holder.get();
+    if (!ts_tree_cursor_goto_first_child(cursor)) {
+        return std::string();
+    }
+    TSNode prevNamed = {};
+    do {
+        TSNode child = ts_tree_cursor_current_node(cursor);
+        if (ts_node_eq(child, nameNode)) {
+            return (!ts_node_is_null(prevNamed) && strcmp(ts_node_type(prevNamed), "type") == 0)
+                ? result->getNodeText(prevNamed)
+                : std::string();
+        }
+        if (ts_node_is_extra(child)) {
+            continue;
+        }
+        if (strcmp(ts_node_type(child), ")") == 0) {
+            break;
+        }
+        if (ts_node_is_named(child)) {
+            prevNamed = child;
+        }
+    } while (ts_tree_cursor_goto_next_sibling(cursor));
+    return std::string();
+}
+
 //! Returns the node whose children are the parameters of a function, method or closure, or a null node
 /** The grammar has the parameters of a copy method directly in the method.
 */
@@ -1689,7 +1771,7 @@ static void record_var_type_decl(TSNode declNode, uint32_t scopeDepth, const Ast
                     }
                     hasPendingType = false;
                     pendingType = ResolvedType{};
-                } else if (ts_node_is_named(ch)) {
+                } else if (ts_node_is_named(ch) && !ts_node_is_extra(ch)) {
                     hasPendingType = false;
                     pendingType = ResolvedType{};
                 }
@@ -1896,7 +1978,7 @@ static bool is_list_assignment_decl_name(TSNode node, TSNode parent) {
                 matched = hasStorageKw || prevNamedWasType;
                 break;
             }
-            if (ts_node_is_named(ch)) {
+            if (ts_node_is_named(ch) && !ts_node_is_extra(ch)) {
                 prevNamedWasType = (strcmp(ct, "type") == 0);
             }
         } while (ts_tree_cursor_goto_next_sibling(&c));
@@ -3421,6 +3503,27 @@ void CSTSearcher::collectLocalsBeforePosition(
         });
     };
 
+    // Adds each name declared by a list_assignment: (list a, int b) = ...;
+    auto addListBindings = [&](TSNode decl) {
+        return cst_for_each_list_assignment_binding(decl, result, cancel, [&](TSNode nameNode, std::string name) {
+            vec->push_back(CSTScopeSymbolInfo(make_symbol_info(nameNode, ASYK_Variable, std::move(name)),
+                scopeLevel, nameNode, decl));
+            return true;
+        });
+    };
+
+    // Adds the names declared by a statement that declares variables
+    auto addDeclaration = [&](TSNode decl) {
+        const char* declType = ts_node_type(decl);
+        if (strcmp(declType, "local_variable_declaration") == 0) {
+            return addDeclarators(decl);
+        }
+        if (strcmp(declType, "list_assignment") == 0) {
+            return addListBindings(decl);
+        }
+        return true;
+    };
+
     cst_for_each_child(blockNode, true, cancel, [&](TSNode child) {
         TSPoint childStart = ts_node_start_point(child);
 
@@ -3429,16 +3532,12 @@ void CSTSearcher::collectLocalsBeforePosition(
             return false;
         }
 
-        const char* childType = ts_node_type(child);
-        if (strcmp(childType, "local_variable_declaration") == 0 && !addDeclarators(child)) {
+        if (!addDeclaration(child)) {
             return false;
         }
-        // Also check expression statements that contain local variable declarations
-        if (strcmp(childType, "expression_statement") == 0) {
-            return cst_for_each_child(child, true, cancel, [&](TSNode exprChild) {
-                return strcmp(ts_node_type(exprChild), "local_variable_declaration") != 0
-                    || addDeclarators(exprChild);
-            });
+        // Also check expression statements that contain variable declarations
+        if (strcmp(ts_node_type(child), "expression_statement") == 0) {
+            return cst_for_each_child(child, true, cancel, addDeclaration);
         }
         return true;
     });
@@ -3719,6 +3818,12 @@ std::string CSTSearcher::extractTypeName(TSNode node, TSNode parent, const AstPa
         return std::string();
     }
 
+    // For a variable declared by a list_assignment, the type is the preceding type sibling
+    if (!ts_node_is_null(parent) && strcmp(ts_node_type(parent), "list_assignment") == 0
+            && (strcmp(type, "identifier") == 0 || strcmp(type, "variable_name") == 0)) {
+        return get_list_assignment_binding_type(node, result);
+    }
+
     // For parameter, member_declaration, hashdecl_member — 'type' field
     return getFieldText(node, "type", result);
 }
@@ -3746,6 +3851,13 @@ bool CSTSearcher::fillDeclarationDetail(CSTSymbolDetail& detail, TSNode node, TS
 
     if (strcmp(type, "variable_declarator") == 0 || strcmp(type, "hashdecl_member") == 0) {
         detail.typeName = extractTypeName(node, parent, result);
+        return true;
+    }
+
+    // a variable declared by a list_assignment has the type before its name
+    if (!ts_node_is_null(parent) && strcmp(ts_node_type(parent), "list_assignment") == 0
+            && (strcmp(type, "identifier") == 0 || strcmp(type, "variable_name") == 0)) {
+        detail.typeName = get_list_assignment_binding_type(node, result);
         return true;
     }
 
@@ -3953,6 +4065,11 @@ std::string CSTSearcher::getVariableType(const AstParseResult* result, uint32_t 
             CSTSymbolDetail detail = enrichSymbol(symbol, result, cancel);
             if (!detail.typeName.empty()) {
                 return detail.typeName;
+            }
+            // the symbols are ordered from the innermost scope: an untyped local variable shadows the variables
+            // of the same name in the enclosing scopes, whose types are not its type
+            if (symbol.symbol.kind == ASYK_Variable) {
+                return std::string();
             }
         }
     }
@@ -4639,6 +4756,36 @@ static bool findDeclarator(TSNode decl, const AstParseResult* result, const std:
     });
 }
 
+//! Finds a variable declared by a list_assignment
+/** @return true if the variable was found or the search was cancelled
+*/
+static bool findListBinding(TSNode decl, const AstParseResult* result, const std::string& name, TSNode* outNode,
+        bool& found, CSTCancelCheck& cancel) {
+    return !cst_for_each_list_assignment_binding(decl, result, cancel, [&](TSNode nameNode, std::string bound) {
+        if (bound != name) {
+            return true;
+        }
+        *outNode = nameNode;
+        found = true;
+        return false;
+    });
+}
+
+//! Finds a variable declared by a statement that declares variables
+/** @return true if the variable was found or the search was cancelled
+*/
+static bool findDeclared(TSNode decl, const AstParseResult* result, const std::string& name, TSNode* outNode,
+        bool& found, CSTCancelCheck& cancel) {
+    const char* type = ts_node_type(decl);
+    if (strcmp(type, "local_variable_declaration") == 0) {
+        return findDeclarator(decl, result, name, outNode, found, cancel);
+    }
+    if (strcmp(type, "list_assignment") == 0) {
+        return findListBinding(decl, result, name, outNode, found, cancel);
+    }
+    return false;
+}
+
 bool CSTSearcher::findLocalDeclaration(
     const std::vector<TSNode>& ancestors,
     const AstParseResult* result,
@@ -4690,19 +4837,15 @@ bool CSTSearcher::findLocalDeclaration(
                     return false;
                 }
 
-                const char* childType = ts_node_type(child);
-
-                // Check local_variable_declaration directly
-                if (strcmp(childType, "local_variable_declaration") == 0
-                    && findDeclarator(child, result, name, outNode, found, cancel)) {
+                // a local_variable_declaration or a list_assignment
+                if (findDeclared(child, result, name, outNode, found, cancel)) {
                     return false;
                 }
 
-                // Also check expression_statement containing local_variable_declaration
-                if (strcmp(childType, "expression_statement") == 0) {
+                // Also check expression_statement containing a variable declaration
+                if (strcmp(ts_node_type(child), "expression_statement") == 0) {
                     return cst_for_each_child(child, true, cancel, [&](TSNode exprChild) {
-                        return strcmp(ts_node_type(exprChild), "local_variable_declaration") != 0
-                            || !findDeclarator(exprChild, result, name, outNode, found, cancel);
+                        return !findDeclared(exprChild, result, name, outNode, found, cancel);
                     });
                 }
                 return true;
@@ -4743,8 +4886,15 @@ static bool findTopLevelVariable(TSNode root, const AstParseResult* result, cons
         TSNode* outNode, CSTCancelCheck& cancel) {
     bool found = false;
     cst_for_each_child(root, true, cancel, [&](TSNode child) {
-        return strcmp(ts_node_type(child), "local_variable_declaration") != 0
-            || !findDeclarator(child, result, name, outNode, found, cancel);
+        if (findDeclared(child, result, name, outNode, found, cancel)) {
+            return false;
+        }
+        if (strcmp(ts_node_type(child), "expression_statement") == 0) {
+            return cst_for_each_child(child, true, cancel, [&](TSNode exprChild) {
+                return !findDeclared(exprChild, result, name, outNode, found, cancel);
+            });
+        }
+        return true;
     });
     return found;
 }

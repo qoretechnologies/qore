@@ -223,10 +223,10 @@ public class AzureOpenAiSchema {
         );
         RestSchemaActions::RestSchemaActionSet primary(parsed[0], AzureOpenAiManifest::Manifest,
             AzureOpenAiManifest::ReferenceData,
-            NOTHING, NOTHING, RestSchemaActions::RestSchemaActionSet::LazyResponseTypes);
+            NOTHING, NOTHING, RestSchemaActions::RestSchemaActionSet::LazyTypes);
         RestSchemaActions::RestSchemaActionSet audio(parsed[1], AzureOpenAiAudioManifest::Manifest,
             NOTHING, (primary,),
-            NOTHING, RestSchemaActions::RestSchemaActionSet::LazyResponseTypes);
+            NOTHING, RestSchemaActions::RestSchemaActionSet::LazyTypes);
         return {"schemas": parsed, "action_sets": (primary, audio)};
     }
 }

@@ -34,17 +34,25 @@
 #ifndef _QORE_INTERN_QORESANDBOXMEMORY_H
 #define _QORE_INTERN_QORESANDBOXMEMORY_H
 
+#include <qore/QoreSandboxManager.h>
+
+#include "qore/intern/QoreInlineMacros.h"
+
 #include <algorithm>
 #include <atomic>
+#include <cassert>
 #include <cstddef>
 #include <cstdint>
 #include <memory>
 #include <utility>
 #include <vector>
 
+class BinaryNode;
 class ExceptionSink;
 class QoreSandboxContext;
 class QoreSandboxManager;
+class QoreValue;
+class StreamBase;
 
 //! What a sandbox can have waiting in the queues of the async I/O controller; see QoreAsyncQueueSlot
 enum QoreAsyncQueueKind : unsigned {
@@ -60,6 +68,26 @@ constexpr uint32_t QORE_ASYNC_QUEUE_LIMIT_DEFAULT = 10000;
 class QoreSandboxCallBudget;
 
 struct QoreSandboxInterruptRests;
+
+//! Numbers of refused accesses by kind, which only grow; see qore_raise_access_refusal() (qore#10461)
+class QoreAccessRefusalCounts {
+public:
+    //! the number of kinds (see QoreAccessKind)
+    static constexpr size_t Kinds = 4;
+
+    DLLLOCAL void add(QoreAccessKind kind) {
+        assert(static_cast<size_t>(kind) < Kinds);
+        counts[static_cast<size_t>(kind)].fetch_add(1, std::memory_order_relaxed);
+    }
+
+    DLLLOCAL int64_t get(QoreAccessKind kind) const {
+        assert(static_cast<size_t>(kind) < Kinds);
+        return counts[static_cast<size_t>(kind)].load(std::memory_order_relaxed);
+    }
+
+private:
+    std::atomic<int64_t> counts[Kinds] = {};
+};
 
 //! The memory in bytes that the cleanups of trusted code may use in a call that exceeds a memory limit, beyond what the
 //! call uses when the first of them runs (see QORE_SANDBOX_CLEANUP_TIME_US)
@@ -140,6 +168,8 @@ public:
     std::atomic<int64_t> limit{0};
     //! how many times \c SANDBOX-MEMORY-LIMIT was raised for this account; it only grows
     std::atomic<int64_t> refusals{0};
+    //! how many accesses were refused to code that the sandbox governs (qore#10461)
+    QoreAccessRefusalCounts access_refusals;
 
     //! the most time zones that code governed by the sandbox may load from paths (qore#7566); 0 = none (default)
     /** Set only by code that is not restricted (see qore_sandbox_set_tz_path_limits()); zones are never freed, so the
@@ -293,16 +323,17 @@ DLLLOCAL int qore_sandbox_set_async_queue_limits(QoreSandboxManager* sm, int64_t
 //! What the memory of the storage created in one call is charged to: the accounts of the call's sandbox and of every
 //! enclosing sandbox call with a memory limit
 /** Storage (the buffer of a string, list or binary, the members of a hash) records the charge it was charged to and
-    releases its bytes to it when it shrinks or is freed, on whatever thread.  The charge lives while a call or a
-    captured continuation references it, or while any bytes are charged to it: both are kept in one atomic word, and
-    whoever takes it to zero deletes the charge.
+    releases its bytes to it when it shrinks or is freed, on whatever thread.  The charge lives while its one hold
+    lasts, that of the call (QoreSandboxCallBudget, which a captured continuation shares), or while any bytes are
+    charged to it: both are kept in one atomic word, and whoever takes it to zero deletes the charge.  No references
+    are counted here: everything else that needs the charge, such as a container, has bytes charged to it.
 */
 class QoreSandboxCharge {
 public:
-    //! the unit of a reference in the state word; the bytes are below it
-    static constexpr uint64_t REF_UNIT = 1ull << 44;
+    //! the hold of the call in the state word; the bytes are below it
+    static constexpr uint64_t HOLD = 1ull << 44;
 
-    //! Creates a charge with one reference; takes over the references of the accounts (innermost first)
+    //! Creates a charge with its one hold; takes over the references of the accounts (innermost first)
     DLLLOCAL QoreSandboxCharge(std::vector<QoreSandboxMemoryAccount*>&& accounts)
             : accounts(std::move(accounts)) {
         for (const QoreSandboxMemoryAccount* account : this->accounts) {
@@ -313,12 +344,11 @@ public:
     DLLLOCAL QoreSandboxCharge(const QoreSandboxCharge&) = delete;
     DLLLOCAL QoreSandboxCharge& operator=(const QoreSandboxCharge&) = delete;
 
-    DLLLOCAL void ref() {
-        state.fetch_add(REF_UNIT, std::memory_order_relaxed);
-    }
-
-    DLLLOCAL void deref() {
-        if (state.fetch_sub(REF_UNIT, std::memory_order_acq_rel) == REF_UNIT) {
+    //! Gives up the hold that the charge was created with; the charge must not be used afterwards
+    /** There is no way to take another one: whatever else keeps the charge has bytes charged to it
+    */
+    DLLLOCAL void unhold() {
+        if (state.fetch_sub(HOLD, std::memory_order_acq_rel) == HOLD) {
             delete this;
         }
     }
@@ -367,8 +397,8 @@ public:
 private:
     //! see getMask()
     uint64_t mask = 0;
-    //! references (in units of REF_UNIT) and charged bytes
-    std::atomic<uint64_t> state{REF_UNIT};
+    //! the hold of the call (HOLD) and the charged bytes
+    std::atomic<uint64_t> state{HOLD};
     //! the most bytes that can be charged while cleanups of trusted code run over a limit, 0 if none has run
     std::atomic<int64_t> cleanup_limit{0};
 
@@ -512,6 +542,15 @@ struct QoreSandboxChargeRecord {
         charged = size;
     }
 
+    //! Charges storage that has no charge to the given one, whichever call the current thread runs
+    DLLLOCAL void adopt(QoreSandboxCharge* c, size_t size) {
+        if (!charge && size) {
+            charge = c;
+            charged = size;
+            qore_sb_charge(c, size);
+        }
+    }
+
     //! Releases what is charged
     DLLLOCAL void release() {
         if (charge) {
@@ -578,10 +617,198 @@ DLLLOCAL int64_t qore_sb_memory_limit();
 */
 DLLLOCAL int qore_sb_check_alloc(size_t n, ExceptionSink* xsink, const char* operation);
 
-//! Counts a refusal that the caller raises itself for the innermost sandbox with a memory limit
+//! The largest size in bytes that qore_sb_check_large_alloc() does not check
+constexpr size_t QORE_SANDBOX_UNCHECKED_BYTES = 64 * 1024;
+
+//! Checks a request as qore_sb_check_alloc() does if it is a large one
+/** For operations that ordinary code makes with small sizes, such as joining a few strings.  A call that is over its
+    limit already has nothing left, so a check would refuse a few bytes as well; but trusted code can go on there to
+    finish its cleanup and to report its error.  A small result is charged when it is allocated, and the next
+    cancellation point finds the limit
+
+    @return 0 if the request is small or fits (or no limit applies), -1 if it does not (\c SANDBOX-MEMORY-LIMIT is
+    raised)
+*/
+DLLLOCAL inline int qore_sb_check_large_alloc(size_t n, ExceptionSink* xsink, const char* operation) {
+    return n > QORE_SANDBOX_UNCHECKED_BYTES ? qore_sb_check_alloc(n, xsink, operation) : 0;
+}
+
+//! The largest indentation in bytes that qore_sb_check_indent() does not check
+/** More than the values in the report of an exception have, which ends at 250 levels (ReportLimits::MaxDepth) */
+constexpr size_t QORE_SANDBOX_UNCHECKED_INDENT = 1024;
+
+//! Checks an indentation of a list, hash or object in a text
+/** An indentation is made for each element, and it grows with the nesting.  In a value with one element in each level
+    no other check is made before the last level is written (each level has a QoreTextWork of its own), so an
+    indentation has a much smaller bound than other sizes: what is not checked adds up to less than 1 MiB there.  The
+    size of the text does not count: the report of an exception can be larger than QORE_SANDBOX_UNCHECKED_BYTES
+
+    @return 0 or -1 as qore_sb_check_large_alloc()
+*/
+DLLLOCAL inline int qore_sb_check_indent(int indent, ExceptionSink* xsink) {
+    return indent > 0 && static_cast<size_t>(indent) > QORE_SANDBOX_UNCHECKED_INDENT
+        ? qore_sb_check_alloc(static_cast<size_t>(indent), xsink, "string formatting")
+        : 0;
+}
+
+//! Counts a refusal that the caller raises itself for the sandbox with the least memory left of its limit
 /** See QoreSandboxMemoryAccount::refusals; qore_sb_check_alloc() and qore_sb_raise_memory_limit() count their own
 */
 DLLLOCAL void qore_sb_count_refusal();
+
+//! Marks the current thread as over a memory limit if its call is (see qore_sb_recheck())
+DLLLOCAL QORE_INTERN_NOINLINE void qore_sb_recheck_intern();
+
+//! Lets the current thread's next cancellation point find a limit that other threads exceeded for its call (qore#10368)
+/** Storage that grows in another thread, such as a text that an I/O thread receives, is charged to the call that it
+    belongs to; only the thread of that call can be stopped for it, and it is not told while it waits.  Called after a
+    wait.  A thread that goes on with a call after other code ran uses QoreSandboxBudgetStack::flagOverLimit() instead:
+    that code can have cleared the limit bit of the thread.
+
+    Nothing is raised here.  Never throws and takes no lock.
+*/
+static inline void qore_sb_recheck() {
+    if (qore_sb_mem.charge) {
+        qore_sb_recheck_intern();
+    }
+}
+
+//! Charges the buffer of a binary value to the given charge, if it is not charged yet
+DLLLOCAL void qore_sb_adopt_binary(const BinaryNode& b, QoreSandboxCharge* charge);
+
+//! Charges the data for qore_sb_adopted()
+DLLLOCAL QORE_INTERN_NOINLINE void qore_sb_adopt_intern(const QoreValue& v);
+
+//! Charges data that an I/O thread received to the current thread's call, which takes it, and returns it (qore#10368)
+/** An I/O thread serves every program, so it has no call that the data could be charged to while it arrives.
+
+    @param v a string, a binary value, or a hash or list with such values, of which one level is charged.  A value that
+    is charged already stays charged as it is, so it is never charged twice
+
+    @return \a v
+
+    Nothing is raised: as with any other storage, the next check of the limits finds an account that is over its limit
+
+    @note only for data that was received for the caller, never for a value that the host gives to a sandboxed call
+*/
+template <class T>
+DLLLOCAL QORE_INTERN_ALWAYS_INLINE T qore_sb_adopted(T v) {
+    if (qore_sb_mem.charge) {
+        qore_sb_adopt_intern(v);
+    }
+    return v;
+}
+
+//! true while the thread hands over data that an I/O thread received earlier (see QoreSandboxReceivedData)
+DLLLOCAL extern thread_local constinit bool qore_sb_received_data;
+
+//! Marks that what the library puts in a container in this scope is received data, whichever thread runs (qore#10483)
+/** For code that gives data that arrived before the container was known, such as the data of a stream before its queue
+    was registered, on the thread of the caller.  No %Qore code is run in the scope
+*/
+class QoreSandboxReceivedData {
+public:
+    DLLLOCAL QoreSandboxReceivedData() : old(qore_sb_received_data) {
+        qore_sb_received_data = true;
+    }
+
+    DLLLOCAL ~QoreSandboxReceivedData() {
+        qore_sb_received_data = old;
+    }
+
+    DLLLOCAL QoreSandboxReceivedData(const QoreSandboxReceivedData&) = delete;
+    DLLLOCAL QoreSandboxReceivedData& operator=(const QoreSandboxReceivedData&) = delete;
+
+private:
+    const bool old;
+};
+
+//! Charges the data for qore_sb_adopt_put()
+DLLLOCAL QORE_INTERN_NOINLINE void qore_sb_adopt_put_intern(QoreSandboxCharge* owner, const QoreValue& v);
+
+//! Charges a value that the library puts in a Queue, a Channel or a Promise on an I/O thread to the call that created
+//! the container (qore#10483)
+/** An I/O thread has no call; the container belongs to the one that waits for the data.  Only for values of the
+    library, never for one that %Qore code stores: the value of other code is not charged to the container's creator.
+
+    Charged are strings, binary values, and the storage of the hashes and lists that only this value holds, in the value
+    and up to four levels down.  That is as deep as the values of the library go: an error, the response in its
+    argument, the fields of the response, and the values of a field that was sent more than once.  Objects are not
+    followed, and neither is the \c "arg" key of an event, which has the value that the program gave for its events.
+
+    Nothing is done on a thread that is not an I/O thread, unless it hands over received data (see
+    QoreSandboxReceivedData): what it puts in a container are values of its caller.
+
+    Storage that is charged already stays charged as it is.  The bytes charged keep the charge alive, so the value can
+    outlive the container.
+
+    @param owner the charge of the container's creator, or nullptr, where nothing is done; the container keeps it alive
+    @param v the value; the caller holds no lock of the container.  Nothing is raised, no code is run and nothing is
+    waited for but the leaf locks of the accounting
+*/
+static inline void qore_sb_adopt_put(QoreSandboxCharge* owner, const QoreValue& v) {
+    if (owner) {
+        qore_sb_adopt_put_intern(owner, v);
+    }
+}
+
+//! The charge of the call that creates a container, for what is put in the container later (qore#10483)
+/** The container's own memory is charged to it, which keeps the charge for the life of the container.  The number of
+    containers is up to the code in the sandbox, so none of them takes a hold that would have to be counted.
+
+    The first member of the container that other members can depend on, as it is to be destroyed after them
+*/
+class QoreSandboxContainerCharge {
+public:
+    //! Charges the container to the current thread's call, if that has a memory limit
+    /** @param size the size of the container; not 0
+    */
+    DLLLOCAL explicit QoreSandboxContainerCharge(size_t size) {
+        assert(size);
+        record.sync(size);
+    }
+
+    DLLLOCAL ~QoreSandboxContainerCharge() {
+        // can delete the charge
+        record.release();
+    }
+
+    DLLLOCAL QoreSandboxContainerCharge(const QoreSandboxContainerCharge&) = delete;
+    DLLLOCAL QoreSandboxContainerCharge& operator=(const QoreSandboxContainerCharge&) = delete;
+
+    //! Returns the charge, or nullptr if the call that created the container has no memory limit
+    DLLLOCAL QoreSandboxCharge* get() const {
+        return record.charge;
+    }
+
+private:
+    QoreSandboxChargeRecord record;
+};
+
+//! Charges the data for qore_sb_adopt_stream()
+DLLLOCAL QORE_INTERN_NOINLINE void qore_sb_adopt_stream_intern(StreamBase* stream);
+
+//! Charges the data in an output stream in memory to the current thread's call, if it is not charged yet (qore#10368)
+/** Called when a method gives a stream back to its caller after an I/O thread wrote received data to it; does nothing
+    for other streams
+*/
+static inline void qore_sb_adopt_stream(StreamBase* stream) {
+    if (qore_sb_mem.charge) {
+        qore_sb_adopt_stream_intern(stream);
+    }
+}
+
+//! Returns the product of two sizes for a check, SIZE_MAX if it does not fit in a size_t
+DLLLOCAL inline size_t qore_sb_mul(size_t a, size_t b) {
+    size_t rv;
+    return __builtin_mul_overflow(a, b, &rv) ? SIZE_MAX : rv;
+}
+
+//! Returns the sum of two sizes for a check, SIZE_MAX if it does not fit in a size_t
+DLLLOCAL inline size_t qore_sb_add(size_t a, size_t b) {
+    size_t rv;
+    return __builtin_add_overflow(a, b, &rv) ? SIZE_MAX : rv;
+}
 
 //! Charges memory that is not allocated through %Qore to the current thread's sandbox charge while it exists
 /** For memory that a library allocates itself for the duration of a call, such as the working memory of a key
@@ -629,7 +856,9 @@ private:
 };
 
 //! Sets the sandbox charge of a binary buffer; a sparse table, since BinaryNode has no private data
-DLLLOCAL void qore_sb_binary_resize(const void* node, size_t old_size, size_t new_size);
+/** @param current the charge for a buffer that is not charged yet and grows, or nullptr
+*/
+DLLLOCAL void qore_sb_binary_resize(const void* node, size_t old_size, size_t new_size, QoreSandboxCharge* current);
 
 //! Releases the sandbox charge of a binary buffer that is freed or leaves the node
 DLLLOCAL void qore_sb_binary_free(const void* node, size_t size);
@@ -640,7 +869,7 @@ DLLLOCAL extern std::atomic<int64_t> qore_sb_binary_count;
 //! Accounts a change in the size of the buffer of a binary node
 static inline void qore_sb_binary_resize_check(const void* node, size_t old_size, size_t new_size) {
     if (qore_sb_mem.charge || qore_sb_binary_count.load(std::memory_order_relaxed)) {
-        qore_sb_binary_resize(node, old_size, new_size);
+        qore_sb_binary_resize(node, old_size, new_size, qore_sb_mem.charge);
     }
 }
 

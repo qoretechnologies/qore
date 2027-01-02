@@ -77,6 +77,7 @@ class LostTransactionTest inherits QUnit::Test {
                     addTestCase("a bulk load" + info, \bulkLoadTest(), (driver,));
                 }
                 addTestCase("a commit or rollback that loses the connection" + info, \endLossTest(), args);
+                addTestCase("a loss when a statement is closed" + info, \closeLossTest(), args);
                 addTestCase("recovery in an observer" + info, \recoveryTest(), args);
                 addTestCase("a loss in an observer" + info, \observerLossTest(), args);
             }
@@ -139,6 +140,29 @@ class LostTransactionTest inherits QUnit::Test {
         assertEq("ok", LostTransactionTest::call(sub () { ds.beginTransaction(); ds.select("x"); ds.rollback(); }),
             info);
         assertEq((), Qore::DbiTest::take_committed(), info);
+    }
+
+    #! The driver finds the loss when SQLStatement::commit() or rollback() closes the statement
+    closeLossTest(string driver, string kind) {
+        foreach string action in (("commit", "rollback")) {
+            AbstractDatasource ds = getDs(driver, kind, "abort-on-stmt-close");
+            SQLStatement stmt(ds);
+            stmt.prepare("tx:1");
+            stmt.exec();
+            list<string> errors = ();
+            try {
+                action == "commit" ? stmt.commit() : stmt.rollback();
+                fail(action);
+            } catch (hash<ExceptionInfo> ex) {
+                for (*hash<ExceptionInfo> e = ex; e; e = e.next) {
+                    errors += e.err;
+                }
+            }
+            # a commit says that the work is gone; a rollback ends the transaction in every case
+            assertEq(action == "commit" ? (Err, "DBI-TEST-CONNECTION-ERROR") : ("DBI-TEST-CONNECTION-ERROR",),
+                sort(errors), action);
+            checkEnded(ds, action);
+        }
     }
 
     refusedTest(string driver, string kind) {

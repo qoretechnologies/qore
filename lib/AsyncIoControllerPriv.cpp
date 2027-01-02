@@ -393,13 +393,18 @@ static thread_local bool inside_continue_poll_batch = false;
 namespace {
 //! Sets the operation that the async I/O thread works for while it runs C++ code of the operation
 /** No sandbox context is applied there, as no Qore code runs.  The exceptions are raised for the submitter of the
-    operation (qore#7232), and what the code gives up is released for the submitter: see getContext().
+    operation (qore#7232), the accesses refused to it count for the submitter (qore#10461), and what the code gives up
+    is released for the submitter: see getContext().
 */
 class AsyncIoWorkScope {
 public:
-    //! \a ctx is the context of the operation's submitter; it is kept, as the code can end its own operation
-    explicit AsyncIoWorkScope(const AsyncIoSandboxContext& ctx) : ctx(ctx),
-            origin(ctx && ctx->origin_sandboxed, ctx ? ctx->origin_pgm_id : 0), previous(current) {
+    /** @param ctx the context of the operation's submitter; it is kept, as the code can end its own operation
+        @param access_refusals where the refused accesses are counted for the submitting thread if \a ctx does not say
+        it (qore#10461); can be empty
+    */
+    AsyncIoWorkScope(const AsyncIoSandboxContext& ctx,
+            const std::shared_ptr<QoreAccessRefusalCounts>& access_refusals)
+            : ctx(ctx), submitter(ctx, access_refusals), previous(current) {
         current = this;
     }
 
@@ -421,7 +426,7 @@ public:
 
 private:
     const AsyncIoSandboxContext ctx;
-    QoreExceptionOriginScope origin;
+    QoreSubmitterScope submitter;
     const AsyncIoWorkScope* previous;
 
     static thread_local constinit const AsyncIoWorkScope* current;
@@ -3589,6 +3594,10 @@ AsyncIoSandboxContext capture_async_io_sandbox_context(const char* owner) {
             || ctx->caller_restrictions || ctx->lent_to_restrictions || ctx->origin_sandboxed
             || ctx->caller_program_creation.carries() || (ctx->lent && ctx->lent_debugger_only)
             || ctx->lent_lacks_debugger) {
+        // an access that is refused to a step or a callback counts for this thread (qore#10461)
+        if (ctx->manager || ctx->policy_manager || ctx->caller_restrictions) {
+            ctx->access_refusals = qore_get_async_access_refusals();
+        }
         return ctx;
     }
     // the origin of the capturing code's call chain, when it is clean (qore#8257): kept in a context that carries
@@ -5984,8 +5993,7 @@ void QoreCallDispatchLane::workerLoop(ExceptionSink* xsink) {
         }
         // the item runs for code that is sandboxed or acts for sandboxed code also where its context has no sandbox
         // to apply (module code acting for sandboxed code): its exceptions are raised for that code (qore#7286)
-        QoreExceptionOriginScope origin_scope(async_item.sandbox_ctx && async_item.sandbox_ctx->origin_sandboxed,
-            async_item.sandbox_ctx ? async_item.sandbox_ctx->origin_pgm_id : 0);
+        QoreSubmitterScope submitter_scope(async_item.sandbox_ctx, nullptr);
         // the item's code runs for the application of its operation (or timer): an operation that it submits belongs
         // to that application, also when no Program of the application is on this thread's stack (qore#7010)
         std::unique_ptr<AioCallbackAppScope> app_scope;
@@ -7493,6 +7501,11 @@ QoreObject* AsyncIoControllerPriv::submit(QoreObject* self, QoreHashNode* info, 
     // a short name is held in the value itself (issue #7038)
     const QoreStringDataHelper owner_name(info->getKeyValue("owner"));
     AsyncIoSandboxContext sandbox_ctx = capture_async_io_sandbox_context(owner_name.c_str());
+    // an access that is refused to an operation that no sandbox governs counts for this thread as well (qore#10461)
+    std::shared_ptr<QoreAccessRefusalCounts> access_refusals;
+    if (!sandbox_ctx || !sandbox_ctx->access_refusals) {
+        access_refusals = qore_get_host_async_access_refusals();
+    }
     // and the view of that code, which receives the exceptions of the operation (see AsyncIoReceiverView): it is
     // submitted only with it (fails closed)
     AsyncIoReceiverView receiver_view;
@@ -7937,6 +7950,7 @@ QoreObject* AsyncIoControllerPriv::submit(QoreObject* self, QoreHashNode* info, 
         socket_async_io_guard.release();
         pinfo.controller = this;
         pinfo.sandbox_ctx = std::move(sandbox_ctx);
+        pinfo.access_refusals = std::move(access_refusals);
         pinfo.receiver_view = std::move(receiver_view);
         pinfo.sync_release = std::move(sync_release);
 
@@ -8039,6 +8053,7 @@ QoreObject* AsyncIoControllerPriv::submit(QoreObject* self, QoreHashNode* info, 
         cmd.submit_has_qore_on_complete = has_qore_on_complete;
         cmd.submit_socket_async_io = socket_async_io_guard.active;
         cmd.submit_sandbox_ctx = std::move(sandbox_ctx);
+        cmd.submit_access_refusals = std::move(access_refusals);
         cmd.submit_receiver_view = std::move(receiver_view);
         cmd.submit_module_cleanup_handed_over = module_cleanup_handed_over;
         cmd.submit_sync_release = std::move(sync_release);
@@ -12651,7 +12666,7 @@ void AsyncIoControllerPriv::ioThread(IoThreadContext& t, ExceptionSink* xsink) {
                     SocketPollInfoLender lender(node->second.poll_info, xsink);
                     // the exceptions and errors of the step are raised for the operation's submitter, which no sandbox
                     // context on this thread records (qore#7232)
-                    AsyncIoWorkScope origin(node->second.sandbox_ctx);
+                    AsyncIoWorkScope origin(node->second.sandbox_ctx, node->second.access_refusals);
                     // the step boundary of every caller (qore#8298); a refused step is an outcome of this submission,
                     // not a step of the operation, which another caller can be driving
 #ifdef DEBUG
@@ -12855,7 +12870,7 @@ void AsyncIoControllerPriv::ioThread(IoThreadContext& t, ExceptionSink* xsink) {
 
                     // the abort(), the completion and the result of the operation are raised for its submitter, as its
                     // steps are (qore#7286)
-                    AsyncIoWorkScope origin(pinfo.sandbox_ctx);
+                    AsyncIoWorkScope origin(pinfo.sandbox_ctx, pinfo.access_refusals);
                     if (result.timed_out) {
                         bool worker_abort = pinfo.has_qore_abort
                             || (pinfo.spop_base && pinfo.spop_base->needsWorkerDispatch());
@@ -15207,6 +15222,7 @@ bool AsyncIoControllerPriv::processCommands(IoThreadContext& t, ExceptionSink* x
                     pinfo.submit_route_thread_idx = cmd.submit_route_thread_idx;
                     pinfo.controller = this;
                     pinfo.sandbox_ctx = std::move(cmd.submit_sandbox_ctx);
+                    pinfo.access_refusals = std::move(cmd.submit_access_refusals);
                     pinfo.receiver_view = std::move(cmd.submit_receiver_view);
                     pinfo.sync_release = std::move(cmd.submit_sync_release);
 
@@ -15337,7 +15353,7 @@ bool AsyncIoControllerPriv::processCommands(IoThreadContext& t, ExceptionSink* x
                             applyModuleCleanupWokenCompletion(pinfo);
 
                             // the completion and the result of the operation are raised for its submitter (qore#7286)
-                            AsyncIoWorkScope origin(pinfo.sandbox_ctx);
+                            AsyncIoWorkScope origin(pinfo.sandbox_ctx, pinfo.access_refusals);
                             bool handled = pinfo.spop_base
                                 ? pinfo.spop_base->handleCompletion(canceled, cmd.continue_poll_ex, xsink)
                                 : false;
@@ -15809,6 +15825,7 @@ void AsyncIoControllerPriv::takeSubmitPollInfo(Command& cmd, PollInfo& pinfo, bo
     pinfo.submit_route_thread_idx = cmd.submit_route_thread_idx;
     pinfo.controller = this;
     pinfo.sandbox_ctx = std::move(cmd.submit_sandbox_ctx);
+    pinfo.access_refusals = std::move(cmd.submit_access_refusals);
     pinfo.receiver_view = std::move(cmd.submit_receiver_view);
     // and for the application of the submitter (qore#7010)
     pinfo.app_pgm_id = cmd.submit_app_id;
@@ -15944,7 +15961,7 @@ bool AsyncIoControllerPriv::handBackDeferredCancel(PollInfo& pinfo, bool socket_
             // asynchronous work (qore#7027)
             ModuleCleanupAsyncCallbackHelper canceled_work(async_io_module_cleanup_canceled(pinfo.sandbox_ctx));
             // raised for the operation's submitter (qore#7286)
-            AsyncIoWorkScope origin(pinfo.sandbox_ctx);
+            AsyncIoWorkScope origin(pinfo.sandbox_ctx, pinfo.access_refusals);
             callAbort(pinfo.spop_obj, xsink);
             pinfo.abort_called = true;
             // the streams that the abort ended are told here, as doCancelIntern() does not call this abort (qore#7241)
@@ -16076,7 +16093,7 @@ void AsyncIoControllerPriv::doCancelIntern(PollInfo& pinfo, ExceptionSink* xsink
         releaseHeldException(op_ex, pinfo.sandbox_ctx, xsink);
     }
     // the abort(), the completion and the result of the canceled operation are raised for its submitter (qore#7286)
-    AsyncIoWorkScope origin(pinfo.sandbox_ctx);
+    AsyncIoWorkScope origin(pinfo.sandbox_ctx, pinfo.access_refusals);
     // an operation that the module cleanup cancels (directly, or with a command that it created: see
     // Command::module_cleanup_delegate) is canceled for the cleanup: its abort(), its onComplete() and the release of
     // its references are work that the cleanup hands over, which can enter the Programs of the modules after the

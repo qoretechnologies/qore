@@ -177,12 +177,13 @@ string sub op_in_scope() {
 
     private changes(bool hold) {
         needDebug();
-        # string buffers: the three checks of each of the three loops
+        # string buffers: the storage is built anew in one loop with three checks; the copy of a shared buffer that is
+        # made before that cannot be stopped
         foreach string type in ("buffer<string>", "buffer<*string>") {
             hash<BufferState> old = state(make(type));
             foreach int ix in (0, 250, 349) {
                 string op = sprintf("g[%d] = '%s';", ix, NewValue);
-                assertGe(9, atEachCheck(op, hold, old, changed(old, ix, NewValue)), "checks: " + op);
+                assertGe(3, atEachCheck(op, hold, old, changed(old, ix, NewValue)), "checks: " + op);
             }
         }
         foreach string type in ("buffer<*string>", "buffer<*int64>") {
@@ -206,7 +207,7 @@ string sub op_in_scope() {
         foreach string type in ("buffer<string>", "buffer<*string>") {
             hash<BufferState> old = state(make(type));
             string op = sprintf("%s v = g.view(3, 340); v[247] = '%s';", type, NewValue);
-            assertGe(9, atEachCheck(op, False, old, changed(old, 250, NewValue)), "checks: " + op);
+            assertGe(3, atEachCheck(op, False, old, changed(old, 250, NewValue)), "checks: " + op);
         }
     }
 
@@ -263,7 +264,9 @@ string sub op_in_scope() {
         }
     }
 
-    #! the operation is refused at its first check, which \a operation names; nothing is changed
+    #! the operation is refused at its first check, which \a operation names, or when it asks for new storage
+    /** nothing is changed
+    */
     private refused(hash<BufferState> old, bool hold, string op, string operation) {
         SandboxManager sm();
         sm.setMemoryLimit(100000);
@@ -273,7 +276,7 @@ string sub op_in_scope() {
             p.callFunction("hold");
         }
         string label = sprintf("%s: %s%s", old.type, op, hold ? " (shared)" : "");
-        assertThrows("SANDBOX-MEMORY-LIMIT", "^" + operation, \p.callFunction(), "op", label);
+        assertThrows("SANDBOX-MEMORY-LIMIT", "^(" + operation + "|buffer allocation)", \p.callFunction(), "op", label);
         sm.setMemoryLimit(100000000);
         unchanged(p, old, hold, label);
     }

@@ -523,7 +523,8 @@ private:
                 gss_xsink.clear();
             }
             if (reason) {
-                xsink->raiseException("NETWORK-ACCESS-DENIED", "the sandbox of the calling program does not allow "
+                qore_raise_access_refusal(xsink, QoreAccessKind::Network,
+                    "the sandbox of the calling program does not allow "
                     "%s: its connections cannot be checked against the sandbox's network policy", reason);
                 return;
             }

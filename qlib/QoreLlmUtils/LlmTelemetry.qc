@@ -165,10 +165,10 @@ public class LlmTelemetry {
             *hash<LlmRequestOptions> opts) {
         hash<auto!> rv = {
             "message_count": 2,
-            "system_prompt_bytes": system_prompt.length(),
-            "user_prompt_bytes": user_prompt.length(),
-            "estimated_input_tokens": estimateTextTokens(system_prompt)
-                + estimateTextTokens(user_prompt),
+            "system_prompt_bytes": system_prompt.size(),
+            "user_prompt_bytes": user_prompt.size(),
+            "estimated_input_tokens": estimateTextTokensByBytes(system_prompt.size())
+                + estimateTextTokensByBytes(user_prompt.size()),
             "structured_output": output_schema ? True : False,
         };
         addRequestOptions(\rv, opts);
@@ -195,13 +195,13 @@ public class LlmTelemetry {
         foreach hash<ChatMessage> msg in (messages) {
             role_counts{msg.role} = (role_counts{msg.role} ?? 0) + 1;
             if (msg.content.val()) {
-                text_bytes += msg.content.length();
+                text_bytes += msg.content.size();
             }
             if (msg.content_parts) {
                 foreach hash<ContentPart> part in (msg.content_parts) {
                     ++content_part_count;
                     if (part.type == "text" && part.text.val()) {
-                        text_bytes += part.text.length();
+                        text_bytes += part.text.size();
                     } else if (part.type == "image") {
                         ++image_part_count;
                     } else if (part.type == "file") {
@@ -245,8 +245,8 @@ public class LlmTelemetry {
     */
     static hash<auto> completionResponseSummary(hash<LlmCompletionResult> res) {
         hash<auto!> rv = {
-            "content_bytes": res.content.length(),
-            "estimated_output_tokens": estimateTextTokens(res.content),
+            "content_bytes": res.content.size(),
+            "estimated_output_tokens": estimateTextTokensByBytes(res.content.size()),
         };
         if (res.stop_reason.val()) {
             rv.stop_reason = res.stop_reason;
@@ -262,9 +262,9 @@ public class LlmTelemetry {
     static hash<auto> chatResponseSummary(hash<ChatResponse> res) {
         hash<auto!> rv = {
             "stop_reason": res.stop_reason,
-            "content_bytes": res.content.val() ? res.content.length() : 0,
+            "content_bytes": res.content.val() ? res.content.size() : 0,
             "estimated_output_tokens": res.content.val()
-                ? estimateTextTokens(res.content) : 0,
+                ? estimateTextTokensByBytes(res.content.size()) : 0,
             "tool_call_count": res.tool_calls ? res.tool_calls.size() : 0,
         };
         if (res.id.val()) {
@@ -287,7 +287,7 @@ public class LlmTelemetry {
         hash<auto!> rv = {
             "delta_index": delta_index,
             "done": event.done,
-            "delta_bytes": event.delta.val() ? event.delta.length() : 0,
+            "delta_bytes": event.delta.val() ? event.delta.size() : 0,
         };
         if (event.event.val()) {
             rv.event = event.event;
@@ -535,10 +535,6 @@ public class LlmTelemetry {
         }
         rv.has_body_options = opts.body_options ? True : False;
         rv.has_output_schema = opts.output_schema ? True : False;
-    }
-
-    private static int estimateTextTokens(string text) {
-        return (text.length() + 3) / 4;
     }
 
     private static int estimateTextTokensByBytes(int bytes) {

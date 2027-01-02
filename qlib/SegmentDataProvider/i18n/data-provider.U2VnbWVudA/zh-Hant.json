@@ -1228,24 +1228,24 @@
           "message": "列出標籤"
         },
         "app.U2VnbWVudA.action.bGlzdC1sYWJlbHM.short_desc": {
-          "source": "List labels with cursor-based pagination",
-          "message": "使用游標分頁列出標籤"
+          "source": "List labels",
+          "message": "列出標籤"
         },
         "app.U2VnbWVudA.action.bGlzdC1sYWJlbHM.desc": {
-          "source": "Retrieve a list of labels from Segment with cursor-based pagination.",
-          "message": "使用游標分頁從 Segment 擷取標籤列表。"
+          "source": "Retrieve a list of labels from Segment.",
+          "message": "從 Segment 擷取標籤清單。"
         },
         "app.U2VnbWVudA.action.bGlzdC1sYWJlbHM.option.Y291bnQ.display_name": {
           "source": "Count",
           "message": "數量"
         },
         "app.U2VnbWVudA.action.bGlzdC1sYWJlbHM.option.Y291bnQ.short_desc": {
-          "source": "Number of results per page",
-          "message": "每頁結果數量"
+          "source": "Legacy page size",
+          "message": "舊版每頁大小"
         },
         "app.U2VnbWVudA.action.bGlzdC1sYWJlbHM.option.Y291bnQ.desc": {
-          "source": "Number of results per page (`1`-`1000`, default: `100`)",
-          "message": "每頁結果數（`1`-`1000`，預設值：`100`）"
+          "source": "Legacy page size. Segment returns all labels in one response.",
+          "message": "舊版每頁大小。Segment 會在單一回應中傳回所有標籤。"
         },
         "app.U2VnbWVudA.action.Y3JlYXRlLWxhYmVs.display_name": {
           "source": "Create label",

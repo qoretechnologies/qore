@@ -74,10 +74,11 @@ QoreReflectionClass::QoreReflectionClass(ExceptionSink* xsink, const char* name,
         }
         return;
     }
+    cls_ref.set(cls);
 }
 
 QoreReflectionClass::QoreReflectionClass(QoreProgram* pgm, const QoreClass* cls, const QoreTypeInfo* receiver)
-        : AbstractReflectionObject(pgm), cls(cls), receiver(receiver), receiver_refs(receiver) {
+        : AbstractReflectionObject(pgm), cls(cls), receiver(receiver), receiver_refs(receiver), cls_ref(cls) {
 }
 
 QoreObject* get_class_object(QoreProgram* pgm, const QoreClass* cls, const QoreTypeInfo* receiver) {

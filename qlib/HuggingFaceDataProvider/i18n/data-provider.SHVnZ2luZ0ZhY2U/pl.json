@@ -1152,8 +1152,8 @@
           "message": "SDK Space"
         },
         "app.SHVnZ2luZ0ZhY2U.action.Y3JlYXRlLXNwYWNl.option.c3BhY2Vfc2Rr.desc": {
-          "source": "The SDK to use for the Space",
-          "message": "SDK do użycia w Space"
+          "source": "Hugging Face documents gradio, docker and static for new Spaces. Streamlit remains available for compatibility with saved actions.",
+          "message": "Dokumentacja Hugging Face wymienia gradio, docker i static dla nowych Spaces. Streamlit pozostaje dostępny dla zgodności z zapisanymi działaniami."
         },
         "app.SHVnZ2luZ0ZhY2U.action.Y3JlYXRlLXNwYWNl.option.c3BhY2Vfc2Rr.allowed-value.c3RyaW5nOmdyYWRpbw.display_name": {
           "source": "Gradio",

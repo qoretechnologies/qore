@@ -105,7 +105,6 @@ module ServiceLifecycle {
 
     @par Example:
     @code{.py}
-%modern
 %requires HttpServer
 %requires ServiceLifecycle
 
@@ -653,6 +652,15 @@ public namespace ServiceLifecycle {
             }
 %endif
 
+            *hash<ExceptionInfo> launch_ex = startPendingWorkers();
+            if (!launch_ex) {
+                waitForStop();
+            }
+            int deadline_us = clock_get_monotonic_us() + int(opts.stop_timeout) * 1000;
+            return shutdownService(deadline_us, launch_ex);
+        }
+
+        private:internal *hash<ExceptionInfo> startPendingWorkers() {
             # Atomically enable immediate worker launch admission and snapshot pending workers only after signal
             # installation succeeds; any concurrent addWorker() during signal setup queued into pending_workers.
             list<hash<auto>> to_start = ();
@@ -665,7 +673,6 @@ public namespace ServiceLifecycle {
                 pending_workers = ();
             }
 
-            *hash<ExceptionInfo> launch_ex;
             foreach hash<auto> w in (to_start) {
                 bool should_launch = False;
                 {
@@ -682,37 +689,33 @@ public namespace ServiceLifecycle {
                 try {
                     launchWorker(w.name, w.work);
                 } catch (hash<ExceptionInfo> ex) {
-                    launch_ex = ex;
                     stop();
-                    break;
+                    return ex;
                 }
             }
+        }
 
-            # Wait for stop() or the first signal on this normal thread (signal handler only pushes to signal_queue)
-            if (!launch_ex) {
-                while (True) {
-                    {
-                        AutoLock al(lock);
-                        if (ending) {
-                            break;
-                        }
-                    }
-                    auto ev = signal_queue.get();
-                    AutoLock al(lock);
-                    if (!ending) {
-                        ending = True;
-                        if (exists ev) {
-                            stop_signal = int(ev);
-                        }
-                        ready_cell.set(0);
-                        stop_cond.broadcast();
-                    }
-                    break;
+        #! Waits on the normal thread. Signal handlers only enqueue the signal.
+        private:internal waitForStop() {
+            {
+                AutoLock al(lock);
+                if (ending) {
+                    return;
                 }
             }
+            auto ev = signal_queue.get();
+            AutoLock al(lock);
+            if (!ending) {
+                ending = True;
+                if (exists ev) {
+                    stop_signal = int(ev);
+                }
+                ready_cell.set(0);
+                stop_cond.broadcast();
+            }
+        }
 
-            int deadline_us = clock_get_monotonic_us() + int(opts.stop_timeout) * 1000;
-
+        private:internal hash<ServiceShutdownInfo> shutdownService(int deadline_us, *hash<ExceptionInfo> launch_ex) {
             # Optional unready grace delay before stopping HTTP listeners (skipped on startup failure; Condition wait)
             if (!launch_ex && opts.unready_time > 0ms) {
                 int grace_end_us = clock_get_monotonic_us() + int(opts.unready_time) * 1000;
@@ -774,6 +777,11 @@ public namespace ServiceLifecycle {
                 remaining_workers = sort(remaining_workers);
             }
 
+            return finishShutdown(http_timed_out, remaining_workers, launch_ex);
+        }
+
+        private:internal hash<ServiceShutdownInfo> finishShutdown(bool http_timed_out, list<string> remaining_workers,
+                *hash<ExceptionInfo> launch_ex) {
             # Run registered cleanups once in reverse order, preserving every exception
             list<hash<auto>> cleanups_to_run = ();
             {

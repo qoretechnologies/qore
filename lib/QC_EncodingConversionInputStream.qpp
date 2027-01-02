@@ -37,7 +37,7 @@
 /** @par Example: EncodingConversionInputStream basic usage
     @code{.py}
     EncodingConversionInputStream latin2Stream(sourceUtf8Stream, "UTF-8", "ISO-8859-2");
-    binary *b;
+    *binary b;
     while (b = latin2Stream.read(20)) {
         #b contains up to 20 bytes representing latin-2 characters
     }

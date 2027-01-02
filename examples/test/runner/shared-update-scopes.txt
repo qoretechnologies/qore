@@ -38,6 +38,7 @@ caller-code qlib/RestSchemaValidator.qm AbstractRestSchemaValidator::runLockedTy
 derived-state qlib/RestSchemaValidator.qm AbstractRestSchemaValidator::runLockedTypeBuild#2
 derived-state qlib/RestSchemaValidator.qm AbstractRestSchemaValidator::commitDeferredTypeBuildWrites
 derived-state qlib/RestSchemaValidator.qm AbstractRestSchemaValidator::undoTypeBuildWritesIntern
+derived-state qlib/RestSchemaValidator.qm AbstractRestSchemaValidator::endTypeBuildState
 caller-input qlib/RestSchemaValidator.qm AbstractRestSchemaValidator::holdTypeCacheOpaquely  # a weak reference, only in a build of the schema; a shared schema holds only shared schema objects
 derived-state qlib/RestSchemaValidator.qm AbstractRestSchemaValidator::releaseTypeCaches
 derived-state qlib/RestSchemaValidator.qm AbstractRestSchemaValidator::releaseOpaqueTypeCacheHolders
@@ -64,3 +65,5 @@ caller-input qlib/HttpClientIo/HttpClientCreatorProof.qc HttpClientCreatorProofR
 caller-input qlib/HttpClientIo/HttpClientCreatorProof.qc HttpClientCreatorProofRegistry::withdraw  # the proof and its serial number, from the proof's destructor: only removes the record of that hash, and only if it holds that serial number; stores nothing
 caller-input qlib/HttpClientIo/HttpClientCreatorProof.qc HttpClientCreatorProofRegistry::addGrant  # from HttpClientCreatorProof::grantNext() of a proof: the grant's unique hash (a string), the proof itself (an HttpClientCreatorProof, which genuine() checks before a client uses it) and the trusted frame of SandboxManager::getImmediateCaller(), under the current thread's key; restricted calling code grants nothing
 caller-input qlib/HttpClientIo/HttpClientCreatorProof.qc HttpClientCreatorProofRegistry::removeGrant  # a position in the current thread's own list of grants: only removes that entry, or nothing if it is out of range; stores nothing
+caller-input qlib/Util.qm EnvReferenceRegistry::addGrant  # from EnvReferenceProof::grant() of a proof: the grant's unique hash (a string), the proof itself (only this method of a proof adds it, so it is always one that the class issued) and the frame of SandboxManager::getImmediateCaller(), under the current thread's key; restricted calling code grants nothing
+caller-input qlib/Util.qm EnvReferenceRegistry::removeGrant  # the ID of a grant, from its destructor: only removes the entry with that ID of the given thread, or nothing if there is none; stores nothing

@@ -1,0 +1,114 @@
+# The calls that raise an exception with a code that is not a literal, once for each file and expression:
+# <file> | <expression> | <why no refusal of an access is raised there without being counted>
+# Checked by test_access_refusals.py (qore#10461).
+include/qore/intern/AbstractIteratorHelper.h | opstr.getBuffer() | the code comes from its callers or a local table; a refusal's code as a literal is found by the other check
+include/qore/intern/QoreInUseMark.h | err | the code comes from its callers or a local table; a refusal's code as a literal is found by the other check
+include/qore/intern/ql_crypto.h | err | the code comes from its callers or a local table; a refusal's code as a literal is found by the other check
+include/qore/intern/qore_program_private.h | ne | moves an exception that exists, or raises none with a code of a refusal
+include/qore/intern/qore_qf_private.h | timeout_error | the code comes from its callers or a local table; a refusal's code as a literal is found by the other check
+include/qore/intern/qore_socket_private.h | err | the code comes from its callers or a local table; a refusal's code as a literal is found by the other check
+lib/BackquoteNode.cpp | err | the code comes from its callers or a local table; a refusal's code as a literal is found by the other check
+lib/ConstantList.cpp | code | passes on the error of an operation: a refusal in it was counted where it was decided
+lib/ConstantList.cpp | err.c_str() | passes on the error of an operation: a refusal in it was counted where it was decided
+lib/DBI.cpp | err | the code comes from its callers or a local table; a refusal's code as a literal is found by the other check
+lib/Datasource.cpp | err | passes on the error of an operation: a refusal in it was counted where it was decided
+lib/EncryptionTransforms.cpp | err | the code comes from its callers or a local table; a refusal's code as a literal is found by the other check
+lib/ExceptionSink.cpp | %s | moves an exception that exists, or raises none with a code of a refusal
+lib/ExceptionSink.cpp | e | moves an exception that exists, or raises none with a code of a refusal
+lib/ExceptionSink.cpp | err | moves an exception that exists, or raises none with a code of a refusal
+lib/Http2Session.cpp | deferred_io_err.c_str() | passes on the error of an operation: a refusal in it was counted where it was decided
+lib/Http2Session.cpp | err | the code comes from its callers or a local table; a refusal's code as a literal is found by the other check
+lib/Http2Session.cpp | err.getType() == NT_STRING ? err_str.getReferencedValue() : new QoreStringNode("ASYNC-IO-ERROR") | passes on the error of an operation: a refusal in it was counted where it was decided
+lib/JITRuntime.cpp | arg.get<const QoreListNode>() | raises what the program's code throws
+lib/JITRuntime.cpp | err | raises what the program's code throws
+lib/ModuleManager.cpp | err | the code comes from its callers or a local table; a refusal's code as a literal is found by the other check
+lib/ModuleManager.cpp | err.c_str() | passes on the error of an operation: a refusal in it was counted where it was decided
+lib/NegotiatingConnectionPollOp.cpp | err_v.getType() == NT_STRING ? err_str->c_str() : "HTTPCLIENT-NEGOTIATE-ERROR" | passes on the error of an operation: a refusal in it was counted where it was decided
+lib/QC_Http1ClientPollOperationBase.qpp | err_str.c_str() | passes on the error of an operation: a refusal in it was counted where it was decided
+lib/QC_Http1ClientPollOperationBase.qpp | err_v.getType() == NT_STRING ? err_str->c_str() : "HTTP1-CLOSED" | passes on the error of an operation: a refusal in it was counted where it was decided
+lib/QC_Http1ClientPollOperationBase.qpp | refused_err.c_str() | passes on the error of an operation: a refusal in it was counted where it was decided
+lib/QC_Http2ClientPollOperationBase.qpp | err_str.c_str() | passes on the error of an operation: a refusal in it was counted where it was decided
+lib/QC_Http3ClientPollOperationBase.qpp | err.c_str() | passes on the error of an operation: a refusal in it was counted where it was decided
+lib/QC_Http3ClientPollOperationBase.qpp | req.err.c_str() | passes on the error of an operation: a refusal in it was counted where it was decided
+lib/QC_HttpClientPingPollOperationBase.qpp | err_code.c_str() | passes on the error of an operation: a refusal in it was counted where it was decided
+lib/QC_PollPipeline.qpp | err.c_str() | passes on the error of an operation: a refusal in it was counted where it was decided
+lib/QC_PollPipeline.qpp | err_code | passes on the error of an operation: a refusal in it was counted where it was decided
+lib/QC_PollPipeline.qpp | string_data[step.data_idx]->c_str() | passes on the error of an operation: a refusal in it was counted where it was decided
+lib/QC_Socket.qpp | err | the code comes from its callers or a local table; a refusal's code as a literal is found by the other check
+lib/QC_Socket.qpp | err.getType() == NT_STRING ? err_str.getReferencedValue() : new QoreStringNode("ASYNC-IO-ERROR") | passes on the error of an operation: a refusal in it was counted where it was decided
+lib/QC_Socket.qpp | ex_name | the code comes from its callers or a local table; a refusal's code as a literal is found by the other check
+lib/QoreAOTRuntime.cpp | code.c_str() | passes on the error of an operation: a refusal in it was counted where it was decided
+lib/QoreAOTRuntime.cpp | last_error[aborted_di].c_str() | passes on the error of an operation: a refusal in it was counted where it was decided
+lib/QoreAOTRuntime.cpp | last_error[di].c_str() | passes on the error of an operation: a refusal in it was counted where it was decided
+lib/QoreAOTRuntime.cpp | last_error[report_di].c_str() | passes on the error of an operation: a refusal in it was counted where it was decided
+lib/QoreClass.cpp | aot_error->err.c_str() | passes on the error of an operation: a refusal in it was counted where it was decided
+lib/QoreColumnarResult.cpp | err | the code comes from its callers or a local table; a refusal's code as a literal is found by the other check
+lib/QoreColumnarResult.cpp | error | the code comes from its callers or a local table; a refusal's code as a literal is found by the other check
+lib/QoreDir.cpp | err | the code comes from its callers or a local table; a refusal's code as a literal is found by the other check
+lib/QoreFile.cpp | code.c_str() | only codes other than that of a refusal, which goes to qore_raise_access_refusal() just before
+lib/QoreFtpClient.cpp | err.getType() == NT_STRING ? err_str.getReferencedValue() : new QoreStringNode("FTP-ASYNC-IO-ERROR") | passes on the error of an operation: a refusal in it was counted where it was decided
+lib/QoreFuture.cpp | err_code.c_str() | passes on the error of an operation: a refusal in it was counted where it was decided
+lib/QoreHashNode.cpp | err | the code comes from its callers or a local table; a refusal's code as a literal is found by the other check
+lib/QoreHttpClientConnectionBase.cpp | err_str | passes on the error of an operation: a refusal in it was counted where it was decided
+lib/QoreHttpClientConnectionManagerBase.cpp | ev ? ev.c_str() : "HTTPCLIENT-CONNECT-ERROR" | passes on the error of an operation: a refusal in it was counted where it was decided
+lib/QoreHttpClientConnectionManagerBase.cpp | ev.c_str() | passes on the error of an operation: a refusal in it was counted where it was decided
+lib/QoreHttpClientObject.cpp | deferred_err.c_str() | passes on the error of an operation: a refusal in it was counted where it was decided
+lib/QoreHttpClientObject.cpp | err | the code comes from its callers or a local table; a refusal's code as a literal is found by the other check
+lib/QoreHttpClientObject.cpp | err.c_str() | passes on the error of an operation: a refusal in it was counted where it was decided
+lib/QoreHttpClientObject.cpp | err_str | passes on the error of an operation: a refusal in it was counted where it was decided
+lib/QoreHttpClientObject.cpp | err_str.c_str() | passes on the error of an operation: a refusal in it was counted where it was decided
+lib/QoreHttpClientObject.cpp | ev ? ev.c_str() : "HTTP-CLIENT-CONNECT-ERROR" | passes on the error of an operation: a refusal in it was counted where it was decided
+lib/QoreIRInterpreter.cpp | arg.get<const QoreListNode>() | raises what the program's code throws
+lib/QoreLazyShared.cpp | f.err.c_str() | passes on the error of an operation: a refusal in it was counted where it was decided
+lib/QoreLib.cpp | err | the code comes from its callers or a local table; a refusal's code as a literal is found by the other check
+lib/QoreObject.cpp | err | the code comes from its callers or a local table; a refusal's code as a literal is found by the other check
+lib/QorePasswordHash.cpp | err | the code comes from its callers or a local table; a refusal's code as a literal is found by the other check
+lib/QorePasswordHash.cpp | unavailable_err | the code comes from its callers or a local table; a refusal's code as a literal is found by the other check
+lib/QorePluginRegistry.cpp | code | the code comes from its callers or a local table; a refusal's code as a literal is found by the other check
+lib/QoreProgram.cpp | err | the code comes from its callers or a local table; a refusal's code as a literal is found by the other check
+lib/QoreQueue.cpp | err.c_str() | passes on the error of an operation: a refusal in it was counted where it was decided
+lib/QoreSocket.cpp | e->err.c_str() | passes on the error of an operation: a refusal in it was counted where it was decided
+lib/QoreSocket.cpp | err | the code comes from its callers or a local table; a refusal's code as a literal is found by the other check
+lib/QoreSocket.cpp | err.getType() == NT_STRING && err_str ? new QoreStringNode(**err_str) : new QoreStringNode("ASYNC-IO-ERROR") | passes on the error of an operation: a refusal in it was counted where it was decided
+lib/QoreSocketObject.cpp | err | the code comes from its callers or a local table; a refusal's code as a literal is found by the other check
+lib/QoreSocketObject.cpp | err.getType() == NT_STRING ? QoreStringNodeValueHelper(err).getReferencedValue() : new QoreStringNode("ASYNC-IO-ERROR") | passes on the error of an operation: a refusal in it was counted where it was decided
+lib/QoreStandardException.cpp | err | moves an exception that exists, or raises none with a code of a refusal
+lib/QoreTimeZoneManager.cpp | code | only codes other than that of a refusal, which goes to qore_raise_access_refusal() just before
+lib/QoreURL.cpp | err | the code comes from its callers or a local table; a refusal's code as a literal is found by the other check
+lib/QoreValue.cpp | err | the code comes from its callers or a local table; a refusal's code as a literal is found by the other check
+lib/QuicPollOperations.cpp | err | the code comes from its callers or a local table; a refusal's code as a literal is found by the other check
+lib/QuicPollOperations.cpp | pending_err_.c_str() | passes on the error of an operation: a refusal in it was counted where it was decided
+lib/QuicPollOperations.cpp | race_err_.c_str() | passes on the error of an operation: a refusal in it was counted where it was decided
+lib/QuicSession.cpp | err | the code comes from its callers or a local table; a refusal's code as a literal is found by the other check
+lib/SqlMutationContext.cpp | err->empty() ? SQL_MUTATION_REJECTED_ERR : err->c_str() | passes on the error of an operation: a refusal in it was counted where it was decided
+lib/StreamPipe.cpp | error_err->c_str() | passes on the error of an operation: a refusal in it was counted where it was decided
+lib/ThrowStatement.cpp | a->get<const QoreListNode>() | raises what the program's code throws
+lib/ql_crypto.qpp | err | the code comes from its callers or a local table; a refusal's code as a literal is found by the other check
+lib/ql_debug.cpp | err->c_str() | self-test of the library
+lib/ql_debug.cpp | err.c_str() | self-test of the library
+lib/ql_debug.cpp | err.getReferencedValue() | self-test of the library
+lib/ql_lib.qpp | err | the code comes from its callers or a local table; a refusal's code as a literal is found by the other check
+lib/ql_thread.qpp | err.getType() == NT_STRING ? err_str->c_str() : "PARALLEL-ERROR" | passes on the error of an operation: a refusal in it was counted where it was decided
+lib/thread.cpp | err | the code comes from its callers or a local table; a refusal's code as a literal is found by the other check
+lib/thread.cpp | get_access_refusal_code(kind) | qore_raise_access_refusal() and its form with an error number
+modules/dataframe/src/GroupedDataFrame.cpp | err | the code comes from its callers or a local table; a refusal's code as a literal is found by the other check
+modules/i18n/src/ql_i18n.qpp | i18n_option_error_name(context).c_str() | the code comes from its callers or a local table; a refusal's code as a literal is found by the other check
+modules/json/src/QoreJson.cpp | err | the code comes from its callers or a local table; a refusal's code as a literal is found by the other check
+modules/krb5/src/krb5-module.cpp | code.c_str() | the code of the answer of a check with a sink of its own, where a refusal was counted
+modules/krb5/src/krb5-module.cpp | err | the code comes from its callers or a local table; a refusal's code as a literal is found by the other check
+modules/ml/src/DecisionTree.cpp | err | the code comes from its callers or a local table; a refusal's code as a literal is found by the other check
+modules/ml/src/GradientBoostedTrees.cpp | err | the code comes from its callers or a local table; a refusal's code as a literal is found by the other check
+modules/ml/src/QC_DecisionTree.qpp | err | the code comes from its callers or a local table; a refusal's code as a literal is found by the other check
+modules/ml/src/QC_GradientBoostedTrees.qpp | err | the code comes from its callers or a local table; a refusal's code as a literal is found by the other check
+modules/ml/src/QC_IsolationForest.qpp | err | the code comes from its callers or a local table; a refusal's code as a literal is found by the other check
+modules/ml/src/QC_RandomForest.qpp | err | the code comes from its callers or a local table; a refusal's code as a literal is found by the other check
+modules/ml/src/RandomForest.cpp | err | the code comes from its callers or a local table; a refusal's code as a literal is found by the other check
+modules/ml/src/Tensor.cpp | err | the code comes from its callers or a local table; a refusal's code as a literal is found by the other check
+modules/ml/src/ml_common.cpp | err | the code comes from its callers or a local table; a refusal's code as a literal is found by the other check
+modules/mongodb/src/QoreMongoErrorMask.h | err | the code comes from its callers or a local table; a refusal's code as a literal is found by the other check
+modules/protobuf/src/QoreProtobufSchema.cpp | err | the code comes from its callers or a local table; a refusal's code as a literal is found by the other check
+modules/tokenizer/src/normalizers/ReplaceNormalizer.cpp | error | the code comes from its callers or a local table; a refusal's code as a literal is found by the other check
+modules/tokenizer/src/utils/TokenizerError.h | err | the code comes from its callers or a local table; a refusal's code as a literal is found by the other check
+modules/tokenizer/src/utils/qore_helpers.h | err | the code comes from its callers or a local table; a refusal's code as a literal is found by the other check
+modules/yaml/src/YamlStreamReadHandler.h | default_err | passes on the error of an operation: a refusal in it was counted where it was decided
+modules/yaml/src/YamlStreamReadHandler.h | error_code.c_str() | passes on the error of an operation: a refusal in it was counted where it was decided

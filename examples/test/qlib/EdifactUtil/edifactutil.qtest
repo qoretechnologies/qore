@@ -1,5 +1,6 @@
 #!/usr/bin/env qore
 # -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright (C) 2026 Qore Technologies, s.r.o.
 
 %modern
 
@@ -42,6 +43,7 @@ UNZ+1+REF001'";
     }
 
     constructor() : Test("EdifactUtilTest", "1.0") {
+        addTestCase("EDIFACT components, headers and raw segment positions", \wireTest());
         addTestCase("data in the other byte order than its encoding", \byteOrderTest());
         addTestCase("Delimiter tests", \delimiterTest());
         addTestCase("UNA parsing tests", \unaParseTest());
@@ -357,6 +359,7 @@ UNZ+1+REF001'";
 
     writerTest() {
         EdifactDataWriter w();
+        assertEq(0, w.getMessageCount());
 
         w.writeInterchangeHeader(<EdifactInterchangeInfo>{
             "sender_id": "SENDER",
@@ -374,7 +377,9 @@ UNZ+1+REF001'";
         w.writeSegment("BGM", (("220",), ("PO12345",), ("9",)));
         w.writeSegment("DTM", (("137", "20260122", "102"),));
 
+        assertEq(0, w.getMessageCount());
         w.writeMessageTrailer();
+        assertEq(1, w.getMessageCount());
         w.writeInterchangeTrailer();
 
         string result = w.getData();
@@ -750,6 +755,47 @@ UNZ+1+REF001'";
                 hdr.prep_date, hdr.prep_time,
                 format_date("YYMMDD", before), format_date("HHmm", before),
                 format_date("YYMMDD", after), format_date("HHmm", after)));
+    }
+
+    wireTest() {
+        assertEq({}, EdifactBase::parseUnbSegment(()));
+        assertEq({}, EdifactBase::parseUnhSegment(()));
+        EdifactBase base();
+        assertEq(("",), base.parseElement(""));
+        assertEq(("A:B", "", "猫"), base.parseElement("A?:B::猫"));
+        string text = strmul("é", 4096);
+        assertEq((text,), base.parseElement(text));
+        assertEq("FTX+a?+b:猫+??+?''", base.generateSegment("FTX", (("a+b", "猫"), "?", "'")));
+        assertEq("BGM+220+-7", base.generateSegment("BGM", ("220", "-7"), False));
+        assertEq("UNZ'", base.generateSegment("UNZ", ()));
+        foreach string tag in (("UNA", "UNB", "UNH", "UNT", "UNZ")) {
+            assertEq(True, EdifactBase::isServiceSegment(tag));
+        }
+        foreach string tag in (("", "BGM", "unh", text)) {
+            assertEq(False, EdifactBase::isServiceSegment(tag));
+        }
+
+        assertEq({"syntax_identifier": "UNOC", "syntax_version": "3", "sender_id": "S",
+            "sender_qualifier": "14", "recipient_id": "R", "recipient_qualifier": "ZZ",
+            "prep_date": "260101", "prep_time": "0930", "control_reference": "09"},
+            EdifactBase::parseUnbSegment((("UNOC", "3"), ("S", "14"), ("R", "ZZ"),
+                ("260101", "0930"), ("09",))));
+        assertEq({"message_reference": "001", "message_type": "ORDERS", "message_version": "D",
+            "message_release": "96A", "controlling_agency": "UN"},
+            EdifactBase::parseUnhSegment((("001",), ("ORDERS", "D", "96A", "UN"))));
+        assertEq({"sender_id": text}, EdifactBase::parseUnbSegment(((), (text,))));
+        assertEq({"message_reference": text}, EdifactBase::parseUnhSegment(((text,),)));
+
+        EdifactDataIterator it("BGM+220'FTX+é?+猫'");
+        assertThrows("INVALID-ITERATOR", \it.getRawSegment());
+        assertTrue(it.next());
+        assertEq(0, it.index());
+        assertEq("BGM+220", it.getRawSegment());
+        assertTrue(it.next());
+        assertEq(1, it.index());
+        assertEq("FTX+é?+猫", it.getRawSegment());
+        assertFalse(it.next());
+        assertThrows("INVALID-ITERATOR", \it.getRawSegment());
     }
 }
 

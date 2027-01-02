@@ -299,7 +299,7 @@ date TimeZone::date(string date_string) [flags=RET_VALUE_ONLY,NAMED_ARGS] {
     @par Example:
     @code{.py}
 TimeZone tz(region: "Europe/London");
-printf("%y\n", tz.date(date_string: "05/02/2012", mask: "DD/MM/YYYY")); # outputs: 2012-02-05 00:00:00 Sun Z (GMT)
+printf("%y\n", tz.date(date_string: "05/02/2012", mask: "DD/MM/YYYY")); # outputs: 2012-02-05 00:00:00.000000 +00:00
     @endcode
 
     @throw DATE-CONVERT-ERROR invalid mask specification

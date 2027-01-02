@@ -36,6 +36,7 @@ string root = tmp.path + "/complex-hash-type-path-cache";
 mkdir(root);
 string source_path = root + "/case.qr";
 string source = "%modern
+%disable-warning unassigned-variable
 
 class GenericHashBox<T> {
     hash<string, T> convert(hash<auto> input) {

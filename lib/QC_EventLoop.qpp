@@ -708,7 +708,7 @@ nothing EventLoop::del(EventNotifier[QoreEventNotifier] notifier) [flags=NAMED_A
     @code{.py}
 *list<hash<EventPollInfo>> events = loop.poll(timeout_ms: 5s);
 if (events) {
-    for (hash<EventPollInfo> ev in events) {
+    foreach hash<EventPollInfo> ev in (events) {
         if (ev.events & SOCK_POLLTIMER) {
             # handle timer event
             printf("timer %d fired with udata: %y\n", ev.timer_id, ev.timer_udata);

@@ -76,9 +76,7 @@ public class GeminiFileDeleteDataProvider inherits GeminiDataProviderBase {
         } else {
             throw "DELETE-FILE-ERROR", "missing 'fileName' option";
         }
-        if (name !~ /^files\//) {
-            name = "files/" + name;
-        }
+        name = "files/" + geminiResourceId("files", name);
         doRestCommand("DELETE", name);
         return {"deleted": True, "name": name};
     }

@@ -2155,6 +2155,18 @@
           "source": "Tracking number for the return shipment",
           "message": "반품 배송 운송장 번호"
         },
+        "app.QWZ0ZXJzaGlw.action.YWRkLXJldHVybi1zaGlwbWVudA.option.bGFiZWw.display_name": {
+          "source": "Shipping label",
+          "message": "배송 라벨"
+        },
+        "app.QWZ0ZXJzaGlw.action.YWRkLXJldHVybi1zaGlwbWVudA.option.bGFiZWw.short_desc": {
+          "source": "Return shipping label",
+          "message": "반품 배송 라벨"
+        },
+        "app.QWZ0ZXJzaGlw.action.YWRkLXJldHVybi1zaGlwbWVudA.option.bGFiZWw.desc": {
+          "source": "The shipping label object with its URL and total charge",
+          "message": "URL과 총 요금이 포함된 배송 라벨 객체"
+        },
         "app.QWZ0ZXJzaGlw.action.YWRkLXJldHVybi1zaGlwbWVudA.option.Y291cmllcl9jb2Rl.display_name": {
           "source": "Courier code",
           "message": "택배사 코드"

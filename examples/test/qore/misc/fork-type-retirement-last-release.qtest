@@ -1,0 +1,107 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+%modern
+%no-child-restrictions
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+
+%requires QUnit
+
+%exec-class ForkTypeRetirementLastReleaseTest
+
+#! A child of fork() releases the last value of a declaration of a deleted Program
+/** The release of the last reference to a declaration takes the type lock.  In a debug build, another thread holds this
+    lock while fork() is called.  The child can take it: it releases the last value and frees the declaration.  The
+    parent still has its own value then, and does the same afterwards.
+*/
+class ForkTypeRetirementLastReleaseTest inherits QUnit::Test {
+    public {
+        #! the timeout of a wait in milliseconds; reached only if the test fails
+        const WaitMs = 60000;
+
+        #! the source of each Program; value() returns the only value of the declaration
+        const Sources = {
+            "class": "%modern
+class Base { public { int b = 1; } }
+auto sub value() { return new Base(); }
+",
+            "hashdecl": "%modern
+hashdecl Base { int b = 1; }
+auto sub value() { return <Base>{}; }
+",
+            "enum": "%modern
+enum Level { One = 1, Two = 2 }
+auto sub value() { return Level::One; }
+",
+        };
+    }
+
+    constructor() : QUnit::Test("fork() and the last value of a declaration", "1.0", \ARGV) {
+        addTestCase("a class", \classTest());
+        addTestCase("a hashdecl", \hashdeclTest());
+        addTestCase("an enum", \enumTest());
+        set_return_value(main());
+    }
+
+    classTest() {
+        checkKind("class");
+    }
+
+    hashdeclTest() {
+        checkKind("hashdecl");
+    }
+
+    enumTest() {
+        checkKind("enum");
+    }
+
+    private checkKind(string kind) {
+        if (!Option::HAVE_FORK) {
+            testSkip("fork() is not available");
+        }
+        if (!Option::HAVE_LIBRARY_DEBUGGING) {
+            testSkip("the test needs a debug build of the library");
+        }
+        freeDeclarations();
+        int live = call_function("dbg_live_type_declarations");
+        Queue values();
+        makeValue(Sources{kind}, values);
+        assertEq(1, call_function("dbg_live_type_declarations") - live, kind + ": the value keeps the declaration");
+
+        # the exit status of the child: the number of declarations that it has left; 99: an exception
+        hash<auto> r = call_function("dbg_fork_while_handler_held", "complex_types", int sub () {
+            return releaseLast(values, live);
+        });
+        assertTrue(r.waited, kind + ": fork() waited for the thread that holds the type lock");
+        assertEq(0, r.status, kind + ": the child released the last value and freed the declaration");
+
+        assertEq(1, call_function("dbg_live_type_declarations") - live, kind + ": the parent has its declaration");
+        assertEq(0, releaseLast(values, live), kind + ": the parent released the last value and freed the declaration");
+    }
+
+    #! puts the only value of the declaration into the queue; its Program is deleted
+    private static makeValue(string source, Queue values) {
+        Program p(PO_NEW_STYLE);
+        p.parse(source, "fork-last-release");
+        values.push(p.callFunction("value"));
+        call_function("dbg_wait_bg_compile_idle");
+        delete p;
+    }
+
+    #! releases the value in the queue and returns the number of declarations left
+    private static int releaseLast(Queue values, int live) {
+        values.get(WaitMs);
+        freeDeclarations();
+        return call_function("dbg_live_type_declarations") - live;
+    }
+
+    #! frees the declarations that are not used anymore
+    private static freeDeclarations() {
+        for (int i = 0; i < 6; ++i) {
+            call_function("dbg_type_retirement_free");
+        }
+    }
+}

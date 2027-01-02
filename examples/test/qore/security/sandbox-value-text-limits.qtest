@@ -1,0 +1,158 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+
+# Copyright 2026 Qore Technologies, s.r.o.
+
+%modern
+%enable-all-warnings
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+
+%requires QUnit
+%requires json
+
+%exec-class SandboxValueTextLimitsTest
+
+#! Tests that the text of a value stops at the limits of the sandbox while it is made
+/** The same long string can be in a list or hash many times, so that a small value has a large text.  A sandbox charges
+    the text to its memory limit and asks for the limits as the text grows, not only when it is finished.
+*/
+class SandboxValueTextLimitsTest inherits QUnit::Test {
+    private {
+        #! the size of the string that is in the value many times
+        const StringSize = 100000;
+
+        #! how often it is there
+        const Count = 200;
+
+        #! less than the text and more than the value: about a quarter of the text
+        const MemoryLimit = 5000000;
+
+        #! what the error names when one of the operations stopped, and not the code around it
+        const Names = "^(text of a value|serializing (CBOR|JSON) (array|object|string|list|hash|value)|join(\\(\\))?): ";
+
+        #! the operations
+        /** They use the list v, the list of hashes hl, the list of lists ll, the hash h, the object o with the
+            members of h, and the formats fs and fy with one place for each element of v.
+        */
+        const Operations = {
+            "%y of a list": "sprintf('%y', v)",
+            "%n of a list": "sprintf('%n', v)",
+            "%N of a list": "sprintf('%N', v)",
+            "%Y of a list": "sprintf('%Y', v)",
+            "%y of a hash": "sprintf('%y', h)",
+            "%n of a hash": "sprintf('%n', h)",
+            "%N of a hash": "sprintf('%N', h)",
+            "%Y of a hash": "sprintf('%Y', h)",
+            "%y of an object": "sprintf('%y', o)",
+            "%Y of an object": "sprintf('%Y', o)",
+            "%n of an object": "sprintf('%n', o)",
+            "%N of an object": "sprintf('%N', o)",
+            "%Y of a list of hashes": "sprintf('%Y', hl)",
+            "%y of nested lists": "sprintf('%y', ll)",
+            "many %s": "vsprintf(fs, v)",
+            "many %y": "vsprintf(fy, v)",
+            "printf to a stream": "stream(v)",
+            "make_cbor of a list": "make_cbor(v)",
+            "make_cbor of a hash": "make_cbor(h)",
+            "make_cbor of nested lists": "make_cbor(ll)",
+            "make_json": "make_json(v)",
+            "join": "join(',', v)",
+        };
+
+        const ProgramCode = "
+class O {
+    constructor(hash<auto> h) {
+        map self{$1.key} = $1.value, h.pairIterator();
+    }
+}
+
+string sub stream(auto v) {
+    StringOutputStream out();
+    StreamWriter w(out);
+    w.printf('%%y', v);
+    return out.getData();
+}
+
+our list<string> v;
+our list<hash<string, string>> hl;
+our list<list<string>> ll;
+our hash<string, string> h;
+our *O o;
+our string fs;
+our string fy;
+
+sub make(int count) {
+    string t = strmul('a', %d);
+    v = map t, xrange(count);
+    hl = map ('a': $1, 'b': $1), v;
+    ll = map (($1, $1)), v;
+    h = map {'k' + $#: $1}, v;
+    o = new O(h);
+    fs = strmul('%%s', count);
+    fy = strmul('%%y', count);
+}
+
+int sub run() {
+    auto rv = %s;
+    return rv.size();
+}
+";
+    }
+
+    constructor() : QUnit::Test("SandboxValueTextLimitsTest", "1.0", \ARGV) {
+        addTestCase("a large text stops at the memory limit", \memoryTest());
+        addTestCase("a large text stops at the time limit", \timeTest());
+        addTestCase("a small text and code without a sandbox", \unlimitedTest());
+        set_return_value(main());
+    }
+
+    private static Program program(string op, *SandboxManager sm) {
+        Program p(PO_NEW_STYLE | PO_NO_FILESYSTEM);
+        if (sm) {
+            p.setSandboxManager(sm);
+        }
+        p.loadModule("json");
+        p.parse(sprintf(ProgramCode, StringSize, op), "text");
+        return p;
+    }
+
+    memoryTest() {
+        foreach hash<auto> i in (Operations.pairIterator()) {
+            SandboxManager sm();
+            sm.setMemoryLimit(MemoryLimit);
+            Program p = program(i.value, sm);
+            p.callFunction("make", Count);
+            assertThrows("SANDBOX-MEMORY-LIMIT", Names, \p.callFunction(), "run", i.key);
+            # the memory of the text is given back, so that the next call works
+            p.callFunction("make", 4);
+            assertGt(4 * StringSize - 1, p.callFunction("run"), i.key + ": a text below the limit");
+        }
+    }
+
+    timeTest() {
+        foreach hash<auto> i in (Operations.pairIterator()) {
+            SandboxManager sm();
+            Program p = program(i.value, sm);
+            p.callFunction("make", Count * 5);
+            # the values are there already, and the text of 100 MB takes much longer than the limit: the time goes to
+            # the operation
+            sm.setCPUTimeLimit(5);
+            assertThrows("SANDBOX-TIMEOUT", Names, \p.callFunction(), "run", i.key);
+        }
+    }
+
+    unlimitedTest() {
+        foreach hash<auto> i in (Operations.pairIterator()) {
+            Program p = program(i.value);
+            p.callFunction("make", 20);
+            int size = p.callFunction("run");
+            assertGt(20 * StringSize - 1, size, i.key);
+            SandboxManager sm();
+            sm.setMemoryLimit(1000000000);
+            p = program(i.value, sm);
+            p.callFunction("make", 20);
+            assertEq(size, p.callFunction("run"), i.key + " in a sandbox");
+        }
+    }
+}

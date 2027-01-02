@@ -89,6 +89,11 @@ abstract int InputStream::peek();
     @return @ref True if non-blocking I/O is supported
 
     @since %Qore 3.0
+
+    @code{.py}
+    InputStream input = new StringInputStream("AB");
+    bool supported = input.supportsNonBlockingIo();  # False, the string stream has no non-blocking interface
+    @endcode
 */
 bool InputStream::supportsNonBlockingIo() [flags=CONSTANT] {
     return is->supportsNonBlockingIo();
@@ -111,6 +116,11 @@ bool InputStream::supportsNonBlockingIo() [flags=CONSTANT] {
     @return @ref True if read() will never block
 
     @since %Qore 3.0
+
+    @code{.py}
+    InputStream input = new StringInputStream("AB");
+    bool safe = input.isIoThreadSafe();  # True, the buffer is in memory
+    @endcode
 */
 bool InputStream::isIoThreadSafe() [flags=CONSTANT] {
     return is->isIoThreadSafe();
@@ -121,6 +131,11 @@ bool InputStream::isIoThreadSafe() [flags=CONSTANT] {
     @return the file descriptor, or -1
 
     @since %Qore 3.0
+
+    @code{.py}
+    InputStream input = new StringInputStream("AB");
+    int fd = input.getPollableDescriptor();  # -1, no descriptor for a string buffer
+    @endcode
 */
 int InputStream::getPollableDescriptor() [flags=CONSTANT] {
     return is->getPollableDescriptor();
@@ -136,6 +151,13 @@ int InputStream::getPollableDescriptor() [flags=CONSTANT] {
     @throw STREAM-THREAD-ERROR this exception is thrown if this method is called from any thread other than the thread that created the object
 
     @since %Qore 3.0
+
+    The example reads @c sample.bin, a regular file containing the ASCII text @c AB.
+
+    @code{.py}
+    InputStream input = new FileInputStream("sample.bin");
+    *binary first = input.readNonBlock(1);  # <41>
+    @endcode
 */
 *binary InputStream::readNonBlock(int limit) [flags=NAMED_ARGS] {
     return is->readNonBlockHelper(limit, xsink);
@@ -156,6 +178,13 @@ int InputStream::getPollableDescriptor() [flags=CONSTANT] {
     @throw PROGRAM-INTERRUPTED the thread's Program was interrupted during the wait
 
     @since %Qore 3.0
+
+    The example reads @c sample.bin, a regular file containing the ASCII text @c AB.
+
+    @code{.py}
+    InputStream input = new FileInputStream("sample.bin");
+    *binary first = input.readWithTimeout(1, 100);  # <41>
+    @endcode
 */
 *binary InputStream::readWithTimeout(int limit, int timeout_ms) [flags=NAMED_ARGS] {
     return is->readWithTimeoutHelper(limit, timeout_ms, xsink);

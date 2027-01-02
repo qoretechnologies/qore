@@ -1204,8 +1204,8 @@
           "message": "시작 날짜 필터"
         },
         "app.VW5ib3VuY2U.action.Y3JlYXRlLWxlYWQtZGVsZXRpb24tcmVxdWVzdA.option.ZnJvbQ.desc": {
-          "source": "Delete leads created on or after this date",
-          "message": "이 날짜 또는 그 이후에 생성된 리드 삭제"
+          "source": "Delete leads created on or after this date. Requires `to`",
+          "message": "이 날짜 이후에 생성된 리드를 삭제합니다. `to`가 필요합니다"
         },
         "app.VW5ib3VuY2U.action.Y3JlYXRlLWxlYWQtZGVsZXRpb24tcmVxdWVzdA.option.dG8.display_name": {
           "source": "To",
@@ -1216,8 +1216,8 @@
           "message": "종료 날짜 필터"
         },
         "app.VW5ib3VuY2U.action.Y3JlYXRlLWxlYWQtZGVsZXRpb24tcmVxdWVzdA.option.dG8.desc": {
-          "source": "Delete leads created on or before this date",
-          "message": "이 날짜 또는 그 이전에 생성된 리드 삭제"
+          "source": "Delete leads created on or before this date. Requires `from`",
+          "message": "이 날짜 이전에 생성된 리드를 삭제합니다. `from`이 필요합니다"
         },
         "app.VW5ib3VuY2U.action.Z2V0LXVzZXI.display_name": {
           "source": "Get user",

@@ -225,7 +225,7 @@ int HttpAcceptPollOperationPriv::getValuesForCheck(QoreListNode& values) const {
             return -1;
         }
     }
-    // peer_info and socket_info are not read, as no lock protects them: they hold strings and numbers
+    // peer_info and socket_info are not read: they hold strings and numbers
     return op ? qore_poll_operation_add_inner_values(*op, values) : 0;
 }
 
@@ -268,21 +268,18 @@ QoreValue HttpAcceptPollOperationPriv::getOutput() const {
     h->setKeyValue("ssl", ssl, &xsink);
     h->setKeyValue("secure", secure, &xsink);
     h->setKeyValue("is_http2", is_http2, &xsink);
-    if (peer_info) {
-        h->setKeyValue("peer_info", peer_info->hashRefSelf(), &xsink);
-    } else {
-        h->setKeyValue("peer_info", QoreValue(), &xsink);
+    QoreHashNode* peer;
+    QoreHashNode* local;
+    {
+        QorePollOutputLocker ol(this);
+        peer = peer_info ? peer_info->hashRefSelf() : nullptr;
+        local = socket_info ? socket_info->hashRefSelf() : nullptr;
     }
-    if (socket_info) {
-        h->setKeyValue("socket_info", socket_info->hashRefSelf(), &xsink);
-    } else {
-        h->setKeyValue("socket_info", QoreValue(), &xsink);
-    }
-    if (!negotiated_protocol.empty()) {
-        h->setKeyValue("negotiated_protocol", new QoreStringNode(negotiated_protocol), &xsink);
-    } else {
-        h->setKeyValue("negotiated_protocol", QoreValue(), &xsink);
-    }
+    h->setKeyValue("peer_info", peer, &xsink);
+    h->setKeyValue("socket_info", local, &xsink);
+    std::string protocol = getNegotiatedProtocol();
+    h->setKeyValue("negotiated_protocol", protocol.empty() ? QoreValue() : QoreValue(new QoreStringNode(protocol)),
+        &xsink);
     h->setKeyValue("http_version", new QoreStringNode(http_version), &xsink);
     h->setKeyValue("connection_accepted", connectionAccepted(), &xsink);
 
@@ -399,8 +396,14 @@ QoreHashNode* HttpAcceptPollOperationPriv::handleAcceptComplete(ExceptionSink* x
         return nullptr;
     }
 
-    peer_info = qore_http_accept_get_numeric_addr_info(client_sock, true);
-    socket_info = qore_http_accept_get_numeric_addr_info(client_sock, false);
+    {
+        QoreHashNode* peer = qore_http_accept_get_numeric_addr_info(client_sock, true);
+        QoreHashNode* local = qore_http_accept_get_numeric_addr_info(client_sock, false);
+        QorePollOutputLocker ol(this);
+        assert(!peer_info && !socket_info);
+        peer_info = peer;
+        socket_info = local;
+    }
 
 #ifdef DEBUG
     // test hook: the setup of the accepted connection fails, as when its peer reset it right after it was accepted
@@ -460,7 +463,7 @@ QoreHashNode* HttpAcceptPollOperationPriv::handleAcceptComplete(ExceptionSink* x
     if (http_version == "h2c") {
         // h2c direct mode — HTTP/2 with prior knowledge
         is_http2 = true;
-        negotiated_protocol = "h2c";
+        setNegotiatedProtocol("h2c");
     }
 
     accept_state = AcceptState::COMPLETE;
@@ -585,7 +588,7 @@ int HttpAcceptPollOperationPriv::checkAlpn(ExceptionSink* xsink) {
     // Get the negotiated ALPN protocol from the client socket
     SimpleRefHolder<QoreStringNode> proto(qore_socket_object_private(client_sock).getAlpnProtocolForAsyncPoll());
     if (proto && proto->size()) {
-        negotiated_protocol = proto->c_str();
+        setNegotiatedProtocol(proto->c_str());
         is_http2 = (negotiated_protocol == "h2");
     }
 
@@ -665,6 +668,23 @@ void HttpAcceptPollOperationPriv::releaseCurrentOp(ExceptionSink* xsink) {
 
     The Qore wrapper (HttpAcceptPollOperation) adds setCompletionContext() and
     onComplete() for dispatching the result to the async I/O controller.
+
+    @par Example:
+    @code{.py}
+Socket listener();
+SocketPollOperation accept_op = listener.startPollAccept();
+HttpAcceptPollOperationBase op(listener, accept_op, False, NOTHING, NOTHING, 0, False, "1.1", False);
+while (!op.goalReached()) {
+    *hash<SocketPollInfo> info = op.continuePoll();
+    if (!info) {
+        break;
+    }
+}
+if (op.connectionAccepted()) {
+    Socket client = op.getSocket();
+    printf("goal=%s state=%s client=%Y\n", op.getGoal(), op.getAcceptState(), client.getPeerInfo());
+}
+    @endcode
 
     @since %Qore 3.0
 */
@@ -913,7 +933,18 @@ nothing HttpAcceptPollOperationBase::abort() {
 }
 
 //! Returns the output of the operation
-/** @return a hash with keys: sock, ssl, secure, is_http2, peer_info, socket_info, negotiated_protocol, http_version
+/** @par Example:
+    @code{.py}
+Socket listener();
+SocketPollOperation accept_op = listener.startPollAccept();
+HttpAcceptPollOperationBase op(listener, accept_op, False, NOTHING, NOTHING, 0, False, "auto", False);
+if (op.goalReached()) {
+    hash<auto> out = op.getOutput();
+    printf("h2=%y proto=%Y out=%Y\n", op.isHttp2(), op.getNegotiatedProtocol(), out);
+}
+    @endcode
+
+    @return a hash with keys: sock, ssl, secure, is_http2, peer_info, socket_info, negotiated_protocol, http_version
     and connection_accepted (see connectionAccepted())
 
     @note the @ref Qore::Socket "Socket" of the accepted connection (\c "sock") is created when the operation accepts
@@ -957,8 +988,8 @@ bool HttpAcceptPollOperationBase::isHttp2() [flags=RET_VALUE_ONLY] {
 /** @return the negotiated protocol string (e.g. "h2", "http/1.1"), or @ref nothing
 */
 *string HttpAcceptPollOperationBase::getNegotiatedProtocol() [flags=RET_VALUE_ONLY] {
-    const char* proto = priv->getNegotiatedProtocol();
-    return proto ? new QoreStringNode(proto) : QoreValue();
+    std::string proto = priv->getNegotiatedProtocol();
+    return proto.empty() ? QoreValue() : QoreValue(new QoreStringNode(proto));
 }
 
 //! Returns the current accept state as a string

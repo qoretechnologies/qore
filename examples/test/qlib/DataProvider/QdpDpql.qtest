@@ -39,6 +39,7 @@ public class QdpDpqlTest inherits QUnit::Test {
         addTestCase("DPQL legacy fallback for qdp", \dpqlLegacyFallback());
         addTestCase("DPQL conflicts with legacy expressions", \dpqlLegacyConflict());
         addTestCase("DPQL error output is not duplicated", \dpqlErrorDedup());
+        addTestCase("query mode is explicit and honors planner refusals", \dpqlQuery());
         addTestCase("DPQL help output", \dpqlHelp());
 
         # Return for compatibility with test harness that checks return value.
@@ -96,6 +97,15 @@ public class QdpDpqlTest inherits QUnit::Test {
     private list<auto> parseYamlOutput(hash<auto> result) {
         assertEq(0, result.rc);
         return parseYaml(result.out);
+    }
+
+    private dpqlQuery() {
+        hash<auto> result = runQdp("--dpql-query -q null{} search 'output *'");
+        assertTrue(result.rc != 0);
+        assertTrue(result.err =~ /mutually exclusive/);
+        result = runQdp(sprintf("-m CsvUtil --dpql-query %s search 'output *'", shellQuote(getProviderSpec())));
+        assertTrue(result.rc != 0);
+        assertTrue(result.err =~ /SOURCE-INCOMPLETE/, result.err);
     }
 
     private dpqlSearchMatch() {

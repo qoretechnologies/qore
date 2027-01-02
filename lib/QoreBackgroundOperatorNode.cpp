@@ -85,6 +85,10 @@ int QoreBackgroundOperatorNode::parseInitImpl(QoreValue& val, QoreParseContext& 
         operand_analysis = parse_context.analysis;
     }
 
+    if (!err) {
+        qore_program_private::recordBackgroundThreadStart(parse_context.pgm, exp, loc);
+    }
+
     parse_context.typeInfo = bigIntTypeInfo;
     parse_context.analysis.clear();
     parse_context.analysis.setFlag(QoreParseAnalysis::KnownTypeInfo);

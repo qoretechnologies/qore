@@ -33,10 +33,10 @@
 %requires HttpServerUtil >= 1.6
 %requires HttpUtil >= 1.4
 %requires Mime
-%requires Util >= 3.10
+%requires Util >= 3.19
 
 module HttpClientIo {
-    version = "1.56";
+    version = "1.57";
     desc = "Unified HTTP/1.1, HTTP/2, and HTTP/3 client I/O";
     author = "Qore Technologies, s.r.o.";
     url = "https://qore.org";
@@ -336,6 +336,31 @@ if (state == HttpClientConnectionState::Draining) {
     attempt of its own.
 
     @section httpclientio_relnotes Release Notes
+
+    @subsection httpclientio_v1_57 Version 1.57
+    - added the \c send_once option of a request (see
+      @ref HttpClientIo::HttpClientRequestOptions "HttpClientRequestOptions"), with which the request is sent at most
+      once (<a href="https://github.com/qoretechnologies/qore/issues/10488">issue 10488</a>)
+    - an HTTP/2 or HTTP/3 request whose thread is stopped while it gives the request to the connection counts as sent,
+      as the connection can have it already: with or without \c send_once, the \c send_state of this attempt is
+      \c "unknown" and no longer \c "nothing_sent" (see
+      @ref HttpClientIo::HttpClientAttemptInfo "HttpClientAttemptInfo")
+    - a reference to an environment variable in a certificate or key location option stays in the option, and its value
+      is used only when the file is read (see @ref util_env_subst_grants "the permission")
+    - with a reference in \c ssl_ca_file or \c ssl_ca_path, http_client_ca_trust_options() returns the certificates of
+      both options in one trust store
+    - added @ref HttpClientIo::HttpClientConnectionManager::limitMaxResponseBodySize() and
+      @ref HttpClientIo::HttpClientStreamHandle::limitMaxResponseBodySize(), which set the highest maximum response
+      body size that a manager or a stream uses, also for a request with a maximum of its own, and the functions
+      @ref HttpClientIo::http_client_limit_body_size() and @ref HttpClientIo::http_client_lower_body_size_limit()
+      (<a href="https://github.com/qoretechnologies/qore/issues/10305">issue 10305</a>)
+    - the maximum response body size set with
+      @ref HttpClientIo::HttpClientStreamHandle::setMaxResponseBodySize() applies to a body without a content encoding
+      as well (<a href="https://github.com/qoretechnologies/qore/issues/10305">issue 10305</a>)
+    - the maximum response body size is also that of a server-sent event of a stream whose events are parsed for a
+      Queue, as with @ref HttpClientStreamingIo::SseObservable "SseObservable"; before, such an event could always have
+      128 MiB
+      (<a href="https://github.com/qoretechnologies/qore/issues/10305">issue 10305</a>)
 
     @subsection httpclientio_v1_56 Version 1.56
     - the end of a persistent session gives its connection back also if its caller is ended from outside (a cancellation
@@ -1249,6 +1274,31 @@ public namespace HttpClientIo {
         }
     }
 
+    #! Returns @ref True if the error of a submit to an HTTP/2 or HTTP/3 session says that the session did not take the
+    #! request; module-private
+    /** The submitting thread hands the request to the I/O thread and waits for the result.  If the wait ends without a
+        result (the thread is cancelled, its %Program is interrupted or reaches a limit, the controller stops), the I/O
+        thread can have given the request to the session: such an error does not show that nothing was sent.  The close
+        of the socket is another case: \c SOCKET-CLOSED is raised only if the I/O thread has dropped the submit before
+        its only step, in which the session takes the request.
+
+        The submits set their \a sent argument before the hand-over and take it back only if this function returns
+        @ref True, so that a request counts as sent also if this call is refused (by a limit of a sandbox, for example).
+        An error that is raised after the session took the request must therefore not have a code with one of the
+        prefixes below.
+
+        @param ex the error of the submit
+        @param recorded the error that the poll operation has recorded, if any: a submit on a closed connection raises
+        it, whatever its code is
+
+        @return @ref True for an error of the session, or for the recorded error of the connection
+    */
+    bool sub http_client_is_submit_refused(hash<ExceptionInfo> ex, *hash<auto> recorded) {
+        return ex.err =~ /^(HTTP2|HTTP3|QUIC)-/
+            || ex.err == "HTTP-HEADER-ERROR" || ex.err == "SOCKET-CLOSED"
+            || (recorded && recorded.err === ex.err && recorded.desc === ex.desc);
+    }
+
     #! Determines send_state for a failed physical attempt; for modules of this repository (qore#9838)
     public string sub http_client_classify_failed_send_state(*HttpClientStreamHandle stream, hash<ExceptionInfo> ex) {
         if (ex.arg.typeCode() == NT_HASH && ex.arg.hasKey("request_sent")
@@ -1291,7 +1341,9 @@ public namespace HttpClientIo {
         /** 0 means no limit.  A larger body fails the request with \c HTTP-CLIENT-RESPONSE-BODY-TOO-LARGE as soon as
             the limit is exceeded: the octets received (before the content encoding is decoded) are counted as they
             arrive, and the decoded body is limited too.  This limit replaces the \c max_response_body_size option of
-            the connection manager for the request, also when it is larger or 0.  The request is made with a
+            the connection manager for the request, also when it is larger or 0, but not higher than the limit of the
+            connection manager, if it has one (see
+            @ref HttpClientConnectionManager::limitMaxResponseBodySize()).  The request is made with a
             @ref HttpClientRequestPollOperation, except in the continuePoll() of a poll operation (see
             @ref Qore::AsyncIoController::onIoExecutionPath() "AsyncIoController::onIoExecutionPath()"), where it
             cannot wait for another poll operation: there its response is received as a stream with the same limits
@@ -1340,6 +1392,27 @@ public namespace HttpClientIo {
             @since HttpClientIo 1.53
         */
         *bool hide_target;
+
+        #! If @ref True, the request is sent to the server at most once, whatever its method is
+        /** For a request that must not be repeated without the decision of the caller, such as an order:
+            - a redirect is not followed, and an authentication challenge of the server or of a proxy for the request is
+              not answered: the response is returned as it was received
+            - a request that may have reached the server is not sent again after an error, also if the server says that
+              it did not process it (an HTTP/2 \c REFUSED_STREAM or an HTTP/3 \c H3_REQUEST_REJECTED)
+
+            Until the request is sent, everything is done as without the option: a connection that fails is replaced,
+            and a proxy's challenge to a \c CONNECT request is answered.
+
+            The argument of every exception of the request has the key \c request_sent: @ref False if it is certain that
+            nothing of the request was sent, and otherwise @ref True; the server may then have processed it.
+
+            Only @ref HttpClientConnectionManager::request() takes the option;
+            @ref HttpClientConnectionManager::requestAsync() and @ref HttpClientConnectionManager::newRequestState()
+            raise \c HTTPCLIENT-OPTION-ERROR for it.
+
+            @since %HttpClientIo 1.57
+        */
+        *bool send_once;
 
         #! Optional per-request callback receiving @ref HttpClientAttemptInfo for each physical wire attempt
         /** For asynchronous requests (@ref HttpClientConnectionManager::requestAsync() and poll operations), this
@@ -1726,7 +1799,9 @@ public namespace HttpClientIo {
             as the limit is exceeded, so a huge body or a small compressed body that expands to a huge size (a
             "decompression bomb") cannot exhaust memory.  A body delivered incrementally to a streaming consumer is
             not limited; see @ref HttpClientStreamingIo::SseStreamReader "SseStreamReader" for the limits of an
-            event stream.
+            event stream.  A request can have another maximum (see
+            @ref HttpClientRequestOptions::max_response_body_size); see
+            @ref HttpClientConnectionManager::limitMaxResponseBodySize() for a limit that it cannot go over.
         */
         int max_response_body_size = 0;
 
@@ -2197,7 +2272,7 @@ HttpClientConnectionManager mgr(<HttpClientConnectionManagerOptions>{"max_connec
         if (opts.hasKey("ssl_ca_cert_data")) {
             rv.ssl_ca_cert_data = opts{"ssl_ca_cert_data"};
         }
-        rv = http_client_ca_trust_options(rv, err);
+        rv = ca_trust_options(rv, err, True, opts.hasKey("url") ? opts."url" : NOTHING);
         if (!allow_verify_opt_out) {
             *string opt_out;
             if (exists rv.ssl_verify_cert && !rv.ssl_verify_cert) {
@@ -2289,6 +2364,91 @@ HttpClientConnectionManager mgr(<HttpClientConnectionManagerOptions>{"max_connec
         return v.typeCode() == NT_STRING && v =~ /^[A-Za-z][A-Za-z0-9+.\-]*:\/\//;
     }
 
+    #! Returns @ref True if the value of a file or directory option has a reference to an environment variable
+    bool sub location_has_reference(auto v) {
+        return v.typeCode() == NT_STRING && has_env_reference(v);
+    }
+
+    #! Returns what the code reads from the directory of an \c ssl_ca_path option with a reference
+    /** The module's own code reads the directory, so the calling code is checked here, as a client that reads the
+        directory itself is: code restricted from the file system can only use a directory that the host permitted (see
+        @ref Util::EnvReferenceProof "EnvReferenceProof")
+
+        @throw PERMISSION-DENIED the calling code is restricted from the file system
+        @throw an error of the read; its description names the option and the cause, but not the directory
+    */
+    auto sub read_ca_directory(string location, code reader) {
+        if (!EnvReferenceProof::takeGranted(location)) {
+            check_caller_file_access("the directory of the \"ssl_ca_path\" option");
+        }
+        try {
+            return EnvReferenceProof::readLocation(location, reader);
+        } catch (hash<ExceptionInfo> ex) {
+            throw ex.err, sprintf("the directory of the \"ssl_ca_path\" option cannot be read: %s",
+                ex.arg.typeCode() == NT_INT ? strerror(ex.arg) : ex.err);
+        }
+    }
+
+    #! Returns the certificates of the files in a directory, as SSLTrustStore::fromDirectory() reads them
+    /** A directory or a file that cannot be read, or that has no certificate, is ignored, as by OpenSSL for a client
+        that also has a file of CA certificates; an access that the policy of a sandbox denies is an error
+    */
+    list<SSLCertificate> sub ca_directory_certificates(string dir) {
+        list<SSLCertificate> rv = ();
+        Dir d("UTF-8");
+        if (!d.chdir(dir)) {
+            return rv;
+        }
+        # also links to files, as in a directory with hashed names
+        foreach string name in (sort(d.list())) {
+            if (name[0] == ".") {
+                continue;
+            }
+            string path = d.path() + DirSep + name;
+            *string pem;
+            try {
+                *hash<StatInfo> info = hstat(path);
+                if (info.type == "REGULAR" && info.size <= MaxCaTrustSize) {
+                    pem = ReadOnlyFile::readBinaryFile(path).toString("ISO-8859-1");
+                }
+            } catch (hash<ExceptionInfo> ex) {
+                # only an error of the system on the file is ignored; an interruption is not, for example
+                if (ex.err == "FILESYSTEM-ACCESS-DENIED" || ex.arg.typeCode() != NT_INT) {
+                    rethrow;
+                }
+            }
+            *list<*string> blocks = pem.val()
+                ? (pem =~ x/-----BEGIN ((?:X509 |TRUSTED )?CERTIFICATE)-----([^-]*)-----END \1-----/gs)
+                : NOTHING;
+            for (int i = 1; i < elements blocks; i += 2) {
+                try {
+                    rv += new SSLCertificate(parse_base64_string(blocks[i]));
+                } catch (hash<ExceptionInfo> ex) {
+                    # OpenSSL reads no further in this file
+                    break;
+                }
+            }
+        }
+        return rv;
+    }
+
+    #! Returns a trust store with the CA certificates of an \c ssl_ca_file and an \c ssl_ca_path option with a reference
+    /** At least one of them is given.  With both, the trust store has the certificates of both, as a client that gets
+        both paths uses both, and a directory without a certificate is no error, as there
+    */
+    SSLTrustStore sub read_ca_file_and_directory(*string file, *string dir, string err) {
+        if (!file) {
+            return cast<SSLTrustStore>(read_ca_directory(cast<string>(dir), SSLTrustStore sub (string l) {
+                return SSLTrustStore::fromDirectory(l);
+            }));
+        }
+        list<SSLCertificate> certs = ca_certificates("ssl_ca_file", read_ca_location(file), err);
+        if (dir) {
+            certs += read_ca_directory(dir, \ca_directory_certificates());
+        }
+        return new SSLTrustStore(certs);
+    }
+
     #! Reads the content of the location of an \c ssl_ca_file option with the FileLocationHandler module
     /** The module is loaded dynamically, as it requires the ConnectionProvider module, which requires this one.  The
         calling code reads the location, so the sandbox restrictions of the calling code apply to it.
@@ -2305,7 +2465,9 @@ HttpClientConnectionManager mgr(<HttpClientConnectionManagerOptions>{"max_connec
     string sub read_ca_location(string location) {
         load_module("FileLocationHandler");
         try {
-            binary content = call_static_method("FileLocationHandler", "getBinaryFileFromLocation", location);
+            binary content = EnvReferenceProof::readLocation(location, binary sub (string l) {
+                return call_static_method("FileLocationHandler", "getBinaryFileFromLocation", l);
+            });
             return content.toString("ISO-8859-1");
         } catch (hash<ExceptionInfo> ex) {
             # the cause is given by the error number of a system error, and by the error code otherwise
@@ -2881,36 +3043,125 @@ if (http_client_ca_data_has_private_key(ReadOnlyFile::readBinaryFile(path))) {
         the certificates of both (see @ref HttpClientIo::http_client_ca_trust_store() "http_client_ca_trust_store()");
         an \c ssl_ca_file that is a path (with no scheme) is returned as it is, as clients read it themselves when
         they connect, as they always did: such a path is not read or checked here, it implies server verification as
-        well, and it can be combined with \c ssl_ca_path and \c ssl_trust_store as before.  An empty value counts as
-        not set and is removed.  The trust store replaces \c ssl_ca_path and the default CA certificates, as an
-        \c ssl_trust_store option does, and it implies server verification as such an option does (unless
-        \c ssl_verify_cert is @ref False "False"); so \c ssl_ca_cert_data and an \c ssl_ca_file location with a scheme
-        cannot be combined with a non-empty \c ssl_ca_path or \c ssl_trust_store.
+        well, and it can be combined with \c ssl_ca_path and \c ssl_trust_store as before.
+
+        If one of these two paths has a reference to an environment variable, code that gets environment variables
+        (see @ref Util::env_vars_allowed() "env_vars_allowed()") gets the paths with the values in place of the
+        references.  Other code that uses a connection with the permission for the references (see
+        @ref util_env_subst_grants) gets no option with the value of a variable: both paths are read now, and a trust
+        store with their certificates replaces them, so its client verifies the server also with
+        @ref Qore::TlsVerifyMode "TlsVerifyMode::Tolerant" as the process-wide TLS verification mode; an
+        \c ssl_trust_store that is given takes precedence over them, as it does in a client that gets the paths.  Paths
+        that cannot be read are an error, but:
+        - if the \c url option has no TLS (for code in a sandbox only with \a only_tls), or if code that is not in a
+          sandbox pins a certificate or does not verify the server, the client gets a trust store without
+          certificates, with which it refuses every TLS server that it verifies
+        - code that is restricted from the file system gets the paths as they are, which a client refuses to it
+
+        An empty value counts as not set and is removed.  The trust store replaces \c ssl_ca_path and the default CA
+        certificates, as an \c ssl_trust_store option does, and it implies server verification as such an option does
+        (unless \c ssl_verify_cert is @ref False "False"); so \c ssl_ca_cert_data and an \c ssl_ca_file location with a
+        scheme cannot be combined with a non-empty \c ssl_ca_path or \c ssl_trust_store.
 
         @param opts the options of a client
         @param err the code of the exceptions raised
+        @param only_tls if the client needs the certificates only for a TLS connection, as the clients of this module
+        do; any other client, such as an @ref Qore::HTTPClient "HTTPClient", reads them when it is created (since
+        %HttpClientIo 1.56)
 
         @return the options without \c ssl_ca_cert_data, with \c ssl_trust_store given the CA certificates if they
         are options that a client cannot read
 
         @throw err \c ssl_ca_cert_data or an \c ssl_ca_file location with a scheme is given with a non-empty
         \c ssl_ca_path or \c ssl_trust_store; see also http_client_ca_trust_store()
+        @throw ENV-SUBSTITUTION-ERROR a path has a reference to an environment variable, and the calling code gets no
+        environment variables
+        @throw PERMISSION-DENIED \c ssl_ca_path has a reference to an environment variable, and the calling code is
+        restricted from the file system
 
         @since HttpClientIo 1.1
     */
-    public hash<auto> sub http_client_ca_trust_options(hash<auto> opts, string err = "HTTPCLIENT-OPTION-ERROR") {
+    public hash<auto> sub http_client_ca_trust_options(hash<auto> opts, string err = "HTTPCLIENT-OPTION-ERROR",
+            bool only_tls = False) {
+        return ca_trust_options(opts, err, only_tls, opts.hasKey("url") ? opts."url" : NOTHING);
+    }
+
+    #! Returns client options with the CA certificate options converted into a trust store
+    /** @param opts the options of a client
+        @param err the code of the exceptions raised
+        @param only_tls see http_client_ca_trust_options()
+        @param url the URL of the client, if known
+
+        @return the options; see http_client_ca_trust_options()
+    */
+    hash<auto> sub ca_trust_options(hash<auto> opts, string err, bool only_tls, auto url) {
         *data pem = ca_cert_data_value(opts.hasKey("ssl_ca_cert_data") ? opts{"ssl_ca_cert_data"} : NOTHING, err);
         *string file = ca_file_value(opts.ssl_ca_file, err);
-        if (!exists pem && !file) {
+        if (!file && !opts.ssl_ca_path && !exists pem) {
             # an empty ssl_ca_file counts as not set
+            return opts - ("ssl_ca_cert_data", "ssl_ca_file");
+        }
+        bool file_ref = location_has_reference(file);
+        bool path_ref = location_has_reference(opts.ssl_ca_path);
+        if ((file_ref || path_ref) && env_vars_allowed()) {
+            # code that gets the values gets a client that reads the paths itself when it connects, as for paths without
+            # a reference: with a changed file, and with the names of the files in a directory
+            opts = ca_options_with_values(opts);
+            file = ca_file_value(opts.ssl_ca_file, err);
+            file_ref = path_ref = False;
+        }
+        bool has_path = opts.ssl_ca_path.typeCode() == NT_STRING && opts.ssl_ca_path != "";
+        bool has_store = exists opts.ssl_trust_store && opts.ssl_trust_store !== "";
+        if ((file_ref || path_ref) && !exists pem && !ca_file_is_location(file)) {
+            if (SandboxManager::isLentToRestricted(DOM_FILESYSTEM)
+                && (!only_tls || !SandboxManager::isLentToRestricted(DOM_NETWORK))) {
+                # the permission for a reference gives no access to files: the client refuses such code the paths as
+                # they were written, as it refuses paths without a reference
+                return opts;
+            }
+            # the paths are read now; a trust store that is given takes precedence over them, as in a client, but paths
+            # that cannot be read are an error for code in a sandbox also then
+            # options that are all strings must take a trust store
+            hash<auto!> rv = opts - ("ssl_ca_cert_data", "ssl_ca_file", "ssl_ca_path");
+            bool sandboxed = SandboxManager::isSandboxed();
+            if (has_store && !sandboxed) {
+                return rv;
+            }
+            try {
+                SSLTrustStore store = read_ca_file_and_directory(file, has_path ? opts.ssl_ca_path : NOTHING, err);
+                if (!has_store) {
+                    rv.ssl_trust_store = store;
+                }
+                return rv;
+            } catch (hash<ExceptionInfo> ex) {
+                if (inlist(ex.err, InterruptionErrors)) {
+                    rethrow;
+                }
+                if (inlist(ex.err, ("ENV-SUBSTITUTION-ERROR", "PERMISSION-DENIED")) || (sandboxed && !only_tls)
+                    || (!is_plain_url(url) && (sandboxed || !ca_certificates_unused(opts)))) {
+                    rethrow;
+                }
+                # a client without TLS needs no certificates, unless it is redirected or uses a TLS proxy: it then
+                # refuses that server, as its trust store has no certificate.  A client in a sandbox pins no
+                # certificate then and verifies the server, as one that cannot read the certificates itself fails
+                # there; another client does not read them if it pins a certificate or does not verify the server
+                if (sandboxed) {
+                    remove rv.ssl_pinned_cert;
+                    if (exists rv.ssl_verify_cert) {
+                        rv.ssl_verify_cert = True;
+                    }
+                }
+                rv.ssl_trust_store = SSLTrustStore::getEmpty();
+                return rv;
+            }
+        }
+        if (!exists pem && !file) {
             return opts - ("ssl_ca_cert_data", "ssl_ca_file");
         }
         if (!exists pem && !ca_file_is_location(file)) {
             # a path that a client reads itself when it connects (as it always did); its errors are the client's
             return opts - "ssl_ca_cert_data";
         }
-        bool has_path = opts.ssl_ca_path.typeCode() == NT_STRING && opts.ssl_ca_path != "";
-        bool has_store = exists opts.ssl_trust_store && opts.ssl_trust_store !== "";
         if (has_path || has_store) {
             throw err, sprintf("option %y cannot be combined with option %y, which the CA certificates would "
                 "replace; give the CA certificates with \"ssl_ca_file\" and \"ssl_ca_cert_data\" only",
@@ -2918,6 +3169,38 @@ if (http_client_ca_data_has_private_key(ReadOnlyFile::readBinaryFile(path))) {
         }
         SSLTrustStore store = cast<SSLTrustStore>(http_client_ca_trust_store(opts, err));
         return (opts - ("ssl_ca_cert_data", "ssl_ca_file")) + {"ssl_trust_store": store};
+    }
+
+    #! Returns @ref True if a client with the given options uses no CA certificates for its server
+    /** A pinned certificate replaces the verification with CA certificates
+    */
+    bool sub ca_certificates_unused(hash<auto> opts) {
+        if (exists opts.ssl_pinned_cert) {
+            return True;
+        }
+        return exists opts.ssl_verify_mode
+            ? opts.ssl_verify_mode.typeCode() == NT_INT && !(opts.ssl_verify_mode & SSL_VERIFY_PEER)
+            : exists opts.ssl_verify_cert && !http_client_bool_option("ssl_verify_cert", opts.ssl_verify_cert);
+    }
+
+    #! Returns @ref True if a client with the given URL connects without TLS
+    bool sub is_plain_url(auto url) {
+        return url.typeCode() == NT_STRING && url =~ /^(http|ws|rest|sse|jsonrpc|yamlrpc)(\+[a-z0-9.\-]+)?:\/\//i;
+    }
+
+    #! The errors of code that is stopped, which are never an error of a file
+    const InterruptionErrors = ("THREAD-CANCELLED", "PROGRAM-INTERRUPTED", "SANDBOX-TIMEOUT", "SANDBOX-MEMORY-LIMIT");
+
+    #! Returns client options with the values of environment variables in the locations of CA certificates
+    /** Only for code that gets environment variables (see @ref Util::env_vars_allowed() "env_vars_allowed()")
+    */
+    hash<auto> sub ca_options_with_values(hash<auto> opts) {
+        foreach string opt in (("ssl_ca_file", "ssl_ca_path")) {
+            if (location_has_reference(opts{opt})) {
+                opts{opt} = substitute_env_vars(opts{opt});
+            }
+        }
+        return opts;
     }
 
     #! Returns the given request target (a path with an optional query) with the characters percent-encoded that it may not contain
@@ -3502,6 +3785,51 @@ HttpClientConnectionManager mgr(<HttpClientConnectionManagerOptions>{
         }
         return (inner.arg.typeCode() == NT_INT && inner.arg == Err::ECONNREFUSED)
             || (inner.desc.typeCode() == NT_STRING && inner.desc =~ /Connection refused/i);
+    }
+
+    #! Returns a maximum size of a response body, lowered to a limit
+    /** @param size the maximum size; <= 0 means no maximum
+        @param limit the highest value that the maximum size can have; 0 means any
+
+        @return \a size, or \a limit if \a limit is given and \a size is higher or means no maximum
+
+        @par Example:
+        @code{.py}
+# at most 1 MiB, whatever the caller asks for
+int max_size = http_client_limit_body_size(opts.max_response_body_size ?? 0, 1024 * 1024);
+        @endcode
+
+        @see @ref HttpClientConnectionManager::limitMaxResponseBodySize()
+
+        @since HttpClientIo 1.57
+    */
+    public int sub http_client_limit_body_size(int size, int limit) {
+        return limit && (size <= 0 || size > limit) ? limit : size;
+    }
+
+    #! Returns the lower one of a new limit and the current limit of the maximum size of a response body
+    /** @param limit the new limit
+        @param current the current limit; 0 means none
+
+        @return the lower limit
+
+        @par Example:
+        @code{.py}
+limit = http_client_lower_body_size_limit(new_limit, limit);
+        @endcode
+
+        @throw HTTPCLIENT-OPTION-ERROR \a limit is not positive
+
+        @see @ref HttpClientConnectionManager::limitMaxResponseBodySize()
+
+        @since HttpClientIo 1.57
+    */
+    public int sub http_client_lower_body_size_limit(int limit, int current) {
+        if (limit <= 0) {
+            throw "HTTPCLIENT-OPTION-ERROR", sprintf("the limit of the maximum response body size must be positive "
+                "(value passed: %d)", limit);
+        }
+        return current ? min(limit, current) : limit;
     }
 
     #! Returns a request target or URL for a log message or an exception, with sensitive query values masked

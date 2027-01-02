@@ -86,6 +86,7 @@ public class DpqlWebSocketConnection inherits WebSocketHandler::WebSocketConnect
             "type": "session",
             "sessionId": session_id,
             "version": ProtocolVersion,
+            "features": ("query",),
             "qoreVersion": Qore::VersionString,
         });
     }
@@ -124,6 +125,18 @@ public class DpqlWebSocketConnection inherits WebSocketHandler::WebSocketConnect
         string type = request.type ?? "";
         *string id = request.id;
 
+        if ((exists request.kind && request.kind.typeCode() != NT_STRING)
+                || (type == "serialize" && request.kind == "query" && exists request.query
+                    && request.query.typeCode() != NT_HASH)) {
+            sendError(id, "INVALID-REQUEST", "a value of the request has a wrong type");
+            return;
+        }
+        *string kind = request.kind;
+        if (exists kind && kind != "condition" && kind != "query") {
+            sendError(id, "INVALID-REQUEST", "kind must be condition or query");
+            return;
+        }
+
         switch (type) {
             case "context":
                 handleContext(id, request.provider, request.subtype, request.options, request.recordOptions,
@@ -131,24 +144,41 @@ public class DpqlWebSocketConnection inherits WebSocketHandler::WebSocketConnect
                 break;
 
             case "tokenize":
-                handleTokenize(id, request.text);
+                handleTokenize(id, request.text, kind);
                 break;
 
             case "parse":
-                handleParse(id, request.text);
+                handleParse(id, request.text, kind);
                 break;
 
             case "validate":
-                handleValidate(id, request.text);
+                handleValidate(id, request.text, kind);
                 break;
 
             case "complete":
-                handleComplete(id, request.text, request.position);
+                handleComplete(id, request.text, request.position, kind);
                 break;
 
             case "serialize":
-                handleSerialize(id, request.expression);
+                handleSerialize(id, kind == "query" ? request.query : request.expression, kind);
                 break;
+
+            case "format":
+            case "signature-help":
+            case "plan": {
+                string action = type == "signature-help" ? "dpql-get-signature-help" : "dpql-" + type;
+                try {
+                    hash<auto> data = session.handleAction(action, {"kind": kind, "text": request.text,
+                        "position": request.position, "query_options": request.queryOptions,
+                        "options": request.options});
+                    data.type = type;
+                    data.id = id;
+                    sendMessage(data);
+                } catch (hash<ExceptionInfo> ex) {
+                    sendError(id, ex.err, ex.desc);
+                }
+                break;
+            }
 
             case "ping":
                 sendMessage({"type": "pong", "id": id});
@@ -190,9 +220,9 @@ public class DpqlWebSocketConnection inherits WebSocketHandler::WebSocketConnect
     }
 
     #! Handles a tokenization request
-    private handleTokenize(*string id, *string text) {
+    private handleTokenize(*string id, *string text, *string kind) {
         try {
-            hash<auto> data = session.handleAction("dpql-get-tokens", {"text": text});
+            hash<auto> data = session.handleAction("dpql-get-tokens", {"text": text, "kind": kind});
             sendMessage({
                 "type": "tokens",
                 "id": id,
@@ -204,26 +234,21 @@ public class DpqlWebSocketConnection inherits WebSocketHandler::WebSocketConnect
     }
 
     #! Handles a parse request
-    private handleParse(*string id, *string text) {
+    private handleParse(*string id, *string text, *string kind) {
         try {
-            hash<auto> data = session.handleAction("dpql-parse", {"text": text});
-            sendMessage({
-                "type": "parse",
-                "id": id,
-                "success": data.success,
-                "expression": data.expression,
-                "diagnostics": data.diagnostics,
-                "tokens": data.tokens,
-            });
+            hash<auto> data = session.handleAction("dpql-parse", {"text": text, "kind": kind});
+            data.type = "parse";
+            data.id = id;
+            sendMessage(data);
         } catch (hash<ExceptionInfo> ex) {
             sendError(id, ex.err ?? "PARSE-ERROR", ex.desc ?? "Parse error");
         }
     }
 
     #! Handles a validation request
-    private handleValidate(*string id, *string text) {
+    private handleValidate(*string id, *string text, *string kind) {
         try {
-            hash<auto> data = session.handleAction("dpql-validate", {"text": text});
+            hash<auto> data = session.handleAction("dpql-validate", {"text": text, "kind": kind});
             sendMessage({
                 "type": "validate",
                 "id": id,
@@ -235,11 +260,12 @@ public class DpqlWebSocketConnection inherits WebSocketHandler::WebSocketConnect
     }
 
     #! Handles a completion request
-    private handleComplete(*string id, *string text, *int position) {
+    private handleComplete(*string id, *string text, *int position, *string kind) {
         try {
             hash<auto> data = session.handleAction("dpql-get-completions", {
                 "text": text,
                 "position": position,
+                "kind": kind,
             });
             sendMessage({
                 "type": "completions",
@@ -252,9 +278,10 @@ public class DpqlWebSocketConnection inherits WebSocketHandler::WebSocketConnect
     }
 
     #! Handles a serialize request
-    private handleSerialize(*string id, *hash<auto> exp) {
+    private handleSerialize(*string id, *hash<auto> exp, *string kind) {
         try {
-            hash<auto> data = session.handleAction("dpql-serialize", {"expression": exp});
+            hash<auto> data = session.handleAction("dpql-serialize", kind == "query"
+                ? {"kind": kind, "query": exp} : {"expression": exp});
             sendMessage({
                 "type": "serialize",
                 "id": id,

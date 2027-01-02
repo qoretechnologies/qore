@@ -1399,10 +1399,6 @@
           "source": "Update an existing QR code",
           "message": "Mettre à jour un code QR existant"
         },
-        "app.Qml0bHk.action.dXBkYXRlLXFyLWNvZGU.desc": {
-          "source": "Update the title, destination, appearance, or archive status of a QR code",
-          "message": "Mettre à jour le titre, la destination, l'apparence ou le statut d'archivage d'un code QR"
-        },
         "app.Qml0bHk.action.dXBkYXRlLXFyLWNvZGU.option.cXJjb2RlX2lk.display_name": {
           "source": "QR code ID",
           "message": "ID de code QR"
@@ -1442,14 +1438,6 @@
         "app.Qml0bHk.action.dXBkYXRlLXFyLWNvZGU.option.ZGVzdGluYXRpb24.display_name": {
           "source": "Destination",
           "message": "Destination"
-        },
-        "app.Qml0bHk.action.dXBkYXRlLXFyLWNvZGU.option.ZGVzdGluYXRpb24.short_desc": {
-          "source": "New target URL or bitlink",
-          "message": "Nouvelle URL cible ou bitlink"
-        },
-        "app.Qml0bHk.action.dXBkYXRlLXFyLWNvZGU.option.ZGVzdGluYXRpb24.desc": {
-          "source": "The new destination for the QR code. Provide either `long_url` or `bitlink_id`",
-          "message": "La nouvelle destination pour le code QR. Indiquez soit `long_url`, soit `bitlink_id`"
         },
         "app.Qml0bHk.action.dXBkYXRlLXFyLWNvZGU.option.ZGVzdGluYXRpb24.field.Yml0bGlua19pZA.display_name": {
           "source": "Bitlink ID",
@@ -1686,6 +1674,26 @@
         "app.Qml0bHk.action.Yml0bGluay1jbGljaw.option.Z3JvdXBfZ3VpZA.desc": {
           "source": "The group GUID to watch for bitlink click events. If not provided, uses the default group",
           "message": "Le GUID du groupe dans lequel surveiller les clics sur les bitlinks. S'il n'est pas indiqué, le groupe par défaut est utilisé"
+        },
+        "app.Qml0bHk.action.bGlzdC1xci1jb2Rlcw.option.bGltaXQ.display_name": {
+          "source": "Limit",
+          "message": "Limite"
+        },
+        "app.Qml0bHk.action.bGlzdC1xci1jb2Rlcw.option.bGltaXQ.short_desc": {
+          "source": "Maximum results",
+          "message": "Résultats maximums"
+        },
+        "app.Qml0bHk.action.dXBkYXRlLXFyLWNvZGU.desc": {
+          "source": "Update the title, appearance, tags, expiration, or archive status of a QR code",
+          "message": "Mettre à jour le titre, l’apparence, les tags, la date d’expiration ou le statut d’archivage d’un code QR"
+        },
+        "app.Qml0bHk.action.dXBkYXRlLXFyLWNvZGU.option.ZGVzdGluYXRpb24.short_desc": {
+          "source": "Deprecated; ignored by Bitly QR code update",
+          "message": "Obsolète et ignoré lors de la mise à jour des codes QR Bitly"
+        },
+        "app.Qml0bHk.action.dXBkYXRlLXFyLWNvZGU.option.ZGVzdGluYXRpb24.desc": {
+          "source": "Bitly's `PATCH /v4/qr-codes/{qrcode_id}` endpoint does not accept `destination`; this option has no effect and is not sent (retained for compatibility with saved actions)",
+          "message": "Le point de terminaison `PATCH /v4/qr-codes/{qrcode_id}` de Bitly n’accepte pas `destination`. Cette option est sans effet et n’est pas envoyée. Elle est conservée pour assurer la compatibilité avec les actions enregistrées."
         }
       }
     }

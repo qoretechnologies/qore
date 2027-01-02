@@ -845,15 +845,15 @@ public class DataProviderQueryEvaluator {
                 return NOTHING;
             }
             if (op == DP_OP_PLUS) {
-                return lhs + rhs;
+                return dp_add(lhs, rhs);
             }
             if (op == DP_OP_MINUS) {
-                return lhs - rhs;
+                return dp_sub(lhs, rhs);
             }
             if (op == DP_OP_MULT) {
-                return lhs * rhs;
+                return dp_mul(lhs, rhs);
             }
-            return lhs / rhs;
+            return dp_div(lhs, rhs);
         }
 
         throw "UNSUPPORTED-OPERATOR",
@@ -885,6 +885,8 @@ public class DataProviderQueryAccumulator {
         int used_bytes = 0;
         #! Accumulated groups keyed by canonical group key string
         hash<string, hash<auto!>> groups;
+        #! Distinct-value sets kept outside \c groups so count_distinct() updates in place without copy-on-write
+        hash<string, hash<string, hash<string, bool>>> distinct_seen = {};
         #! Group key insertion order for deterministic iteration
         list<string> group_order = ();
         #! Number of input records accumulated
@@ -954,13 +956,13 @@ public class DataProviderQueryAccumulator {
                 "record_count": 0,
                 "agg": initGroupAggs(),
             };
-            int extra_bytes = updateGroupAggs(\new_grp, rec, used_bytes + grp_bytes);
+            int extra_bytes = updateGroupAggs(gkey, \new_grp, rec, used_bytes + grp_bytes);
             used_bytes += grp_bytes + extra_bytes;
             groups{gkey} = new_grp;
             push group_order, gkey;
         } else {
             hash<auto!> grp = groups{gkey};
-            int extra_bytes = updateGroupAggs(\grp, rec, used_bytes);
+            int extra_bytes = updateGroupAggs(gkey, \grp, rec, used_bytes);
             used_bytes += extra_bytes;
             groups{gkey} = grp;
         }
@@ -975,11 +977,11 @@ public class DataProviderQueryAccumulator {
                 "record_count": 0,
                 "agg": initGroupAggs(),
             };
-            return (buildOutputRecord(empty_grp),);
+            return (buildOutputRecord("", empty_grp),);
         }
         list<hash<auto>> rv = ();
         foreach string gkey in (group_order) {
-            push rv, buildOutputRecord(groups{gkey});
+            push rv, buildOutputRecord(gkey, groups{gkey});
         }
         return rv;
     }
@@ -1002,12 +1004,10 @@ public class DataProviderQueryAccumulator {
             }
             switch (spec.aggregate) {
                 case DataProviderAggregate::Count:
+                case DataProviderAggregate::CountDistinct:
                     break;
                 case DataProviderAggregate::CountValues:
                     agg{spec.name} = {"count": 0};
-                    break;
-                case DataProviderAggregate::CountDistinct:
-                    agg{spec.name} = {"seen": {}};
                     break;
                 case DataProviderAggregate::Sum:
                 case DataProviderAggregate::Avg:
@@ -1023,11 +1023,11 @@ public class DataProviderQueryAccumulator {
     }
 
     #! Updates a group's accumulators for one record; returns incremental bytes added (enforcing max_bytes before storing)
-    private int updateGroupAggs(reference<hash<auto!>> grp, hash<auto> rec, int current_bytes) {
+    private int updateGroupAggs(string gkey, reference<hash<auto!>> grp, hash<auto> rec, int current_bytes) {
         int added_bytes = 0;
         hash<auto!> agg = grp.agg;
 
-        # First evaluate all expressions and check memory budget before mutating distinct sets
+        # First evaluate all expressions, check types, and check memory budget before mutating any state
         list<hash<auto>> pending = ();
         foreach hash<DataProviderQueryOutput> spec in (output_specs) {
             if (!exists spec.aggregate || spec.aggregate == DataProviderAggregate::Count) {
@@ -1039,7 +1039,7 @@ public class DataProviderQueryAccumulator {
             }
             if (spec.aggregate == DataProviderAggregate::CountDistinct) {
                 string vkey = DataProviderQueryEvaluator::canonicalValueKey(val);
-                if (!agg{spec.name}.seen.hasKey(vkey)) {
+                if (!(distinct_seen{gkey}{spec.name}.hasKey(vkey) ?? False)) {
                     int inc = 48 + vkey.size();
                     if (exists max_bytes && current_bytes + added_bytes + inc > max_bytes) {
                         throw "QUERY-LIMIT-EXCEEDED",
@@ -1048,8 +1048,15 @@ public class DataProviderQueryAccumulator {
                              "count": current_bytes + added_bytes + inc};
                     }
                     added_bytes += inc;
+                    push pending, {"spec": spec, "vkey": vkey};
                 }
-                push pending, {"spec": spec, "val": val, "vkey": vkey};
+            } else if (spec.aggregate == DataProviderAggregate::Sum || spec.aggregate == DataProviderAggregate::Avg) {
+                int tc = val.typeCode();
+                if (tc != NT_INT && tc != NT_FLOAT && tc != NT_NUMBER) {
+                    throw "QUERY-TYPE-ERROR",
+                        sprintf("aggregate %y requires a numeric value, got type %y", spec.aggregate, val.type());
+                }
+                push pending, {"spec": spec, "val": val, "tc": tc};
             } else if (spec.aggregate == DataProviderAggregate::Min || spec.aggregate == DataProviderAggregate::Max) {
                 hash<auto> st = agg{spec.name};
                 bool will_store = False;
@@ -1085,24 +1092,23 @@ public class DataProviderQueryAccumulator {
         ++grp.record_count;
         foreach hash<auto> item in (pending) {
             hash<DataProviderQueryOutput> spec = item.spec;
+            if (spec.aggregate == DataProviderAggregate::CountDistinct) {
+                # Mutate member hash directly in place so Qore COW never copies the set
+                distinct_seen{gkey}{spec.name}{item.vkey} = True;
+                continue;
+            }
             auto val = item.val;
             hash<auto!> st = agg{spec.name};
             switch (spec.aggregate) {
                 case DataProviderAggregate::Count:
+                case DataProviderAggregate::CountDistinct:
                     break;
                 case DataProviderAggregate::CountValues:
                     ++st.count;
                     break;
-                case DataProviderAggregate::CountDistinct:
-                    st.seen{item.vkey} = True;
-                    break;
                 case DataProviderAggregate::Sum:
                 case DataProviderAggregate::Avg: {
-                    int tc = val.typeCode();
-                    if (tc != NT_INT && tc != NT_FLOAT && tc != NT_NUMBER) {
-                        throw "QUERY-TYPE-ERROR",
-                            sprintf("aggregate %y requires a numeric value, got type %y", spec.aggregate, val.type());
-                    }
+                    int tc = item.tc;
                     ++st.count;
                     if (tc == NT_FLOAT) {
                         if (!st.has_float) {
@@ -1131,7 +1137,7 @@ public class DataProviderQueryAccumulator {
         return added_bytes;
     }
 
-    private hash<auto> buildOutputRecord(hash<auto> grp) {
+    private hash<auto> buildOutputRecord(string gkey, hash<auto> grp) {
         hash<auto> out = {};
         foreach hash<DataProviderQueryOutput> spec in (output_specs) {
             if (!exists spec.aggregate) {
@@ -1152,7 +1158,7 @@ public class DataProviderQueryAccumulator {
                     out{spec.name} = grp.agg{spec.name}.count;
                     break;
                 case DataProviderAggregate::CountDistinct:
-                    out{spec.name} = grp.agg{spec.name}.seen.size();
+                    out{spec.name} = distinct_seen{gkey}{spec.name}.size();
                     break;
                 case DataProviderAggregate::Sum: {
                     hash<auto> st = grp.agg{spec.name};
@@ -1698,7 +1704,7 @@ public class DataProviderQueryPlanner {
             } else {
                 list<string> refs = collectFieldRefs(query.having);
                 foreach string r in (refs) {
-                    if (!having_allowed_names{r}) {
+                    if (!isHavingName(r, having_allowed_names)) {
                         push problems, <DataProviderQueryProblem>{
                             "code": "INVALID-QUERY",
                             "desc": sprintf("having references %y which is not a group key or aggregate output name", r),
@@ -2079,6 +2085,12 @@ public class DataProviderQueryPlanner {
         return False;
     }
 
+    #! A grouped record has flat output names, even when a name contains an escaped dot.
+    static bool isHavingName(string field, hash<string, bool> names) {
+        list<string> path = AbstractDataProvider::getFieldPath(field);
+        return path.size() == 1 && names.hasKey(path[0]);
+    }
+
     private static list<string> collectFieldRefs(hash<DataProviderExpression> exp) {
         list<string> rv = ();
         foreach auto arg in (exp.args) {
@@ -2145,6 +2157,8 @@ public class DataProviderQueryRecordIterator inherits AbstractDataProviderRecord
         return materialized && pos >= 0 && pos < rows.size();
     }
 
+    /** @throw INVALID-ITERATOR the iterator does not point to an element
+    */
     hash<auto> getValue() {
         if (!valid()) {
             throw "INVALID-ITERATOR", "iterator is not pointing at a valid element";
@@ -2328,10 +2342,13 @@ public class DataProviderQueryRecordIterator inherits AbstractDataProviderRecord
         }
         int end = buf.size();
         if (exists query.limit && !spec.push_limit) {
-            int max_end = start + query.limit;
-            if (max_end < end) {
-                end = max_end;
+            if (query.limit < end - start) {
+                end = start + query.limit;
             }
+        }
+        if (end <= start) {
+            rows = ();
+            return;
         }
         rows = start == 0 && end == buf.size() ? buf : buf[start .. end - 1];
     }

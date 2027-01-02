@@ -2668,8 +2668,8 @@
           "message": "Zobrazit a vyhledat objednávky"
         },
         "app.U2hpcHBv.action.bGlzdC1vcmRlcnM.desc": {
-          "source": "Retrieve a list of orders from Shippo with optional filtering by creation date, shop app, or order status.",
-          "message": "Získat seznam objednávek ze služby Shippo s volitelným filtrováním podle data vytvoření, aplikace obchodu nebo stavu objednávky."
+          "source": "Retrieve a list of orders from Shippo with optional filtering by shop app, or order status.",
+          "message": "Načíst seznam objednávek ze služby Shippo s volitelným filtrováním podle aplikace obchodu nebo stavu objednávky."
         },
         "app.U2hpcHBv.action.bGlzdC1vcmRlcnM.option.b3JkZXJfc3RhdHVz.display_name": {
           "source": "Order status",

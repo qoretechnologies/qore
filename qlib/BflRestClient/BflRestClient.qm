@@ -35,10 +35,10 @@
 %requires QoreAsyncJobUtils
 %requires QoreMediaUtils >= 1.1
 %requires json
-%requires(reexport) RestSchemaActions
+%requires(reexport) RestSchemaActions >= 1.21
 
 module BflRestClient {
-    version = "1.7";
+    version = "1.8";
     desc = "user module for calling Black Forest Labs (FLUX) REST services";
     author = "Qore Technologies <info@qoretechnologies.com>";
     url = "https://qore.org";
@@ -110,6 +110,9 @@ binary image = job.media.data;
     variables.
 
     @section BflRestClientRelnotes Release Notes
+
+    @subsection BflRestClientv1_8 BflRestClient v1.8
+    - options and response types of actions are built when they are first used
 
     @subsection BflRestClientv1_7 BflRestClient v1.7
     - fixed a \c RUNTIME-TYPE-ERROR exception when a video generator is created with a duration and with no provider

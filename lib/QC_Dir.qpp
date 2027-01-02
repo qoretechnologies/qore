@@ -60,6 +60,8 @@ static bool dir_entry_readable(QoreSandboxManager* sm, const QoreString& path) {
         return true;
     }
     ExceptionSink denied;
+    // an entry left out is no refusal
+    QoreAccessProbe probe(denied);
     bool rv = sm->checkFilesystemAccess(path.c_str(), QSEC_READ, &denied);
     denied.clear();
     return rv;
@@ -104,6 +106,8 @@ static int dir_entry_readlink(DIR* dptr, const char* name, const QoreString& fna
 static int dir_entry_policy_status(QoreSandboxManager& sm, DIR* dptr, const char* name, const QoreString& fname,
         const QoreString& cname, const std::string& check_dir, struct stat& buf, std::string& link_text) {
     ExceptionSink denied;
+    // an entry left out is no refusal
+    QoreAccessProbe probe(denied);
     // an entry of /dev/fd where it is not a link (macOS, the BSDs) is not a link either, but reaches the file of a
     // descriptor, whatever its path: the policy decides for that file, and its status is read through the descriptor
     // (q_sandbox_pinned_stat())
@@ -205,7 +209,8 @@ ReferenceHolder<QoreListNode> qore_qd_private::list(ExceptionSink *xsink, int st
             struct stat dbuf;
             std::string canon;
             if (fstat(dirfd(dptr), &dbuf) || q_get_open_file_path(dirfd(dptr), dbuf, dirname.c_str(), canon)) {
-                xsink->raiseException("FILESYSTEM-ACCESS-DENIED", "Access to '%s' denied: the directory opened "
+                qore_raise_access_refusal(xsink, QoreAccessKind::Filesystem,
+                    "Access to '%s' denied: the directory opened "
                     "cannot be identified by a path, so the security policy cannot be applied to it",
                     qore_msg_path(dirname.c_str()).c_str());
                 return ReferenceHolder<QoreListNode>(xsink);

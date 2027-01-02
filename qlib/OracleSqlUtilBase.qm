@@ -47,7 +47,7 @@
 # enable all warnings
 
 module OracleSqlUtilBase {
-    version = "1.21";
+    version = "1.22";
     desc = "user module for working with Oracle SQL data";
     author = "David Nichols <david@qore.org>";
     url = "http://qore.org";
@@ -93,6 +93,9 @@ module OracleSqlUtilBase {
 
     For example, for the following select:
     @code{.py}
+%requires SqlUtil
+
+AbstractTable table;
 *list<auto> rows = table.selectRows({"where": {"type": "user"}, "limit": 100, "offset": 200});
     @endcode
     the following SQL is generated for Oracle with a pre 12c server:
@@ -417,6 +420,9 @@ hash schema = (
 */
 /** @page ora_relnotes Release Notes
 
+    @section oracle122 OracleSqlUtilBase v1.22
+    - comparisons of comparison results now raise \c EXPRESSION-ERROR before binding the operands
+
     @section oracle121 OracleSqlUtilBase v1.21
     - added support for the \c statement_time database clock expression
       (<a href="https://github.com/qoretechnologies/qore/issues/8841">issue 8841</a>)
@@ -428,8 +434,8 @@ hash schema = (
     @section oracle120 OracleSqlUtilBase v1.20
     - an object given as a value is refused with \c VALUE-ERROR, or with
       \c INDEX-OPTION-ERROR for an index option
-    - implemented @ref OracleSqlUtilBase::OracleTableBase::getReturningBindArgs() "getReturningBindArgs()" and
-      @ref OracleSqlUtilBase::OracleTableBase::normalizeReturningOutput() "normalizeReturningOutput()" so
+    - implemented @ref OracleSqlUtilBase::OracleTable::getReturningBindArgs() "getReturningBindArgs()" and
+      @ref OracleSqlUtilBase::OracleTable::normalizeReturningOutput() "normalizeReturningOutput()" so
       @ref BulkSqlUtil::BulkInsertOperation "BulkInsertOperation" binds column-typed \c "returning" output
       placeholders and maps renamed placeholder names consistently from the second block onward
 
@@ -3335,6 +3341,10 @@ public class OracleDatabase inherits SqlUtil::AbstractDatabase {
 /** this is the specialization of SqlUtil::AbstractTable
 */
 public class OracleTable inherits SqlUtil::AbstractTable {
+    private bool supportsNestedComparisonsImpl() {
+        return False;
+    }
+
     public {
         #! The leading keyword of a select query; an optimizer hint is only recognized directly after it
         const SelectKeyword = "select";

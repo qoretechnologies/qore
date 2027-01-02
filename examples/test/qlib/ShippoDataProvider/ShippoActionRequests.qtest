@@ -1,0 +1,357 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# test-platform: macos - connections to a loopback test server
+# Copyright 2026 Qore Technologies, s.r.o.
+
+%modern
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires ../../TestConnectionCount.qm
+%requires QUnit
+%requires DataProvider
+%requires Logger
+%requires HttpServerUtil
+%requires HttpServer
+%requires json
+%requires ShippoDataProvider
+%exec-class ShippoActionRequests
+
+#! Answer only requests sent to this test's listener.
+class ShippoRecorder inherits AbstractHttpRequestHandler {
+    public {
+        list<hash<auto>> calls = ();
+        list<auto> replies = ();
+        bool reject;
+    }
+
+    hash<HttpResponseInfo> handleRequest(hash<auto> cx, hash<auto> hdr, *data body) {
+        if (TestConnectionCount::foreignTcpRequest(cx)) {
+            return <HttpResponseInfo>{"code": 404};
+        }
+        hash<auto> uri = parse_uri_query(hdr.path);
+        int index = calls.size();
+        push calls, {"method": hdr.method, "path": uri.method, "query": uri.params ?? {},
+            "body": body ? parse_json(body.toString()) : NOTHING};
+        return <HttpResponseInfo>{
+            "code": reject ? 400 : 200,
+            "hdr": {"Content-Type": MimeTypeJson},
+            "body": make_json(reject ? {"status": 400, "title": "invalid sample"} : replies[index] ?? {}),
+        };
+    }
+}
+
+public class ShippoActionRequests inherits QUnit::Test {
+    constructor() : Test("ShippoActionRequests", "1.0", \ARGV) {
+        HttpServer server(<HttpServerOptionInfo>{"logger": new Logger("server", LoggerLevel::getLevelError())});
+        on_exit server.stop();
+        int port = server.addListener(<HttpListenerOptionInfo>{"node": "127.0.0.1", "service": 0}).port;
+        ShippoRecorder handler();
+        server.setDefaultHandler("shippo", handler);
+        ShippoDataProvider::ShippoDataProvider root({"shipporestclient_options": {
+            "url": "http://127.0.0.1:" + port + "", "apikey": "test-key",
+        }});
+        addTestCase("provider-specific non-event actions have request cases", sub () {
+            list<hash<DataProviderActionInfo>> actions = DataProviderActionCatalog::getActions(
+                ShippoDataProvider::AppName);
+            assertEq(sort(map $1.action, actions, $1.action_code != DPAT_EVENT
+                && $1.action != AbstractDataProvider::GenericApiCallActionName), sort(map $1.name, cases()));
+        });
+        foreach hash<auto> item in (cases()) {
+            hash<auto> row = item;
+            addTestCase(row.name, sub () { checkAction(root, handler, row); });
+        }
+        set_return_value(main());
+    }
+
+    # https://docs.goshippo.com/api-reference/overview
+    private list<hash<auto>> cases() {
+        hash<auto> shipment = {
+            "object_id": "obj", "object_created": "2026-01-01T10:00:00Z", "object_updated": "2026-01-01T10:00:00Z",
+            "object_owner": "test@example.invalid", "status": "SUCCESS", "metadata": "example",
+            "address_from": {"city": "Oakland"}, "address_to": {"city": "Berkeley"},
+            "parcels": ({"weight": "1.5", "mass_unit": "lb"},), "rates": (), "carrier_accounts": ("acct1",), "messages": (),
+        };
+        hash<auto> order = {
+            "object_id": "obj", "placed_at": "2026-01-01T10:00:00Z", "to_address": {"city": "Berkeley"},
+        };
+        return (
+            {
+                "name": "create-shipment",
+                "input": {
+                    "address_from": {
+                        "name": "Lee",
+                        "street1": "1 Main St",
+                        "city": "Oakland",
+                        "state": "CA",
+                        "zip": "94601",
+                        "country": "US",
+                    },
+                    "address_to": {
+                        "name": "Lee",
+                        "street1": "2 Main St",
+                        "city": "Oakland",
+                        "state": "CA",
+                        "zip": "94601",
+                        "country": "US",
+                    },
+                    "parcels": (
+                        {
+                            "length": 2.5,
+                            "width": 2.5,
+                            "height": 2.5,
+                            "distance_unit": "in",
+                            "weight": 1.5,
+                            "mass_unit": "lb",
+                        },
+                    ),
+                    "async": False,
+                },
+                "method": "POST",
+                "path": "shipments",
+                "body": {
+                    "address_from": {
+                        "name": "Lee",
+                        "street1": "1 Main St",
+                        "city": "Oakland",
+                        "state": "CA",
+                        "zip": "94601",
+                        "country": "US",
+                    },
+                    "address_to": {
+                        "name": "Lee",
+                        "street1": "2 Main St",
+                        "city": "Oakland",
+                        "state": "CA",
+                        "zip": "94601",
+                        "country": "US",
+                    },
+                    "parcels": (
+                        {
+                            "length": 2.5,
+                            "width": 2.5,
+                            "height": 2.5,
+                            "distance_unit": "in",
+                            "weight": 1.5,
+                            "mass_unit": "lb",
+                        },
+                    ),
+                    "async": False,
+                },
+                "reply": shipment,
+                "expected": shipment,
+            },
+            {
+                "name": "get-shipment",
+                "input": {"shipment_id": "obj"},
+                "method": "GET",
+                "path": "shipments/obj",
+                "reply": shipment,
+                "expected": shipment,
+                "bad": (
+                    {"shipment_id": ""},
+                    {"shipment_id": ".."},
+                    {"shipment_id": "a/b"},
+                    {"shipment_id": "a?b"},
+                ),
+            },
+            {
+                "name": "search-shipments",
+                "input": {"page": 1, "results": 1},
+                "method": "GET",
+                "path": "shipments",
+                "query": {"page": "1", "results": "1"},
+                "reply": {"results": (shipment,)},
+                "expected": (shipment,),
+                "find": True,
+                "empty": {"results": ()},
+                "record": new ShippoShipmentDataType(),
+            },
+            {
+                "name": "create-label-by-rate",
+                "input": {"rate": "rate1", "async": False},
+                "method": "POST",
+                "path": "transactions",
+                "body": {"rate": "rate1", "async": False},
+                "reply": {"object_id": "obj", "status": "SUCCESS", "tracking_number": "123"},
+                "expected": {"object_id": "obj", "status": "SUCCESS", "tracking_number": "123"},
+            },
+            {
+                "name": "get-shipping-label",
+                "input": {"transaction_id": "obj"},
+                "method": "GET",
+                "path": "transactions/obj",
+                "reply": {"object_id": "obj", "status": "SUCCESS", "tracking_number": "123"},
+                "expected": {"object_id": "obj", "status": "SUCCESS", "tracking_number": "123"},
+                "bad": (
+                    {"transaction_id": ""},
+                    {"transaction_id": ".."},
+                    {"transaction_id": "a/b"},
+                    {"transaction_id": "a?b"},
+                ),
+            },
+            {
+                "name": "search-shipping-labels",
+                "input": {"page": 1, "results": 1, "rate": "rate1"},
+                "method": "GET",
+                "path": "transactions",
+                "query": {"page": "1", "results": "1", "rate": "rate1"},
+                "reply": {"results": ({"object_id": "obj", "status": "SUCCESS", "tracking_number": "123"},)},
+                "expected": ({"object_id": "obj", "status": "SUCCESS", "tracking_number": "123"},),
+                "find": True,
+                "empty": {"results": ()},
+                "record": new ShippoTransactionDataType(),
+            },
+            {
+                "name": "create-order",
+                "input": {
+                    "to_address": {
+                        "name": "Lee",
+                        "street1": "1 Main St",
+                        "city": "Oakland",
+                        "state": "CA",
+                        "zip": "94601",
+                        "country": "US",
+                    },
+                    "placed_at": date("2026-01-01T10:00:00+00:00"),
+                    "weight": "1",
+                    "weight_unit": "lb",
+                },
+                "method": "POST",
+                "path": "orders",
+                "body": {
+                    "to_address": {
+                        "name": "Lee",
+                        "street1": "1 Main St",
+                        "city": "Oakland",
+                        "state": "CA",
+                        "zip": "94601",
+                        "country": "US",
+                    },
+                    "placed_at": "2026-01-01T10:00:00+00:00",
+                    "weight": "1",
+                    "weight_unit": "lb",
+                },
+                "reply": order,
+                "expected": order,
+            },
+            {
+                "name": "get-order",
+                "input": {"order_id": "obj"},
+                "method": "GET",
+                "path": "orders/obj",
+                "reply": order,
+                "expected": order,
+                "bad": ({"order_id": ""}, {"order_id": ".."}, {"order_id": "a/b"}, {"order_id": "a?b"}),
+            },
+            {
+                "name": "list-orders",
+                "input": {
+                    "page": 1,
+                    "results": 1,
+                    "order_status": "PAID",
+                    "object_created_gt": date("2026-01-01T10:00:00Z"),
+                    "object_created_lt": date("2026-02-01T10:00:00Z"),
+                },
+                "method": "GET",
+                "path": "orders",
+                "query": {"page": "1", "results": "1", "order_status[]": "PAID"},
+                "reply": {"results": (order,)},
+                "expected": (order,),
+                "find": True,
+                "empty": {"results": ()},
+                "record": new ShippoOrderDataType(),
+            },
+            {
+                "name": "validate-address",
+                "input": {
+                    "name": "Lee",
+                    "street1": "1 Main St",
+                    "city": "Oakland",
+                    "state": "CA",
+                    "zip": "94601",
+                    "country": "US",
+                },
+                "method": "POST",
+                "path": "addresses",
+                "body": {
+                    "name": "Lee",
+                    "street1": "1 Main St",
+                    "city": "Oakland",
+                    "state": "CA",
+                    "zip": "94601",
+                    "country": "US",
+                    "validate": True,
+                },
+                "reply": {
+                    "object_id": "a",
+                    "is_complete": True,
+                    "validation_results": {"is_valid": True, "messages": ()},
+                },
+                "expected": {
+                    "object_id": "a",
+                    "is_complete": True,
+                    "validation_results": {"is_valid": True, "messages": ()},
+                },
+            },
+        );
+    }
+
+    private auto invoke(AbstractDataProvider op, hash<auto> row) {
+        if (row.find) {
+            return map $1, op.searchRecords(NOTHING, row.input);
+        }
+        return op.doRequest(row.input);
+    }
+
+    private checkAction(AbstractDataProvider root, ShippoRecorder handler, hash<auto> row) {
+        hash<DataProviderActionInfo> action = DataProviderActionCatalog::getAppActionEx(
+            ShippoDataProvider::AppName, row.name);
+        AbstractDataProvider op = root.getChildProviderPath(action.path);
+        handler.calls = ();
+        handler.reject = False;
+        handler.replies = (row.reply,);
+        auto result = invoke(op, row);
+        assertEq(handler.replies.size(), handler.calls.size(), row.name);
+        hash<auto> call = handler.calls[0];
+        assertEq(row.method, call.method, row.name);
+        assertEq(row.path, call.path, row.name);
+        assertEq(row.query ?? {}, call.query, row.name);
+        assertEq(row.body, call.body, row.name);
+        assertEq(row.expected, result, row.name);
+        if (action.action_code == DPAT_API) {
+            op.getResponseType().acceptsValue(result);
+        }
+        if (row.find) {
+            foreach auto item in (result) {
+                row.record.acceptsValue(item);
+            }
+            assertThrows("SEARCH-OPTION-ERROR", sub () {
+                op.searchRecords(NOTHING, row.input + {"unknown_option": True});
+            });
+        } else {
+            assertThrows("REQUEST-OPTION-ERROR", sub () {
+                op.doRequest(row.input, {"unknown_option": True});
+            });
+        }
+        foreach auto bad in (row.bad) {
+            assertThrows("INVALID-REQUEST", sub () { invoke(op, row + {"input": bad}); });
+        }
+        assertEq(1, handler.calls.size());
+        handler.calls = ();
+        if (exists row.empty) {
+            handler.replies = (row.empty,);
+            assertEq((), invoke(op, row), row.name);
+            assertEq(1, handler.calls.size(), row.name);
+            handler.calls = ();
+        }
+        handler.reject = True;
+        try {
+            invoke(op, row);
+            fail(row.name);
+        } catch (hash<ExceptionInfo> ex) {
+            assertEq("REST-RESPONSE-ERROR", ex.err, row.name);
+            assertEq(400, ex.arg.status_code, row.name);
+            assertEq("invalid sample", ex.arg.body.title, row.name);
+        }
+        assertEq(1, handler.calls.size(), row.name);
+    }
+}

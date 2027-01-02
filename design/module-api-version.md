@@ -177,7 +177,12 @@ Qorus repository or in any of the 42 `qoretechnologies` module repositories (Git
 `QORE_PIN_RESOLVE_LEAF_LINK` and the inline holder `QorePinnedPathHolder` (feature macro `_QORE_HAS_PINNED_PATH`,
 qore/QoreSandboxManager.h) are added under API 2.4 (#8548): exported functions and a type that a module built with the
 previous headers does not use; the holder's inline code only calls the new functions, and no existing declaration or
-layout changes.
+layout changes.  The flags `QORE_PIN_TREE` and `QORE_PIN_ENTRY` are added later under API 2.4: a module tests
+`#ifdef QORE_PIN_TREE` for both; a module built with them gets `EINVAL` from a library that does not know them, which
+refuses the operation.
+`QoreSandboxManager::checkFilesystemTreeAccess()`, added with them, is a new nonvirtual exported member function; the
+layout of the class is unchanged.  A module that calls it does not load with a library that does not have it, or ends
+with a symbol lookup error at the first call when symbols are bound lazily.
 
 `QoreURL::hasPort()` adds a nonvirtual exported member function under API 2.4 (#8710): whether a URL gives a port,
 also port 0, which `getPort()` returns as for no port; the layout of the class is unchanged, and a module built with the
@@ -384,6 +389,13 @@ module that is built with the new headers and reads from a stream with these fun
 module must be paired with a library that has the export.  The header record (`cmake/module-api-headers.txt`) is updated
 without an API increment.
 
+`qore_raise_access_refusal()`, `qore_raise_access_refusal_errno()`, `qore_count_access_refusal()`, `QoreAccessProbe`,
+`QoreAccessDeciderHelper`, the enumeration `QoreAccessKind` and the nonvirtual member function `QoreSandboxManager::getAccessRefusals()`
+(`qore/QoreSandboxManager.h`, #10461) are added under API 2.4; the feature macro is `_QORE_HAS_ACCESS_REFUSALS`.  No class
+layout, existing signature or inline code changes.  A module that raises the exception of a refused access itself works
+as before, and its refusals are not counted; one that calls the new functions must be paired with a library that has
+them.  The header record (`cmake/module-api-headers.txt`) is updated without an API increment.
+
 `QoreReflectionCaller` (`qore/QoreReflection.h`, #7938) checks reading and writing separately under API 2.4.  The existing
 names (`Access::Value`, `appliesMemberAccess()`, `checkClassElementAccess()`, `canUseObjectElementClass()`,
 `appliesModuleExports()`, `canSeeNamespace()`, `canSeeDeclaration()`, `canSeeClass()` and `canSeeVariant()`) answer for
@@ -410,6 +422,14 @@ after it is rebuilt.
 
 `qore_cancellable_openat()` and `qore_enable_open_cancellation()`, with the feature macro `_QORE_HAS_CANCELLABLE_OPEN`,
 add exported functions under API 2.4.
+
+`q_sb_check_alloc()` and `q_sb_has_memory_limit()` (qore/QoreSandboxManager.h) add exported functions under API 2.4
+(#10368, #10369): a check of a request for memory against the limit of the sandbox, and whether there is one.  The
+inline read methods of `InputStream` call the first; a module built with the earlier headers keeps its own copies of
+them without the check, and works as before.
+
+`qore/QoreSandboxManager.h` declares the class `QoreSandboxManager` before its first use, so that the header compiles
+alone.  This changes nothing for a module.
 
 ## Guard
 

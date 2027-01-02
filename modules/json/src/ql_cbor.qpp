@@ -705,21 +705,113 @@ static int cbor_check_write_depth(int depth, int limit, QoreSandboxManager* sm, 
     return -1;
 }
 
+/* The bytes of a CBOR value that is being written; they go to the binary value that is returned
+
+   The sandbox that governs the call counts the memory of the binary value as it grows, and the limits are checked by
+   the bytes written as well as by the elements: the same long string can be in a value many times, so the result can be
+   much larger than the value.
+*/
+class CborWriter {
+public:
+    DLLLOCAL explicit CborWriter(BinaryNode& bin) : bin(bin) {
+    }
+
+    DLLLOCAL void push_back(uint8_t ch) {
+        if (used == sizeof(small)) {
+            flush();
+        }
+        small[used++] = ch;
+        ++written;
+    }
+
+    DLLLOCAL void append(const uint8_t* data, size_t size) {
+        if (!size) {
+            return;
+        }
+        written += size;
+        if (size > sizeof(small) - used) {
+            flush();
+            if (size > sizeof(small)) {
+                bin.append(data, size);
+                return;
+            }
+        }
+        memcpy(small + used, data, size);
+        used += size;
+    }
+
+    DLLLOCAL void flush() {
+        if (used) {
+            bin.append(small, used);
+            used = 0;
+        }
+    }
+
+    // called before each element is written; returns true if an exception was raised
+    DLLLOCAL bool check(ExceptionSink* xsink, const char* operation) {
+        if (++elements < CBOR_INTERRUPT_CHECK_INTERVAL && written < CheckBytes) {
+            return false;
+        }
+        elements = 0;
+        written = 0;
+        return qore_check_cancel(xsink, operation);
+    }
+
+private:
+    // the bytes written between two checks
+    static constexpr size_t CheckBytes = 65536;
+
+    BinaryNode& bin;
+    // the bytes that are not in the binary value yet: most items are small
+    uint8_t small[1024];
+    size_t used = 0;
+    size_t written = 0;
+    unsigned elements = 0;
+};
+
+// what the encoder writes to
+class CborSink {
+public:
+    using value_type = uint8_t;
+
+    DLLLOCAL explicit CborSink(CborWriter& writer) : writer(&writer) {
+    }
+
+    DLLLOCAL void push_back(uint8_t ch) {
+        writer->push_back(ch);
+    }
+
+    DLLLOCAL void append(const uint8_t* data, size_t size) {
+        writer->append(data, size);
+    }
+
+    DLLLOCAL void flush() {
+        writer->flush();
+    }
+
+private:
+    CborWriter* writer;
+};
+
+typedef basic_cbor_encoder<CborSink> cbor_encoder_t;
+
 // forward declaration
 static int do_cbor_value(
-    basic_cbor_encoder<bytes_sink<std::vector<uint8_t>>>& encoder,
+    cbor_encoder_t& encoder,
     QoreValue v,
     int depth,
     int limit,
     QoreSandboxManager* sm,
+    CborWriter* writer,
     ExceptionSink* xsink);
 
 static int do_cbor_list(
-    basic_cbor_encoder<bytes_sink<std::vector<uint8_t>>>& encoder,
+    cbor_encoder_t& encoder,
     const QoreListNode* l,
     int depth,
     int limit,
     QoreSandboxManager* sm,
+    CborWriter* writer,
     ExceptionSink* xsink) {
     // each nested list or hash uses stack space
     if (q_check_stack(xsink)) {
@@ -728,14 +820,11 @@ static int do_cbor_list(
     size_t len = l->size();
     encoder.begin_array(len);
 
-    unsigned iteration = 0;
     for (size_t i = 0; i < len; ++i) {
-        if (sm && (++iteration % CBOR_INTERRUPT_CHECK_INTERVAL) == 0) {
-            if (qore_check_cancel(xsink, "serializing CBOR array")) {
-                return -1;
-            }
+        if (writer && writer->check(xsink, "serializing CBOR array")) {
+            return -1;
         }
-        if (do_cbor_value(encoder, l->retrieveEntry(i), depth + 1, limit, sm, xsink)) {
+        if (do_cbor_value(encoder, l->retrieveEntry(i), depth + 1, limit, sm, writer, xsink)) {
             return -1;
         }
     }
@@ -745,11 +834,12 @@ static int do_cbor_list(
 }
 
 static int do_cbor_hash(
-    basic_cbor_encoder<bytes_sink<std::vector<uint8_t>>>& encoder,
+    cbor_encoder_t& encoder,
     const QoreHashNode* h,
     int depth,
     int limit,
     QoreSandboxManager* sm,
+    CborWriter* writer,
     ExceptionSink* xsink) {
     // each nested list or hash uses stack space
     if (q_check_stack(xsink)) {
@@ -759,16 +849,13 @@ static int do_cbor_hash(
     encoder.begin_object(len);
 
     ConstHashIterator hi(h);
-    unsigned iteration = 0;
     while (hi.next()) {
-        if (sm && (++iteration % CBOR_INTERRUPT_CHECK_INTERVAL) == 0) {
-            if (qore_check_cancel(xsink, "serializing CBOR object")) {
-                return -1;
-            }
+        if (writer && writer->check(xsink, "serializing CBOR object")) {
+            return -1;
         }
         const char* key = hi.getKey();
         encoder.key(jsoncons::string_view(key));
-        if (do_cbor_value(encoder, hi.get(), depth + 1, limit, sm, xsink)) {
+        if (do_cbor_value(encoder, hi.get(), depth + 1, limit, sm, writer, xsink)) {
             return -1;
         }
     }
@@ -778,11 +865,12 @@ static int do_cbor_hash(
 }
 
 static int do_cbor_value(
-    basic_cbor_encoder<bytes_sink<std::vector<uint8_t>>>& encoder,
+    cbor_encoder_t& encoder,
     QoreValue v,
     int depth,
     int limit,
     QoreSandboxManager* sm,
+    CborWriter* writer,
     ExceptionSink* xsink) {
     if (v.isNullOrNothing()) {
         encoder.null_value();
@@ -795,14 +883,14 @@ static int do_cbor_value(
         if (cbor_check_write_depth(depth, limit, sm, xsink)) {
             return -1;
         }
-        return do_cbor_list(encoder, v.get<const QoreListNode>(), depth, limit, sm, xsink);
+        return do_cbor_list(encoder, v.get<const QoreListNode>(), depth, limit, sm, writer, xsink);
     }
 
     if (vtype == NT_HASH) {
         if (cbor_check_write_depth(depth, limit, sm, xsink)) {
             return -1;
         }
-        return do_cbor_hash(encoder, v.get<const QoreHashNode>(), depth, limit, sm, xsink);
+        return do_cbor_hash(encoder, v.get<const QoreHashNode>(), depth, limit, sm, writer, xsink);
     }
 
     if (vtype == NT_STRING) {
@@ -971,16 +1059,18 @@ static QoreValue make_cbor_impl(QoreValue data, const QoreHashNode* options, Exc
     cbor_options enc_opts;
     enc_opts.max_nesting_depth(limit);
 
-    std::vector<uint8_t> buf;
-    bytes_sink<std::vector<uint8_t>> sink(buf);
-    basic_cbor_encoder<bytes_sink<std::vector<uint8_t>>> encoder(std::move(sink), enc_opts);
+    SimpleRefHolder<BinaryNode> bn(new BinaryNode());
+    CborWriter writer(**bn);
+    cbor_encoder_t encoder{CborSink(writer), enc_opts};
 
     // the encoder throws an exception for errors such as exceeding its maximum nesting depth
     try {
-        if (do_cbor_value(encoder, data, 0, limit, smh.get(), xsink)) {
+        if (do_cbor_value(encoder, data, 0, limit, smh.get(), smh.get() ? &writer : nullptr, xsink)) {
             return QoreValue();
         }
         encoder.flush();
+        // no unused memory is kept
+        bn->trim();
     } catch (const jsoncons::ser_error& e) {
         xsink->raiseException("CBOR-SERIALIZATION-ERROR", "CBOR serialization error: %s", e.what());
         return QoreValue();
@@ -989,10 +1079,6 @@ static QoreValue make_cbor_impl(QoreValue data, const QoreHashNode* options, Exc
         return QoreValue();
     }
 
-    SimpleRefHolder<BinaryNode> bn(new BinaryNode());
-    if (!buf.empty()) {
-        bn->append(buf.data(), buf.size());
-    }
     return bn.release();
 }
 

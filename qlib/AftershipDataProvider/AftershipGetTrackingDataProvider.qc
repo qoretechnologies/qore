@@ -68,7 +68,7 @@ public class AftershipGetTrackingDataProvider inherits AftershipDataProviderBase
     private hash<DataProviderInfo> getStaticInfoImpl() { return ProviderInfo; }
 
     private auto doRequestImpl(auto req, *hash<auto> request_options) {
-        return doTrackingCommand("GET", "trackings/" + req.id).body.data.tracking;
+        return doTrackingCommand("GET", "trackings/" + pathId(req.id)).body.data;
     }
 }
 }

@@ -65,6 +65,15 @@
     The socket and poll operation are private:internal members so the deterministic garbage collector
     can follow cycles through either transport object.
 
+    @par Example:
+    @code{.py}
+Http1Connection conn("example.com", 80, False);
+on_exit {
+    conn.close();
+}
+printf("target=%s:%d ready=%y\n", conn.getTargetHost(), conn.getTargetPort(), conn.isReady());
+    @endcode
+
     @since %Qore 3.0
 */
 qclass Http1Connection [
@@ -156,7 +165,18 @@ int Http1Connection::getTargetPort() [flags=RET_VALUE_ONLY] {
 }
 
 //! Blocks until the connection becomes ready or fails
-/** @param timeout_ms wait budget in milliseconds; 0 returns at once if the connection is not ready yet, and a
+/** @par Example:
+    @code{.py}
+Http1Connection conn("example.com", 80, False);
+on_exit {
+    conn.close();
+}
+if (conn.waitForReady(5000)) {
+    printf("active streams: %d\n", conn.getActiveStreamCount());
+}
+    @endcode
+
+    @param timeout_ms wait budget in milliseconds; 0 returns at once if the connection is not ready yet, and a
     negative value waits without a limit
     @return True if the connection is ready; False on timeout
     @throw HTTPCLIENT-CONNECT-ERROR if the connection is closed with an error

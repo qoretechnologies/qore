@@ -48,6 +48,7 @@ class ReconciledIndexAlignmentTest inherits QUnit::Test {
     }
 
     constructor() : Test("ReconciledIndexAlignmentTest", "1.0", \ARGV) {
+        addTestCase("Migration executor returns only accumulated reports", \actionResults());
         addTestCase("SQLite keeps the indexes of a table reconciliation", \sqlite());
         addTestCase("PostgreSQL keeps the indexes of a table reconciliation", \pgsql());
         addTestCase("MySQL keeps the indexes of a table reconciliation", \mysql());
@@ -58,6 +59,22 @@ class ReconciledIndexAlignmentTest inherits QUnit::Test {
     globalTearDown() {
         PgsqlRunSchema::teardown();
         MysqlRunDatabase::teardown();
+    }
+
+    actionResults() {
+%ifdef NO_SQLITE3
+        testSkip("sqlite3 module unavailable");
+%endif
+        Datasource ds("sqlite3:@:memory:");
+        MigrationExecutor executor(ds);
+        assertEq((), executor.getActionResults());
+
+        (new Schema::DataSchema(ds, definition("1.0"))).align(False, -1, False);
+        executor.executeMigrations(definition("1.1", "pre_align").migrations, "1.0", "1.1", "pre_align");
+        list<hash<auto>> reports = executor.getActionResults();
+        assertEq(1, reports.size());
+        assertEq("canonical-payment-id", reports[0].migration_id);
+        assertEq("succeeded", reports[0].status);
     }
 
     sqlite() {

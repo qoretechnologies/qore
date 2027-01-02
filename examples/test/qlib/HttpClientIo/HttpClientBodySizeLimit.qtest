@@ -1,0 +1,342 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# test-platform: macos - response body limits of open HTTP/1.1, HTTP/2 and HTTP/3 connections
+
+/*  HttpClientBodySizeLimit.qtest Copyright 2026 Qore Technologies, s.r.o.
+
+    Permission is hereby granted, free of charge, to any person obtaining a
+    copy of this software and associated documentation files (the "Software"),
+    to deal in the Software without restriction, including without limitation
+    the rights to use, copy, modify, merge, publish, distribute, sublicense,
+    and/or sell copies of the Software, and to permit persons to whom the
+    Software is furnished to do so, subject to the following conditions:
+
+    The above copyright notice and this permission notice shall be included in
+    all copies or substantial portions of the Software.
+
+    THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+    IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+    FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+    AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+    LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING
+    FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
+    DEALINGS IN THE SOFTWARE.
+*/
+
+%modern
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+
+%requires QUnit
+%requires HttpClientIo
+%requires HttpServer
+%requires HttpServerUtil
+
+%requires ../../TestCertificates.qm
+
+%exec-class HttpClientBodySizeLimitTest
+
+#! Returns a body of the size given by the last path element; "/gzip/..." with a content encoding
+class SizedBodyHandler inherits AbstractHttpRequestHandler {
+    public {
+        #! The manager whose limit a request with "lower" in its path lowers
+        *HttpClientConnectionManager lowered;
+    }
+
+    hash<HttpResponseInfo> handleRequest(hash<auto> cx, hash<auto> hdr, *data body) {
+        list<string> parts = hdr.path.split("/");
+        if (hdr.path =~ /lower/) {
+            lowered.limitMaxResponseBodySize(parts.last().toInt() - 1);
+        }
+        string text = strmul("x", parts.last().toInt());
+        hash<auto> headers = {"Content-Type": "text/plain"};
+        if (hdr.path =~ /gzip/) {
+            headers{"Content-Encoding"} = "gzip";
+            return makeResponse(200, gzip(text), headers);
+        }
+        return makeResponse(200, text, headers);
+    }
+}
+
+#! The limit of the maximum response body size of a connection manager and a stream (qore#10305)
+public class HttpClientBodySizeLimitTest inherits QUnit::Test {
+    private {
+        #! The limit
+        const Limit = 1000;
+
+        #! A larger body
+        const Large = 100000;
+
+        const TooLarge = "HTTP-CLIENT-RESPONSE-BODY-TOO-LARGE";
+
+        const Protocols = ("h1", "h2", "h3");
+
+        HttpServer server;
+        SizedBodyHandler handler();
+        hash<string, string> urls;
+    }
+
+    constructor() : Test("HttpClientBodySizeLimitTest", "1.0") {
+        foreach string protocol in (Protocols) {
+            addTestCase(protocol + ": open connection", \openConnectionTest(), protocol);
+            addTestCase(protocol + ": limit lowered during a request", \lowerDuringRequestTest(), protocol);
+            addTestCase(protocol + ": maximum of a request", \requestTest(), protocol);
+            addTestCase(protocol + ": maximum of a stream", \streamTest(), protocol);
+            addTestCase(protocol + ": decoded body", \decodedTest(), protocol);
+            addTestCase(protocol + ": body read as a stream", \readTest(), protocol);
+        }
+        addTestCase("leased connection", \leaseTest());
+        addTestCase("lower only", \lowerOnlyTest());
+        addTestCase("copy", \copyTest());
+        set_return_value(main());
+    }
+
+    globalSetUp() {
+        server = new HttpServer(<HttpServerOptionInfo>{});
+        server.setDefaultHandler("sized", handler);
+        hash<HttpListenerOptionInfo> opts = <HttpListenerOptionInfo>{
+            "service": 0,
+            "node": "127.0.0.1",
+            "cert": new SSLCertificate(TestCertificates::CertPem),
+            "key": new SSLPrivateKey(TestCertificates::KeyPem),
+        };
+        string tcp = sprintf("https://127.0.0.1:%d", server.addListener(opts).port);
+        urls = {
+            "h1": tcp,
+            "h2": tcp,
+            "h3": sprintf("https://127.0.0.1:%d", server.addQuicListener(opts).port),
+        };
+    }
+
+    globalTearDown() {
+        delete server;
+    }
+
+    private HttpClientConnectionManager getManager(string protocol, int max_size = 0) {
+        return new HttpClientConnectionManager(<HttpClientConnectionManagerOptions>{
+            "protocol": protocol,
+            "accept_all_certs": True,
+            "ssl_verify_mode": SSL_VERIFY_NONE,
+            "max_response_body_size": max_size,
+        });
+    }
+
+    #! Requires that a request is refused with the given maximum
+    private assertTooLarge(int max_size, code<auto()> request, string name) {
+        *hash<ExceptionInfo> error;
+        try {
+            request();
+        } catch (hash<ExceptionInfo> ex) {
+            error = ex;
+        }
+        assertEq(TooLarge, error.err, name + ": " + (error.desc ?? "no error"));
+        assertRegex(sprintf("\\b%d bytes", max_size), error.desc, name);
+    }
+
+    #! A connection that is open already applies the limit to the next response
+    openConnectionTest(string protocol) {
+        HttpClientConnectionManager mgr = getManager(protocol);
+        on_exit mgr.closeAll();
+        string url = urls{protocol};
+        assertEq(Large, mgr.request(url, "GET", "/" + Large).body.size());
+        int id;
+        {
+            HttpClientStreamHandle stream = mgr.acquireStream(url);
+            id = stream.getConnection().getConnectionId();
+            stream.cancel();
+        }
+
+        mgr.limitMaxResponseBodySize(Limit);
+        assertEq(Limit, mgr.request(url, "GET", "/" + Limit).body.size());
+        HttpClientStreamHandle stream = mgr.acquireStream(url);
+        assertEq(id, stream.getConnection().getConnectionId(), "the connection is that of the first request");
+        assertEq(Limit, stream.getMaxResponseBodySize());
+        assertTooLarge(Limit, auto sub () { return stream.request("GET", "/" + Large); }, "open connection");
+        # the manager can still be used
+        assertEq(Limit, mgr.request(url, "GET", "/" + Limit).body.size());
+    }
+
+    #! A request keeps the maximum that it started with, the next one has the lower one
+    lowerDuringRequestTest(string protocol) {
+        foreach string kind in ("plain", "gzip") {
+            HttpClientConnectionManager mgr = getManager(protocol, Large);
+            on_exit mgr.closeAll();
+            handler.lowered = mgr;
+            on_exit remove handler.lowered;
+            string url = urls{protocol};
+            assertEq(Limit, mgr.request(url, "GET", sprintf("/lower-%s/%d", kind, Limit)).body.size(), kind);
+            assertEq(Limit - 1, mgr.getMaxResponseBodySizeLimit(), kind);
+            assertTooLarge(Limit - 1, auto sub () {
+                return mgr.request(url, "GET", sprintf("/%s/%d", kind, Limit));
+            }, kind);
+        }
+    }
+
+    #! The maximum of a request does not go over the limit
+    requestTest(string protocol) {
+        HttpClientConnectionManager mgr = getManager(protocol, Large);
+        on_exit mgr.closeAll();
+        string url = urls{protocol};
+        mgr.limitMaxResponseBodySize(Limit);
+        foreach *int max_size in ((NOTHING, 0, Limit + 1, Limit - 1)) {
+            int expected = max_size == Limit - 1 ? max_size : Limit;
+            hash<HttpClientRequestOptions> opts();
+            if (exists max_size) {
+                opts.max_response_body_size = max_size;
+            }
+            string name = sprintf("%y", max_size);
+            assertEq(expected, mgr.request(url, "GET", "/" + expected, NOTHING, NOTHING, NOTHING, True, opts)
+                .body.size(), name);
+            assertTooLarge(expected, auto sub () {
+                return mgr.request(url, "GET", "/" + (expected + 1), NOTHING, NOTHING, NOTHING, True, opts);
+            }, name + " request()");
+            assertTooLarge(expected, auto sub () {
+                return mgr.requestAsync(url, "GET", "/" + (expected + 1), NOTHING, NOTHING, True, opts).get();
+            }, name + " requestAsync()");
+        }
+    }
+
+    #! The maximum set on a stream, or given to its request with a maximum, does not go over the limit
+    streamTest(string protocol) {
+        HttpClientConnectionManager mgr = getManager(protocol);
+        on_exit mgr.closeAll();
+        string url = urls{protocol};
+        mgr.limitMaxResponseBodySize(Limit);
+        foreach int max_size in ((0, Limit * 2)) {
+            HttpClientStreamHandle stream = mgr.acquireStream(url);
+            stream.setMaxResponseBodySize(max_size);
+            assertEq(Limit, stream.getMaxResponseBodySize(), max_size.toString());
+            assertTooLarge(Limit, auto sub () { return stream.request("GET", "/" + (Limit + 1)); },
+                max_size + " request()");
+            HttpClientStreamHandle limited = mgr.acquireStream(url);
+            assertTooLarge(Limit, auto sub () {
+                return limited.requestWithBodyLimit("GET", "/" + (Limit + 1), NOTHING, NOTHING, NOTHING, max_size);
+            }, max_size + " requestWithBodyLimit()");
+        }
+
+        # a stream can have a lower limit of its own, which is not the limit of the manager
+        HttpClientStreamHandle stream = mgr.acquireStream(url);
+        stream.limitMaxResponseBodySize(10);
+        stream.limitMaxResponseBodySize(Limit);
+        stream.setMaxResponseBodySize(Limit);
+        assertEq(10, stream.getMaxResponseBodySize());
+        assertTooLarge(10, auto sub () { return stream.request("GET", "/gzip/11"); }, "limit of the stream");
+        # a body without a content encoding, also when it is received in the background
+        foreach string path in (("/11", "/gzip/11")) {
+            stream = mgr.acquireStream(url);
+            stream.limitMaxResponseBodySize(10);
+            assertTooLarge(10, auto sub () { return stream.request("GET", path); }, path + " request()");
+            stream = mgr.acquireStream(url);
+            stream.limitMaxResponseBodySize(10);
+            assertTooLarge(10, auto sub () { return stream.submitAsync("GET", path).future.get(30s); },
+                path + " submitAsync()");
+        }
+        stream = mgr.acquireStream(url);
+        stream.limitMaxResponseBodySize(10);
+        assertEq(10, stream.request("GET", "/10").body.size());
+        assertThrows("HTTPCLIENT-OPTION-ERROR", \stream.limitMaxResponseBodySize(), 0);
+        assertEq(Limit, mgr.request(url, "GET", "/" + Limit).body.size());
+    }
+
+    #! The limit applies to a body that is small as received and large when it is decoded
+    decodedTest(string protocol) {
+        HttpClientConnectionManager mgr = getManager(protocol);
+        on_exit mgr.closeAll();
+        string url = urls{protocol};
+        assertEq(Large, mgr.request(url, "GET", "/gzip/" + Large).body.size());
+        mgr.limitMaxResponseBodySize(Limit);
+        assertEq(Limit, mgr.request(url, "GET", "/gzip/" + Limit).body.size());
+        foreach *int max_size in ((NOTHING, 0)) {
+            hash<HttpClientRequestOptions> opts();
+            if (exists max_size) {
+                opts.max_response_body_size = max_size;
+            }
+            assertTooLarge(Limit, auto sub () {
+                return mgr.request(url, "GET", "/gzip/" + Large, NOTHING, NOTHING, NOTHING, True, opts);
+            }, sprintf("%y", max_size));
+        }
+    }
+
+    #! A body that the caller reads piece by piece is not limited, as with the maximum itself
+    readTest(string protocol) {
+        HttpClientConnectionManager mgr = getManager(protocol);
+        on_exit mgr.closeAll();
+        mgr.limitMaxResponseBodySize(Limit);
+        HttpClientStreamHandle stream = mgr.acquireStream(urls{protocol});
+        stream.startStreaming("GET", "/" + Large);
+        int size = 0;
+        while (True) {
+            auto item = stream.readData(30s);
+            assertTrue(exists item, "data received");
+            *data chunk = item.typeCode() == NT_HASH ? item.body : item;
+            assertEq(NOTHING, item.typeCode() == NT_HASH ? item.error : NOTHING);
+            size += chunk.size();
+            if (item.typeCode() == NT_HASH && item.end_stream) {
+                break;
+            }
+        }
+        assertEq(Large, size);
+    }
+
+    #! A connection leased for a session applies the limit too
+    leaseTest() {
+        HttpClientConnectionManager mgr = getManager("h1");
+        on_exit mgr.closeAll();
+        string url = urls.h1;
+        assertEq(Large, mgr.request(url, "GET", "/" + Large).body.size());
+        mgr.limitMaxResponseBodySize(Limit);
+        HttpClientConnection conn = mgr.leaseConnection(url);
+        on_exit mgr.releaseConnection(conn, True);
+        mgr.pinConnection(conn);
+        on_exit mgr.unpinConnection();
+        assertTooLarge(Limit, auto sub () { return mgr.request(url, "GET", "/" + Large); }, "leased connection");
+    }
+
+    #! A limit is only lowered
+    lowerOnlyTest() {
+        HttpClientConnectionManager mgr = getManager("h1");
+        on_exit mgr.closeAll();
+        assertEq(0, mgr.getMaxResponseBodySizeLimit());
+        assertEq(0, mgr.getMaxResponseBodySize());
+        foreach int limit in ((0, -1)) {
+            assertThrows("HTTPCLIENT-OPTION-ERROR", \mgr.limitMaxResponseBodySize(), limit);
+        }
+        assertEq(0, mgr.getMaxResponseBodySizeLimit());
+        foreach hash<auto> i in (
+            {"limit": Limit, "expected": Limit},
+            {"limit": Limit * 2, "expected": Limit},
+            {"limit": Limit, "expected": Limit},
+            {"limit": 10, "expected": 10},
+            {"limit": Limit, "expected": 10},
+        ) {
+            mgr.limitMaxResponseBodySize(i.limit);
+            assertEq(i.expected, mgr.getMaxResponseBodySizeLimit(), sprintf("%y", i));
+            assertEq(i.expected, mgr.getMaxResponseBodySize(), sprintf("%y", i));
+        }
+
+        # a lower maximum of the manager stays, and the limit still counts for a request
+        HttpClientConnectionManager small = getManager("h1", 10);
+        on_exit small.closeAll();
+        small.limitMaxResponseBodySize(Limit);
+        assertEq(10, small.getMaxResponseBodySize());
+        assertEq(Limit, small.getMaxResponseBodySizeLimit());
+        assertTooLarge(10, auto sub () { return small.request(urls.h1, "GET", "/11"); }, "maximum of the manager");
+        assertTooLarge(Limit, auto sub () {
+            return small.request(urls.h1, "GET", "/" + (Limit + 1), NOTHING, NOTHING, NOTHING, True,
+                <HttpClientRequestOptions>{"max_response_body_size": 0});
+        }, "maximum of the request");
+    }
+
+    #! A copy of a manager has its limit
+    copyTest() {
+        HttpClientConnectionManager mgr = getManager("h1", 10);
+        on_exit mgr.closeAll();
+        mgr.limitMaxResponseBodySize(Limit);
+        HttpClientConnectionManager copy = mgr.copyWithTlsOptions({"ssl_verify_cert": False});
+        on_exit copy.closeAll();
+        assertEq(10, copy.getMaxResponseBodySize());
+        assertEq(Limit, copy.getMaxResponseBodySizeLimit());
+        copy.limitMaxResponseBodySize(20);
+        assertEq(Limit, mgr.getMaxResponseBodySizeLimit(), "the limit of the copy is its own");
+    }
+}

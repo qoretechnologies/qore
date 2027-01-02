@@ -82,22 +82,24 @@ module TableMapper {
 
     The following is an example map for an @ref TableMapper::InboundTableMapper "InboundTableMapper" hash with comments:
     @code{.py}
-const DataMap = (
+%requires TableMapper
+
+const DataMap = {
     # output column: "rec_id" populated from the given sequence
-    "rec_id": ("sequence": "seq_rec_id"),
-    # output column: "id" mapper from the "Id" element of any "^attributes^" hash in the input record
+    "rec_id": {"sequence": "seq_rec_id"},
+    # output column: "id" mapped from the "Id" element of any "^attributes^" hash in the input record
     "id": "^attributes^.Id",
     # output column: "name": maps from an input field with the same name (no translations are made)
     "name": True,
     # output column: "explicit_count": maps from the input "Count" field
     "explicit_count": "Count",
-    # output column: "implicit_count": runs the given code on the input record and retuns the result, the code returns the number of "Products" sub-records
-    "implicit_count": int sub (auto ignored, hash rec) { return rec.Products.size(); },
+    # output column: "implicit_count": runs the given code on the input record and returns the number of "Products" sub-records
+    "implicit_count": int sub (auto ignored, hash<auto> rec) { return rec.Products.size(); },
     # output column: "order_date": converts the "OrderDate" string input field to a date in the specified format
-    "order_date": ("name": "OrderDate", "date_format": "DD.MM.YYYY HH:mm:SS.us"),
+    "order_date": {"name": "OrderDate", "date_format": "DD.MM.YYYY HH:mm:SS.us"},
     # output column: order_type: given as a constant value
-    "order_type": ("constant": "NEW"),
-);
+    "order_type": {"constant": "NEW"},
+};
     @endcode
 
     If this map is applied in the following way:
@@ -899,8 +901,8 @@ InboundTableMapper mapper(table, DbMapper);
             };
         }
 
-        #! returns a list of valid constructor options for this class (can be overridden in subclasses)
-        /** @return a list of valid constructor options for this class (can be overridden in subclasses)
+        #! Returns the constructor options for this class. Subclasses can override this method.
+        /** @return a hash indexed by valid constructor option name
         */
         hash<auto> optionKeys() {
             return OptionKeys;
@@ -2386,8 +2388,8 @@ InboundTableMapperIterator i(input, mapper);
                 throw "MAP-ERROR", sprintf("the select_block option is set to %d; this value must be >= 1", select_block);
         }
 
-        #! returns a list of valid constructor options for this class (can be overridden in subclasses)
-        /** @return a list of valid constructor options for this class (can be overridden in subclasses)
+        #! Returns the constructor options for this class. Subclasses can override this method.
+        /** @return a hash indexed by valid constructor option name
         */
         hash<auto> optionKeys() {
             return OptionKeys;
@@ -2685,8 +2687,8 @@ InboundTableMapperIterator i(input, mapper);
             setStatement(m_table.getStatement(m_sh));
         }
 
-        #! returns a list of valid constructor options for this class (can be overridden in subclasses)
-        /** @return a list of valid constructor options for this class (can be overridden in subclasses)
+        #! Returns the constructor options for this class. Subclasses can override this method.
+        /** @return a hash indexed by valid constructor option name
         */
         hash<auto> optionKeys() {
             return OptionKeys;
@@ -2811,8 +2813,8 @@ printf("%Y\n", m.getDataRows());
             return m_ds;
         }
 
-        #! returns a list of valid constructor options for this class (can be overridden in subclasses)
-        /** @return a list of valid constructor options for this class (can be overridden in subclasses)
+        #! Returns the constructor options for this class. Subclasses can override this method.
+        /** @return a hash indexed by valid constructor option name
         */
         hash<auto> optionKeys() {
             return OptionKeys;

@@ -33,6 +33,7 @@
 
 #define _QORE_CLASS_HTTP3SERVERPOLLOPERATION_H
 
+#include "qore/intern/HttpConnectionLimit.h"
 #include "qore/intern/QC_SocketPollOperationBase.h"
 #include "qore/intern/QC_SocketPollOperation.h"
 #include "qore/intern/QoreSocketObjectPrivate.h"
@@ -150,7 +151,7 @@ public:
         @param headers_only if true, dispatch on HEADERS before full body
     */
     DLLLOCAL Http3ServerPollOperationPriv(QoreObject* self, QoreSocketObject* sock,
-            std::chrono::microseconds drain_timeout, bool headers_only);
+            std::chrono::microseconds drain_timeout, bool headers_only, int64_t max_connections = 0);
 
     DLLLOCAL virtual ~Http3ServerPollOperationPriv();
 
@@ -695,6 +696,9 @@ public:
     */
     DLLLOCAL void setInputStreamSendBoundDefault(int64_t min_rate, int64_t window_ms, int64_t stall_ms);
 
+    //! Attaches a shared connection limit counter (propagated to current and future QUIC server operations)
+    DLLLOCAL void setConnectionLimit(std::shared_ptr<HttpConnectionLimit> limit);
+
     //! Stages a certificate / private key swap to be applied on the I/O thread
     /** Safe to call from any thread. The actual swap happens at the top of the
         next continuePoll() iteration on the I/O thread, where we can update the
@@ -764,6 +768,9 @@ private:
     int64_t send_bound_min_rate = 0;
     int64_t send_bound_window_ms = 0;
     int64_t send_bound_stall_ms = 0;
+
+    //! Shared connection limit counter, propagated to each QUIC server operation that startReadRequest() creates
+    std::shared_ptr<HttpConnectionLimit> connection_limit;
 
     //! Effective drain timeout
     std::chrono::microseconds drain_timeout;

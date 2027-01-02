@@ -24,6 +24,8 @@ enum TokenType {
     DIRECTIVE_ARGUMENT,
     DEFINE_VALUE,
     SAME_LINE,
+    BINARY_LITERAL,
+    GENERIC_OPEN,
     TOKEN_COUNT,
 };
 
@@ -336,6 +338,94 @@ static bool deprecated_message_follows(TSLexer* lexer) {
     return strcmp(word, "in") && strcmp(word, "instanceof") && strcmp(word, "where");
 }
 
+static bool hex_digit(int32_t c) {
+    return ('0' <= c && c <= '9') || ('a' <= c && c <= 'f') || ('A' <= c && c <= 'F');
+}
+
+/* Matches a binary literal <hex-pairs> (lib/scanner.lpp: BINARY = <({HEX_DIGIT}{HEX_DIGIT})+>,
+ * requiring an even, non-zero number of hex digits) ONLY when not immediately followed by '{'
+ * (where <Name>{ is a typed hashdecl literal, e.g. <D2>{}).
+ */
+static bool binary_literal(TSLexer* lexer) {
+    if (lexer->lookahead != '<') {
+        return false;
+    }
+    lexer->advance(lexer, false);
+    size_t digits = 0;
+    while (hex_digit(lexer->lookahead)) {
+        lexer->advance(lexer, false);
+        ++digits;
+    }
+    if (digits == 0 || (digits & 1) != 0 || lexer->lookahead != '>') {
+        return false;
+    }
+    lexer->advance(lexer, false);
+    lexer->mark_end(lexer);
+    // If followed by '{' (with optional whitespace), this is a typed hashdecl literal <D2>{...}, not binary
+    while (keyword_space(lexer->lookahead)) {
+        lexer->advance(lexer, false);
+    }
+    if (digits > 0 && lexer->lookahead == '{') {
+        return false;
+    }
+    lexer->result_symbol = BINARY_LITERAL;
+    return true;
+}
+
+/* Matches '<' immediately after an identifier (no preceding whitespace) ONLY when it starts a
+ * balanced type-argument list <type, ...> as lib/scanner.lpp's {WORD}{TYPE_ARGS} does.
+ * Rejects comparisons with whitespace ('a < b > (c)'), numeric RHS ('i<10'), or expressions
+ * containing '.', '-', '+', ';', etc. ('i<l2.size()-2').
+ */
+static bool generic_open(TSLexer* lexer) {
+    if (lexer->lookahead != '<') {
+        return false;
+    }
+    lexer->advance(lexer, false);
+    lexer->mark_end(lexer);
+    while (keyword_space(lexer->lookahead)) {
+        lexer->advance(lexer, false);
+    }
+    // Empty type args <>
+    if (lexer->lookahead == '>') {
+        lexer->result_symbol = GENERIC_OPEN;
+        return true;
+    }
+    // First char of a type argument: identifier, '*', ':', or '?'
+    int32_t first = lexer->lookahead;
+    if (!word_start(first) && first != '*' && first != ':' && first != '?') {
+        return false;
+    }
+    size_t depth = 1;
+    while (!lexer->eof(lexer) && depth > 0) {
+        int32_t c = lexer->lookahead;
+        if (c == '<') {
+            ++depth;
+        } else if (c == '>') {
+            --depth;
+            if (depth == 0) {
+                lexer->result_symbol = GENERIC_OPEN;
+                return true;
+            }
+        } else if (!(word_char(c) || c == ':' || c == '*' || c == '!' || c == ',' || c == '?'
+                || c == '(' || c == ')' || c == '.' || keyword_space(c))) {
+            // Note: '.' is only allowed in '...' (varargs in code<int(...)>), not member access
+            return false;
+        } else if (c == '.') {
+            lexer->advance(lexer, false);
+            if (lexer->lookahead != '.') {
+                return false;
+            }
+            lexer->advance(lexer, false);
+            if (lexer->lookahead != '.') {
+                return false;
+            }
+        }
+        lexer->advance(lexer, false);
+    }
+    return false;
+}
+
 /* Matches a complete keyword word, as flex's longest match does, when lib/scanner.lpp reads it as the
  * valid token given the following characters. The token ends with the word, so that the grammar reads
  * the following characters normally. Otherwise the generated lexer reads the word: class and module
@@ -535,6 +625,17 @@ bool tree_sitter_qore_external_scanner_scan(void* payload, TSLexer* lexer, const
             if (rest_of_line(lexer, define)) {
                 lexer->result_symbol = define ? DEFINE_VALUE : DIRECTIVE_ARGUMENT;
                 return true;
+            }
+        }
+        // GENERIC_OPEN requires NO preceding whitespace (immediate '<' after identifier)
+        if (valid_symbols[GENERIC_OPEN] && lexer->lookahead == '<') {
+            if (generic_open(lexer)) {
+                return true;
+            }
+        }
+        if (valid_symbols[BINARY_LITERAL]) {
+            if (skip_extras(lexer, valid_symbols[NEWLINE]) && lexer->lookahead == '<') {
+                return binary_literal(lexer);
             }
         }
         return keyword_token(lexer, valid_symbols);

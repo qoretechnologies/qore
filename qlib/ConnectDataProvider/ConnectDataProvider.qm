@@ -26,16 +26,17 @@
 
 %requires qore >= 2.3
 %requires(reexport) DataProvider >= 3.8
-%requires(reexport) ConnectionProvider >= 3.5
+%requires(reexport) ConnectionProvider >= 3.42
 %requires HttpClientIo >= 1.35
 %requires Connect >= 1.27
 %requires Mime >= 1.7
+%requires Util >= 3.19
 
 module ConnectDataProvider {
     # the module registers process-wide functionality (data provider factories, types, apps or callbacks)
     # and starts the background thread of its datagram event provider
     domains = "PROCESS_CONTROL,THREAD_CONTROL";
-    version = "1.8";
+    version = "1.9";
     desc = "Data provider module for Connect RPC protocol, providing DataProvider and "
         "ConnectionProvider integration for Connect services including datagram support";
     author = "Qore Technologies, s.r.o.";
@@ -110,7 +111,6 @@ module ConnectDataProvider {
     @subsection connectdataprovider_unary Unary RPC via Factory
 
     @code{.py}
-%modern
 %requires ConnectDataProvider
 
 # Create via factory
@@ -239,6 +239,18 @@ ConnectConnection conn("orders", "order service", "connects://orders.example.com
       observable event data provider for datagram RPC methods
 
     @section connectdataproviderrelnotes Release Notes
+
+    @subsection connectdataprovider_v1_9 ConnectDataProvider Module Version 1.9
+    - a connection keeps the references to environment variables in the locations of its certificate and CA files and
+      replaces them when a file is read, not when the connection is created; sandboxed code that the connection is lent
+      to can use such a location only with the host's permission (see
+      @ref util_env_subst_grants "the permission")
+
+    @subsection connectdataprovider_v1_8_1 ConnectDataProvider Module Version 1.8.1
+    - @ref ConnectDataProvider::ConnectStreamEventDataProvider "ConnectStreamEventDataProvider" and
+      @ref ConnectDataProvider::ConnectDatagramEventDataProvider "ConnectDatagramEventDataProvider" clear their
+      active state and wake waiters with thread cancellation deferred when their background loop thread is
+      cancelled (<a href="https://github.com/qoretechnologies/qore/issues/10170">issue 10170</a>)
 
     @subsection connectdataprovider_v1_8 ConnectDataProvider Module Version 1.8
     - a message to a datagram channel raises \c QUIC-DATAGRAM-BUFFER-FULL if too many datagrams wait to be sent on the

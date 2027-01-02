@@ -1,0 +1,314 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+
+/*  BitlyRepairs.qtest Copyright (C) 2026 Qore Technologies, s.r.o.
+
+    Permission is hereby granted, free of charge, to any person obtaining a
+    copy of this software and associated documentation files (the "Software"),
+    to deal in the Software without restriction, including without limitation
+    the rights to use, copy, modify, merge, publish, distribute, sublicense,
+    and/or sell copies of the Software, and to permit persons to whom the
+    Software is furnished to do so, subject to the following conditions:
+
+    The above copyright notice and this permission notice shall be included in
+    all copies or substantial portions of the Software.
+
+    THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+    IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+    FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+    AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+    LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING
+    FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
+    DEALINGS IN THE SOFTWARE.
+*/
+
+%modern
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires ../../TestConnectionCount.qm
+%requires Util
+%requires QUnit
+%requires Logger
+%requires DataProvider
+%requires HttpServerUtil
+%requires HttpServer
+%requires Mime
+%requires json
+
+%requires BitlyRestClient
+%requires BitlyDataProvider
+
+%exec-class BitlyRepairsTest
+
+class RecordingBitlyHandler inherits AbstractHttpRequestHandler {
+    public {
+        list<hash<auto>> requests = ();
+        list<hash<auto>> queued_responses = ();
+        hash<auto> default_body = {};
+    }
+
+    hash<HttpResponseInfo> handleRequest(hash<auto> cx, hash<auto> hdr, *data body) {
+        if (TestConnectionCount::foreignTcpRequest(cx)) {
+            return <HttpResponseInfo>{"code": 404};
+        }
+        string raw_path = regex_subst(cx.raw_path, "^/", "");
+        list<string> pq = raw_path.split("?");
+        string path = pq[0];
+        *string query = pq.size() > 1 ? pq[1] : NOTHING;
+        auto parsed_body;
+        if (exists body && body.size()) {
+            parsed_body = parse_json(body.toString());
+        }
+        requests += {
+            "method": hdr.method,
+            "path": path,
+            "query": query,
+            "body": parsed_body,
+        };
+        hash<auto> resp_spec = queued_responses ? (shift queued_responses) : {"code": 200, "body": default_body};
+        return <HttpResponseInfo>{
+            "code": resp_spec.code ?? 200,
+            "hdr": {"Content-Type": MimeTypeJson},
+            "body": make_json(resp_spec.body ?? {}),
+        };
+    }
+}
+
+public class BitlyRepairsTest inherits QUnit::Test {
+    private {
+        HttpServer server;
+        RecordingBitlyHandler handler();
+        BitlyDataProvider::BitlyDataProvider provider;
+    }
+
+    constructor() : Test("BitlyRepairsTest", "1.0", \ARGV) {
+        addTestCase("create-custom-bitlink response type", \createCustomBitlinkTest());
+        addTestCase("list-bitlinks query, repeated tags, and epoch timestamps", \listBitlinksParamsTest());
+        addTestCase("update-qr-code drops destination and QR code response type", \qrCodeUpdateAndResponseTest());
+        addTestCase("list-qr-codes respects limit and stops pagination", \listQrCodesLimitTest());
+        addTestCase("encodeBitlink preserves %2F encoding", \encodeBitlinkTest());
+        set_return_value(main());
+    }
+
+    globalSetUp() {
+        server = new HttpServer(<HttpServerOptionInfo>{
+            "logger": new Logger("bitly-repairs-test", LoggerLevel::getLevelError()),
+        });
+        int port = server.addListener(<HttpListenerOptionInfo>{"node": "127.0.0.1", "service": 0}).port;
+        server.setHandler("bitly", "", NOTHING, handler);
+        server.setDefaultHandler("bitly", handler);
+        BitlyRestClient::BitlyRestClientIo rest({
+            "url": "http://127.0.0.1:" + port + "/v4",
+            "apikey": "test-bitly-token",
+        });
+        provider = new BitlyDataProvider::BitlyDataProvider(rest);
+    }
+
+    globalTearDown() {
+        server.stop();
+    }
+
+    private list<list<string>> parseQueryPairs(*string query) {
+        list<list<string>> rv = ();
+        if (!query.val()) {
+            return rv;
+        }
+        foreach string pair in (query.split("&")) {
+            list<string> kv = pair.split("=");
+            push rv, (decode_url(kv[0]), kv.size() > 1 ? decode_url(kv[1]) : "");
+        }
+        return rv;
+    }
+
+    createCustomBitlinkTest() {
+        AbstractDataProvider dp = provider.getChildProviderEx("bitlinks").getChildProviderEx("create-custom");
+        *AbstractDataProviderType resp_type = dp.getResponseType();
+        assertEq("BitlyCustomBitlinkDataType", resp_type.className());
+
+        # Catalog action output type matches
+        hash<DataProviderActionInfo> act = DataProviderActionCatalog::getAppActionEx("Bitly", "create-custom-bitlink");
+        assertEq("BitlyCustomBitlinkDataType", act.output_type.className());
+
+        hash<auto> custom_resp = {
+            "custom_bitlink": "mydom.ain/launch",
+            "bitlink": {
+                "id": "bit.ly/3abc123",
+                "link": "https://bit.ly/3abc123",
+                "long_url": "https://example.com/launch",
+                "archived": False,
+                "title": "Launch",
+            },
+            "bitlink_history": (
+                {"uuid": "hist-1", "group_guid": "Bg1", "keyword": "launch", "is_active": True},
+            ),
+        };
+        handler.requests = ();
+        handler.queued_responses = ({"code": 200, "body": custom_resp},);
+        hash<auto> res = dp.doRequest({
+            "custom_bitlink": "mydom.ain/launch",
+            "bitlink_id": "bit.ly/3abc123",
+        });
+        assertEq(1, handler.requests.size());
+        assertEq("POST", handler.requests[0].method);
+        assertEq("v4/custom_bitlinks", handler.requests[0].path);
+        assertEq({"custom_bitlink": "mydom.ain/launch", "bitlink_id": "bit.ly/3abc123"}, handler.requests[0].body);
+        assertEq(custom_resp, res);
+        assertTrue(exists resp_type.acceptsValue(res));
+        assertThrows("TYPE-VALUE-ERROR", sub () { resp_type.acceptsValue(42); });
+    }
+
+    listBitlinksParamsTest() {
+        AbstractDataProvider dp = provider.getChildProviderEx("bitlinks");
+
+        # ISO 8601 timestamps + keyword -> query + repeated tags list
+        handler.requests = ();
+        handler.queued_responses = ({
+            "code": 200,
+            "body": {
+                "links": (
+                    {
+                        "id": "bit.ly/abc",
+                        "link": "https://bit.ly/abc",
+                        "long_url": "https://example.com",
+                        "archived": False,
+                    },
+                ),
+            },
+        },);
+        list<hash<auto>> recs = map $1, dp.searchRecords(NOTHING, {
+            "group_guid": "Bg123",
+            "keyword": "launch",
+            "tags": ("alpha", "beta gamma"),
+            "created_after": "2026-01-15T12:30:00Z",
+            "created_before": "2026-02-01T00:00:00Z",
+            "modified_after": "1700000000",
+        });
+        assertEq(1, recs.size());
+        assertEq(1, handler.requests.size());
+        assertEq("GET", handler.requests[0].method);
+        assertEq("v4/groups/Bg123/bitlinks", handler.requests[0].path);
+
+        list<list<string>> pairs = parseQueryPairs(handler.requests[0].query);
+        hash<string, list<string>> by_key = {};
+        foreach list<string> kv in (pairs) {
+            push by_key{kv[0]}, kv[1];
+        }
+        assertEq(("launch",), by_key.query, "keyword sent as query param");
+        assertNothing(by_key.keyword, "keyword param name is not sent");
+        assertEq(("alpha", "beta gamma"), by_key.tags, "tags list sent as repeated tags params");
+        assertEq((string(get_epoch_seconds(date("2026-01-15T12:30:00Z"))),), by_key.created_after,
+            "ISO 8601 created_after converted to Unix epoch seconds");
+        assertEq((string(get_epoch_seconds(date("2026-02-01T00:00:00Z"))),), by_key.created_before,
+            "ISO 8601 created_before converted to Unix epoch seconds");
+        assertEq(("1700000000",), by_key.modified_after, "numeric Unix epoch seconds passed through unchanged");
+
+        # Date with explicit numeric timezone offset (+02:00) and date without timezone
+        handler.requests = ();
+        handler.queued_responses = ({"code": 200, "body": {"links": ()}},);
+        list<hash<auto>> tz_recs = map $1, dp.searchRecords(NOTHING, {
+            "group_guid": "Bg123",
+            "created_after": "2026-01-15T14:30:00+02:00",
+            "created_before": "2026-01-15T12:30:00",
+        });
+        assertEq(0, tz_recs.size());
+        assertEq(1, handler.requests.size());
+        hash<string, list<string>> tz_by_key = {};
+        foreach list<string> kv in (parseQueryPairs(handler.requests[0].query)) {
+            push tz_by_key{kv[0]}, kv[1];
+        }
+        assertEq(("1768480200",), tz_by_key.created_after, "ISO 8601 with +02:00 offset converted to UTC epoch");
+        assertEq((string(get_epoch_seconds(date("2026-01-15T12:30:00"))),), tz_by_key.created_before,
+            "ISO 8601 without timezone converted to local epoch");
+
+        # Invalid timestamps are refused before any HTTP request (even without group_guid)
+        foreach string bad in (("not-a-date", "2026-02-30", "2026-13-01", "P1D", "2026-01-15extra")) {
+            handler.requests = ();
+            assertThrows("BITLY-INVALID-DATE", "created_after", sub () {
+                dp.searchRecords(NOTHING, {"created_after": bad});
+            }, NOTHING, sprintf("invalid timestamp %y refused", bad));
+            assertEq(0, handler.requests.size(), sprintf("invalid timestamp %y sent no HTTP request", bad));
+        }
+    }
+
+    qrCodeUpdateAndResponseTest() {
+        AbstractDataProvider dp = provider.getChildProviderEx("qr-codes").getChildProviderEx("update");
+        *AbstractDataProviderType req_type = dp.getRequestType();
+        *AbstractDataProviderType resp_type = dp.getResponseType();
+
+        # destination remains optional for saved actions and documents no effect
+        *AbstractDataField dest_field = req_type.getField("destination");
+        assertTrue(exists dest_field, "destination field kept for saved action compatibility");
+        assertRegex("no effect", dest_field.getDescription());
+
+        hash<auto> qr_resp = {
+            "qrcode_id": "qr-01",
+            "group_guid": "Bg123",
+            "title": "Updated QR",
+            "archived": False,
+            "long_urls": ("https://example.com/landing",),
+            "bitlink_id": "bit.ly/3abc123",
+        };
+        handler.requests = ();
+        handler.queued_responses = ({"code": 200, "body": qr_resp},);
+        hash<auto> res = dp.doRequest({
+            "qrcode_id": "qr-01",
+            "title": "Updated QR",
+            "destination": {"long_url": "https://example.com/ignored"},
+        });
+        assertEq(1, handler.requests.size());
+        assertEq("PATCH", handler.requests[0].method);
+        assertEq("v4/qr-codes/qr-01", handler.requests[0].path);
+        assertEq({"title": "Updated QR"}, handler.requests[0].body, "destination not sent in PATCH body");
+        assertEq(qr_resp, res);
+        assertTrue(exists resp_type.acceptsValue(res), "BitlyQrCodeDataType accepts long_urls and bitlink_id");
+    }
+
+    listQrCodesLimitTest() {
+        AbstractDataProvider dp = provider.getChildProviderEx("qr-codes");
+
+        # Catalog action exposes limit
+        hash<DataProviderActionInfo> act = DataProviderActionCatalog::getAppActionEx("Bitly", "list-qr-codes");
+        assertTrue(act.options.hasKey("limit"), "list-qr-codes action declares limit");
+
+        # limit=0 sends 0 requests
+        handler.requests = ();
+        list<hash<auto>> empty = map $1, dp.searchRecords(NOTHING, {"group_guid": "Bg123", "limit": 0});
+        assertEq(0, empty.size());
+        assertEq(0, handler.requests.size(), "limit=0 sends no HTTP request");
+
+        # limit=2 stops after first page even when pagination.search_after is returned
+        handler.requests = ();
+        handler.queued_responses = ({
+            "code": 200,
+            "body": {
+                "qr_codes": (
+                    {"qrcode_id": "qr-1", "title": "First", "bitlink_id": "bit.ly/1"},
+                    {"qrcode_id": "qr-2", "title": "Second", "bitlink_id": "bit.ly/2"},
+                    {"qrcode_id": "qr-3", "title": "Third", "bitlink_id": "bit.ly/3"},
+                ),
+                "pagination": {"search_after": "cursor-page-2"},
+            },
+        },);
+        list<hash<auto>> recs = map $1, dp.searchRecords(NOTHING, {"group_guid": "Bg123", "limit": 2});
+        assertEq(2, recs.size(), "limit=2 returns 2 QR codes");
+        assertEq(("qr-1", "qr-2"), map $1.qrcode_id, recs);
+        assertEq(1, handler.requests.size(), "pagination stopped after 1 page");
+    }
+
+    encodeBitlinkTest() {
+        AbstractDataProvider dp = provider.getChildProviderEx("bitlinks");
+        handler.requests = ();
+        handler.queued_responses = ({
+            "code": 200,
+            "body": {
+                "id": "bit.ly/abc123",
+                "link": "https://bit.ly/abc123",
+                "long_url": "https://example.com",
+                "archived": False,
+            },
+        },);
+        list<hash<auto>> recs = map $1, dp.searchRecords(NOTHING, {"bitlink": "bit.ly/abc123"});
+        assertEq(1, recs.size());
+        assertEq("v4/bitlinks/bit.ly%2Fabc123", handler.requests[0].path);
+    }
+}

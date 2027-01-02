@@ -119,6 +119,7 @@ public const ActionMembers = BaseMembers + {
 
 #! The further members of the options of a connection
 public const ConnectionMembers = BaseMembers + {
+    "keep_env_refs": True,
     "presentation_sources": {
         "desc": <ConnectionPresentationSource>{
             "domain": "domain", "message_id": "id", "source_locale": "en", "source": "text",

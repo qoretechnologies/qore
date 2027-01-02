@@ -1,0 +1,241 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# test-platform: macos - HTTP requests to a loopback listener
+# Copyright 2026 Qore Technologies, s.r.o. SPDX-License-Identifier: MIT
+
+%modern
+%requires QUnit
+%requires HttpServerUtil
+%requires HttpServer
+%requires RestClientIo
+%requires ConnectionProvider
+%requires Mime
+%requires RestClient
+%requires json
+%requires ../../TestConnectionCount.qm
+%requires RedditDataProvider
+%exec-class RedditTest
+
+# Like RestActionWire, but Reddit sends URL-encoded forms instead of JSON.
+class RedditHandler inherits AbstractHttpRequestHandler {
+    public {
+        Queue requests();
+        auto result;
+        int status = 200;
+    }
+
+    hash handleRequest(hash cx, hash hdr, *data body) {
+        if (TestConnectionCount::foreignTcpRequest(cx)) {
+            return <HttpResponseInfo>{"code": 404};
+        }
+        list<string> parts = split("?", cx.raw_path);
+        if (cx.raw_path == "/refresh") {
+            hash<auto> form = mime_parse_form_urlencoded_string(body.toString());
+            requests.push({"basic": hdr.authorization == "Basic " + make_base64_string("test-client:fixture"),
+                "grant": form.grant_type, "no_secret": !exists form.client_secret});
+            return makeResponse(200, make_json({"access_token": "fixture-new", "token_type": "bearer",
+                "expires_in": 3600}), {"Content-Type": "application/json"});
+        }
+        requests.push({"agent": hdr."user-agent", "bearer": hdr.authorization == "Bearer fixture-new",
+            "method": hdr.method, "path": parts[0], "type": hdr."content-type",
+            "params": mime_parse_form_urlencoded_string(body ? body.toString() : (parts[1] ?? ""))});
+        return makeResponse(status, make_json(result), {"Content-Type": "application/json"});
+    }
+}
+
+class RedditTest inherits QUnit::Test {
+    private {
+        RedditHandler handler();
+        *RedditDataProvider::RedditDataProvider root;
+    }
+
+    constructor() : Test("Reddit", "1.0") {
+        addTestCase("catalog and OAuth2 settings", \catalogTest());
+        addTestCase("Reddit actions over loopback HTTP", \vendorWireTest());
+        set_return_value(main());
+    }
+
+    private catalogTest() {
+        hash<ConnectionSchemeInfo> scheme = ConnectionSchemeCache::getScheme("redditrest");
+        assertEq("qore:RedditDataProvider:1.0", scheme.options.user_agent.default_value);
+        RedditRestConnection conn({
+            "name": "example",
+            "opts": {"oauth2_client_id": "test-client", "oauth2_client_secret": "fixture",
+                "oauth2_redirect_url": "https://example.invalid/callback",
+                "user_agent": "example:fixture:1.0"},
+        });
+        hash<auto> opts = conn.getConnectionOptions();
+        assertTrue(opts.url.startsWith("https://oauth.reddit.com"));
+        assertEq("authorization_code", opts.oauth2_grant_type);
+        assertEq("permanent", opts.oauth2_auth_args.duration);
+        assertTrue(opts.oauth2_token_use_basic_auth);
+        assertEq("example:fixture:1.0", opts.headers."User-Agent");
+        assertFalse(exists opts.user_agent);
+        string uri = conn.getAuthorizationCodeRequest(<AuthCodeInfo>{"state": "example"});
+        assertTrue(uri.startsWith("https://www.reddit.com/api/v1/authorize?"));
+        hash<auto> consent = mime_parse_form_urlencoded_string(split("?", uri)[1]);
+        assertEq("permanent", consent.duration);
+        assertEq("read", consent.scope);
+        assertEq("code", consent.response_type);
+        assertEq("example", consent.state);
+        assertTrue(opts.oauth2_token_url == "https://www.reddit.com/api/v1/access_token");
+        AbstractDataProviderFactory factory = DataProvider::getFactory("reddit");
+        assertEq("reddit", factory.getInfo().name);
+        assertTrue(factory.getInfo().children_can_support_apis);
+        assertTrue(factory.getInfo().provider_info.constructor_options.hasKey("connection"));
+        assertTrue(conn.hasDataProvider());
+        assertEq("Reddit", conn.getAppName());
+        list<hash<DataProviderActionInfo>> actions = DataProviderActionCatalog::getActions("Reddit");
+        assertEq(11, actions.size());
+        foreach hash<DataProviderActionInfo> info in (actions) {
+            assertEq(info.action, info.action_val);
+            assertEq("/" + info.action, info.path);
+            assertEq(inlist(info.action, ("submit-text-post", "reply", "approve")), info.mutates_state);
+            assertTrue(exists info.output_type);
+            foreach auto entry in (info.options.pairIterator()) {
+                auto opt = entry.value;
+                assertTrue(exists opt.example_value, info.action + entry.key);
+                assertFalse(exists opt.default_value);
+            }
+        }
+    }
+
+    private auto checkWire(string action, hash<auto> args, auto result, string method, string path,
+            hash<auto> params) {
+        handler.result = result;
+        AbstractDataProvider child = root.getChildProvider(action);
+        assertTrue(child.getInfo().supports_request);
+        assertTrue(exists child.getRequestType());
+        assertTrue(exists child.getResponseType());
+        auto answer = child.doRequest(args);
+        assertEq(answer, child.getResponseType().acceptsValue(answer));
+        hash<auto> req = handler.requests.get(5s);
+        if (action == "list-new-posts") {
+            assertTrue(req.basic);
+            assertTrue(req.no_secret);
+            assertEq("refresh_token", req.grant);
+            req = handler.requests.get(5s);
+        }
+        assertTrue(req.bearer);
+        assertEq("qore:RedditDataProvider:1.0", req.agent);
+        assertEq(method, req.method);
+        assertEq(path, req.path);
+        if (method == "POST") {
+            assertRegex("^application/x-www-form-urlencoded", req.type);
+        } else {
+            params += {"raw_json": "1"};
+        }
+        assertEq(params, req.params);
+        return answer;
+    }
+
+    private vendorWireTest() {
+        HttpServer server(<HttpServerOptionInfo>{});
+        on_exit delete server;
+        server.setDefaultHandler("test", handler);
+        int port = server.addListener(<HttpListenerOptionInfo>{"node": "127.0.0.1", "service": 0}).port;
+        string base = sprintf("http://127.0.0.1:%d", port);
+        RedditRestConnection conn({
+            "name": "example",
+            "opts": {"oauth2_client_id": "test-client", "oauth2_client_secret": "fixture",
+                "oauth2_token_url": base + "/refresh", "token": "fixture-old",
+                "oauth2_refresh_token": "fixture-refresh", "oauth2_token_expiry": now_us() - 1h},
+        });
+        hash<auto> opts = conn.getConnectionOptions() + {"url": base, "http_version": "1.1"};
+        assertTrue(opts.oauth2_token_url == base + "/refresh");
+        RestClientIo::RestClientIo client(opts);
+        root = new RedditDataProvider::RedditDataProvider(client);
+        on_exit root = NOTHING;
+        assertEq(11, root.getChildProviderNames().size());
+
+        hash<auto> post = {"name": "t3_abc", "title": "Community garden"};
+        hash<auto> comment = {"name": "t1_def", "body": "Hello!"};
+        hash<auto> community = {"display_name": "ExampleTown", "title": "Town", "subscribers": 5};
+        hash<auto> sr = {"subreddit": "ExampleTown"};
+        hash<auto> search = {"q": "A+B & C"};
+        hash<auto> page = {"data": {"children": ({"data": post},), "after": "t3_abc"}};
+        hash<auto> empty = {"data": {"children": ()}};
+        hash<auto> id = {"id": "t3_abc"};
+        hash<auto> cid = {"id": "t1_def"};
+        auto result = checkWire("list-new-posts", sr + {"limit": 4, "after": "t3_b"}, page,
+            "GET", "/r/ExampleTown/new", {"limit": "4", "after": "t3_b"});
+        assertEq((post,), result.items);
+        assertEq("t3_abc", result.after);
+        assertEq((post,), checkWire("search-posts", search, page, "GET", "/search",
+            search + {"type": "link"}).items);
+        assertEq({"found": True, "record": post}, checkWire("get-post", id, page, "GET", "/api/info", id));
+        assertEq({"found": True, "record": comment}, checkWire("get-comment", cid,
+            {"data": {"children": ({"data": comment},)}}, "GET", "/api/info", cid));
+        assertEq({"found": False}, checkWire("get-post", id, empty, "GET", "/api/info", id));
+        assertEq({"found": False}, checkWire("get-comment", cid,
+            {"data": {"children": ({"data": comment + {"body": "[deleted]"}},)}}, "GET", "/api/info", cid));
+        assertEq({"found": False}, checkWire("get-post", id,
+            {"data": {"children": ({"data": post + {"selftext": "[deleted]"}},)}}, "GET", "/api/info", id));
+        assertEq(community, checkWire("get-subreddit", sr, {"data": community}, "GET", "/r/ExampleTown/about", {}));
+        assertEq((community,), checkWire("search-subreddits", search,
+            {"data": {"children": ({"data": community},)}}, "GET", "/subreddits/search", search).items);
+        assertEq((), checkWire("list-inbox", {}, empty, "GET", "/message/inbox", {}).items);
+        hash<auto> message = {"name": "t4_msg", "subject": "Opening", "body": "See you there!"};
+        assertEq((message,), checkWire("list-inbox", {}, {"data": {"children": ({"data": message},)}},
+            "GET", "/message/inbox", {}).items);
+        list<auto> templates = ({"id": "example", "text": "Question"},);
+        assertEq(templates, checkWire("list-post-flair", sr, templates, "GET",
+            "/r/ExampleTown/api/link_flair_v2", {}).templates);
+
+        string text = "one & two = 3 + č";
+        hash<auto> published = {"name": "t3_new", "url": "https://example.invalid/new"};
+        assertEq(published, checkWire("submit-text-post", sr + {"title": "News", "text": text},
+            {"json": {"errors": (), "data": published}}, "POST", "/api/submit",
+            {"api_type": "json", "kind": "self", "sr": "ExampleTown", "title": "News", "text": text}));
+        foreach string parent in ("t3_abc", "t1_def") {
+            assertEq("t1_def", checkWire("reply", {"id": parent, "text": text},
+                {"json": {"errors": (), "data": {"things": ({"data": comment},)}}}, "POST", "/api/comment",
+                {"api_type": "json", "thing_id": parent, "text": text}).name);
+        }
+        assertEq(id, checkWire("approve", id, {}, "POST", "/api/approve", id));
+
+        assertThrows("REDDIT-INPUT-ERROR", sub () { root.getChildProvider("approve").doRequest({"id": "t3_a,t1_b"}); });
+        assertThrows("REDDIT-INPUT-ERROR", sub () {
+            root.getChildProvider("reply").doRequest({"id": "t4_msg", "text": text});
+        });
+        assertThrows("INVALID-REQUEST", sub () {
+            root.getChildProvider("submit-text-post").doRequest({"title": "News", "text": text});
+        });
+        assertThrows("REDDIT-INPUT-ERROR", sub () { root.getChildProvider("get-comment").doRequest(id); });
+        assertThrows("REDDIT-INPUT-ERROR", sub () {
+            root.getChildProvider("get-subreddit").doRequest({"subreddit": "../other"});
+        });
+        assertThrows("REDDIT-INPUT-ERROR", sub () { root.getChildProvider("list-inbox").doRequest({"limit": 101}); });
+        assertThrows("REDDIT-INPUT-ERROR", sub () { root.getChildProvider("search-posts").doRequest({"q": " "}); });
+        assertEq(0, handler.requests.size());
+        handler.result = {"json": {"errors": (("RATELIMIT", "wait", "text"),)}};
+        assertThrows("REDDIT-API-ERROR", sub () { root.getChildProvider("reply").doRequest(id + {"text": text}); });
+        handler.result = empty + {"json": {"errors": (("RATELIMIT", "wait", "q"),)}};
+        assertThrows("REDDIT-API-ERROR", sub () { root.getChildProvider("list-inbox").doRequest({}); });
+        assertThrows("REDDIT-API-ERROR", sub () { root.getChildProvider("get-post").doRequest(id); });
+        handler.result = {"data": {"children": ({"data": {"name": "t3_abc"}},)}};
+        assertThrows("REDDIT-RESPONSE-ERROR", sub () { root.getChildProvider("list-new-posts").doRequest(sr); });
+        assertThrows("REDDIT-RESPONSE-ERROR", sub () { root.getChildProvider("get-post").doRequest(id); });
+        handler.result = {"data": {"children": ({"data": {"name": "t1_def"}},)}};
+        assertThrows("REDDIT-RESPONSE-ERROR", sub () { root.getChildProvider("get-comment").doRequest(cid); });
+        handler.result = {"data": {"children": ({"data": {"subject": "Missing fullname"}},)}};
+        assertThrows("REDDIT-RESPONSE-ERROR", sub () { root.getChildProvider("list-inbox").doRequest({}); });
+        handler.result = {"data": {}};
+        assertThrows("REDDIT-RESPONSE-ERROR", sub () { root.getChildProvider("get-post").doRequest(id); });
+        handler.result = {"data": {"children": ({"data": 4},)}};
+        assertThrows("REDDIT-RESPONSE-ERROR", sub () { root.getChildProvider("list-inbox").doRequest({}); });
+        handler.result = {"unexpected": True};
+        assertThrows("REDDIT-RESPONSE-ERROR", sub () { root.getChildProvider("get-subreddit").doRequest(sr); });
+        assertThrows("REDDIT-RESPONSE-ERROR", sub () { root.getChildProvider("list-post-flair").doRequest(sr); });
+        assertThrows("REDDIT-RESPONSE-ERROR", sub () { root.getChildProvider("approve").doRequest(id); });
+        handler.result = ({"text": "No id"},);
+        assertThrows("REDDIT-RESPONSE-ERROR", sub () { root.getChildProvider("list-post-flair").doRequest(sr); });
+        handler.result = {"json": {"errors": (), "data": {"name": "t1_wrong"}}};
+        assertThrows("REDDIT-RESPONSE-ERROR", sub () {
+            root.getChildProvider("submit-text-post").doRequest(sr + {"title": "News", "text": text});
+        });
+        handler.status = 403;
+        handler.result = {"error": 403};
+        assertThrows("REST-RESPONSE-ERROR", sub () { root.getChildProvider("list-inbox").doRequest({}); });
+    }
+}

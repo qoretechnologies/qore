@@ -32,7 +32,7 @@
 
 %requires(reexport) DataProvider >= 3.76
 %requires(reexport) AnthropicRestClient
-%requires RestClientIo >= 1.43
+%requires RestClientIo >= 1.48
 # Mime 1.10 refuses a form-data part name, filename or content type with a line break (qore#9094)
 %requires Mime >= 1.10
 
@@ -43,7 +43,7 @@ module AnthropicDataProvider {
     # the module registers process-wide functionality (data provider factories, types, apps or callbacks)
     # the module's own code starts the background thread that produces a streamed response
     domains = "PROCESS_CONTROL,THREAD_CONTROL";
-    version = "1.7";
+    version = "1.9";
     desc = "user module providing a data provider API for Anthropic Claude services";
     author = "David Nichols <david@qore.org>";
     url = "http://qore.org";
@@ -502,7 +502,8 @@ module AnthropicDataProvider {
             "action": "update-skill",
             "display_name": "Update skill",
             "short_desc": "Update an existing skill (Beta)",
-            "desc": "Update an existing custom skill. Requires the Skills API beta.",
+            "desc": "Publish a new version of a custom skill and return that version. The display title is used "
+                "in the generated SKILL.md and does not rename the skill. Requires the Skills API beta.",
             "action_code": DPAT_API,
             "mutates_state": True,
             "groups": ("Skills",),
@@ -666,6 +667,16 @@ if (result.tool_calls) {
     - \c error - stream error
 
     @section anthropicdataprovider_relnotes Release Notes
+
+    @subsection anthropicdataprovider_v1_9 AnthropicDataProvider v1.9
+    - the limit of a connection or a client for the size of response bodies also applies to requests that upload
+      files
+      (<a href="https://github.com/qoretechnologies/qore/issues/10305">issue 10305</a>)
+
+    @subsection anthropicdataprovider_v1_8 AnthropicDataProvider v1.8
+    - updating a skill publishes a new version and returns its details
+    - model and message batch results accept model capabilities, lifecycle details and batch archive times
+    - invalid model, batch, file and skill IDs are rejected before sending a request
 
     @subsection anthropicdataprovider_v1_7 AnthropicDataProvider v1.7
     - the \c setLogger() method of the data providers gives the logger to their REST client, also to a

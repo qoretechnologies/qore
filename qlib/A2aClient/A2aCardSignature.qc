@@ -55,6 +55,12 @@ public const A2aCardSignatureAlgorithms = {
 */
 public const A2aCardDefaultAlgorithm = "RS256";
 
+#! The options of a2aVerifyAgentCard()
+const A2aCardVerificationOptions = {
+    "require_kid": True,
+    "algorithms": True,
+};
+
 #! A JWS signature over an agent card
 /** @since A2aClient 1.0
 */
@@ -120,7 +126,8 @@ public string sub a2aGetCardSigningPayload(hash<auto> card) {
     @return the agent card with the new signature appended to its \c signatures member
 
     @throw A2A-SIGNATURE-ERROR if the algorithm is not supported
-    @throw JWT-ERROR if the key cannot be read or signing fails
+    @throw JWT-ERROR if the key cannot be read, signing fails, or the algorithm is an \c HS* algorithm and the key is a
+    key or a certificate in PEM format
 
     @par Example:
     @code{.py}
@@ -177,8 +184,15 @@ public hash<auto> sub a2aSignAgentCard(hash<auto> card, string signing_key, stri
     @param opts optional verification options:
     - \c require_kid: if @ref True, a signature whose protected header has no \c kid is rejected rather than
       tried against every supplied key
+    - \c algorithms: a string or a list of strings with the algorithms that are accepted; see
+      @ref A2aCardSignatureAlgorithms.  A signature with another algorithm does not verify; with an empty list no
+      signature does.  Without this option (or with @ref nothing) each supported algorithm is accepted (since
+      %A2aClient 1.12)
 
     @return the verification result
+
+    @note The algorithm of a signature comes from the card.  A key or a certificate in PEM format never verifies a
+    signature with an \c HS* algorithm, as such a key is no shared secret.
 
     @note This function does not fetch keys over the network.  A card whose protected header carries a \c jku
     must have that key set retrieved and supplied by the caller, so that the network access, its sandboxing,
@@ -186,15 +200,25 @@ public hash<auto> sub a2aSignAgentCard(hash<auto> card, string signing_key, stri
 
     @par Example:
     @code{.py}
-hash<A2aCardVerification> rv = a2aVerifyAgentCard(card, {"key-1": public_key_pem});
+hash<A2aCardVerification> rv = a2aVerifyAgentCard(card, {"key-1": public_key_pem}, {"algorithms": "RS256"});
 if (!rv.verified) {
     throw "UNTRUSTED-AGENT", rv.error;
 }
     @endcode
 
+    @throw A2A-SIGNATURE-ERROR if \a opts has an unknown option (since %A2aClient 1.12)
+    @throw RUNTIME-TYPE-ERROR if the \c algorithms option is neither a string nor a list of strings
+
     @since A2aClient 1.0
 */
 public hash<A2aCardVerification> sub a2aVerifyAgentCard(hash<auto> card, auto key_info, *hash<auto> opts) {
+    # an unknown option is no restriction that nobody applies, such as "algorithm" instead of "algorithms"
+    if (*list<string> unknown = (map $1, keys opts, !A2aCardVerificationOptions{$1})) {
+        throw "A2A-SIGNATURE-ERROR", sprintf("unknown option%s for the verification of an agent card: %s; known "
+            "options: %s", unknown.size() == 1 ? "" : "s", (map sprintf("%y", $1), unknown).join(", "),
+            (map sprintf("%y", $1), keys A2aCardVerificationOptions).join(", "));
+    }
+    *softlist<string> algorithms = opts.algorithms;
     softlist<auto> sigs = card{A2aCardSignaturesKey} ?? ();
     hash<A2aCardVerification> rv = <A2aCardVerification>{
         "signature_count": sigs.size(),
@@ -231,9 +255,17 @@ public hash<A2aCardVerification> sub a2aVerifyAgentCard(hash<auto> card, auto ke
             errors += sprintf("the protected header could not be decoded: %s", ex.desc);
             continue;
         }
+        if (*list<string> wrong = (map $1, ("alg", "kid"), exists header{$1} && header{$1}.typeCode() != NT_STRING)) {
+            errors += sprintf("the protected header has a value that is no string: %s", wrong.join(", "));
+            continue;
+        }
         *string alg = header.alg;
         if (!alg.val() || !A2aCardSignatureAlgorithms{alg}) {
             errors += sprintf("unsupported or missing signature algorithm %y", alg);
+            continue;
+        }
+        if (exists algorithms && !inlist(alg, algorithms)) {
+            errors += sprintf("the signature algorithm %y is not accepted", alg);
             continue;
         }
         *string kid = header.kid;

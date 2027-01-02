@@ -32,6 +32,7 @@
 */
 
 #include "qore/Qore.h"
+#include "qore/intern/QoreSandboxMemory.h"
 #include "qore/intern/QoreObjectIntern.h"
 #include "qore/intern/QC_Socket.h"
 #include "qore/intern/QC_SocketPollOperationBase.h"
@@ -158,8 +159,10 @@ void Http3ServerPollOperationPriv::creditWaitingStream(int64_t session_id, int64
 }
 
 Http3ServerPollOperationPriv::Http3ServerPollOperationPriv(QoreObject* self,
-        QoreSocketObject* sock, std::chrono::microseconds drain_timeout, bool headers_only)
+        QoreSocketObject* sock, std::chrono::microseconds drain_timeout, bool headers_only,
+        int64_t max_connections)
     : SocketPollOperationBase(self), sock_obj(sock), headers_only(headers_only),
+      connection_limit(HttpConnectionLimit::create(max_connections)),
       drain_timeout(drain_timeout) {
     // sock is already ref'd by the caller; ownership transferred
     // the maps of stream keys hash with the keyed hash of the process (qore#7750)
@@ -189,6 +192,14 @@ void Http3ServerPollOperationPriv::setInputStreamSendBoundDefault(int64_t min_ra
     send_bound_stall_ms = stall_ms;
     if (read_op) {
         read_op->setInputStreamSendBoundDefault(min_rate, window_ms, stall_ms);
+    }
+}
+
+void Http3ServerPollOperationPriv::setConnectionLimit(std::shared_ptr<HttpConnectionLimit> limit) {
+    AutoLocker al(op_lock);
+    connection_limit = std::move(limit);
+    if (read_op) {
+        read_op->setConnectionLimit(connection_limit);
     }
 }
 
@@ -1151,6 +1162,9 @@ void Http3ServerPollOperationPriv::startReadRequest(ReplacedRefs& replaced, Exce
     if (send_bound_set) {
         new_op->setInputStreamSendBoundDefault(send_bound_min_rate, send_bound_window_ms, send_bound_stall_ms);
     }
+    if (connection_limit) {
+        new_op->setConnectionLimit(connection_limit);
+    }
 
     // Set self on the inner op so it can build SocketPollInfo hashes
     new_op->setSelf(*self);
@@ -1393,10 +1407,31 @@ void Http3ServerPollOperationPriv::closeSessionStreams(int64_t session_id, Http3
 // the callbacks of every HTTP/3 request on the listener - in one recursive set with the controller and everything
 // the controller holds, and a scan of any of them walked it all; see
 // HttpServerAsyncIo::HttpConnectionPollOperationBase::completion_controller for the same reference in Qore.
-static void set_completion_controller(QoreObject* self, const QoreValue& ctrl_arg, ExceptionSink* xsink) {
+//
+// The same controller is not stored again, unless the store checks or marks it (a shared or registered operation, see
+// qore_object_private::compareMemberObject()).  "old" gets the value that is replaced, for the caller to release when
+// the whole context is stored; returns -1 if an exception was raised
+static int set_completion_controller(QoreObject* self, const QoreValue& ctrl_arg, ValueHolder& old,
+        ExceptionSink* xsink) {
+    QoreObject* ctrl = const_cast<QoreObject*>(ctrl_arg.resolveIndirect().get<const QoreObject>());
+    if (int rc = qore_object_private::get(*self)->compareMemberObject("completion_controller",
+            QC_HTTP3SERVERPOLLOPERATION, ctrl, *old, xsink)) {
+        return rc < 0 ? -1 : 0;
+    }
     // makeOpaqueObject() takes its own reference to the object
-    self->setMemberValue("completion_controller", QC_HTTP3SERVERPOLLOPERATION,
-        QoreValue::makeOpaqueObject(const_cast<QoreObject*>(ctrl_arg.resolveIndirect().get<const QoreObject>())),
+    return self->setMemberValue("completion_controller", QC_HTTP3SERVERPOLLOPERATION,
+        QoreValue::makeOpaqueObject(ctrl), xsink);
+}
+
+// Stores the listener or the target of the completion context, as set_completion_controller() does with an ordinary
+// reference; no value is stored if "obj" is nullptr
+static int set_completion_object(QoreObject* self, const char* key, QoreObject* obj, ValueHolder& old,
+        ExceptionSink* xsink) {
+    if (int rc = qore_object_private::get(*self)->compareMemberObject(key, QC_HTTP3SERVERPOLLOPERATION, obj, *old,
+            xsink)) {
+        return rc < 0 ? -1 : 0;
+    }
+    return self->setMemberValue(key, QC_HTTP3SERVERPOLLOPERATION, obj ? QoreValue(obj->refSelf()) : QoreValue(),
         xsink);
 }
 
@@ -1498,6 +1533,13 @@ static QoreHashNode* takeAllResponseSendCallbacks(QoreObject* self, Http3ServerP
     @note If a program makes the steps itself with @ref Http3ServerPollOperation::continuePoll() "continuePoll()",
     the final shutdown notice is not sent when the drain time has passed: the connections are closed without it.
 
+    @par Example:
+    @code{.py}
+Socket sock();
+Http3ServerPollOperation op(sock, Http3ServerPollOperation::DefaultDrainTimeout, False);
+printf("goal=%s state=%s keep_alive=%y\n", op.getGoal(), op.getState(), op.shouldKeepAlive());
+    @endcode
+
     @since %Qore 3.0
 */
 qclass Http3ServerPollOperation [
@@ -1521,15 +1563,21 @@ const Http3ServerPollOperation::DefaultDrainTimeout = 5s;
     @param headers_only if @ref True, dispatches requests as soon as headers are
     received (before the full body arrives)
     @param max_request_body_size maximum request body size in bytes; 0 = unlimited
+    @param max_connections maximum number of concurrent QUIC sessions; 0 = default maximum (10,000)
 
+    @throw HTTP3-ERROR \a socket is null or \a max_connections is negative
     @throw HASH-SECRET-KEY-ERROR no random source works to create the secret key of the keyed hashes of the process
     (see @ref keyed_internal_tables)
 */
 Http3ServerPollOperation::constructor(Socket[QoreSocketObject] socket,
         timeout drain_timeout = 5s, bool headers_only = False,
-        int max_request_body_size = 0) [flags=NAMED_ARGS] {
+        int max_request_body_size = 0, int max_connections = 0) [flags=NAMED_ARGS] {
     if (!*socket) {
         xsink->raiseException("HTTP3-ERROR", "socket cannot be null");
+        return;
+    }
+    if (max_connections < 0) {
+        xsink->raiseException("HTTP3-ERROR", "max_connections must be >= 0; got " QLLD, max_connections);
         return;
     }
 
@@ -1553,7 +1601,7 @@ Http3ServerPollOperation::constructor(Socket[QoreSocketObject] socket,
     // Create private data — ref sock for ownership
     sock_ptr->ref();
     ReferenceHolder<Http3ServerPollOperationPriv> p(new Http3ServerPollOperationPriv(self, sock_ptr,
-        std::chrono::microseconds(drain_timeout), (bool)headers_only), xsink);
+        std::chrono::microseconds(drain_timeout), (bool)headers_only, max_connections), xsink);
 
     // Start accepting QUIC connection and reading HTTP/3 request
     Http3ServerPollOperationPriv::ReplacedRefs replaced(xsink);
@@ -1634,7 +1682,7 @@ bool Http3ServerPollOperation::goalReached() [flags=RET_VALUE_ONLY] {
     @return the HTTP/3 request hash, or NOTHING if no request is available
 */
 *hash<auto> Http3ServerPollOperation::getOutput() [flags=RET_VALUE_ONLY] {
-    return priv->getOutput();
+    return qore_sb_adopted(priv->getOutput());
 }
 
 //! Returns the socket
@@ -1673,7 +1721,20 @@ bool Http3ServerPollOperation::hasError() [flags=RET_VALUE_ONLY] {
 }
 
 //! Starts sending an HTTP/3 response
-/** @param status_code the HTTP status code
+/** @par Example:
+    @code{.py}
+Socket sock();
+Http3ServerPollOperation op(sock);
+if (op.goalReached()) {
+    *hash<auto> req = op.getOutput();
+    if (req) {
+        op.startSendResponse(200, {"content-type": "text/plain"}, "ok");
+        op.startReadNextRequest();
+    }
+}
+    @endcode
+
+    @param status_code the HTTP status code
     @param headers response headers
     @param body response body (optional)
 */
@@ -1712,6 +1773,12 @@ nothing Http3ServerPollOperation::startSendStreamingResponse(int status_code,
     // a store in an object that a process-wide registration accepted is checked and marked (qore#6948)
     QoreRegisteredStore rs(self);
     if (rs.check(args, "send a stream with", xsink)) {
+        return QoreValue();
+    }
+    // the buffer for a chunk has this size, whatever there is to read; it is allocated in an I/O thread, which
+    // belongs to no sandbox, so it is checked against the caller's memory limit here
+    if (chunk_size > 0 && qore_sb_check_large_alloc(static_cast<size_t>(chunk_size), xsink,
+            "Http3ServerPollOperation::startSendStreamingResponse()")) {
         return QoreValue();
     }
     // body ref is owned by QPP ReferenceHolder; transfer ownership to the operation
@@ -1870,26 +1937,20 @@ nothing Http3ServerPollOperation::setCompletionContext(object controller, object
         return QoreValue();
     }
     // the objects that are replaced are released when all new values are stored: the destructor of one of them can
-    // raise an exception, which would otherwise end this call with a part of the context stored
-    ValueHolder old_ctrl(self->getReferencedMemberNoMethod("completion_controller", xsink), xsink);
-    ValueHolder old_lsnr(self->getReferencedMemberNoMethod("completion_listener", xsink), xsink);
-    ValueHolder old_tgt(self->getReferencedMemberNoMethod("completion_target", xsink), xsink);
-    if (*xsink) {
+    // raise an exception, which would otherwise end this call with a part of the context stored.  An operation that is
+    // submitted again gets the same objects: they are neither stored nor released, unless the store checks or marks
+    // them
+    ValueHolder old_ctrl(xsink);
+    ValueHolder old_lsnr(xsink);
+    ValueHolder old_tgt(xsink);
+    if (ctrl_arg.getType() == NT_OBJECT && set_completion_controller(self, ctrl_arg, old_ctrl, xsink)) {
+        // refused (see @ref sandbox_registered_objects): nothing else is stored
         return QoreValue();
     }
-    if (ctrl_arg.getType() == NT_OBJECT) {
-        set_completion_controller(self, ctrl_arg, xsink);
-        if (*xsink) {
-            // refused (see @ref sandbox_registered_objects): nothing else is stored
-            return QoreValue();
-        }
-    }
-    if (lsnr_arg.getType() == NT_OBJECT) {
-        self->setMemberValue("completion_listener", QC_HTTP3SERVERPOLLOPERATION,
-            const_cast<QoreObject*>(lsnr_arg.get<const QoreObject>())->refSelf(), xsink);
-        if (*xsink) {
-            return QoreValue();
-        }
+    if (lsnr_arg.getType() == NT_OBJECT && set_completion_object(self, "completion_listener",
+            const_cast<QoreObject*>(lsnr_arg.get<const QoreObject>()), old_lsnr, xsink)) {
+        // refused: the context can be mixed now, see the note
+        return QoreValue();
     }
     // a deleted target is kept as no value, and so is no target: the member is always set, so that an operation
     // submitted again does not keep the target of an earlier call; a target deleted after this test is given to the
@@ -1897,9 +1958,9 @@ nothing Http3ServerPollOperation::setCompletionContext(object controller, object
     QoreObject* tgt_obj = tgt_arg.getType() == NT_OBJECT
         ? const_cast<QoreObject*>(tgt_arg.get<const QoreObject>())
         : nullptr;
-    self->setMemberValue("completion_target", QC_HTTP3SERVERPOLLOPERATION,
-        tgt_obj && tgt_obj->isValid() ? QoreValue(tgt_obj->refSelf()) : QoreValue(), xsink);
-    if (*xsink) {
+    if (set_completion_object(self, "completion_target", tgt_obj && tgt_obj->isValid() ? tgt_obj : nullptr, old_tgt,
+            xsink)) {
+        // refused: the context can be mixed now, see the note
         return QoreValue();
     }
     self->setMemberValue("completion_owner", QC_HTTP3SERVERPOLLOPERATION,
@@ -1927,16 +1988,10 @@ nothing Http3ServerPollOperation::setConnectionCompletionContext(object controll
         return QoreValue();
     }
     // released when all new values are stored, as in setCompletionContext()
-    ValueHolder old_ctrl(self->getReferencedMemberNoMethod("completion_controller", xsink), xsink);
-    if (*xsink) {
+    ValueHolder old_ctrl(xsink);
+    if (ctrl_arg.getType() == NT_OBJECT && set_completion_controller(self, ctrl_arg, old_ctrl, xsink)) {
+        // refused (see @ref sandbox_registered_objects): nothing else is stored
         return QoreValue();
-    }
-    if (ctrl_arg.getType() == NT_OBJECT) {
-        set_completion_controller(self, ctrl_arg, xsink);
-        if (*xsink) {
-            // refused (see @ref sandbox_registered_objects): nothing else is stored
-            return QoreValue();
-        }
     }
     self->setMemberValue("conn_completion_uh", QC_HTTP3SERVERPOLLOPERATION,
         connection_unique_hash->refSelf(), xsink);
@@ -2198,6 +2253,18 @@ bool Http3ServerPollOperation::deregisterStreamListener(int session_id, int stre
     acknowledged by the peer, or @ref False "False" if the stream is reset or its QUIC session closes first, if it is
     already closed, or if the operation closes first (see @ref notifyStreamListenersClosed()).
 
+    @par Example:
+    @code{.py}
+Socket sock();
+Http3ServerPollOperation op(sock);
+Queue q();
+op.registerStreamQueue(1, 0, q);
+bool watched = op.watchResponseSend(1, 0, sub (bool sent) {
+    printf("response sent=%y\n", sent);
+});
+printf("watched=%y info=%Y\n", watched, op.getStreamRegistrationInfo());
+    @endcode
+
     @param session_id the QUIC session ID
     @param stream_id the QUIC stream ID
     @param callback called with the transmission result; it must not block, as it runs on a controller worker
@@ -2296,6 +2363,13 @@ nothing Http3ServerPollOperation::refuseStream(int session_id, int stream_id) {
 
 //! Returns the greatest number of request streams that a client can have open on a connection
 /** A stream counts until it has closed and its handler has returned (see @ref Socket::cleanupQuicStream()).
+
+    @par Example:
+    @code{.py}
+int n = Http3ServerPollOperation::getMaxClientStreams();
+printf("default_drain=%y max_client_streams=%d\n",
+    Http3ServerPollOperation::DefaultDrainTimeout, n);
+    @endcode
 
     @since %Qore 3.0
 */

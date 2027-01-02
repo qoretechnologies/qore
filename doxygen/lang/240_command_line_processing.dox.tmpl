@@ -83,10 +83,10 @@
     |<tt>--no-repl</tt>|n/a|Disables automatic REPL mode when stdin is a terminal; forces reading from stdin instead
     |<tt>--show-module-errors</tt>|\c -m|Shows any errors loading %Qore modules
     |<tt>--charset=</tt><em>arg</em>|\c -c|Sets the @ref default_encoding "default character encoding" for run-time strings and I/O. Source files and standard input use UTF-8
-    |<tt>--show-charset=</tt><em>arg</em>|\c -s|Shows a list of all known @ref character_encoding "character encodings"
+    |<tt>--show-charsets</tt>|\c -s|Shows a list of all known @ref character_encoding "character encodings"
     |<tt>--show-aliases</tt>|\c -a|Shows a list of all known @ref character_encoding "character encoding" aliases
     |<tt>--help</tt>|\c -h|Shows help text
-    |<tt>--version</tt>|\c -v|Shows %Qore library version information and exits
+    |<tt>--version</tt>|\c -V|Shows %Qore library version information and exits
 
     <b>Execution Mode Command-Line Parameters</b>
 
@@ -107,7 +107,7 @@
     |<tt>--compile</tt>|n/a|Compile the script to a standalone native executable
     |<tt>--compile-module</tt>|n/a|Compile a <tt>.qm</tt> module to a binary module (<tt>.qmod</tt>)
     |<tt>--compile-debugging</tt>|n/a|Compile with debugging, as <tt>qcc -g</tt> (see @ref aot_debugging)
-    |<tt>--output=</tt><em>path</em>|\c -o|Specify output path for compiled binary (default: script name without extension)
+    |<tt>--output=</tt><em>path</em>|n/a|Specify output path for compiled binary (default: script name without extension)
     |<tt>--strip-source</tt>|n/a|Remove source code from compiled binary (for IP protection)
     |<tt>--opt-level=</tt><em>N</em>|n/a|LLVM optimization level 0-3 (default: 2)
     |<tt>--static</tt>|n/a|Static link single-source executables against \c libqore_static.a (requires static library build)
@@ -146,6 +146,7 @@
     |<tt>--big-fn-threshold=</tt><em>N</em>|Compile very large functions with \c OptimizeNone, default 200
     |<tt>-e</tt>, <tt>\--entry=</tt><em>fn</em>|Entry function for multiple sources or linked <tt>.qo</tt> objects (default: the class of <tt>%exec-class</tt>, or \c main() without one). Rejected for single scripts, modules and \c -c. See @ref aot_artifacts
     |<tt>-r</tt>, <tt>--warnings-are-errors</tt>|Treat Qore parser warnings as fatal compile errors
+    |<tt>-w</tt>, <tt>--enable-warning=</tt><em>name</em>|Enable %Qore parser warning <em>name</em> (repeatable); a warning enabled with \c -w stops the compilation of a module (\c -m), where warnings are errors, whereas for a script it is only reported unless \c -r is given
     |<tt>--diag-format=json</tt>|Report the parse errors and warnings of the compiled code as one JSON array on stdout at the end of the run, in the form of @ref diag_json_format "qore --diag-format=json" (also \c QORE_DIAG_FORMAT=json); the other output of the run goes to stderr
     |<tt>--code-frames</tt>|Report the parse errors and warnings of the compiled code as @ref diag_code_frames "code frames" on stderr (also \c QORE_CODE_FRAMES)
     |<tt>--dump-info</tt>|Inspect embedded AOT metadata without executing the artifact. For an executable, the list 'contained modules' names the modules that were compiled into it; it is '(none)' if there are none.
@@ -229,8 +230,11 @@ example.q:4: error: MISSING-RETURN: ...
     <tt>\--warnings-are-errors</tt> is set. Unhandled runtime exceptions retain their stack traces.
 
     To check a file without executing it, use <tt>\--code-frames</tt> or <tt>\--diag-format=json</tt>: the JSON and
-    code-frame modes parse the source, emit the diagnostics and exit before execution.
-    In those modes the exit status is \c 2 on a parse error and \c 0 on a clean parse or warnings alone.
+    code-frame modes parse the source, emit the diagnostics, and exit before execution. In those modes the exit status
+    is \c 2 on a parse error and \c 0 on a clean parse or warnings alone. A <tt>.qm</tt> file containing a
+    <tt>module</tt> block is checked as a user module (including sibling <tt>.qc</tt>/<tt>.ql</tt> files of a separated
+    module) without running its \c init code; <tt>.qm</tt> files without a <tt>module</tt> block and files with other
+    extensions are checked as scripts as before.
 
     |!Long Param|!Short|!Description
     |<tt>\--diag-format=</tt><em>fmt</em>|n/a|Select \c text (default) or \c legacy for reports on stderr, after which the program is executed if it was parsed successfully, or \c json to parse only and write a JSON array to stdout, without executing the program. An explicit format takes precedence over \c QORE_DIAG_FORMAT
@@ -256,11 +260,10 @@ example.q:4: error: MISSING-RETURN: ...
     review.  Legacy diagnostics that do not yet provide richer metadata use
     their \c code as \c id and return empty metadata fields.
 
-    For example, given the following file \c bad.q with two errors (an undefined
+    For example, given the following file \c bad.qr with two errors (an undefined
     class and a function-name typo):
 
     @code
-%modern
 class Widget {}
 
 int sub calculateTotal(int a, int b) {
@@ -274,7 +277,7 @@ int result = calculateTotl(2, 3);
     running:
 
     @code{.sh}
-qore --diag-format=json bad.q
+qore --diag-format=json bad.qr
     @endcode
 
     prints (formatted here for readability; the real output is a single line):
@@ -286,10 +289,10 @@ qore --diag-format=json bad.q
     "code": "PARSE-EXCEPTION",
     "id": "PARSE-EXCEPTION",
     "warningCode": null,
-    "file": "bad.q",
+    "file": "bad.qr",
     "source": null,
-    "startLine": 8,
-    "endLine": 8,
+    "startLine": 7,
+    "endLine": 7,
     "startColumn": 11,
     "endColumn": 23,
     "message": "reference to undefined class 'widget'; did you mean 'Widget'? (check capitalization)",
@@ -304,10 +307,10 @@ qore --diag-format=json bad.q
     "code": "PARSE-EXCEPTION",
     "id": "PARSE-EXCEPTION",
     "warningCode": null,
-    "file": "bad.q",
+    "file": "bad.qr",
     "source": null,
-    "startLine": 9,
-    "endLine": 9,
+    "startLine": 8,
+    "endLine": 8,
     "startColumn": 13,
     "endColumn": 32,
     "message": "function 'calculateTotl()' cannot be found; did you mean 'calculateTotal'?",
@@ -325,7 +328,6 @@ qore --diag-format=json bad.q
     over an @ref enums "enum" (see @ref non-exhaustive-switch):
 
     @code
-%modern
 %enable-all-warnings
 enum Color {
     RED = 0,
@@ -343,7 +345,7 @@ int sub describe(Color c) {
     @endcode
 
     @code{.sh}
-qore --diag-format=json warn.q
+qore --diag-format=json warn.qr
     @endcode
 
     emits a single warning element and exits \c 0 (a warning is not an error):
@@ -355,12 +357,12 @@ qore --diag-format=json warn.q
     "code": "NON-EXHAUSTIVE-SWITCH",
     "id": "NON-EXHAUSTIVE-SWITCH",
     "warningCode": 1048576,
-    "file": "warn.q",
+    "file": "warn.qr",
     "source": null,
-    "startLine": 10,
-    "endLine": 13,
-    "startColumn": -1,
-    "endColumn": -1,
+    "startLine": 9,
+    "endLine": 12,
+    "startColumn": 4,
+    "endColumn": 5,
     "message": "switch over enum 'Color' does not handle 1 of its values (BLUE); add the missing case or a default: label",
     "hint": "add the missing enum cases or an explicit default: label",
     "suggestions": [],
@@ -377,17 +379,17 @@ qore --diag-format=json warn.q
     code frame: a <tt>file:line:column</tt> header tagged with the severity and
     stable code, the offending source line, and a caret span (<tt>^~~~</tt>)
     underlining the reported columns. This is useful for human review and for tools
-    that surface compiler output directly. For the \c bad.q example above:
+    that surface compiler output directly. For the \c bad.qr example above:
 
     @code{.sh}
-qore --code-frames bad.q
+qore --code-frames bad.qr
     @endcode
 
     @verbatim
-bad.q:8:12: error[PARSE-EXCEPTION]: reference to undefined class 'widget'; did you mean 'Widget'? (check capitalization)
+bad.qr:7:12: error[PARSE-EXCEPTION]: reference to undefined class 'widget'; did you mean 'Widget'? (check capitalization)
   Widget w = new widget();
              ^~~~~~~~~~~~
-bad.q:9:14: error[PARSE-EXCEPTION]: function 'calculateTotl()' cannot be found; did you mean 'calculateTotal'?
+bad.qr:8:14: error[PARSE-EXCEPTION]: function 'calculateTotl()' cannot be found; did you mean 'calculateTotal'?
   int result = calculateTotl(2, 3);
                ^~~~~~~~~~~~~~~~~~~
     @endverbatim
@@ -421,13 +423,14 @@ bad.q:9:14: error[PARSE-EXCEPTION]: function 'calculateTotl()' cannot be found; 
 
     @code{.sh}
     $ qore
-    Qore 2.0.0 Interactive Shell
+    Qore 3.0.0 Interactive Shell
     Type /help for commands, /quit to exit
     qore> 1 + 1
     => 2
     qore> our string name = "World"
     qore> printf("Hello, %s!\n", name)
     Hello, World!
+    => Hello, World!
     qore>
     @endcode
 
@@ -514,6 +517,7 @@ bad.q:9:14: error[PARSE-EXCEPTION]: function 'calculateTotl()' cannot be found; 
     qore> Person p("Alice", 30)
     qore> printf("%s is %d years old\n", p.name, p.age)
     Alice is 30 years old
+    => Alice is 30 years old
     @endcode
 
     Use the \c /clear command to cancel multi-line input if you make a mistake.
@@ -522,53 +526,53 @@ bad.q:9:14: error[PARSE-EXCEPTION]: function 'calculateTotl()' cannot be found; 
 
     <b>Defining and using functions:</b>
     @code{.sh}
-    qore> sub greet(string name) { return "Hello, " + name + "!"; }
-    qore> greet("World")
-    => "Hello, World!"
+    qore> string sub greet(string name) { return "Hello, " + name + "!"; }
     qore> /functions
     User-defined functions:
       greet()
+    qore> greet("World")
+    => Hello, World!
     @endcode
 
     <b>Exploring types:</b>
     @code{.sh}
     qore> /type 42
-    Type: integer
+    Type: int
     qore> /type "hello"
     Type: string
     qore> /type (1, 2, 3)
-    Type: list
+    Type: list<int>
     qore> /type {"name": "Alice", "age": 30}
-    Type: hash
+    Type: hash<auto>
     @endcode
 
     <b>Describing classes:</b>
     @code{.sh}
-    qore> class Counter { private { int n = 0; } int inc() { return ++n; } int get() { return n; } }
-    qore> /describe Counter
-    Class: Counter
+    qore> class ClickCount { private { int n = 0; } int inc() { return ++n; } int get() { return n; } }
+    qore> /describe ClickCount
+    Class: ClickCount
       Methods:
-        inc()
-        get()
+        int ClickCount::inc()
+        int ClickCount::get()
       Members:
-        n
+        private int n
     @endcode
 
     <b>Using timing to measure performance:</b>
     @code{.sh}
     qore> /timing
     Timing display enabled
-    qore> int sum = 0; for (int i = 0; i < 1000000; i++) sum += i;
-    => 499999500000
-       (00:00:00.15)
+    qore> 1 + 1
+    => 2
+       (00:00:00.000012)
     @endcode
 
     <b>Saving your session:</b>
     @code{.sh}
     qore> our int x = 42
-    qore> sub double(int n) { return n * 2; }
-    qore> /save /tmp/my_session.q
-    Session saved to: /tmp/my_session.q
+    qore> int sub double(int n) { return n * 2; }
+    qore> /save my_session.qr
+    Session saved to: my_session.qr
     @endcode
 
     @subsection repl_tips Tips for Using the REPL

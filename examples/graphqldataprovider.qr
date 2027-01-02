@@ -1,5 +1,10 @@
 #!/usr/bin/env qore
 # -*- mode: qore; indent-tabs-mode: nil -*-
+
+# Expose an in-memory task list through a GraphQL data provider.
+# Run   qore examples/graphqldataprovider.qr 8088
+# Needs GraphQLDataProvider, GraphQLHandler, HttpServer, DataProvider and a free local port.
+
 #! @file graphqldataprovider.qr example exposing a DataProvider as a GraphQL service
 
 /*  graphqldataprovider.qr Copyright (C) 2026 Qore Technologies, s.r.o.

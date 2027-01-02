@@ -366,6 +366,7 @@ class C { public { auto a; auto b; } }
             "Qore::Http3ClientPollOperationBase", "Qore::Http3ServerPollOperation",
             "Qore::HttpAcceptPollOperationBase", "Qore::HttpClientConnectionBase",
             "Qore::HttpClientConnectionManagerBase", "Qore::HttpClientPingPollOperationBase",
+            "Qore::HttpConnectionLimit", "Qore::HttpConnectionSlot",
             "Qore::HttpFastRoutes", "Qore::HttpIdlePollOperationBase", "Qore::HttpKeepAlivePollOperationBase",
             "Qore::HttpWebSocketPollOperationBase", "Qore::InputStream", "Qore::ListHashReverseIterator",
             "Qore::ListReverseIterator", "Qore::LoggerInterfaceBase", "Qore::ObjectIterator",
@@ -442,13 +443,17 @@ class C { public { auto a; auto b; } }
         self.part = part;
         addPartCase(1, "functions", \functionsTest());
         addPartCase(3, "compression is stopped in the operation itself", \compressionTest());
+        addPartCase(3, "a split is stopped in the operation itself", \splitTest());
         addPartCase(1, "pseudo-methods", \pseudoMethodsTest());
         addPartCase(1, "operators and statements, rows with an even index", \operatorsTest(), (0,));
         addPartCase(2, "operators and statements, rows with an odd index", \operatorsTest(), (1,));
+        addPartCase(3, "a stopped conversion of a binary value to text gives its memory back", \hexArrayTest());
         addPartCase(3, "an operation with a list of indexes is stopped in the operation itself", \indexListTest());
+        addPartCase(3, "a search or sort with a comparison of the host stops at the limit", \hostComparisonTest());
         addPartCase(3, "a conversion of a value with many levels stops at the limit", \levelsTest());
         addPartCase(3, "a value with many levels is matched with a type in a short time", \matchTest());
         addPartCase(3, "a value that many elements share is copied once", \sharedElementsTest());
+        addPartCase(3, "a conversion of many elements stops at the limit", \convertedElementsTest());
         addPartCase(3, "host code can look at its values after the limit of its sandbox", \hostPartsTest());
         addPartCase(3, "classes", \classesTest());
         addPartCase(2, "JSON and YAML", \dataFormatsTest());
@@ -536,6 +541,59 @@ class C { public { auto a; auto b; } }
         }
     }
 
+    #! The other cases have texts that are split in less time than the limit
+    splitTest() {
+        # the host makes the texts
+        string text = strmul("a,", 2000000);
+        list<string> others = ();
+        foreach hash<auto> i in ({
+            "return split(\",\", a).size();": text,
+            "return a.split(\",\").size();": text,
+            "return split(binary(\",\"), a).size();": binary(text),
+            "return a.split(binary(\",\")).size();": binary(text),
+            "return split(\",\", a, \"'\").size();": text,
+            "return a.split(\",\", \"'\").size();": text,
+            # one field with many quotes that an escape precedes
+            "return a.split(\",\", \"'\")[0].size();": "'" + strmul("\\'", 2000000) + "'",
+            # an encoding with states is split in UTF-8
+            "return split(a[0], a[1]).size();": (convert_encoding(",", "ISO-2022-JP"),
+                convert_encoding(text, "ISO-2022-JP")),
+        }.pairIterator()) {
+            SandboxManager sm();
+            sm.setCPUTimeLimit(1);
+            Program p(SandboxPo);
+            p.setSandboxManager(sm);
+            p.parse("auto sub run(auto a) { " + i.key + " }", "split");
+            string err;
+            try {
+                p.callFunction("run", i.value);
+            } catch (hash<ExceptionInfo> ex) {
+                err = ex.err + " " + ex.desc;
+            }
+            if (err !~ /^SANDBOX-TIMEOUT split: /) {
+                others += i.key + ": " + (err ?? "not stopped");
+            }
+        }
+        assertEq((), others);
+    }
+
+    #! What was already written is released when the limit stops the operation
+    hexArrayTest() {
+        binary b = binary(strmul("x", 20000000));
+        SandboxManager sm();
+        sm.setCPUTimeLimit(10);
+        # with this limit the memory is counted
+        sm.setMemoryLimit(4000000000);
+        Program p(PO_NEW_STYLE);
+        p.setSandboxManager(sm);
+        p.parse("int sub t(binary b) { return b.toHexArray('0x', ', ').size(); }", "hex-array");
+        int before = sm.getMemoryUsage();
+        for (int i = 0; i < 3; ++i) {
+            assertThrows("SANDBOX-TIMEOUT", "binary hex array", \p.callFunction(), ("t", b));
+            assertEq(before, sm.getMemoryUsage(), "call " + (i + 1));
+        }
+    }
+
     #! In the other cases, the limit can be reached while the list of indexes is made
     indexListTest() {
         # the host makes the values; characters of two bytes, as the search for one starts at the beginning
@@ -563,6 +621,38 @@ class C { public { auto a; auto b; } }
             assertRegex("^SANDBOX-TIMEOUT " + i.value + ": ", err, i.key);
             # with few of them, the result is as before
             assertEq(i.key =~ /return c/ ? Size - 2 : 2, p.callFunction("run", text, (0, 5)), i.key);
+        }
+    }
+
+    #! The comparison is code of the host, which does not check the limit: the operation does after each call
+    hostComparisonTest() {
+        list<auto> values = map $1, xrange(1, 300000);
+        foreach hash<auto> i in ({
+            "min": 1, "max": 3, "sort": (1, 2, 3), "sort_stable": (1, 2, 3), "sort_descending": (3, 2, 1),
+            "sort_descending_stable": (3, 2, 1),
+        }.pairIterator()) {
+            int calls = 0;
+            # without a loop or a call, so that nothing in it looks at the limit
+            code<int(auto, auto)> compare = int sub (auto a, auto b) {
+                ++calls;
+                return a <=> b;
+            };
+            string source = "auto sub run(auto a, code f) { return " + i.key + "(a, f); }";
+            SandboxManager sm();
+            sm.setCPUTimeLimit(CpuMs);
+            Program p(SandboxPo);
+            p.setSandboxManager(sm);
+            p.parse(source, "comparison");
+            assertThrows("SANDBOX-TIMEOUT", \p.callFunction(), ("run", values, compare));
+            assertGt(0, calls, i.key);
+            assertLt(values.size() - 1, calls, i.key + " is stopped before the end");
+            # within the limit the result is as without one
+            SandboxManager sm2();
+            sm2.setCPUTimeLimit(60000);
+            Program p2(SandboxPo);
+            p2.setSandboxManager(sm2);
+            p2.parse(source, "comparison");
+            assertEq(i.value, p2.callFunction("run", (2, 1, 3), compare), i.key);
         }
     }
 
@@ -676,11 +766,28 @@ auto sub types(auto a) {
                 ? ("list l = a; push l, 'x'; pop l; return l;", "return cast<list>(a);", "return ('x',) + a;",
                     "list l = ('x',); l += a; shift l; return l;",
                     "list l = ('x', 'y'); splice l, 1, 1, a; shift l; return l;",
-                    "list l = ('x', 'y'); extract l, 1, 1, a; shift l; return l;")
+                    "list l = ('x', 'y'); extract l, 1, 1, a; shift l; return l;",
+                    "list<list> l = a; return l;", "return cast<list<list>>(a);", "return typed_list(a);",
+                    "list<*softlist> l = a; return l;")
                 : ("hash h = a; h.x = 1; remove h.x; return h;", "return cast<hash>(a);", "return {'x': 'x'} + a;",
-                    "hash h = {'x': 1}; h += a; remove h.x; return h;")) {
+                    "hash h = {'x': 1}; h += a; remove h.x; return h;",
+                    "hash<string, list> h = a; return h;", "return cast<hash<string, list>>(a);",
+                    "return typed_hash(a);", "hash<string, *list> h = a; return h;",
+                    "hash h = {'x': 1}; h += o; remove h.x; return h;", "return {'x': 'x'} + o;",
+                    "hash h = {'x': 1}; o.addTo(\\h); remove h.x; return h;",
+                    "hash h = {'x': 1}; o.addSubclassTo(\\h); remove h.x; return h;")) {
                 Program p(PO_NEW_STYLE);
-                p.parse("auto sub run(auto a) { " + body + " }", "elements");
+                # an object whose members keep the types of their values
+                p.parse("class O {\n    public {" + (foldl $1 + $2, (map sprintf(" auto k%d;", $1), xrange(0, 1000)))
+                    + " }\n    constructor(auto a) { if (a.typeCode() == NT_HASH) { map self{$1.key} = $1.value, "
+                    "a.pairIterator(); } }\n    addTo(reference<hash> h) { h += self; }\n"
+                    "    addSubclassTo(reference<hash> h) { h += new S(self); }\n}\n"
+                    "class S inherits O { constructor(O o) : O({}) { map self{$1} = o{$1}, keys o; } }\n"
+                    "our O o;\nsub make(auto a) { o = new O(a); }\n"
+                    "list<auto> sub typed_list(list<list> l) { return l; }\n"
+                    "hash<auto> sub typed_hash(hash<string, list> h) { return h; }\n"
+                    "auto sub run(auto a) { " + body + " }", "elements");
+                p.callFunction("make", i.value[0]);
                 int start = get_thread_cpu_time_ns();
                 auto result = p.callFunction("run", i.value[0]);
                 # all of them are measured, so that one that is slow does not hide the others
@@ -690,7 +797,12 @@ auto sub types(auto a) {
                 }
                 assertEq(i.value[0].size() + (body =~ /'x'\S* \+/ ? 1 : 0), result.size(), i.key + ": " + body);
                 # the values are the same as before
+                p.callFunction("make", i.value[1]);
                 result = p.callFunction("run", i.value[1]);
+                if (body =~ /\bo\b/) {
+                    # the members that the object declares and that this value does not have
+                    result = map {$1.key: $1.value}, result.pairIterator(), exists $1.value;
+                }
                 if (body =~ /'x'\S* \+/) {
                     i.key == "list" ? shift result : remove result.x;
                 }
@@ -698,6 +810,45 @@ auto sub types(auto a) {
             }
         }
         assertEq((), slow);
+    }
+
+    #! Each element is a value of its own: the conversion asks for the limit, not the code after it
+    convertedElementsTest() {
+        auto lists = auto_cast(map (map $1, xrange(0, 3)), xrange(0, 100000));
+        auto hashes = auto_cast(map {"k" + $#: $1}, lists);
+        # an object whose members keep the types of their values
+        Program host(PO_NEW_STYLE);
+        host.parse("class O { public {" + (foldl $1 + $2, (map sprintf(" auto k%d;", $1), xrange(0, 1000)))
+            + " } constructor(hash<auto> h) { map self{$1.key} = $1.value, h.pairIterator(); } }\n"
+            "auto sub make(hash<auto> h) { return new O(h); }", "members");
+        object members = host.callFunction("make",
+            map {"k" + $1: (map (map $1, xrange(0, 3)), xrange(0, 1000))}, xrange(0, 1000));
+        foreach hash<auto> i in ((
+            {"op": "type conversion", "value": lists, "code": "list<list> l = a; return l.size();"},
+            {"op": "type conversion", "value": lists, "code": "return cast<list<list>>(a).size();"},
+            {"op": "type conversion", "value": hashes, "code": "hash<string, list> h = a; return h.size();"},
+            {"op": "type conversion", "value": hashes, "code": "return cast<hash<string, list>>(a).size();"},
+            {"op": "(hash|object) merge", "value": members,
+                "code": "hash h = {}; h += a; return h.size();"},
+            {"op": "(hash|object) merge", "value": members,
+                "code": "return ({'a': 1} + a).size();"},
+        )) {
+            SandboxManager sm();
+            sm.setCPUTimeLimit(2);
+            Program p(SandboxPo);
+            p.setSandboxManager(sm);
+            p.parse("auto sub run(auto a) { " + i.code + " }", "converted");
+            string err = "not stopped";
+            try {
+                p.callFunction("run", i.value);
+            } catch (hash<ExceptionInfo> ex) {
+                err = ex.err + " " + ex.desc;
+            }
+            assertRegex("^SANDBOX-TIMEOUT .*" + i.op, err, i.code);
+            # the same with a limit that is not reached
+            sm.setCPUTimeLimit(60000);
+            assertGt(999, p.callFunction("run", i.value), i.code);
+        }
     }
 
     #! The parts that host code has after a limit are counted only then, and anew for each call

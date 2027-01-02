@@ -203,11 +203,18 @@ Constant con = Constant::forName(pgm, "Option::HAVE_FORK");
 
     @note searches namespace constants only; does not search class constants
     @throw REFLECTION-ACCESS-ERROR the calling code may not look up symbols in the given Program (see @ref reflection_caller_privilege)
+    @throw PROGRAM-ERROR the given Program is being deleted or has been deleted, or it is the Program of a module and the modules are being deleted at the end of the process (since %Qore 3.0)
  */
 static Constant Constant::forName(Program[QoreProgram] pgm, string path) [flags=RET_VALUE_ONLY; dom=EMBEDDED_LOGIC] {
     // the calling code's privileges apply (see @ref reflection_caller_privilege)
     QoreReflectionCaller caller;
     if (reflection_check_structural_access(caller, *pgm, "look up symbols in", xsink)) {
+        return QoreValue();
+    }
+    // the lookup reads the Program's namespaces, which it frees when it is deleted, and decides as the calling code:
+    // the Program is held without entering it until the object made of what it finds holds its own reference
+    ReflectionProgramHold hold(xsink, *pgm);
+    if (*xsink) {
         return QoreValue();
     }
     // the name is looked up as a C string, which would be cut at a NUL character and name another constant
@@ -268,12 +275,19 @@ list<Constant> l = Constant::findAllRegex(pgm, "^T");
 
     @note searches namespace constants only; does not search class constants
     @throw REFLECTION-ACCESS-ERROR the calling code may not look up symbols in the given Program (see @ref reflection_caller_privilege)
+    @throw PROGRAM-ERROR the given Program is being deleted or has been deleted, or it is the Program of a module and the modules are being deleted at the end of the process (since %Qore 3.0)
 */
 static list<Constant> Constant::findAllRegex(Program[QoreProgram] pgm, string pattern, *int re_opts)
         [flags=RET_VALUE_ONLY; dom=EMBEDDED_LOGIC] {
     // the calling code's privileges apply (see @ref reflection_caller_privilege)
     QoreReflectionCaller caller;
     if (reflection_check_structural_access(caller, *pgm, "look up symbols in", xsink)) {
+        return QoreValue();
+    }
+    // the lookup reads the Program's namespaces, which it frees when it is deleted, and decides as the calling code:
+    // the Program is held without entering it until the object made of what it finds holds its own reference
+    ReflectionProgramHold hold(xsink, *pgm);
+    if (*xsink) {
         return QoreValue();
     }
     return find_all_constants(caller, *pattern, re_opts, *pgm, xsink);

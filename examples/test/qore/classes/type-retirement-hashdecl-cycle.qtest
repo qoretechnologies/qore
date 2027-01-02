@@ -521,8 +521,8 @@ class TypeRetirementHashdeclCycleTest inherits QUnit::Test {
             return;
         }
         # Anchor, Node, and Child belong to the same deleted Program's survivor group while Anchor remains live.
-        # Releasing Node and Child must trigger the group sweep in qore_type_owner_released() so they leave the
-        # group and are freed by cycle collection even while Anchor keeps the group alive.
+        # Releasing Node and Child must trigger the group sweep in qore_type_owner_release_last() so they leave
+        # the group and are freed by cycle collection even while Anchor keeps the group alive.
         hash<auto> base = baseline();
         {
             hash<auto> anchor;

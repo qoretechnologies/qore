@@ -32,10 +32,10 @@
 %requires(reexport) ConnectionProvider >= 3.1
 %requires QoreMediaUtils >= 1.1
 %requires json
-%requires(reexport) RestSchemaActions
+%requires(reexport) RestSchemaActions >= 1.21
 
 module StabilityAiRestClient {
-    version = "1.4";
+    version = "1.5";
     desc = "user module for Stability AI image, audio, 3D, and account REST services";
     author = "Qore Technologies <info@qoretechnologies.com>";
     url = "https://qore.org";
@@ -113,6 +113,9 @@ f.write(r.image);
     variables.
 
     @section StabilityAiRestClientRelnotes Release Notes
+
+    @subsection StabilityAiRestClientv1_5 StabilityAiRestClient v1.5
+    - options and response types of actions are built when they are first used
 
     @subsection StabilityAiRestClientv1_4 StabilityAiRestClient v1.4
     - JSON documents of the service are read with at most 224 nesting levels, as \c json_peer_parse_options() of the

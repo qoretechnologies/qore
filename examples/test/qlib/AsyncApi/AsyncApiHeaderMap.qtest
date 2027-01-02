@@ -1,0 +1,131 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+#
+# Copyright 2026 Qore Technologies, s.r.o.
+
+%modern
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+%requires AsyncApi
+
+%exec-class AsyncApiHeaderMapTest
+
+class AsyncApiHeaderMapTest inherits QUnit::Test {
+    private {
+        const Invalid = "SCHEMA-VALIDATION-ERROR";
+        AsyncApi3Schema api;
+        MessageObject message;
+    }
+
+    constructor() : Test("AsyncAPI header maps", "1.0", \ARGV) {
+        addTestCase("required string present", \validTest());
+        addTestCase("required string missing", \emptyTest());
+        addTestCase("wrong property type", \typeTest());
+        addTestCase("operation checks empty headers", \operationTest());
+        addTestCase("header property serialization", \dateTest());
+
+        addTestCase("absent headers", \absentTest());
+        addTestCase("implicit object schema", \implicitTest());
+        addTestCase("undeclared headers and error atomicity", \extraTest());
+
+        api = new AsyncApi3Schema("", {
+            "asyncapi": "3.0.0",
+            "info": {"title": "Orders", "version": "1"},
+            "components": {"schemas": {"Regional": {
+                "required": ("region",),
+                "properties": {"region": {"type": "string"}},
+            }}},
+            "channels": {"orders": {
+                "address": "/orders",
+                "messages": {"order": {"headers": {
+                    "type": "object",
+                    "required": ("region",),
+                    "properties": {"region": {"type": "string"}},
+                }}},
+            }},
+            "operations": {"publish": {
+                "action": "send",
+                "channel": {"$ref": "#/channels/orders"},
+                "messages": ({"$ref": "#/channels/orders/messages/order"},),
+            }},
+        });
+        message = api.getOperation("publish").messages[0];
+        set_return_value(main());
+    }
+
+    validTest() {
+        hash<auto> headers = {"region": "EU"};
+        message.validateHeaders("orders", "publish", \headers);
+        assertEq({"region": "EU"}, headers);
+    }
+
+    emptyTest() {
+        hash<auto> headers = {};
+        assertThrows(Invalid, sub () { message.validateHeaders("orders", "publish", \headers); });
+    }
+
+    typeTest() {
+        hash<auto> headers = {"region": 3};
+        assertThrows(Invalid, sub () { message.validateHeaders("orders", "publish", \headers); });
+        assertEq({"region": 3}, headers);
+    }
+
+    operationTest() {
+        auto body = {};
+        hash<auto> headers = {};
+        assertThrows(Invalid, sub () { api.getOperation("publish").validateMessage(\body, \headers); });
+        headers.region = "EU";
+        api.getOperation("publish").validateMessage(\body, \headers);
+        assertEq({"region": "EU"}, headers);
+    }
+
+    absentTest() {
+        auto body = {};
+        *hash<auto> headers;
+        assertThrows(Invalid, sub () { api.getOperation("publish").validateMessage(\body, \headers); });
+        assertNothing(headers);
+        # a caller that cannot give headers
+        api.getOperation("publish").validateMessage(\body, \headers, False, False, False);
+        assertNothing(headers);
+        # given headers are always checked
+        headers = {"region": 3};
+        assertThrows(Invalid, sub () {
+            api.getOperation("publish").validateMessage(\body, \headers, False, False, False);
+        });
+    }
+
+    implicitTest() {
+        MessageObject implicit({"headers": {"$ref": "#/components/schemas/Regional"}}, api);
+        hash<auto> headers = {};
+        assertThrows(Invalid, sub () { implicit.validateHeaders("orders", "publish", \headers); });
+        headers.region = 3;
+        assertThrows(Invalid, sub () { implicit.validateHeaders("orders", "publish", \headers); });
+        headers.region = "EU";
+        implicit.validateHeaders("orders", "publish", \headers);
+        assertEq({"region": "EU"}, headers);
+        assertEq("any", api.resolveSchemaRef("#/components/schemas/Regional").type);
+    }
+
+    extraTest() {
+        hash<auto> open = {"region": "EU", "extra": 1};
+        message.validateHeaders("orders", "publish", \open);
+        assertEq({"region": "EU", "extra": 1}, open);
+
+        MessageObject closed({"headers": {"type": "object", "additionalProperties": False,
+            "properties": {"sent": {"type": "string", "format": "date-time"}}}}, api);
+        hash<auto> headers = {"sent": 2026-10-31T12:00:00Z, "extra": 2026-11-01T12:00:00Z};
+        assertEq("hash<string, date>", headers.fullType());
+        assertThrows(Invalid, sub () { closed.validateHeaders("orders", "publish", \headers); });
+        assertEq("hash<string, date>", headers.fullType());
+        assertEq({"sent": 2026-10-31T12:00:00Z, "extra": 2026-11-01T12:00:00Z}, headers);
+    }
+
+    dateTest() {
+        MessageObject dated({"headers": {"type": "object",
+            "properties": {"sent": {"type": "string", "format": "date-time"}}}}, api);
+        hash<auto> headers = {"sent": 2026-10-31T12:00:00Z};
+        dated.validateHeaders("orders", "publish", \headers);
+        assertEq({"sent": "2026-10-31T12:00:00+00:00"}, headers);
+    }
+}

@@ -792,6 +792,11 @@ public:
         }
     }
 
+    //! Charges the members to the given charge if they are not charged; for the only holder of the hash
+    DLLLOCAL void adoptCharge(QoreSandboxCharge* charge) {
+        sb.adopt(charge, sb_bytes);
+    }
+
     //! Accounts the removal of all members
     DLLLOCAL void sbClear() {
         sb_bytes = 0;
@@ -1667,6 +1672,36 @@ public:
         // if the value is an object of a class that throws an exception in the destructor, then a crash will result
         ValueHolder old(ha.swap(v), nullptr);
     }
+
+    //! Returns true if the hash has no type of its own, so that it stores its values without complex types
+    DLLLOCAL bool storesPlainValues() const {
+        return !hashdecl && !complexTypeInfo;
+    }
+
+    //! Stores a member of another hash or of an object in a merge with this hash, which has no type of its own
+    /** The copy that is made without the complex types of the value is stored as it is.  The limits of the sandbox are
+        checked before each copy of a list or a hash (see qore_check_walk_limits())
+
+        @param key the name of the member
+        @param val the value; the hash gets a reference of its own
+        @param shared the copies that were made for the other members, which can share their values
+        @param old the value replaced, which the caller releases
+        @param xsink for an exception
+
+        @return 0 for OK, -1 if an exception was raised for a limit
+    */
+    DLLLOCAL int swapMergedValue(const char* key, const QoreValue& val, class QoreSharedCopies& shared,
+        QoreValue& old, ExceptionSink* xsink);
+
+    //! Sets a member of another hash or of an object in a merge with this hash
+    /** @return 0 to go on with the next member (also if the type of the hash refused the value), -1 if an exception was
+        raised for a limit
+    */
+    DLLLOCAL int mergeMember(const char* key, const QoreValue& val, class QoreSharedCopies& shared,
+        SafeDerefHelper& sdh, ExceptionSink* xsink);
+
+    DLLLOCAL int mergeMember(const char* key, const QoreValue& val, class QoreSharedCopies& shared,
+        SafeDerefHelper& sdh, ExceptionSink* xsink, LexicalSemanticPolicy policy);
 
     DLLLOCAL void setKeyValue(const char* key, QoreValue val, ExceptionSink* xsink) {
         bool created;

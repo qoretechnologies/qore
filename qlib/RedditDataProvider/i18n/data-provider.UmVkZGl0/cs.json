@@ -1,0 +1,405 @@
+{
+  "schema_version": 1,
+  "locales": {
+    "cs": {
+      "messages": {
+        "app.UmVkZGl0.display_name": {
+          "source": "Reddit",
+          "message": "Reddit"
+        },
+        "app.UmVkZGl0.short_desc": {
+          "source": "Read and publish Reddit discussions",
+          "message": "Číst a publikovat diskuse na Redditu"
+        },
+        "app.UmVkZGl0.desc": {
+          "source": "Search [Reddit](https://www.reddit.com) communities and posts, read comments and inbox messages, list post flair, publish text posts and replies, or approve individual contributions.",
+          "message": "Vyhledávejte komunity a příspěvky na [Reddit](https://www.reddit.com), čtěte komentáře a zprávy v doručené poště, vypisujte štítky příspěvků (flair), publikujte textové příspěvky a odpovědi nebo schvalujte jednotlivé příspěvky."
+        },
+        "app.UmVkZGl0.action.bGlzdC1uZXctcG9zdHM.display_name": {
+          "source": "List new posts",
+          "message": "Vypsat nové příspěvky"
+        },
+        "app.UmVkZGl0.action.bGlzdC1uZXctcG9zdHM.short_desc": {
+          "source": "List new posts",
+          "message": "Vypsat nové příspěvky"
+        },
+        "app.UmVkZGl0.action.bGlzdC1uZXctcG9zdHM.desc": {
+          "source": "Get one page of the newest posts in a subreddit.",
+          "message": "Získat jednu stránku nejnovějších příspěvků v subredditu."
+        },
+        "app.UmVkZGl0.action.bGlzdC1uZXctcG9zdHM.option.c3VicmVkZGl0.display_name": {
+          "source": "Subreddit",
+          "message": "Subreddit"
+        },
+        "app.UmVkZGl0.action.bGlzdC1uZXctcG9zdHM.option.c3VicmVkZGl0.short_desc": {
+          "source": "Community name without r/",
+          "message": "Název komunity bez r/"
+        },
+        "app.UmVkZGl0.action.bGlzdC1uZXctcG9zdHM.option.c3VicmVkZGl0.desc": {
+          "source": "Community name without r/",
+          "message": "Název komunity bez r/"
+        },
+        "app.UmVkZGl0.action.bGlzdC1uZXctcG9zdHM.option.bGltaXQ.display_name": {
+          "source": "Limit",
+          "message": "Limit"
+        },
+        "app.UmVkZGl0.action.bGlzdC1uZXctcG9zdHM.option.bGltaXQ.short_desc": {
+          "source": "Maximum items to request, from 1 to 100",
+          "message": "Maximální počet požadovaných položek, od 1 do 100"
+        },
+        "app.UmVkZGl0.action.bGlzdC1uZXctcG9zdHM.option.bGltaXQ.desc": {
+          "source": "Maximum items to request, from 1 to 100",
+          "message": "Maximální počet požadovaných položek, od 1 do 100"
+        },
+        "app.UmVkZGl0.action.bGlzdC1uZXctcG9zdHM.option.YWZ0ZXI.display_name": {
+          "source": "After",
+          "message": "Po"
+        },
+        "app.UmVkZGl0.action.bGlzdC1uZXctcG9zdHM.option.YWZ0ZXI.short_desc": {
+          "source": "Cursor from the preceding page",
+          "message": "Kurzor z předchozí stránky"
+        },
+        "app.UmVkZGl0.action.bGlzdC1uZXctcG9zdHM.option.YWZ0ZXI.desc": {
+          "source": "Cursor from the preceding page",
+          "message": "Kurzor z předchozí stránky"
+        },
+        "app.UmVkZGl0.action.c2VhcmNoLXBvc3Rz.display_name": {
+          "source": "Search posts",
+          "message": "Hledat příspěvky"
+        },
+        "app.UmVkZGl0.action.c2VhcmNoLXBvc3Rz.short_desc": {
+          "source": "Search posts",
+          "message": "Hledat příspěvky"
+        },
+        "app.UmVkZGl0.action.c2VhcmNoLXBvc3Rz.desc": {
+          "source": "Search Reddit posts by query and return one page.",
+          "message": "Vyhledat příspěvky na Redditu podle dotazu a vrátit jednu stránku."
+        },
+        "app.UmVkZGl0.action.c2VhcmNoLXBvc3Rz.option.cQ.display_name": {
+          "source": "Query",
+          "message": "Dotaz"
+        },
+        "app.UmVkZGl0.action.c2VhcmNoLXBvc3Rz.option.cQ.short_desc": {
+          "source": "Search terms",
+          "message": "Hledané výrazy"
+        },
+        "app.UmVkZGl0.action.c2VhcmNoLXBvc3Rz.option.cQ.desc": {
+          "source": "Search terms",
+          "message": "Hledané výrazy"
+        },
+        "app.UmVkZGl0.action.c2VhcmNoLXBvc3Rz.option.bGltaXQ.display_name": {
+          "source": "Limit",
+          "message": "Limit"
+        },
+        "app.UmVkZGl0.action.c2VhcmNoLXBvc3Rz.option.bGltaXQ.short_desc": {
+          "source": "Maximum items to request, from 1 to 100",
+          "message": "Maximální počet požadovaných položek, od 1 do 100"
+        },
+        "app.UmVkZGl0.action.c2VhcmNoLXBvc3Rz.option.bGltaXQ.desc": {
+          "source": "Maximum items to request, from 1 to 100",
+          "message": "Maximální počet požadovaných položek, od 1 do 100"
+        },
+        "app.UmVkZGl0.action.c2VhcmNoLXBvc3Rz.option.YWZ0ZXI.display_name": {
+          "source": "After",
+          "message": "Po"
+        },
+        "app.UmVkZGl0.action.c2VhcmNoLXBvc3Rz.option.YWZ0ZXI.short_desc": {
+          "source": "Cursor from the preceding page",
+          "message": "Kurzor z předchozí stránky"
+        },
+        "app.UmVkZGl0.action.c2VhcmNoLXBvc3Rz.option.YWZ0ZXI.desc": {
+          "source": "Cursor from the preceding page",
+          "message": "Kurzor z předchozí stránky"
+        },
+        "app.UmVkZGl0.action.Z2V0LXBvc3Q.display_name": {
+          "source": "Get a post",
+          "message": "Získat příspěvek"
+        },
+        "app.UmVkZGl0.action.Z2V0LXBvc3Q.short_desc": {
+          "source": "Get a post",
+          "message": "Získat příspěvek"
+        },
+        "app.UmVkZGl0.action.Z2V0LXBvc3Q.desc": {
+          "source": "Look up a post by fullname. Missing or deleted posts return found=false.",
+          "message": "Vyhledat příspěvek podle fullname. Chybějící nebo smazané příspěvky vracejí found=false."
+        },
+        "app.UmVkZGl0.action.Z2V0LXBvc3Q.option.aWQ.display_name": {
+          "source": "Post fullname",
+          "message": "Fullname příspěvku"
+        },
+        "app.UmVkZGl0.action.Z2V0LXBvc3Q.option.aWQ.short_desc": {
+          "source": "One post fullname starting with t3_",
+          "message": "Jeden fullname příspěvku začínající na t3_"
+        },
+        "app.UmVkZGl0.action.Z2V0LXBvc3Q.option.aWQ.desc": {
+          "source": "One post fullname starting with t3_",
+          "message": "Jeden fullname příspěvku začínající na t3_"
+        },
+        "app.UmVkZGl0.action.c3VibWl0LXRleHQtcG9zdA.display_name": {
+          "source": "Submit a text post",
+          "message": "Odeslat textový příspěvek"
+        },
+        "app.UmVkZGl0.action.c3VibWl0LXRleHQtcG9zdA.short_desc": {
+          "source": "Submit a text post",
+          "message": "Odeslat textový příspěvek"
+        },
+        "app.UmVkZGl0.action.c3VibWl0LXRleHQtcG9zdA.desc": {
+          "source": "Each call publishes immediately in the named subreddit. Requires submit scope.",
+          "message": "Každé volání okamžitě publikuje v uvedeném subredditu. Vyžaduje rozsah submit."
+        },
+        "app.UmVkZGl0.action.c3VibWl0LXRleHQtcG9zdA.option.c3VicmVkZGl0.display_name": {
+          "source": "Subreddit",
+          "message": "Subreddit"
+        },
+        "app.UmVkZGl0.action.c3VibWl0LXRleHQtcG9zdA.option.c3VicmVkZGl0.short_desc": {
+          "source": "Community name without r/",
+          "message": "Název komunity bez r/"
+        },
+        "app.UmVkZGl0.action.c3VibWl0LXRleHQtcG9zdA.option.c3VicmVkZGl0.desc": {
+          "source": "Community name without r/",
+          "message": "Název komunity bez r/"
+        },
+        "app.UmVkZGl0.action.c3VibWl0LXRleHQtcG9zdA.option.dGV4dA.display_name": {
+          "source": "Text",
+          "message": "Text"
+        },
+        "app.UmVkZGl0.action.c3VibWl0LXRleHQtcG9zdA.option.dGV4dA.short_desc": {
+          "source": "Markdown body to publish",
+          "message": "Tělo ve formátu Markdown k publikování"
+        },
+        "app.UmVkZGl0.action.c3VibWl0LXRleHQtcG9zdA.option.dGV4dA.desc": {
+          "source": "Markdown body to publish",
+          "message": "Tělo ve formátu Markdown k publikování"
+        },
+        "app.UmVkZGl0.action.c3VibWl0LXRleHQtcG9zdA.option.dGl0bGU.display_name": {
+          "source": "Title",
+          "message": "Název"
+        },
+        "app.UmVkZGl0.action.c3VibWl0LXRleHQtcG9zdA.option.dGl0bGU.short_desc": {
+          "source": "Post title",
+          "message": "Název příspěvku"
+        },
+        "app.UmVkZGl0.action.c3VibWl0LXRleHQtcG9zdA.option.dGl0bGU.desc": {
+          "source": "Post title",
+          "message": "Název příspěvku"
+        },
+        "app.UmVkZGl0.action.Z2V0LWNvbW1lbnQ.display_name": {
+          "source": "Get a comment",
+          "message": "Získat komentář"
+        },
+        "app.UmVkZGl0.action.Z2V0LWNvbW1lbnQ.short_desc": {
+          "source": "Get a comment",
+          "message": "Získat komentář"
+        },
+        "app.UmVkZGl0.action.Z2V0LWNvbW1lbnQ.desc": {
+          "source": "Look up a comment by fullname. Missing or deleted comments return found=false.",
+          "message": "Vyhledat komentář podle fullname. Chybějící nebo smazané komentáře vracejí found=false."
+        },
+        "app.UmVkZGl0.action.Z2V0LWNvbW1lbnQ.option.aWQ.display_name": {
+          "source": "Comment fullname",
+          "message": "Fullname komentáře"
+        },
+        "app.UmVkZGl0.action.Z2V0LWNvbW1lbnQ.option.aWQ.short_desc": {
+          "source": "One comment fullname starting with t1_",
+          "message": "Jeden fullname komentáře začínající na t1_"
+        },
+        "app.UmVkZGl0.action.Z2V0LWNvbW1lbnQ.option.aWQ.desc": {
+          "source": "One comment fullname starting with t1_",
+          "message": "Jeden fullname komentáře začínající na t1_"
+        },
+        "app.UmVkZGl0.action.cmVwbHk.display_name": {
+          "source": "Reply to a post or comment",
+          "message": "Odpovědět na příspěvek nebo komentář"
+        },
+        "app.UmVkZGl0.action.cmVwbHk.short_desc": {
+          "source": "Reply to a post or comment",
+          "message": "Odpovědět na příspěvek nebo komentář"
+        },
+        "app.UmVkZGl0.action.cmVwbHk.desc": {
+          "source": "Each call publishes a comment immediately under the named post or comment. Requires submit scope.",
+          "message": "Každé volání okamžitě publikuje komentář pod uvedeným příspěvkem nebo komentářem. Vyžaduje rozsah submit."
+        },
+        "app.UmVkZGl0.action.cmVwbHk.option.aWQ.display_name": {
+          "source": "Fullname",
+          "message": "Fullname"
+        },
+        "app.UmVkZGl0.action.cmVwbHk.option.aWQ.short_desc": {
+          "source": "One post (t3_) or comment (t1_) fullname",
+          "message": "Jeden fullname příspěvku (t3_) nebo komentáře (t1_)"
+        },
+        "app.UmVkZGl0.action.cmVwbHk.option.aWQ.desc": {
+          "source": "One post (t3_) or comment (t1_) fullname",
+          "message": "Jeden fullname příspěvku (t3_) nebo komentáře (t1_)"
+        },
+        "app.UmVkZGl0.action.cmVwbHk.option.dGV4dA.display_name": {
+          "source": "Text",
+          "message": "Text"
+        },
+        "app.UmVkZGl0.action.cmVwbHk.option.dGV4dA.short_desc": {
+          "source": "Markdown body to publish",
+          "message": "Tělo ve formátu Markdown k publikování"
+        },
+        "app.UmVkZGl0.action.cmVwbHk.option.dGV4dA.desc": {
+          "source": "Markdown body to publish",
+          "message": "Tělo ve formátu Markdown k publikování"
+        },
+        "app.UmVkZGl0.action.Z2V0LXN1YnJlZGRpdA.display_name": {
+          "source": "Get a subreddit",
+          "message": "Získat subreddit"
+        },
+        "app.UmVkZGl0.action.Z2V0LXN1YnJlZGRpdA.short_desc": {
+          "source": "Get a subreddit",
+          "message": "Získat subreddit"
+        },
+        "app.UmVkZGl0.action.Z2V0LXN1YnJlZGRpdA.desc": {
+          "source": "Read community details by subreddit name.",
+          "message": "Načíst podrobnosti komunity podle názvu subredditu."
+        },
+        "app.UmVkZGl0.action.Z2V0LXN1YnJlZGRpdA.option.c3VicmVkZGl0.display_name": {
+          "source": "Subreddit",
+          "message": "Subreddit"
+        },
+        "app.UmVkZGl0.action.Z2V0LXN1YnJlZGRpdA.option.c3VicmVkZGl0.short_desc": {
+          "source": "Community name without r/",
+          "message": "Název komunity bez r/"
+        },
+        "app.UmVkZGl0.action.Z2V0LXN1YnJlZGRpdA.option.c3VicmVkZGl0.desc": {
+          "source": "Community name without r/",
+          "message": "Název komunity bez r/"
+        },
+        "app.UmVkZGl0.action.c2VhcmNoLXN1YnJlZGRpdHM.display_name": {
+          "source": "Search subreddits",
+          "message": "Hledat subreddity"
+        },
+        "app.UmVkZGl0.action.c2VhcmNoLXN1YnJlZGRpdHM.short_desc": {
+          "source": "Search subreddits",
+          "message": "Hledat subreddity"
+        },
+        "app.UmVkZGl0.action.c2VhcmNoLXN1YnJlZGRpdHM.desc": {
+          "source": "Find communities matching search terms.",
+          "message": "Najít komunity odpovídající hledaným výrazům."
+        },
+        "app.UmVkZGl0.action.c2VhcmNoLXN1YnJlZGRpdHM.option.cQ.display_name": {
+          "source": "Query",
+          "message": "Dotaz"
+        },
+        "app.UmVkZGl0.action.c2VhcmNoLXN1YnJlZGRpdHM.option.cQ.short_desc": {
+          "source": "Search terms",
+          "message": "Hledané výrazy"
+        },
+        "app.UmVkZGl0.action.c2VhcmNoLXN1YnJlZGRpdHM.option.cQ.desc": {
+          "source": "Search terms",
+          "message": "Hledané výrazy"
+        },
+        "app.UmVkZGl0.action.c2VhcmNoLXN1YnJlZGRpdHM.option.bGltaXQ.display_name": {
+          "source": "Limit",
+          "message": "Limit"
+        },
+        "app.UmVkZGl0.action.c2VhcmNoLXN1YnJlZGRpdHM.option.bGltaXQ.short_desc": {
+          "source": "Maximum items to request, from 1 to 100",
+          "message": "Maximální počet požadovaných položek, od 1 do 100"
+        },
+        "app.UmVkZGl0.action.c2VhcmNoLXN1YnJlZGRpdHM.option.bGltaXQ.desc": {
+          "source": "Maximum items to request, from 1 to 100",
+          "message": "Maximální počet požadovaných položek, od 1 do 100"
+        },
+        "app.UmVkZGl0.action.c2VhcmNoLXN1YnJlZGRpdHM.option.YWZ0ZXI.display_name": {
+          "source": "After",
+          "message": "Po"
+        },
+        "app.UmVkZGl0.action.c2VhcmNoLXN1YnJlZGRpdHM.option.YWZ0ZXI.short_desc": {
+          "source": "Cursor from the preceding page",
+          "message": "Kurzor z předchozí stránky"
+        },
+        "app.UmVkZGl0.action.c2VhcmNoLXN1YnJlZGRpdHM.option.YWZ0ZXI.desc": {
+          "source": "Cursor from the preceding page",
+          "message": "Kurzor z předchozí stránky"
+        },
+        "app.UmVkZGl0.action.bGlzdC1pbmJveA.display_name": {
+          "source": "List inbox items",
+          "message": "Vypsat položky doručené pošty"
+        },
+        "app.UmVkZGl0.action.bGlzdC1pbmJveA.short_desc": {
+          "source": "List inbox items",
+          "message": "Vypsat položky doručené pošty"
+        },
+        "app.UmVkZGl0.action.bGlzdC1pbmJveA.desc": {
+          "source": "Read one inbox page with privatemessages scope.",
+          "message": "Načíst jednu stránku doručené pošty s rozsahem privatemessages."
+        },
+        "app.UmVkZGl0.action.bGlzdC1pbmJveA.option.bGltaXQ.display_name": {
+          "source": "Limit",
+          "message": "Limit"
+        },
+        "app.UmVkZGl0.action.bGlzdC1pbmJveA.option.bGltaXQ.short_desc": {
+          "source": "Maximum items to request, from 1 to 100",
+          "message": "Maximální počet požadovaných položek, od 1 do 100"
+        },
+        "app.UmVkZGl0.action.bGlzdC1pbmJveA.option.bGltaXQ.desc": {
+          "source": "Maximum items to request, from 1 to 100",
+          "message": "Maximální počet požadovaných položek, od 1 do 100"
+        },
+        "app.UmVkZGl0.action.bGlzdC1pbmJveA.option.YWZ0ZXI.display_name": {
+          "source": "After",
+          "message": "Po"
+        },
+        "app.UmVkZGl0.action.bGlzdC1pbmJveA.option.YWZ0ZXI.short_desc": {
+          "source": "Cursor from the preceding page",
+          "message": "Kurzor z předchozí stránky"
+        },
+        "app.UmVkZGl0.action.bGlzdC1pbmJveA.option.YWZ0ZXI.desc": {
+          "source": "Cursor from the preceding page",
+          "message": "Kurzor z předchozí stránky"
+        },
+        "app.UmVkZGl0.action.bGlzdC1wb3N0LWZsYWly.display_name": {
+          "source": "List post flair templates",
+          "message": "Vypsat šablony štítků příspěvků (flair)"
+        },
+        "app.UmVkZGl0.action.bGlzdC1wb3N0LWZsYWly.short_desc": {
+          "source": "List post flair templates",
+          "message": "Vypsat šablony štítků příspěvků (flair)"
+        },
+        "app.UmVkZGl0.action.bGlzdC1wb3N0LWZsYWly.desc": {
+          "source": "List post flair available to the account in the named subreddit. Requires flair scope.",
+          "message": "Vypsat štítky příspěvků (flair) dostupné účtu v uvedeném subredditu. Vyžaduje rozsah flair."
+        },
+        "app.UmVkZGl0.action.bGlzdC1wb3N0LWZsYWly.option.c3VicmVkZGl0.display_name": {
+          "source": "Subreddit",
+          "message": "Subreddit"
+        },
+        "app.UmVkZGl0.action.bGlzdC1wb3N0LWZsYWly.option.c3VicmVkZGl0.short_desc": {
+          "source": "Community name without r/",
+          "message": "Název komunity bez r/"
+        },
+        "app.UmVkZGl0.action.bGlzdC1wb3N0LWZsYWly.option.c3VicmVkZGl0.desc": {
+          "source": "Community name without r/",
+          "message": "Název komunity bez r/"
+        },
+        "app.UmVkZGl0.action.YXBwcm92ZQ.display_name": {
+          "source": "Approve a post or comment",
+          "message": "Schválit příspěvek nebo komentář"
+        },
+        "app.UmVkZGl0.action.YXBwcm92ZQ.short_desc": {
+          "source": "Approve a post or comment",
+          "message": "Schválit příspěvek nebo komentář"
+        },
+        "app.UmVkZGl0.action.YXBwcm92ZQ.desc": {
+          "source": "Approve one contribution, clearing its reports and restoring it if removed. Requires modposts scope and moderator rights.",
+          "message": "Schválit jeden příspěvek, smazat jeho nahlášení a obnovit jej, pokud byl odstraněn. Vyžaduje rozsah modposts a moderátorská oprávnění."
+        },
+        "app.UmVkZGl0.action.YXBwcm92ZQ.option.aWQ.display_name": {
+          "source": "Fullname",
+          "message": "Fullname"
+        },
+        "app.UmVkZGl0.action.YXBwcm92ZQ.option.aWQ.short_desc": {
+          "source": "One post (t3_) or comment (t1_) fullname",
+          "message": "Jeden fullname příspěvku (t3_) nebo komentáře (t1_)"
+        },
+        "app.UmVkZGl0.action.YXBwcm92ZQ.option.aWQ.desc": {
+          "source": "One post (t3_) or comment (t1_) fullname",
+          "message": "Jeden fullname příspěvku (t3_) nebo komentáře (t1_)"
+        }
+      }
+    }
+  }
+}

@@ -28,8 +28,8 @@ auto sub try_call(code c) {
         return ex.err;
     }
 }
-string sub env_vars(string str) {
-    return Util::substitute_env_vars(str);
+auto sub env_vars(string str) {
+    return try_call(auto sub () { return Util::substitute_env_vars(str); });
 }
 auto sub file_url(string url) {
     return try_call(auto sub () { return Util::get_file_from_url(url); });
@@ -85,7 +85,8 @@ sub report(string kind, code call) {
     h.parse(Source, "host");
     report("host", auto sub (string f, auto arg) { return h.callFunction(f, arg); });
 }
-foreach hash<auto> i in (AmbientCallers::make_programs(Source, "environment").pairIterator()) {
+foreach hash<auto> i in (AmbientCallers::make_programs(Source, "environment", AmbientCallers::InterfaceKind)
+        .pairIterator()) {
     Program p = i.value;
     report(replace(replace(i.key, ": ", "_"), " ", "_"), auto sub (string f, auto arg) {
         return p.callFunction(f, arg);

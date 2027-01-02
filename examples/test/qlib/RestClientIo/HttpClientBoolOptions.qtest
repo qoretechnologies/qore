@@ -64,6 +64,11 @@ class CallOptionsRestClientIo inherits RestClientIo::RestClientIo {
     constructor(hash<auto> opts) : RestClientIo(opts) {
     }
 
+    #! No request of this class is sent, so that it can support the send_once option
+    private *string getSendOnceClass() {
+        return "object<::CallOptionsRestClientIo>";
+    }
+
     private hash<auto> prepareRequestIntern(string method, reference<string> path, auto body,
             reference<*hash<auto>> hdr, bool raw, *hash<RestRequestContext> request_context) {
         call_options = getActiveCallOptions(request_context);

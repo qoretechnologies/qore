@@ -2,6 +2,8 @@ shared type and field: SANDBOX-REGISTRATION-ERROR SANDBOX-REGISTRATION-ERROR SAN
 the tenant's own type and field: changed changed changed
 outside a sandbox: changed
 a module's lazily built schema, first used by a tenant: built
-a module's lazily built schema: SANDBOX-REGISTRATION-ERROR SCHEMA-PUBLISHED-ERROR
+a module's lazily built schema: changed (pending: True -> True, own: True, same tenant: False) SCHEMA-PUBLISHED-ERROR
+later readers of Stripe request field: other tenant: False (still pending: True), trusted: False (still pending: False)
+a module's lazily built schema after kept: SANDBOX-REGISTRATION-ERROR SCHEMA-PUBLISHED-ERROR
 a module's cached types built in a tenant's call: SANDBOX-REGISTRATION-ERROR SANDBOX-REGISTRATION-ERROR
 a tenant registers a lazy value: DATA-PROVIDER-LAZY-VALUE-ERROR

@@ -27,14 +27,14 @@
 
 %requires(reexport) DataProvider >= 3.31
 %requires(reexport) ExaRestClient
-%requires(reexport) RestSchemaActions
+%requires(reexport) RestSchemaActions >= 1.21
 %requires OpenApi3
 %requires RestClientIo
 
 module ExaDataProvider {
     # the module registers process-wide functionality (data provider factories, types, apps or callbacks)
     domains = "PROCESS_CONTROL";
-    version = "1.4";
+    version = "1.5";
     desc = "user module providing a data provider API for Exa neural-search services";
     author = "David Nichols <david@qore.org>";
     url = "http://qore.org";
@@ -181,6 +181,9 @@ hash<auto> result = exa.getChildProviderEx("get-agent-run").doRequest({"id": run
     namespace.
 
     @section ExaDataProviderRelnotes Release Notes
+
+    @subsection ExaDataProviderv1_5 ExaDataProvider v1.5
+    - options and response types of actions are built when they are first used
 
     @subsection ExaDataProviderv1_4 ExaDataProvider v1.4
     - calling \c setLogger() on a data provider now also forwards the logger to the underlying REST client(s)

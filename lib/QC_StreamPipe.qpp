@@ -30,6 +30,7 @@
 
 #include "qore/Qore.h"
 #include "qore/intern/StreamPipe.h"
+#include "qore/intern/QoreSandboxMemory.h"
 #include "qore/intern/QoreObjectIntern.h"
 #include "qore/intern/QoreClassIntern.h"
 
@@ -83,7 +84,7 @@ extern QoreClass* QC_PIPEOUTPUTSTREAM;
         PipeInputStream is = pipe.getInputStream();
         background sub() {
             try {
-                binary *b;
+                *binary b;
                 while (b = is.read(4096)) {
                     # process the data
                 }
@@ -117,6 +118,9 @@ qclass StreamPipe [arg=StreamPipe* pipe; ns=Qore; flags=final,noQoreValues; inte
     @param buffer_size the size of the internal buffer
  */
 StreamPipe::constructor(bool sync_close = True, timeout timeout_ms = -1, int buffer_size = 4096) [flags=NAMED_ARGS] {
+    if (buffer_size > 0 && qore_sb_check_large_alloc(static_cast<size_t>(buffer_size), xsink, "StreamPipe buffer")) {
+        return;
+    }
     SimpleRefHolder<StreamPipe> pipe(new StreamPipe(sync_close, timeout_ms, buffer_size));
     qore_object_private* o = qore_object_private::get(*self);
     const qore_class_private* cls = qore_class_private::get(*QC_STREAMPIPE);

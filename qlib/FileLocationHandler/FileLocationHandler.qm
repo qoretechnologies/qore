@@ -29,16 +29,14 @@
 # strict argument handling
 # enable all warnings
 
-%requires Util >= 3.13
+%requires Util >= 3.19
 # for following HTTP redirects; HttpUtil requires nothing from this module, so there is no cycle
 %requires HttpUtil
 # for creating HttpClientIo options at runtime; HttpClientIo is loaded dynamically, see FileLocationHandlerHttp.qc
 %requires reflection
-# for non-blocking FTP retrieval; FtpClientIo requires nothing from this module, so there is no cycle
-%requires FtpClientIo >= 1.2
 
 module FileLocationHandler {
-    version = "3.29";
+    version = "3.30";
     desc = "user module for reading and writing file data based on URL-like location strings";
     author = "David Nichols <david@qore.org>";
     url = "http://qore.org";
@@ -89,10 +87,18 @@ module FileLocationHandler {
 
     @par Example
     @code{.py}
-# every call below takes the same kind of location string, whatever the transport behind it
-string text = FileLocationHandler::getTextFileFromLocation("file:///var/data/orders.csv");
-binary data = FileLocationHandler::getBinaryFileFromLocation("sftp://user@host/outbound/orders.csv");
-FileLocationHandler::writeFileToLocation("conn://prod-s3/reports/2026-08.csv", text);
+%requires FileLocationHandler
+%requires FsUtil
+
+string dir = make_tmp_dir();
+on_exit remove_tree(dir);
+
+string loc = "file://" + dir + "/orders.csv";
+FileLocationHandler::writeFileToLocation(loc, "id,name\n1,widget\n");
+string text = FileLocationHandler::getTextFileFromLocation(loc);
+binary data = FileLocationHandler::getBinaryFileFromLocation(loc);
+printf("bytes: %d, text: %y\n", data.size(), text);
+# bytes: 17, text: "id,name\n1,widget\n"
     @endcode
 
     To register a location handler based on a scheme, call one of:
@@ -740,6 +746,17 @@ private OutputStreamWrapper getOutputStreamImpl(string scheme, string location, 
     @since %FileLocationHandler 3.10
 */
 /** @page filelocationhandler_relnotes Release Notes
+
+    @section filelocationhandler_v3_30 FileLocationHandler v3.30
+    - non-blocking FTP reads load @ref ftplocationiointro "FtpLocationIo" on demand so that listing the
+      available schemes does not load the FTP client
+    - a reference to an environment variable in a file location of code that a restricting sandbox governs raises
+      \c ENV-SUBSTITUTION-ERROR; environment variables are not replaced for such code (see
+      @ref util_env_subst_callers "the rules")
+    - added @ref FileLocationHandler::FileLocationHandler::checkEnvironmentReferences()
+      "FileLocationHandler::checkEnvironmentReferences()" for objects that keep a location and read it later
+    - a \c conn:// location has at most the size limits that the creator of its connection gave
+      (<a href="https://github.com/qoretechnologies/qore/issues/10305">issue 10305</a>)
 
     @section filelocationhandler_v3_29 FileLocationHandler v3.29
     - the exemption of a connection location from the check of the calling code ends with its call also if the calling

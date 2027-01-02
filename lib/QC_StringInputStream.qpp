@@ -109,8 +109,8 @@ StringInputStream::constructor(string source) [flags=NAMED_ARGS] {
     *binary b = is.read(3);
     printf("peek: %d\n", is.peek());
 
-    peek 120
-    peek -1
+    peek: 120
+    peek: -1
     @endcode
 
     @throw STREAM-THREAD-ERROR this exception is thrown if this method is called from any thread other than the thread that created the object

@@ -28,8 +28,8 @@
 %requires(reexport) DataProvider >= 3.31
 %requires(reexport) AwsRestClient >= 1.5
 %requires(reexport) BedrockRestClient >= 1.7.0
-%requires RestClientIo >= 1.42
-%requires RestSchemaActions
+%requires RestClientIo >= 1.48
+%requires RestSchemaActions >= 1.21
 %requires OpenApi3
 %requires json
 %requires Logger >= 1.12
@@ -37,7 +37,7 @@
 module BedrockDataProvider {
     # the module registers process-wide functionality (data provider factories, types, apps or callbacks)
     domains = "PROCESS_CONTROL";
-    version = "1.11";
+    version = "1.13";
     desc = "typed AWS Bedrock inference, guardrail, model, evaluation, and administration actions";
     author = "Qore Technologies, s.r.o.";
     url = "https://qore.org";
@@ -193,6 +193,14 @@ qdp 'bedrock{aws_region=us-east-1}/converse' \
     @endcode
 
     @section bedrockdataproviderrelnotes Release Notes
+
+    @subsection bedrockdataprovider_v1_13 BedrockDataProvider v1.13
+    - a limit set with @ref RestClientIo::RestClientIo::limitMaxResponseBodySize() on the client that routes requests
+      to the runtime and control-plane endpoints applies to both
+      (<a href="https://github.com/qoretechnologies/qore/issues/10305">issue 10305</a>)
+
+    @subsection bedrockdataprovider_v1_12 BedrockDataProvider v1.12
+    - options and response types of actions are built when they are first used
 
     @subsection bedrockdataprovider_v1_10 BedrockDataProvider v1.10
     - calling \c setLogger() on a data provider now updates its REST client(s) atomically via

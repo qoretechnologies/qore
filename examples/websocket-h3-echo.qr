@@ -1,5 +1,9 @@
 #!/usr/bin/env qore
 
+# Exchange messages between a WebSocket echo client and server over HTTP/3.
+# Run   qore examples/websocket-h3-echo.qr
+# Needs HTTP/3 support, the WebSocket modules and a free local UDP port.
+
 # @file websocket-h3-echo.qr WebSocket over HTTP/3 echo server and client example
 
 /*  websocket-h3-echo.qr Copyright 2026 Qore Technologies, s.r.o.

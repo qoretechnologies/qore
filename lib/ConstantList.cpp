@@ -111,21 +111,21 @@ static int reapplyConstantType(const QoreTypeInfo* typeInfo, QoreValue& value, b
     return 0;
 }
 
-//! Finds user code that the conversion of a constant's value to its declared type can run
+//! Finds what delays the conversion of a constant's value to its declared type to the commit of the parse
 /** The conversion of a hash to a hashdecl type evaluates the initializers of the members that the hash does not have.
-    The hashdecls that the type names are searched: those of the elements of a list or hash, and those of the types of
-    the members of a hashdecl and of its parents.  The values of the members are not compared: a type that names a
-    hashdecl with an initializer that is code is found also if the value has all members.
+    The values of the members are not compared; see typed_hash_decl_private::findInitializationCode()
 
     @param type_info the declared type of the constant
     @param value the value of the initializer, which needs no evaluation
-    @param member the name of the first member found with an initializer that is not a value
+    @param reason what was found in the hashdecl, to follow its name in a message
 
-    @return the hashdecl of the member, or nullptr if the conversion runs no user code
+    @return the hashdecl, or nullptr if the value can be converted now
 */
 static const TypedHashDecl* findConversionCode(const QoreTypeInfo* type_info, const QoreValue& value,
-        const char*& member) {
-    // a list or hash without elements has nothing to convert to an element type
+        std::string& reason) {
+    // a list without elements has nothing to convert to an element type, and a hash without elements nothing to convert
+    // to the type of its values; but it can itself be converted to a hashdecl, also as the element of a soft list
+    bool empty_hash = false;
     switch (value.getType()) {
         case NT_LIST:
             if (value.get<const QoreListNode>()->empty()) {
@@ -133,56 +133,13 @@ static const TypedHashDecl* findConversionCode(const QoreTypeInfo* type_info, co
             }
             break;
         case NT_HASH:
-            if (value.get<const QoreHashNode>()->empty() && !QoreTypeInfo::getTypedHash(type_info)) {
-                return nullptr;
-            }
+            empty_hash = value.get<const QoreHashNode>()->empty();
             break;
         default:
             return nullptr;
     }
 
-    // a hashdecl can name itself in the type of a member, so each type is searched once
-    std::vector<const QoreTypeInfo*> types = {type_info};
-    std::unordered_set<const void*> found = {type_info};
-    auto add = [&types, &found](const QoreTypeInfo* ti) {
-        if (ti && found.insert(ti).second) {
-            types.push_back(ti);
-        }
-    };
-    while (!types.empty()) {
-        const QoreTypeInfo* ti = types.back();
-        types.pop_back();
-        for (const QoreAcceptSpec& accept : ti->getAcceptSpecs()) {
-            add(accept.spec.getComplexHash());
-            add(accept.spec.getComplexList());
-            const TypedHashDecl* hd = accept.spec.getHashDecl();
-            if (!hd || !found.insert(hd).second) {
-                continue;
-            }
-            // the initializers and the types of the members are known once the hashdecl is parse-initialized, which
-            // initializes its parents as well
-            const_cast<typed_hash_decl_private*>(typed_hash_decl_private::get(*hd))->parseInit();
-            for (const TypedHashDecl* decl = hd; decl;
-                    decl = typed_hash_decl_private::get(*decl)->getParentHashDecl()) {
-                // the initializers of a builtin hashdecl are not user code
-                if (decl->isSystem()) {
-                    continue;
-                }
-                for (auto& i : typed_hash_decl_private::get(*decl)->getMembers().member_list) {
-                    if (!i.second) {
-                        continue;
-                    }
-                    // also an initializer that is not parse-initialized yet, in a hashdecl that is being initialized
-                    if (i.second->exp.hasNode() && !i.second->exp.isValue()) {
-                        member = i.first;
-                        return decl;
-                    }
-                    add(i.second->getTypeInfo());
-                }
-            }
-        }
-    }
-    return nullptr;
+    return typed_hash_decl_private::findInitializationCode(type_info, reason, empty_hash);
 }
 
 static bool qore_is_deferred_runtime_init_err(const QoreValue& err_val) {
@@ -822,7 +779,7 @@ int ConstantEntry::parseInit(ClassNs ptr) {
     int err = 0;
     bool external_stub_constant_ref = false;
     // true if the value is converted to the declared type when the parse is committed, as the conversion can run user
-    // code
+    // code or the type names a hashdecl that is not resolved yet
     bool delay_conversion = false;
 
     QoreProgram* pgm = getProgram();
@@ -882,15 +839,14 @@ int ConstantEntry::parseInit(ClassNs ptr) {
 
         if (declaredTypeInfo && val.hasNode() && !val.needsEval() && !err
                 && !qore_program_ops(pgm).parseExceptionRaised()) {
-            const char* member = nullptr;
-            if (const TypedHashDecl* hd = findConversionCode(declaredTypeInfo, val, member)) {
+            std::string reason;
+            if (const TypedHashDecl* hd = findConversionCode(declaredTypeInfo, val, reason)) {
                 delay_conversion = true;
-                // the value of a member of an enum cannot use the constant then (qore#9207)
+                // the value of a member of an enum cannot use the constant then (qore#9207): it is evaluated before the
+                // commit
                 if (user_code.empty()) {
                     parse_context.recordUserCode("instantiates hashdecl", hd->getName());
-                    user_code.append(", whose member '");
-                    user_code.append(member);
-                    user_code.append("' has an initialization expression");
+                    user_code.append(reason);
                 }
             }
         }

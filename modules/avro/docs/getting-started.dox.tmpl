@@ -63,14 +63,14 @@ printf("%s: %d\n", event.id, event.count);
     @code{.py}
 hash<string, AvroSchema> cache;
 
-AvroSchema getSchema(string schema_id) {
+AvroSchema sub getSchema(string schema_id) {
     if (!cache{schema_id}) {
         cache{schema_id} = new AvroSchema(fetchSchemaJson(schema_id));
     }
     return cache{schema_id};
 }
 
-hash<auto> decodeEvent(string schema_id, binary payload) {
+hash<auto> sub decodeEvent(string schema_id, binary payload) {
     return getSchema(schema_id).decode(payload);
 }
     @endcode

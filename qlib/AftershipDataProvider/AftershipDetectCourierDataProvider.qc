@@ -75,7 +75,7 @@ public class AftershipDetectCourierDataProvider inherits AftershipDataProviderBa
     private hash<DataProviderInfo> getStaticInfoImpl() { return ProviderInfo; }
 
     private auto doRequestImpl(auto req, *hash<auto> request_options) {
-        return doTrackingCommand("POST", "couriers/detect", {"tracking": req}).body.data;
+        return doTrackingCommand("POST", "couriers/detect", req).body.data;
     }
 }
 }

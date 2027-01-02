@@ -136,10 +136,18 @@ public class Http2ClientConnection inherits HttpClientConnection {
     int submitRequestImpl(string method, string path, *hash<auto> headers,
             *data body, Promise promise, *reference<bool> sent) {
         checkRequestBody(method, headers, body);
-        # sent when the submit returns: it raises an exception only for a request that its session did not take
-        int sid = poll_op.submitRequest(method, path, headers, body, promise,
-            max_concurrent_streams);
+        int sid;
+        # see http_client_is_submit_refused()
         sent = True;
+        try {
+            sid = poll_op.submitRequest(method, path, headers, body, promise,
+                max_concurrent_streams);
+        } catch (hash<ExceptionInfo> ex) {
+            if (http_client_is_submit_refused(ex, poll_op.getError())) {
+                sent = False;
+            }
+            rethrow;
+        }
         return sid;
     }
 
@@ -147,9 +155,18 @@ public class Http2ClientConnection inherits HttpClientConnection {
     int submitRequestWithNotifierImpl(string method, string path, *hash<auto> headers,
             *data body, Promise promise, EventNotifier notifier, *reference<bool> sent) {
         checkRequestBody(method, headers, body);
-        int sid = poll_op.submitRequestWithNotifier(method, path, headers, body, promise,
-            notifier, max_concurrent_streams);
+        int sid;
+        # see http_client_is_submit_refused()
         sent = True;
+        try {
+            sid = poll_op.submitRequestWithNotifier(method, path, headers, body, promise,
+                notifier, max_concurrent_streams);
+        } catch (hash<ExceptionInfo> ex) {
+            if (http_client_is_submit_refused(ex, poll_op.getError())) {
+                sent = False;
+            }
+            rethrow;
+        }
         return sid;
     }
 
@@ -416,10 +433,11 @@ public class Http2ClientConnection inherits HttpClientConnection {
         @param notifier optional EventNotifier signaled after queue updates
         @param initial_body optional body bytes already consumed before
         installing the parser
+        @param max_event_size the maximum size of an event in bytes; <= 0 means 128 MiB (qore#10305)
     */
     installSseState(int stream_id, Queue queue, *EventNotifier notifier,
-            *data initial_body) {
-        poll_op.installSseState(stream_id, queue, notifier, initial_body);
+            *data initial_body, int max_event_size = 0) {
+        poll_op.installSseState(stream_id, queue, notifier, initial_body, max_event_size);
     }
 
     #! Installs a decoder of the AWS binary event stream on a streaming request (qore#7247)
@@ -490,9 +508,18 @@ public class Http2ClientConnection inherits HttpClientConnection {
 
         log(LoggerLevel::DEBUG, "submitting request: %s %s (streaming=%y)",
             method, http_client_diagnostic_target(path), streaming);
-        int stream_id = poll_op.submitRequestStreaming(method, path, headers, body, channel,
-            max_concurrent_streams, streaming, notifier, sse_install_eligible);
+        int stream_id;
+        # see http_client_is_submit_refused()
         sent = True;
+        try {
+            stream_id = poll_op.submitRequestStreaming(method, path, headers, body, channel,
+                max_concurrent_streams, streaming, notifier, sse_install_eligible);
+        } catch (hash<ExceptionInfo> ex) {
+            if (http_client_is_submit_refused(ex, poll_op.getError())) {
+                sent = False;
+            }
+            rethrow;
+        }
 
         # see dropSubmittedRequest()
         on_error defer_thread_cancel(\dropSubmittedRequest(), stream_id);
@@ -516,13 +543,15 @@ public class Http2ClientConnection inherits HttpClientConnection {
         @param notifier optional EventNotifier signaled after queue updates
         @param sent if given, set to @ref True as soon as the request can have reached the server, also when this call
         then fails: such a request counts as sent (qore#10254)
+        @param max_event_size the maximum size of an event in bytes; <= 0 means 128 MiB (qore#10305)
 
         @return the stream ID
         @throw HTTPCLIENT-REQUEST-BODY-ERROR a GET request specifies a body or enables request-body streaming
         @throw HTTPCLIENT-REQUEST-HEADER-ERROR a header field is refused (see @ref httpclientio_request_headers)
     */
     int submitRequestSse(string method, string path, *hash<auto> headers, *data body,
-            Queue queue, *EventNotifier notifier, *reference<bool> sent) {
+            Queue queue, *EventNotifier notifier, *reference<bool> sent,
+            int max_event_size = 0) {
         sent = False;
         checkRequestBody(method, headers, body);
         if (!self.isReady()) {
@@ -536,9 +565,18 @@ public class Http2ClientConnection inherits HttpClientConnection {
         }
 
         log(LoggerLevel::DEBUG, "submitting SSE request: %s %s", method, http_client_diagnostic_target(path));
-        int stream_id = poll_op.submitRequestSse(method, path, headers, body, queue,
-            max_concurrent_streams, notifier);
+        int stream_id;
+        # see http_client_is_submit_refused()
         sent = True;
+        try {
+            stream_id = poll_op.submitRequestSse(method, path, headers, body, queue,
+                max_concurrent_streams, notifier, max_event_size);
+        } catch (hash<ExceptionInfo> ex) {
+            if (http_client_is_submit_refused(ex, poll_op.getError())) {
+                sent = False;
+            }
+            rethrow;
+        }
 
         # see dropSubmittedRequest()
         on_error defer_thread_cancel(\dropSubmittedRequest(), stream_id);

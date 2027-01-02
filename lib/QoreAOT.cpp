@@ -86,6 +86,7 @@
 #include "qore/intern/QoreJIT.h"
 #include "qore/intern/QoreAOTExprNodeRegistry.h"
 #include "qore/intern/QoreAOTBatchMemory.h"
+#include "qore/intern/QoreAOTBatchPeaks.h"
 
 static_assert(QORE_AOT_INT_EXPRESSION_MAX_NODES <= QORE_AOT_WIRE_INT_EXPRESSION_MAX_NODES,
     "AOT integer expression wire bound is smaller than the runtime bound");
@@ -239,6 +240,16 @@ using aot_file_prefix_maps_tls = QoreTeardownSafeTls<std::vector<std::pair<std::
 
 void QoreAOT::setFilePrefixMaps(const std::vector<std::pair<std::string, std::string>>& maps) {
     aot_file_prefix_maps_tls::get() = maps;
+}
+
+static std::atomic<int> aot_extra_warn_mask{0};
+
+void QoreAOT::setExtraWarningMask(int mask) {
+    aot_extra_warn_mask.store(mask, std::memory_order_relaxed);
+}
+
+static inline int qore_aot_extra_warn_mask() {
+    return aot_extra_warn_mask.load(std::memory_order_relaxed);
 }
 
 std::string qore_aot_map_source_path(const char* path) {
@@ -805,6 +816,16 @@ const QoreClass* qore_reflection_find_class(QoreProgram* pgm, const char* path, 
     }
 
     return pgm->findClass(path, xsink);
+}
+
+void qore_class_ref_handle(const QoreClass& qc) {
+    qore_class_private::refClass(const_cast<QoreClass&>(qc));
+}
+
+void qore_class_deref_handle(const QoreClass& qc, ExceptionSink* xsink) {
+    // the form of an object's reference (see qore_object_private): no reference to the constants, static variables or
+    // namespace data of the class is released
+    qore_class_private::derefClass(const_cast<QoreClass&>(qc), false, false, false, xsink);
 }
 
 const TypedHashDecl* qore_reflection_find_hashdecl(QoreProgram* pgm, const char* path, const QoreNamespace*& ns) {
@@ -31620,9 +31641,9 @@ bool QoreAOT::compileModule(const char* source_text, int source_len,
         // with the warning mask of a module load and the warnings raised as errors, in the parse and in the commit, so
         // that a module that qcc compiles also loads from source (qore#7314)
         qore_program_private::get(**qpgm)->parsePending(std::string_view(source_text, source_len), label, &xsink,
-            &xsink, QP_WARN_MODULES);
+            &xsink, QP_WARN_MODULES | qore_aot_extra_warn_mask());
         if (!xsink.isException()) {
-            qpgm->parseCommit(&xsink, &xsink, QP_WARN_MODULES);
+            qpgm->parseCommit(&xsink, &xsink, qore_program_private::getModuleFileWarningMask(*qpgm));
         }
         // the module's parse options are checked as they are at the end of its source; the module header's
         // restrictions ended with the header, and closing the module context leaves the options as they are
@@ -32110,7 +32131,7 @@ bool QoreAOT::compileSeparatedModule(const char* dir_path,
         // module (QoreModuleManager::loadSeparatedModule()): with the warning mask of a module load and the warnings
         // raised as errors (qore#7314, qore#7324)
         qore_program_private::get(**qpgm)->parsePending(main_source, qm_path.c_str(), &xsink, &xsink,
-            QP_WARN_MODULES);
+            QP_WARN_MODULES | qore_aot_extra_warn_mask());
         if (xsink.isException()) {
             mod_ctx.close();
             // the warnings of the parse, then its errors (issue #6555)
@@ -33289,7 +33310,7 @@ static bool parseStubFiles(QoreProgram* pgm,
         {
             ParseStubDeclarationModeHelper h(pgm);
             qore_program_private::get(*pgm)->parsePending(src, canon.c_str(),
-                &xsink, &wsink, QP_WARN_DEFAULT);
+                &xsink, &wsink, QP_WARN_DEFAULT | qore_aot_extra_warn_mask());
         }
         if (xsink.isException()) {
             // the warnings of the parse, then its errors (issue #6555)
@@ -33949,6 +33970,27 @@ static int applyAOTSourceModernDefault(QoreProgram& pgm, const std::string& cano
     return 0;
 }
 
+// Keep the public aggregate entry point unchanged. Only the batch caller has the original inputs to compare.
+using AOTInputMatches = std::function<bool(size_t, const std::string&, const std::string&)>;
+
+static bool compileScriptAggregateImpl(
+        const std::vector<std::string>& target_files,
+        const std::string& output_path,
+        const std::string& aggregate_symbol,
+        const QoreParseOptions& parse_options,
+        std::string& error,
+        int opt_level,
+        const char* target_triple,
+        bool include_source,
+        const std::vector<std::string>& require_modules,
+        const std::vector<std::string>& stub_files,
+        const std::vector<std::string>& parse_defines,
+        const std::vector<std::string>& parse_option_flags,
+        int* compiled_count_out,
+        bool register_native_inputs,
+        QoreProgram* parsed_program,
+        const AOTInputMatches& matches);
+
 bool QoreAOT::compileScriptFilesBatch(
         const std::vector<std::string>& target_files,
         const std::string& output_dir,
@@ -33974,6 +34016,10 @@ bool QoreAOT::compileScriptFilesBatch(
         const QoreAOTSourceSymbolManifest* source_symbols) {
     aot_compile_failed_in_preload = false;
     const bool trace_timing = QORE_ENV_IS_SET("QORE_AOT_BATCH_TIMING");
+    std::unique_ptr<QoreAOTBatchPeaks> peaks;
+    if (trace_timing) {
+        peaks = std::make_unique<QoreAOTBatchPeaks>(qore_aot_batch_sample, stderr);
+    }
     const auto batch_start = std::chrono::steady_clock::now();
     auto input_done = batch_start;
     auto setup_done = batch_start;
@@ -34152,6 +34198,9 @@ bool QoreAOT::compileScriptFilesBatch(
         return false;
     }
     setup_done = std::chrono::steady_clock::now();
+    if (peaks) {
+        peaks->enter(QoreAOTBatchPeaks::Parse);
+    }
 
     QoreAOTSourceDependencyMap batch_source_dependencies;
     struct AOTBatchDepMapGuard {
@@ -34244,7 +34293,7 @@ bool QoreAOT::compileScriptFilesBatch(
             AOTParseSourceGuard parse_source_guard(&batch_target_set);
             if (!applyAOTSourceModernDefault(**qpgm, e.canon, &xsink)) {
                 qore_program_private::get(**qpgm)->parsePending(e.source, e.canon.c_str(),
-                    &xsink, &wsink, QP_WARN_DEFAULT);
+                    &xsink, &wsink, QP_WARN_DEFAULT | qore_aot_extra_warn_mask());
             }
             // each source's parse options are restored when the guard goes out of scope, so they are checked here
             file_po = qpgm->getParseOptions();
@@ -34298,7 +34347,7 @@ bool QoreAOT::compileScriptFilesBatch(
         AOTPreloadedSourceGuard preloaded_source_guard(
             &sibling_preload.source_labels);
         AOTParseSourceGuard parse_source_guard(&batch_target_set);
-        qpgm->parseCommit(&xsink, &wsink, QP_WARN_DEFAULT);
+        qpgm->parseCommit(&xsink, &wsink, QP_WARN_DEFAULT | qore_aot_extra_warn_mask());
     }
     if (xsink.isException()) {
         aot_compile_failed_in_preload = qore_aot_commit_failed_in_preload(xsink, (bool)sibling_preload.mdes);
@@ -34340,20 +34389,29 @@ bool QoreAOT::compileScriptFilesBatch(
         return false;
     }
     parse_done = std::chrono::steady_clock::now();
+    if (peaks && script_aggregate_output) {
+        peaks->enter(QoreAOTBatchPeaks::Aggregate);
+    }
 
     // Emit the aggregate before per-file lowering. Per-file lowering can
     // populate shared expression caches, and doing this after the parallel
     // worker phase would make aggregate metadata depend on worker order.
     if (script_aggregate_output
-            && !QoreAOT::compileScriptAggregate(target_files,
+            && !compileScriptAggregateImpl(target_files,
                 *script_aggregate_output, *script_aggregate_symbol,
                 parse_options, error, opt_level, target_triple, include_source,
                 require_modules, stub_files, parse_defines, parse_option_flags,
                 script_aggregate_compiled_count_out,
-                script_aggregate_native_registers, *qpgm)) {
+                script_aggregate_native_registers, *qpgm,
+                [&](size_t i, const std::string& path, const std::string& source) {
+                    return entries[i].canon == path && entries[i].source == source;
+                })) {
         return false;
     }
     const auto aggregate_done = std::chrono::steady_clock::now();
+    if (peaks) {
+        peaks->enter(QoreAOTBatchPeaks::Prepare);
+    }
 
     if (depfile_dir) {
         std::vector<std::string> canonical_stubs;
@@ -34538,6 +34596,9 @@ bool QoreAOT::compileScriptFilesBatch(
     }
     // the shared parse is resident now: its measured size replaces its estimate in the domain's ledger
     batch_memory.beginCodegen();
+    if (peaks) {
+        peaks->enter(QoreAOTBatchPeaks::Codegen);
+    }
 
     std::atomic<int> total_compiled_count{0};
     std::atomic<bool> stop{false};
@@ -34730,6 +34791,9 @@ bool QoreAOT::compileScriptFilesBatch(
                 worker(pos);
             } else {
                 llvm::thread th = q_start_llvm_compile_thread(worker, pos);
+                if (peaks) {
+                    peaks->enter(QoreAOTBatchPeaks::Join);
+                }
                 th.join();
             }
         }
@@ -34783,11 +34847,17 @@ bool QoreAOT::compileScriptFilesBatch(
                 : "the wait for AOT batch jobserver slots failed");
             admit_xsink.clear();
         }
+        if (peaks && !pool.empty()) {
+            peaks->enter(QoreAOTBatchPeaks::Join);
+        }
         for (auto& th : pool) {
             th.join();
         }
     }
     unsigned jobs = batch_work.maxActiveWorkers();
+    if (peaks) {
+        peaks->report(stderr);
+    }
     if (qccAOTVerbose() || trace_timing) {
         QoreAOTBatchMemoryGovernor::Stats ms = batch_memory.getStats();
         fprintf(stderr, "%sAOT batch memory: sources=%zu workers=%u (max %u) units admitted=%u alone=%u "
@@ -34859,6 +34929,28 @@ bool QoreAOT::compileScriptAggregate(
         int* compiled_count_out,
         bool register_native_inputs,
         QoreProgram* parsed_program) {
+    return compileScriptAggregateImpl(target_files, output_path, aggregate_symbol, parse_options, error,
+        opt_level, target_triple, include_source, require_modules, stub_files, parse_defines, parse_option_flags,
+        compiled_count_out, register_native_inputs, parsed_program, {});
+}
+
+static bool compileScriptAggregateImpl(
+        const std::vector<std::string>& target_files,
+        const std::string& output_path,
+        const std::string& aggregate_symbol,
+        const QoreParseOptions& parse_options,
+        std::string& error,
+        int opt_level,
+        const char* target_triple,
+        bool include_source,
+        const std::vector<std::string>& require_modules,
+        const std::vector<std::string>& stub_files,
+        const std::vector<std::string>& parse_defines,
+        const std::vector<std::string>& parse_option_flags,
+        int* compiled_count_out,
+        bool register_native_inputs,
+        QoreProgram* parsed_program,
+        const AOTInputMatches& matches) {
     if (target_files.empty()) {
         error = "compileScriptAggregate: target_files is empty";
         return false;
@@ -34903,18 +34995,29 @@ bool QoreAOT::compileScriptAggregate(
         SrcEntry e;
         e.canon = r;
         free(r);
-        e.source = QoreDir::get_file_content(e.canon.c_str());
-        if (e.source.empty()) {
+        std::string source = QoreDir::get_file_content(e.canon.c_str());
+        if (source.empty()) {
             error = "target source file is empty or unreadable: " + e.canon;
             return false;
         }
-        e.source = qore_aot_strip_include_directives(e.source);
-        if (!combined_source.empty()) {
-            combined_source.push_back('\n');
+        source = qore_aot_strip_include_directives(source);
+        // Hash this read only if it represents the same input that the batch parsed.
+        if (matches && !matches(aggregate_input_i, e.canon, source)) {
+            error = "qcc input changed while building '" + output_path + "'; retry required: '" + e.canon + "'";
+            return false;
         }
-        combined_source += e.source;
+        if (include_source) {
+            if (!combined_source.empty()) {
+                combined_source.push_back('\n');
+            }
+            combined_source += source;
+        }
         aggregate_hash = XXH64(e.canon.data(), e.canon.size(), aggregate_hash);
-        aggregate_hash = XXH64(e.source.data(), e.source.size(), aggregate_hash);
+        aggregate_hash = XXH64(source.data(), source.size(), aggregate_hash);
+        if (!parsed_program) {
+            // Standalone parsing still needs the individual files for parsePending().
+            e.source = std::move(source);
+        }
         target_set.insert(e.canon);
         entries.push_back(std::move(e));
         ++aggregate_input_i;
@@ -34980,7 +35083,7 @@ bool QoreAOT::compileScriptAggregate(
                 AOTBatchParseOptionGuard parse_option_guard(*qpgm);
                 if (!applyAOTSourceModernDefault(*qpgm, e.canon, &xsink)) {
                     qore_program_private::get(*qpgm)->parsePending(e.source, e.canon.c_str(),
-                        &xsink, &wsink, QP_WARN_DEFAULT);
+                        &xsink, &wsink, QP_WARN_DEFAULT | qore_aot_extra_warn_mask());
                 }
                 file_po = qpgm->getParseOptions();
             }
@@ -34995,7 +35098,7 @@ bool QoreAOT::compileScriptAggregate(
                 return false;
             }
         }
-        qpgm->parseCommit(&xsink, &wsink, QP_WARN_DEFAULT);
+        qpgm->parseCommit(&xsink, &wsink, QP_WARN_DEFAULT | qore_aot_extra_warn_mask());
         if (xsink.isException()) {
             // the warnings of the parse, then its errors (issue #6555)
             qoreAotReportParseDiagnostics(wsink, true);
@@ -35189,6 +35292,7 @@ bool QoreAOT::compileScriptAggregate(
                 if (include_source) {
                     serializeEmbeddedSource(writer, func_slots,
                         combined_source.c_str(), (int)combined_source.size());
+                    std::string().swap(combined_source);
                 }
             }
         } else {
@@ -35602,7 +35706,7 @@ bool QoreAOT::compileScriptFile(const char* target_file,
         // only the target source's %exec-class counts, not one of a stub file
         aotTakeExecClass(**qpgm);
         qore_program_private::get(**qpgm)->parsePending(source_text, target_canon.c_str(), &xsink,
-            &wsink, QP_WARN_DEFAULT);
+            &wsink, QP_WARN_DEFAULT | qore_aot_extra_warn_mask());
     }
     const std::string exec_class_name = aotTakeExecClass(**qpgm);
     if (xsink.isException()) {
@@ -35652,7 +35756,7 @@ bool QoreAOT::compileScriptFile(const char* target_file,
         AOTSourceSymbolGuard source_symbol_guard(source_symbols);
         AOTPreloadedSourceGuard preloaded_source_guard(&sibling_source_labels);
         AOTParseSourceGuard parse_source_guard(&parsed_decl_files_canon);
-        qpgm->parseCommit(&xsink, &wsink, QP_WARN_DEFAULT);
+        qpgm->parseCommit(&xsink, &wsink, QP_WARN_DEFAULT | qore_aot_extra_warn_mask());
     }
     if (xsink.isException()) {
         aot_compile_failed_in_preload = qore_aot_commit_failed_in_preload(xsink, (bool)sibling_mdes);
@@ -36197,7 +36301,7 @@ bool QoreAOT::compileSeparatedModuleFile(const char* dir_path,
         // module (QoreModuleManager::loadSeparatedModule()): with the warning mask of a module load and the warnings
         // raised as errors (qore#7314, qore#7324)
         qore_program_private::get(**qpgm)->parsePending(main_source, qm_path.c_str(), &xsink, &xsink,
-            QP_WARN_MODULES);
+            QP_WARN_MODULES | qore_aot_extra_warn_mask());
         if (xsink.isException()) {
             mod_ctx.close();
             // the warnings of the parse, then its errors (issue #6555)
@@ -36792,7 +36896,7 @@ bool QoreAOT::compileModuleFromObjects(const char* dir_path,
         // module (QoreModuleManager::loadSeparatedModule()): with the warning mask of a module load and the warnings
         // raised as errors (qore#7314, qore#7324)
         qore_program_private::get(**qpgm)->parsePending(main_source, qm_path.c_str(),
-            &xsink, &xsink, QP_WARN_MODULES);
+            &xsink, &xsink, QP_WARN_MODULES | qore_aot_extra_warn_mask());
         if (xsink.isException()) {
             mod_ctx.close();
             // the warnings of the parse, then its errors (issue #6555)
@@ -37385,7 +37489,7 @@ bool QoreAOT::archiveModuleFromObjects(const char* dir_path,
         // module (QoreModuleManager::loadSeparatedModule()): with the warning mask of a module load and the warnings
         // raised as errors (qore#7314, qore#7324)
         qore_program_private::get(**qpgm)->parsePending(main_source, qm_path.c_str(),
-            &xsink, &xsink, QP_WARN_MODULES);
+            &xsink, &xsink, QP_WARN_MODULES | qore_aot_extra_warn_mask());
         if (xsink.isException()) {
             mod_ctx.close();
             // the warnings of the parse, then its errors (issue #6555)
@@ -42677,6 +42781,8 @@ void extractAOTSlotIdentities(const QoreIRFunction& func, const AOTSlotMap& slot
         lvid.unary_op = static_cast<uint8_t>(pi->unary_op);
         lvid.binary_mut_op = static_cast<uint8_t>(pi->binary_mut_op);
         lvid.ternary_op = pi->getTernaryByte();
+        // only whether the value is used: the native code of the operation was made with a helper that knows if the
+        // statement holds the operand (operand_held)
         lvid.ref_rv = pi->ref_rv ? 1 : 0;
         // the defining write of a read-only local (a typed local const) must be allowed at runtime (qore#9952)
         lvid.initial_assignment = pi->initial_assignment ? 1 : 0;

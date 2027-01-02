@@ -134,15 +134,20 @@ public class GoogleCloudStorageFileLocationHandler inherits FileLocationHandler:
     #! Returns an output stream that uploads what is written to it through a GCS resumable upload
     /** Small uploads that fit in a single chunk are sent via \c uploadType=media; larger uploads stream in
         256 KiB-aligned resumable upload chunks.
+
+        @note for code that gets no environment variables of the host itself, with a credential whose location has a
+        reference to an environment variable, the whole upload is made with the token that is valid when the stream is
+        created; the upload fails if the stream is still open when the token expires, which can be five minutes later
     */
     private FileLocationHandler::OutputStreamWrapper getOutputStreamImpl(string scheme, string location,
             *hash<auto> opts) {
         hash<auto> t = GoogleCloudStorageFileLocationHandler::split(location, opts);
         string content_type = GoogleCloudStorageFileLocationHandler::getContentType(t.object, opts);
         UrlParseMode url_mode = get_url_parse_mode();
+        *hash<auto> auth_hdr = prov.getUploadHeaders();
         return FileLocationHandler::OutputStreamWrapper::startTransfer(sub (Qore::InputStream is) {
             call_with_url_parse_mode_floor(url_mode, sub () {
-                prov.putStream(t.bucket, t.object, is, content_type);
+                prov.putStream(t.bucket, t.object, is, content_type, auth_hdr);
             });
         });
     }
@@ -250,7 +255,8 @@ public class GoogleCloudStorageFileTransferProvider inherits GoogleCloudStorageD
                 "alt": "media",
                 "generation": generation,
             });
-        return new GoogleCloudStoragePollOperation(rest, path, getGcsHeaders({"Accept-Encoding": "identity"}));
+        return new GoogleCloudStoragePollOperation(getOwnRestClient(), path,
+            getGcsHeaders({"Accept-Encoding": "identity"}));
     }
 
     #! Returns an input stream that reads an object's content incrementally
@@ -268,8 +274,21 @@ public class GoogleCloudStorageFileTransferProvider inherits GoogleCloudStorageD
         putStream(bucket, object, new BinaryInputStream(content), content_type);
     }
 
+    #! Returns the authorization headers for putStream() in another thread, or nothing if it needs none
+    /** Only library code that calls this method directly gets the headers (see getCallAuthHeaders())
+    */
+    *hash<auto> getUploadHeaders() {
+        return getCallAuthHeaders();
+    }
+
     #! Uploads content from a stream, using a single request when small or a GCS resumable upload when larger
-    putStream(string bucket, string object, Qore::InputStream is, string content_type) {
+    /** @param bucket the bucket
+        @param object the name of the object
+        @param is the stream with the content
+        @param content_type the content type of the object
+        @param auth_hdr the headers of getUploadHeaders() if the upload runs in another thread than the call
+    */
+    putStream(string bucket, string object, Qore::InputStream is, string content_type, *hash<auto> auth_hdr) {
         int chunk_size = resumable_chunk_size;
         binary first = readExact(is, chunk_size);
         *binary peek_next = first.size() == chunk_size ? is.read(1) : NOTHING;
@@ -281,9 +300,12 @@ public class GoogleCloudStorageFileTransferProvider inherits GoogleCloudStorageD
             doGcsRawRequest("POST", path, {
                 "uploadType": "media",
                 "name": object,
-            }, first, content_type);
+            }, first, content_type, auth_hdr);
             return;
         }
+
+        # the headers of the last request are also those of the one that ends a failed upload, made in a closure
+        *hash<auto> call_hdr = auth_hdr ?? getCallAuthHeaders();
 
         # Initiate GCS resumable upload session (total size unknown until EOF)
         string init_path = sprintf("%s/b/%s/o", GoogleCloudStorageRestClient::GcsUploadPrefix,
@@ -293,7 +315,7 @@ public class GoogleCloudStorageFileTransferProvider inherits GoogleCloudStorageD
             "contentType": content_type,
         }, {
             "X-Upload-Content-Type": content_type,
-        });
+        } + call_hdr);
         *string location = init_resp.headers.location ?? init_resp.headers.Location;
         if (!location.val()) {
             throw "GCS-UPLOAD-ERROR", sprintf("resumable upload session for object %y in bucket %y returned HTTP %d "
@@ -322,7 +344,10 @@ public class GoogleCloudStorageFileTransferProvider inherits GoogleCloudStorageD
                     range = sprintf("bytes %d-%d/*", offset, end - 1);
                 }
 
-                hash<auto> resp = putChunk(session, cur, content_type, range);
+                if (!auth_hdr) {
+                    call_hdr = getCallAuthHeaders();
+                }
+                hash<auto> resp = putChunk(session, cur, content_type, range, call_hdr);
                 if (is_final && resp.status_code >= 200 && resp.status_code < 300) {
                     return;
                 }
@@ -373,7 +398,7 @@ public class GoogleCloudStorageFileTransferProvider inherits GoogleCloudStorageD
             defer_thread_cancel(sub () {
                 try {
                     DataProvider::DataProviderRetryUtil::runWithoutRetries(sub () {
-                        doGcsRawRequest("DELETE", session, NOTHING, binary(), content_type, NOTHING,
+                        doGcsRawRequest("DELETE", session, NOTHING, binary(), content_type, call_hdr,
                             {"error_passthru": True});
                     });
                 } catch () {
@@ -402,7 +427,7 @@ public class GoogleCloudStorageFileTransferProvider inherits GoogleCloudStorageD
                 mask_diagnostic_url(location), object, bucket);
         }
         if (url.host.val()) {
-            hash<auto> own = parse_url(rest.getUrl());
+            hash<auto> own = parse_url(getOwnRestClient().getUrl());
             string url_proto = (url.protocol ?? own.protocol ?? "https").lwr();
             string own_proto = (own.protocol ?? "https").lwr();
             int url_port = url.port ?? (url_proto == "http" ? 80 : 443);
@@ -417,12 +442,13 @@ public class GoogleCloudStorageFileTransferProvider inherits GoogleCloudStorageD
         return url.path;
     }
 
-    private hash<auto> putChunk(string session, binary chunk, string content_type, string range) {
+    private hash<auto> putChunk(string session, binary chunk, string content_type, string range,
+            *hash<auto> auth_hdr) {
         hash<auto> resp;
         try {
             resp = doGcsRawRequest("PUT", session, NOTHING, chunk, content_type, {
                 "Content-Range": range,
-            }, {"redirect_passthru": True});
+            } + auth_hdr, {"redirect_passthru": True});
         } catch (hash<ExceptionInfo> ex) {
             int status = ex.arg.typeCode() == NT_HASH ? ex.arg.status_code ?? 0 : 0;
             if (ex.err != "REST-RESPONSE-ERROR" || (status != ResumeIncompleteStatusCode

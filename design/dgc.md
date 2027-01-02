@@ -1394,7 +1394,8 @@ Failing to do this produces exactly the symptom that motivated this document: a 
 ### Pattern B for modules: `AbstractScannablePrivateData`
 
 A module's private data reports its values through the public API in `include/qore/AbstractPrivateData.h` and
-`include/qore/QoreObject.h`:
+`include/qore/QoreObject.h` (built-in `libqore` classes such as `LazySharedValue` and `LazySharedMap` also use this
+API directly instead of adding bespoke probes to `qore_object_private::scanMembers()`):
 
 - The private data class derives from `AbstractScannablePrivateData` and implements
   `scanValues(QorePrivateDataScanner&)`, which calls `QorePrivateDataScanner::scan()` for each value it holds (the

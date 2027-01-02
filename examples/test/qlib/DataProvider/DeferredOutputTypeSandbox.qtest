@@ -140,6 +140,7 @@ public class DeferredOutputTypeSandboxTest inherits QUnit::Test {
         addTestCase("a trusted governed reader of one action", \trustedGovernedActionTest());
         addTestCase("a sandboxed reader of every action", \sandboxedAllActionsTest());
         addTestCase("a sandboxed reader of the actions of an application", \sandboxedAppActionsTest());
+        addTestCase("a sandboxed reader that asks for no output types", \sandboxedUnresolvedTest());
         addTestCase("a sandboxed reader of an action whose output type fails", \sandboxedFailureTest());
         addTestCase("a sandboxed reader does not attempt a failed callback again", \sandboxedNoRetryTest());
         addTestCase("a sandboxed reader gets a callback that failed attempted again when its retry is due",
@@ -205,6 +206,25 @@ public class DeferredOutputTypeSandboxTest inherits QUnit::Test {
         Program tenant = getTenant(False);
         bool resolved = tenant.callFunction("app_actions_resolved", app);
         assertTrue(resolved, "the tenant gets the output type in the actions of the application");
+        assertPublishedByHost(app);
+    }
+
+    sandboxedUnresolvedTest() {
+        string app = registerFixture();
+        on_exit DataProviderActionCatalog::deregisterDynamicApp(app);
+
+        Program tenant = getTenant(False);
+        foreach string getter in (("getActions", "getActionsEx")) {
+            assertEq({"size": 1, "output_type": False, "get_output_type": True},
+                tenant.callFunction("unresolved", app, getter), getter + ": the type is marked as not built");
+        }
+        assertNothing(Calls::count{app + "/act"}, "the callback did not run");
+        # a type that another reader has built is given
+        DataProviderActionCatalog::getAppActionEx(app, "act");
+        foreach string getter in (("getActions", "getActionsEx")) {
+            assertEq({"size": 1, "output_type": True, "get_output_type": False},
+                tenant.callFunction("unresolved", app, getter), getter);
+        }
         assertPublishedByHost(app);
     }
 
@@ -1035,6 +1055,13 @@ public class DeferredOutputTypeSandboxTest inherits QUnit::Test {
             "bool sub app_actions_resolved(string app) {\n"
             "    list<hash<DataProviderActionInfo>> l = DataProviderActionCatalog::getActionsEx(app);\n"
             "    return l.size() == 1 && exists l[0].output_type;\n"
+            "}\n"
+            "hash<auto> sub unresolved(string app, string getter) {\n"
+            "    list<hash<DataProviderActionInfo>> l = getter == \"getActions\"\n"
+            "        ? DataProviderActionCatalog::getActions(app, True, False)\n"
+            "        : DataProviderActionCatalog::getActionsEx(app, False);\n"
+            "    return {\"size\": l.size(), \"output_type\": exists l[0].output_type,\n"
+            "        \"get_output_type\": exists l[0].get_output_type};\n"
             "}\n"
             "bool sub all_actions_unresolved(string app) {\n"
             "    list<hash<DataProviderActionInfo>> l = map $1, DataProviderActionCatalog::getAllActions(),\n"

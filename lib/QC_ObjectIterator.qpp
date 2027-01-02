@@ -49,7 +49,7 @@ extern QoreClass* QC_HASHITERATOR;
        }
        constructor() {
           attr1 = 1;
-          attr2 = now();
+          attr2 = 2026-01-02Z;
        }
     }
     Class1 o();
@@ -60,7 +60,7 @@ extern QoreClass* QC_HASHITERATOR;
     }
 
     iter: 1
-    iter: 2013-04-17 16:27:28 Wed +02:00 (CEST)
+    iter: 2026-01-02 00:00:00.000000 Fri +00:00 (UTC)
     @endcode
 
     @note

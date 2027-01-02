@@ -159,6 +159,10 @@ int sub param_field_entries(string path) {
 
 int before = param_field_entries("/v1/balance/history");
 printf("Stripe:\n%s\n", p.callFunction("stripe_builds"));
-# the shared caches of the schema hold the fields of every parameter, which the type builds of the actions made
+# the options of an action are built on first use (#10474): what the tenant builds stays with the tenant
 printf("the tenant's builds of Stripe actions filled the shared field caches of their parameters: %d entries\n",
     param_field_entries("/v1/balance/history") - before);
+# and with the build of trusted code, the shared caches of the schema hold two fields of each of the nine
+# parameters of the action
+StripeSchema::getActionSet().getOperationEx("list-balance-transactions").getRequestType();
+printf("the build of trusted code filled them: %d entries\n", param_field_entries("/v1/balance/history") - before);

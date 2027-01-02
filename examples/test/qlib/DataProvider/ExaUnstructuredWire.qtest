@@ -1,0 +1,212 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# test-platform: macos - loopback HTTP connections and TCP peer ownership
+# Copyright 2026 Qore Technologies, s.r.o. SPDX-License-Identifier: MIT
+
+%modern
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires ../../TestConnectionCount.qm
+%requires QUnit
+%requires Logger
+%requires DataProvider
+%requires HttpServerUtil
+%requires HttpServer
+%requires RestClientIo
+%requires RestSchemaActions
+%requires json
+%requires Mime
+%requires ExaDataProvider
+%requires UnstructuredDataProvider
+%exec-class ExaUnstructuredWire
+
+class ActionRecorder inherits AbstractHttpRequestHandler {
+    public {
+        list<hash<auto>> calls = ();
+        int status;
+        auto reply;
+    }
+
+    hash<HttpResponseInfo> handleRequest(hash<auto> cx, hash<auto> hdr, *data body) {
+        if (TestConnectionCount::foreignTcpRequest(cx)) {
+            return <HttpResponseInfo>{"code": 404};
+        }
+        string ct = hdr."content-type" ?? hdr."Content-Type" ?? "";
+        auto sent;
+        if (ct.startsWith("multipart/")) {
+            list<hash<FormDataMessageInfo>> parts = MultiPartFormDataMessage::parseMessageParts(ct, body);
+            sent = map ("name": $1.name, "filename": $1.filename, "value": binary($1.body)), parts;
+        } else if (body) {
+            sent = parse_json(body.toString());
+        }
+        calls += {"method": hdr.method, "path": cx.raw_path, "body": sent,
+            "beta": hdr."exa-beta" ?? hdr."Exa-Beta"};
+        return status == 204 ? makeResponse(204, NOTHING)
+            : makeResponse(status, make_json(reply), {"Content-Type": MimeTypeJson});
+    }
+}
+
+class ExaUnstructuredWire inherits QUnit::Test {
+    private {
+        ActionRecorder recorder();
+        RestClientIo::RestClientIo client;
+        const Id = "00000000-0000-4000-8000-000000000001";
+        const Stamp = "2026-01-02T03:04:05Z";
+    }
+
+    constructor() : Test("ExaUnstructuredWire", "1.0", \ARGV) {
+        HttpServer server(<HttpServerOptionInfo>{"logger": new Logger("http", LoggerLevel::getLevelError())});
+        on_exit server.stop();
+        server.setDefaultHandler("actions", recorder);
+        int port = server.addListener(<HttpListenerOptionInfo>{"node": "127.0.0.1", "service": 0}).port;
+        client = new RestClientIo::RestClientIo({"url": sprintf("http://127.0.0.1:%d", port), "http_version": "1.1"});
+        on_exit client.getConnectionManager().closeAll();
+        exa();
+        platform();
+        set_return_value(main());
+    }
+
+    private row(string name, string method, string path, hash<auto> input, auto reply,
+            auto body = NOTHING, int status = 200) {
+        if (path.startsWith("/batches")) {
+            input = input + {"Exa-Beta": "batches-2026-06-06"};
+        }
+        addTestCase(name == "run-workflow" && body ? "run-workflow uploads" : name, \exercise(), (name, method, path, input, reply, body, status));
+    }
+
+    private exercise(string name, string method, string path, hash<auto> input, auto reply, auto body, int status) {
+        RestSchemaActionSet actions = path.startsWith("/api/v1/") ? UnstructuredPlatformSchema::getActionSet()
+            : ExaSchema::getActionSet();
+        RestSchemaActionDataProvider dp(actions, actions.getOperationEx(name), client);
+        recorder.calls = ();
+        recorder.status = status;
+        recorder.reply = reply;
+        hash<auto> request = {"method": method, "path": path, "body": body, "beta": input."Exa-Beta"};
+        assertThrows("REQUEST-OPTION-ERROR", \dp.doRequest(), (input, {"unknown_option": True}));
+        assertEq((), recorder.calls);
+        auto answer = dp.doRequest(input);
+        assertEq((request,), recorder.calls);
+        assertEq(status == 204 ? NOTHING : parse_json(make_json(reply)), answer);
+        if (status != 204) {
+            assertTrue(exists dp.getResponseType());
+            auto expected = answer;
+            if (name == "list-notification-channels") {
+                expected.items[0].created_at = expected.items[0].updated_at = 2026-01-02T03:04:05Z;
+            } else if (answer.typeCode() == NT_HASH) {
+                foreach string field in (("createdAt", "completedAt", "created_at", "updated_at")) {
+                    if (answer{field} == Stamp) {
+                        expected{field} = 2026-01-02T03:04:05Z;
+                    }
+                }
+                if (answer.object == "agent_run") {
+                    expected.usage = {"agentComputeUnits": 0n, "searches": 0n, "emails": 0n, "phoneNumbers": 0n};
+                    expected.costDollars = {"total": 0n, "agentCompute": 0n, "search": 0n, "emails": 0n, "phoneNumbers": 0n};
+                }
+            }
+            assertEq(expected, dp.getResponseType().acceptsValue(answer));
+        }
+        recorder.status = 400;
+        recorder.reply = {"detail": "Invalid input"};
+        try {
+            dp.doRequest(input);
+            fail("expected an HTTP error");
+        } catch (hash<ExceptionInfo> ex) {
+            assertEq("REST-RESPONSE-ERROR", ex.err);
+            assertEq(400, ex.arg.status_code);
+            assertEq(recorder.reply, ex.arg.body);
+        }
+        assertEq((request, request), recorder.calls);
+    }
+
+    # exa-openapi.json
+    private exa() {
+        hash<auto> id = {"id": "run1"};
+        hash<auto> run = id + {"object": "agent_run", "status": "running", "createdAt": Stamp,
+            "completedAt": NULL, "stopReason": NULL, "request": NULL, "error": NULL,
+            "output": {"text": "", "structured": NULL, "grounding": ()},
+            "usage": {"agentComputeUnits": 0, "searches": 0, "emails": 0, "phoneNumbers": 0},
+            "costDollars": {"total": 0, "agentCompute": 0, "search": 0, "emails": 0, "phoneNumbers": 0}};
+        hash<auto> page = {"object": "list", "data": (), "hasMore": False, "nextCursor": NULL};
+        row("get-agent-run", "GET", "/agent/runs/run1", id, run);
+        row("list-agent-run-events", "GET", "/agent/runs/run1/events?limit=2", id + {"limit": 2}, page);
+        row("cancel-agent-run", "POST", "/agent/runs/run1/cancel", id,
+            run + {"status": "cancelled", "stopReason": "cancelled", "completedAt": Stamp});
+        row("delete-agent-run", "DELETE", "/agent/runs/run1", id, id + {"object": "agent_run.deleted", "deleted": True});
+
+        hash<auto> bid = {"id": "batch1"};
+        hash<auto> batch = bid + {"object": "batch", "status": "in_progress", "createdAt": Stamp,
+            "expiresAt": NULL, "endedAt": NULL, "resultsUrl": NULL, "metadata": NULL,
+            "requestCounts": {"total": 1, "completed": 0, "failed": 0}};
+        hash<auto> create = {"requests": ({"customId": "one", "method": "POST", "url": "/search",
+            "body": {"query": "rain"}},)};
+        row("create-batch", "POST", "/batches", create, batch, create);
+        row("list-batches", "GET", "/batches?limit=2", {"limit": 2}, page);
+        row("get-batch", "GET", "/batches/batch1", bid, batch);
+        row("cancel-batch", "POST", "/batches/batch1/cancel", bid, batch + {"status": "cancelling"});
+        row("delete-batch", "DELETE", "/batches/batch1", bid, bid + {"object": "batch.deleted", "deleted": True});
+
+        hash<auto> pause = {"action": "pause", "filter": {"name": "sample"}, "dry_run": True};
+        row("batch-monitors", "POST", "/monitors/batch", pause,
+            {"action": "pause", "affected": 1, "ids": ("m1",), "dry_run": True, "has_more": False}, pause);
+        row("trigger-monitor", "POST", "/monitors/m1/trigger", {"id": "m1"}, {"triggered": True});
+        row("list-monitor-runs", "GET", "/monitors/m1/runs?limit=2", {"id": "m1", "limit": 2},
+            {"data": (), "hasMore": False});
+    }
+
+    # unstructured-platform-openapi.json
+    private platform() {
+        string base = "/api/v1/";
+        string wf = base + "workflows/" + Id;
+        string jobs = base + "jobs/" + Id;
+        hash<auto> workflow = {"workflow_id": Id};
+        hash<auto> job = {"job_id": Id};
+        hash<auto> info = workflow + {"id": Id, "workflow_name": "sample", "status": "SCHEDULED", "created_at": Stamp};
+        row("get-workflow", "GET", wf, workflow, {"id": Id, "name": "sample", "sources": (), "destinations": (),
+            "workflow_nodes": (), "status": "active", "created_at": Stamp});
+        row("run-workflow", "POST", wf + "/run", workflow, info, NOTHING, 202);
+        row("run-workflow", "POST", wf + "/run", workflow + {"input_files": ("file1", <00ff01>,
+            {"name": "sample.pdf", "content": <2500fe>, "mime_type": "application/pdf"})}, info, (
+                {"name": "input_files", "filename": "input_files", "value": binary("file1")},
+                {"name": "input_files", "filename": "input_files", "value": <00ff01>},
+                {"name": "input_files", "filename": "sample.pdf", "value": <2500fe>},
+            ), 202);
+        row("get-job", "GET", jobs, job, info);
+        row("get-job-details", "GET", jobs + "/details", job, {"id": Id, "processing_status": "SUCCESS", "node_stats": ()});
+        row("download-job-output", "GET", jobs + "/download?file_id=file1", job + {"file_id": "file1"},
+            ({"type": "Title", "text": "Report"},));
+        row("cancel-job", "POST", jobs + "/cancel", job, {});
+
+        foreach string kind in (("source", "destination")) {
+            string path = base + kind + "s/" + Id;
+            hash<auto> key = {(kind + "_id"): Id};
+            hash<auto> config = {"config": {"remote_url": "s3://example-bucket/docs", "anonymous": True}};
+            hash<auto> connector = config + {"id": Id, "name": "sample", "type": "s3", "created_at": Stamp};
+            if (kind == "destination") {
+                row("get-destination", "GET", path, key, connector);
+            }
+            row("update-" + kind, "PUT", path, key + config, connector, config);
+            hash<auto> check = {"id": Id, "created_at": Stamp, "status": "SCHEDULED"};
+            row("check-" + kind, "POST", path + "/connection-check", key, check, NOTHING, 202);
+            row("get-" + kind + "-check", "GET", path + "/connection-check", key, check + {"status": "SUCCESS"});
+        }
+
+        string channels = base + "notifications/channels";
+        string channel = channels + "/" + Id;
+        hash<auto> cid = {"channel_id": Id};
+        hash<auto> email = {"recipient_email": "reader@example.invalid"};
+        hash<auto> create = {"channel_type": "email", "email_config": email, "event_types": ("job.completed",)};
+        hash<auto> item = create + {"id": Id, "enabled": True, "created_at": Stamp, "updated_at": Stamp,
+            "email_config": email + {"provider": "ses"}};
+        row("list-notification-channels", "GET", channels + "?channel_type=email", {"channel_type": "email"},
+            {"items": (item,)});
+        row("get-notification-channel", "GET", channel, cid, item);
+        row("create-notification-channel", "POST", channels, {"body": create}, item, create, 201);
+        row("update-notification-channel", "PATCH", channel, cid + {"enabled": False}, item + {"enabled": False},
+            {"enabled": False});
+        row("delete-notification-channel", "DELETE", channel, cid, NOTHING, NOTHING, 204);
+        row("verify-notification-channel", "POST", channel + "/verify", cid + {"code": "012345"}, NOTHING,
+            {"code": "012345"}, 204);
+        row("list-templates", "GET", base + "templates/", {}, ());
+        row("get-template", "GET", base + "templates/" + Id, {"template_id": Id},
+            {"id": Id, "name": "sample", "version": "1", "last_updated": Stamp, "description": "Sample", "nodes": ()});
+    }
+}

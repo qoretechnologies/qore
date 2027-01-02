@@ -99,6 +99,7 @@ bool poll_operation_holds_socket_only(const std::type_info& t) {
         &typeid(SocketReadHttpChunkedBodyPollOperation),
         // the operation that it runs is one of the receive operations here, created by it for its own socket
         &typeid(SocketReadHttpBodyPollOperation),
+        &typeid(QoreSocketReadHttpBodyPollOperation),
         // the response, as a string or binary data, and the next request header received, as a hash of strings
         &typeid(SocketSendAndReadHeaderPollOperation),
         // only numbers, names and flags

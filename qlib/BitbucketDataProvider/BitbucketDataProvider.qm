@@ -30,7 +30,7 @@
 
 %requires Mime >= 1.3
 %requires(reexport) DataProvider >= 3.76
-%requires(reexport) RestSchemaActions >= 1.1
+%requires(reexport) RestSchemaActions >= 1.21
 %requires BitbucketRestClient
 %requires RestClientIo >= 1.43
 
@@ -40,7 +40,7 @@
 module BitbucketDataProvider {
     # the module registers process-wide functionality (data provider factories, types, apps or callbacks)
     domains = "PROCESS_CONTROL";
-    version = "1.6";
+    version = "1.7";
     desc = "user module providing a data provider API for Bitbucket Cloud";
     author = "Qore Technologies <info@qoretechnologies.com>";
     url = "https://qore.org";
@@ -288,6 +288,9 @@ printf("%d merged pull requests\n", all.size());
     @endcode
 
     @section bitbucketdataproviderrelnotes Release Notes
+
+    @subsection bitbucketdataproviderv1_7 BitbucketDataProvider v1.7
+    - options and response types of actions are built when they are first used
 
     @subsection bitbucketdataproviderv1_6 BitbucketDataProvider v1.6
     - a running event source takes over a changed connection with

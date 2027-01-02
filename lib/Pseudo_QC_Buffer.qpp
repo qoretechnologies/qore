@@ -237,7 +237,7 @@ bool <buffer>::hostStorage() [const;flags=CONSTANT] {
 
     @par Example:
     @code{.py}
-hash<auto> info = values.deviceInfo();
+*hash<auto> info = values.deviceInfo();
 if (info) {
     printf("buffer is on %s device %d\n", info.kind, info.device_id);
 }
@@ -344,8 +344,8 @@ auto <buffer>::view(int start, int count) [flags=RET_VALUE_ONLY,NAMED_ARGS] {
 /**
     Counts the bytes that the values of a \c buffer<string> take as they are stored (in UTF-8), for example to limit the
     size of a block of records.  Elements that are @ref nothing count as 0, and so does every element of a buffer with
-    a fixed width per element (numbers, booleans and decimals).  The offsets, keys and other parts of the storage are
-    not counted.
+    a fixed width per element (numbers, booleans and decimals).  The lengths, positions and other parts of the
+    storage are not counted.
 
     The values are not read, copied or converted, and device storage is not materialized.
 

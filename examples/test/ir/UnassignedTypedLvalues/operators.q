@@ -8,6 +8,7 @@
 %modern
 # the unassigned values are deliberate: their run-time handling is tested
 %no-strict-parse-errors
+%disable-warning unassigned-variable
 
 any sub f0() { int x; return x / 2; }
 any sub f1() { int x; return x % 2; }

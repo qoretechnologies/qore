@@ -46,6 +46,33 @@ public class TableauDownloadDatasourceRequestDataType inherits HashDataType {
     }
 }
 
+#! The file name is untrusted metadata supplied by the server, never a local path
+public class TableauDownloadDatasourceResponseDataType inherits HashDataType {
+    constructor() {
+        addQoreFields({
+            "data": {
+                "type": BinaryType,
+                "display_name": "File data",
+                "short_desc": "Binary datasource content",
+                "desc": "The downloaded Tableau datasource file, up to 64 MiB",
+                "required": True,
+            },
+            "filename": {
+                "type": StringOrNothingType,
+                "display_name": "File name",
+                "short_desc": "Name supplied by Tableau",
+                "desc": "Untrusted file name from Content-Disposition, not a local path",
+            },
+            "content_type": {
+                "type": StringOrNothingType,
+                "display_name": "Content type",
+                "short_desc": "Response media type",
+                "desc": "The Content-Type sent by Tableau",
+            },
+        });
+    }
+}
+
 #! Tableau download datasource action data provider
 public class TableauDownloadDatasourceDataProvider inherits TableauDataProviderBase {
     public {
@@ -60,7 +87,7 @@ public class TableauDownloadDatasourceDataProvider inherits TableauDataProviderB
         const ConstructorOptions = BaseConstructorOptions;
 
         #! Response type for action registration
-        const ResponseType = AbstractDataProviderTypeMap."hash";
+        static TableauDownloadDatasourceResponseDataType ResponseType();
     }
 
     constructor(TableauRestClient::TableauRestClientIo rest) : TableauDataProviderBase(rest) {
@@ -83,7 +110,28 @@ public class TableauDownloadDatasourceDataProvider inherits TableauDataProviderB
     }
 
     private auto doRequestImpl(auto req, *hash<auto> request_options) {
-        return doGet("datasources/" + req.datasource_id + "/content");
+        if (!trim(req.datasource_id).val() || req.datasource_id == "." || req.datasource_id == "..") {
+            throw "INVALID-REQUEST", "Specify a datasource ID";
+        }
+        hash<auto> response = doRestRequest("GET", "datasources/" + encode_url(req.datasource_id, True)
+            + "/content", NOTHING, True);
+        # Raw mode also returns bytes for a login page or an error document sent with HTTP 200.
+        string content_type = response.headers."content-type" ?? "";
+        if (response.status_code != 200 || response.body.typeCode() != NT_BINARY
+                || content_type =~ /^\s*(?:text\/html|application\/(?:[^;\s]+\+)?json)\s*(?:;|$)/i) {
+            throw "TABLEAU-API-ERROR", "Expected a binary datasource download";
+        }
+        hash<auto> result = {} + {"data": response.body};
+        if (content_type) {
+            result.content_type = content_type;
+        }
+        string disposition = response.headers."content-disposition" ?? "";
+        *string filename = (disposition =~ x/(?:^|;)\s*filename\s*=\s*"([^"]+)"/i)[0]
+            ?? (disposition =~ x/(?:^|;)\s*filename\s*=\s*([^";\s]+)/i)[0];
+        if (filename) {
+            result.filename = filename;
+        }
+        return result;
     }
 
     private hash<DataProviderInfo> getStaticInfoImpl() {

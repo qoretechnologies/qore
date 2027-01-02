@@ -75,6 +75,7 @@
 #include "qore/intern/VarRefNode.h"
 #include "qore/intern/QC_Breakpoint.h"
 #include "qore/intern/ModuleInfo.h"
+#include "qore/intern/QoreDir.h"
 #include "qore/intern/QoreSerializable.h"
 #include "qore/intern/QoreJIT.h"
 #include "qore/intern/QoreForkHandlers.h"
@@ -229,6 +230,7 @@ static const char* qore_warnings_l[] = {
     "ambiguous-overload",
     "non-exhaustive-switch",
     "language-traps",
+    "unassigned-variable",
 };
 #define NUM_WARNINGS (sizeof(qore_warnings_l)/sizeof(const char* ))
 
@@ -1454,6 +1456,13 @@ qore_program_private::qore_program_private(QoreProgram* n_pgm, const QoreParseOp
                 addCreatorSandbox(*creator_sm, *creator_policy);
             }
         }
+        // what the Program's code makes that stays in the process counts for the untrusted code that makes the
+        // Program, also through other code that it calls; not for the code that loads a library module, whose Program
+        // serves the whole process
+        if (const QoreProgram* creator = qore_innermost_untrusted_program(false)) {
+            qore_add_program_type_accounts(creator, creator_type_accounts);
+        }
+        own_type_account = std::make_shared<QoreTypeAccount>();
         // the namespaces refer to the Program (qore_root_ns_private::pgm, which the declarations in them read): they
         // hold a dependency reference, so that the Program stays allocated until del() has destroyed them, also when
         // its last reference is released without clearing it (QoreProgram::deref() without an exception sink;
@@ -2254,8 +2263,226 @@ unsigned qore_render_parse_diagnostic_frames(QoreProgram& pgm, const char* sourc
 }
 
 unsigned qore_program_private::renderParseDiagnosticFrames(const char* source_text, FILE* os) const {
-    return qore_render_diagnostic_frames(diagnostics, [source_text] (const QoreDiagnostic&) { return source_text; },
-        os);
+    std::unordered_map<std::string, std::string> file_cache;
+    return qore_render_diagnostic_frames(diagnostics,
+        [source_text, &file_cache] (const QoreDiagnostic& d) -> const char* {
+        if (!d.file.empty()) {
+            auto it = file_cache.find(d.file);
+            if (it != file_cache.end()) {
+                return it->second.empty() ? source_text : it->second.c_str();
+            }
+            if (FILE* f = fopen(d.file.c_str(), "r")) {
+                std::string txt;
+                char buf[4096];
+                size_t n;
+                while ((n = fread(buf, 1, sizeof(buf), f)) > 0) {
+                    txt.append(buf, n);
+                }
+                fclose(f);
+                auto res = file_cache.emplace(d.file, std::move(txt));
+                return res.first->second.c_str();
+            }
+            file_cache.emplace(d.file, std::string());
+        }
+        return source_text;
+    }, os);
+}
+
+static bool qore_is_ident_start(char c) {
+    return (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || c == '_';
+}
+
+static bool qore_is_ident_char(char c) {
+    return qore_is_ident_start(c) || (c >= '0' && c <= '9');
+}
+
+static void qore_skip_ws_and_comments(const std::string& src, size_t& i) {
+    const size_t n = src.size();
+    while (i < n) {
+        char c = src[i];
+        if (c == ' ' || c == '\t' || c == '\r' || c == '\n') {
+            ++i;
+        } else if (c == '#') {
+            while (i < n && src[i] != '\n') {
+                ++i;
+            }
+        } else if (c == '/' && i + 1 < n && src[i + 1] == '*') {
+            i += 2;
+            while (i + 1 < n && !(src[i] == '*' && src[i + 1] == '/')) {
+                ++i;
+            }
+            i = (i + 1 < n) ? i + 2 : n;
+        } else {
+            break;
+        }
+    }
+}
+
+bool qore_detect_module_file_name(const char* path, std::string& mod_name) {
+    if (!path) {
+        return false;
+    }
+    const size_t plen = strlen(path);
+    if (plen <= 3 || strcmp(path + plen - 3, ".qm") != 0) {
+        return false;
+    }
+    FILE* f = fopen(path, "r");
+    if (!f) {
+        return false;
+    }
+    std::string src;
+    char buf[4096];
+    size_t r;
+    while ((r = fread(buf, 1, sizeof(buf), f)) > 0) {
+        src.append(buf, r);
+    }
+    fclose(f);
+
+    const size_t n = src.size();
+    size_t i = 0;
+    int brace_depth = 0;
+    while (i < n) {
+        char c = src[i];
+        if (c == '#') {
+            while (i < n && src[i] != '\n') {
+                ++i;
+            }
+            continue;
+        }
+        if (c == '/' && i + 1 < n && src[i + 1] == '*') {
+            i += 2;
+            while (i + 1 < n && !(src[i] == '*' && src[i + 1] == '/')) {
+                ++i;
+            }
+            i = (i + 1 < n) ? i + 2 : n;
+            continue;
+        }
+        if (c == '"' || c == '\'') {
+            char q = c;
+            ++i;
+            while (i < n && src[i] != q) {
+                if (src[i] == '\\' && i + 1 < n) {
+                    i += 2;
+                } else {
+                    ++i;
+                }
+            }
+            if (i < n) {
+                ++i;
+            }
+            continue;
+        }
+        if (c == '{') {
+            ++brace_depth;
+            ++i;
+            continue;
+        }
+        if (c == '}') {
+            if (brace_depth > 0) {
+                --brace_depth;
+            }
+            ++i;
+            continue;
+        }
+        if (brace_depth == 0 && c == 'm' && i + 6 < n && memcmp(src.data() + i, "module", 6) == 0
+                && (i == 0 || !qore_is_ident_char(src[i - 1]))
+                && (src[i + 6] == ' ' || src[i + 6] == '\t' || src[i + 6] == '\r' || src[i + 6] == '\n')) {
+            size_t j = i + 6;
+            qore_skip_ws_and_comments(src, j);
+            if (j < n && qore_is_ident_start(src[j])) {
+                size_t name_start = j;
+                while (j < n && qore_is_ident_char(src[j])) {
+                    ++j;
+                }
+                std::string candidate(src, name_start, j - name_start);
+                qore_skip_ws_and_comments(src, j);
+                if (j < n && src[j] == '{') {
+                    mod_name = std::move(candidate);
+                    return true;
+                }
+            }
+            i += 6;
+            continue;
+        }
+        ++i;
+    }
+    return false;
+}
+
+void qore_parse_module_file_for_diagnostics(QoreProgram& pgm, const char* path, const char* mod_name,
+        ExceptionSink* xsink, ExceptionSink* wsink, int warning_mask) {
+    assert(path);
+    assert(mod_name);
+    assert(xsink);
+
+    pgm.setScriptPath(path);
+    if (qore_program_private::get(pgm)->applyModernSourceDefault(path, xsink)) {
+        return;
+    }
+
+    std::string main_source = QoreDir::get_file_content(path);
+    if (main_source.empty()) {
+        // verify the file is readable (empty file is fine; unreadable file raises an error)
+        FILE* f = fopen(path, "r");
+        if (!f) {
+            xsink->raiseErrnoException("PARSE-ERROR", errno, "cannot open '%s'", path);
+            return;
+        }
+        fclose(f);
+    }
+
+    // Parse inside QoreUserModuleDefContextHelper without registering or running init
+    {
+        QoreUserModuleDefContextHelper mod_ctx(mod_name, path, &pgm, *xsink, QMRL_LOCK);
+        if (*xsink) {
+            return;
+        }
+
+        pgm.setWarningMask(warning_mask);
+        qore_program_private::get(pgm)->parsePending(main_source, path, xsink, wsink, warning_mask);
+        int commit_warn_mask = qore_program_private::getModuleFileWarningMask(&pgm);
+
+        // If this is a separated module (ParentDir/ParentDir.qm), also parse sibling .qc/.ql files
+        if (!*xsink) {
+            std::string path_str(path);
+            size_t slash = path_str.find_last_of("/\\");
+            if (slash != std::string::npos) {
+                std::string dir_str = path_str.substr(0, slash);
+                std::string file_base = path_str.substr(slash + 1);
+                if (file_base.size() > 3 && file_base.compare(file_base.size() - 3, 3, ".qm") == 0) {
+                    std::string stem = file_base.substr(0, file_base.size() - 3);
+                    size_t parent_slash = dir_str.find_last_of("/\\");
+                    std::string dir_name = (parent_slash == std::string::npos)
+                        ? dir_str : dir_str.substr(parent_slash + 1);
+                    if (dir_name == stem) {
+                        QoreDir moduleDir(xsink, QCS_DEFAULT, dir_str.c_str());
+                        if (!*xsink) {
+                            ReferenceHolder<QoreListNode> fileList(moduleDir.listModuleSources(xsink), xsink);
+                            if (!*xsink && fileList && fileList->size() > 0) {
+                                int file_warn_mask = commit_warn_mask;
+                                for (size_t i = 0; i < fileList->size(); ++i) {
+                                    QoreStringValueHelper fname(fileList->retrieveEntry(i));
+                                    std::string fpath = dir_str + QORE_DIR_SEP_STR + fname->c_str();
+                                    std::string fcode = QoreDir::get_file_content(fpath);
+                                    qore_program_private::get(pgm)->parsePending(fcode, fpath.c_str(), xsink, wsink,
+                                        file_warn_mask);
+                                    if (*xsink) {
+                                        break;
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        if (!*xsink) {
+            pgm.parseCommit(xsink, wsink, commit_warn_mask);
+        }
+
+        mod_ctx.close();
+    }
 }
 
 unsigned qore_render_diagnostic_frames(const std::vector<QoreDiagnostic>& diags,
@@ -2317,6 +2544,18 @@ const QoreProgramLocation* qore_program_private_base::getLocationIntern(const Qo
         return rv;
     }
     return *i;
+}
+
+void qore_program_private_base::limitExpressionIndex() noexcept {
+    // the entries are freed after the locks are released: other Programs share the stripe lock, and fork() takes it
+    str_set_t old_strings;
+    loc_set_t old_locations;
+    std::lock_guard<std::recursive_mutex> lock(runtime_metadata_lock);
+    std::lock_guard<std::mutex> rl(threadContainerLock());
+    if (str_set.size() > MaxExpressionIndexEntries || loc_set.size() > MaxExpressionIndexEntries) {
+        str_set.swap(old_strings);
+        loc_set.swap(old_locations);
+    }
 }
 
 const QoreProgramLocation* qore_program_private_base::getLocation(int sline, int eline) {
@@ -3738,8 +3977,8 @@ void qore_program_private::internParseRollback(ExceptionSink* xsink) {
     // other symbols inherited from its parent when it was created, which a new parse must still find
     {
         // the declarations that the rollback removes name each other's types without references: they are destroyed
-        // together, as a deleted Program's are, and the tombstones of those that derived types name are made while
-        // all of them are alive (issue #6419)
+        // together, as a deleted Program's are; the tombstones of those that do not make the types built on them mortal
+        // are made while all of them are alive (issue #6419)
         std::vector<QoreTypeOwner*> owners;
         qore_root_ns_private::get(*RootNS)->getRollbackTypeOwners(owners);
         QoreTypeOwnerBatch type_owner_batch(owners);
@@ -4799,6 +5038,7 @@ int qore_program_private::internParseCommit(bool standard_parse) {
             // the missing return checks of the code wait until all of the code is initialized, as they analyze the
             // code that it calls (issue #5940)
             QoreMissingReturnCheckHelper mrch(missing_return_checks);
+            ThreadTopLevelVarCheckHelper ttlh(*this);
 
             // code that runs from here on cannot parse in the Program; see commit_initializing
             struct CommitInitializingHelper {
@@ -4819,6 +5059,7 @@ int qore_program_private::internParseCommit(bool standard_parse) {
 
             if (!parseSink->isEvent()) {
                 missing_return_checks.run(pgm);
+                runThreadTopLevelVarChecks();
             }
 
             printd(5, "QoreProgram::internParseCommit() this: %p RootNS: %p\n", pgm, RootNS);
@@ -4956,7 +5197,8 @@ int qore_program_private::internParseCommit(bool standard_parse) {
         // str_set and loc_set are kept: they find the strings and locations that the Program holds, so that the next
         // expression uses those that are there already and does not add its own for the same label and positions
         // (qore#10015).  What they refer to is deleted only by a rollback of code and with the Program, and both clear
-        // them first; the next commit of code clears them as well
+        // them first; the next commit of code clears them as well, and so does the end of an expression that leaves
+        // them too large (see limitExpressionIndex())
         rc = 0;
     }
 
@@ -11740,4 +11982,142 @@ QoreListNode* qore_program_check_values(AbstractPrivateData* pd) {
         }
     }
     return rv.release();
+}
+
+void qore_program_private::recordBackgroundThreadStart(QoreProgram* pgm, QoreValue exp,
+        const QoreProgramLocation* loc) {
+    if (!pgm || !loc) {
+        return;
+    }
+    qore_program_private* pp = qore_program_private::get(*pgm);
+    if (!(qore_program_private::getParseWarningMask(*pgm) & QP_WARN_UNASSIGNED_VARIABLE)) {
+        return;
+    }
+    if (exp.getType() != NT_FUNCTION_CALL) {
+        return;
+    }
+    const FunctionCallNode* fcn = exp.get<const FunctionCallNode>();
+    const QoreFunction* func = fcn ? fcn->getFunction() : nullptr;
+    if (!func) {
+        return;
+    }
+    pp->thread_start_checks.push_back({func, fcn->getVariant(), 0, false, loc, "background"});
+}
+
+void qore_program_private::recordCallableThreadStart(QoreProgram* pgm, QoreValue arg0, size_t call_arg_count,
+        const QoreProgramLocation* loc, const char* spawn_kind) {
+    if (!pgm || !loc || !arg0.hasNode()) {
+        return;
+    }
+    qore_program_private* pp = qore_program_private::get(*pgm);
+    if (!(qore_program_private::getParseWarningMask(*pgm) & QP_WARN_UNASSIGNED_VARIABLE)) {
+        return;
+    }
+    const ResolvedCallReferenceNode* rcr = dynamic_cast<const ResolvedCallReferenceNode*>(arg0.getInternalNode());
+    const QoreFunction* func = rcr ? rcr->getFunction() : nullptr;
+    if (!func) {
+        return;
+    }
+    pp->thread_start_checks.push_back({func, nullptr, call_arg_count, true, loc, spawn_kind});
+}
+
+void qore_program_private::runThreadTopLevelVarChecks() {
+    if (thread_start_checks.empty() || top_level_thread_reads.empty()
+            || !(pwo.getWarnMask() & QP_WARN_UNASSIGNED_VARIABLE)) {
+        return;
+    }
+
+    struct WarnKey {
+        const UserVariantBase* uvb;
+        const LocalVar* lvar;
+        const QoreProgramLocation* loc;
+        bool operator==(const WarnKey& o) const {
+            return uvb == o.uvb && lvar == o.lvar && loc == o.loc;
+        }
+    };
+    struct WarnKeyHash {
+        size_t operator()(const WarnKey& k) const {
+            size_t h = std::hash<const void*>()(k.uvb);
+            h ^= std::hash<const void*>()(k.lvar) + 0x9e3779b9 + (h << 6) + (h >> 2);
+            h ^= std::hash<const void*>()(k.loc) + 0x9e3779b9 + (h << 6) + (h >> 2);
+            return h;
+        }
+    };
+    std::unordered_set<WarnKey, WarnKeyHash> emitted;
+
+    for (const ThreadStartCheck& check : thread_start_checks) {
+        if (!check.func) {
+            continue;
+        }
+        const UserVariantBase* target_uvb = nullptr;
+        if (check.variant) {
+            target_uvb = check.variant->getUserVariantBase();
+        } else {
+            size_t matches = 0;
+            for (const AbstractQoreFunctionVariant* v : check.func->getVariantList()) {
+                const UserVariantBase* uv = v->getUserVariantBase();
+                if (!uv) {
+                    continue;
+                }
+                if (check.has_arg_count) {
+                    const AbstractFunctionSignature* sig = v->getSignature();
+                    if (sig) {
+                        size_t max_args = sig->numParams();
+                        size_t min_args = 0;
+                        for (size_t i = 0; i < max_args; ++i) {
+                            if (!sig->hasDefaultArg(i)) {
+                                ++min_args;
+                            }
+                        }
+                        if (check.call_arg_count < min_args
+                                || (check.call_arg_count > max_args && !(v->getFlags() & QCF_USES_EXTRA_ARGS))) {
+                            continue;
+                        }
+                    }
+                }
+                target_uvb = uv;
+                ++matches;
+                if (matches > 1) {
+                    target_uvb = nullptr;
+                    break;
+                }
+            }
+        }
+        if (!target_uvb) {
+            continue;
+        }
+        auto it = top_level_thread_reads.find(target_uvb);
+        if (it == top_level_thread_reads.end()) {
+            continue;
+        }
+        const char* fn_name = check.func->getName();
+        for (const TopLevelThreadRead& r : it->second) {
+            if (!r.lvar || !r.loc) {
+                continue;
+            }
+            if (!emitted.insert({target_uvb, r.lvar, r.loc}).second) {
+                continue;
+            }
+            const char* var_name = r.lvar->getName();
+            QoreStringMaker hint("declare top-level variable '%s' with 'our' to share it across threads, or pass "
+                "it as an argument to '%s()'", var_name, fn_name);
+            QoreDiagnosticMetadata metadata("UNSHARED-TOP-LEVEL-VAR-IN-THREAD", hint.c_str());
+            metadata.addFact("variable", var_name);
+            metadata.addFact("function", fn_name);
+            metadata.addFact("spawnKind", check.spawn_kind);
+            metadata.addFact("topLevelLocal", "true");
+            metadata.addSuggestion(QoreStringMaker("declare '%s' with 'our'", var_name).c_str());
+            metadata.addSuggestion(QoreStringMaker("pass '%s' as an argument to '%s()'", var_name, fn_name).c_str());
+            if (check.loc) {
+                metadata.addRelatedLocation("threadStart", *check.loc,
+                    "function started in another thread here");
+            }
+            QoreStringNode* desc = new QoreStringNodeMaker("function '%s()' started directly in another thread via "
+                "'%s' reads top-level local variable '%s' declared without 'our' before assigning it; in another "
+                "thread, non-'our' top-level variables have no value until assigned in that thread",
+                fn_name, check.spawn_kind, var_name);
+            qore_program_private::makeParseWarning(pgm, *r.loc, QP_WARN_UNASSIGNED_VARIABLE, "UNASSIGNED-VARIABLE",
+                desc, metadata);
+        }
+    }
 }

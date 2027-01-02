@@ -40,7 +40,7 @@ module TableauDataProvider {
     # the module registers process-wide functionality (data provider factories, types, apps or callbacks), and finishes
     # its work for an event or a webhook also in a thread that is cancelled
     domains = "PROCESS_CONTROL,THREAD_CONTROL";
-    version = "1.10";
+    version = "1.11";
     desc = "User module providing a data provider API for Tableau analytics and content management";
     author = "Qore Technologies <info@qoretechnologies.com>";
     url = "https://qore.org";
@@ -162,7 +162,7 @@ module TableauDataProvider {
             "groups": "Datasources",
             "display_name": "Download a datasource",
             "short_desc": "Download a datasource file",
-            "desc": "Download the datasource file content from Tableau",
+            "desc": "Download up to 64 MiB of binary datasource content with available file metadata",
             "action_code": DPAT_API,
             "mutates_state": False,
             "options": DataProviderActionCatalog::getActionOptionFromFields(
@@ -637,6 +637,10 @@ module TableauDataProvider {
     All the public symbols in the module are defined in the TableauDataProvider namespace.
 
     @section tableaudataproviderrelnotes Release Notes
+
+    @subsection tableaudataproviderv1_11 TableauDataProvider v1.11
+    - Download a datasource as binary data with its file name and content type when supplied.
+      The response is limited to 64 MiB or the lower positive client response body limit.
 
     @subsection tableaudataproviderv1_10 TableauDataProvider v1.10
     - a running event source takes over a changed connection with

@@ -23,6 +23,8 @@ class CompiledFoldComparisonsTest inherits QUnit::Test {
 
         const Script = '
 %modern
+# variables without a value are read on purpose
+%disable-warning unassigned-variable
 
 hashdecl UnsetH {
     int x;

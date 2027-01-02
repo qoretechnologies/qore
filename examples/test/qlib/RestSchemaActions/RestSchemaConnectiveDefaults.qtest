@@ -1,0 +1,98 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+
+/** RestSchemaConnectiveDefaults.qtest Copyright 2026 Qore Technologies, s.r.o.
+
+    Permission is hereby granted, free of charge, to any person obtaining a
+    copy of this software and associated documentation files (the "Software"),
+    to deal in the Software without restriction, including without limitation
+    the rights to use, copy, modify, merge, publish, distribute, sublicense,
+    and/or sell copies of the Software, and to permit persons to whom the
+    Software is furnished to do so, subject to the following conditions:
+
+    The above copyright notice and this permission notice shall be included in
+    all copies or substantial portions of the Software.
+
+    THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+    IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+    FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+    AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+    LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING
+    FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
+    DEALINGS IN THE SOFTWARE.
+*/
+
+%modern
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+%requires DataProvider
+%requires RestSchemaActions
+%exec-class RestSchemaConnectiveDefaultsTest
+
+class RestSchemaConnectiveDefaultsTest inherits QUnit::Test {
+    constructor() : Test("RestSchemaConnectiveDefaultsTest", "1.0") {
+        addTestCase("omitted or_op and not_op use defaults", \testOmittedDefaults());
+        addTestCase("explicit NOTHING disables or_op and not_op", \testExplicitNothing());
+        set_return_value(main());
+    }
+
+    private hash<RestSchemaRecordTableInfo> makeTable(hash<RestSchemaQuerySyntaxInfo> syn) {
+        return <RestSchemaRecordTableInfo>{
+            "name": "items",
+            "display_name": "Items",
+            "short_desc": "Item records",
+            "list_action": "list_items",
+            "records_path": ("items",),
+            "id_field": "id",
+            "paging": <RestSchemaRecordPagingInfo>{"mode": RSRP_NONE},
+            "query": <RestSchemaRecordQueryInfo>{
+                "option": "filter",
+                "syntax": syn,
+            },
+        };
+    }
+
+    private testOmittedDefaults() {
+        hash<RestSchemaQuerySyntaxInfo> syn = <RestSchemaQuerySyntaxInfo>{
+            "name": "default-connectives",
+            "binary_ops": {DP_SEARCH_OP_EQ: "=="},
+        };
+        assertEq("OR", syn.or_op);
+        assertEq("NOT", syn.not_op);
+
+        RestSchemaRecordFilter filter(makeTable(syn));
+        hash<DataProviderExpression> eq_a = <DataProviderExpression>{
+            "exp": DP_SEARCH_OP_EQ,
+            "args": (<DataProviderFieldReference>{"field": "a"}, 1),
+        };
+        hash<DataProviderExpression> eq_b = <DataProviderExpression>{
+            "exp": DP_SEARCH_OP_EQ,
+            "args": (<DataProviderFieldReference>{"field": "b"}, 2),
+        };
+        assertTrue(filter.canRender(<DataProviderExpression>{"exp": DP_OP_OR, "args": (eq_a, eq_b)}));
+        assertTrue(filter.canRender(<DataProviderExpression>{"exp": DP_SEARCH_OP_NOT, "args": (eq_a,)}));
+    }
+
+    private testExplicitNothing() {
+        hash<RestSchemaQuerySyntaxInfo> syn = <RestSchemaQuerySyntaxInfo>{
+            "name": "no-or-not",
+            "binary_ops": {DP_SEARCH_OP_EQ: "=="},
+            "or_op": NOTHING,
+            "not_op": NOTHING,
+        };
+        assertNothing(syn.or_op);
+        assertNothing(syn.not_op);
+
+        RestSchemaRecordFilter filter(makeTable(syn));
+        hash<DataProviderExpression> eq_a = <DataProviderExpression>{
+            "exp": DP_SEARCH_OP_EQ,
+            "args": (<DataProviderFieldReference>{"field": "a"}, 1),
+        };
+        hash<DataProviderExpression> eq_b = <DataProviderExpression>{
+            "exp": DP_SEARCH_OP_EQ,
+            "args": (<DataProviderFieldReference>{"field": "b"}, 2),
+        };
+        assertFalse(filter.canRender(<DataProviderExpression>{"exp": DP_OP_OR, "args": (eq_a, eq_b)}));
+        assertFalse(filter.canRender(<DataProviderExpression>{"exp": DP_SEARCH_OP_NOT, "args": (eq_a,)}));
+    }
+}

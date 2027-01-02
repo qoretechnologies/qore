@@ -73,6 +73,24 @@ extern QoreClass* QC_ABSTRACTDATASOURCE;
       <tt>CREATE INDEX CONCURRENTLY</tt> and <tt>DROP INDEX CONCURRENTLY</tt>, for example) need a datasource with
       autocommit enabled
 
+    @anchor sqlstatement_bound_values
+    @par How Long Values Stay Bound
+    Values and placeholder specifications given to a bind method, SQLStatement::exec() or SQLStatement::execArgs() stay
+    bound to the statement until SQLStatement::close(), the preparation of another text, or another bind of the same
+    positions.  After a commit or a rollback they are bound again when the statement is used next, also if a
+    @ref Qore::SQL::DatasourcePool "DatasourcePool" gives it another connection; output buffers are made anew.  The
+    statement holds a reference to the values so long: an object among them is not destroyed at the end of the
+    transaction.
+
+    @anchor sqlstatement_ended_result
+    @par A Result Ends With Its Transaction
+    A method that reads a result, such as SQLStatement::next(), SQLStatement::fetchRows(), SQLStatement::getOutput() or
+    SQLStatement::affectedRows(), executes a statement that was prepared or bound and has not been executed yet.  It
+    never executes a statement a second time: after the end of the transaction in which the statement was executed, or
+    after a further execution that failed before it began, it raises \c SQLSTATEMENT-ERROR until the statement is
+    executed with SQLStatement::exec() or SQLStatement::execArgs(), bound or prepared again, or closed.  Therefore read
+    the result before the commit or rollback.
+
     @anchor sqlstatement_failed_bind
     @par A Bind That Fails
     @parblock
@@ -100,7 +118,7 @@ extern QoreClass* QC_ABSTRACTDATASOURCE;
     SQLStatement stmt(ds);
     # release transaction lock on exit
     on_exit stmt.commit();
-    stmt.prepare("select * from table");
+    stmt.prepare("select * from example_table");
     while (stmt.next()) {
         hash<auto> row = stmt.fetchRow();
         do_something(row);
@@ -250,7 +268,7 @@ SQLStatement::copy() {
 
     @par Example:
     @code{.py}
-stmt.prepare("select * from table where id = %v");
+stmt.prepare("select * from example_table where id = %v");
     @endcode
  */
 nothing SQLStatement::prepare(string sql, ...) {
@@ -271,7 +289,7 @@ nothing SQLStatement::prepare(string sql, ...) {
 
     @par Example:
     @code{.py}
-stmt.prepareRaw("select * from table");
+stmt.prepareRaw("select * from example_table");
     @endcode
  */
 nothing SQLStatement::prepareRaw(string sql) [flags=NAMED_ARGS] {
@@ -295,7 +313,7 @@ nothing SQLStatement::prepareRaw(string sql) [flags=NAMED_ARGS] {
 
     @par Example:
     @code{.py}
-stmt.prepare("insert into table (id, name) values (%v, %v)");
+stmt.prepare("insert into example_table (id, name) values (%v, %v)");
 foreach hash<auto> h in (l) {
     stmt.bind(h.id, h.name);
     stmt.exec();
@@ -329,7 +347,7 @@ nothing SQLStatement::bind(...) {
 
     @par Example:
     @code{.py}
-stmt.prepare("insert into table (id, name) values (%v, %v)");
+stmt.prepare("insert into example_table (id, name) values (%v, %v)");
 foreach hash<auto> h in (l) {
     list<auto> args = (h.id, h.name);
     stmt.bindArgs(args);
@@ -361,8 +379,9 @@ nothing SQLStatement::bindArgs(softlist<auto> arguments) [flags=NAMED_ARGS] {
 
     @par Example:
     @code{.py}
-stmt.prepare("begin select sysdate into :sd from dual", Type::Date); end;
+stmt.prepare("begin select sysdate into :sd from dual; end;");
 stmt.bindPlaceholders(Type::Date);
+stmt.exec();
 date d = stmt.getOutput().sd;
     @endcode
 
@@ -390,9 +409,10 @@ nothing SQLStatement::bindPlaceholders(...) {
 
     @par Example:
     @code{.py}
-stmt.prepare("begin select sysdate into :sd from dual", Type::Date); end;
-list<auto> l = list(Type::Date);
+stmt.prepare("begin select sysdate into :sd from dual; end;");
+list<auto> l = (Type::Date,);
 stmt.bindPlaceholdersArgs(l);
+stmt.exec();
 date d = stmt.getOutput().sd;
     @endcode
 
@@ -419,7 +439,7 @@ nothing SQLStatement::bindPlaceholdersArgs(softlist<auto> arguments) [flags=NAME
 
     @par Example:
     @code{.py}
-stmt.prepare("insert into table (id, name) values (%v, %v)");
+stmt.prepare("insert into example_table (id, name) values (%v, %v)");
 foreach hash<auto> h in (l) {
     stmt.bindValues(h.id, h.name);
     stmt.exec();
@@ -449,7 +469,7 @@ nothing SQLStatement::bindValues(...) {
 
     @par Example:
     @code{.py}
-stmt.prepare("insert into table (id, name) values (%v, %v)");
+stmt.prepare("insert into example_table (id, name) values (%v, %v)");
 foreach hash<auto> h in (l) {
     list<auto> args = (h.id, h.name);
     stmt.bindValuesArgs(args);
@@ -480,7 +500,7 @@ nothing SQLStatement::bindValuesArgs(softlist<auto> arguments) [flags=NAMED_ARGS
 
     @par Example:
     @code{.py}
-stmt.prepare("insert into table (id, name) values (%v, %v)");
+stmt.prepare("insert into example_table (id, name) values (%v, %v)");
 foreach hash<auto> h in (l) {
     stmt.exec(h.id, h.name);
 }
@@ -513,7 +533,7 @@ nothing SQLStatement::exec(...) {
 
     @par Example:
     @code{.py}
-stmt.prepare("insert into table (id, name) values (%v, %v)");
+stmt.prepare("insert into example_table (id, name) values (%v, %v)");
 foreach hash<auto> h in (l) {
     list<auto> args = (h.id, h.name);
     stmt.execArgs(args);
@@ -597,7 +617,7 @@ hash<auto> SQLStatement::getOutputRows() {
     SQLStatement stmt(ds);
     # release transaction lock on exit
     on_exit stmt.commit();
-    stmt.prepare("select * from table");
+    stmt.prepare("select * from example_table");
     stmt.exec();
     stmt.define();
     # note that the SQLStatement::next() would implicitly execute exec() and define()
@@ -893,7 +913,7 @@ bool SQLStatement::active() [flags=CONSTANT] {
 SQLStatement stmt(ds);
 # release transaction lock on exit
 on_exit stmt.commit();
-stmt.prepare("select name, birthdate from table");
+stmt.prepare("select name, birthdate from example_table");
 while (stmt.next()) {
     printf("name: %s birthdate: %y", stmt.name, stmt.birthdate);
 }

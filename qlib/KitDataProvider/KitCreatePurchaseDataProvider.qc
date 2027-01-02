@@ -51,14 +51,14 @@ public class KitCreatePurchaseRequestDataType inherits HashDataType {
                 "display_name": "Products",
                 "short_desc": "List of products in the purchase",
                 "desc": "A list of products in the purchase, each containing product details such as "
-                    "`name`, `pid`, `lid`, `quantity`, and `unit_price`",
+                    "`name`, `pid`, `lid`, `quantity`, `unit_price`, and `sku`",
                 "required": True,
             },
             "currency": {
                 "type": StringOrNothingType,
                 "display_name": "Currency",
                 "short_desc": "The currency code",
-                "desc": "The ISO 4217 currency code for the purchase (defaults to `USD`)",
+                "desc": "The three-letter ISO 4217 currency code required by Kit",
                 "example_value": "USD",
                 "preselected": True,
             },
@@ -66,45 +66,45 @@ public class KitCreatePurchaseRequestDataType inherits HashDataType {
                 "type": DateOrNothingType,
                 "display_name": "Transaction time",
                 "short_desc": "When the transaction occurred",
-                "desc": "The timestamp when the transaction occurred",
+                "desc": "The timestamp when the transaction occurred. Kit requires this field",
                 "preselected": True,
             },
             "subtotal": {
                 "type": FloatOrNothingType,
                 "display_name": "Subtotal",
                 "short_desc": "The purchase subtotal",
-                "desc": "The subtotal amount of the purchase before tax, shipping, and discount",
+                "desc": "The subtotal amount of the purchase before tax, shipping, and discount. Kit requires this field",
             },
             "tax": {
                 "type": FloatOrNothingType,
                 "display_name": "Tax",
                 "short_desc": "The tax amount",
-                "desc": "The tax amount applied to the purchase",
+                "desc": "The tax amount applied to the purchase. Kit requires this field",
             },
             "shipping": {
                 "type": FloatOrNothingType,
                 "display_name": "Shipping",
                 "short_desc": "The shipping cost",
-                "desc": "The shipping cost for the purchase",
+                "desc": "The shipping cost for the purchase. Kit requires this field",
             },
             "discount": {
                 "type": FloatOrNothingType,
                 "display_name": "Discount",
                 "short_desc": "The discount amount",
-                "desc": "The discount amount applied to the purchase",
+                "desc": "The discount amount applied to the purchase. Kit requires this field",
             },
             "total": {
                 "type": FloatOrNothingType,
                 "display_name": "Total",
                 "short_desc": "The total amount",
-                "desc": "The total amount of the purchase",
+                "desc": "The total amount of the purchase. Kit requires this field",
                 "preselected": True,
             },
             "status": {
                 "type": StringOrNothingType,
                 "display_name": "Status",
                 "short_desc": "The purchase status",
-                "desc": "The current status of the purchase",
+                "desc": "The current status of the purchase. Kit requires this field",
                 "allowed_values": (<AllowedValueInfo>{"value": "paid"}, <AllowedValueInfo>{"value": "refunded"}),
             },
         };
@@ -149,7 +149,11 @@ public class KitCreatePurchaseDataProvider inherits KitDataProviderBase {
     }
 
     private auto doRequestImpl(auto req, *hash<auto> request_options) {
-        hash<auto> response = doPost("purchases", req);
+        if (exists req.transaction_time) {
+            TimeZone utc("UTC");
+            req.transaction_time = utc.date(req.transaction_time).format("YYYY-MM-DDTHH:mm:SS") + "Z";
+        }
+        hash<auto> response = doPost("purchases", {"purchase": req});
         return response.purchase;
     }
 

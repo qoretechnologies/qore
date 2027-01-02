@@ -116,6 +116,10 @@ public class DbViewsDataProvider inherits DbDataProviderBase {
             AbstractDatabase d = getDatabaseObject();
             return makeChild(AbstractTable::getTable(d.getDatasource(), name, {"datasource_of": d}), name);
         } catch (hash<ExceptionInfo> ex) {
+            # the end of the work of the thread says nothing about the child
+            if (ex.err.typeCode() == NT_STRING && AbstractDataProviderType::isCheckEnded(ex.err)) {
+                rethrow;
+            }
             rethrow "CHILD-PROVIDER-ERROR", sprintf("view %y cannot be acquired from %y: %s: %s", name, getName(),
                 ex.err, ex.desc), ex.arg;
         }

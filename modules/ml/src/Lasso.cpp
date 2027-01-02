@@ -435,6 +435,9 @@ void QoreLasso::fitSparse(const SparseMatrixXd& X, const VectorXd& y, ExceptionS
     int new_iterations_run = 0;
     int n_samples = static_cast<int>(X.rows());
 
+    if (mlCheckMemory(sparseColumnBytes(X), "Lasso sparse fit", xsink)) {
+        return;
+    }
     // Convert to column-major for efficient column access in coordinate descent
     SparseMatrixXdCol X_cm = X;
 

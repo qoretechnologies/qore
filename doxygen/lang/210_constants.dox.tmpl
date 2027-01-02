@@ -44,6 +44,21 @@ const *string LABEL = NOTHING;
     parse cannot use such a constant. A case expression of a @ref switch "switch statement" can: it is evaluated
     @ref switch_case_values "when the parse is committed".
 
+    The value is also converted when the parse is committed if the initialization expression of a member of such a
+    hashdecl uses the constant, directly or through another constant, as the hashdecl is then still being initialized
+    when the constant is. This has two consequences:
+    - the value of a member of an enum of the same parse cannot use the constant (\c PARSE-EXCEPTION). This does not
+      depend on the order of the declarations: if the constant is initialized first, the parse fails with a recursive
+      constant reference
+    - if the conversion of the value needs the initialization expression that uses the constant, because the value does
+      not give that member, the constant depends on itself, and the parse fails with \c RECURSIVE-CONSTANT-REFERENCE;
+      give the member in the value of the constant, or write the default value of the member without the constant
+
+    If the initialization expression of a constant names such a hashdecl itself, in a cast, with @ref new "new" or as a
+    type argument of a builtin class (ex: <tt>const Q = new Queue&lt;hash&lt;H&gt;&gt;()</tt>), the hashdecl is
+    initialized with the constant: if the initialization expression of a member of the hashdecl uses the constant, the
+    parse fails with a recursive constant reference, also if the value does not need that member.
+
     The names in a @ref closure "closure" in the value of a constant are resolved in the
     @ref Qore::Program "Program" that declares the constant, also if code of another Program calls the closure while the
     constant is initialized.

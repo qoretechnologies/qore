@@ -48,7 +48,7 @@
     @code{.py}
 our RWLock rwl();
 
-sub check_error(bool error) {
+string sub check_error(bool error) {
     # note that the write lock is acquired in the AutoWriteLock constructor, and
     # the write lock will be released as soon as the block is exited below.
     # (with either the throw statement or the return statement)

@@ -81,8 +81,8 @@ std::vector<std::string> StripDecoder::decodeChain(std::vector<std::string> toke
     return tokens;
 }
 
-ReplaceDecoder::ReplaceDecoder(const QoreHashNode* config, ExceptionSink* xsink)
-        : replace(config, xsink, "TOKENIZER-DECODER-ERROR") {
+ReplaceDecoder::ReplaceDecoder(const QoreHashNode* config, ExceptionSink* xsink, const std::string& path)
+        : replace(config, xsink, path, "TOKENIZER-DECODER-ERROR") {
 }
 
 std::vector<std::string> ReplaceDecoder::decodeChain(std::vector<std::string> tokens) const {

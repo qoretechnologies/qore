@@ -1,0 +1,1532 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright (C) 2026 Qore Technologies, s.r.o., all rights reserved
+
+# The send_once option of a call: the request is dispatched at most once (qore#10488).  Each case counts what arrives at
+# a local server, and also runs without the option, where the client repeats or follows the request as before
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+%requires json
+%requires HttpClientIo
+%requires RestClientIo
+%requires RestClientDataProvider
+%requires DataStreamClientIo
+%requires HttpServer
+%requires HttpServerUtil
+%requires Logger
+%requires ../../RawHttp2TestServer.qm
+%requires ../../TestCertificates.qm
+
+%exec-class SendOnceTest
+
+const Once = {"send_once": True};
+const Unknown = "REST-SEND-OUTCOME-UNKNOWN";
+const HangGuard = 20s;
+# what the server logs when the first request of a connection with one handler thread has to wait
+const WaitMessage = "^WARN: connection .* uses 1 handler threads: its next requests wait until enough of them have "
+    "ended \\(max_connection_handler_threads\\)$";
+
+#! An HTTP/1.1 server that counts each request that it has read as a whole
+/** An answer is the text to send; \c close closes the connection after it, and \c partial closes it after that many
+    bytes of the request body
+*/
+class CountingServer {
+    private {
+        Socket listener();
+        Counter running();
+        Mutex m();
+        hash<string, int> counts = {};
+        hash<string, list<hash<auto>>> answers = {};
+        list<Socket> peers = ();
+        bool stopped = False;
+    }
+
+    public {
+        int port;
+        int connections = 0;
+        #! The logins of the requests of each target
+        hash<string, list<string>> logins = {};
+        #! Gets the key of each request that was read
+        Queue seen();
+        #! Receives what was read of a request that the server left
+        Queue partial();
+    }
+
+    constructor() {
+        listener.bind("127.0.0.1:0", True);
+        listener.listen();
+        port = listener.getSocketInfo().port;
+        running.inc();
+        background serve();
+    }
+
+    string getUrl(string login = "") {
+        return sprintf("http://%s127.0.0.1:%d", login, port);
+    }
+
+    #! Sets the answers of a target in their order; the last one is repeated
+    script(string target, hash<auto> first) {
+        list<hash<auto>> all = (first,);
+        # there is no argv without more answers
+        map all += $1, argv;
+        answers{target} = all;
+    }
+
+    int count(string target) {
+        AutoLock al(m);
+        return counts{target} ?? 0;
+    }
+
+    stop() {
+        {
+            AutoLock al(m);
+            stopped = True;
+            map $1.shutdown(), peers, $1.isOpen();
+        }
+        try {
+            # ends the accept
+            Socket s();
+            s.connect("127.0.0.1:" + port, 2s);
+        } catch () {
+        }
+        running.waitForZero(HangGuard);
+        listener.close();
+    }
+
+    private serve() {
+        on_exit running.dec();
+        while (True) {
+            Socket peer = listener.accept();
+            AutoLock al(m);
+            if (stopped) {
+                return;
+            }
+            ++connections;
+            peers += peer;
+            running.inc();
+            background talk(peer);
+        }
+    }
+
+    private talk(Socket peer) {
+        on_exit running.dec();
+        try {
+            while (answer(peer)) {
+            }
+        } catch () {
+            # the client has closed the connection
+        }
+        peer.close();
+    }
+
+    private bool answer(Socket peer) {
+        hash<auto> hdr = peer.readHTTPHeader(HangGuard);
+        string target = hdr.path;
+        int size = (hdr."content-length" ?? 0).toInt();
+        *hash<auto> next;
+        {
+            AutoLock al(m);
+            list<hash<auto>> all = answers{target} ?? ({"text": SendOnceTest::response(404)},);
+            next = all[min(counts{target} ?? 0, all.size() - 1)];
+        }
+        if (exists next.partial) {
+            partial.push(peer.recvBinary(next.partial, HangGuard).size());
+            return False;
+        }
+        if (size) {
+            peer.recvBinary(size, HangGuard);
+        }
+        {
+            AutoLock al(m);
+            counts{target} = (counts{target} ?? 0) + 1;
+            logins{target} = (logins{target} ?? ()) + (string(hdr.authorization ?? ""),);
+        }
+        seen.push(target);
+        if (next.hold) {
+            next.hold.waitForZero(HangGuard);
+        }
+        if (next.text) {
+            peer.send(next.text);
+        }
+        return !next.close;
+    }
+}
+
+#! Takes an "expired" body for an ended sign-in
+/** With the \c fake_negotiate flag, it also answers a Negotiate challenge with a fixed token
+*/
+class ReplayingClient inherits RestClientIo::RestClientIo {
+    private {
+        bool fake_negotiate;
+    }
+
+    constructor(hash<auto> opts, bool fake_negotiate = False) : RestClientIo::RestClientIo(opts) {
+        self.fake_negotiate = fake_negotiate;
+    }
+
+    private bool usingNegotiateAuth() {
+        return fake_negotiate ?? False;
+    }
+
+    private *hash<auto> findNegotiateChallenge(hash<auto> response_headers) {
+        return response_headers."www-authenticate" == "Negotiate" ? {"header": "Negotiate", "has_token": False}
+            : NOTHING;
+    }
+
+    private hash<auto> buildNegotiateClientAuthorization(*string www_authenticate_header, *auto gss_context) {
+        return {"authorization_header": "Negotiate dGVzdA==", "context": "test"};
+    }
+
+    private bool isBodyAuthError(hash<RestClient::RestResponseInfo> resp) {
+        return resp.body.typeCode() == NT_HASH && resp.body.expired.toBool();
+    }
+
+    private *string getSendOnceClass() {
+        return "object<::ReplayingClient>";
+    }
+}
+
+#! Sends each request a second time if the first one fails
+class RepeatingClient inherits RestClientIo::RestClientIo {
+    constructor(hash<auto> opts) : RestClientIo::RestClientIo(opts) {
+    }
+
+    hash<RestClient::RestResponseInfo> restDoRequest(string method, string path, auto body, *hash<auto> hdr) {
+        try {
+            return RestClientIo::restDoRequest(method, path, body, hdr);
+        } catch () {
+            return RestClientIo::restDoRequest(method, path, body, hdr);
+        }
+    }
+
+    private *string getSendOnceClass() {
+        return "object<::RepeatingClient>";
+    }
+}
+
+#! Sends its requests without the method of the base class
+class OtherWayClient inherits RestClientIo::RestClientIo {
+    constructor(hash<auto> opts) : RestClientIo::RestClientIo(opts) {
+    }
+
+    hash<RestClient::RestResponseInfo> restDoRequest(string method, string path, auto body, *hash<auto> hdr) {
+        hash<auto> raw = getConnectionManager().request(getUrl(), method, path, hdr, make_json(body));
+        return <RestClient::RestResponseInfo>{"status_code": raw.status_code};
+    }
+}
+
+#! Inherits from a class that supports the option, and sends its requests in another way
+class DerivedClient inherits RepeatingClient {
+    constructor(hash<auto> opts) : RepeatingClient(opts) {
+    }
+
+    hash<RestClient::RestResponseInfo> restDoRequest(string method, string path, auto body, *hash<auto> hdr) {
+        hash<auto> raw = getConnectionManager().request(getUrl(), method, path, hdr, make_json(body));
+        return <RestClient::RestResponseInfo>{"status_code": raw.status_code};
+    }
+}
+
+#! A class with the name of the class that supports the option
+namespace SameName {
+class RestClientIo inherits RestClientIo::RestClientIo {
+    constructor(hash<auto> opts) : RestClientIo::RestClientIo(opts) {
+    }
+
+    hash<RestClient::RestResponseInfo> restDoRequest(string method, string path, auto body, *hash<auto> hdr) {
+        hash<auto> raw = getConnectionManager().request(getUrl(), method, path, hdr, make_json(body));
+        return <RestClient::RestResponseInfo>{"status_code": raw.status_code};
+    }
+}
+}
+
+#! A client whose login and failed renewal can be made old enough for the next renewal
+class AgingClient inherits RestClientIo::RestClientIo {
+    private {
+        *string replace_with;
+    }
+
+    constructor(hash<auto> opts) : RestClientIo::RestClientIo(opts) {
+    }
+
+    age() {
+        token_timestamp = now_us() - 2m;
+    }
+
+    ageFailure() {
+        refused_login.next = now_us() - 1s;
+    }
+
+    #! Lets a token that had no expiry expire
+    expire() {
+        oauth2_token_expiry = now_us() - 1s;
+    }
+
+    bool isMarked() {
+        return exists refused_login && refused_login.change == token_changes;
+    }
+
+    #! Gives the client a login, with the time of the one that it replaces
+    replaceAtSameTime(string token) {
+        *date old = token_timestamp;
+        setToken("Bearer", token, "refresh-value");
+        token_timestamp = old;
+    }
+
+    #! The login is replaced while the next request is prepared
+    replaceInPreparation(string token) {
+        replace_with = token;
+    }
+
+    private hash<auto> prepareRequest(string method, reference<string> path, auto body,
+            reference<*hash<auto>> hdr, *hash<RestClient::RestRequestContext> request_context) {
+        if (*string token = remove replace_with) {
+            setToken("Bearer", token, "refresh-value");
+        }
+        return RestClientIo::RestClientIo::prepareRequest(method, \path, body, \hdr, request_context);
+    }
+
+    private *string getSendOnceClass() {
+        return "object<::AgingClient>";
+    }
+}
+
+#! Holds each request until it may be answered
+class HoldingHandler inherits AbstractHttpRequestHandler {
+    public {
+        Queue entered();
+        Counter hold(1);
+    }
+
+    hash<HttpResponseInfo> handleRequest(hash<auto> cx, hash<auto> hdr, *data body) {
+        entered.push(hdr.path);
+        hold.waitForZero(HangGuard);
+        return makeResponse(200, "{}", {"Content-Type": "application/json"});
+    }
+}
+
+#! Tells when a request of a connection has to wait for a thread
+class WaitAppender inherits LoggerAppender {
+    public {
+        Queue waiting();
+    }
+
+    processEventImpl(int type, auto params) {
+        # the server logs it after the request has been added to those that wait
+        if (type == EVENT_LOG && regex(params, WaitMessage)) {
+            waiting.push(True);
+        }
+    }
+
+    auto serializeImpl(LoggerEvent event) {
+        return sprintf("%s: %s", event.getLevel().isEqual(LoggerLevel::getLevelWarn()) ? "WARN" : "other",
+            event.getMessage());
+    }
+}
+
+class SendOnceTest inherits QUnit::Test {
+    private {
+        CountingServer srv;
+        CountingServer other;
+    }
+
+    constructor() : Test("SendOnce", "1.0", \ARGV) {
+        addTestCase("no redirect is followed", \redirects());
+        addTestCase("a refused sign-in is not answered", \signIn());
+        addTestCase("a sign-in error in the body of a 200 response", \bodySignIn());
+        addTestCase("a proxy that wants a login for the request", \proxyLogin());
+        addTestCase("a proxy that wants a login for CONNECT", \proxyConnect());
+        addTestCase("the answer is lost", \lostAnswer());
+        addTestCase("the server leaves in the middle of the request", \partialWrite());
+        addTestCase("no answer in time", \timeoutTest());
+        addTestCase("HTTP/2: the server says that it refused the request", \refusedStream());
+        addTestCase("HTTP/3: the server says that it rejected the request", \rejectedRequest());
+        addTestCase("HTTP/2 and HTTP/3: the call is interrupted while it gives the request to the connection",
+            \interruptedSubmit());
+        addTestCase("a token that is about to expire is renewed before the request", \renewedBefore());
+        addTestCase("the login is replaced before the server refuses it", \replacedLogin());
+        addTestCase("the connection manager: challenges, redirects and limits", \manager());
+        addTestCase("the connection manager: what the error says", \managerErrors());
+        addTestCase("a class that sends its requests again or in another way", \subclasses());
+        addTestCase("nothing was sent: the error stays as it is", \notSent());
+        addTestCase("the error code of the server is not passed on", \remoteError());
+        addTestCase("calls with and without the option on one connection", \mixed());
+        addTestCase("two calls at the same time", \parallel());
+        addTestCase("options that hide a failure, and calls that don't know the option", \refusedOptions());
+        addTestCase("the action passes the option on", \action());
+        addTestCase("a refused login is renewed by the next call", \loginRenewed());
+        addTestCase("a refused login: two calls at the same time", \loginParallel());
+        addTestCase("a refused login that is replaced", \loginReplaced());
+        addTestCase("a refused login: the renewal fails", \loginRenewalFails());
+        addTestCase("a refused login: the kept error has nothing of the token server's answer", \loginKeptError());
+        addTestCase("a refused login: several calls wait for a renewal that fails", \loginRenewalFailsParallel());
+        addTestCase("a refused login: a late answer after the failed renewal", \loginLateRefusal());
+        addTestCase("a refused login: the new login is refused too", \loginRefusedAgain());
+        addTestCase("a refused request that another login does not help", \loginOtherReasons());
+        addTestCase("a refused login of two clients that share it", \loginShared());
+        addTestCase("a refused login in the body of a 200 response", \loginBody());
+        addTestCase("a refused login, and a call without the option or an expired token", \loginOtherCalls());
+        set_return_value(main());
+    }
+
+    setUp() {
+        srv = new CountingServer();
+        other = new CountingServer();
+    }
+
+    tearDown() {
+        srv.stop();
+        other.stop();
+    }
+
+    #! Gives a row servers of its own, so that it cannot read the requests of another one
+    private newServers() {
+        tearDown();
+        setUp();
+    }
+
+    static string response(int status, string body = "{}", *hash<auto> headers) {
+        return sprintf("HTTP/1.1 %d Test\r\nContent-Type: application/json\r\nContent-Length: %d\r\n%s\r\n%s", status,
+            body.size(), (map sprintf("%s: %s\r\n", $1.key, $1.value), headers.pairIterator()).join(""), body);
+    }
+
+    private hash<auto> options(*hash<auto> more) {
+        return {"url": srv.getUrl(), "data": "json", "protocol": "h1", "connect_timeout": 10s, "timeout": 20s} + more;
+    }
+
+    #! Sends a POST and returns the error, or the response
+    private static hash<auto> post(RestClientIo::RestClientIo client, string path, *hash<auto> call,
+            auto body = {"id": 42}, string method = "POST") {
+        try {
+            return {"response": client.restDoRequestWithOptions(method, path, body, NOTHING, call)};
+        } catch (hash<ExceptionInfo> ex) {
+            return {"err": ex.err, "desc": ex.desc, "arg": ex.arg};
+        }
+    }
+
+    private checkUnknown(hash<auto> result, string label) {
+        assertEq(Unknown, result.err, label);
+        assertTrue(result.arg.cause.val(), label + ": the cause is there");
+        assertEq(True, result.arg.request_sent, label);
+    }
+
+    private redirects() {
+        other.script("/new", {"text": response(200)});
+        foreach int status in ((301, 302, 303, 307, 308)) {
+            string path = "/old" + status;
+            srv.script(path, {"text": response(status, "", {"Location": other.getUrl() + "/new"})});
+            RestClientIo::RestClientIo client(options());
+            on_exit client.getConnectionManager().closeAll();
+            int before = other.count("/new");
+            post(client, path);
+            assertEq((1, before + 1), (srv.count(path), other.count("/new")), "followed without the option: " + status);
+
+            hash<auto> result = post(client, path, Once);
+            assertEq("REST-RESPONSE-ERROR", result.err, "with the option: " + status);
+            assertRegex(status.toString(), result.desc);
+            assertEq((2, before + 1), (srv.count(path), other.count("/new")), "not followed: " + status);
+        }
+    }
+
+    private signIn() {
+        string digest = "Digest realm=\"test\", nonce=\"abc\", qop=\"auth\", algorithm=MD5";
+        foreach hash<auto> row in ((
+            {"name": "digest", "challenge": digest, "options": {"username": "user", "password": "invented"}},
+            {"name": "negotiate", "challenge": "Negotiate"},
+            {"name": "token", "challenge": "Bearer"},
+        )) {
+            # a client of its own for each call: one that knows the challenge, or has just renewed its login, does not
+            # send the request again without the option either
+            foreach *hash<auto> call in ((NOTHING, Once)) {
+                newServers();
+                string label = row.name + (call ? " with the option" : " without the option");
+                srv.script("/sign-in", {"text": response(401, "{}", {"WWW-Authenticate": row.challenge})},
+                    {"text": response(200)});
+                ReplayingClient client(options(row.name == "token" ? oauth() : row.options),
+                    row.name == "negotiate");
+                on_exit client.getConnectionManager().closeAll();
+                hash<auto> result = post(client, "/sign-in", call);
+                if (call) {
+                    assertEq("REST-RESPONSE-ERROR", result.err, label);
+                    assertEq((1, 0), (srv.count("/sign-in"), srv.count("/token")), label + ": sent once");
+                } else {
+                    assertEq(200, result.response.status_code, label);
+                    assertEq((2, row.name == "token" ? 1 : 0), (srv.count("/sign-in"), srv.count("/token")),
+                        label + ": sent again");
+                }
+            }
+        }
+    }
+
+    private hash<auto> oauth() {
+        srv.script("/token", {"text": response(200, make_json({"access_token": "new", "token_type": "Bearer"}))});
+        return {"token": "old", "oauth2_grant_type": "authorization_code", "oauth2_auth_url": srv.getUrl() + "/auth",
+            "oauth2_redirect_url": "http://127.0.0.1/redirect", "oauth2_client_id": "client",
+            "oauth2_client_secret": "invented", "oauth2_token_url": srv.getUrl() + "/token",
+            "oauth2_refresh_token": "refresh", "skip_login": True};
+    }
+
+    private bodySignIn() {
+        foreach *hash<auto> call in ((NOTHING, Once)) {
+            newServers();
+            srv.script("/body", {"text": response(200, "{\"expired\": true}")}, {"text": response(200)});
+            ReplayingClient client(options(oauth()));
+            on_exit client.getConnectionManager().closeAll();
+            hash<auto> result = post(client, "/body", call);
+            if (call) {
+                assertEq("REST-RESPONSE-ERROR", result.err);
+                assertEq((1, 0), (srv.count("/body"), srv.count("/token")), "sent once");
+            } else {
+                assertEq(200, result.response.status_code);
+                assertEq((2, 1), (srv.count("/body"), srv.count("/token")), "sent again without the option");
+            }
+        }
+    }
+
+    private proxyLogin() {
+        # a plain HTTP request names its target with the whole URL at a proxy
+        string challenge = "Digest realm=\"proxy\", nonce=\"abc\", qop=\"auth\", algorithm=MD5";
+        foreach *hash<auto> call in ((NOTHING, Once)) {
+            newServers();
+            string path = call ? "/once" : "/plain";
+            string target = other.getUrl() + path;
+            srv.script(target, {"text": response(407, "{}", {"Proxy-Authenticate": challenge})},
+                {"text": response(200)});
+            RestClientIo::RestClientIo client(options({"url": other.getUrl(), "proxy": srv.getUrl("user:invented@")}));
+            on_exit client.getConnectionManager().closeAll();
+            hash<auto> result = post(client, path, call);
+            assertEq(call ? 1 : 2, srv.count(target), path);
+            assertEq(call ? "REST-RESPONSE-ERROR" : NOTHING, result.err, path);
+        }
+    }
+
+    private proxyConnect() {
+        # the request itself isn't sent before the tunnel is there, so the client may answer
+        foreach *hash<auto> call in ((NOTHING, Once)) {
+            newServers();
+            string target = "127.0.0.1:" + other.port;
+            string label = call ? "with the option" : "without the option";
+            srv.script(target, {"text": response(407, "", {"Proxy-Authenticate":
+                "Digest realm=\"proxy\", nonce=\"abc\", qop=\"auth\", algorithm=MD5"})}, {"text": response(502, "")});
+            RestClientIo::RestClientIo client(options({"url": "https://" + target,
+                "proxy": srv.getUrl("user:invented@")}));
+            on_exit client.getConnectionManager().closeAll();
+            hash<auto> result = post(client, "/tunnel", call);
+            # the first attempt, the one with the login, and the retries for the tunnel that the proxy does not make
+            assertEq(2 + client.getConnectionManager().getMaxRequestRetries(), srv.count(target),
+                "CONNECT is answered " + label);
+            assertEq(0, other.count("/tunnel"), "the request is not sent " + label);
+            assertTrue(result.err.val(), label);
+            assertNeq(Unknown, result.err, "nothing was sent " + label);
+        }
+    }
+
+    private lostAnswer() {
+        string whole = response(200, "{\"id\": 42}");
+        foreach hash<auto> row in ((
+            {"name": "nothing", "text": ""},
+            {"name": "status", "text": "HTTP/1.1 200 Test\r\n"},
+            {"name": "headers", "text": whole.substr(0, whole.find("{"))},
+            {"name": "half", "text": whole.substr(0, whole.size() - 4)},
+        )) {
+            string path = "/lost-" + row.name;
+            srv.script(path, {"text": row.text, "close": True});
+            RestClientIo::RestClientIo client(options());
+            on_exit client.getConnectionManager().closeAll();
+            hash<auto> result = post(client, path);
+            assertEq(1, srv.count(path), "a POST isn't repeated without the option either");
+            assertNeq(Unknown, result.err, "the error without the option is as before");
+            checkUnknown(post(client, path, Once), row.name);
+            assertEq(2, srv.count(path));
+
+            # a PUT is repeated without the option
+            foreach *hash<auto> call in ((NOTHING, Once)) {
+                newServers();
+                srv.script(path, {"text": row.text, "close": True}, {"text": whole});
+                RestClientIo::RestClientIo put_client(options());
+                on_exit put_client.getConnectionManager().closeAll();
+                result = post(put_client, path, call, {"id": 42}, "PUT");
+                if (call) {
+                    checkUnknown(result, row.name + ", PUT");
+                    assertEq(1, srv.count(path), row.name + ", PUT");
+                } else {
+                    assertEq(200, result.response.status_code, row.name + ": PUT without the option");
+                    assertEq(2, srv.count(path), row.name + ": PUT is sent again without the option");
+                }
+            }
+        }
+    }
+
+    private partialWrite() {
+        srv.script("/partial", {"partial": 1000});
+        RestClientIo::RestClientIo client(options());
+        on_exit client.getConnectionManager().closeAll();
+        checkUnknown(post(client, "/partial", Once, {"text": strmul("x", 20000000)}), "a part was sent");
+        assertEq(1000, srv.partial.get(HangGuard));
+        assertEq(0, srv.partial.size(), "one attempt");
+
+        # a PUT is repeated without the option
+        foreach *hash<auto> call in ((NOTHING, Once)) {
+            newServers();
+            srv.script("/partial", {"partial": 1000});
+            RestClientIo::RestClientIo put_client(options());
+            on_exit put_client.getConnectionManager().closeAll();
+            hash<auto> result = post(put_client, "/partial", call, {"text": strmul("x", 20000000)}, "PUT");
+            assertEq(1000, srv.partial.get(HangGuard));
+            if (call) {
+                checkUnknown(result, "a part of a PUT was sent");
+                assertEq(0, srv.partial.size(), "one attempt for a PUT");
+            } else {
+                assertGt(0, srv.partial.size(), "PUT is sent again without the option");
+            }
+        }
+    }
+
+    private timeoutTest() {
+        Counter hold(1);
+        on_exit hold.dec();
+        srv.script("/slow", {"text": response(200), "hold": hold});
+        RestClientIo::RestClientIo client(options());
+        on_exit client.getConnectionManager().closeAll();
+        hash<auto> result = post(client, "/slow", Once + {"timeout": 1s});
+        checkUnknown(result, "timeout");
+        assertEq("HTTPCLIENT-TIMEOUT", result.arg.cause);
+        assertEq(1, srv.count("/slow"));
+    }
+
+    private refusedStream() {
+        foreach *hash<auto> call in ((NOTHING, Once)) {
+            RawHttp2Listener h2();
+            on_exit h2.close();
+            RestClientIo::RestClientIo client(options({"url": h2.getUrl(), "protocol": "h2"}));
+            on_exit client.getConnectionManager().closeAll();
+            Queue q();
+            background sub () {
+                q.push(SendOnceTest::post(client, "/h2", call));
+            }();
+            RawHttp2Connection conn = h2.accept();
+            on_exit conn.close();
+            conn.rstStream(conn.readRequest(), RefusedStream);
+            if (call) {
+                checkUnknown(q.get(HangGuard), "refused stream");
+                # the next request is the one of this call, not a repeat
+                background sub () {
+                    q.push(SendOnceTest::post(client, "/next", Once));
+                }();
+                conn.respond(conn.readRequest(), "{\"next\": true}", "application/json");
+                assertEq({"next": True}, q.get(HangGuard).response.body);
+            } else {
+                conn.respond(conn.readRequest(), "{}", "application/json");
+                assertEq(200, q.get(HangGuard).response.status_code, "sent again without the option");
+            }
+        }
+    }
+
+    #! Checks that the client decides in one place for HTTP/2 and HTTP/3 if a refused request is sent again
+    private checkOneRefusal() {
+        list<string> codes = ("HTTP2-STREAM-REFUSED", "HTTP3-REQUEST-REJECTED");
+        map assertTrue(HttpClientIo::HttpClientConnectionManager::isRefusedRequestErrorStatic($1), $1), codes;
+        # the code of the connection manager, without its comments, names them only there, and together
+        string source = File::readTextFile(get_script_dir()
+            + "/../../../../qlib/HttpClientIo/HttpClientConnectionManager.qc");
+        list<string> lines = map trim($1), source.split("\n"),
+            $1 =~ /^[^#]*"(HTTP2-STREAM-REFUSED|HTTP3-REQUEST-REJECTED)"/;
+        assertEq(("return err == \"HTTP2-STREAM-REFUSED\" || err == \"HTTP3-REQUEST-REJECTED\";",), lines);
+    }
+
+    private rejectedRequest() {
+        checkOneRefusal();
+        foreach *hash<auto> call in ((NOTHING, Once)) {
+            Logger logger("send-once", LoggerLevel::getLevelWarn());
+            WaitAppender appender();
+            appender.open();
+            logger.addAppender(appender);
+            HttpServer server(<HttpServerOptionInfo>{"logger": logger, "max_connection_handler_threads": 1});
+            HoldingHandler handler();
+            server.setDefaultHandler("hold", handler);
+            int port = server.addListener(<HttpListenerOptionInfo>{
+                "node": "127.0.0.1",
+                "service": 0,
+                "cert": new SSLCertificate(TestCertificates::CertPem),
+                "key": new SSLPrivateKey(TestCertificates::KeyPem),
+                "http_version": "auto",
+                "enable_h3": True,
+            }).port;
+            server.waitForAsyncIo();
+            RestClientIo::RestClientIo client(options({"url": "https://127.0.0.1:" + port, "protocol": "h3",
+                "ssl_verify_cert": False}));
+            on_exit client.getConnectionManager().closeAll();
+            Queue first();
+            background sub () {
+                first.push(SendOnceTest::post(client, "/first"));
+            }();
+            assertEq("first", handler.entered.get(HangGuard));
+            Queue attempts();
+            Queue second();
+            background sub () {
+                second.push(SendOnceTest::post(client, "/second", call + {
+                    "attempt_callback": sub (hash<HttpClientIo::HttpClientAttemptInfo> info) { attempts.push(info); },
+                }));
+            }();
+            assertTrue(appender.waiting.get(HangGuard), "the request has arrived and waits");
+            # the server rejects the request that waits
+            Counter stopped(1);
+            background sub () {
+                on_exit stopped.dec();
+                server.stopImmediate();
+            }();
+            assertEq("HTTP3-REQUEST-REJECTED", attempts.get(HangGuard).error_code);
+            if (call) {
+                hash<auto> result = second.get(HangGuard);
+                checkUnknown(result, "rejected request");
+                assertEq("HTTP3-REQUEST-REJECTED", result.arg.cause);
+                # The client has reported no other attempt, and no other request waits at the server; one on a new
+                # connection would reach the handler, which is checked below.  The server cannot show a repeat on the
+                # same connection, as it logs the first request that waits there only; refusedStream() counts the
+                # requests at the server for HTTP/2, and checkOneRefusal() holds that HTTP/3 takes the same way.
+                assertEq(0, attempts.size(), "one attempt");
+                assertEq(0, appender.waiting.size(), "one request has waited");
+            } else {
+                # the client tries again for as long as its time limit allows, at a server that is stopping: its next
+                # attempt is enough here, and its result is not waited for
+                assertEq("retry", attempts.get(HangGuard).cause, "sent again without the option");
+                # ended here, so that none of its attempts is left for the next row
+                client.getConnectionManager().closeAll();
+                second.get(2 * HangGuard);
+            }
+            handler.hold.dec();
+            assertEq(0, stopped.waitForZero(HangGuard), "the server has stopped");
+            assertEq(0, handler.entered.size(), "the rejected request has reached no handler");
+            first.get(HangGuard);
+        }
+    }
+
+    #! The I/O thread has given the request to the HTTP/2 or HTTP/3 session, and the caller leaves without the result
+    private interruptedSubmit() {
+        if (!Option::HAVE_LIBRARY_DEBUGGING) {
+            testSkip("the library is not built with debugging");
+        }
+        # a cancellation is not deferred for code that may not control threads
+        Program restricted(PO_NEW_STYLE | PO_NO_THREAD_CONTROL);
+        restricted.parse("auto sub send(object client, hash<auto> call) {
+            return client.restDoRequestWithOptions('POST', '/order', {'id': 42}, NOTHING, call);
+        }", "restricted");
+        foreach string protocol in (("h2", "h3")) {
+            foreach bool is_restricted in ((False, True)) {
+                string label = protocol + (is_restricted ? ", restricted caller" : "");
+                # a server for each round, as a request can arrive after the end of its call
+                HttpServer server(<HttpServerOptionInfo>{
+                    "logger": new Logger("send-once", LoggerLevel::getLevelFatal()),
+                });
+                on_exit server.stop();
+                HoldingHandler handler();
+                # each request is answered at once
+                handler.hold.dec();
+                server.setDefaultHandler("hold", handler);
+                int port = server.addListener(<HttpListenerOptionInfo>{
+                    "node": "127.0.0.1",
+                    "service": 0,
+                    "cert": new SSLCertificate(TestCertificates::CertPem),
+                    "key": new SSLPrivateKey(TestCertificates::KeyPem),
+                    "http_version": "auto",
+                    "enable_h3": True,
+                }).port;
+                server.waitForAsyncIo();
+                string url = "https://127.0.0.1:" + port;
+                RestClientIo::RestClientIo client(options({"url": url, "protocol": protocol,
+                    "ssl_verify_cert": False}));
+                on_exit client.getConnectionManager().closeAll();
+                assertEq(200, post(client, "/first").response.status_code, label);
+                assertEq("first", handler.entered.get(HangGuard), label);
+                HttpClientIo::HttpClientStreamHandle stream = client.getConnectionManager().acquireStream(url);
+                HttpClientIo::HttpClientConnection conn = stream.getConnection();
+                assertEq(protocol, conn.getProtocol(), label);
+                Socket sock = conn.getSocket();
+                stream.cancel();
+
+                Queue results();
+                Counter reached(1);
+                Counter release(1);
+                call_function("dbg_http_hold_at", "sync-exec-submitted", reached, release, sock);
+                int tid = background sub () {
+                    if (!is_restricted) {
+                        results.push(SendOnceTest::post(client, "/order", Once));
+                        return;
+                    }
+                    try {
+                        results.push({"response": restricted.callFunction("send", client, Once)});
+                    } catch (hash<ExceptionInfo> ex) {
+                        results.push({"err": ex.err, "desc": ex.desc, "arg": ex.arg});
+                    }
+                }();
+                hash<auto> result;
+                {
+                    # the result shows that the thread has left the hold, so that the Counter can be deleted
+                    on_exit {
+                        call_function("dbg_http_hold_clear");
+                        release.dec();
+                        result = results.get(HangGuard);
+                    }
+                    assertEq(0, reached.waitForZero(HangGuard), label + ": the request is handed to the I/O thread");
+                    if (protocol == "h2") {
+                        # the submit holds the connection, so no other request can show that the server has this one,
+                        # but the session has given it an ID: the first request has 1, and the next one gets 5.  Each
+                        # of these calls is a step of the I/O thread; the first ones end after the submit's step
+                        sock.cleanupHttp2Stream(1);
+                        sock.cleanupHttp2Stream(1);
+                        assertEq(5, sock.submitHttp2Request({":method": "GET", ":scheme": "https", ":path": "/next",
+                            ":authority": "127.0.0.1:" + port}), label + ": the session has the request");
+                    } else {
+                        # the connection sends the request at the latest with the next one
+                        assertEq(200, post(client, "/next").response.status_code, label);
+                        list<string> seen = (handler.entered.get(HangGuard), handler.entered.get(HangGuard));
+                        assertEq(("next", "order"), sort(seen), label + ": the server has the request");
+                    }
+                    cancel_thread(tid, "test");
+                }
+                checkUnknown(result, label);
+                assertEq("THREAD-CANCELLED", result.arg.cause, label);
+                server.stop();
+                int orders = 0;
+                while (handler.entered.size()) {
+                    orders += handler.entered.get() == "order" ? 1 : 0;
+                }
+                # over HTTP/2, the request can still go out after the end of its call, and once at most; over HTTP/3, it
+                # has arrived before
+                assertLe(protocol == "h2" ? 1 : 0, orders, label + ": once");
+            }
+        }
+    }
+
+    private renewedBefore() {
+        srv.script("/order", {"text": response(200)});
+        RestClientIo::RestClientIo client(options(oauth() + {"oauth2_token_expiry": now_us() - 1m}));
+        on_exit client.getConnectionManager().closeAll();
+        assertEq(200, post(client, "/order", Once).response.status_code);
+        assertEq((1, 1), (srv.count("/token"), srv.count("/order")));
+        assertEq(("/token", "/order"), (srv.seen.get(HangGuard), srv.seen.get(HangGuard)), "the token comes first");
+    }
+
+    private replacedLogin() {
+        foreach *hash<auto> call in ((NOTHING, Once)) {
+            newServers();
+            string path = call ? "/once" : "/again";
+            Counter hold(1);
+            srv.script(path, {"text": response(401, "{}", {"WWW-Authenticate": "Bearer"}), "hold": hold},
+                {"text": response(200)});
+            # without the option, only a client that can renew its login sends the request again
+            RestClientIo::RestClientIo client(options(oauth()));
+            on_exit client.getConnectionManager().closeAll();
+            Queue q();
+            background sub () {
+                q.push(SendOnceTest::post(client, path, call));
+            }();
+            assertEq(path, srv.seen.get(HangGuard));
+            assertEq(0, srv.seen.size(), "one request has arrived");
+            client.setToken("Bearer", "new");
+            hold.dec();
+            hash<auto> result = q.get(HangGuard);
+            if (call) {
+                assertEq("REST-RESPONSE-ERROR", result.err);
+                assertEq(1, srv.count(path), "not sent with the new login");
+            } else {
+                assertEq(200, result.response.status_code);
+                assertEq(2, srv.count(path), "sent again with the new login without the option");
+                assertEq(path, srv.seen.get(HangGuard), "the request that was sent again");
+            }
+        }
+    }
+
+    private static hash<auto> direct(HttpClientIo::HttpClientConnectionManager mgr, string url, string path,
+            *hash<HttpClientIo::HttpClientRequestOptions> opts) {
+        try {
+            return mgr.request(url, "POST", path, {"Content-Type": "application/json"}, "{}", NOTHING, True, opts);
+        } catch (hash<ExceptionInfo> ex) {
+            return {"err": ex.err, "arg": ex.arg};
+        }
+    }
+
+    private static HttpClientIo::HttpClientConnectionManager getManager() {
+        return new HttpClientIo::HttpClientConnectionManager(<HttpClientIo::HttpClientConnectionManagerOptions>{
+            "protocol": "h1",
+            "request_timeout": HangGuard,
+        });
+    }
+
+    private manager() {
+        string challenge = "Digest realm=\"test\", nonce=\"abc\", qop=\"auth\", algorithm=MD5";
+        foreach string name in (("login", "moved")) {
+            foreach *int limit in ((NOTHING, 1000)) {
+                # a manager of its own for each call: a manager remembers a challenge, and a server that refuses the
+                # answer to the same one is not answered again
+                foreach bool once in ((False, True)) {
+                    newServers();
+                    int status = name == "login" ? 401 : 307;
+                    string label = sprintf("%s, limit %y, send_once %y", name, limit, once);
+                    other.script("/new", {"text": response(200)});
+                    srv.script("/first", {"text": response(status, "", name == "login"
+                        ? {"WWW-Authenticate": challenge}
+                        : {"Location": other.getUrl() + "/new"})}, {"text": response(200)});
+                    hash<HttpClientIo::HttpClientRequestOptions> opts();
+                    opts.max_response_body_size = limit;
+                    if (once) {
+                        opts.send_once = True;
+                    }
+                    HttpClientIo::HttpClientConnectionManager row_mgr = getManager();
+                    on_exit row_mgr.closeAll();
+                    assertEq(once ? status : 200,
+                        direct(row_mgr, srv.getUrl("user:invented@"), "/first", opts).status_code, label);
+                    assertEq(once ? 1 : 2, srv.count("/first") + other.count("/new"), label + ": requests");
+                }
+            }
+        }
+        HttpClientIo::HttpClientConnectionManager mgr = getManager();
+        on_exit mgr.closeAll();
+        hash<HttpClientIo::HttpClientRequestOptions> once(Once);
+        assertThrows("HTTPCLIENT-OPTION-ERROR", "send_once", \mgr.requestAsync(),
+            (srv.getUrl(), "POST", "/async", NOTHING, "{}", True, once));
+        assertThrows("HTTPCLIENT-OPTION-ERROR", "send_once", \mgr.newRequestState(), (once,));
+        assertEq(0, srv.count("/async"));
+    }
+
+    private managerErrors() {
+        HttpClientIo::HttpClientConnectionManager mgr(<HttpClientIo::HttpClientConnectionManagerOptions>{
+            "protocol": "h1",
+            "request_timeout": HangGuard,
+        });
+        on_exit mgr.closeAll();
+        hash<HttpClientIo::HttpClientRequestOptions> once(Once);
+        srv.script("/lost", {"text": "", "close": True});
+        assertEq(True, direct(mgr, srv.getUrl(), "/lost", once).arg.request_sent, "the answer is lost");
+        # a method that is otherwise sent again after a lost connection
+        try {
+            mgr.request(srv.getUrl(), "PUT", "/lost", NOTHING, "{}", NOTHING, True, once);
+            fail("expected an error");
+        } catch (hash<ExceptionInfo> ex) {
+            assertEq(True, ex.arg.request_sent, "PUT");
+        }
+        assertEq(2, srv.count("/lost"), "one request for each call");
+        srv.script("/again", {"text": "", "close": True}, {"text": response(200)});
+        assertEq(200, mgr.request(srv.getUrl(), "PUT", "/again", NOTHING, "{}").status_code);
+        assertEq(2, srv.count("/again"), "PUT is sent again without the option");
+        # an error of the caller's callback is no proof that nothing was sent
+        int calls = 0;
+        once.attempt_callback = nothing sub (hash<HttpClientIo::HttpClientAttemptInfo> info) {
+            ++calls;
+            throw "CALLBACK-ERROR", "invented", {"request_sent": False};
+        };
+        assertEq(True, direct(mgr, srv.getUrl(), "/lost", once).arg.request_sent, "the callback raises an error");
+        assertEq((3, 1), (srv.count("/lost"), calls), "one request, one call");
+        remove once.attempt_callback;
+
+        Socket s();
+        s.bind("127.0.0.1:0");
+        assertEq(False, direct(mgr, "http://127.0.0.1:" + s.getSocketInfo().port, "/x", once).arg.request_sent,
+            "the connection was refused");
+        once.max_redirects = -1;
+        hash<auto> result = direct(mgr, srv.getUrl(), "/x", once);
+        assertEq(("HTTPCLIENT-OPTION-ERROR", False), (result.err, result.arg.request_sent), "a wrong option");
+        assertEq(0, srv.count("/x"));
+    }
+
+    private subclasses() {
+        srv.script("/fails", {"text": response(503)});
+        {
+            RepeatingClient client(options());
+            on_exit client.getConnectionManager().closeAll();
+            assertEq("REST-RESPONSE-ERROR", post(client, "/fails").err);
+            assertEq(2, srv.count("/fails"), "without the option");
+            hash<auto> result = post(client, "/fails", Once);
+            checkUnknown(result, "the class sends again");
+            assertEq(3, srv.count("/fails"), "one more");
+        }
+        # classes that do not say themselves that they support the option: nothing is sent
+        other.script("/new", {"text": response(200)});
+        foreach hash<auto> row in ((
+            {"name": "other", "make": RestClientIo::RestClientIo sub () { return new OtherWayClient(options()); }},
+            {"name": "derived", "make": RestClientIo::RestClientIo sub () { return new DerivedClient(options()); }},
+            {"name": "same", "make": RestClientIo::RestClientIo sub () {
+                return new SameName::RestClientIo(options());
+            }},
+        )) {
+            RestClientIo::RestClientIo client = row.make();
+            on_exit client.getConnectionManager().closeAll();
+            foreach hash<auto> answer in ((
+                {"name": "plain", "text": response(200), "redirects": 0},
+                {"name": "redirect", "text": response(307, "", {"Location": other.getUrl() + "/new"}),
+                    "redirects": 1},
+                {"name": "challenge", "text": response(401, "{}", {"WWW-Authenticate": "Basic realm=\"test\""}),
+                    "redirects": 0},
+            )) {
+                string path = sprintf("/%s-%s", row.name, answer.name);
+                string label = path + ": ";
+                srv.script(path, {"text": answer.text});
+                int before = other.count("/new");
+                hash<auto> result = post(client, path, Once);
+                assertEq("RESTCLIENTIO-OPTION-ERROR", result.err, label + "refused");
+                assertRegex("send_once", result.desc, label + "the error names the option");
+                assertEq((0, before), (srv.count(path), other.count("/new")), label + "before anything is sent");
+                post(client, path);
+                assertEq((1, before + answer.redirects), (srv.count(path), other.count("/new")),
+                    label + "as before without the option");
+            }
+        }
+        {
+            # the class has protocol names of its own
+            DataStreamClientIo client(options() - "protocol");
+            on_exit client.getConnectionManager().closeAll();
+            assertEq("RESTCLIENTIO-OPTION-ERROR", post(client, "/never", Once).err);
+            assertEq(0, srv.count("/never"), "refused before it is sent");
+        }
+    }
+
+    private notSent() {
+        # a port that nothing listens on
+        Socket s();
+        s.bind("127.0.0.1:0");
+        string url = "http://127.0.0.1:" + s.getSocketInfo().port;
+        RestClientIo::RestClientIo client(options({"url": url}));
+        on_exit client.getConnectionManager().closeAll();
+        *string without = post(client, "/x").err;
+        assertTrue(without.val());
+        assertEq(without, post(client, "/x", Once).err, "the connection was refused");
+
+        # a token that can't be renewed before the request
+        srv.script("/token", {"text": response(400, "{\"error\": \"invalid_grant\"}")});
+        ReplayingClient login(options(oauthWithoutToken()));
+        on_exit login.getConnectionManager().closeAll();
+        hash<auto> result = post(login, "/never", Once);
+        assertTrue(result.err.val());
+        assertNeq(Unknown, result.err);
+        assertEq(0, srv.count("/never"));
+    }
+
+    private hash<auto> oauthWithoutToken() {
+        return {"oauth2_grant_type": "client_credentials", "oauth2_client_id": "client", "skip_login": True,
+            "oauth2_client_secret": "invented", "oauth2_token_url": srv.getUrl() + "/token"};
+    }
+
+    private remoteError() {
+        srv.script("/typed", {"text": response(400, "{\"err\": \"BUSINESS-WARNING\", \"desc\": \"text\"}")});
+        RestClientIo::RestClientIo client(options());
+        on_exit client.getConnectionManager().closeAll();
+        assertEq("BUSINESS-WARNING", post(client, "/typed").err);
+        assertEq("REST-REMOTE-ERROR", post(client, "/typed", Once).err);
+        assertEq(2, srv.count("/typed"));
+    }
+
+    private mixed() {
+        other.script("/new", {"text": response(200)});
+        srv.script("/moved", {"text": response(307, "", {"Location": other.getUrl() + "/new"})});
+        srv.script("/ok", {"text": response(200)});
+        RestClientIo::RestClientIo client(options());
+        on_exit client.getConnectionManager().closeAll();
+        assertEq(200, post(client, "/ok", Once).response.status_code);
+        assertEq(200, post(client, "/moved").response.status_code, "the option isn't kept");
+        assertEq("REST-RESPONSE-ERROR", post(client, "/moved", Once).err);
+        assertEq(200, post(client, "/moved", {"send_once": False}).response.status_code);
+        assertEq((1, 3, 2), (srv.count("/ok"), srv.count("/moved"), other.count("/new")));
+        assertEq(1, srv.connections, "all on one connection");
+    }
+
+    private parallel() {
+        Counter hold(1);
+        srv.script("/both", {"text": response(200), "hold": hold});
+        RestClientIo::RestClientIo client(options());
+        on_exit client.getConnectionManager().closeAll();
+        Queue q();
+        for (int i = 0; i < 2; ++i) {
+            background sub () {
+                q.push(SendOnceTest::post(client, "/both", Once));
+            }();
+        }
+        # both have arrived before either is answered
+        srv.seen.get(HangGuard);
+        srv.seen.get(HangGuard);
+        hold.dec();
+        assertEq((200, 200), map q.get(HangGuard).response.status_code, xrange(0, 2));
+        assertEq(2, srv.count("/both"));
+    }
+
+    private refusedOptions() {
+        srv.script("/x", {"text": response(200)});
+        RestClientIo::RestClientIo client(options());
+        on_exit client.getConnectionManager().closeAll();
+        foreach string name in (("redirect_passthru", "error_passthru")) {
+            assertEq("RESTCLIENTIO-OPTION-ERROR", post(client, "/x", Once + {name: True}).err, name);
+            assertEq(200, post(client, "/x", Once + {name: False}).response.status_code, name);
+        }
+        assertEq("RESTCLIENTIO-OPTION-ERROR", post(client, "/x", {"send_once": "maybe"}).err);
+        assertThrows("RESTCLIENTIO-OPTION-ERROR", sub () {
+            client.startPollRequestWithOptions("POST", "/x", {}, NOTHING, Once);
+        });
+        assertThrows("RESTCLIENTIO-OPTION-ERROR", "send_once", sub () {
+            client.restDoRawRequestWithOptions("POST", "/x", "{}", NOTHING, Once);
+        });
+        assertThrows("RESTCLIENTIO-OPTION-ERROR", "send_once", sub () {
+            client.withCallOptions(Once, auto sub () { return client.restPost("/x", {}); });
+        });
+        assertEq(2, srv.count("/x"));
+
+        # the options of the client do not hide a failure either
+        srv.script("/moved", {"text": response(307, "", {"Location": other.getUrl() + "/new"})});
+        RestClientIo::RestClientIo passthru(options({"error_passthru": True, "redirect_passthru": True}));
+        on_exit passthru.getConnectionManager().closeAll();
+        assertEq(307, post(passthru, "/moved").response.status_code);
+        assertEq("REST-RESPONSE-ERROR", post(passthru, "/moved", Once).err);
+    }
+
+    private action() {
+        srv.script("/moved", {"text": response(307, "", {"Location": other.getUrl() + "/new"})});
+        RestClientIo::RestClientIo client(options());
+        on_exit client.getConnectionManager().closeAll();
+        RestClientCallDataProvider call(client);
+        assertThrows("REST-RESPONSE-ERROR", "307", sub () {
+            call.doRequest({"method": "POST", "path": "/moved", "body": {"id": 42}, "send_once": True});
+        });
+        assertEq((1, 0), (srv.count("/moved"), other.count("/new")));
+        other.script("/new", {"text": response(200)});
+        call.doRequest({"method": "POST", "path": "/moved", "body": {"id": 42}});
+        assertEq((2, 1), (srv.count("/moved"), other.count("/new")), "followed without the option");
+        # only the "call" action has the option
+        RestClientPostDataProvider post_action(client);
+        assertThrows("TYPE-VALUE-ERROR", "send_once", sub () {
+            post_action.doRequest({"path": "/moved", "body": {"id": 42}, "send_once": True});
+        });
+        assertEq(2, srv.count("/moved"));
+    }
+
+    #! Options for a client with the token "old-login" that can renew it
+    private hash<auto> login(string kind = "refresh") {
+        hash<auto> rv = options({"token": "old-login"});
+        switch (kind) {
+            case "custom":
+                return rv + {"username": "user", "password": "invented-secret", "custom_token_auth": "body-user-pass",
+                    "custom_token_method": "POST", "custom_token_path": "/token",
+                    "custom_token_location": "body-direct", "skip_login": True};
+            case "client_credentials":
+            case "password":
+                return rv + {"oauth2_grant_type": kind, "oauth2_client_id": "client", "skip_login": True,
+                    "oauth2_client_secret": "invented-secret", "oauth2_token_url": srv.getUrl() + "/token"}
+                    + (kind == "password" ? {"username": "user", "password": "invented-secret"} : {});
+        }
+        rv += oauth() + {"token": "old-login", "oauth2_client_secret": "invented-secret"};
+        if (kind == "no refresh token") {
+            remove rv.oauth2_refresh_token;
+            return rv;
+        }
+        rv.oauth2_refresh_token = "refresh-value";
+        if (kind == "switched off") {
+            rv.oauth2_auto_refresh = False;
+        }
+        if (kind == "expiry") {
+            rv.oauth2_token_expiry = now_us() + 1h;
+        }
+        return rv;
+    }
+
+    #! Sets the answer of the token server
+    private token(string kind = "refresh", *int expires_in) {
+        srv.script("/token", {"text": response(200, kind == "custom"
+            ? make_json("new-login")
+            : make_json({"access_token": "new-login", "token_type": "Bearer"}
+                + (exists expires_in ? {"expires_in": expires_in} : {})))});
+    }
+
+    #! Sets the answers of the order target: refused, and then taken
+    private refuseOnce(*hash<auto> first) {
+        srv.script("/order", {"text": response(401, "{}", {"WWW-Authenticate": "Bearer"})} + first,
+            {"text": response(200)});
+    }
+
+    private checkCounts(int orders, int tokens, string label) {
+        assertEq((orders, tokens), (srv.count("/order"), srv.count("/token")), label + ": orders, token requests");
+    }
+
+    private loginRenewed() {
+        foreach string kind in (("refresh", "expiry", "client_credentials", "password", "custom")) {
+            foreach *hash<auto> call in ((NOTHING, Once)) {
+                newServers();
+                string label = kind + (call ? " with the option" : " without the option");
+                hash<auto> opts = login(kind);
+                token(kind);
+                refuseOnce();
+                AgingClient client(opts);
+                on_exit client.getConnectionManager().closeAll();
+                hash<auto> result = post(client, "/order", call);
+                if (!call) {
+                    assertEq(200, result.response.status_code, label);
+                    checkCounts(2, 1, label + ", one call");
+                    continue;
+                }
+                assertEq("REST-RESPONSE-ERROR", result.err, label);
+                assertEq(401, result.arg.status_code, label);
+                checkCounts(1, 0, label + ", first call");
+                assertTrue(client.isMarked(), label);
+                assertEq(200, post(client, "/order", call).response.status_code, label);
+                checkCounts(2, 1, label + ", next call");
+                # without a grant type, the first login is the user name and the password
+                string first = kind == "custom"
+                    ? "Basic " + make_base64_string("user:invented-secret")
+                    : "Bearer old-login";
+                assertEq((first, "Bearer new-login"), srv.logins."/order", label);
+                assertFalse(client.isMarked(), label);
+                # the renewed login is used from now on
+                assertEq(200, post(client, "/order", call).response.status_code, label);
+                checkCounts(3, 1, label + ", third call");
+            }
+        }
+    }
+
+    #! Starts calls with the option, which push their results
+    private Queue start(AgingClient client, int count) {
+        Queue rv();
+        for (int i = 0; i < count; ++i) {
+            background sub () {
+                rv.push(SendOnceTest::post(client, "/order", Once));
+            }();
+        }
+        return rv;
+    }
+
+    private loginParallel() {
+        hash<auto> refused = {"text": response(401, "{}", {"WWW-Authenticate": "Bearer"})};
+        Counter hold(1);
+        Counter token_hold(1);
+        hash<auto> opts = login();
+        token();
+        srv.script("/token", {"text": response(200, make_json({"access_token": "new-login", "token_type": "Bearer"})),
+            "hold": token_hold});
+        srv.script("/order", refused + {"hold": hold}, refused + {"hold": hold}, {"text": response(200)});
+        AgingClient client(opts);
+        on_exit client.getConnectionManager().closeAll();
+        Queue results = start(client, 2);
+        assertEq(("/order", "/order"), (srv.seen.get(HangGuard), srv.seen.get(HangGuard)), "both have arrived");
+        hold.dec();
+        map assertEq("REST-RESPONSE-ERROR", results.get(HangGuard).err), xrange(0, 2);
+        checkCounts(2, 0, "both are refused");
+
+        results = start(client, 2);
+        assertEq("/token", srv.seen.get(HangGuard));
+        token_hold.dec();
+        map assertEq(200, results.get(HangGuard).response.status_code), xrange(0, 2);
+        checkCounts(4, 1, "one renewal for both");
+    }
+
+    private loginReplaced() {
+        foreach string kind in (("none", "other", "same text", "in preparation")) {
+            newServers();
+            Counter hold(1);
+            hash<auto> opts = login();
+            token();
+            refuseOnce({"hold": hold});
+            AgingClient client(opts);
+            on_exit client.getConnectionManager().closeAll();
+            if (kind == "in preparation") {
+                client.replaceInPreparation("other-login");
+            }
+            Queue results = start(client, 1);
+            assertEq("/order", srv.seen.get(HangGuard), kind);
+            switch (kind) {
+                case "other": client.replaceAtSameTime("other-login"); break;
+                case "same text": client.replaceAtSameTime("old-login"); break;
+            }
+            hold.dec();
+            assertEq("REST-RESPONSE-ERROR", results.get(HangGuard).err, kind);
+            # without a replacement, there is a mark
+            assertEq(kind == "none", client.isMarked(), kind + ": marked");
+            checkCounts(1, 0, kind + ": not sent again");
+            assertEq(200, post(client, "/order", Once).response.status_code, kind);
+            checkCounts(2, kind == "none" ? 1 : 0, kind + ": next call");
+            string used = {"none": "new-login", "same text": "old-login"}{kind} ?? "other-login";
+            assertEq("Bearer " + used, srv.logins."/order".last(), kind + ": the newer login stays");
+        }
+
+        # the login is replaced while the renewal waits for the token server
+        newServers();
+        Counter hold(1);
+        hash<auto> opts = login();
+        srv.script("/token", {"text": response(400, "{\"error\": \"invalid_grant\"}"), "hold": hold});
+        refuseOnce();
+        AgingClient client(opts);
+        on_exit client.getConnectionManager().closeAll();
+        post(client, "/order", Once);
+        assertEq("/order", srv.seen.get(HangGuard));
+        Queue results = start(client, 1);
+        assertEq("/token", srv.seen.get(HangGuard));
+        client.setToken("Bearer", "other-login", "refresh-value");
+        hold.dec();
+        results.get(HangGuard);
+        assertFalse(client.isMarked(), "the failure is not about the new login");
+        assertEq(200, post(client, "/order", Once).response.status_code);
+        assertEq("Bearer other-login", srv.logins."/order".last(), "the new login stays");
+        assertEq(1, srv.count("/token"), "no second token request");
+    }
+
+    #! Checks the error of a renewal that failed: nothing was sent, and it has no login
+    private checkRenewalError(hash<auto> result, string label) {
+        assertTrue(result.err.val(), label);
+        assertNeq(Unknown, result.err, label);
+        assertNeq("REST-RESPONSE-ERROR", result.err, label);
+        string text = sprintf("%y", result);
+        map assertEq(-1, text.find($1), label + ": no " + $1), ("old-login", "invented-secret", "refresh-value");
+    }
+
+    private loginRenewalFails() {
+        foreach hash<auto> row in ((
+            {"name": "refused", "answer": {"text": response(400, "{\"error\": \"invalid_grant\"}")}},
+            {"name": "no answer", "answer": {"text": "", "close": True}},
+        )) {
+            newServers();
+            hash<auto> opts = login();
+            srv.script("/token", row.answer);
+            refuseOnce();
+            AgingClient client(opts);
+            on_exit client.getConnectionManager().closeAll();
+            assertEq("REST-RESPONSE-ERROR", post(client, "/order", Once).err, row.name);
+            hash<auto> first = post(client, "/order", Once);
+            checkRenewalError(first, row.name);
+            checkCounts(1, 1, row.name + ": one renewal, nothing sent");
+            for (int i = 0; i < 3; ++i) {
+                hash<auto> result = post(client, "/order", Once);
+                assertEq(first.err, result.err, row.name + ": the kept error");
+                checkRenewalError(result, row.name);
+            }
+            checkCounts(1, 1, row.name + ": neither token request nor order within the minute");
+            client.ageFailure();
+            checkRenewalError(post(client, "/order", Once), row.name + ", after the minute");
+            checkCounts(1, 2, row.name + ": one more renewal after the minute");
+            post(client, "/order", Once);
+            checkCounts(1, 2, row.name + ": and none within the next one");
+            # the token server works again
+            client.ageFailure();
+            srv.script("/token", {"text": response(200, make_json({"access_token": "new-login",
+                "token_type": "Bearer"}))});
+            assertEq(200, post(client, "/order", Once).response.status_code, row.name);
+            checkCounts(2, 3, row.name + ": renewed");
+        }
+    }
+
+    #! The first call has the error of the renewal, and the next ones only its code and the HTTP status
+    private loginKeptError() {
+        const string Invented = "invented-answer";
+        foreach string kind in (("refresh", "client_credentials", "password", "custom")) {
+            newServers();
+            hash<auto> opts = login(kind);
+            srv.script("/token", {"text": response(400, make_json({
+                "error": "invalid_grant",
+                "error_description": Invented,
+                "message": Invented,
+                "access_token": Invented,
+            }), {"Content-Type": "application/json", "X-Note": Invented})});
+            refuseOnce();
+            AgingClient client(opts);
+            on_exit client.getConnectionManager().closeAll();
+            assertEq("REST-RESPONSE-ERROR", post(client, "/order", Once).err, kind);
+            hash<auto> first = post(client, "/order", Once);
+            checkRenewalError(first, kind);
+            assertNeq(-1, sprintf("%y", first).find(Invented), kind + ": the first error has the answer");
+            for (int i = 0; i < 2; ++i) {
+                hash<auto> kept = post(client, "/order", Once);
+                assertEq(first.err, kept.err, kind);
+                assertEq({"status_code": 400}, kept.arg, kind);
+                assertEq(-1, sprintf("%y", kept).find(Invented), kind + ": nothing of the answer: " + kept.desc);
+                assertNeq(-1, kept.desc.find("HTTP status 400"), kind);
+            }
+            checkCounts(1, 1, kind + ": one renewal");
+        }
+    }
+
+    private loginRenewalFailsParallel() {
+        Counter hold(1);
+        hash<auto> opts = login();
+        srv.script("/token", {"text": response(400, "{\"error\": \"invalid_grant\"}"), "hold": hold});
+        refuseOnce();
+        AgingClient client(opts);
+        on_exit client.getConnectionManager().closeAll();
+        post(client, "/order", Once);
+        assertEq("/order", srv.seen.get(HangGuard));
+        Queue results = start(client, 3);
+        assertEq("/token", srv.seen.get(HangGuard));
+        hold.dec();
+        map checkRenewalError(results.get(HangGuard), "call " + $1), xrange(0, 3);
+        checkCounts(1, 1, "one token request for all");
+    }
+
+    private loginLateRefusal() {
+        hash<auto> refused = {"text": response(401, "{}", {"WWW-Authenticate": "Bearer"})};
+        Counter hold(1);
+        hash<auto> opts = login();
+        srv.script("/token", {"text": response(400, "{\"error\": \"invalid_grant\"}")});
+        srv.script("/order", refused + {"hold": hold}, refused);
+        AgingClient client(opts);
+        on_exit client.getConnectionManager().closeAll();
+        Queue late = start(client, 1);
+        assertEq("/order", srv.seen.get(HangGuard));
+        assertEq("REST-RESPONSE-ERROR", post(client, "/order", Once).err);
+        hash<auto> first = post(client, "/order", Once);
+        checkRenewalError(first, "the renewal");
+        checkCounts(2, 1, "the renewal fails");
+        hold.dec();
+        assertEq("REST-RESPONSE-ERROR", late.get(HangGuard).err, "the late answer");
+        hash<auto> next = post(client, "/order", Once);
+        assertEq(first.err, next.err, "the late refusal leaves the kept error");
+        checkCounts(2, 1, "no renewal after the late refusal");
+        client.ageFailure();
+        post(client, "/order", Once);
+        checkCounts(2, 2, "one renewal after the minute");
+    }
+
+    private loginRefusedAgain() {
+        hash<auto> opts = login();
+        token();
+        srv.script("/order", {"text": response(401, "{}", {"WWW-Authenticate": "Bearer"})});
+        AgingClient client(opts);
+        on_exit client.getConnectionManager().closeAll();
+        post(client, "/order", Once);
+        checkCounts(1, 0, "the old login is refused");
+        for (int i = 2; i < 5; ++i) {
+            assertEq("REST-RESPONSE-ERROR", post(client, "/order", Once).err);
+            checkCounts(i, 1, "the new login is refused, call " + i);
+        }
+        client.age();
+        post(client, "/order", Once);
+        checkCounts(5, 2, "renewed when the login is old enough");
+    }
+
+    private loginOtherReasons() {
+        foreach hash<auto> row in ((
+            {"name": "insufficient_scope", "headers": {"WWW-Authenticate":
+                "Bearer realm=\"test\", error=\"insufficient_scope\", scope=\"orders\""}},
+            {"name": "insufficient_scope without quotes", "headers": {"WWW-Authenticate":
+                "Bearer error=insufficient_scope"}},
+            {"name": "invalid_token", "headers": {"WWW-Authenticate":
+                "Bearer realm=\"test\", error=\"invalid_token\", error_description=\"expired\""}, "marked": True},
+            {"name": "description only", "headers": {"WWW-Authenticate":
+                "Bearer error_description=\"error insufficient_scope\""}, "marked": True},
+            {"name": "no header", "marked": True},
+            {"name": "own login", "call": {"authorization": "Bearer own-login"}},
+            {"name": "fixed token", "options": {"token": "old-login"}},
+            {"name": "no refresh token", "kind": "no refresh token"},
+            {"name": "renewal switched off", "kind": "switched off"},
+            {"name": "user name and password", "options": {"username": "user", "password": "invented-secret"}},
+            {"name": "403", "status": 403},
+            {"name": "407", "status": 407},
+        )) {
+            newServers();
+            hash<auto> opts = row.options ? options(row.options) : login(row.kind ?? "refresh");
+            token();
+            srv.script("/order", {"text": response(row.status ?? 401, "{}", row.headers)}, {"text": response(200)});
+            AgingClient client(opts);
+            on_exit client.getConnectionManager().closeAll();
+            try {
+                client.restDoRequestWithOptions("POST", "/order", {"id": 42}, row.call, Once);
+                fail(row.name + ": not refused");
+            } catch (hash<ExceptionInfo> ex) {
+                assertEq("REST-RESPONSE-ERROR", ex.err, row.name);
+            }
+            assertEq(row.marked ?? False, client.isMarked(), row.name + ": marked");
+            checkCounts(1, 0, row.name);
+            assertEq(200, post(client, "/order", Once).response.status_code, row.name);
+            checkCounts(2, row.marked ? 1 : 0, row.name + ": next call");
+        }
+        # a call with a login of its own does not renew the refused one of the client
+        newServers();
+        hash<auto> opts = login();
+        token();
+        refuseOnce();
+        AgingClient client(opts);
+        on_exit client.getConnectionManager().closeAll();
+        post(client, "/order", Once);
+        assertTrue(client.isMarked());
+        client.restDoRequestWithOptions("POST", "/order", {"id": 42}, {"authorization": "Bearer own-login"}, Once);
+        checkCounts(2, 0, "own login after the mark");
+        assertEq("Bearer own-login", srv.logins."/order".last());
+    }
+
+    private loginShared() {
+        foreach bool works in ((True, False)) {
+            newServers();
+            hash<auto> opts = login();
+            if (works) {
+                token();
+            } else {
+                srv.script("/token", {"text": response(400, "{\"error\": \"invalid_grant\"}")});
+            }
+            hash<auto> refused = {"text": response(401, "{}", {"WWW-Authenticate": "Bearer"})};
+            srv.script("/order", refused, refused, {"text": response(200)});
+            RestClientIo::RestClientIo first(opts);
+            on_exit first.getConnectionManager().closeAll();
+            RestClientIo::RestClientIo second = first.copyWithUrl(srv.getUrl());
+            on_exit second.getConnectionManager().closeAll();
+            post(first, "/order", Once);
+            post(second, "/order", Once);
+            checkCounts(2, 0, "both are refused");
+            if (works) {
+                assertEq(200, post(first, "/order", Once).response.status_code);
+                checkCounts(3, 1, "the first renews");
+                assertEq(200, post(second, "/order", Once).response.status_code);
+                checkCounts(4, 1, "the second takes the new login over");
+                assertEq("Bearer new-login", srv.logins."/order".last());
+            } else {
+                for (int i = 0; i < 2; ++i) {
+                    checkRenewalError(post(first, "/order", Once), "first");
+                    checkRenewalError(post(second, "/order", Once), "second");
+                }
+                assertEq(2, srv.count("/order"), "nothing sent");
+                assertLe(2, srv.count("/token"), "at most one token request for each client");
+            }
+        }
+    }
+
+    private loginBody() {
+        foreach *hash<auto> call in ((NOTHING, Once)) {
+            newServers();
+            hash<auto> opts = login() + {"rest_body_auth_error_check": {"expired": True}};
+            token();
+            srv.script("/order", {"text": response(200, "{\"expired\": true}")}, {"text": response(200)});
+            AgingClient client(opts);
+            on_exit client.getConnectionManager().closeAll();
+            hash<auto> result = post(client, "/order", call);
+            if (call) {
+                assertEq("REST-RESPONSE-ERROR", result.err);
+                checkCounts(1, 0, "with the option");
+                assertEq(200, post(client, "/order", call).response.status_code);
+            } else {
+                assertEq(200, result.response.status_code);
+            }
+            checkCounts(2, 1, "renewed");
+        }
+    }
+
+    private loginOtherCalls() {
+        {
+            hash<auto> opts = login();
+            token();
+            hash<auto> refused = {"text": response(401, "{}", {"WWW-Authenticate": "Bearer"})};
+            srv.script("/order", refused, refused, {"text": response(200)});
+            AgingClient client(opts);
+            on_exit client.getConnectionManager().closeAll();
+            post(client, "/order", Once);
+            assertEq(200, post(client, "/order").response.status_code);
+            checkCounts(3, 1, "without the option, the call is refused first, renews and sends again");
+            assertEq(200, post(client, "/order", Once).response.status_code);
+            checkCounts(4, 1, "the mark is out of date");
+        }
+        # the new token is about to expire too: one renewal in the call
+        newServers();
+        hash<auto> opts = login();
+        token("refresh", 1);
+        refuseOnce();
+        AgingClient client(opts);
+        on_exit client.getConnectionManager().closeAll();
+        post(client, "/order", Once);
+        client.expire();
+        assertEq(200, post(client, "/order", Once).response.status_code);
+        checkCounts(2, 1, "a mark and an expired token: one renewal");
+        # without a mark, an expired token is renewed as before
+        client.setToken("Bearer", "expired-login", "refresh-value", now_us() - 1s);
+        assertEq(200, post(client, "/order", Once).response.status_code);
+        checkCounts(3, 2, "an expired token");
+    }
+}

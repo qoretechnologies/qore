@@ -445,6 +445,21 @@ public class A2aServerHandler inherits JsonRpcHandler, ServerSentEventHandler, H
     */
     hash<auto> updateTaskState(string task_id, string new_state, *hash<auto> message) {
         hash<auto!> status_update;
+        hash<auto> response = updateTaskStateLocal(task_id, new_state, message, \status_update);
+
+        # Send push notifications (outside write lock to avoid deadlock)
+        sendTaskPushNotification(task_id, "TaskStatusUpdateEvent", status_update);
+
+        # Notify SSE connections (outside write lock)
+        notifySseConnections(task_id, "TaskStatusUpdateEvent", status_update);
+
+        return response;
+    }
+
+    #! Updates a task's state under the write lock and wakes waiters, without performing network I/O
+    private hash<auto> updateTaskStateLocal(string task_id, string new_state, *hash<auto> message,
+            *reference<hash<auto!>> status_update_out) {
+        hash<auto!> status_update;
         hash<auto> response;
         Qore::Thread::Condition task_cond;
         Qore::Thread::Mutex task_lck;
@@ -500,12 +515,7 @@ public class A2aServerHandler inherits JsonRpcHandler, ServerSentEventHandler, H
         on_exit task_lck.unlock();
         task_cond.broadcast();
 
-        # Send push notifications (outside write lock to avoid deadlock)
-        sendTaskPushNotification(task_id, "TaskStatusUpdateEvent", status_update);
-
-        # Notify SSE connections (outside write lock)
-        notifySseConnections(task_id, "TaskStatusUpdateEvent", status_update);
-
+        status_update_out = status_update;
         return response;
     }
 
@@ -825,14 +835,31 @@ public class A2aServerHandler inherits JsonRpcHandler, ServerSentEventHandler, H
 
             updateTaskState(task_id, A2aTaskState::Completed, response);
         } catch (hash<ExceptionInfo> ex) {
-            error("Stream message handler error: %s", log_get_masked_exception_summary(ex));
+            # Record the terminal failed state and queue SSE notifications with thread cancellation deferred
+            # (short lock + queue-only work; no network I/O or logging inside defer_thread_cancel) (Refs #10170).
+            *hash<auto!> status_update;
+            defer_thread_cancel(sub () {
+                try {
+                    updateTaskStateLocal(task_id, A2aTaskState::Failed, {
+                        "role": "agent",
+                        "parts": ({"type": "text", "text": sprintf("Error: %s: %s", ex.err, ex.desc)},),
+                    }, \status_update);
+                    notifySseConnections(task_id, "TaskStatusUpdateEvent", status_update);
+                } catch () {
+                    # Ignore if state transition fails (e.g., already canceled by client)
+                }
+            });
             try {
-                updateTaskState(task_id, A2aTaskState::Failed, {
-                    "role": "agent",
-                    "parts": ({"type": "text", "text": sprintf("Error: %s: %s", ex.err, ex.desc)},),
-                });
+                error("Stream message handler error: %s", log_get_masked_exception_summary(ex));
             } catch () {
-                # Ignore if state transition fails
+                # ignore logging failure in a cancelled thread
+            }
+            if (ex.err == "THREAD-CANCELLED") {
+                rethrow;
+            }
+            if (status_update) {
+                # Push notification webhook delivery performs network I/O; keep outside defer_thread_cancel
+                sendTaskPushNotification(task_id, "TaskStatusUpdateEvent", status_update);
             }
         }
     }
@@ -1106,6 +1133,10 @@ public class A2aServerHandler inherits JsonRpcHandler, ServerSentEventHandler, H
     private streamMessageCallbackBackground(string task_id, hash<A2aTaskInfo> task,
             hash<auto> handler_message, code<nothing(hash<auto>, hash<auto>, code<nothing(hash<auto>)>)> handler, *string context_id,
             hash<auto> user_message, Queue queue, string version) {
+        # Always signal end of stream even if this background thread is cancelled (Refs #10170)
+        on_exit defer_thread_cancel(sub () {
+            queue.push(False);
+        });
         list<hash<auto>> assembled_parts = ();
 
         code<nothing(hash<auto>)> token_callback = sub (hash<auto> partial) {
@@ -1158,25 +1189,41 @@ public class A2aServerHandler inherits JsonRpcHandler, ServerSentEventHandler, H
             }
             queue.push(formatSseEvent(task_id, "TaskStatusUpdateEvent", final_status, version));
         } catch (hash<ExceptionInfo> ex) {
-            error("Stream handler error: %s", log_get_masked_exception_summary(ex));
+            # Record the terminal failed state and queue SSE notifications with thread cancellation deferred
+            # (short lock + queue-only work; no network I/O or logging inside defer_thread_cancel) (Refs #10170).
+            *hash<auto!> status_update;
+            defer_thread_cancel(sub () {
+                try {
+                    updateTaskStateLocal(task_id, A2aTaskState::Failed, {
+                        "role": "agent",
+                        "parts": ({"type": "text", "text": sprintf("Error: %s: %s", ex.err, ex.desc)},),
+                    }, \status_update);
+                    notifySseConnections(task_id, "TaskStatusUpdateEvent", status_update);
+                } catch () {
+                    # Ignore if state transition fails (e.g., already canceled by client)
+                }
+                try {
+                    hash<auto> fail_status;
+                    {
+                        AutoReadLock al(rwl);
+                        fail_status = getTaskResponse(task_map{task_id}, NOTHING, version).status;
+                    }
+                    queue.push(formatSseEvent(task_id, "TaskStatusUpdateEvent", fail_status, version));
+                } catch () {}
+            });
             try {
-                updateTaskState(task_id, A2aTaskState::Failed, {
-                    "role": "agent",
-                    "parts": ({"type": "text", "text": sprintf("Error: %s: %s", ex.err, ex.desc)},),
-                });
-            } catch () {}
-            hash<auto> fail_status;
-            {
-                AutoReadLock al(rwl);
-                fail_status = getTaskResponse(task_map{task_id}, NOTHING, version).status;
+                error("Stream handler error: %s", log_get_masked_exception_summary(ex));
+            } catch () {
+                # ignore logging failure in a cancelled thread
             }
-            try {
-                queue.push(formatSseEvent(task_id, "TaskStatusUpdateEvent", fail_status, version));
-            } catch () {}
+            if (ex.err == "THREAD-CANCELLED") {
+                rethrow;
+            }
+            if (status_update) {
+                # Push notification webhook delivery performs network I/O; keep outside defer_thread_cancel
+                sendTaskPushNotification(task_id, "TaskStatusUpdateEvent", status_update);
+            }
         }
-
-        # Signal end of stream
-        queue.push(False);
     }
 
     #! Handles streaming POST fallback when no stream handler is registered
@@ -1452,7 +1499,8 @@ public class A2aServerHandler inherits JsonRpcHandler, ServerSentEventHandler, H
         @ref True "True" or \c ssl_verify_mode \c SSL_VERIFY_NONE), or an explicit verification (\c ssl_verify_cert
         @ref True "True" or \c ssl_verify_mode \c SSL_VERIFY_PEER), which wins over the process-wide TLS
         verification mode; other keys are ignored, also \c ssl_pinned_cert and an opt-out given with it, as for
-        @ref getPushConnectionManagerOptions(); see @ref A2aServerHandler_push_tls
+        @ref getPushConnectionManagerOptions(); see @ref A2aServerHandler_push_tls.  References to environment
+        variables are not replaced in these locations
 
         @throw A2A-SERVER-ERROR the handler already has a connection manager, whose options are set
         @throw SANDBOX-OBJECT-ACCESS-ERROR the caller is sandboxed and its sandbox did not create the handler

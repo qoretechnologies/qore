@@ -84,46 +84,20 @@ public class RestSchemaActionOperation inherits DataProvider::PublishedSchemaObj
         #! The operation object
         OpenApi3::OperationObject op;
 
-        #! The flattened request type with the overlay applied
-        *AbstractDataProviderType request_type;
-
-        #! Values sent but not asked for, each following another option
-        /** @see @ref RestSchemaActions::RestSchemaFieldOverlayInfo::value_from "value_from"
+        #! The request type and what the action's options are converted with
+        /** Read only with getRequestValues(), which builds them if the constructor left them to be built on first
+            use
         */
-        list<hash<RestSchemaDerivedValueInfo>> derived_values = ();
+        hash<RestSchemaRequestValues> request_values;
 
-        #! The envelope the body options are rebuilt into, if the manifest lifted them out of one
-        /** @see @ref RestSchemaActions::RestSchemaActionInfo::request_unwrap "request_unwrap"
-        */
-        *list<string> request_wrap;
+        #! @ref True while @ref request_values is still to be built
+        bool request_pending = False;
 
-        #! The fixed values that envelope carries beside the lifted body
-        list<hash<RestSchemaRequestWrapValueInfo>> request_wrap_fixed = ();
+        #! @ref True if the constructor left the request type to be built on first use
+        bool request_deferred = False;
 
-        #! The operation declares a <b>required</b> object body whose properties were flattened into options
-        /** An operation can declare a required body every property of which is optional, and then the
-            minimal valid request carries an empty object rather than no body at all: Pinecone's index
-            statistics take an optional metadata filter and nothing else, so the ordinary call - "how
-            many records are in this index" - supplies no option and must still send \c {}.
-
-            Sending nothing there fails the schema's own request validation before the request is made,
-            which reads as the action being broken.  An <b>optional</b> body is unaffected and still sends
-            nothing when nothing is supplied.
-        */
-        bool body_required_object = False;
-
-        #! Values assembled from options published in their place
-        /** @see @ref RestSchemaActions::RestSchemaFieldOverlayInfo::lift "lift"
-        */
-        list<hash<RestSchemaLiftedValueInfo>> lifted_values = ();
-
-        #! Header values dropped by the overlay, which the connection is expected to supply
-        /** An ignored header is one the connection owns - an API key, the tenant a Xero connection works
-            in - so the action must not ask for it, and the request must still carry it.  These are
-            filled in from the REST client's own default headers when the request is built, and a
-            required one the connection does not send is reported as the connection problem it is.
-        */
-        list<hash<RestSchemaConnectionHeaderInfo>> connection_headers = ();
+        #! The declarations of the action set that name options of this action; see checkDeclarations()
+        *hash<RestSchemaActionDeclarationInfo> declarations;
 
         #! The action output type: the success response body, unwrapped
         *AbstractDataProviderType response_type;
@@ -137,12 +111,6 @@ public class RestSchemaActionOperation inherits DataProvider::PublishedSchemaObj
         #! @ref True if the constructor left the output type to be built on first use
         bool response_deferred = False;
 
-        #! The reverse map from action option name to transport location
-        hash<string, hash<RestSchemaFlatFieldInfo>> flat_map = {};
-
-        #! Request value conversion tree, keyed by action option name
-        hash<string, hash<auto>> request_conv = {};
-
         #! Response value conversion tree for the response body
         *hash<auto> response_conv;
 
@@ -154,12 +122,6 @@ public class RestSchemaActionOperation inherits DataProvider::PublishedSchemaObj
 
         #! The host source this action takes its request host from, if any
         *hash<RestSchemaHostSourceInfo> host_source;
-
-        #! The published name of the synthesized host key option, if this action has one
-        /** Not the same as @ref RestSchemaActions::RestSchemaHostSourceInfo::key_option "key_option" when
-            an overlay renamed it, which is what the request carries.
-        */
-        *string host_key_option;
     }
 
     #! Resolves the manifest entry against the schema and derives the action's types
@@ -172,17 +134,26 @@ public class RestSchemaActionOperation inherits DataProvider::PublishedSchemaObj
         rather than here; the response it is built from is still selected here, so an ambiguous output contract
         is still reported here, while an unwrap path or a response overlay that does not apply is reported by
         the first call of getResponseType()
+        @param lazy_request if @ref True, the request type and all that the action's options are converted with are
+        built when they are first needed rather than here; an overlay that does not apply to the request is then
+        reported by the first call that needs them
+        @param declarations the declarations of the action set that name options of this action; they are checked by
+        checkDeclarations()
 
         @throw REST-SCHEMA-ACTION-ERROR the operation cannot be resolved, the overlay does not apply, or the
         output contract is ambiguous
 
-        @since RestSchemaActions 1.0 the \a lazy_response parameter
+        @since
+        - RestSchemaActions 1.0 the \a lazy_response parameter
+        - RestSchemaActions 1.21 the \a lazy_request and \a declarations parameters
     */
     constructor(AbstractRestSchemaValidator schema, hash<RestSchemaActionInfo> info,
-            *hash<RestSchemaHostSourceInfo> host_source, *bool lazy_response) {
+            *hash<RestSchemaHostSourceInfo> host_source, *bool lazy_response, *bool lazy_request,
+            *hash<RestSchemaActionDeclarationInfo> declarations) {
         self.schema = schema;
         self.info = info;
         self.host_source = host_source;
+        self.declarations = declarations;
         on_error rethrow $1.err, sprintf("%s (while building action %y from \"%s %s\")", $1.desc, info.action,
             info.method.upr(), info.path);
 
@@ -192,7 +163,12 @@ public class RestSchemaActionOperation inherits DataProvider::PublishedSchemaObj
                 schema.className());
         }
         resolveOperation();
-        buildRequestType();
+        if (lazy_request && hasRequestSources()) {
+            request_pending = True;
+            request_deferred = True;
+        } else {
+            request_values = buildRequestValues();
+        }
         selectResponse();
         if (response_pending) {
             if (lazy_response) {
@@ -212,8 +188,8 @@ public class RestSchemaActionOperation inherits DataProvider::PublishedSchemaObj
         # shared does not make what it gives safe to keep for every caller; code that keeps its types process-wide
         # freezes them (freeze() fails for the tenant's types) or checks them with isSharedObject() itself
         if (SandboxManager::createsSharedObjects()) {
-            if (request_type) {
-                request_type.freezeForCaller();
+            if (request_values.type) {
+                request_values.type.freezeForCaller();
             }
             if (response_type) {
                 response_type.freezeForCaller();
@@ -253,10 +229,12 @@ public class RestSchemaActionOperation inherits DataProvider::PublishedSchemaObj
 
         @return the option name, or @ref nothing when the action sends to the connection's own host
 
+        @throw REST-SCHEMA-ACTION-ERROR see getRequestType()
+
         @see @ref RestSchemaActions::RSAL_HOST "RSAL_HOST"
     */
     *string getHostKeyOption() {
-        return host_key_option;
+        return getRequestValues().host_key_option;
     }
 
     #! Returns the HTTP method in UPPER case
@@ -279,9 +257,97 @@ public class RestSchemaActionOperation inherits DataProvider::PublishedSchemaObj
         return pio;
     }
 
+    # process-wide registry getter (qore#8245)
     #! Returns the flattened request type, or @ref nothing if the action takes no input
+    /** A request type that was not built at construction is built by the first call that needs it, once; a build that
+        fails throws and leaves nothing behind, and the next call builds it again.
+
+        @throw REST-SCHEMA-ACTION-ERROR an overlay of the manifest does not apply to the request, or a declaration of
+        the action set names an option that the action does not have; only possible if the request type was not built
+        at construction
+    */
     *AbstractDataProviderType getRequestType() {
-        return request_type;
+        return getRequestValues().type;
+    }
+
+    # process-wide registry getter (qore#8245)
+    #! Returns the request type and what the action's options are converted with, building them if necessary
+    /** Every reader of these values uses this method.  As for getResponseValues(), what a sandboxed caller builds is
+        private to that caller, and only the build of a caller that may change shared state is kept (qore#7104).
+
+        @throw REST-SCHEMA-ACTION-ERROR see getRequestType()
+    */
+    private hash<RestSchemaRequestValues> getRequestValues() {
+        if (request_pending) {
+            *hash<RestSchemaRequestValues> built;
+            schema.runTypeBuild(sub () {
+                # another thread may have built them while this one waited for the build lock
+                if (request_pending) {
+                    on_error rethrow $1.err, sprintf("%s (while building the options of action %y from "
+                        "\"%s %s\")", $1.desc, info.action, info.method.upr(), info.path);
+                    hash<RestSchemaRequestValues> values = buildRequestValues();
+                    checkDeclaredOptions(values);
+                    built = values;
+                    # a shared operation is changed only by code that may change shared state (qore#7714)
+                    if (DataProvider::mayRegisterShared() && (!SandboxManager::isSharedObject(self)
+                            || SandboxManager::isProcessWideRegistrationAllowed())) {
+                        if (values.type && SandboxManager::isSharedObject(self)
+                                && SandboxManager::isRegisteredObject(self)
+                                && DataProvider::deferPublishedObject(values.type, sub () {
+                                    schema.runTypeBuild(sub () {
+                                        # also if another thread resolved this operation directly while the batch of
+                                        # the catalog published values.type: the operation then keeps the type that
+                                        # the catalog has (qore#6947)
+                                        if (request_pending || (request_values.type !== values.type
+                                                && SandboxManager::isRegisteredObject(values.type))) {
+                                            values.type.freeze();
+                                            request_values = values;
+                                            request_pending = False;
+                                        }
+                                    });
+                                }, schema)) {
+                            # published with the catalog batch and committed after it; see getResponseValues()
+                        } else {
+                            publishRequestValues(values);
+                        }
+                    }
+                }
+            });
+            if (built) {
+                return built;
+            }
+        }
+        return request_values;
+    }
+
+    #! Keeps the values that buildRequestValues() built
+    private publishRequestValues(hash<RestSchemaRequestValues> values) {
+        # the types of a shared operation are shared with it (qore#7714); only code that may change it publishes them
+        if (values.type && SandboxManager::isSharedObject(self)) {
+            if (SandboxManager::isRegisteredObject(self)) {
+                DataProvider::freezePublishedObjects(values.type);
+            }
+            values.type.freeze();
+        }
+        request_values = values;
+        request_pending = False;
+    }
+
+    #! Returns @ref True if the constructor left the request type to be built on first use
+    /** The result does not change once the type is built, so an action definition generated from the operation is the
+        same before and after.  An operation without parameters, body and host source has nothing to defer.
+
+        @since RestSchemaActions 1.21
+    */
+    bool isRequestTypeDeferred() {
+        return request_deferred;
+    }
+
+    #! Returns @ref True if the request type is still to be built
+    /** @since RestSchemaActions 1.21
+    */
+    bool isRequestTypePending() {
+        return request_pending;
     }
 
     # process-wide registry getter (qore#8245)
@@ -389,12 +455,12 @@ public class RestSchemaActionOperation inherits DataProvider::PublishedSchemaObj
         @see @ref RestSchemaActions::RestSchemaActionDataProvider "RestSchemaActionDataProvider"
     */
     list<hash<RestSchemaConnectionHeaderInfo>> getConnectionHeaders() {
-        return connection_headers;
+        return getRequestValues().connection_headers;
     }
 
     #! Returns the reverse map from action option name to transport location
     hash<string, hash<RestSchemaFlatFieldInfo>> getFlatMap() {
-        return flat_map;
+        return getRequestValues().flat_map;
     }
 
     #! Returns @ref True if a schema object explicitly allows JSON \c null
@@ -407,7 +473,7 @@ public class RestSchemaActionOperation inherits DataProvider::PublishedSchemaObj
 
     #! Returns the schema for the named action option, or @ref nothing if none is declared
     private auto getOptionSchema(string option) {
-        *hash<RestSchemaFlatFieldInfo> fi = flat_map{option};
+        *hash<RestSchemaFlatFieldInfo> fi = getRequestValues().flat_map{option};
         if (!fi) {
             return NOTHING;
         }
@@ -434,7 +500,8 @@ public class RestSchemaActionOperation inherits DataProvider::PublishedSchemaObj
 
     #! Returns the action's request fields in presentation order
     *hash<string, AbstractDataField> getRequestFields() {
-        return request_type ? request_type.getFields() : NOTHING;
+        *AbstractDataProviderType type = getRequestValues().type;
+        return type ? type.getFields() : NOTHING;
     }
 
     #! Validates a value for an action option against the option's schema, as the request validator does
@@ -452,10 +519,16 @@ public class RestSchemaActionOperation inherits DataProvider::PublishedSchemaObj
         @since RestSchemaActions 1.0
     */
     checkOptionValue(string option, auto value) {
-        *hash<RestSchemaFlatFieldInfo> fi = DataProvider::AbstractDataProvider::isEncodingInvalid(option) ? NOTHING : flat_map{option};
+        checkOptionValueIntern(getRequestValues(), option, value);
+    }
+
+    #! Validates a value for an action option; see checkOptionValue()
+    private checkOptionValueIntern(hash<RestSchemaRequestValues> rq, string option, auto value) {
+        *hash<RestSchemaFlatFieldInfo> fi = DataProvider::AbstractDataProvider::isEncodingInvalid(option) ? NOTHING
+            : rq.flat_map{option};
         if (!fi) {
             throw "REST-SCHEMA-ACTION-ERROR", sprintf("action %y has no option %s; options: %y", info.action,
-                DataProvider::AbstractDataProvider::getErrorName(option), sort(keys flat_map));
+                DataProvider::AbstractDataProvider::getErrorName(option), sort(keys rq.flat_map));
         }
         if (!fi.lift_into.val() && (fi.loc == RSAL_PATH || fi.loc == RSAL_QUERY || fi.loc == RSAL_HEADER)) {
             # a parameter is checked as the request validator checks it, including a query argument's conversion
@@ -475,10 +548,209 @@ public class RestSchemaActionOperation inherits DataProvider::PublishedSchemaObj
             }
         }
         # no schema declaration to check against: the derived type of the option
-        *AbstractDataField field = getRequestFields(){option};
+        *AbstractDataField field = rq.type ? rq.type.getFields(){option} : NOTHING;
         if (field) {
             field.getType().acceptsValue(value);
         }
+    }
+
+    #! Returns @ref True if the operation has anything that an option can be derived from
+    private bool hasRequestSources() {
+        return info.host_from.val() || info.fields || pio.parameters || op.parameters || op.body || pio.body
+            || path_var_names ? True : False;
+    }
+
+    #! Checks the declarations of the action set that name options of this action
+    /** If the request type was not built yet, only names are checked that need no types: those of options that come
+        from the operation's parameters, and those of the reference data that the action's overlay names.  What cannot
+        be decided without types is checked when the request type is built.
+
+        @throw REST-SCHEMA-ACTION-ERROR a declaration names an option that the action does not have, or gives an
+        option a value that its schema rejects
+
+        @since RestSchemaActions 1.21
+    */
+    checkDeclarations() {
+        if (!declarations) {
+            return;
+        }
+        if (request_pending) {
+            checkDeclaredNames();
+        } else {
+            checkDeclaredOptions(request_values);
+        }
+    }
+
+    #! Checks the names of the declarations that need no types; see checkDeclarations()
+    private checkDeclaredNames() {
+        foreach hash<auto> i in (info.fields.pairIterator()) {
+            # such a value is no option of its own, so it has no dropdown
+            if (i.value.ignore || i.value.lift || i.value.value_from.val()) {
+                continue;
+            }
+            foreach string key in (("ref_data", "element_ref_data")) {
+                if (i.value{key}.val() && !exists declarations.reference_data{i.value{key}}) {
+                    throwUndeclaredReferenceData(i.value.name ?? i.key, key, i.value{key});
+                }
+            }
+        }
+        *hash<string, bool> names = getParameterOptionNames();
+        if (!exists names) {
+            return;
+        }
+        foreach hash<RestSchemaReferenceDataInfo> rd in (declarations.listings) {
+            checkListingNames(rd, names);
+        }
+        foreach hash<RestSchemaHostSourceInfo> hs in (declarations.host_sources) {
+            checkHostSourceNames(hs, names);
+        }
+    }
+
+    #! Checks the declarations with the options of the action; see checkDeclarations()
+    private checkDeclaredOptions(hash<RestSchemaRequestValues> rq) {
+        if (!declarations) {
+            return;
+        }
+        hash<string, bool> names = (map {$1: True}, keys rq.flat_map) ?? {};
+        foreach hash<RestSchemaHostSourceInfo> hs in (declarations.host_sources) {
+            checkHostSourceNames(hs, names);
+        }
+        # the option the host is resolved from is synthesized when the request type is built, so every action
+        # naming a host source has one; a manifest that dropped it with "ignore" would leave the host
+        # unresolvable, and that is worth catching here rather than at the moment a request is made
+        if (info.host_from.val() && !rq.host_key_option.val()) {
+            throw "REST-SCHEMA-ACTION-ERROR", sprintf("action %y takes its host from host source %y, but "
+                "publishes no option to resolve it from; an overlay that drops the key option leaves "
+                "the request with no host to go to", info.action, info.host_from);
+        }
+        # a fixed option that the listing action does not accept, or a value that its schema rejects (ex: a
+        # page size above the operation's maximum), would fail only when a user opened a dropdown, so check
+        # it now
+        foreach hash<RestSchemaReferenceDataInfo> rd in (declarations.listings) {
+            checkListingNames(rd, names);
+            foreach hash<auto> o in (rd.options.pairIterator()) {
+                try {
+                    checkOptionValueIntern(rq, o.key, o.value);
+                } catch (hash<ExceptionInfo> ex) {
+                    # the check did not end: a schema error would be kept for the next readers
+                    if (is_reader_failure(ex.err)) {
+                        rethrow;
+                    }
+                    throw "REST-SCHEMA-ACTION-ERROR", sprintf("reference data %y passes %s in option %y to action "
+                        "%y, which its schema rejects: %s: %s", rd.name,
+                        DataProvider::AbstractDataProvider::getErrorValue(o.value), o.key, info.action, ex.err,
+                        ex.desc);
+                }
+            }
+        }
+        checkReferenceDataFields(rq.type ? rq.type.getFields() : NOTHING);
+    }
+
+    #! Checks that every option that reference data listed by the action names is one of the given options
+    private checkListingNames(hash<RestSchemaReferenceDataInfo> rd, hash<string, bool> names) {
+        if (rd.options_reference.val() && !names{rd.reference_option}) {
+            throw "REST-SCHEMA-ACTION-ERROR", sprintf("invalid reference partition option for %y", rd.name);
+        }
+        foreach string opt in (keys rd.options) {
+            if (!names{opt}) {
+                throw "REST-SCHEMA-ACTION-ERROR", sprintf("reference data %y passes option %s to action %y, "
+                    "which does not declare it; options: %y", rd.name,
+                    DataProvider::AbstractDataProvider::getErrorName(opt), info.action, sort(keys names));
+            }
+        }
+        foreach string opt in (keys rd.options_from) {
+            if (!names{opt}) {
+                throw "REST-SCHEMA-ACTION-ERROR", sprintf("reference data %y forwards a value into option "
+                    "%s of action %y, which does not declare it; options: %y", rd.name,
+                    DataProvider::AbstractDataProvider::getErrorName(opt), info.action, sort(keys names));
+            }
+        }
+    }
+
+    #! Checks that every option that a host source resolved by the action names is one of the given options
+    private checkHostSourceNames(hash<RestSchemaHostSourceInfo> hs, hash<string, bool> names) {
+        string lookup_option = hs.lookup_option ?? hs.key_option;
+        if (DataProvider::AbstractDataProvider::isEncodingInvalid(lookup_option) || !names{lookup_option}) {
+            throw "REST-SCHEMA-ACTION-ERROR", sprintf("host source %y passes the lookup key to option %s "
+                "of action %y, which does not declare it; options: %y", hs.name,
+                DataProvider::AbstractDataProvider::getErrorName(lookup_option), info.action, sort(keys names));
+        }
+        foreach string opt in (keys hs.options) {
+            if (!names{opt}) {
+                throw "REST-SCHEMA-ACTION-ERROR", sprintf("host source %y passes option %s to action %y, "
+                    "which does not declare it; options: %y", hs.name,
+                    DataProvider::AbstractDataProvider::getErrorName(opt), info.action, sort(keys names));
+            }
+        }
+    }
+
+    #! Checks the reference data that the action's options name
+    /** Every reference data name must be declared, or the dropdown would silently stay empty.  The listing action is
+        not built here: an action whose listing action has a mistake is usable without its dropdown.
+    */
+    private checkReferenceDataFields(*hash<string, AbstractDataField> fields) {
+        foreach hash<auto> f in (fields.pairIterator()) {
+            *hash<auto> attr = f.value.getAttributes();
+            foreach string key in (("ref_data", "element_ref_data")) {
+                if (!attr{key}.val()) {
+                    continue;
+                }
+                *hash<RestSchemaReferenceDataInfo> rd = declarations.reference_data{attr{key}};
+                if (!rd) {
+                    throwUndeclaredReferenceData(f.key, key, attr{key});
+                }
+                # a forwarded value has to come from somewhere: an action offering a dropdown scoped by
+                # a value it does not itself have would show an empty list and no reason for it
+                list<string> sources = map $1, rd.options_from.iterator();
+                sources += map $1, rd.filter_from.iterator();
+                foreach string from in (sources) {
+                    if (!exists fields{from}) {
+                        throw "REST-SCHEMA-ACTION-ERROR", sprintf("action %y option %y declares %s %y, "
+                            "which is scoped by option %y; action %y does not declare that option, so the "
+                            "dropdown could never be populated; options: %y", info.action, f.key, key,
+                            attr{key}, from, info.action, sort(keys fields));
+                    }
+                }
+            }
+        }
+    }
+
+    #! Throws the exception for an option that names reference data that no set of the application declares
+    private throwUndeclaredReferenceData(string option, string key, string name) {
+        throw "REST-SCHEMA-ACTION-ERROR", sprintf("action %y option %y declares %s %y, which is "
+            "not declared in the reference data of this action set or any of its peers; "
+            "declared reference data: %y", info.action, option, key, name,
+            sort(keys declarations.reference_data));
+    }
+
+    #! Returns the names of the action's options if all of them come from parameters, without building types
+    /** @return @ref nothing if the action has options whose names are known only once its types are built: those of
+        a request body, and the properties of a value that is published as several options
+    */
+    private *hash<string, bool> getParameterOptionNames() {
+        if ((op.body ?? pio.body).schema || info.host_from.val()) {
+            return;
+        }
+        hash<string, bool> rv = {};
+        *hash<string, OpenApi3::ParameterBase> params = pio.parameters + op.parameters;
+        foreach OpenApi3::ParameterBase param in (params.iterator()) {
+            switch (param.inLoc) {
+                case RSAL_PATH:
+                case RSAL_QUERY:
+                case RSAL_HEADER: {
+                    hash<RestSchemaFieldOverlayInfo> ov = getFieldOverlay(info.fields, param.inLoc, param.name);
+                    if (ov.ignore || ov.value_from.val()) {
+                        break;
+                    }
+                    if (ov.lift) {
+                        return;
+                    }
+                    rv{ov.name ?? param.name} = True;
+                    break;
+                }
+            }
+        }
+        return rv;
     }
 
     #! Returns the schema of a value in the request: a parameter or a property of the body, or @ref nothing
@@ -516,21 +788,22 @@ public class RestSchemaActionOperation inherits DataProvider::PublishedSchemaObj
         @throw REST-SCHEMA-ACTION-ERROR an unknown option was supplied or a path variable is missing
     */
     hash<auto> unflatten(*hash<auto> options) {
+        hash<RestSchemaRequestValues> rq = getRequestValues();
         hash<auto> req = {};
         hash<auto> path_vars = {};
 
         # every option is validated before anything is assembled, because the values assembled for lifted
         # options below are placed in this hash and would otherwise be indistinguishable from supplied ones
         foreach string name in (keys options) {
-            if (!exists flat_map{name}) {
+            if (!exists rq.flat_map{name}) {
                 throw "REST-SCHEMA-ACTION-ERROR", sprintf("action %y has no option %s; known options: %y",
-                    info.action, DataProvider::AbstractDataProvider::getErrorName(name), sort(keys flat_map));
+                    info.action, DataProvider::AbstractDataProvider::getErrorName(name), sort(keys rq.flat_map));
             }
         }
-        validateOptionGroups(options);
+        validateOptionGroups(rq, options);
         # a value whose properties were published in its place is assembled from them here, so that it
         # travels as the single value the schema declares
-        foreach hash<RestSchemaLiftedValueInfo> lv in (lifted_values) {
+        foreach hash<RestSchemaLiftedValueInfo> lv in (rq.lifted_values) {
             hash<auto!> assembled = {};
             foreach hash<auto> i in (lv.options.pairIterator()) {
                 if (options.hasKey(i.value)) {
@@ -553,7 +826,7 @@ public class RestSchemaActionOperation inherits DataProvider::PublishedSchemaObj
         }
 
         foreach hash<auto> i in (options.pairIterator()) {
-            hash<RestSchemaFlatFieldInfo> fi = flat_map{i.key};
+            hash<RestSchemaFlatFieldInfo> fi = rq.flat_map{i.key};
             auto value = i.value;
             if (value instanceof hash<RestSchemaRawValue>) {
                 # the value is already what the wire takes - a record table's rendered query is - so the
@@ -562,7 +835,7 @@ public class RestSchemaActionOperation inherits DataProvider::PublishedSchemaObj
                     cast<hash<RestSchemaRawValue>>(value).value);
                 continue;
             }
-            if (*hash<auto> node = request_conv{i.key}) {
+            if (*hash<auto> node = rq.request_conv{i.key}) {
                 value = RestSchemaActionOperation::convertValue(value, node, True);
                 # a codec that converts to nothing is saying there is nothing to send: placing it anyway
                 # would put an empty value in the request, which a schema that constrains the argument
@@ -576,22 +849,22 @@ public class RestSchemaActionOperation inherits DataProvider::PublishedSchemaObj
         # an operation declaring a required object body must send one even when no property of it was
         # supplied: the minimal valid request is an empty object, and sending no body at all fails the
         # schema's own request validation before the request is made
-        if (body_required_object && !exists req.body) {
+        if (rq.body_required_object && !exists req.body) {
             req.body = {};
         }
 
         # the values the envelope fixes are added once some part of the body has been supplied; an action
         # whose body is entirely optional and left unset sends no body at all
-        if (request_wrap_fixed && exists req.body) {
-            foreach hash<RestSchemaRequestWrapValueInfo> fv in (request_wrap_fixed) {
+        if (rq.request_wrap_fixed && exists req.body) {
+            foreach hash<RestSchemaRequestWrapValueInfo> fv in (rq.request_wrap_fixed) {
                 req.body = RestSchemaActionOperation::setNested(req.body, fv.path, fv.name, fv.value);
             }
         }
 
         # a value that follows another option is filled in once every supplied option has been placed, so
         # that it carries exactly what the request will send rather than what the caller typed
-        foreach hash<RestSchemaDerivedValueInfo> dv in (derived_values) {
-            *hash<RestSchemaFlatFieldInfo> src = flat_map{dv.source};
+        foreach hash<RestSchemaDerivedValueInfo> dv in (rq.derived_values) {
+            *hash<RestSchemaFlatFieldInfo> src = rq.flat_map{dv.source};
             if (!src) {
                 continue;
             }
@@ -636,10 +909,11 @@ public class RestSchemaActionOperation inherits DataProvider::PublishedSchemaObj
         @throw REST-SCHEMA-ACTION-ERROR the request contains a value the action does not declare
     */
     hash<auto> flatten(hash<auto> wire) {
+        hash<RestSchemaRequestValues> rq = getRequestValues();
         # index the reverse map by location and wire name; an option published in another value's place
         # does not travel on its own, so it is not addressable here - the value it is assembled into is
         hash<string, hash<string, string>> rmap = {};
-        map rmap{$1.loc}{$1.wire_name} = $1.name, flat_map.iterator(), !$1.lift_into.val();
+        map rmap{$1.loc}{$1.wire_name} = $1.name, rq.flat_map.iterator(), !$1.lift_into.val();
 
         hash<auto> rv = {};
         code add = sub (string loc, string wire_name, auto value) {
@@ -648,7 +922,7 @@ public class RestSchemaActionOperation inherits DataProvider::PublishedSchemaObj
                 throw "REST-SCHEMA-ACTION-ERROR", sprintf("action %y does not declare a %s value named %y; "
                     "declared %s values: %y", info.action, loc, wire_name, loc, sort(keys rmap{loc}));
             }
-            if (*hash<auto> node = request_conv{name}) {
+            if (*hash<auto> node = rq.request_conv{name}) {
                 value = RestSchemaActionOperation::convertValue(value, node, False);
             }
             rv{name} = value;
@@ -657,7 +931,7 @@ public class RestSchemaActionOperation inherits DataProvider::PublishedSchemaObj
         # a lifted value is read from the request and split back into the options published in its place,
         # before the locations it came from are walked, so that it is not reported as undeclared there
         hash<string, hash<string, bool>> lifted_seen = {};
-        foreach hash<RestSchemaLiftedValueInfo> lv in (lifted_values) {
+        foreach hash<RestSchemaLiftedValueInfo> lv in (rq.lifted_values) {
             lifted_seen{lv.loc}{lv.wire_name} = True;
             auto value;
             switch (lv.loc) {
@@ -705,8 +979,8 @@ public class RestSchemaActionOperation inherits DataProvider::PublishedSchemaObj
             } else {
                 # the body may be nested, because the manifest can lift the action's options out of a fixed
                 # envelope; each value is looked up by the full path it was found at
-                hash<string, string> at_path = getBodyPathMap();
-                hash<string, bool> envelope = getBodyEnvelopePaths();
+                hash<string, string> at_path = RestSchemaActionOperation::getBodyPathMap(rq);
+                hash<string, bool> envelope = RestSchemaActionOperation::getBodyEnvelopePaths(rq);
                 code walk = sub (auto node, list<string> path) {
                     foreach hash<auto> i in (node.pairIterator()) {
                         list<string> here = path + i.key;
@@ -714,7 +988,7 @@ public class RestSchemaActionOperation inherits DataProvider::PublishedSchemaObj
                         if (exists at_path{key}) {
                             # a lifted value has already been split into the options published in its place
                             if (at_path{key}.val()) {
-                                if (*hash<auto> cnode = request_conv{at_path{key}}) {
+                                if (*hash<auto> cnode = rq.request_conv{at_path{key}}) {
                                     rv{at_path{key}} = RestSchemaActionOperation::convertValue(i.value, cnode,
                                         False);
                                 } else {
@@ -742,17 +1016,17 @@ public class RestSchemaActionOperation inherits DataProvider::PublishedSchemaObj
     /** A lifted value and a value the envelope fixes are not options, but they are declared, so they map
         to an empty name rather than being absent: absent is what makes a value undeclared.
     */
-    private hash<string, string> getBodyPathMap() {
+    private static hash<string, string> getBodyPathMap(hash<RestSchemaRequestValues> rq) {
         hash<string, string> rv = {};
-        foreach hash<RestSchemaFlatFieldInfo> fi in (flat_map.iterator()) {
+        foreach hash<RestSchemaFlatFieldInfo> fi in (rq.flat_map.iterator()) {
             if (fi.loc != RSAL_BODY || fi.lift_into.val()) {
                 continue;
             }
             rv{((fi.wire_path ?? ()) + fi.wire_name).join(".")} = fi.name;
         }
-        map rv{(($1.wire_path ?? ()) + $1.wire_name).join(".")} = "", lifted_values.iterator(),
+        map rv{(($1.wire_path ?? ()) + $1.wire_name).join(".")} = "", rq.lifted_values.iterator(),
             $1.loc == RSAL_BODY;
-        map rv{($1.path + $1.name).join(".")} = "", request_wrap_fixed.iterator();
+        map rv{($1.path + $1.name).join(".")} = "", rq.request_wrap_fixed.iterator();
         return rv;
     }
 
@@ -760,7 +1034,7 @@ public class RestSchemaActionOperation inherits DataProvider::PublishedSchemaObj
     /** Each level of each path is included, so that walking a nested body can tell an envelope level it is
         expected to descend through from a value nobody declared.
     */
-    private hash<string, bool> getBodyEnvelopePaths() {
+    private static hash<string, bool> getBodyEnvelopePaths(hash<RestSchemaRequestValues> rq) {
         hash<string, bool> rv = {};
         code add = sub (*list<string> path) {
             list<string> here = ();
@@ -769,9 +1043,9 @@ public class RestSchemaActionOperation inherits DataProvider::PublishedSchemaObj
                 rv{here.join(".")} = True;
             }
         };
-        map add($1.wire_path), flat_map.iterator(), $1.loc == RSAL_BODY && !$1.lift_into.val();
-        map add($1.wire_path), lifted_values.iterator(), $1.loc == RSAL_BODY;
-        map add($1.path), request_wrap_fixed.iterator();
+        map add($1.wire_path), rq.flat_map.iterator(), $1.loc == RSAL_BODY && !$1.lift_into.val();
+        map add($1.wire_path), rq.lifted_values.iterator(), $1.loc == RSAL_BODY;
+        map add($1.path), rq.request_wrap_fixed.iterator();
         return rv;
     }
 
@@ -801,9 +1075,10 @@ public class RestSchemaActionOperation inherits DataProvider::PublishedSchemaObj
     }
 
     #! Enforces the same nonempty alternatives and exclusions advertised by the action's form
-    private validateOptionGroups(*hash<auto> options) {
+    private validateOptionGroups(hash<RestSchemaRequestValues> rq, *hash<auto> options) {
         hash<string, bool> groups;
-        foreach hash<auto> entry in (getRequestFields().pairIterator()) {
+        *hash<string, AbstractDataField> fields = rq.type ? rq.type.getFields() : NOTHING;
+        foreach hash<auto> entry in (fields.pairIterator()) {
             *hash<auto> attr = entry.value.getAttributes();
             bool supplied = exists options{entry.key} && options{entry.key}.val();
             foreach string group in (attr.required_groups) {
@@ -989,14 +1264,19 @@ public class RestSchemaActionOperation inherits DataProvider::PublishedSchemaObj
 
     #! Builds the flattened request type with the overlay applied
     /** The schema's fields are built in a type build of the schema, so that a schema that is shared by every Program
-        keeps them for every caller (qore#6843)
+        keeps them for every caller (qore#6843).  Nothing is set: the caller keeps the result with
+        publishRequestValues() or uses it for itself.
     */
-    private buildRequestType() {
-        schema.runTypeBuild(sub () { buildRequestTypeIntern(); });
+    private hash<RestSchemaRequestValues> buildRequestValues() {
+        return schema.runTypeBuild(hash<RestSchemaRequestValues> sub () {
+            hash<RestSchemaRequestValues> rq = <RestSchemaRequestValues>{};
+            buildRequestValuesIntern(\rq);
+            return rq;
+        });
     }
 
-    #! Builds the flattened request type with the overlay applied; see buildRequestType()
-    private buildRequestTypeIntern() {
+    #! Builds the flattened request type with the overlay applied; see buildRequestValues()
+    private buildRequestValuesIntern(reference<hash<RestSchemaRequestValues>> rq) {
         *hash<string, OpenApi3::ParameterBase> params = pio.parameters + op.parameters;
 
         # collect the derived fields per location, in transport order
@@ -1018,7 +1298,7 @@ public class RestSchemaActionOperation inherits DataProvider::PublishedSchemaObj
                     break;
             }
         }
-        addBodyFields(\derived);
+        addBodyFields(\rq, \derived);
 
         # a path variable declared in the path template but not described by any parameter object would
         # otherwise be silently unfillable
@@ -1051,7 +1331,7 @@ public class RestSchemaActionOperation inherits DataProvider::PublishedSchemaObj
                     # still require it, and dropping it from the action must not produce a request the
                     # schema rejects
                     if (loc == RSAL_HEADER) {
-                        connection_headers += <RestSchemaConnectionHeaderInfo>{
+                        rq.connection_headers += <RestSchemaConnectionHeaderInfo>{
                             "wire_name": derived_name,
                             "required": entry.required ?? False,
                             "connection_option": ov.connection_option,
@@ -1062,7 +1342,7 @@ public class RestSchemaActionOperation inherits DataProvider::PublishedSchemaObj
                 if (ov.value_from.val()) {
                     # not an option: the value follows another one and is filled in when the request is
                     # built
-                    derived_values += <RestSchemaDerivedValueInfo>{
+                    rq.derived_values += <RestSchemaDerivedValueInfo>{
                         "source": ov.value_from,
                         "loc": loc,
                         "wire_name": entry.wire_name,
@@ -1082,18 +1362,18 @@ public class RestSchemaActionOperation inherits DataProvider::PublishedSchemaObj
                     sprintf("%s value %y", loc, derived_name), \node, loc + "/" + derived_name);
                 if (ov.lift) {
                     liftFieldOptions(field, loc, entry, node, sprintf("%s value %y", loc, derived_name),
-                        \fields, \origin);
+                        \rq, \fields, \origin);
                     continue;
                 }
                 fields{name} = field;
                 if (node) {
-                    request_conv{name} = node;
+                    rq.request_conv{name} = node;
                 }
                 origin{name} = loc;
                 if (loc == RSAL_HOST) {
-                    host_key_option = name;
+                    rq.host_key_option = name;
                 }
-                flat_map{name} = <RestSchemaFlatFieldInfo>{
+                rq.flat_map{name} = <RestSchemaFlatFieldInfo>{
                     "name": name,
                     "loc": loc,
                     "wire_name": loc == RSAL_BODY_ROOT ? "body" : entry.wire_name,
@@ -1108,11 +1388,11 @@ public class RestSchemaActionOperation inherits DataProvider::PublishedSchemaObj
 
         # a value that follows an option the action does not have could never be filled in, and the
         # request would go out missing something the API requires
-        foreach hash<RestSchemaDerivedValueInfo> dv in (derived_values) {
-            if (!exists flat_map{dv.source}) {
+        foreach hash<RestSchemaDerivedValueInfo> dv in (rq.derived_values) {
+            if (!exists rq.flat_map{dv.source}) {
                 throw "REST-SCHEMA-ACTION-ERROR", sprintf("the %s value %y takes its value from option %y, "
                     "which this action does not declare; options: %y", dv.loc, dv.wire_name, dv.source,
-                    sort(keys flat_map));
+                    sort(keys rq.flat_map));
             }
         }
 
@@ -1127,7 +1407,7 @@ public class RestSchemaActionOperation inherits DataProvider::PublishedSchemaObj
                 break;
             }
         }
-        request_type = new HashDataType(required ? AutoHashType : AutoHashOrNothingType,
+        rq.type = new HashDataType(required ? AutoHashType : AutoHashOrNothingType,
             sprintf("%s: request", info.action), fields);
     }
 
@@ -1195,7 +1475,8 @@ public class RestSchemaActionOperation inherits DataProvider::PublishedSchemaObj
     }
 
     #! Adds the request body's contribution to the derived field map
-    private addBodyFields(reference<hash<string, list<hash<auto>>>> derived) {
+    private addBodyFields(reference<hash<RestSchemaRequestValues>> rq,
+            reference<hash<string, list<hash<auto>>>> derived) {
         *OpenApi3::ParameterObject body = op.body ?? pio.body;
         if (!body || !body.schema) {
             return;
@@ -1223,13 +1504,13 @@ public class RestSchemaActionOperation inherits DataProvider::PublishedSchemaObj
         }
         # a required object body still has to be sent when every property of it is optional and none was
         # supplied; see body_required_object
-        body_required_object = body_required;
+        rq.body_required_object = body_required;
 
         # a body wrapped in a fixed envelope is lifted from inside it rather than from its top level; see
         # RestSchemaActionInfo::request_unwrap
         auto landing_schema = body.schema;
         if (info.request_unwrap) {
-            body_type = buildRequestUnwrap(body.schema, body_type, \landing_schema, \derived, body_required);
+            body_type = buildRequestUnwrap(\rq, body.schema, body_type, \landing_schema, \derived, body_required);
             union_fields = body_type instanceof QoreUnionDataType
                 ? RestSchemaActionOperation::getUnionBodyFields(body_type) : NOTHING;
         }
@@ -1246,8 +1527,8 @@ public class RestSchemaActionOperation inherits DataProvider::PublishedSchemaObj
                 # a discriminator the level the options were lifted to fixes is filled in rather than
                 # published, exactly as one beside the path is: there is nothing for a caller to choose,
                 # and publishing it as a required option would make every existing call fail
-                request_wrap_fixed += <RestSchemaRequestWrapValueInfo>{
-                    "path": request_wrap ?? (),
+                rq.request_wrap_fixed += <RestSchemaRequestWrapValueInfo>{
+                    "path": rq.request_wrap ?? (),
                     "name": i.key,
                     "value": RestSchemaActionOperation::getSchemaEnum(
                         RestSchemaActionOperation::getSchemaProperty(landing_schema, i.key))[0],
@@ -1265,7 +1546,7 @@ public class RestSchemaActionOperation inherits DataProvider::PublishedSchemaObj
             # needs the path to tell it apart from one of the same name further in
             derived{RSAL_BODY} += {
                 "wire_name": i.key,
-                "wire_path": request_wrap,
+                "wire_path": rq.request_wrap,
                 "field": f,
             };
         }
@@ -1425,7 +1706,8 @@ public class RestSchemaActionOperation inherits DataProvider::PublishedSchemaObj
 
         @see @ref RestSchemaActions::RestSchemaActionInfo::request_unwrap "request_unwrap"
     */
-    private AbstractDataProviderType buildRequestUnwrap(auto body_schema, AbstractDataProviderType body_type,
+    private AbstractDataProviderType buildRequestUnwrap(reference<hash<RestSchemaRequestValues>> rq,
+            auto body_schema, AbstractDataProviderType body_type,
             reference<auto> landing_schema, reference<hash<string, list<hash<auto>>>> derived,
             bool body_required) {
         AbstractDataProviderType t = body_type;
@@ -1448,12 +1730,12 @@ public class RestSchemaActionOperation inherits DataProvider::PublishedSchemaObj
             }
             # every property beside the path is accounted for, or the rebuilt body would be missing
             # something the API accepts in a way only the API would report
-            recordUnwrapSiblings(s, t, name, walked, \derived, body_required);
+            recordUnwrapSiblings(\rq, s, t, name, walked, \derived, body_required);
             walked += name;
             s = RestSchemaActionOperation::getSchemaProperty(s, name);
             t = next;
         }
-        request_wrap = info.request_unwrap;
+        rq.request_wrap = info.request_unwrap;
         landing_schema = s;
         return t;
     }
@@ -1466,7 +1748,8 @@ public class RestSchemaActionOperation inherits DataProvider::PublishedSchemaObj
         being changed as \c data.id beside the attributes, and an update that could not send it would not
         work at all.
     */
-    private recordUnwrapSiblings(auto level_schema, AbstractDataProviderType level_type, string next,
+    private recordUnwrapSiblings(reference<hash<RestSchemaRequestValues>> rq,
+            auto level_schema, AbstractDataProviderType level_type, string next,
             list<string> walked, reference<hash<string, list<hash<auto>>>> derived, bool body_required) {
         *hash<auto> props = RestSchemaActionOperation::getSchemaProperties(level_schema);
         if (!props) {
@@ -1480,7 +1763,7 @@ public class RestSchemaActionOperation inherits DataProvider::PublishedSchemaObj
             }
             *softlist<auto> allowed = RestSchemaActionOperation::getSchemaEnum(i.value);
             if (req{i.key} && allowed.size() == 1) {
-                request_wrap_fixed += <RestSchemaRequestWrapValueInfo>{
+                rq.request_wrap_fixed += <RestSchemaRequestWrapValueInfo>{
                     "path": walked,
                     "name": i.key,
                     "value": allowed[0],
@@ -1767,6 +2050,7 @@ public class RestSchemaActionOperation inherits DataProvider::PublishedSchemaObj
         @param node the conversion applied to the assembled value, if the overlay gave it a codec or
         overrode any of its properties
         @param ctx a description of the field for error messages
+        @param rq the request values being built, added to here
         @param fields the action's fields, added to here
         @param origin the location each field came from, added to here
 
@@ -1776,8 +2060,8 @@ public class RestSchemaActionOperation inherits DataProvider::PublishedSchemaObj
         @see @ref RestSchemaActions::RestSchemaFieldOverlayInfo::lift "lift"
     */
     private liftFieldOptions(AbstractDataField field, string loc, hash<auto> entry, *hash<auto> node,
-            string ctx, reference<hash<string, AbstractDataField>> fields,
-            reference<hash<string, string>> origin) {
+            string ctx, reference<hash<RestSchemaRequestValues>> rq,
+            reference<hash<string, AbstractDataField>> fields, reference<hash<string, string>> origin) {
         AbstractDataProviderType type = field.getType();
         if (type.getBaseTypeCode() != NT_HASH) {
             throw "REST-SCHEMA-ACTION-ERROR", sprintf("cannot publish the properties of %s as options: it has "
@@ -1806,14 +2090,14 @@ public class RestSchemaActionOperation inherits DataProvider::PublishedSchemaObj
             fields{name} = f;
             origin{name} = loc;
             opts{i.key} = name;
-            flat_map{name} = <RestSchemaFlatFieldInfo>{
+            rq.flat_map{name} = <RestSchemaFlatFieldInfo>{
                 "name": name,
                 "loc": loc,
                 "wire_name": i.key,
                 "lift_into": entry.wire_name,
             };
         }
-        lifted_values += <RestSchemaLiftedValueInfo>{
+        rq.lifted_values += <RestSchemaLiftedValueInfo>{
             "name": entry.wire_name,
             "loc": loc,
             "wire_name": entry.wire_name,

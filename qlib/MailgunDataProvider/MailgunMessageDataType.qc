@@ -150,6 +150,7 @@ public class MailgunSendEmailResponseDataType inherits HashDataType {
     #! Creates the type
     constructor() {
         addQoreFields(Fields);
+        setDefaultOtherFieldType(AbstractDataProviderTypeMap."auto");
     }
 }
 
@@ -224,6 +225,7 @@ public class MailgunValidateEmailResponseDataType inherits HashDataType {
     #! Creates the type
     constructor() {
         addQoreFields(Fields);
+        setDefaultOtherFieldType(AbstractDataProviderTypeMap."auto");
     }
 }
 

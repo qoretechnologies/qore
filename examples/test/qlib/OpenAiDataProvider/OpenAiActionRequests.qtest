@@ -1,0 +1,541 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# test-platform: macos - connections to a loopback test server
+# Copyright 2026 Qore Technologies, s.r.o.
+
+%modern
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires ../../TestConnectionCount.qm
+%requires QUnit
+%requires DataProvider
+%requires Logger
+%requires HttpServerUtil
+%requires HttpServer
+%requires json
+%requires OpenAiDataProvider
+%exec-class OpenAiActionRequests
+
+#! Answer only requests sent to this test's listener.
+class OpenAiRecorder inherits AbstractHttpRequestHandler {
+    public {
+        list<hash<auto>> calls = ();
+        list<auto> replies = ();
+        bool reject;
+    }
+
+    hash<HttpResponseInfo> handleRequest(hash<auto> cx, hash<auto> hdr, *data body) {
+        if (TestConnectionCount::foreignTcpRequest(cx)) {
+            return <HttpResponseInfo>{"code": 404};
+        }
+        hash<auto> uri = parse_uri_query(hdr.path);
+        int index = calls.size();
+        push calls, {"method": hdr.method, "path": uri.method, "query": uri.params ?? {},
+            "body": body ? parse_json(body.toString()) : NOTHING};
+        return <HttpResponseInfo>{
+            "code": reject ? 400 : 200,
+            "hdr": {"Content-Type": MimeTypeJson},
+            "body": make_json(reject ? {"error": {"message": "invalid sample", "type": "invalid_request_error"}} : replies[index] ?? {}),
+        };
+    }
+}
+
+public class OpenAiActionRequests inherits QUnit::Test {
+    constructor() : Test("OpenAiActionRequests", "1.0", \ARGV) {
+        HttpServer server(<HttpServerOptionInfo>{"logger": new Logger("server", LoggerLevel::getLevelError())});
+        on_exit server.stop();
+        int port = server.addListener(<HttpListenerOptionInfo>{"node": "127.0.0.1", "service": 0}).port;
+        OpenAiRecorder handler();
+        server.setDefaultHandler("openai", handler);
+        OpenAiDataProvider::OpenAiDataProvider root({"api_key": "test-key", "restclient_options": {
+            "url": "http://127.0.0.1:" + port + "", "data": "json",
+        }});
+        foreach hash<auto> item in (cases()) {
+            hash<auto> row = item;
+            addTestCase(row.label ?? row.name, sub () { checkAction(root, handler, row); });
+        }
+        set_return_value(main());
+    }
+
+    # https://developers.openai.com/api/reference/
+    private list<hash<auto>> cases() {
+        return (
+            {"name": "delete-file", "method": "DELETE", "path": "files/file_1",
+                "reply": {"id": "file_1", "object": "file", "deleted": True},
+                "expected": {"id": "file_1", "object": "file", "deleted": True}},
+            {
+                "name": "create-conversation",
+                "input": {"metadata": {"key": "value"}},
+                "method": "POST",
+                "path": "conversations",
+                "body": {"metadata": {"key": "value"}},
+                "reply": {
+                    "metadata": {"key": "value"},
+                    "id": "conv_1",
+                    "object": "conversation",
+                    "created_at": 1700000000,
+                },
+                "expected": {
+                    "metadata": {"key": "value"},
+                    "id": "conv_1",
+                    "object": "conversation",
+                    "created_at": localtime(1700000000),
+                },
+            },
+            {
+                "name": "get-conversation",
+                "input": {"conversation_id": "conv_1"},
+                "method": "GET",
+                "path": "conversations/conv_1",
+                "reply": {
+                    "metadata": {"key": "value"},
+                    "id": "conv_1",
+                    "object": "conversation",
+                    "created_at": 1700000000,
+                },
+                "expected": {
+                    "metadata": {"key": "value"},
+                    "id": "conv_1",
+                    "object": "conversation",
+                    "created_at": localtime(1700000000),
+                },
+                "bad": (
+                    {"conversation_id": ""},
+                    {"conversation_id": " "},
+                    {"conversation_id": "."},
+                    {"conversation_id": ".."},
+                ),
+            },
+            {
+                "name": "update-conversation",
+                "input": {"conversation_id": "conv_1", "metadata": {"key": "value"}},
+                "method": "POST",
+                "path": "conversations/conv_1",
+                "body": {"metadata": {"key": "value"}},
+                "reply": {
+                    "metadata": {"key": "value"},
+                    "id": "conv_1",
+                    "object": "conversation",
+                    "created_at": 1700000000,
+                },
+                "expected": {
+                    "metadata": {"key": "value"},
+                    "id": "conv_1",
+                    "object": "conversation",
+                    "created_at": localtime(1700000000),
+                },
+                "bad": (
+                    {"conversation_id": "", "metadata": {"key": "value"}},
+                    {"conversation_id": " ", "metadata": {"key": "value"}},
+                    {"conversation_id": ".", "metadata": {"key": "value"}},
+                    {"conversation_id": "..", "metadata": {"key": "value"}},
+                ),
+            },
+            {
+                "name": "delete-conversation",
+                "input": {"conversation_id": "conv_1"},
+                "method": "DELETE",
+                "path": "conversations/conv_1",
+                "reply": {"id": "conv_1", "object": "conversation.deleted", "deleted": True},
+                "expected": {"id": "conv_1", "object": "conversation.deleted", "deleted": True},
+                "bad": (
+                    {"conversation_id": ""},
+                    {"conversation_id": " "},
+                    {"conversation_id": "."},
+                    {"conversation_id": ".."},
+                ),
+            },
+            {
+                "name": "list-conversation-items",
+                "input": {"conversation_id": "conv_1", "limit": 2, "order": "asc", "after": "msg_0"},
+                "method": "GET",
+                "path": "conversations/conv_1/items",
+                "query": {"limit": "2", "order": "asc", "after": "msg_0"},
+                "reply": {
+                    "object": "list",
+                    "data": (
+                        {
+                            "id": "msg_1",
+                            "type": "message",
+                            "role": "user",
+                            "status": "completed",
+                            "content": ({"type": "input_text", "text": "Hello"},),
+                        },
+                    ),
+                    "first_id": "msg_1",
+                    "last_id": "msg_1",
+                    "has_more": False,
+                },
+                "expected": {
+                    "object": "list",
+                    "data": (
+                        {
+                            "id": "msg_1",
+                            "type": "message",
+                            "role": "user",
+                            "status": "completed",
+                            "content": ({"type": "input_text", "text": "Hello"},),
+                        },
+                    ),
+                    "first_id": "msg_1",
+                    "last_id": "msg_1",
+                    "has_more": False,
+                },
+                "bad": (
+                    {"conversation_id": "", "limit": 2, "order": "asc", "after": "msg_0"},
+                    {"conversation_id": " ", "limit": 2, "order": "asc", "after": "msg_0"},
+                    {"conversation_id": ".", "limit": 2, "order": "asc", "after": "msg_0"},
+                    {"conversation_id": "..", "limit": 2, "order": "asc", "after": "msg_0"},
+                ),
+            },
+            {
+                "name": "create-conversation-items",
+                "input": {
+                    "conversation_id": "conv_1",
+                    "items": ({"role": "user", "content": ({"type": "input_text", "text": "Hello"},)},),
+                },
+                "method": "POST",
+                "path": "conversations/conv_1/items",
+                "body": {"items": ({"role": "user", "content": ({"type": "input_text", "text": "Hello"},)},)},
+                "reply": {
+                    "object": "list",
+                    "data": (
+                        {
+                            "id": "msg_1",
+                            "type": "message",
+                            "role": "user",
+                            "status": "completed",
+                            "content": ({"type": "input_text", "text": "Hello"},),
+                        },
+                    ),
+                    "first_id": "msg_1",
+                    "last_id": "msg_1",
+                    "has_more": False,
+                },
+                "expected": {
+                    "object": "list",
+                    "data": (
+                        {
+                            "id": "msg_1",
+                            "type": "message",
+                            "role": "user",
+                            "status": "completed",
+                            "content": ({"type": "input_text", "text": "Hello"},),
+                        },
+                    ),
+                    "first_id": "msg_1",
+                    "last_id": "msg_1",
+                    "has_more": False,
+                },
+                "bad": (
+                    {
+                        "conversation_id": "",
+                        "items": ({"role": "user", "content": ({"type": "input_text", "text": "Hello"},)},),
+                    },
+                    {
+                        "conversation_id": " ",
+                        "items": ({"role": "user", "content": ({"type": "input_text", "text": "Hello"},)},),
+                    },
+                    {
+                        "conversation_id": ".",
+                        "items": ({"role": "user", "content": ({"type": "input_text", "text": "Hello"},)},),
+                    },
+                    {
+                        "conversation_id": "..",
+                        "items": ({"role": "user", "content": ({"type": "input_text", "text": "Hello"},)},),
+                    },
+                ),
+            },
+            {
+                "name": "get-conversation-item",
+                "input": {"conversation_id": "conv_1", "item_id": "msg_1"},
+                "method": "GET",
+                "path": "conversations/conv_1/items/msg_1",
+                "reply": {
+                    "id": "msg_1",
+                    "type": "message",
+                    "role": "user",
+                    "status": "completed",
+                    "content": ({"type": "input_text", "text": "Hello"},),
+                },
+                "expected": {
+                    "id": "msg_1",
+                    "type": "message",
+                    "role": "user",
+                    "status": "completed",
+                    "content": ({"type": "input_text", "text": "Hello"},),
+                },
+                "bad": (
+                    {"conversation_id": "", "item_id": "msg_1"},
+                    {"conversation_id": " ", "item_id": "msg_1"},
+                    {"conversation_id": ".", "item_id": "msg_1"},
+                    {"conversation_id": "..", "item_id": "msg_1"},
+                    {"conversation_id": "conv_1", "item_id": ""},
+                    {"conversation_id": "conv_1", "item_id": " "},
+                    {"conversation_id": "conv_1", "item_id": "."},
+                    {"conversation_id": "conv_1", "item_id": ".."},
+                ),
+            },
+            {
+                "name": "delete-conversation-item",
+                "input": {"conversation_id": "conv_1", "item_id": "msg_1"},
+                "method": "DELETE",
+                "path": "conversations/conv_1/items/msg_1",
+                "reply": {
+                    "metadata": {"key": "value"},
+                    "id": "conv_1",
+                    "object": "conversation",
+                    "created_at": 1700000000,
+                },
+                "expected": {
+                    "metadata": {"key": "value"},
+                    "id": "conv_1",
+                    "object": "conversation",
+                    "created_at": localtime(1700000000),
+                },
+                "bad": (
+                    {"conversation_id": "", "item_id": "msg_1"},
+                    {"conversation_id": " ", "item_id": "msg_1"},
+                    {"conversation_id": ".", "item_id": "msg_1"},
+                    {"conversation_id": "..", "item_id": "msg_1"},
+                    {"conversation_id": "conv_1", "item_id": ""},
+                    {"conversation_id": "conv_1", "item_id": " "},
+                    {"conversation_id": "conv_1", "item_id": "."},
+                    {"conversation_id": "conv_1", "item_id": ".."},
+                ),
+            },
+            {
+                "name": "list-response-input-items",
+                "input": {"limit": 2, "order": "asc", "after": "msg_0", "id": "resp_1"},
+                "method": "GET",
+                "path": "responses/resp_1/input_items",
+                "query": {"limit": "2", "order": "asc", "after": "msg_0"},
+                "reply": {
+                    "object": "list",
+                    "data": (
+                        {
+                            "id": "msg_1",
+                            "type": "message",
+                            "role": "user",
+                            "status": "completed",
+                            "content": ({"type": "input_text", "text": "Hello"},),
+                        },
+                    ),
+                    "first_id": "msg_1",
+                    "last_id": "msg_1",
+                    "has_more": False,
+                },
+                "expected": {
+                    "object": "list",
+                    "data": (
+                        {
+                            "id": "msg_1",
+                            "type": "message",
+                            "role": "user",
+                            "status": "completed",
+                            "content": ({"type": "input_text", "text": "Hello"},),
+                        },
+                    ),
+                    "first_id": "msg_1",
+                    "last_id": "msg_1",
+                    "has_more": False,
+                },
+                "bad": (
+                    {"limit": 2, "order": "asc", "after": "msg_0", "id": ""},
+                    {"limit": 2, "order": "asc", "after": "msg_0", "id": " "},
+                    {"limit": 2, "order": "asc", "after": "msg_0", "id": "."},
+                    {"limit": 2, "order": "asc", "after": "msg_0", "id": ".."},
+                ),
+            },
+            {
+                "name": "cancel-response",
+                "input": {"id": "resp_1"},
+                "method": "POST",
+                "path": "responses/resp_1/cancel",
+                "reply": {
+                    "id": "resp_1",
+                    "object": "response",
+                    "status": "cancelled",
+                    "parallel_tool_calls": True,
+                    "usage": NOTHING,
+                    "output": (),
+                    "created_at": 1700000000,
+                    "model": "gpt-4o",
+                },
+                "expected": {
+                    "id": "resp_1",
+                    "object": "response",
+                    "status": "cancelled",
+                    "parallel_tool_calls": True,
+                    "usage": NOTHING,
+                    "output": (),
+                    "created_at": 1700000000,
+                    "model": "gpt-4o",
+                },
+                "bad": ({"id": ""}, {"id": " "}, {"id": "."}, {"id": ".."}),
+            },
+            {
+                "label": "create-image legacy format",
+                "name": "create-image",
+                "input": {"model": "dall-e-2", "n": 1, "prompt": "A hill"},
+                "method": "POST",
+                "path": "images/generations",
+                "body": {"model": "dall-e-2", "n": 1, "prompt": "A hill", "response_format": "b64_json"},
+                "reply": {"created": 1700000000, "data": ({"b64_json": "YQ=="},)},
+                "expected": {"created": 1700000000, "data": ({"b64_json": "YQ=="},)},
+            },
+            {
+                "name": "create-image",
+                "input": {"model": "gpt-image-1", "n": 1, "prompt": "A hill"},
+                "method": "POST",
+                "path": "images/generations",
+                "body": {"model": "gpt-image-1", "n": 1, "prompt": "A hill"},
+                "reply": {
+                    "created": 1700000000,
+                    "data": ({"b64_json": "YQ=="},),
+                    "usage": {"input_tokens": 2, "output_tokens": 3, "total_tokens": 5},
+                },
+                "expected": {
+                    "created": 1700000000,
+                    "data": ({"b64_json": "YQ=="},),
+                    "usage": {"input_tokens": 2, "output_tokens": 3, "total_tokens": 5},
+                },
+            },
+            {
+                "name": "multi-chat",
+                "input": {"model": "gpt-4o", "messages": ({"role": "user", "content": "Hello"},)},
+                "method": "POST",
+                "path": "chat/completions",
+                "body": {"model": "gpt-4o", "messages": ({"role": "user", "content": "Hello"},)},
+                "reply": {
+                    "id": "chatcmpl_1",
+                    "object": "chat.completion",
+                    "created": 1700000000,
+                    "model": "gpt-4o",
+                    "usage": {"prompt_tokens": 1, "completion_tokens": 2, "total_tokens": 3},
+                    "choices": (
+                        {
+                            "index": 0,
+                            "message": {"role": "assistant", "content": "Hi"},
+                            "finish_reason": "stop",
+                            "logprobs": NOTHING,
+                        },
+                    ),
+                },
+                "expected": {
+                    "id": "chatcmpl_1",
+                    "object": "chat.completion",
+                    "created": 1700000000,
+                    "model": "gpt-4o",
+                    "usage": {"prompt_tokens": 1, "completion_tokens": 2, "total_tokens": 3},
+                    "choices": (
+                        {
+                            "index": 0,
+                            "message": {"role": "assistant", "content": "Hi"},
+                            "finish_reason": "stop",
+                            "logprobs": NOTHING,
+                        },
+                    ),
+                },
+            },
+            {
+                "name": "simple-chat",
+                "input": {"role": "user", "content": "Hello", "name": "Lee", "model": "gpt-4o"},
+                "method": "POST",
+                "path": "chat/completions",
+                "body": {
+                    "model": "gpt-4o",
+                    "messages": ({"role": "user", "content": "Hello", "name": "Lee"},),
+                },
+                "reply": {
+                    "id": "chatcmpl_1",
+                    "object": "chat.completion",
+                    "created": 1700000000,
+                    "model": "gpt-4o",
+                    "usage": {"prompt_tokens": 1, "completion_tokens": 2, "total_tokens": 3},
+                    "choices": (
+                        {
+                            "index": 0,
+                            "message": {"role": "assistant", "content": "Hi"},
+                            "finish_reason": "stop",
+                            "logprobs": NOTHING,
+                        },
+                    ),
+                },
+                "expected": {
+                    "id": "chatcmpl_1",
+                    "object": "chat.completion",
+                    "created": 1700000000,
+                    "model": "gpt-4o",
+                    "usage": {"prompt_tokens": 1, "completion_tokens": 2, "total_tokens": 3},
+                    "choice": {
+                        "index": 0,
+                        "message": {"role": "assistant", "content": "Hi"},
+                        "finish_reason": "stop",
+                        "logprobs": NOTHING,
+                    },
+                },
+            },
+        );
+    }
+
+    private auto invoke(AbstractDataProvider op, hash<auto> row) {
+        return op.doRequest(row.input);
+    }
+
+    private checkAction(OpenAiDataProvider::OpenAiDataProvider root, OpenAiRecorder handler, hash<auto> row) {
+        hash<DataProviderActionInfo> action = DataProviderActionCatalog::getAppActionEx(
+            OpenAiDataProvider::AppName, row.name);
+        AbstractDataProvider op;
+        if (row.name == "delete-file") {
+            handler.calls = ();
+            handler.reject = False;
+            handler.replies = ({"object": "list", "data": ({"id": "file_1"},)},);
+            op = root.getChildProviderPath("/files/file_1/delete");
+            assertEq(1, handler.calls.size());
+            assertEq("GET", handler.calls[0].method);
+            assertEq("v1/files", handler.calls[0].path);
+        } else {
+            op = root.getChildProviderPath(action.path);
+        }
+        handler.calls = ();
+        handler.reject = False;
+        handler.replies = (row.reply,);
+        auto result = invoke(op, row);
+        assertEq(handler.replies.size(), handler.calls.size(), row.name);
+        hash<auto> call = handler.calls[0];
+        assertEq(row.method, call.method, row.name);
+        assertEq("v1/" + row.path, call.path, row.name);
+        assertEq(row.query ?? {}, call.query, row.name);
+        assertEq(row.body, call.body, row.name);
+        assertEq(row.expected, result, row.name);
+        if (action.action_code == DPAT_API) {
+            op.getResponseType().acceptsValue(result);
+        }
+        assertThrows("REQUEST-OPTION-ERROR", sub () {
+            op.doRequest(row.input, {"unknown_option": True});
+        });
+        foreach auto bad in (row.bad) {
+            assertThrows("INVALID-REQUEST", sub () { invoke(op, row + {"input": bad}); });
+        }
+        if (row.name == "delete-file") {
+            foreach string invalid in ("", " ", ".", "..") {
+                assertThrows("INVALID-REQUEST", sub () {
+                    OpenAiFileDeleteDataProvider invalid_file(root.getRestClient(), {"id": invalid});
+                    invalid_file.doRequest();
+                });
+            }
+        }
+        assertEq(1, handler.calls.size());
+        handler.calls = ();
+        handler.reject = True;
+        try {
+            invoke(op, row);
+            fail(row.name);
+        } catch (hash<ExceptionInfo> ex) {
+            assertEq("REST-RESPONSE-ERROR", ex.err, row.name);
+            assertEq(400, ex.arg.status_code, row.name);
+            assertEq("invalid sample", ex.arg.body.error.message, row.name);
+        }
+        assertEq(1, handler.calls.size(), row.name);
+    }
+}

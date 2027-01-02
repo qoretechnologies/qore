@@ -117,9 +117,9 @@ bool <value>::complexType() [const;flags=CONSTANT] {
 //! returns the full type name which differs from the simple type name in case of complex types and objects
 /** @par Example:
     @code{.py}
-hash <string, int> h();
+hash<string, int> h = {"a": 1};
 # returns "hash<string, int>"
-string str = n.fullType();
+string str = h.fullType();
 Mutex m();
 # returns "object<Mutex>"
 str = m.fullType();
@@ -295,7 +295,7 @@ bool <value>::strp() [const;flags=CONSTANT] {
     @par Example:
     @code{.py}
 if (n.callp())
-    printf("the reuslt of calling the value: %y\n", n());
+    printf("the result of calling the value: %y\n", n());
     @endcode
 */
 bool <value>::callp() [const;flags=CONSTANT] {
@@ -366,7 +366,7 @@ bool <value>::toBool() [const;flags=CONSTANT] {
 }
 
 //! Returns the arbitrary-precision numeric representation of the value; the default is 0
-/** @return the integer representation of the value; the default is 0
+/** @return the arbitrary-precision numeric representation of the value, defaulting to 0
 
     @note if <value>::intp() returns @ref True, then the value can also be converted to an arbitrary-precision numeric value
 

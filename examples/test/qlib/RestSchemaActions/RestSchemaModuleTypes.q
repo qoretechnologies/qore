@@ -296,11 +296,14 @@ hash<auto> rv = {"apps": {}};
 foreach hash<auto> i in (app_modules.pairIterator()) {
     string app = i.key;
     hash<auto> info = {"module": i.value, "actions": {}};
-    # the actions as registered, before any output type is resolved: using the app runs its lazy action
-    # registrations, which resolve no output type, and the NoInit getter returns what they registered
+    # the actions as registered, before any options or output type are resolved: using the app runs its lazy action
+    # registrations, which resolve none, and the NoInit getter returns what they registered
     DataProviderActionCatalog::getApp(app);
     foreach hash<DataProviderActionInfo> action in (DataProviderActionCatalog::getActionsNoInit(app)) {
         info.actions{action.action}.registered_lazy = exists action.get_output_type;
+        info.actions{action.action}.registered_lazy_options = exists action.get_options;
+        # an action whose options are not known yet must not look like one without options
+        info.actions{action.action}.registered_both = exists action.get_options && exists action.options;
     }
     try {
         # one graph per application: applications share almost no type objects, and the graph of one is freed
@@ -311,7 +314,8 @@ foreach hash<auto> i in (app_modules.pairIterator()) {
             hash<auto> root = {
                 "action": action.action,
                 "metadata": TypeGraph::toJson(TypeGraph::plain(action - ("output_type", "get_output_type",
-                    "get_dynamic_options", "options"))),
+                    "get_dynamic_options", "get_options", "options"))),
+                "unresolved": exists action.get_options || exists action.get_output_type,
                 "options": {},
             };
             if (action.output_type) {
@@ -332,6 +336,7 @@ foreach hash<auto> i in (app_modules.pairIterator()) {
             }
             info.actions{root.action} += {
                 "metadata": root.metadata.toSHA256(),
+                "unresolved": root.unresolved,
                 # node 0 is a valid node number
                 "output_type": exists root.output_type ? graph.getDigest(root.output_type) : NOTHING,
                 "options": options,

@@ -56,6 +56,7 @@ extern QoreHashNode* ENV;
 #include "qore/intern/StreamReader.h"
 #include "qore/intern/StreamWriter.h"
 #include "qore/intern/SyncParseOptions.h"
+#include "qore/intern/QoreTypeAccount.h"
 
 #include "qore/QoreDebugProgram.h"
 #include "qore/QoreRWLock.h"
@@ -1102,6 +1103,21 @@ public:
     // (threadContainerLock()) alone, which getLocation() takes once (see recordLock())
     typedef std::set<const QoreProgramLocation*, ltpgm> loc_set_t;
     loc_set_t loc_set;
+
+    //! the most entries that str_set and loc_set each keep after an expression has been parsed (qore#10015)
+    /** Expressions with a label of their own each time would let the sets grow without end otherwise, beside the
+        strings and locations themselves; see limitExpressionIndex()
+    */
+    static constexpr size_t MaxExpressionIndexEntries = 8192;
+
+    //! Empties str_set and loc_set if either is larger than an expression may leave it (qore#10015)
+    /** Called when the parse of an expression has ended, and not while it runs, so that an expression finds its own
+        strings and locations however many there are.  Both sets are emptied, as by a commit of code: later expressions
+        store what they use once more and share it from then on.  A set that kept its oldest entries instead would find
+        nothing for any new label once it is full.  The strings and locations themselves stay, as expressions refer to
+        them.
+    */
+    DLLLOCAL void limitExpressionIndex() noexcept;
 
     // strings and locations that code deserialized from AOT data interns, also while the Program is parsed: they are
     // referred to by code that is not part of a parse and are never rolled back, only deleted with the Program
@@ -2297,6 +2313,17 @@ public:
     //! true if the Program is a host Program: created with no Program running; its code is not restricted for time
     //! zones (QoreTimeZoneManager::callerRestricted())
     bool tz_host = false;
+
+    //! the accounts of the code that made the Program, if that code is not trusted, or empty (see QoreTypeAccount)
+    /** Set in the constructor and not changed afterwards, so it is read without a lock.  The Program's code counts in
+        them also if the Program gets a sandbox manager later, so that untrusted code gets no new limits by making
+        Programs or by having other code make them
+    */
+    qore_type_accounts_t creator_type_accounts;
+
+    //! the account of the Program, used if it has neither \c creator_type_accounts nor a sandbox manager; never empty
+    //! once the Program is constructed, and not changed afterwards
+    std::shared_ptr<QoreTypeAccount> own_type_account;
 
     //! the temporary directory of the Program set with Program::setTempDir() or taken from its creator, if any
     /** Util::tmp_location() gives it to the code of the Program (SandboxManager::callerTempDir()) instead of the
@@ -6786,6 +6813,14 @@ public:
             qore_program_private& pp;
         } epoh(*this);
 
+        // also if the expression is refused or a C++ exception ends the parse
+        struct ExpressionIndexLimitHelper {
+            qore_program_private& pp;
+            ~ExpressionIndexLimitHelper() {
+                pp.limitExpressionIndex();
+            }
+        } eilh{*this};
+
         std::string exp_code("return (");
         exp_code.append(code);
         exp_code += ");";
@@ -10710,6 +10745,93 @@ private:
     //! the missing return checks of the code that the parse is initializing (issue #5940)
     QoreMissingReturnChecks missing_return_checks;
 
+public:
+    //! A read of a top-level local variable (without "our") inside a user function body before any assignment (qore#10491)
+    struct TopLevelThreadRead {
+        const LocalVar* lvar;
+        const QoreProgramLocation* loc;
+        bool in_deferred;
+    };
+
+    //! A direct thread start of a user function recorded during parseInit (qore#10491)
+    struct ThreadStartCheck {
+        const QoreFunction* func;
+        const AbstractQoreFunctionVariant* variant;
+        size_t call_arg_count;
+        bool has_arg_count;
+        const QoreProgramLocation* loc;
+        const char* spawn_kind;
+    };
+
+    //! Per-function stack tracker active while parse-initializing a user function body (qore#10491)
+    struct ActiveTopLevelReadTracker {
+        const UserVariantBase* uvb;
+        int entry_deferred_depth;
+        std::unordered_set<const LocalVar*> assigned;
+        std::vector<TopLevelThreadRead> reads;
+    };
+
+    ActiveTopLevelReadTracker* active_top_level_tracker = nullptr;
+    std::unordered_map<const UserVariantBase*, std::vector<TopLevelThreadRead>> top_level_thread_reads;
+    std::vector<ThreadStartCheck> thread_start_checks;
+
+    DLLLOCAL void clearThreadTopLevelVarChecks() noexcept {
+        active_top_level_tracker = nullptr;
+        top_level_thread_reads.clear();
+        thread_start_checks.clear();
+    }
+
+    DLLLOCAL void runThreadTopLevelVarChecks();
+
+    DLLLOCAL static void recordBackgroundThreadStart(QoreProgram* pgm, QoreValue exp, const QoreProgramLocation* loc);
+    DLLLOCAL static void recordCallableThreadStart(QoreProgram* pgm, QoreValue arg0, size_t call_arg_count,
+        const QoreProgramLocation* loc, const char* spawn_kind);
+
+    struct ThreadTopLevelVarCheckHelper {
+        qore_program_private& pp;
+        DLLLOCAL explicit ThreadTopLevelVarCheckHelper(qore_program_private& pp) : pp(pp) {
+            pp.clearThreadTopLevelVarChecks();
+        }
+        DLLLOCAL ~ThreadTopLevelVarCheckHelper() {
+            pp.clearThreadTopLevelVarChecks();
+        }
+    };
+
+    struct ActiveTopLevelReadTrackerScope {
+        qore_program_private* pp;
+        ActiveTopLevelReadTracker* prev;
+        ActiveTopLevelReadTracker tracker;
+        bool active;
+
+        DLLLOCAL ActiveTopLevelReadTrackerScope(QoreProgram* pgm, const UserVariantBase* uvb, int deferred_depth)
+                : pp(pgm ? qore_program_private::get(*pgm) : nullptr),
+                  prev(pp ? pp->active_top_level_tracker : nullptr),
+                  tracker{uvb, deferred_depth, {}, {}},
+                  active(pp && uvb && (pp->pwo.getWarnMask() & QP_WARN_UNASSIGNED_VARIABLE)) {
+            if (pp) {
+                pp->active_top_level_tracker = active ? &tracker : nullptr;
+            }
+        }
+
+        DLLLOCAL ~ActiveTopLevelReadTrackerScope() {
+            if (pp) {
+                pp->active_top_level_tracker = prev;
+                if (active && !tracker.reads.empty()) {
+                    auto& dst = pp->top_level_thread_reads[tracker.uvb];
+                    for (const auto& r : tracker.reads) {
+                        if (r.in_deferred && tracker.assigned.count(r.lvar)) {
+                            continue;
+                        }
+                        dst.push_back(r);
+                    }
+                    if (dst.empty()) {
+                        pp->top_level_thread_reads.erase(tracker.uvb);
+                    }
+                }
+            }
+        }
+    };
+
     /**
         get safely debug program pointer. The debug program instance itself must exist. It's not a matter of
         locking as the flow goes to QoreDebugProgram
@@ -11688,6 +11810,16 @@ DLLLOCAL unsigned qore_render_diagnostic_frames(const std::vector<QoreDiagnostic
     interpreter (--diag-format=json, --code-frames) can report every exception that fails its parse (issue #6516)
 */
 DLLEXPORT void qore_add_parse_exception_diagnostics(QoreProgram& pgm, ExceptionSink& xsink);
+
+//! returns true and sets \a mod_name if \a path ends in \c .qm, is readable, and contains a top-level \c module
+//! declaration; exported so the standalone interpreter (--diag-format=json, --code-frames) can check .qm files as
+//! modules without changing scripts or .qm files that have no module block
+DLLEXPORT bool qore_detect_module_file_name(const char* path, std::string& mod_name);
+
+//! parses a .qm file (and any sibling .qc/.ql files of a separated module) as a module in \a pgm without registering
+//! the module or running its \c init code; exported for --diag-format=json and --code-frames
+DLLEXPORT void qore_parse_module_file_for_diagnostics(QoreProgram& pgm, const char* path, const char* mod_name,
+    ExceptionSink* xsink, ExceptionSink* wsink, int warning_mask);
 
 //! Registers code that the library calls before it waits for threads to end; see Qore::register_exit_hook()
 /** @return the hook's ID, or -1 if an exception was raised: the code is sandboxed, or the hooks of the process have

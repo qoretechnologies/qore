@@ -185,6 +185,20 @@ public:
             return nullptr;
         // we must have a variant here because we have an instance of AbstractIterator
         assert(variant);
+        // the search takes any class of calling code for one that can use private inheritance: if it found a public
+        // variant of a class that the class of the method inherits privately, and the calling code has no access to
+        // the object's class, the variant is searched again as for code outside of a class
+        if (class_ctx && o && !variant->isPrivate() && isInheritedPrivately(*m->getClass(), *variant)
+                && !qore_class_private::runtimeCheckPrivateClassAccess(*o->getClass(), class_ctx)) {
+            variant = reinterpret_cast<const MethodVariantBase*>(
+                qore_method_private::get(*m)->getFunction()->runtimeFindVariant(xsink, (QoreListNode*)nullptr, false,
+                    nullptr, nullptr, nullptr, nullptr, nullptr, nullptr, &code, &code, nullptr, nullptr, nullptr, o)
+            );
+            if (*xsink) {
+                return nullptr;
+            }
+            assert(variant);
+        }
         if (variant->isPrivate()) {
             // check for access to the class holding the private method
             if (!qore_class_private::runtimeCheckPrivateClassAccess(*(variant->method()->getClass()), class_ctx)) {
@@ -197,6 +211,16 @@ public:
             }
         }
         return reinterpret_cast<const QoreExternalMethodVariant*>(variant);
+    }
+
+    //! returns true if \a qc inherits the class of \a variant, and only through private inheritance
+    DLLLOCAL static bool isInheritedPrivately(const QoreClass& qc, const MethodVariantBase& variant) {
+        const QoreClass* vc = variant.method()->getClass();
+        if (vc == &qc) {
+            return false;
+        }
+        bool priv = false;
+        return qc.getClass(*vc, priv) && priv;
     }
 
     /*

@@ -148,7 +148,7 @@ public class ExaSchema {
         if (!action_set) {
             action_set = new RestSchemaActions::RestSchemaActionSet(ExaSchema::getSchemaIntern(),
                 ExaManifest::Manifest, ExaManifest::ReferenceData,
-                NOTHING, NOTHING, RestSchemaActions::RestSchemaActionSet::LazyResponseTypes);
+                NOTHING, NOTHING, RestSchemaActions::RestSchemaActionSet::LazyTypes);
         }
         return action_set;
     }

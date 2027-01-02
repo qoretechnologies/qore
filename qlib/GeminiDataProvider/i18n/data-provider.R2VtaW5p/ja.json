@@ -2471,6 +2471,18 @@
           "source": "New time-to-live for the cached content (e.g., `3600s` for one hour)",
           "message": "キャッシュされたコンテンツの新しい有効期間（TTL）（例: 1時間の場合は `3600s`）"
         },
+        "app.R2VtaW5p.action.dXBkYXRlLWNhY2hlZC1jb250ZW50.option.dXBkYXRlTWFzaw.display_name": {
+          "source": "Update mask",
+          "message": "更新マスク"
+        },
+        "app.R2VtaW5p.action.dXBkYXRlLWNhY2hlZC1jb250ZW50.option.dXBkYXRlTWFzaw.short_desc": {
+          "source": "Update mask",
+          "message": "更新マスク"
+        },
+        "app.R2VtaW5p.action.dXBkYXRlLWNhY2hlZC1jb250ZW50.option.dXBkYXRlTWFzaw.desc": {
+          "source": "Comma-separated fields to update, such as ttl or expireTime.",
+          "message": "ttl や expireTime など、更新するカンマ区切りのフィールド。"
+        },
         "app.R2VtaW5p.action.Y3JlYXRlLWZpbGUtc2VhcmNoLXN0b3Jl.display_name": {
           "source": "Create file search store",
           "message": "ファイル検索ストアの作成"
@@ -2518,6 +2530,18 @@
         "app.R2VtaW5p.action.ZGVsZXRlLWZpbGUtc2VhcmNoLXN0b3Jl.option.ZmlsZVNlYXJjaFN0b3Jl.desc": {
           "source": "The resource name of the file search store to delete",
           "message": "削除するファイル検索ストアのリソース名"
+        },
+        "app.R2VtaW5p.action.ZGVsZXRlLWZpbGUtc2VhcmNoLXN0b3Jl.option.Zm9yY2U.display_name": {
+          "source": "Force deletion",
+          "message": "強制削除"
+        },
+        "app.R2VtaW5p.action.ZGVsZXRlLWZpbGUtc2VhcmNoLXN0b3Jl.option.Zm9yY2U.short_desc": {
+          "source": "Force deletion",
+          "message": "強制削除"
+        },
+        "app.R2VtaW5p.action.ZGVsZXRlLWZpbGUtc2VhcmNoLXN0b3Jl.option.Zm9yY2U.desc": {
+          "source": "Delete the store even if it contains documents. This also deletes its documents.",
+          "message": "ドキュメントが含まれている場合でもストアを削除します。これによりストア内のドキュメントも削除されます。"
         },
         "app.R2VtaW5p.action.aW1wb3J0LWZpbGUtdG8tc3RvcmU.display_name": {
           "source": "Import file to search store",

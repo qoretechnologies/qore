@@ -144,6 +144,13 @@ public class ShippoDataProviderBase inherits DataProvider::AbstractDataProvider 
             cur_poll_rest && cur_poll_rest != cur_rest ? (cur_rest, cur_poll_rest) : (cur_rest,));
     }
 
+    static string pathId(string id) {
+        if (!id.val() || id == "." || id == ".." || id =~ /[\s\/\\?#%]/) {
+            throw "INVALID-REQUEST", "Expected a single nonempty Shippo ID";
+        }
+        return encode_url(id, True);
+    }
+
     #! Makes a GET request to the Shippo API
     /** @param path the API path
         @param params optional query parameters
@@ -175,7 +182,7 @@ public class ShippoDataProviderBase inherits DataProvider::AbstractDataProvider 
                 if (val.typeCode() == NT_DATE) {
                     val = format_date("YYYY-MM-DDTHH:mm:SSZ", val);
                 }
-                parts += sprintf("%s=%s", key, encode_url(string(val), True));
+                parts += sprintf("%s=%s", encode_url(key, True), encode_url(string(val), True));
             }
         }
         return parts.join("&");

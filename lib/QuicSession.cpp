@@ -3055,6 +3055,16 @@ void QuicSession::recordLocalCloseErrorLocked(int rv) {
     has_local_ccerr_ = true;
 }
 
+void QuicSession::setConnectionRefused() {
+    static constexpr char reason[] = "too many connections";
+    std::lock_guard<QuicSessionMutex> lock(mtx_);
+    if (!has_local_ccerr_) {
+        ngtcp2_ccerr_set_transport_error(&local_ccerr_, NGTCP2_CONNECTION_REFUSED,
+            reinterpret_cast<const uint8_t*>(reason), sizeof(reason) - 1);
+        has_local_ccerr_ = true;
+    }
+}
+
 void QuicSession::raiseReadErrorLocked(int rv, ExceptionSink* xsink) {
     // the last OpenSSL error is reported for a failure that is not a refused certificate
     unsigned long ssl_err = ERR_peek_last_error();
@@ -3313,6 +3323,9 @@ void QuicSession::accountStreamWrite(int64_t stream_id, ngtcp2_ssize ndatalen, i
         return;
     }
     it->second->tx_bytes += static_cast<uint64_t>(ndatalen);
+    if (ndatalen > 0 && it->second->http_progress) {
+        it->second->http_progress->note();
+    }
     if (fin) {
         // ngtcp2 writes the FIN with the last of the stream data handed to it
         size_t total = 0;
@@ -5511,6 +5524,8 @@ std::string QuicSession::registerConnectStreamQueueIntern(int64_t stream_id, Que
     ConnectStreamQueue& e = connect_stream_queues_[stream_id];
     e.queue = queue_holder.release();
 
+    // the data counts for the creator of the queue, also if it arrived before (qore#10483)
+    QoreSandboxReceivedData received;
     // the data taken from an earlier registration is pushed first, then the data buffered before the registration,
     // whose stream credit a server defers when it arrives (h3RecvDataCallback()): it is withheld from here on like that
     // of data the queue has no room for, and granted when the queue takes it
@@ -5890,7 +5905,8 @@ std::string QuicSession::registerConnectStreamFrameStateIntern(int64_t stream_id
     // when a message is taken (and in advance for a message in progress, within the connection's budget); installed
     // before any data is fed
     if (is_server_) {
-        if (!ws_advance_budget_) {
+        // one of a parent process grants nothing in this one, so the streams of this process have a budget of their own
+        if (!ws_advance_budget_ || ws_advance_budget_->isInherited()) {
             ws_advance_budget_ = std::make_shared<HttpStreamAdvanceBudget>(WS_DEFAULT_MAX_FRAME_SIZE);
         }
         frame_state->setConsumeHook(std::make_shared<HttpStreamConsumeHook<QuicSession, int64_t>>(weak_from_this(),
@@ -6278,6 +6294,14 @@ size_t QuicSession::creditConsumedStreamData(int64_t stream_id, size_t len) {
         pending_write_.store(true, std::memory_order_release);
     }
     return take;
+}
+
+void QuicSession::setStreamHttpProgress(int64_t stream_id, std::shared_ptr<HttpClientProgress> progress) {
+    std::lock_guard<QuicSessionMutex> lock(mtx_);
+    auto it = streams_.find(stream_id);
+    if (it != streams_.end()) {
+        it->second->http_progress = std::move(progress);
+    }
 }
 
 void QuicSession::setStreamStreaming(int64_t stream_id) {
@@ -7159,6 +7183,9 @@ int QuicSession::recvStatelessResetCallback(ngtcp2_conn* /* conn */, const ngtcp
 
 void QuicSession::markClosed() {
     closed_.store(true, std::memory_order_release);
+
+    // Release the connection limit slot immediately when the session closes (idempotent)
+    releaseConnectionSlot();
 
     // Wake the threads waiting for the peer's SETTINGS
     wakeSettingsWaiters();
@@ -8834,6 +8861,10 @@ bool QuicSession::h3CheckHeaderListSize(QuicSession* session, QuicStreamInfo& st
     stream.header_list_size += name_len + value_len + 32;
     size_t max_size = session->max_header_list_size_.load(std::memory_order_relaxed);
     if (stream.header_list_size <= max_size) {
+        // only here, so that a header without end does not keep the request alive
+        if (stream.http_progress) {
+            stream.http_progress->note();
+        }
         return false;
     }
     // fail closed: nothing more of the header list is kept; the rest of the header block is decoded and dropped, as
@@ -9121,6 +9152,9 @@ int QuicSession::h3RecvDataCallback(nghttp3_conn* /* conn */, int64_t stream_id,
             return 0;
         }
         auto* stream = it->second.get();
+        if (datalen && stream->http_progress) {
+            stream->http_progress->note();
+        }
         printd(5, "h3RecvDataCallback() stream_id=" QLLD " datalen=%d body_total=%d\n",
             (int64)stream_id, (int)datalen, (int)(stream->body.size() + datalen));
         ASYNC_IO_TRACE("QuicSession::h3RecvDataCallback STREAM_STATE session=%lld stream_id=%lld datalen=%zu is_connect=%d is_server=%d dispatched=%d streaming=%d connect_tunnel_active=%d\n",
@@ -11085,6 +11119,8 @@ void QuicSession::registerDatagramQueue(int64_t stream_id, Queue* queue) {
     EndedQuicConsumer earlier(mtx_);
     // the registration can end at once, see below
     EndedQuicConsumer ended(mtx_);
+    // the data counts for the creator of the queue, also if it arrived before (qore#10483)
+    QoreSandboxReceivedData received;
 
     // Drain any already-buffered datagrams from the internal deque into the
     // Queue so no frame is lost in the switch; order is preserved because the

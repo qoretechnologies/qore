@@ -420,7 +420,9 @@ bool sub check_const() {
 
     childTraversalDenialsTest() {
         foreach string code in (("FILESYSTEM-ACCESS-DENIED", "NETWORK-ACCESS-DENIED",
-                "APP-SANDBOX-ACCESS-DENIED", "SANDBOX-OBJECT-ACCESS-ERROR")) {
+                "APP-SANDBOX-ACCESS-DENIED", "SANDBOX-OBJECT-ACCESS-ERROR",
+                # an error that ends the work of the thread is no refusal either
+                "THREAD-CANCELLED", "PROGRAM-INTERRUPTED", "STACK-LIMIT-EXCEEDED")) {
             setFixtureState(NOTHING, NOTHING, code, "child denial for " + code);
             on_exit resetFixtureState();
 
@@ -476,7 +478,8 @@ bool sub check_const() {
         });
 
         string spec = "@" + conn_app + "/inspect{connection=c1}";
-        foreach string code in (("NETWORK-ACCESS-DENIED", "PERMISSION-DENIED", "KRB5-SANDBOX-ERROR")) {
+        foreach string code in (("NETWORK-ACCESS-DENIED", "PERMISSION-DENIED", "KRB5-SANDBOX-ERROR",
+                "THREAD-CANCELLED")) {
             TestConnectionDpqlSession session();
             session.conn_err = code;
             session.conn_desc = "conn denial for " + code;
@@ -552,7 +555,8 @@ bool sub check_const() {
         });
 
         string spec = "@" + scheme_app + "/inspect{connection=c1}";
-        foreach string code in (("APP-SANDBOX-ACCESS-DENIED", "SANDBOX-ACCESS-ERROR", "SANDBOX-CALL-GOVERNED-ERROR")) {
+        foreach string code in (("APP-SANDBOX-ACCESS-DENIED", "SANDBOX-ACCESS-ERROR", "SANDBOX-CALL-GOVERNED-ERROR",
+                "THREAD-CANCELLED")) {
             TestConnectionDpqlSession session();
             session.scheme_err = code;
             session.scheme_desc = "scheme denial for " + code;

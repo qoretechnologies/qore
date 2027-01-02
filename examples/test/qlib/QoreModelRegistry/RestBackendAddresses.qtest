@@ -1,0 +1,180 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+
+# Copyright 2026 Qore Technologies, s.r.o.
+
+# The names of artifacts and tags in the addresses of the requests of RestBackend, as a server gets them, and the names
+# that every backend refuses
+
+%modern
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+
+%requires ../../TestConnectionCount.qm
+%requires FsUtil
+%requires HttpServer
+%requires json
+%requires Logger
+%requires QUnit
+%requires QoreModelRegistry
+%requires RestClient
+%requires Util
+
+%try-module sqlite3
+%define NoSqlite3
+%endtry
+
+%exec-class RestBackendAddressesTest
+
+#! Records the method and the address of each request, and answers with an artifact that has the address as its data
+class AddressHandler inherits AbstractHttpRequestHandler {
+    private {
+        Mutex m();
+        list<string> requests();
+    }
+
+    hash<HttpResponseInfo> handleRequest(hash<auto> cx, hash<auto> hdr, *data body) {
+        if (TestConnectionCount::foreignTcpRequest(cx)) {
+            return <HttpResponseInfo>{"code": 404};
+        }
+        # the server takes the first "/" away
+        string request = hdr.method + " /" + hdr.path;
+        {
+            AutoLock al(m);
+            push requests, request;
+        }
+        return makeResponse(200, make_json({"artifact_base64": make_base64_string(binary(request))}),
+            {"Content-Type": "application/json"});
+    }
+
+    #! Returns the requests since the last call
+    list<string> take() {
+        AutoLock al(m);
+        on_exit requests = ();
+        return requests;
+    }
+}
+
+class RestBackendAddressesTest inherits QUnit::Test {
+    private {
+        HttpServer server;
+        AddressHandler handler();
+        RestClient client;
+
+        #! Names, and each one as a segment of a path
+        const Names = {
+            "a?1.bin": "a%3F1.bin",
+            "a#1.bin": "a%231.bin",
+            "a+1": "a%2B1",
+            "50%": "50%25",
+            "a%2Fb": "a%252Fb",
+            "a b": "a%20b",
+            "ä": "%C3%A4",
+            "a&b=c;d": "a%26b%3Dc%3Bd",
+            "...": "...",
+            "a-1_b.c": "a-1_b.c",
+        };
+    }
+
+    constructor() : Test("RestBackendAddresses", "1.0", \ARGV) {
+        addTestCase("artifact names", \artifactTest());
+        addTestCase("tag names", \tagTest());
+        addTestCase("model, version and tenant names", \otherNamesTest());
+        addTestCase("refused tag names", \refusedTagTest());
+        set_return_value(main());
+    }
+
+    globalSetUp() {
+        server = new HttpServer(<HttpServerOptionInfo>{
+            "logger": new Logger("server", LoggerLevel::getLevelFatal()),
+        });
+        server.setDefaultHandler("addresses", handler);
+        int port = server.addListener(<HttpListenerOptionInfo>{"node": "127.0.0.1", "service": 0}).port;
+        client = new RestClient({"url": sprintf("http://127.0.0.1:%d", port), "data": "json"});
+    }
+
+    globalTearDown() {
+        delete client;
+        delete server;
+    }
+
+    artifactTest() {
+        RestBackend backend(client, "/models", "acme");
+        hash<ModelArtifactInfo> info();
+        foreach hash<auto> i in (Names.pairIterator()) {
+            string path = "/models/tenants/acme/m/versions/v1/artifacts/" + i.value;
+            backend.registerNamedArtifact("m", "v1", i.key, <00>, info);
+            assertEq(("POST " + path,), handler.take(), i.key);
+            binary data = backend.loadNamedArtifact("m", "v1", i.key);
+            assertEq(("GET " + path,), handler.take(), i.key);
+            assertEq("GET " + path, data.toString("utf-8"), i.key);
+        }
+        # a name in another encoding is the same name
+        backend.loadNamedArtifact("m", "v2", convert_encoding("ä", "iso-8859-1"));
+        assertEq(("GET /models/tenants/acme/m/versions/v2/artifacts/%C3%A4",), handler.take());
+
+        foreach string name in ("", ".", "..", "a/b", "a\\b") {
+            assertThrows("ML-REGISTRY-ERROR", "artifact name", \backend.loadNamedArtifact(), ("m", "v1", name));
+            assertThrows("ML-REGISTRY-ERROR", "artifact name", \backend.registerNamedArtifact(),
+                ("m", "v1", name, <00>, info));
+        }
+        assertEq((), handler.take());
+    }
+
+    tagTest() {
+        RestBackend backend(client, "/models");
+        foreach hash<auto> i in ((Names + {"a/b": "a%2Fb", "../b": "..%2Fb", "a\\b": "a%5Cb"}).pairIterator()) {
+            string path = "/models/m/versions/v1/tags/" + i.value;
+            backend.tag("m", "v1", i.key);
+            backend.untag("m", "v1", i.key);
+            assertEq(("PUT " + path, "DELETE " + path), handler.take(), i.key);
+        }
+    }
+
+    otherNamesTest() {
+        RestBackend backend(client, "/models");
+        foreach string name in ("a?1", "a#1", "a+1", "50%", "a b", "ä", "a/b", ".", "..", "") {
+            assertThrows("ML-REGISTRY-ERROR", "model name", \backend.tag(), (name, "v1", "t"));
+            assertThrows("ML-REGISTRY-ERROR", "version_id", \backend.tag(), ("m", name, "t"));
+            assertThrows("ML-REGISTRY-ERROR", "tenant_id", \backend.deleteTenantStorage(), name);
+        }
+        assertEq((), handler.take());
+    }
+
+    refusedTagTest() {
+        TmpDir tmp();
+        hash<string, AbstractModelRegistryBackend> backends = {
+            "rest": new RestBackend(client, "/models"),
+            "files": new FilesystemBackend(tmp.path),
+        };
+%ifndef NoSqlite3
+        Datasource ds("sqlite3:@" + tmp.path + "/models.db");
+        on_exit ds.close();
+        backends.database = new DatabaseBackend(ds);
+%endif
+        foreach hash<auto> i in (backends.pairIterator()) {
+            AbstractModelRegistryBackend backend = i.value;
+            # no table is needed: the names are checked before the database is used
+            if (i.key != "database") {
+                hash<ModelVersionInfo> version({"version_id": "v1", "tags": ("first",)});
+                backend.registerVersion("m", <00>, version);
+            }
+            handler.take();
+            foreach string name in ("", ".", "..") {
+                assertThrows("ML-REGISTRY-ERROR", "tag name", \backend.tag(), ("m", "v1", name), i.key);
+                assertThrows("ML-REGISTRY-ERROR", "tag name", \backend.untag(), ("m", "v1", name), i.key);
+                hash<ModelVersionInfo> other({"version_id": "v2", "tags": ("first", name)});
+                assertThrows("ML-REGISTRY-ERROR", "tag name", \backend.registerVersion(), ("m", <00>, other), i.key);
+            }
+            assertEq((), handler.take(), i.key);
+            if (i.key != "files") {
+                continue;
+            }
+            backend.tag("m", "v1", "a/b");
+            assertEq(("v1",), (map $1.version_id, backend.listVersions("m")), i.key);
+            assertEq(("first", "a/b"), backend.getVersionMetadata("m", "v1").tags, i.key);
+            backend.untag("m", "v1", "a/b");
+            assertEq(("first",), backend.getVersionMetadata("m", "v1").tags, i.key);
+        }
+    }
+}

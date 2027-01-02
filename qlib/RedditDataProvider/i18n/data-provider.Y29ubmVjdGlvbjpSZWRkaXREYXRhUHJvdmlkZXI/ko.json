@@ -1,0 +1,33 @@
+{
+  "schema_version": 1,
+  "locales": {
+    "ko": {
+      "messages": {
+        "connection.UmVkZGl0RGF0YVByb3ZpZGVy.scheme.UmVkZGl0UmVzdENvbm5lY3Rpb24.display_name": {
+          "source": "Reddit",
+          "message": "Reddit"
+        },
+        "connection.UmVkZGl0RGF0YVByb3ZpZGVy.scheme.UmVkZGl0UmVzdENvbm5lY3Rpb24.short_desc": {
+          "source": "Connect to the Reddit Data API",
+          "message": "Reddit Data API에 연결"
+        },
+        "connection.UmVkZGl0RGF0YVByb3ZpZGVy.scheme.UmVkZGl0UmVzdENvbm5lY3Rpb24.desc": {
+          "source": "Authorize a registered Reddit web application with its client ID and secret. Register the exact callback URL and select only the scopes required by your actions.",
+          "message": "등록된 Reddit 웹 애플리케이션을 클라이언트 ID와 시크릿으로 인증합니다. 정확한 콜백 URL을 등록하고 작업에 필요한 범위만 선택하세요."
+        },
+        "connection.UmVkZGl0RGF0YVByb3ZpZGVy.scheme.UmVkZGl0UmVzdENvbm5lY3Rpb24.option.dXNlcl9hZ2VudA.display_name": {
+          "source": "User agent",
+          "message": "사용자 에이전트"
+        },
+        "connection.UmVkZGl0RGF0YVByb3ZpZGVy.scheme.UmVkZGl0UmVzdENvbm5lY3Rpb24.option.dXNlcl9hZ2VudA.short_desc": {
+          "source": "Identifies the caller to Reddit",
+          "message": "Reddit에 호출자를 식별합니다"
+        },
+        "connection.UmVkZGl0RGF0YVByb3ZpZGVy.scheme.UmVkZGl0UmVzdENvbm5lY3Rpb24.option.dXNlcl9hZ2VudA.desc": {
+          "source": "Set a descriptive User-Agent identifying your application and version.",
+          "message": "애플리케이션과 버전을 식별하는 설명적인 User-Agent를 설정하세요."
+        }
+      }
+    }
+  }
+}

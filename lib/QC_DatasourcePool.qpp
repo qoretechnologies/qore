@@ -594,7 +594,7 @@ DatasourcePool::constructor(string description, *Qore::Thread::Queue[Queue] queu
 
     @par Example:
     @code{.py}
-Datasource db(("type": DSPGSQL, "user": "username", "pass": "password", "db": "database", "charset": "utf8", "host": "localhost", "port": 5432, "options": ("min": 3, "max": 10)));
+DatasourcePool db(("type": DSPGSQL, "user": "username", "pass": "password", "db": "database", "charset": "utf8", "host": "localhost", "port": 5432, "options": ("min": 3, "max": 10)));
     @endcode
 
     @throw DATASOURCEPOOL-UNSUPPORTED-DATABASE DBI driver cannot be loaded, or the \c "type" key is not a valid driver name (since %Qore 3.0): a driver name has only ASCII letters, digits, \c "_" and \c "-"; such a value is not looked up, not loaded as a module and not shown in the exception
@@ -895,7 +895,7 @@ nothing DatasourcePool::rollback() {
 
     @par Example:
     @code{.py}
-int rows = db.exec("insert into table (varchar_col, timestamp_col, blob_col, numeric_col) values (%v, %v, %v, %d)", string, now(), binary, 100);
+int rows = db.exec("insert into example_table (varchar_col, timestamp_col, blob_col, numeric_col) values (%v, %v, %v, %d)", text_value, now(), blob_value, 100);
     @endcode
 
     @note see the documentation for the DBI driver being used for additional possible exceptions
@@ -917,7 +917,7 @@ auto DatasourcePool::exec(string sql, ...) {
 
     @par Example:
     @code{.py}
-int rows = db.vexec("insert into example_table value (%v, %v, %v)", arg_list);
+int rows = db.vexec("insert into example_table values (%v, %v, %v)", arg_list);
     @endcode
 
     @note see the documentation for the DBI driver being used for additional possible exceptions
@@ -1006,7 +1006,7 @@ nothing DatasourcePool::bulkLoadEnd(bool success) {
     @par Example:
     @code{.py}
 # bind a string and a date/time value by value in a query
-hash query = db.select("select * from table where varchar_column = %v and timestamp_column > %v", string, 2007-10-11T15:31:26.289);
+hash<auto> query = db.select("select * from example_table where varchar_column = %v and timestamp_column > %v", text_value, 2007-10-11T15:31:26.289);
 if (query.firstValue())
     printf("got results\n");
     @endcode
@@ -1386,7 +1386,7 @@ nothing DatasourcePool::beginTransaction() {
 
     @par Example:
     @code{.py}
-*string db = db.getDBName();
+*string database = db.getDBName();
     @endcode
  */
 *string DatasourcePool::getDBName() [flags=CONSTANT] {
@@ -1580,9 +1580,8 @@ string DatasourcePool::getDriverRealName() [flags=RET_VALUE_ONLY] {
 /** @return the minimum number of connections in this object
 
     @par Example:
-int min = db.getMinimum();
     @code{.py}
-
+int min = db.getMinimum();
     @endcode
 
  */

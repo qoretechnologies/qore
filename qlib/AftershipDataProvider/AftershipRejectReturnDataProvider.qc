@@ -39,7 +39,8 @@ public class AftershipRejectReturnRequestDataType inherits HashDataType {
                 "display_name": "Reason",
                 "short_desc": "Rejection reason",
                 "desc": "Reason for rejecting the return",
-                "type": AbstractDataProviderTypeMap."*string",
+                "type": AbstractDataProviderTypeMap."string",
+                "required": True,
             },
         };
     }
@@ -74,8 +75,11 @@ public class AftershipRejectReturnDataProvider inherits AftershipDataProviderBas
     private hash<DataProviderInfo> getStaticInfoImpl() { return ProviderInfo; }
 
     private auto doRequestImpl(auto req, *hash<auto> request_options) {
-        string id = remove req.id;
-        return doReturnsCommand("POST", "returns/" + id + "/reject", req).body.data;
+        if (!trim(req.reason).val()) {
+            throw "INVALID-REQUEST", "Specify a rejection reason";
+        }
+        return doReturnsCommand("POST", "returns/" + pathId(req.id) + "/reject",
+            {"reject_reason": req.reason}).body.data;
     }
 }
 }

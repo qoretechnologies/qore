@@ -1,0 +1,23 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# test-exec-mode: children - every check runs in child processes that set their own --exec-mode
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+%modern
+%no-child-restrictions
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+%requires FsUtil
+%requires Util
+%requires json
+%requires ../../ServiceTlsTestPki.qm
+%requires ../../TestInterpreter.qm
+%include EnvReferenceClasses.qc
+
+%exec-class EnvReferenceClassesPart1
+
+class EnvReferenceClassesPart1 inherits EnvReferenceClassesBase {
+    constructor() : EnvReferenceClassesBase("EnvReferenceClassesPart1", 1) {
+    }
+}

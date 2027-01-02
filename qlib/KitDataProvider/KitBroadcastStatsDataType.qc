@@ -66,6 +66,36 @@ public class KitBroadcastStatsDataType inherits HashDataType {
                 "short_desc": "The number of unsubscribes",
                 "desc": "The number of recipients who unsubscribed after receiving the broadcast",
             },
+            "emails_opened": {
+                "type": SoftIntOrNothingType,
+                "display_name": "Emails opened",
+                "short_desc": "Emails opened",
+                "desc": "Emails opened for this broadcast",
+            },
+            "unsubscribe_rate": {
+                "type": FloatOrNothingType,
+                "display_name": "Unsubscribe rate",
+                "short_desc": "Unsubscribe rate",
+                "desc": "Unsubscribe rate for this broadcast",
+            },
+            "unsubscribes": {
+                "type": SoftIntOrNothingType,
+                "display_name": "Unsubscribes",
+                "short_desc": "Unsubscribes",
+                "desc": "Unsubscribes for this broadcast",
+            },
+            "open_tracking_disabled": {
+                "type": SoftBoolOrNothingType,
+                "display_name": "Open tracking disabled",
+                "short_desc": "Open tracking disabled",
+                "desc": "Open tracking disabled for this broadcast",
+            },
+            "click_tracking_disabled": {
+                "type": SoftBoolOrNothingType,
+                "display_name": "Click tracking disabled",
+                "short_desc": "Click tracking disabled",
+                "desc": "Click tracking disabled for this broadcast",
+            },
             "total_clicks": {
                 "type": SoftIntOrNothingType,
                 "display_name": "Total clicks",

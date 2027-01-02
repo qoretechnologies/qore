@@ -44,7 +44,7 @@ published set is never changed: the checks of the rules (`checkRules()`, `isDeni
 A network fixture lease (`SandboxManager::leaseNetworkFixture()`, qore#8854) is a grant in the network rule set:
 `QoreNetworkRules::leases` holds `std::shared_ptr<const QoreNetworkLeaseState>` (include/qore/intern/
 QoreSandboxNetworkLease.h), each with one address (an IPv4-mapped IPv6 address stored as its IPv4 address,
-`leaseAddr()`), port, protocol, deadline (steady clock), the pid of the process that granted it, the policy that
+`leaseAddr()`), port, protocol, deadline (steady clock), the process that granted it, the policy that
 granted it (`owner`) and an atomic `revoked` flag.  A grant is added by a `change()` like any rule, so a check sees it
 entirely or not at all; the rules themselves are never changed by a lease, which is why the configuration of the
 manager does not report it.
@@ -52,10 +52,10 @@ manager does not report it.
 - **Checks.** `checkConnect()` compares the address as given (through `leaseAddr()`, not the address that the rules
   judge) with the grants in the same read as the rules, before them; a grant allows only while
   `QoreNetworkLeaseState::isActive()`: not revoked, before its deadline and in the process that granted it, so a
-  forked child honors none.  The clock and the pid are read only once the address, port and protocol match, and the
-  loop runs only for a set that holds grants.  `checkHostname()` compares a numeric host (`parseNumericAddr()`, the
-  forms of `inet_pton()`) the same way; a host name is compared only through its resolved addresses.  `checkBind()`
-  ignores leases.
+  forked child honors none, also one with the process ID of its parent.  The clock and the process are read only once
+  the address, port and protocol match, and the loop runs only for a set that holds grants.  `checkHostname()`
+  compares a numeric host (`parseNumericAddr()`, the forms of `inet_pton()`) the same way; a host name is compared
+  only through its resolved addresses.  `checkBind()` ignores leases.
 - **Revocation.** `revoke()` sets the flag with acquire-release ordering; it applies at the next check of every holder
   of the state, as the state is shared, not copied, by the copies of the set and of the manager.  The lease object
   then removes its grant with a `change()`, a cleanup only, as a revoked grant allows nothing; the next grant drops

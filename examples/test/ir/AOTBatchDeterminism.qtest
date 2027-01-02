@@ -70,10 +70,20 @@ class AOTBatchDeterminismTest inherits QUnit::Test {
         mkdir(out_dir);
         int rc;
         string qcc_bin = TestInterpreter::require_qcc_compiler();
-        string out = backquote(sprintf("LD_LIBRARY_PATH=%s QORE_LIBDIR=%s QORE_AOT_BATCH_JOBS=%d %s -O1 -c "
-            "--output-dir=%s %s 2>&1", q(libqore_dir), q(libqore_dir), jobs, q(qcc_bin), q(out_dir),
+        bool timing = label == "parallel2";
+        string out = backquote(sprintf("unset QORE_AOT_BATCH_TIMING; %s"
+            "LD_LIBRARY_PATH=%s QORE_LIBDIR=%s QORE_AOT_BATCH_JOBS=%d %s -O1 -c "
+            "--output-dir=%s %s 2>&1", timing ? "QORE_AOT_BATCH_TIMING=1 " : "",
+            q(libqore_dir), q(libqore_dir), jobs, q(qcc_bin), q(out_dir),
             (foldl $1 + " " + $2, (map q($1), sources))), \rc);
         assertEq(0, rc, sprintf("%s compile: %s", label, out));
+        assertEq(timing, index(out, "AOT-BATCH-PEAKS:") != -1, label + ": sampling is opt-in");
+        if (timing) {
+            foreach string phase in (("parse", "aggregate", "prepare", "codegen")) {
+                assertTrue(index(out, "AOT-BATCH-PEAKS: " + phase + " RssAnon=") != -1, phase);
+            }
+            assertTrue(index(out, "AOT-BATCH-PEAKS: process VmHWM=") != -1, "process high-water mark");
+        }
         hash<string, binary> rv = {};
         foreach string obj in (glob(join_paths(out_dir, "*.qo"))) {
             rv{basename(obj)} = ReadOnlyFile::readBinaryFile(obj);

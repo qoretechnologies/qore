@@ -196,6 +196,12 @@ hash<auto> sub keytab_config(string path) {
     });
 }
 
+#! returns a connection to lend, with the host's permission for the environment variables in its options
+auto sub lend(AbstractConnection conn) {
+    conn.allowEnvReferences();
+    return conn;
+}
+
 Program sub get_program(string kind) {
     Program p(PO_NEW_STYLE | PO_NO_EXTERNAL_INFO);
     if (kind == "sandbox") {
@@ -229,14 +235,17 @@ foreach string kind in ("sandbox", "restricted") {
         string form = async ? "async" : "sync";
         foreach string change in ("none", "removed", "changed") {
             printf("%s|%s, key table, option %s|%s\n", kind, form, change, get_error(string sub () {
-                return p.callFunction("change_option", new RestConnection(keytab_config("$TEST_DIR/kt")),
+                return p.callFunction("change_option", lend(new RestConnection(keytab_config("$TEST_DIR/kt"))),
                     "negotiate_keytab", change, async);
             }));
             printf("%s|%s, CA file, option %s|%s\n", kind, form, change, get_error(string sub () {
-                return p.callFunction("change_option", new RestConnection(get_config("rests://127.0.0.1:1/",
-                    {"ssl_ca_file": "$TEST_DIR/ca.pem", "http_version": "1.1"})), "ssl_ca_file", change, async);
+                return p.callFunction("change_option", lend(new RestConnection(get_config("rests://127.0.0.1:1/",
+                    {"ssl_ca_file": "$TEST_DIR/ca.pem", "http_version": "1.1"}))), "ssl_ca_file", change, async);
             }));
         }
+        printf("%s|%s, no permission|%s\n", kind, form, get_error(string sub () {
+            return p.callFunction("request", new RestConnection(keytab_config("$TEST_DIR/kt")), async);
+        }));
         # the host's own client, whose option has no variable
         RestConnection host(keytab_config("/no-such/host.kt"));
         object client = async ? host.getAsync(False) : host.get(False);
@@ -274,14 +283,14 @@ foreach string kind in ("sandbox", "restricted") {
     }
     # poll operations
     printf("%s|operation|%s\n", kind, get_error(string sub () {
-        return p.callFunction("continue_op", new OperationConnection(keytab_config("$TEST_DIR/kt")));
+        return p.callFunction("continue_op", lend(new OperationConnection(keytab_config("$TEST_DIR/kt"))));
     }));
     printf("%s|operation created with the connection|%s\n", kind, get_error(string sub () {
-        return p.callFunction("continue_op", new EarlyOperationConnection(keytab_config("$TEST_DIR/kt")));
+        return p.callFunction("continue_op", lend(new EarlyOperationConnection(keytab_config("$TEST_DIR/kt"))));
     }));
     if (kind == "restricted") {
         printf("%s|operation, paths given again|%s\n", kind, get_error(string sub () {
-            return p.callFunction("give_and_continue_op", new OperationConnection(keytab_config("$TEST_DIR/kt")));
+            return p.callFunction("give_and_continue_op", lend(new OperationConnection(keytab_config("$TEST_DIR/kt"))));
         }));
         object op = (new OperationConnection(keytab_config("/no-such/host.kt"))).getOperation();
         string before = get_error(string sub () { op.continuePoll(); return "done"; });
@@ -299,6 +308,7 @@ foreach string kind in ("sandbox", "restricted") {
     }
     # the client of a class that returns it again was given to a class of other code first
     CachedConnection cached(keytab_config("$TEST_DIR/kt"));
+    cached.allowEnvReferences();
     get_error(string sub () { return p.callFunction("return_lent", cached.get(False), False); });
     printf("%s|other code|%s\n", kind, get_error(string sub () {
         return get_program(kind).callFunction("request", cached, False);

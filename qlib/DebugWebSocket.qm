@@ -1,0 +1,54 @@
+# Copyright 2026 Qore Technologies, s.r.o. SPDX-License-Identifier: MIT
+
+%modern
+%requires DebugUtil >= 0.5
+%requires WebSocketClient >= 2.6
+
+module DebugWebSocket {
+    version = "1.0";
+    desc = "WebSocket transport for the debugger clients";
+    author = "Qore Technologies <info@qoretechnologies.com>";
+    url = "https://qore.org";
+    license = "MIT";
+}
+
+/** @mainpage DebugWebSocket Module
+
+    @section debugwebsocketintro Introduction to the DebugWebSocket Module
+
+    The debugger clients use this module for @ref debugging_remote "remote debugging".
+    @ref DebugUtil::DebugTransport::create() "DebugTransport::create()" loads it on demand.
+
+    @subsection debugwebsocket_v1_0 v1.0
+    - initial release
+*/
+
+#! WebSocket support for remote debugging
+public namespace DebugWebSocket {
+    #! WebSocket implementation of the debugger transport
+    public class DebugWebSocket inherits DebugUtil::DebugTransport {
+        private {
+            WebSocketClient::WebSocketClient client;
+        }
+
+        #! Creates a client with the debugger event callback and connection options
+        constructor(code callback, hash<auto> opts) {
+            client = new WebSocketClient::WebSocketClient(callback, opts);
+        }
+
+        #! Connects and returns the handshake response
+        hash<auto> connect(hash<auto> opts) {
+            return client.connect(opts);
+        }
+
+        #! Sends a message to the server
+        send(string message) {
+            client.send(message);
+        }
+
+        #! Closes the WebSocket connection
+        disconnect() {
+            client.disconnect();
+        }
+    }
+}

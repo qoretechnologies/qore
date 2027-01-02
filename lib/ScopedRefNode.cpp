@@ -99,6 +99,7 @@ int ScopedRefNode::parseInitImpl(QoreValue& val, QoreParseContext& parse_context
         parse_context.typeInfo = constantTypeInfo;
     }
     val = rv;
-    delete this;
+    // the value holds the resolved constant; the node is released by its reference count
+    deref(nullptr);
     return err;
 }

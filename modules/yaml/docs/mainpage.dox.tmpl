@@ -60,16 +60,12 @@
 
     @par To serialize a simple value or a complex data structure to a YAML string:
     @code{.py}
-%modern
-
 %requires yaml
 string yaml_str = make_yaml(data, YAML::Canonical);
     @endcode
 
     @par To deserialize a YAML string to a Qore value:
     @code{.py}
-%modern
-
 auto data = parse_yaml(yaml_str);
     @endcode
 
@@ -88,7 +84,6 @@ auto data = parse_yaml(yaml_str);
     existing special interpretation; use double quotes to preserve them as strings.
 
     @code{.py}
-%modern
 %requires yaml
 hash<auto> data = parse_yaml("description: .\nlimit: .inf\nratio: .5\n");
 @assert(data.description == ".");
@@ -107,7 +102,6 @@ hash<auto> data = parse_yaml("description: .\nlimit: .inf\nratio: .5\n");
     option, which resolves plain scalars with the YAML 1.2 core schema only, so every other value keeps its text.
 
     @code{.py}
-%modern
 %requires yaml
 hash<auto> api = parse_yaml("example:\n  created_at: 2025-03-05T14:59:25Z\n  country: PT\n",
     YAML::ParseCoreSchema);
@@ -140,7 +134,7 @@ hash<auto> api = parse_yaml("example:\n  created_at: 2025-03-05T14:59:25Z\n  cou
     |int|\c !!int|\c 300|\c 300|direct serialization
     |float|\c !!float|\c 3.5|\c 3.5|exact round-trip serialization; infinity is serialized as <tt>.inf</tt> or \
         \c -.inf, and "not a number" as <tt>.nan</tt>
-    |number|\c !number|\c 3.5|<tt>3.5n{128}</tt>|String serialization in scientific notation (for brevity) with the \
+    |number|\c !number|\c 3.5n|<tt>3.500000000000000000000000000000000000000e+00n{128}</tt>|String serialization in scientific notation (for brevity) with the \
         number appended with an \c "n"; the number is serialized so that no precision is lost.<br><br>Infinity is \
         serialized as <tt>\@inf\@n{128}</tt>, "not a number" as <tt>\@nan\@n{128}</tt><br><br>The precision is \
         appended to the string in curly brackets (ex: "1.1n{128}" means the number <tt>1.1</tt> with 128 bits of \
@@ -153,7 +147,7 @@ hash<auto> api = parse_yaml("example:\n  created_at: 2025-03-05T14:59:25Z\n  cou
         serialized with Qore's \
         <a href="http://en.wikipedia.org/wiki/ISO_8601#Durations">ISO-8601</a>-based format.<br><br>This tag is a \
         custom tag used only by Qore to serialize Qore relative date/time values with YAML
-    |date (absolute)|\c !!timestamp|\c 2010-05-05T15:35:02.100|\c 2010-05-05T15:35:02.1+02:00|Absolute date/time \
+    |date (absolute)|\c !!timestamp|\c 2010-05-05T15:35:02.100|<tt>2010-05-05 15:35:02.1 +02:00</tt>|Absolute date/time \
         values are serialized with YAML's <a href="http://yaml.org/type/timestamp.html">timestamp</a> \
         format.<br><br>Note that qore date/time values without an explicit time zone are assumed to be in the local \
         time zone.<br><br>When converting a YAML timestamp to a Qore date, because Qore supports only up to \

@@ -56,7 +56,6 @@ public namespace QoreLlmUtils {
 
     @par Example: inline in a caller's combined prompt (zero extra LLM calls)
     @code{.py}
-%modern
 %requires QoreLlmUtils
 
 string prompt = "Analyze this query and output:\n"
@@ -71,7 +70,6 @@ if (intent == ActionIntentClassifier::IntentActionRequested) {
 
     @par Example: standalone classification call
     @code{.py}
-%modern
 %requires QoreLlmUtils
 
 LlmBackend llm(<LlmBackendConfig>{"mode": "http", "url": "http://localhost:8080",
@@ -154,8 +152,7 @@ public class ActionIntentClassifier {
           and abstract language-agnostic terms
         - That how-to and status-check phrasings map to read-only even
           when they contain destructive verb words mid-sentence
-        @return prompt fragment as a raw string (no leading/trailing
-            newlines — caller controls whitespace)
+        @return prompt fragment with no leading newline and one trailing newline
     */
     public static string getPromptFragment() {
         return IntentOutputPrefix + " " + IntentReadOnly + "|"

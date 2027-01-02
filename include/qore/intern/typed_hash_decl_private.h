@@ -105,7 +105,9 @@ public:
     }
 
     DLLLOCAL HashDeclMemberInfo(const HashDeclMemberInfo& old) : QoreMemberInfoBase(old), init(old.init),
+            unfinished(old.unfinished), unfinished_default(old.unfinished_default),
             default_receiver_type_info(old.default_receiver_type_info) {
+        assert(!old.initializing);
     }
 
     DLLLOCAL bool equal(const HashDeclMemberInfo& other) const;
@@ -124,6 +126,37 @@ public:
     }
 
     DLLLOCAL HashDeclMemberInfo* instantiate(const QoreTypeInfo* receiver_type_info) const;
+
+    //! returns true if parseInit() has not been called for the member, or has not returned yet
+    /** Only for a member of a hashdecl that is being initialized: the members of a builtin hashdecl are never initialized
+    */
+    DLLLOCAL bool isInitPending() const {
+        return !init || initializing;
+    }
+
+    //! returns the member of an instantiation that is made before the type and the default value are resolved
+    /** The member has the type only if it is known already, and has no default value; see finish()
+    */
+    DLLLOCAL HashDeclMemberInfo* instantiateUnfinished(const QoreTypeInfo* receiver_type_info) const;
+
+    //! returns true for a member made with instantiateUnfinished() until finish() is called
+    DLLLOCAL bool isUnfinished() const {
+        return unfinished;
+    }
+
+    //! gives a member made with instantiateUnfinished() the type and the default value of the generic hashdecl's member
+    /** @param base the member of the generic hashdecl, which has been initialized
+        @param receiver_type_info the type of the instantiation
+        @param take_default if the default value can be used; false if the generic hashdecl has an error
+
+        If this throws an exception, the member is unfinished as before
+    */
+    DLLLOCAL void finish(const HashDeclMemberInfo& base, const QoreTypeInfo* receiver_type_info, bool take_default);
+
+    //! returns true if the default value is code to evaluate, or is not known yet (see instantiateUnfinished())
+    DLLLOCAL bool initIsCode() const {
+        return unfinished_default || QoreMemberInfoBase::initIsCode();
+    }
 
     //! returns true if the type or the default value of the member is still as it was parsed
     /** So for a member declared in source until parseInit() is called; the default value can then be a node that cannot
@@ -157,8 +190,17 @@ public:
     }
 
 private:
+    //! makes an unfinished member; see instantiateUnfinished()
+    DLLLOCAL HashDeclMemberInfo(const HashDeclMemberInfo& base, const QoreTypeInfo* receiver_type_info);
+
     //! has parseInit() been called on this member?
     bool init = false;
+    //! true while parseInit() runs for this member
+    bool initializing = false;
+    //! true for the member of an instantiation until finish() is called
+    bool unfinished = false;
+    //! true if finish() gives the member a default value
+    bool unfinished_default = false;
     //! the type of the instantiation of a generic hashdecl whose member this is, if it has a default value
     const QoreTypeInfo* default_receiver_type_info = nullptr;
 
@@ -419,18 +461,16 @@ public:
             }
             return true;
         }
-        if (refs.ROdereference()) {
-            derefLast();
-            return true;
-        }
-        return false;
+        return refs.derefShared() ? false : derefLast();
     }
 
-    //! Releases the hashdecl after its last reference was released (see deref())
+    //! Releases a reference that can be the last one, and the hashdecl if it is (see deref())
     /** Not inline, so that the release of a reference that is not the last one costs no more than before
         (issue #5790)
+
+        @return true if it was the last reference
     */
-    DLLLOCAL void derefLast();
+    DLLLOCAL bool derefLast();
 
     DLLLOCAL int parseInit();
 
@@ -449,11 +489,39 @@ public:
     DLLLOCAL int parseInitHashDeclInitialization(const QoreProgramLocation* loc, QoreParseContext& parse_context,
             QoreParseListNode* args, bool& runtime_check) const;
 
-    //! Records an instantiation of the hashdecl in an expression that may not use user code, if a member of the
-    //! hashdecl or of a parent has an initializer that is code (qore#9207)
-    /** Initializes the hashdecl first, so that an initializer that its initialization folds to a value is one
+    //! Finds a hashdecl whose initializers can run code when a value is converted to a type, or a hash of it is made
+    /** The hashdecls that the type names are searched: those of the elements of a list or hash, and those of the types
+        of the members of a hashdecl and of its parents.  Each is initialized first, so that an initializer that its
+        initialization folds to a value is one.  The values of the members are not known here: a type that names a
+        hashdecl with an initializer that is code is found also if each value has all members.
+
+        A hashdecl that is being initialized can have members or a parent that are not resolved yet: a value cannot be
+        checked against them, and the initializers that they lead to are not known, so it is found as well.
+
+        @param type_info the type; can be nullptr
+        @param reason what was found in the hashdecl, to follow its name in a message: the first member with an
+        initializer that is not a value or, if there is none, the first member or parent that is not resolved yet, or
+        that the hashdecl itself is not complete (see isUnfinished())
+        @param empty_hash if true, the value is a hash without elements: the type of the values of a hash that
+        \a type_info names itself is left out, unless the type of a member or of an element leads back to \a type_info
+
+        @return the hashdecl that the type names, or nullptr if there is none
     */
-    DLLLOCAL void parseRecordUserCode(QoreParseContext& parse_context) const;
+    DLLLOCAL static const TypedHashDecl* findInitializationCode(const QoreTypeInfo* type_info, std::string& reason,
+            bool empty_hash = false);
+
+    //! Records the conversion to a type, or the instantiation of it, in an expression that may not use user code
+    /** Only if it can run the initializers of a hashdecl (qore#9207); see findInitializationCode()
+    */
+    DLLLOCAL static void parseRecordUserCode(const QoreTypeInfo* type_info, QoreParseContext& parse_context);
+
+    //! Records a call with the type of a generic class as its receiver, in an expression that may not use user code
+    /** The arguments of the call are converted to the types of the parameters, which can be made of the type arguments
+        of the receiver: each is checked as by parseRecordUserCode()
+
+        @param receiver the type of the receiver; can be nullptr or a type without type arguments
+    */
+    DLLLOCAL static void parseRecordReceiverUserCode(const QoreTypeInfo* receiver, QoreParseContext& parse_context);
 
     DLLLOCAL int parseCheckHashDeclInitialization(const QoreProgramLocation* loc, const QoreTypeInfo* expTypeInfo,
             QoreValue exp, const char* context_action, bool& runtime_check, bool strict_check = true) const;
@@ -706,7 +774,32 @@ public:
             const std::vector<const QoreTypeInfo*>& args) const;
 
     //! Sets the parent and the members of a declaration for type arguments from those of its generic hashdecl
+    /** While the generic hashdecl is being initialized, the declaration takes over only what is resolved already; it is
+        unfinished then (see isUnfinished())
+    */
     DLLLOCAL void instantiateMembers(const typed_hash_decl_private& base);
+
+    //! Returns true for a declaration for type arguments whose generic hashdecl is still being initialized
+    /** It was made in parseInit() of the generic hashdecl, ex: for the type of one of its members, and has all its
+        members by name, but not yet the parent, or the types and the default values, that were not resolved then.  It
+        gets them in place at the end of that parseInit().  Until then no hash of it can be made, and nothing that
+        depends on its members is stored in a type or a hashdecl (see initInProgress()).
+
+        A declaration whose parent is unfinished is not unfinished itself.
+    */
+    DLLLOCAL bool isUnfinished() const {
+        return unfinished;
+    }
+
+    //! Returns true while this thread initializes a hashdecl (see parseInit())
+    /** What is derived from the members of hashdecls is not final then, and must not be stored.
+
+        The count of the thread is enough for the threads that parse or enter the Program: an unfinished declaration is
+        in the cache of a generic hashdecl that is initialized with the parse lock of its Program held, no thread can
+        enter the Program during the parse, and no user code runs for the value of a constant before the parse is
+        committed
+    */
+    DLLLOCAL static bool initInProgress();
 
     //! Returns the type of the declaration for the type arguments, or a type that accepts no value if the stack is used
     DLLLOCAL const QoreTypeInfo* getParameterizedTypeInfo(const std::vector<const QoreTypeInfo*>& args,
@@ -1154,7 +1247,9 @@ public:
                     break;
                 }
             }
-            code_init.store(rv, std::memory_order_relaxed);
+            if (!initInProgress()) {
+                code_init.store(rv, std::memory_order_relaxed);
+            }
         }
         return rv;
     }
@@ -1174,7 +1269,9 @@ public:
                     break;
                 }
             }
-            parent_code_init.store(rv, std::memory_order_relaxed);
+            if (!initInProgress()) {
+                parent_code_init.store(rv, std::memory_order_relaxed);
+            }
         }
         return rv;
     }
@@ -1230,7 +1327,9 @@ public:
             }
             rv = 2;
         }
-        hier_code_init.store(rv, std::memory_order_relaxed);
+        if (!initInProgress()) {
+            hier_code_init.store(rv, std::memory_order_relaxed);
+        }
         return rv;
     }
 
@@ -1260,6 +1359,11 @@ public:
         @param hd the hashdecl; can be nullptr
     */
     DLLLOCAL static bool hasUnresolvedMembers(const TypedHashDecl* hd);
+
+    //! Returns true if the parent is declared and not resolved yet, also that of the generic hashdecl of a form
+    DLLLOCAL bool hasUnresolvedParent() const {
+        return parse_parent || (parameterized_base && get(*parameterized_base)->parse_parent);
+    }
 
     //! Resolves the parse-time parent hashdecl type, if any
     DLLLOCAL int resolveParseParent();
@@ -1434,7 +1538,7 @@ protected:
     DLLLOCAL bool equalMembers(const typed_hash_decl_private& other) const;
 
     // references
-    mutable QoreReferenceCounter refs;
+    mutable QoreTypeOwnerReferenceCounter refs;
     //! the identity of this private hashdecl instance for the lifetime of the process
     /** Declared after refs so that the reference count stays at the start of the object, as ref() and deref()
         are frequent; it must be declared before the types, as their constructors take it.
@@ -1514,6 +1618,10 @@ protected:
     std::shared_ptr<std::atomic<uint64_t>> runtime_pgm_count;
     //! true once the initializers have found that \a src_pgm has module lifetime; never cleared
     mutable std::atomic<bool> src_pgm_module_lifetime{false};
+    //! true for a declaration for type arguments that is not complete yet; see isUnfinished()
+    bool unfinished = false;
+    //! true if an unfinished declaration does not have its parent yet
+    bool unfinished_parent = false;
     //! the cached result of hasCodeInit(): -1 if not yet computed, 0 or 1
     mutable std::atomic<int8_t> code_init{-1};
     //! the cached result of parentHasCodeInit(): -1 if not yet computed, 0 or 1
@@ -1698,6 +1806,43 @@ protected:
     bool reexport = false;
 
     bool parse_init_done = false;
+    //! What parseInit() is doing
+    enum class InitPhase : uint8_t {
+        //! it has not been called, or it has all that the declarations for type arguments take over
+        None,
+        //! the parent is resolved and checked
+        Parent,
+        //! the members are initialized in their order
+        Members,
+    };
+    //! Program parse lock held
+    InitPhase init_phase = InitPhase::None;
+    //! the declarations for type arguments made while init_phase was set, with a reference each
+    mutable std::vector<typed_hash_decl_private*> unfinished_forms;
+    //! the hashdecls that inherit one of unfinished_forms that had no parent then, with a reference each
+    std::vector<typed_hash_decl_private*> unfinished_children;
+
+    friend class HashDeclInitHelper;
+
+    //! Completes the declarations in unfinished_forms and checks the hashdecls in unfinished_children
+    /** @param take_defaults false if the hashdecl has an error: the default values are not used then
+
+        @return 0 for OK, -1 if a parse error was raised
+    */
+    DLLLOCAL int finishParameterizedHashDecls(bool take_defaults);
+
+    //! Completes one declaration for type arguments of this generic hashdecl
+    DLLLOCAL int finishParameterizedHashDecl(typed_hash_decl_private& form, bool take_defaults) const;
+
+    //! Notes the hashdecl if a parent of it has no parent yet, so that its members are compared with all inherited ones
+    DLLLOCAL void noteUnfinishedParent();
+
+    //! Lets a declaration for type arguments accept no value
+    DLLLOCAL void refuseParameterizedHashDecl() noexcept;
+
+    //! Raises the exception for a hash of an unfinished declaration; returns -1
+    DLLLOCAL int raiseUnfinished(ExceptionSink* xsink) const;
+
     //! if parseInit() found an error (see parseInitLoaded())
     bool parse_init_failed = false;
     //! the state of the members while the loader of an AOT binary creates the hashdecl; Program parse lock held
@@ -1838,6 +1983,21 @@ protected:
     DLLLOCAL int checkInitCall(ExceptionSink* xsink, bool in_call) const;
     //! initializes the hashdecl's own members (not those of its parents) of the temporary hash \a h in place
     DLLLOCAL int initMembersInPlace(QoreHashNode* h, ExceptionSink* xsink, bool values_prechecked) const;
+
+    //! Raises an exception and returns true if the initializer of a member is code that an enum member value would run
+    /** The value of an enum member is evaluated before the parse is committed and cannot use user code (qore#9207).
+        The uses that the types show are refused when the value is resolved (see parseRecordUserCode()); this check is
+        made directly before an initializer runs, for those that only the values show, such as a call through an object
+        of a builtin generic class whose type arguments the type of the expression does not have
+
+        @param mi the member, whose initializer is about to be evaluated
+        @param xsink receives the exception
+    */
+    DLLLOCAL bool enumMemberValueRefusesInit(const HashDeclMemberInfo& mi, ExceptionSink* xsink) const {
+        return !sys && mi.initIsCode() && qore_enum_member_eval_refuses_user_code(xsink,
+            "the initialization expression of a hashdecl member");
+    }
+
     //! implements initMembersInPlace()
     /** \a InStore: a store of the thread holds the lock of the changes through weak references or has a probe for the
         conversion of its value, which matters for the initializers that are code (qore#9670)

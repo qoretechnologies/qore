@@ -95,6 +95,13 @@ public class PromptSecretProtector {
 
         #! The keys of @ref SensitiveMachineKeys as a regular expression alternation of the escaped keys
         const SensitiveMachineKeyPattern = join("|", map $1.regexEscape(), keys SensitiveMachineKeys);
+
+        #! What follows a placeholder that is a whole value: punctuation, and then white space or the text's end
+        const ProtectedValueEnd = "[.!?)\\]]*(?=\\s|$)";
+
+        #! A value that is a placeholder with the default prefix already, with the same quote on both sides or none
+        const ProtectedValuePattern = "(?:\"<credential-[0-9]+>\"|'<credential-[0-9]+>'|<credential-[0-9]+>)"
+            + ProtectedValueEnd;
     }
 
     #! Replace credential-like values in \a input with request-local placeholders
@@ -116,6 +123,11 @@ public class PromptSecretProtector {
         \c 認証情報:="値".  Values assigned to exact canonical sensitive
         machine keys and URI userinfo passwords are also protected.  Natural
         language words are never classified as sensitive.
+
+        A value that is a placeholder with the default prefix already, as in
+        <tt>password=\<credential-1\> and restart</tt>, ends with it: the text
+        behind it is not looked at as part of the value.  A placeholder with
+        another prefix is protected like any other value.
 
         @note \a input keeps its encoding, and its bytes outside the protected values are not changed.  Each
             occurrence of a protected value is replaced, in a single scan of the text in which a longer value is
@@ -299,7 +311,8 @@ public class PromptSecretProtector {
             case NT_LIST: {
                 list<auto> rv = ();
                 foreach auto item in (cast<list>(value)) {
-                    rv += redactSensitiveValue(item, redaction_text);
+                    # as an element, also if it is a list
+                    push rv, redactSensitiveValue(item, redaction_text);
                 }
                 return rv;
             }
@@ -349,7 +362,7 @@ public class PromptSecretProtector {
         addCandidateMatches(\rv, \seen,
             input =~ x/:=\s*'([^'\r\n]+)'/g, min_value_length);
         addCandidateMatches(\rv, \seen,
-            input =~ x/:=\s*(?!["'])([^\s,;}\]]+)/g,
+            regex_extract(input, ":=\\s*(?![\"']|" + ProtectedValuePattern + ")([^\\s,;}\\]]+)", RE_Global),
             min_value_length);
 
         # Exact canonical machine-key assignments.  Capturing is structural;
@@ -370,7 +383,7 @@ public class PromptSecretProtector {
             string text = shift texts;
             *list<*string> values = regex_extract(text,
                 "(?:^|(?<=[\\s,{;]))[\"']?(?:" + SensitiveMachineKeyPattern
-                    + ")[\"']?\\s*(?:=|:)\\s*([^,\\r\\n;}]+)", RE_Global);
+                    + ")[\"']?\\s*(?:=|:)\\s*(?:" + ProtectedValuePattern + "|([^,\\r\\n;}]+))", RE_Global);
             foreach *string value in (values) {
                 if (value && addCandidate(\rv, \seen, value, min_value_length)) {
                     texts += value;
@@ -634,7 +647,8 @@ public class PromptSecretProtector {
             case NT_LIST: {
                 list<auto> rv = ();
                 foreach auto item in (cast<list>(value)) {
-                    rv += replacePlaceholders(item, placeholders, redact,
+                    # as an element, also if it is a list
+                    push rv, replacePlaceholders(item, placeholders, redact,
                         redaction_text);
                 }
                 return rv;
@@ -676,7 +690,8 @@ public class PromptSecretProtector {
             case NT_LIST: {
                 list<auto> rv = ();
                 foreach auto item in (cast<list>(value)) {
-                    rv += replaceProtectedRawValues(item, placeholders,
+                    # as an element, also if it is a list
+                    push rv, replaceProtectedRawValues(item, placeholders,
                         marker);
                 }
                 return rv;

@@ -1676,8 +1676,8 @@
           "message": "Somma i valori e restituisce il risultato"
         },
         "app.UW9yZQ.expression.Kw.desc": {
-          "source": "The plus (+) operator adds values and returns the result; works with numbers, strings, dates, and lists",
-          "message": "L'operatore più (+) aggiunge valori e restituisce il risultato; funziona con numeri, stringhe, date ed elenchi"
+          "source": "The plus (+) operator adds values and returns the result; works with numbers, strings (concatenation, not numeric addition), dates, and lists; what a database does with a text column is the database's own rule",
+          "message": "L'operatore più (+) somma valori e restituisce il risultato; funziona con numeri, stringhe (concatenazione, non addizione numerica), date e liste; il comportamento di un database con una colonna di testo segue le regole del database stesso"
         },
         "app.UW9yZQ.expression.Kw.arg.0.display_name": {
           "source": "Value to add",
@@ -1700,8 +1700,8 @@
           "message": "Sottrae il secondo valore dal primo"
         },
         "app.UW9yZQ.expression.LQ.desc": {
-          "source": "The minus (-) operator subtracts one value from another and returns the result",
-          "message": "L'operatore meno (-) sottrae un valore da un altro e restituisce il risultato"
+          "source": "The minus (-) operator subtracts one value from another and returns the result; text holding a number is converted to that number (decimals or out-of-range integers as arbitrary-precision numbers, non-numeric text raises an error); what a database does with a text column is the database's own rule",
+          "message": "L'operatore meno (-) sottrae un valore da un altro e restituisce il risultato; il testo che contiene un numero viene convertito in quel numero (decimali o interi fuori intervallo come numeri a precisione arbitraria, testo non numerico genera un errore); il comportamento di un database con una colonna di testo segue le regole del database stesso"
         },
         "app.UW9yZQ.expression.LQ.arg.0.display_name": {
           "source": "Value",
@@ -1740,8 +1740,8 @@
           "message": "Moltiplica i numeri e restituisce il risultato"
         },
         "app.UW9yZQ.expression.Kg.desc": {
-          "source": "The multiply (*) operator multiplies numbers and returns the result",
-          "message": "L'operatore moltiplica (*) moltiplica i numeri e restituisce il risultato"
+          "source": "The multiply (*) operator multiplies numbers and returns the result; text holding a number is converted to that number (decimals or out-of-range integers as arbitrary-precision numbers, non-numeric text raises an error); what a database does with a text column is the database's own rule",
+          "message": "L'operatore di moltiplicazione (*) moltiplica numeri e restituisce il risultato; il testo che contiene un numero viene convertito in quel numero (decimali o interi fuori intervallo come numeri a precisione arbitraria, testo non numerico genera un errore); il comportamento di un database con una colonna di testo segue le regole del database stesso"
         },
         "app.UW9yZQ.expression.Kg.arg.0.display_name": {
           "source": "Value to multiply",
@@ -1764,8 +1764,8 @@
           "message": "Divide il primo numero per il secondo"
         },
         "app.UW9yZQ.expression.Lw.desc": {
-          "source": "The division (/) operator divides the first number by the second and returns the result.\n\nA `DIVISION-BY-ZERO` exception is thrown if the second argument is zero",
-          "message": "L'operatore di divisione (/) divide il primo numero per il secondo e restituisce il risultato.\n\nUn'eccezione `DIVISION-BY-ZERO` viene lanciata se il secondo argomento è zero"
+          "source": "The division (/) operator divides the first number by the second and returns the result; text holding a number is converted to that number (decimals or out-of-range integers as arbitrary-precision numbers, non-numeric text raises an error); what a database does with a text column is the database's own rule.\n\nA `DIVISION-BY-ZERO` exception is thrown if the second argument is zero",
+          "message": "L'operatore di divisione (/) divide il primo numero per il secondo e restituisce il risultato; il testo che contiene un numero viene convertito in quel numero (decimali o interi fuori intervallo come numeri a precisione arbitraria, testo non numerico genera un errore); il comportamento di un database con una colonna di testo segue le regole del database stesso.\n\nViene sollevata un'eccezione `DIVISION-BY-ZERO` se il secondo argomento è zero"
         },
         "app.UW9yZQ.expression.Lw.arg.0.display_name": {
           "source": "Dividend",
@@ -4764,8 +4764,8 @@
           "message": "Restituisce il resto della divisione del primo argomento per il secondo"
         },
         "app.UW9yZQ.expression.bW9k.desc": {
-          "source": "Returns the remainder of dividing the first argument by the second (modulus operator)",
-          "message": "Restituisce il resto della divisione del primo argomento per il secondo (operatore modulo)"
+          "source": "Returns the remainder of dividing the first argument by the second (modulus operator); text holding a number is converted to that number (decimals or out-of-range integers as arbitrary-precision numbers, non-numeric text raises an error); what a database does with a text column is the database's own rule",
+          "message": "Restituisce il resto della divisione del primo argomento per il secondo (operatore modulo); il testo che contiene un numero viene convertito in quel numero (decimali o interi fuori intervallo come numeri a precisione arbitraria, testo non numerico genera un errore); il comportamento di un database con una colonna di testo segue le regole del database stesso"
         },
         "app.UW9yZQ.expression.bW9k.arg.0.display_name": {
           "source": "Dividend",

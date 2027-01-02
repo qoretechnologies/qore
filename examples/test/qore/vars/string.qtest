@@ -1346,6 +1346,19 @@ class StringTest inherits QUnit::Test {
         assertEq("%22hello%22", encode_url("\"hello\""));
         assertEq("%22hello%22", encode_uri_request("\"hello\""));
 
+        # a URI request with a fragment: a space is "%20" in the path and in the fragment, and "+" in the query
+        foreach list<string> i in ((
+            ("/a b#c d", "/a%20b#c%20d"),
+            ("/a b?c d+e#f g+h", "/a%20b?c+d%2be#f%20g+h"),
+            ("/a#b?c d#e", "/a#b?c%20d#e"),
+            ("/a?b#", "/a?b#"),
+            ("#", "#"),
+            ("# é\"", "#%20%C3%A9%22"),
+        )) {
+            assertEq(i[1], encode_uri_request(i[0]), i[0]);
+            assertEq(i[0], decode_uri_request(i[1]), i[1]);
+        }
+
         # a UTF-8 string that ends in the middle of a character cannot be URL-encoded; its bytes were read past the
         # end of the string
         {

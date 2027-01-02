@@ -39,7 +39,7 @@
 %requires(reexport) Mime >= 1.11
 %requires(reexport) Util >= 3.13
 %requires(reexport) HttpServerUtil >= 0.3.12
-%requires(reexport) RestSchemaValidator >= 2.28
+%requires(reexport) RestSchemaValidator >= 2.29
 %requires(reexport) FileLocationHandler
 %requires(reexport) DataProvider >= 3.78
 
@@ -49,7 +49,7 @@ module Swagger {
     # SwaggerSchema::setTimeZoneLocaleImpl() and getTimeZoneLocaleImpl() call set_thread_tz() and get_thread_tz();
     # the public entry points on AbstractRestSchemaValidator declare [dom=LOCALE_CONTROL]
     domains = "LOCALE_CONTROL";
-    version = "2.33";
+    version = "2.34";
     desc = "Swagger module providing functionality for Swagger 2.0 schema definitions";
     author = "Ondrej Musil <ondrej.musil@qoretechnologies.com>, David Nichols <david.nichols@qoretechnologies.com>";
     url = "http://qore.org";
@@ -94,13 +94,11 @@ module Swagger {
 
     @par Client Example
     @code{.py}
-%modern
-
 # the RestClientIo module imports and reexports the Swagger module automatically
 %requires RestClientIo
 
 # create the RestClientIo options with a Swagger schema
-hash opts = (
+hash<auto> opts = (
     "swagger": ENV.SCHEMA_DIR + DirSep + "MySchema.yaml",
 );
 
@@ -137,8 +135,6 @@ schema.setBasePath("/new/path");
 
     @par Server Example
     @code{.py}
-%modern
-
 %requires RestHandler
 %requires Swagger
 
@@ -150,10 +146,31 @@ RestHandler handler(NOTHING, swagger);
     code has none.  A response with a status code that the document does not describe, without a \c default response, is
     not checked.
 
+    @section swagger_circles Schemas that Refer Back to Themselves
+
+    A schema can refer to itself for a part of its value, as in a tree.  A schema can also refer back to itself through
+    \c allOf for the same value, which says nothing about the value.  A document with such a schema can be used, and a
+    value that is decided before its check comes back to the schema is accepted or refused as with any other schema.  If
+    the check comes back to the schema for the same value, the value is refused with \c INVALID-REFERENCE, in requests
+    and in responses; the error shows the way from the schema back to itself.  This is so for schemas in other files,
+    too, also if two files refer to each other.
+
     See @subpage swagger_relnotes "Swagger Module Release Notes" for the changes in each version.
 */
 /** @page swagger_relnotes Swagger Module Release Notes
 
+
+    @section swagger_2_34 Swagger v2.34
+    - a value whose check comes back to the same schema for the same value is refused with \c INVALID-REFERENCE, which
+      shows the way (see @ref swagger_circles)
+    - a reference to another file or location gives one schema for each place in it, so that a schema there that refers
+      back to itself is found as one in the document is; before, a value for it ended with \c STACK-LIMIT-EXCEEDED
+    - the limits \c enum, \c pattern, \c minLength and \c maxLength of a string with the format \c byte, \c date or
+      \c date-time are checked for a received value, too, with the text that was received; before, they were ignored,
+      so that a value that broke them was accepted, in bodies and in parameters
+    - percent-encoded text, \c "~1" and \c "~0" in the fragment of a \c "$ref" are decoded; a \c "%" in a name is
+      written \c "%25"
+    - a \c "$ref" to a whole file (ex: \c "types.json") is read; before, it raised \c RUNTIME-TYPE-ERROR
 
     @section swagger_2_33 Swagger v2.33
     - numeric \c enum values preserve full precision beyond 9 digits and integers outside 64-bit signed range in schema
@@ -876,7 +893,7 @@ bool sub qore_mime_range_matches(string range, string mime_type) {
 }
 
 #! Loads a schema and its references
-/** In external file references, <tt>\$NAME</tt> expands to an empty string when the variable is unset or inaccessible.
+/** The location in an external reference is taken as written: no environment variable is replaced in it.
 */
 public class SwaggerLoader {
     #! Load %Swagger definition from a string.
@@ -886,7 +903,6 @@ public class SwaggerLoader {
         detected automatically
         @param opts options as per @ref SwaggerSchema::SwaggerOptions
 
-        @throws JSON-MODULE-MISSING trying to parse a JSON %Swagger specification with JSON module unavailable
 
         @note restricted code of a tenant that calls it at the enforcement level of tenant isolation owns the new
         schema (see @ref RestSchemaValidator::AbstractObjectBase::transferToCaller()
@@ -918,7 +934,6 @@ public class SwaggerLoader {
         @param opts options as per @ref SwaggerSchema::SwaggerOptions
 
         @throws EMPTY-SCHEMA-FILE %Swagger file is empty
-        @throws JSON-MODULE-MISSING trying to parse a JSON %Swagger specification with the json module unavailable
         @throws XML-MODULE-MISSING trying to parse an XML %Swagger specification with the xml module unavailable
 
         @note restricted code of a tenant that calls it at the enforcement level of tenant isolation owns the new
@@ -950,7 +965,6 @@ public class SwaggerLoader {
         @param opts options as per \c SwaggerOptions
 
         @throws EMPTY-SCHEMA-FILE %Swagger file is empty
-        @throws JSON-MODULE-MISSING trying to parse a JSON %Swagger specification with the json module unavailable
         @throws XML-MODULE-MISSING trying to parse an XML %Swagger specification with the xml module unavailable
 
         @note restricted code of a tenant that calls it at the enforcement level of tenant isolation owns the new
@@ -982,7 +996,6 @@ public class SwaggerLoader {
         @param str the file content to parse
 
         @throws EMPTY-SCHEMA-FILE schema file is empty
-        @throws JSON-MODULE-MISSING trying to parse a JSON schema with the json module unavailable
         @throws XML-MODULE-MISSING trying to parse an XML schema specification with the xml module unavailable
     */
     static hash<auto> parseSchemaContent(string filepath, string str) {
@@ -1325,6 +1338,9 @@ public class SwaggerSchema inherits ParameterGroup, AbstractRestSchemaValidator 
 
         #! type map; identifer -> {Y,N} -> type
         hash<string, hash<string, AbstractDataProviderType>> typemap;
+
+        #! the names of the schema objects for external references, by reference, so that each has one object
+        transient *hash<string, string> external_names;
     }
 
     private:internal {
@@ -1339,6 +1355,12 @@ public class SwaggerSchema inherits ParameterGroup, AbstractRestSchemaValidator 
 
         #! The schema objects whose \c "allOf" is composed when the outermost one is read (qore#9810)
         transient list<SchemaObject> pending_compositions = ();
+
+        #! the schema objects for external references, by reference, while the document is read
+        transient *hash<string, SchemaObject> external_schemas;
+
+        #! the definitions being read that only refer to another schema, in their order
+        transient *hash<string, bool> open_references;
     }
 
     #! Builds the schema representation from the deserialized schema hash describing the root document object
@@ -1547,6 +1569,7 @@ public class SwaggerSchema inherits ParameterGroup, AbstractRestSchemaValidator 
             if (optional_field(objType, oh, "externalDocs", NT_HASH, \extDocsObj))
                 externalDocs = new ExternalDocumentationObject(extDocsObj);
         }
+        SchemaCircle::mark((definitions ?? {}) + remove external_schemas);
         load_complete = True;
     }
 
@@ -1611,12 +1634,20 @@ public class SwaggerSchema inherits ParameterGroup, AbstractRestSchemaValidator 
     }
 
     cacheSchemaObject(string name, string hash_str, SchemaObject so) {
-        # a published document is immutable, except in its type builds, which cache the schema objects that they
-        # create (qore#6947)
+        checkCanCache();
+        so_map{name}{hash_str} := so;
+    }
+
+    #! Raises an exception if the document takes no more schema objects
+    /** A published document is immutable, except in its type builds, which cache the schema objects that they create
+        (qore#6947)
+
+        @throw SCHEMA-PUBLISHED-ERROR the document is published
+    */
+    private:internal checkCanCache() {
         if (!isTypeBuildActive()) {
             RestSchemaValidator::AbstractRestSchemaValidator::checkNotPublished(self, "cache a schema object");
         }
-        so_map{name}{hash_str} := so;
     }
 
     #! resolves a reference to a schema object
@@ -1625,10 +1656,10 @@ public class SwaggerSchema inherits ParameterGroup, AbstractRestSchemaValidator 
     SchemaObject resolveSchemaObject(string name, string refstr, hash<auto> oh) {
         # resolve external reference
         if (refstr !~ /^#\//)
-            return SchemaObject::newSchemaObject(name, getExternalReference(refstr), self, NOTHING, refstr);
+            return resolveExternalSchema(name, refstr, oh, {});
         if (refstr !~ /^#\/definitions\//)
             throw "INVALID-REFERENCE", sprintf("cannot resolve SchemaObject %y reference %y", name, refstr);
-        string rstr = (refstr =~ x/^#\/definitions\/(.*)$/)[0];
+        string rstr = AbstractRestSchemaValidator::decodeReferenceToken((refstr =~ x/^#\/definitions\/(.*)$/)[0]);
         *SchemaObject ref = definitions{rstr};
         if (!ref) {
             if (exists (*hash<auto> def = source_definition_hash{rstr})) {
@@ -1649,6 +1680,55 @@ public class SwaggerSchema inherits ParameterGroup, AbstractRestSchemaValidator 
         return ref;
     }
 
+    #! Resolves a reference to a schema in another file
+    /** Each reference has one schema object, also where a schema in the file refers back to it, so that a schema that
+        refers to itself for a part of its value ends, and one that does it for the same value is found by
+        \c SchemaCircle.  The object has the name of the first use.
+
+        @param name the name of the object
+        @param refstr the reference
+        @param oh the object with the reference
+        @param way the references that lead here, if each of them is only a reference
+
+        @throw INVALID-REFERENCE invalid reference, or it only leads back to itself
+    */
+    private:internal SchemaObject resolveExternalSchema(string name, string refstr, hash<auto> oh,
+            hash<string, bool> way) {
+        if (way{refstr}) {
+            throw "INVALID-REFERENCE", sprintf("cannot resolve SchemaObject %y: the external reference %y only refers "
+                "back to itself: %s", name, refstr, (keys way + refstr).join(" -> "));
+        }
+        # also checks the access to the file each time
+        hash<auto> source = getExternalReference(refstr);
+        SchemaObject external;
+        auto next = source."$ref";
+        if (next.typeCode() == NT_STRING && next !~ /^#\//) {
+            external = resolveExternalSchema(name, next, source, way + {refstr: True});
+        } else if (exists next) {
+            external = SchemaObject::newSchemaObject(name, source, self, NOTHING, refstr);
+        } else {
+            string key = external_names{refstr} ?? name;
+            string hash_str;
+            bool created = !exists tryGetSchemaObject(key, source, \hash_str);
+            bool named = external_names.hasKey(refstr);
+            on_error if (!named) {
+                remove external_names{refstr};
+            }
+            if (created) {
+                checkCanCache();
+                # set before the schema is read, as it can refer back to itself
+                external_names{refstr} = key;
+            }
+            external = SchemaObject::newSchemaObject(key, source, self, NOTHING, refstr);
+            if (!load_complete) {
+                external_schemas{refstr} = external;
+            } else if (created) {
+                SchemaCircle::mark({refstr: external});
+            }
+        }
+        return external;
+    }
+
     #! resolves a reference to a parameter items schema object
     /** @throw INVALID-REFERENCE invalid reference
     */
@@ -1660,7 +1740,7 @@ public class SwaggerSchema inherits ParameterGroup, AbstractRestSchemaValidator 
         if (refstr !~ /^#\/definitions\//)
             throw "INVALID-REFERENCE", sprintf("cannot resolve parameter items SchemaObject %y reference %y", name,
                 refstr);
-        string rstr = (refstr =~ x/^#\/definitions\/(.*)$/)[0];
+        string rstr = AbstractRestSchemaValidator::decodeReferenceToken((refstr =~ x/^#\/definitions\/(.*)$/)[0]);
         *SchemaObject ref = definitions{rstr};
         if (!ref)
             throw "INVALID-REFERENCE", sprintf("cannot resolve parameter items SchemaObject %y reference %y", name,
@@ -1685,7 +1765,7 @@ public class SwaggerSchema inherits ParameterGroup, AbstractRestSchemaValidator 
         if (refstr !~ /^#\/parameters\//)
             throw "INVALID-REFERENCE", sprintf("cannot resolve ParameterObject %y reference %y; expecting "
                 "\"#/parameters/...\"", name, refstr);
-        string rstr = (refstr =~ x/^#\/parameters\/(.*)$/)[0];
+        string rstr = AbstractRestSchemaValidator::decodeReferenceToken((refstr =~ x/^#\/parameters\/(.*)$/)[0]);
         *AbstractSwaggerParameterObject ref = parameters{rstr};
         if (!ref)
             throw "INVALID-REFERENCE", sprintf("cannot resolve ParameterObject %y reference %y; known parameter "
@@ -1707,7 +1787,7 @@ public class SwaggerSchema inherits ParameterGroup, AbstractRestSchemaValidator 
         if (refstr !~ /^#\/responses\//)
             throw "INVALID-RESPONSE", sprintf("cannot resolve ResponseObject %y reference %y; expecting "
                 "\"#/responses/...\"", name, refstr);
-        string rstr = (refstr =~ x/^#\/responses\/(.*)$/)[0];
+        string rstr = AbstractRestSchemaValidator::decodeReferenceToken((refstr =~ x/^#\/responses\/(.*)$/)[0]);
         *ResponseObject res = responses{rstr};
         if (!res)
             throw "INVALID-RESPONSE", sprintf("cannot resolve ResponseObject %y reference %y; known response "
@@ -1728,7 +1808,8 @@ public class SwaggerSchema inherits ParameterGroup, AbstractRestSchemaValidator 
         response_types = {};
         schema_depth = 0;
         pending_compositions = ();
-        self += members - ("response_types", "schema_depth", "pending_compositions", "logger");
+        self += members - ("response_types", "schema_depth", "pending_compositions", "external_names",
+            "external_schemas", "open_references", "logger");
         # the schema objects of a serialized document were complete (qore#9810)
         load_complete = True;
         # the references of the document, the directory that their files are read from and the permission to read
@@ -1928,12 +2009,20 @@ public class SwaggerSchema inherits ParameterGroup, AbstractRestSchemaValidator 
         return rv;
     }
 
-    #! Returns a type of the type cache outside of a type build of the calling thread, read with the type build lock held
+    #! Returns a type of the type cache outside of a type build of the calling thread
     /** The type build of the tenant of an isolation domain writes its types into the type cache only until it ends
         (see @ref RestSchemaValidator::AbstractRestSchemaValidator::runTypeBuild() "AbstractRestSchemaValidator::runTypeBuild()"),
         so a type read outside of a build is never one of a build in progress (qore#8966)
     */
     private *AbstractDataProviderType getBuiltCachedType(string id, bool required) {
+        # without the lock if no type build is in progress while the cache is read (qore#9313)
+        int state = getTypeBuildState();
+        if (!(state & 1)) {
+            *AbstractDataProviderType rv = typemap{id}{required ? "Y" : "N"};
+            if (getTypeBuildState() == state) {
+                return rv;
+            }
+        }
         if (isTypeBuildActive()) {
             return typemap{id}{required ? "Y" : "N"};
         }
@@ -2095,8 +2184,8 @@ public class SwaggerSchema inherits ParameterGroup, AbstractRestSchemaValidator 
         }
         bool shared = SandboxManager::isSharedObject(self);
         if (shared && SandboxManager::isSharedObject(type)) {
-            # the response copy of a type of the document that was made before, read with the type build lock held
-            # outside of a type build of the calling thread, as the document's caches are (qore#8966)
+            # the response copy of a type of the document that was made before, read as the document's caches are:
+            # with the type build lock held if another thread builds types (qore#8966)
             *AbstractDataProviderType rv = readTypeCaches(*AbstractDataProviderType sub () {
                 return response_types{get_object_unique_hash(type)};
             });
@@ -2850,7 +2939,15 @@ public class SwaggerSchema inherits ParameterGroup, AbstractRestSchemaValidator 
     /** @throw INVALID-REFERENCE invalid reference
     */
     private hash<auto> getExternalReference(string refstr) {
-        (string ext_ref, *string int_ref) = (refstr =~ x/([^#]+)(?:#\/(.*))/);
+        # the location, and the name in it, if any: "file", "file#", "file#/" and "file#/name"
+        (*string ext_ref, *string int_ref) = (refstr =~ x/^([^#]+)(?:#(?:\/(.*))?)?$/);
+        if (!ext_ref) {
+            throw "INVALID-REFERENCE", sprintf("%y: expecting an external reference such as \"file.json\" or "
+                "\"file.json#/name\"", refstr);
+        }
+        if (int_ref) {
+            int_ref = AbstractRestSchemaValidator::decodeReferenceToken(int_ref);
+        }
 
         #! get file content
         string content;
@@ -3323,6 +3420,17 @@ public class SwaggerSchema inherits ParameterGroup, AbstractRestSchemaValidator 
         if (value.typeCode() != NT_HASH)
             throw "INVALID-FIELD-TYPE", sprintf("Swagger Object: invalid definition datatype %y (val %y) for key %y",
                 value.type(), value, key);
+        if (value."$ref".typeCode() != NT_STRING) {
+            return definitions{key} = SchemaObject::newSchemaObject(key, value, self, NOTHING,
+                AbstractRestSchemaObject::childSchemaIdentity("#/definitions", key));
+        }
+        # a definition that is only a reference has no schema object before the other one is read
+        if (open_references{key}) {
+            throw "INVALID-REFERENCE", sprintf("schema %y only refers back to itself: %s", key,
+                (keys open_references + key).join(" -> "));
+        }
+        open_references{key} = True;
+        on_exit remove open_references{key};
         return definitions{key} = SchemaObject::newSchemaObject(key, value, self, NOTHING,
             AbstractRestSchemaObject::childSchemaIdentity("#/definitions", key));
     }
@@ -4614,9 +4722,6 @@ public class OperationObject inherits ParameterGroup, RestSchemaValidator::Abstr
         @param headers a reference to a hash of HTTP headers
 
         @throw DESERIALIZATION-ERROR invalid content-type
-        @throws INVALID-PARAMETER-NAME invalid parameter name
-        @throws INVALID-PARAMETER-LOCATION invalid parameter location
-        @throws MISSING-PARAMETER missing parameter and parameter has no default value
     */
     parseRequest(PathItemObject pio, reference<hash<UriQueryInfo>> h, reference<auto> body, reference<hash> headers) {
         # validate message
@@ -5199,7 +5304,7 @@ public class TypedParameter inherits AbstractSwaggerParameterObject, SchemaBase 
         # issue #2388 ensure that query parameters are converted to their target type first
         if (inLoc == "query") {
             value = RestSchemaValidator::AbstractParameterObject::convertQueryArg(type, format, items, path,
-                method, name, value, allowEmptyValue);
+                method, name, value, allowEmptyValue, True, !serialize);
         } else if (inLoc == "header" && exists value) {
             if (!serialize && type != "array" && value.typeCode() == NT_LIST && value
                 && !(map True, value, $1.typeCode() != NT_STRING)) {
@@ -5896,6 +6001,9 @@ public class SchemaObject inherits ObjectBase, SchemaBase, RestSchemaValidator::
         #! Weak reference to the document; no value in a snapshot made after the document was destroyed
         *SwaggerSchema swagger;
 
+        #! The places of the schemas in allOf in the document, whose inline objects only add their properties
+        list<int> all_of_places = ();
+
         #! If the schema only describes a use of the one object schema it refers to; see isDescribedReference()
         bool described_reference = False;
 
@@ -6048,11 +6156,13 @@ public class SchemaObject inherits ObjectBase, SchemaBase, RestSchemaValidator::
                             "datatype: %y", name, val.type());
                     if (val.size() == 1 && val.hasKey("$ref")) {
                         allOf[allOf.size()] = swagger.resolveSchemaObject(an, val."$ref", val);
+                        push all_of_places, $#;
                     } else if (val.type == "object" && val.properties) {
                         addProperties(val.properties, opt_flags);
                     } else {
                         allOf[allOf.size()] = SchemaObject::newSchemaObject(an, val, swagger, NOTHING,
                             AbstractRestSchemaObject::childSchemaIdentity(location, "allOf/" + $#));
+                        push all_of_places, $#;
                     }
                 }
             }
@@ -6334,7 +6444,9 @@ public class SchemaObject inherits ObjectBase, SchemaBase, RestSchemaValidator::
         @ref RestSchemaValidator::AbstractRestSchemaObject::buildDataType() "AbstractRestSchemaObject::buildDataType()"
     */
     private AbstractDataProviderType buildDataType(bool required, *object rest) {
-        if (!described_reference && type != "array" && type != "integer" && type != "number" && type != "boolean") {
+        # a schema that refers back to itself for the same value has no type of the schema it refers to
+        bool use_reference = described_reference && !isOnCircle();
+        if (!use_reference && type != "array" && type != "integer" && type != "number" && type != "boolean") {
             return AbstractRestSchemaObject::buildDataType(required, rest);
         }
         if (*AbstractDataProviderType t = getReplacedDataType(required)) {
@@ -6345,7 +6457,7 @@ public class SchemaObject inherits ObjectBase, SchemaBase, RestSchemaValidator::
         }
         # Use the same type and constraints as a field of this schema, keeping each variant independently.
         AbstractDataProviderType result;
-        if (described_reference) {
+        if (use_reference) {
             result = allOf[0].getDataType(required, rest);
         } else {
             # As in getArrayItemType(), an array accepted without items has unconstrained elements.
@@ -6383,14 +6495,44 @@ public class SchemaObject inherits ObjectBase, SchemaBase, RestSchemaValidator::
         return True;
     }
 
+    #! Returns @ref True if the elements of this array schema lead back to it, or to each other, through arrays only
+    /** @since Swagger 2.34
+    */
+    bool isArrayOfItself() {
+        hash<string, bool> seen = {};
+        *SchemaObject element = self;
+        while (element && element.type == "array") {
+            string key = get_object_unique_hash(element);
+            if (seen{key}) {
+                return True;
+            }
+            seen{key} = True;
+            element = cast<*SchemaObject>(element.items);
+        }
+        return False;
+    }
+
     #! returns example Qore code for the object
-    string getQoreExample(reference<hash<RestQoreExampleCodeInfo>> rv, string name, bool decl) {
+    /** @param rv the info to which the hashdecls are added
+        @param name the name of the variable
+        @param decl if the code declares the variable
+        @param open the schemas that the example is a part of; a list or an object of such a schema has no contents
+
+        @return the code
+    */
+    string getQoreExample(reference<hash<RestQoreExampleCodeInfo>> rv, string name, bool decl,
+            hash<string, bool> open = {}) {
         string typestr = get_qore_type(self.name, type, format, items);
+        string key = get_object_unique_hash(self);
+        if (open{key}) {
+            return type == "array" ? "()" : sprintf("new %s()", typestr);
+        }
+        if (type == "array" || type == "object") {
+            open{key} = True;
+        }
         if (type == "array") {
-            if (decl)
-                return sprintf("%s %s(%s,);\n", typestr, name, cast<SchemaObject>(items).getQoreExample(\rv, name, False));
-            else
-                return sprintf("(%s,)", cast<SchemaObject>(items).getQoreExample(\rv, self.name, False));
+            string element = cast<SchemaObject>(items).getQoreExample(\rv, decl ? name : self.name, False, open);
+            return decl ? sprintf("%s %s(%s,);\n", typestr, name, element) : sprintf("(%s,)", element);
         }
 
         if (type != "object") {
@@ -6435,9 +6577,9 @@ public class SchemaObject inherits ObjectBase, SchemaBase, RestSchemaValidator::
             foreach hash<auto> h in (cast<hash<string, SchemaObject>>(properties).pairIterator()) {
                 string pstr;
                 if (h.value.type == "string" && (h.value.format =~ /date(-time)?/))
-                    pstr = sprintf("%y: date(%s)", h.key, h.value.getQoreExample(\rv, h.key, False));
+                    pstr = sprintf("%y: date(%s)", h.key, h.value.getQoreExample(\rv, h.key, False, open));
                 else
-                    pstr = sprintf("%y: %s", h.key, h.value.getQoreExample(\rv, h.key, False));
+                    pstr = sprintf("%y: %s", h.key, h.value.getQoreExample(\rv, h.key, False, open));
                 # add 4 spaces to the beginning of each line
                 str += foldl $1 + "\n" + $2, (map "    " + $1, pstr.split("\n"));
                 str += ",\n";
@@ -6470,7 +6612,16 @@ public class SchemaObject inherits ObjectBase, SchemaBase, RestSchemaValidator::
         return getField(fname ?? name, desc).getExampleValue(emap, fname);
     }
 
+    #! Returns the schemas that check the same value as this one, by their place in it
+    hash<string, AbstractSchemaObject> getSameValueSchemas() {
+        hash<string, AbstractSchemaObject> rv = {};
+        map rv{"allOf/" + (all_of_places[$#] ?? $#)} = $1, allOf, exists $1;
+        return rv;
+    }
+
     #! validates the value against the schema definition
+    /** @throw INVALID-REFERENCE the schema refers back to itself for the same value; see @ref swagger_circles
+    */
     check(bool serialize, bool request, string path, string method, string name, reference<auto> value) {
         if (request && readOnly)
             throw "SCHEMA-VALIDATION-ERROR", sprintf("%s %s: property %y is read-only and therefore cannot be "
@@ -6500,6 +6651,8 @@ public class SchemaObject inherits ObjectBase, SchemaBase, RestSchemaValidator::
     #! validates a schema object against a value
     private checkIntern(bool serialize, bool request, string type, *string format, string path, string method,
             string name, hash<auto> v, reference<hash<auto>> value, *bool no_check_others) {
+        # every "allOf" is checked here before any property, so an object for a schema on a circle ends here
+        *SchemaVisit visit = exists on_circle ? enterCheck(no_check_others ? "member" : "object") : NOTHING;
         if (type != "object" && type != "any") {
             throwInvalidType(name, "object", type, v);
         }
@@ -6517,6 +6670,7 @@ public class SchemaObject inherits ObjectBase, SchemaBase, RestSchemaValidator::
         # Check every declared property even when arbitrary additional properties are allowed.  The latter
         # controls unknown keys only; it must not disable validation of keys whose schemas are known.
         if (type != "any" && !no_check_others) {
+            *SchemaVisit part = SchemaVisit::enterPart();
             # issue #4825: write the hash keys to another hash in case values need to change type
             hash<auto> nv;
             foreach string key in (keys value) {
@@ -6690,8 +6844,7 @@ public class ParameterItemsSchemaObject inherits SchemaObject {
 
         @throws INVALID-FIELD-FORMAT field has invalid format
         @throws INVALID-FIELD-TYPE field has invalid type
-        @throws INVALID-FIELD-VALUE field has invalid value
-        @throws INVALID-COLLECTION-FORMAT invalid collectionFormat value
+        @throws INVALID-FIELD-VALUE a field has an invalid value, including an unknown \c collectionFormat
         @throws INVALID-REFERENCE cannot resolve reference; unknown attributes in description
         @throws REQUIRED-FIELD-MISSING required field is missing
     */
@@ -7080,7 +7233,8 @@ namespace Priv {
     #! returns the Qore type for the given schema type
     string sub get_qore_type(string name, string type, *string format, *SchemaObject items) {
         switch (type) {
-            case "array": return sprintf("list<%s>", get_qore_type(items.name, items.type, items.format, items.items));
+            case "array": return items.isArrayOfItself() ? "list<auto>"
+                : sprintf("list<%s>", get_qore_type(items.name, items.type, items.format, items.items));
             case "integer": {
                 switch (format) {
                     case "unix-time":

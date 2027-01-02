@@ -88,8 +88,8 @@ public class AftershipMarkCompletedDataProvider inherits AftershipDataProviderBa
 
     private auto doRequestImpl(auto req, *hash<auto> request_options) {
         string id = remove req.id;
-        return doTrackingCommand("POST", "trackings/" + id + "/mark-as-completed",
-            req).body.data.tracking;
+        return doTrackingCommand("POST", "trackings/" + pathId(id) + "/mark-as-completed",
+            req).body.data;
     }
 }
 }

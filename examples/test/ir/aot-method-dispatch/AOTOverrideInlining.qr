@@ -179,10 +179,12 @@ string sub oiCaught(OiBase receiver, bool set, bool number) {
         return ex.err;
     }
 }
+%disable-warning unassigned-variable
 string sub oiIntForFloat(OiBase receiver) {
     float a;
     return sprintf("%y", receiver.half(8 + a));
 }
+%enable-warning unassigned-variable
 
 list<OiBase> receivers = (new OiBase(), new OiA(), new OiB(), new OiC(), new OiD());
 list<string> out = ();

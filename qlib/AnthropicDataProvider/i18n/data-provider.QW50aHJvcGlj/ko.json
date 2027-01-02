@@ -3232,8 +3232,8 @@
           "message": "기존 스킬 업데이트 (베타)"
         },
         "app.QW50aHJvcGlj.action.dXBkYXRlLXNraWxs.desc": {
-          "source": "Update an existing custom skill. Requires the Skills API beta.",
-          "message": "기존 커스텀 스킬을 업데이트합니다. Skills API 베타가 필요합니다."
+          "source": "Publish a new version of a custom skill and return that version. The display title is used in the generated SKILL.md and does not rename the skill. Requires the Skills API beta.",
+          "message": "사용자 지정 스킬의 새 버전을 게시하고 해당 버전을 반환합니다. 표시 제목은 생성된 SKILL.md에 사용되며 스킬 이름은 변경되지 않습니다. Skills API 베타가 필요합니다."
         },
         "app.QW50aHJvcGlj.action.dXBkYXRlLXNraWxs.option.c2tpbGxfaWQ.display_name": {
           "source": "Skill ID",

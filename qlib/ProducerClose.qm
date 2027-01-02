@@ -192,7 +192,7 @@ public class ProducerCloseControl {
 
         @return the run
 
-        @throw the host's admission exception, unchanged (\c LOCK-ERROR with Qorus): the host refuses a registration
+        @throw the host's admission exception, unchanged (ex: \c LOCK-ERROR): the host refuses a registration
         while it is closing, and the producer must not start the run then; any exception of the host's registration
         closes the run, so that a request that the host kept signals nothing
         @throw THREAD-CAPABILITY-ERROR the request is not code that may control threads, or a sandbox governs it: the

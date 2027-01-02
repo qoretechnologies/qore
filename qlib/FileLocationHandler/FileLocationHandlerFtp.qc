@@ -75,143 +75,6 @@ class FileLocationHandlerFtpOutputStreamWrapper inherits OutputStreamWrapper {
     }
 }
 
-#! Non-blocking retrieval of a single file over FTP
-/** Adapts the composite @ref FtpClientIo::FtpClientPollOperation "FtpClientPollOperation" -- which is driven
-    a phase at a time -- to the single @ref Qore::AbstractPollOperation "AbstractPollOperation" contract the
-    file location handlers expose, and follows the same path as the blocking implementation: log in, change
-    to the file's directory, then retrieve it by name.
-*/
-class FileLocationHandlerFtpPollOperation inherits Qore::AbstractPollOperation<auto> {
-    public {
-        #! The default FTP control port
-        const DefaultFtpPort = 21;
-
-        #! Logging in to the server
-        const SPS_LOGIN = "login";
-        #! Changing to the file's directory
-        const SPS_CWD = "cwd";
-        #! Retrieving the file
-        const SPS_GET = "get";
-        #! The file has been retrieved
-        const SPS_COMPLETE = "complete";
-    }
-
-    private {
-        FtpClientIo::FtpClientPollOperation op;
-        string remote_dir;
-        string remote_file;
-        string url;
-        string state = SPS_LOGIN;
-        *binary output;
-    }
-
-    #! Creates the operation; performs no I/O
-    /** @param scheme the scheme being used ("ftp" or "ftps")
-        @param location the location string without the scheme
-        @param ssl_verify_cert the TLS verification setting; @ref nothing: the process-wide TLS verification mode
-        applies
-        @param ssl_trust_store the CA certificates that the server is verified against, if not those of the process
-        @param max_response_body_size the maximum size in bytes of the file; 0 or @ref nothing "nothing": no limit
-
-        @throw LOCATION-ERROR the location does not name a file
-        @throw FTP-OPTION-ERROR \a max_response_body_size is negative
-    */
-    constructor(string scheme, string location, *bool ssl_verify_cert, *SSLTrustStore ssl_trust_store,
-            *int max_response_body_size) {
-        url = scheme + "://" + location;
-        hash<UrlInfo> url_info = parse_url(url);
-        if (url_info.path.val()) {
-            remote_file = basename(url_info.path);
-            remote_dir = dirname(url_info.path);
-        }
-        if (!remote_file.val()) {
-            throw "LOCATION-ERROR", sprintf("FTP location %y missing file path", mask_diagnostic_url(url));
-        }
-        bool secure = scheme == "ftps";
-        # NOTE: positional arguments are required here; the named form fails with
-        # NAMED-CALL-NOT-SUPPORTED, as the signature is not resolved at parse time
-        # without ssl_verify_cert, the process-wide TLS verification mode applies (qore#8721)
-        op = new FtpClientIo::FtpClientPollOperation(url_info.host, url_info.port ?? DefaultFtpPort, secure,
-            secure, decode_url_userinfo(url_info.username, False, "FTP-URL-ERROR"),
-            decode_url_userinfo(url_info.password, True, "FTP-URL-ERROR"), NOTHING, ssl_verify_cert,
-            ssl_trust_store, max_response_body_size);
-    }
-
-    #! Returns the goal of the operation
-    string getGoal() {
-        return sprintf("FTP retrieve %y", mask_diagnostic_url(url));
-    }
-
-    #! Returns the current state
-    string getState() {
-        return state;
-    }
-
-    #! Returns @ref True when the file has been retrieved
-    bool goalReached() {
-        return state == SPS_COMPLETE;
-    }
-
-    #! Continues the poll operation
-    /** @return a @ref Qore::SocketPollInfo "SocketPollInfo" hash if more I/O is needed, or nothing when the
-        transfer is complete
-    */
-    *hash<SocketPollInfo> continuePoll() {
-        while (True) {
-            AbstractPollOperation cur = op.getCurrentPollOp();
-            *hash<SocketPollInfo> rv = cur.continuePoll();
-            # NOTE: readiness is checked before \a rv is returned, and not after; the poll cycle that
-            # finishes establishing the data connection also starts the transfer, so it returns a
-            # descriptor to wait on that nothing will ever arrive on until the transfer command is sent
-            if (!op.currentOpReady()) {
-                if (!rv) {
-                    throw "FTP-POLL-ERROR", sprintf("FTP operation for %y cannot continue in state %y and "
-                        "has nothing to wait for", mask_diagnostic_url(url), cur.getState());
-                }
-                return rv;
-            }
-            if (!op.advancePhase()) {
-                continue;
-            }
-            switch (state) {
-                case SPS_LOGIN:
-                    if (remote_dir.val()) {
-                        state = SPS_CWD;
-                        op.submitCommand("CWD", remote_dir);
-                        continue;
-                    }
-                    state = SPS_GET;
-                    op.submitGet(remote_file);
-                    continue;
-
-                case SPS_CWD: {
-                    *hash<FtpClientIo::FtpCommandResult> resp = op.getCommandResult();
-                    if ((resp.code / 100) != 2) {
-                        throw "LOCATION-ERROR", sprintf("cannot change to directory %y for FTP location "
-                            "%y: %s", remote_dir, mask_diagnostic_url(url), resp.message);
-                    }
-                    state = SPS_GET;
-                    op.submitGet(remote_file);
-                    continue;
-                }
-            }
-            output = op.getTransferResult().data;
-            state = SPS_COMPLETE;
-            return;
-        }
-    }
-
-    #! Returns the file's data
-    auto getOutput() {
-        return output ?? binary();
-    }
-
-    #! Aborts the operation
-    abort() {
-        op.getCurrentPollOp().abort();
-    }
-}
-
 #! The class for handling "ftp(s)://"" locations
 class FileLocationHandlerFtp inherits AbstractFileLocationHandler {
     public {
@@ -323,7 +186,8 @@ class FileLocationHandlerFtp inherits AbstractFileLocationHandler {
         # the values are read only as a boolean value and an integer, as for a location string (qore#8909)
         # the CA certificates turn the verification on unless ssl_verify_cert is False (qore#10227)
         *SSLTrustStore store = FileLocationHandlerFtp::getCaTrustStore(opts);
-        return new FileLocationHandlerFtpPollOperation(scheme, location, exists opts.ssl_verify_cert
+        load_module("FtpLocationIo");
+        return create_object("FtpLocationIo::FtpLocationPollOperation", scheme, location, exists opts.ssl_verify_cert
             ? location_bool_option(scheme + "://" + location, "ssl_verify_cert", opts.ssl_verify_cert)
             : (store ? True : NOTHING), store, exists opts.max_response_body_size
                 ? location_int_option(scheme + "://" + location, "max_response_body_size", opts.max_response_body_size)

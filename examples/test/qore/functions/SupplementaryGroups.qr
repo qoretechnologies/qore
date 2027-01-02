@@ -1,0 +1,107 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+# Run by supplementary-groups.qtest in a process of its own, as it changes the groups of the process.
+# usage: SupplementaryGroups.qr refused|set|none|concurrent
+#   refused:    the system refuses to change the groups of a process without the right to do so; a process with the
+#               effective user ID 0 gives it up first
+#   set:        sets and reads one list after another; needs the right to set the groups
+#   none:       an empty list does not change the effective group, also not one set with setgid(); needs the right to
+#               set the groups
+#   concurrent: reads the groups while another thread changes their number; needs the right to set the groups
+# Ends with the exit code 2 if the system does not let the process set the groups that the cases need.
+
+const Many = 300;
+const Rounds = 2000;
+const OtherUser = 1;
+const OtherGroup = 2;
+
+string sub show(list<int> l) {
+    return l ? sprintf("%d groups from %d to %d", l.size(), min(l), max(l)) : "no groups";
+}
+
+list<int> sub make(int size) {
+    return map $1 + 1, xrange(size);
+}
+
+sub need(list<int> l) {
+    try {
+        setgroups(l);
+    } catch (hash<ExceptionInfo> ex) {
+        printf("%s: %s\n", ex.err, ex.desc);
+        exit(2);
+    }
+}
+
+sub refused() {
+    if (!geteuid() && setuid(OtherUser)) {
+        exit(2);
+    }
+    list<int> before = getgroups();
+    foreach list<int> l in ((), (1,)) {
+        try {
+            setgroups(l);
+            printf("%d: accepted\n", l.size());
+        } catch (hash<ExceptionInfo> ex) {
+            printf("%d: %s\n", l.size(), ex.err);
+        }
+    }
+    printf("unchanged: %y\n", getgroups() == before);
+}
+
+sub set() {
+    need(make(Many));
+    printf("%s\n", show(getgroups()));
+    setgroups(make(2));
+    printf("%s\n", show(getgroups()));
+    setgroups(());
+    printf("%s\n", show(getgroups()));
+}
+
+sub none() {
+    foreach bool change in ((False, True)) {
+        if (change && setgid(OtherGroup)) {
+            exit(2);
+        }
+        int before = getegid();
+        need(());
+        # getgroups() does not return the list that setgroups() sets on macOS
+        printf("effective group %s: %y%s\n", change ? string(OtherGroup) : "kept",
+            getegid() == (change ? OtherGroup : before), PlatformOS == "Darwin" ? "" : ", " + show(getgroups()));
+    }
+    if (setuid(OtherUser)) {
+        exit(2);
+    }
+    printf("as another user: %d %d\n", getgid(), getegid());
+}
+
+sub concurrent() {
+    need(make(1));
+    Counter done(1);
+    background sub () {
+        on_exit done.dec();
+        for (int i = 0; i < Rounds; ++i) {
+            setgroups(make(i % 2 ? 1 : Many));
+        }
+    }();
+    hash<string, bool> sizes;
+    # each read gives one of the lists that were set, whole
+    for (int i = 0; i < Rounds; ++i) {
+        list<int> l = getgroups();
+        if (l != make(l.size())) {
+            printf("mixed: %y\n", l);
+        }
+        sizes{l.size()} = True;
+    }
+    done.waitForZero();
+    printf("other sizes: %y\n", (select keys sizes, $1 != "1" && $1 != string(Many)));
+}
+
+switch (ARGV[0]) {
+    case "refused": refused(); break;
+    case "set": set(); break;
+    case "none": none(); break;
+    case "concurrent": concurrent(); break;
+    default: throw "USAGE-ERROR", sprintf("unknown case %y", ARGV[0]);
+}

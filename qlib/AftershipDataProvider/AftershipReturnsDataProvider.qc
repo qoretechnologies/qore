@@ -137,7 +137,7 @@ public class AftershipReturnsDataProvider inherits AftershipDataProviderBase {
         hash<auto> base_params = {};
         if (search_options.approval_status) base_params.approval_status = search_options.approval_status;
         if (search_options.customer_email) base_params.customer_email = search_options.customer_email;
-        if (search_options.outcome) base_params.outcomes = search_options.outcome;
+        if (search_options.outcome) base_params.outcome = search_options.outcome;
         if (search_options.return_method) base_params.return_method = search_options.return_method;
         if (search_options.order_name) base_params.order_name = search_options.order_name;
         if (search_options.created_at_min) base_params.created_at_min = search_options.created_at_min;

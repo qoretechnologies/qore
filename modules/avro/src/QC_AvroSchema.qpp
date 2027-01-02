@@ -64,7 +64,7 @@ printf("%s: %d\n", event.id, event.count);
     @code{.py}
 hash<string, AvroSchema> cache;
 
-AvroSchema getSchema(string schema_id) {
+AvroSchema sub getSchema(string schema_id) {
     if (!cache{schema_id}) {
         cache{schema_id} = new AvroSchema(fetchSchemaJson(schema_id));
     }
@@ -364,7 +364,7 @@ if (address) {
 hash<auto> v = reader_schema.decode(data);
 
 # decode data written with an older schema
-hash<auto> v = reader_schema.decode(data, writer_schema);
+hash<auto> evolved = reader_schema.decode(data, writer_schema);
     @endcode
 
     @since %avro 1.0

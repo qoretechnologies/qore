@@ -1249,7 +1249,8 @@ public class AbstractDataProviderRecordIterator<RecT> [legacy_raw] inherits Abst
     }
 
     #! returns a single record if the iterator is valid
-    /** @throw INVALID-ITERATOR the iterator is not pointing at a valid element
+    /** @throw INVALID-ITERATOR there is no current record (for example, a generator iterator)
+        @throw ITERATOR-ERROR there is no current record in a list-backed iterator
     */
     abstract RecT getValue();
 

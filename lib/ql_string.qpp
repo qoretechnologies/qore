@@ -51,6 +51,7 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <limits>
 #include <sys/stat.h>
 #include <sys/types.h>
 
@@ -202,6 +203,15 @@ static QoreStringNode* qore_regex_escape_string(const QoreStringNode* str, Excep
     return result.release();
 }
 
+// gives a string the memory for a text whose size was measured, and no more: a string that grows gets a quarter more
+// than it needs, with which a text that fits would exceed the memory limit of a sandbox
+static void q_allocate_result(QoreString& str, size_t size) {
+    // the argument of allocate() has 32 bits
+    if (size < std::numeric_limits<unsigned>::max() - 0x20) {
+        str.allocate(static_cast<unsigned>(size + 1));
+    }
+}
+
 // replaces each occurrence of the source string in the string with the target string; returns a new reference or
 // nullptr if an exception was raised
 static QoreStringNode* q_replace_string(const QoreStringNode* str, const QoreStringNode* source,
@@ -303,6 +313,28 @@ static QoreStringNode* q_replace_string(const QoreStringNode* str, const QoreStr
         if (const char* p = qore_string_private::memmem_aligned(cstr, size - (cstr - str->c_str()),
                 pattern, plen, align, cstr - str->c_str())) {
             replaced_at_start = (p == str->c_str());
+            // with a sandbox memory limit, a result that could exceed it if the pattern were everywhere is measured
+            // before it is built; a string that grows step by step can have a quarter more memory than its text needs
+            if (t2->size() > plen) {
+                const size_t added = t2->size() - plen;
+                const size_t avail = qore_sb_available();
+                if (avail != SIZE_MAX && qore_sb_add(str->size(), qore_sb_mul(size / plen, added)) > avail / 2) {
+                    size_t matches = 0;
+                    const char* m = p;
+                    do {
+                        if (!(++matches % 1000) && qore_check_cancel(xsink, "replacing strings")) {
+                            return nullptr;
+                        }
+                        m += plen;
+                    } while ((m = qore_string_private::memmem_aligned(m, size - (m - str->c_str()), pattern, plen,
+                        align, m - str->c_str())));
+                    const size_t bytes = qore_sb_add(str->size(), qore_sb_mul(matches, added));
+                    if (qore_sb_check_large_alloc(bytes, xsink, "replace()")) {
+                        return nullptr;
+                    }
+                    q_allocate_result(**nstr, bytes);
+                }
+            }
             QoreWalkWork work;
             do {
                 if (work.add(static_cast<size_t>(p - cstr) + t2->size(), xsink, "replace")) {
@@ -358,6 +390,22 @@ static void split_add_element(QoreListNode* l, const char* str, unsigned len, co
     }
 }
 
+namespace {
+// checks the limits after so many fields of a text that is split
+class SplitLimit {
+public:
+    // counts a step; returns true if an exception was raised; there is no check without an exception sink
+    bool check(ExceptionSink* xsink) {
+        return !(++steps % CheckFields) && xsink && qore_check_walk_limits(xsink, "split", CheckFields);
+    }
+
+private:
+    static constexpr size_t CheckFields = 4096;
+
+    size_t steps = 0;
+};
+}
+
 // returns a list of the strings in the given list converted to the given encoding, or nullptr if an exception was
 // raised
 static QoreListNode* convert_list_encoding(const QoreListNode* l, const QoreEncoding* enc, ExceptionSink* xsink) {
@@ -393,8 +441,9 @@ QoreListNode* split_intern(const char* pattern, size_t pl, const char* str, size
                 && (!pl || !qore_string_private::convert_encoding_intern(pattern, pl, enc, utf8_pattern, QCS_UTF8,
                     xs))) {
             ReferenceHolder<QoreListNode> l(split_intern(utf8_pattern.c_str(), utf8_pattern.size(), utf8_str.c_str(),
-                utf8_str.size(), QCS_UTF8, with_separator, keep_trailing_empty), xs);
-            QoreListNode* rv = convert_list_encoding(*l, enc, xs);
+                utf8_str.size(), QCS_UTF8, with_separator, keep_trailing_empty, xsink), xs);
+            // no list is returned only with an exception in xsink
+            QoreListNode* rv = l ? convert_list_encoding(*l, enc, xs) : nullptr;
             if (rv) {
                 return rv;
             }
@@ -409,7 +458,11 @@ QoreListNode* split_intern(const char* pattern, size_t pl, const char* str, size
     const qore_encoding_private* ep = (enc && enc != QCS_UTF8) ? qore_encoding_private::get(*enc) : nullptr;
     const bool generic = ep && ep->isGenericUnicode();
     const qore_char_boundary align = qore_string_private::get_char_alignment(enc);
+    SplitLimit limit;
     while (const char* p = memstr(str, pattern, pl, sl - (str - ostr), align, str - ostr)) {
+        if (limit.check(xsink)) {
+            return nullptr;
+        }
         size_t plen = p - str + (with_separator ? pl : 0);
         const QoreEncoding* pe = generic
             ? ep->getPartEncoding(enc, nullptr, 0, str, plen, !bom_stripped && str == ostr) : enc;
@@ -538,7 +591,7 @@ QoreListNode* split_with_quote(ExceptionSink* xsink, const char* pat, size_t pat
 
     if (!quotelen || quotelen > patlen) {
         return split_intern(pat, patlen, str->c_str(), str->strlen(), str->getEncoding(), false,
-            keep_trailing_empty);
+            keep_trailing_empty, xsink);
     }
 
     // RFC 4180: a quote in a quoted field is only escaped by doubling it; otherwise a quote preceded by the escape
@@ -567,7 +620,11 @@ QoreListNode* split_with_quote(ExceptionSink* xsink, const char* pat, size_t pat
 
     //printd(5, "split_with_quote() '%s' len: " QSD "\n", ststr, len);
 
+    SplitLimit limit;
     while (len) {
+        if (limit.check(xsink)) {
+            return nullptr;
+        }
         ended_on_separator = false;
 
         // make sure len is always calculated correctly
@@ -619,6 +676,10 @@ QoreListNode* split_with_quote(ExceptionSink* xsink, const char* pat, size_t pat
                 // make sure len is always calculated correctly
                 assert(len == (str->size() - (ststr - ostr)));
                 assert(searched <= len);
+                // a field can have many quotes
+                if (limit.check(xsink)) {
+                    return nullptr;
+                }
 
                 p = len > searched
                     ? memstr(ststr + searched, quote, quotelen, len - searched,
@@ -830,6 +891,25 @@ QoreStringNode* join_intern(const QoreStringNode* p0, const QoreListNode* l, int
     SimpleRefHolder<QoreStringNode> str(new QoreStringNode(sep_enc));
     // the conversions can run other code (qore#9670)
     QoreWeakReadSnapshot<QoreListNode, qore_list_private> list(l, xsink);
+
+    // with a sandbox memory limit, the separators and the strings of the list, which can hold one string many times,
+    // are measured before they are joined
+    if (offset >= 0 && static_cast<size_t>(offset) < list->size() && qore_sb_available() != SIZE_MAX) {
+        size_t bytes = qore_sb_mul(list->size() - offset - 1, sep_len);
+        for (size_t i = offset; i < list->size(); ++i) {
+            if (i && !(i % 1000) && qore_check_cancel(xsink, "joining strings")) {
+                return nullptr;
+            }
+            QoreValue p = list->retrieveEntry(i);
+            if (p.getType() == NT_STRING && p.hasNode()) {
+                bytes = qore_sb_add(bytes, p.get<const QoreStringNode>()->size());
+            }
+        }
+        if (qore_sb_check_large_alloc(bytes, xsink, "join()")) {
+            return nullptr;
+        }
+        q_allocate_result(**str, bytes);
+    }
 
     // the limits are checked after so much text or so many elements
     static constexpr size_t CheckBytes = 65536;
@@ -1487,7 +1567,7 @@ nothing toupper() [flags=RUNTIME_NOOP] {
     @par Example:
     @code{.py}
 # get the last 10 characters of a string
-string substr = substr(str, -10);
+string part = substr(str, -10);
     @endcode
 
     @throw INVALID-ENCODING this exception could be thrown if a character offset calculation fails due to invalid encoding of multi-byte character data
@@ -1516,7 +1596,7 @@ string substr(softstring str, softint start) [flags=RET_VALUE_ONLY,NAMED_ARGS] {
     @par Example:
     @code{.py}
 # get a substring 10 characters into the string except omitting the last 2 characters of the string
-string substr = substr(str, 10, -2);
+string part = substr(str, 10, -2);
     @endcode
 
     @throw INVALID-ENCODING this exception could be thrown if a character offset calculation fails due to invalid encoding of multi-byte character data
@@ -1568,7 +1648,7 @@ binary substr(binary bin, softint start) [flags=TOTAL,HOST_PORTABLE,NAMED_ARGS] 
 
     @par Example:
     @code{.py}
-# get a binary object 10 characters into the data except omitting the last 2 bytes
+# get a binary object 10 bytes into the data except omitting the last 2 bytes
 binary b1 = substr(b, 10, -2);
     @endcode
 
@@ -1938,7 +2018,7 @@ list<binary> split(data separator, binary data, bool keep_trailing_empty = False
     size_t bin_len;
     q_get_data(separator, bin_ptr, bin_len);
     return split_intern(bin_ptr, bin_len, (const char*)data->getPtr(), data->size(), nullptr, false,
-        keep_trailing_empty);
+        keep_trailing_empty, xsink);
 }
 
 //! This function variant does nothing at all; it is only included for backwards-compatibility with qore prior to version 0.8.0 for functions that would ignore type errors in arguments
@@ -2276,7 +2356,7 @@ nothing regex() [flags=RUNTIME_NOOP] {
 
     @par Example:
     @code{.py}
-regex_subst("hello there", "^(.*) there$", "you $1"); #returns "you hello"
+string result = regex_subst("hello there", "^(.*) there$", "you $1"); # returns "you hello"
     @endcode
 
     @par Example of global replacement:
@@ -2287,10 +2367,10 @@ string content = "123
 
 printf("%s\n", regex_subst(content, "123", "456", Qore::RE_Global));
 
-resulting in:
-456
-456
-456
+# Output:
+# 456
+# 456
+# 456
     @endcode
 
     @throw REGEX-COMPILATION-ERROR There was an error compiling the regular expression
@@ -2694,7 +2774,7 @@ string tstr = trim(str);
 # stateful encodings (e.g. ISO-2022-JP, UTF-7) are converted as a whole before trimming,
 # so an invalid byte sequence anywhere in the string raises ENCODING-CONVERSION-ERROR:
 string bad = binary_to_string(<20611b2442ff>, "ISO-2022-JP");
-trim(bad); # throws ENCODING-CONVERSION-ERROR
+tstr = trim(bad); # throws ENCODING-CONVERSION-ERROR
     @endcode
 
     If \a str is empty, the function returns without validating \a chars.
@@ -2763,7 +2843,7 @@ string tstr = ltrim(" ABC ");
 # so an invalid sequence anywhere in the string raises ENCODING-CONVERSION-ERROR even after
 # the leading whitespace:
 string bad = binary_to_string(<20611b2442ff>, "ISO-2022-JP");
-ltrim(bad); # throws ENCODING-CONVERSION-ERROR
+tstr = ltrim(bad); # throws ENCODING-CONVERSION-ERROR
     @endcode
 
     If \a str is empty, the function returns without validating \a chars.
@@ -2819,7 +2899,7 @@ ltrim(\str);
 
     @par Example:
     @code{.py}
-string tstr = rtrim(str);
+string tstr = rtrim(" ABC ");
 # returns string " ABC"
     @endcode
 
@@ -3215,7 +3295,7 @@ string sprintf() [flags=NOOP] {
 
     @par Example:
     @code{.py}
-string str = f_vsprintf("%5s %3d\n", ("a lon", 500)); # will return "a lon 500"
+string str = f_vsprintf("%5s %3d", ("a lon", 500)); # will return "a lon 500"
     @endcode
 
     @see
@@ -3242,7 +3322,7 @@ string f_vsprintf(string[doc] format, auto[doc] values) [flags=RET_VALUE_ONLY,NA
 
     @par Example:
     @code{.py}
-string str = vsprintf("%5s %3d\n", ("a long string", 5000)); # will return "a long string 5000"
+string str = vsprintf("%5s %3d", ("a long string", 5000)); # will return "a long string 5000"
     @endcode
 
     @see

@@ -338,7 +338,7 @@ public class HttpClientStreamedRequestBodyTest inherits QUnit::Test {
                 # the request is given up when its body was queued and it waits for the response
                 if (how == "timeout") {
                     # no response can arrive, as the request is not sent: the time has no effect on the result
-                    assertThrows("HTTP-CLIENT-TIMEOUT", sub () {
+                    assertThrows("SOCKET-TIMEOUT", sub () {
                         upload(hc, "/given-up", new PartStream(("secret",)), Trailers, 100ms);
                     }, NOTHING, label);
                 } else {

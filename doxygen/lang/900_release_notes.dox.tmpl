@@ -96,6 +96,12 @@
     autocommit, an @ref Qore::SQL::SQLStatement "SQLStatement" starts a transaction on the server, so its writes need a
     commit. See @ref porting_3_0_sql "Databases and SQL".
 
+    @par Bound Values Are Kept After a Transaction
+    The values bound to a statement are kept until \c close(), another bind or \c prepare(); after the end of a
+    transaction they are bound again. See @ref sqlstatement_bound_values "How Long Values Stay Bound". A method that
+    reads a result after the end of its transaction raises an error; execute the statement again first. See
+    @ref sqlstatement_ended_result "A Result Ends With Its Transaction".
+
     @par CSV Data Follows RFC 4180
     @ref csvutilintro "CsvUtil" doubles quotes to escape them and reads a backslash as an ordinary character. Set the
     \c quote_escape option to a backslash for files in the earlier format. See
@@ -116,6 +122,7 @@
     arguments and environment variables. See @ref porting_3_0_sandboxing "Sandboxing and Restricted Code".
 
     @par Binary Modules and Builds
+    External user module builds now report missing optional modules that can cause %Qore to load the source.
     Rebuild external binary modules for @ref module_api_version "module API 2.4"; some C++ APIs changed. Building %Qore
     needs CMake, a C++20 compiler, LLVM 16 and OpenSSL 3.5; the autotools build is removed. See
     @ref porting_3_0_building "Building, Embedding and the C++ API".
@@ -123,11 +130,6 @@
     @par OpenAI Assistants API Removed
     @ref openaidataproviderintro "OpenAiDataProvider" has no providers and actions for the retired Assistants API; use
     Responses and Conversations. See @ref openaidataprovidermigration "Migrating to the Responses API".
-
-    @par Buffered Writes After a Pipeline Error
-    After an error or abort, a @ref DataProvider::DataProviderPipeline "DataProviderPipeline" no longer flushes
-    buffered records and cannot take back blocks already sent by a writer, which remain written unless their
-    transaction is rolled back.
 
     @par Clearing Fields in DataProvider Updates
     @ref DataProvider::AbstractDataProvider::updateRecords() "updateRecords()" and
@@ -3971,7 +3973,7 @@
         - @ref Qore::IsoWeekInfo "IsoWeekInfo"
         - @ref Qore::StatInfo "StatInfo"
       - @ref hash_complex_type "hash with type-safe values"; ex: @code{.py} hash<string, int> h = ("str": 1); @endcode
-      - @ref list_complex_type "list with type-safe values"; ex: @code{.py} list<int> l = (1); @endcode
+      - @ref list_complex_type "list with type-safe values"; ex: @code{.py} list<int> l = (1,); @endcode
       - @ref reference_complex_type "reference with type-safe lvalues"; ex: @code{.py} int i = 1; reference<int> r = \i; @endcode
       - @ref auto_type "auto" (allows any value including complex types to be assigned without losing complex type information); ex: @code{.py} auto l = (1, 2); @endcode
       - improved @ref new "new", @ref cast "cast<>", and @ref instanceof "instanceof" operators
@@ -4636,7 +4638,7 @@
       - new syntax for an expression giving an empty hash: <tt>{}</tt>; for example: @code{.py} hash h = {};@endcode
       - new literal hash support: hashes can now be given as literal values as follows: @code{.py} (<key_expr>: <val_expr>, [...]) @endcode For example: @code{.py} return (get_key(): get_value()); @endcode in the past the keys in literal hashes had to be either a string or a constant; now any valid %Qore expression can be used to generate the hash keys at runtime
       - new hash syntax; hash elements can now be enclosed by curly brackets as well as regular parentheses; the version with curly brackets when used with the @ref hmap "map" operator results in the hash version of the map operator being used
-      - Added new @ref hmap "hash version of the map" operator to build a hash from a list or iterator expression; ex: @code{.py} hash h = map {$1, h2.$1}, i; @endcode
+      - Added new @ref hmap "hash version of the map" operator to build a hash from a list or iterator expression; ex: @code{.py} hash h = map {$1: h2.$1}, i; @endcode
     - implemented support for loading user modules in a pre-defined @ref Qore::Program "Program" object (that can have a custom API) in the following new functions and methods:
       - @ref Qore::load_user_module_with_program() "load_user_module_with_program()"
       - @ref Qore::Program::loadApplyToPrivateUserModule() "Program::loadApplyToPrivateUserModule()"

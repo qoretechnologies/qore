@@ -42,6 +42,8 @@ public class RestClientCallRequestDataType inherits HashDataType {
             "pre_encoded_urls": True,
             "redirect_passthru": True,
             "send_encoding": True,
+            # offered only by the "call" action; see RestClientCallWithMethodRequestDataType
+            "send_once": True,
             "sensitive_headers": True,
             "timeout": True,
         };

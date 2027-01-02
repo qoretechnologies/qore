@@ -32,6 +32,7 @@
 #include <qore/Qore.h>
 
 #include <optional>
+#include "qore/intern/QoreSandboxMemory.h"
 #include "qore/intern/QoreRuntimeDiagnostic.h"
 #include "qore/intern/QoreStatementTemps.h"
 
@@ -1499,6 +1500,15 @@ QORE_INTERN_COLD void QoreBindRetry::checkConversionSource(const QoreValue& oper
     }
 }
 
+//! checks the limits of the thread before the value of an element or member is converted; returns true on an exception
+/** Each list or hash is counted on its own, as each one that holds an iterator is converted: the elements can be the
+    same long list any number of times
+*/
+static bool qore_check_convert_operand(const QoreValue& v, ExceptionSink* xsink) {
+    const qore_type_t t = v.getType();
+    return (t == NT_LIST || t == NT_HASH) && qore_check_walk_limits(xsink, "type conversion", 1);
+}
+
 //! adds the value \a v to the list \a l, converted for its element type; takes the reference of the value
 static int qore_convert_list_operand(QoreListNode& l, QoreValue v, const QoreStoreConversion& c, ExceptionSink* xsink) {
     if (c.lexical) {
@@ -1603,7 +1613,8 @@ QORE_INTERN_COLD int QoreBindRetry::convertOperand() {
                                     && qore_check_cancel(xsink, "list element conversion")) {
                                 break;
                             }
-                            if (qore_convert_list_operand(**l, i.getReferencedValue(), c, xsink)) {
+                            if (qore_check_convert_operand(i.getValue(), xsink)
+                                    || qore_convert_list_operand(**l, i.getReferencedValue(), c, xsink)) {
                                 break;
                             }
                         }
@@ -1630,6 +1641,9 @@ QORE_INTERN_COLD int QoreBindRetry::convertOperand() {
                     size_t count = 0;
                     while (i.next()) {
                         if (!(++count % 100) && qore_check_cancel(xsink, "hash value conversion")) {
+                            break;
+                        }
+                        if (qore_check_convert_operand(i.get(), xsink)) {
                             break;
                         }
                         ValueHolder e(i.getReferenced(), xsink);
@@ -5336,6 +5350,9 @@ int LValueHelper::doListLValueImpl(const QoreSquareBracketsOperatorNode* op, boo
         }
         QoreBufferNode* b = getValue().get<QoreBufferNode>();
         if (!qore_buffer_node_private(b).isUniqueForMutation()) {
+            if (qore_buffer_node_private(b).checkCopySize(b->size(), vl.xsink)) {
+                return -1;
+            }
             ensureUnique();
             b = getValue().get<QoreBufferNode>();
         }
@@ -7730,6 +7747,9 @@ int LValueHelper::navigatePath(const LVPathStep* steps, uint32_t num_steps, bool
                         return raise_negative_buffer_index(original_idx, vl.xsink);
                     }
                     if (!qore_buffer_node_private(b).isUniqueForMutation()) {
+                        if (qore_buffer_node_private(b).checkCopySize(b->size(), vl.xsink)) {
+                            return -1;
+                        }
                         ensureUnique();
                         b = getValue().get<QoreBufferNode>();
                     }
@@ -9420,15 +9440,17 @@ static QoreHashNode* qore_container_store_object_members(LValueHelper& lvh, cons
 */
 static bool qore_container_store_reads_iterator(const QoreValue& operand, bool merge, bool list,
         const QoreTypeInfo* ti, const TypedHashDecl* hd) {
+    // for all elements together: they can hold the same lists and hashes
+    QoreStoreContainers found;
     if (list) {
         if (!merge || operand.getType() != NT_LIST) {
-            return QoreTypeInfo::storeReadsIterator(ti, operand);
+            return QoreTypeInfo::storeReadsIterator(ti, operand, found);
         }
         // no other thread changes the operand through a weak reference while it is read (qore#9670)
         QoreWeakReadGuard guard(qore_list_private::get(*operand.get<const QoreListNode>())->weak_holders);
         ConstListIterator i(operand.get<const QoreListNode>());
         while (i.next()) {
-            if (QoreTypeInfo::storeReadsIterator(ti, i.getValue())) {
+            if (QoreTypeInfo::storeReadsIterator(ti, i.getValue(), found)) {
                 return true;
             }
         }
@@ -9445,7 +9467,7 @@ static bool qore_container_store_reads_iterator(const QoreValue& operand, bool m
             }
             mti = m->getTypeInfo();
         }
-        if (QoreTypeInfo::storeReadsIterator(mti, i.get())) {
+        if (QoreTypeInfo::storeReadsIterator(mti, i.get(), found)) {
             return true;
         }
     }
@@ -11428,6 +11450,9 @@ void LValueRemoveHelper::doRemove(const QoreSquareBracketsRangeOperatorNode* op)
                     qore_throw_bad_alloc();
                 }
                 pad = extra_diff + 1;
+            }
+            if (qore_sb_check_large_alloc(qore_sb_mul(pad, sizeof(QoreValue)), xsink, "list range")) {
+                return;
             }
             // reserve the actual result storage before mutating the list and reverse in place (qore#9538)
             ReferenceHolder<QoreListNode> nl(

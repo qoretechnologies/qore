@@ -75,6 +75,8 @@ sub use(object o, string url) {
 #! returns a connection with the given CA certificates
 object sub make_connection(string cls, string url, hash<auto> opts, *bool signer) {
     object rv = create_object(cls, ConnInfo + {"url": url, "opts": {"ssl_verify_cert": True} + opts});
+    # the host permits the references for the code that it lends the connection to
+    cast<AbstractConnection>(rv).allowEnvReferences();
     if (signer) {
         cast<RestConnection>(rv).setAltTokenSigner(string sub (auto x) { return "signature"; }, "X-Signature");
     }

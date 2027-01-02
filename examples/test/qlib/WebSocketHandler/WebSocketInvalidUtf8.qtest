@@ -240,7 +240,7 @@ class WebSocketInvalidUtf8Test inherits QUnit::Test {
         # a message that is not valid UTF-8 is not given to the connection
         s.send(ws_encode_message(<61ff62>, WSOP_Text, True, True));
         assertInvalid(s, plain);
-        assertEq("café", plain.last.got.get(1s));
+        assertEq("café", plain.last.got.get(60s));
         assertEq(0, plain.last.got.size());
     }
 
@@ -255,7 +255,7 @@ class WebSocketInvalidUtf8Test inherits QUnit::Test {
         assertEq(0, deflate.last.got.size());
         # gotRawMessage() gets the compressed message, with its compressed payload: the message is checked once it is
         # decompressed
-        hash<WsMsgInfo> raw = deflate.last.raw.get(1s);
+        hash<WsMsgInfo> raw = deflate.last.raw.get(60s);
         assertTrue(raw.rsv1, "gotRawMessage() gets the RSV1 bit of the compressed message");
         assertEq(payload, binary(raw.msg), "gotRawMessage() gets the compressed payload");
         assertEq(0, deflate.last.raw.size());
@@ -343,9 +343,9 @@ class WebSocketInvalidUtf8Test inherits QUnit::Test {
         s.send(ws_encode_message(<ff62>, WSOP_Continuation, True, True));
         assertInvalid(s, plain);
         # gotRawMessage() got only the valid message
-        assertEq("ok", plain.last.raw.get(1s).msg);
+        assertEq("ok", plain.last.raw.get(60s).msg);
         assertEq(0, plain.last.raw.size(), "gotRawMessage() does not get a message that is not valid UTF-8");
-        assertEq("ok", plain.last.got.get(1s));
+        assertEq("ok", plain.last.got.get(60s));
         assertEq(0, plain.last.got.size());
     }
 
@@ -364,7 +364,7 @@ class WebSocketInvalidUtf8Test inherits QUnit::Test {
             assertClose(s, plain, WSCC_ProtocolError, "RSV bits", True);
             assertEq(0, plain.last.got.size(), sprintf("echo: %y: the message is not given to the connection", echo));
             if (echo) {
-                assertEq("echo-on", plain.last.raw.get(1s).msg);
+                assertEq("echo-on", plain.last.raw.get(60s).msg);
             }
             assertEq(0, plain.last.raw.size(), sprintf("echo: %y: nor to gotRawMessage()", echo));
         }

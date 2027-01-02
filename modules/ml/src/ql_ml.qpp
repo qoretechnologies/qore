@@ -1542,17 +1542,12 @@ list<list<float>> ml_correlation_matrix(list<list<float>> data) [dom=DEFAULT] {
     MatrixXd mat = qoreListOfListsToMatrix(data, xsink);
     if (*xsink) { return QoreValue(); }
     // the result has the square of the number of columns of the data (qore#7852)
+    if (mlCheckMemory(mlMatrixBytes(mat.cols(), mat.cols(), 2), "ml_correlation_matrix()", xsink)) {
+        return QoreValue();
+    }
     try {
         MatrixXd corr = ::ml_correlation_matrix(mat);
-        ReferenceHolder<QoreListNode> result(new QoreListNode(autoTypeInfo), xsink);
-        for (int64_t i = 0; i < corr.rows(); ++i) {
-            ReferenceHolder<QoreListNode> row(new QoreListNode(autoTypeInfo), xsink);
-            for (int64_t j = 0; j < corr.cols(); ++j) {
-                row->push(corr(i, j), xsink);
-            }
-            result->push(row.release(), xsink);
-        }
-        return result.release();
+        return mlMatrixToList(corr, "ml_correlation_matrix()", xsink);
     } catch (const std::bad_alloc&) {
     } catch (const std::length_error&) {
     }
@@ -1571,17 +1566,12 @@ list<list<float>> ml_covariance_matrix(list<list<float>> data) [dom=DEFAULT] {
     MatrixXd mat = qoreListOfListsToMatrix(data, xsink);
     if (*xsink) { return QoreValue(); }
     // the result has the square of the number of columns of the data (qore#7852)
+    if (mlCheckMemory(mlMatrixBytes(mat.cols(), mat.cols(), 2), "ml_covariance_matrix()", xsink)) {
+        return QoreValue();
+    }
     try {
         MatrixXd cov = ::ml_covariance_matrix(mat);
-        ReferenceHolder<QoreListNode> result(new QoreListNode(autoTypeInfo), xsink);
-        for (int64_t i = 0; i < cov.rows(); ++i) {
-            ReferenceHolder<QoreListNode> row(new QoreListNode(autoTypeInfo), xsink);
-            for (int64_t j = 0; j < cov.cols(); ++j) {
-                row->push(cov(i, j), xsink);
-            }
-            result->push(row.release(), xsink);
-        }
-        return result.release();
+        return mlMatrixToList(cov, "ml_covariance_matrix()", xsink);
     } catch (const std::bad_alloc&) {
     } catch (const std::length_error&) {
     }
@@ -1603,6 +1593,8 @@ list<list<float>> ml_covariance_matrix(list<list<float>> data) [dom=DEFAULT] {
     hash<ML::HypothesisTestResult> r = ml_t_test(sample_a, sample_b);
     if (r.p_value < 0.05) { printf("Significant difference!\n"); }
     @endcode
+
+    @throw ML-STATS-ERROR either group has fewer than two observations
 */
 hash<HypothesisTestResult> ml_t_test(list<float> a, list<float> b) [dom=DEFAULT] {
     VectorXd va = qoreListToVector(a, xsink);
@@ -1707,6 +1699,8 @@ float ml_normal_ppf(float p, float mean = 0.0, float std_dev = 1.0) [dom=DEFAULT
     float sim = ml_cosine_similarity((1.0, 0.0, 1.0), (0.0, 1.0, 1.0));
     # sim ≈ 0.5 — partially similar directions
     @endcode
+
+    @throw ML-VECTOR-ERROR the vectors have different lengths
 */
 float ml_cosine_similarity(list<float> a, list<float> b) [dom=DEFAULT] {
     VectorXd va = qoreListToVector(a, xsink);
@@ -1735,6 +1729,8 @@ float ml_cosine_similarity(list<float> a, list<float> b) [dom=DEFAULT] {
     float dp = ml_dot_product((1.0, 2.0, 3.0), (4.0, 5.0, 6.0));
     # dp = 1*4 + 2*5 + 3*6 = 32.0
     @endcode
+
+    @throw ML-VECTOR-ERROR the vectors have different lengths
 */
 float ml_dot_product(list<float> a, list<float> b) [dom=DEFAULT] {
     VectorXd va = qoreListToVector(a, xsink);
@@ -1763,6 +1759,8 @@ float ml_dot_product(list<float> a, list<float> b) [dom=DEFAULT] {
     float dist = ml_euclidean_distance((1.0, 0.0), (4.0, 4.0));
     # dist = 5.0
     @endcode
+
+    @throw ML-VECTOR-ERROR the vectors have different lengths
 */
 float ml_euclidean_distance(list<float> a, list<float> b) [dom=DEFAULT] {
     VectorXd va = qoreListToVector(a, xsink);
@@ -1791,6 +1789,8 @@ float ml_euclidean_distance(list<float> a, list<float> b) [dom=DEFAULT] {
     float dist = ml_manhattan_distance((1.0, 0.0), (4.0, 4.0));
     # dist = 3 + 4 = 7.0
     @endcode
+
+    @throw ML-VECTOR-ERROR the vectors have different lengths
 */
 float ml_manhattan_distance(list<float> a, list<float> b) [dom=DEFAULT] {
     VectorXd va = qoreListToVector(a, xsink);

@@ -559,7 +559,7 @@ auto th2 = cast<hash<MyHash>>({
     key_expression: value_expression,
     ...,
 });
-auto th3 = new <hash<MyHash>>({
+auto th3 = new hash<MyHash>({
     key_expression: value_expression,
     key_expression: value_expression,
     ...,
@@ -1069,8 +1069,8 @@ sub test() {
       - so is the value assigned to a member or an element of a container or combined with a variable by a
         compound assignment, \c push or \c unshift: its temporary values are destroyed before the container or
         variable is changed
-      - the operand of a compound assignment to a variable whose type holds no references, such as \c int, \c float or
-        \c bool, lives until the end of the statement, as the operand of any other operator does, so in
+      - the operand of a compound assignment to a variable whose type holds no references, such as \c int or
+        \c float, lives until the end of the statement, as the operand of any other operator does, so in
         <tt>float r = (sum += f()) + log();</tt> an object that \c f() returns is destroyed after \c log() has run; for
         any other variable and for a member or an element, it is destroyed when the compound assignment ends, unless the
         change stored it

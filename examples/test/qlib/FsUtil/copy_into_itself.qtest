@@ -1,0 +1,627 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+# A directory is not copied into itself, and a copy or a move does not remove its own source
+
+%modern
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+%requires Util
+%requires FsUtil
+
+%exec-class CopyIntoItselfTest
+
+class CopyIntoItselfTest inherits QUnit::Test {
+    private {
+        TmpDir tmp;
+        string root;
+    }
+
+    constructor() : Test("copy into itself", "1.0") {
+        addTestCase("a destination in the source is refused before anything is made", \inSourceTest());
+        addTestCase("the destination is in the source through a symbolic link", \throughLinkTest());
+        addTestCase("a symbolic link that leads back is refused", \linkBackTest());
+        addTestCase("a source in the directory that it would replace is kept", \sourceInTargetTest());
+        addTestCase("a file is not copied onto itself through its directory", \sameFileTest());
+        addTestCase("copies beside and out of the source work", \allowedTest());
+        addTestCase("symbolic links with relative targets", \relativeLinkTest());
+        addTestCase("a symbolic link to a directory is removed alone", \removeLinkTest());
+        addTestCase("paths with a separator at the end", \separatorTest());
+        addTestCase("a symbolic link at the target that leads to the source", \linkAtTargetTest());
+        addTestCase("a source whose path leads through the target", \pathThroughTargetTest());
+        addTestCase("a merge keeps the link that leads to its source", \mergeSourceLinkTest());
+        addTestCase("a copy with a limited depth", \depthTest());
+        addTestCase("names with bytes that are invalid in the encoding", \invalidNameTest());
+        addTestCase("a policy that refuses the directories above", \policyTest());
+        addTestCase("a merge out of the source's own place", \mergeOutTest());
+        addTestCase("a source that can't be read", \unreadableTest());
+        addTestCase("errors for a target that exists have the error number", \existsTest());
+        set_return_value(main());
+    }
+
+    #! makes d/f, d/sub/g and d/sub/deep
+    globalSetUp() {
+        tmp = new TmpDir("copy-self-");
+        # the temporary directory can be reached through a symbolic link
+        root = realpath(tmp.path);
+    }
+
+    private string setup(string name) {
+        string dir = root + "/" + name;
+        mkdir(dir);
+        mkdir(dir + "/d");
+        mkdir(dir + "/d/sub");
+        mkdir(dir + "/d/sub/deep");
+        write(dir + "/d/f", "file f");
+        write(dir + "/d/sub/g", "file g");
+        return dir;
+    }
+
+    private static write(string path, string text) {
+        File f();
+        f.open2(path, O_CREAT | O_WRONLY | O_TRUNC, 0600);
+        f.write(text);
+    }
+
+    #! all paths below a directory with their types, sorted; symbolic links are not followed
+    private static list<string> tree(string dir, string base = "") {
+        Dir d();
+        d.chdir(dir);
+        list<string> rv = ();
+        foreach string name in (sort(d.list())) {
+            string path = dir + "/" + name;
+            string type = hlstat(path).type;
+            push rv, base + name + ":" + type;
+            if (type == "DIRECTORY") {
+                rv += CopyIntoItselfTest::tree(path, base + name + "/");
+            }
+        }
+        return rv;
+    }
+
+    private refused(string err, code<auto()> op, string dir, string label, int errnum = Err::EINVAL) {
+        list<string> before = CopyIntoItselfTest::tree(dir);
+        *hash<ExceptionInfo> e;
+        try {
+            op();
+        } catch (hash<ExceptionInfo> ex) {
+            e = ex;
+        }
+        assertEq(err, e.err, label);
+        assertEq(errnum, e.arg, label);
+        assertEq(before, CopyIntoItselfTest::tree(dir), label);
+    }
+
+    inSourceTest() {
+        string dir = setup("in-source");
+        string d = dir + "/d";
+        hash<string, code<auto(string, string)>> ops = {
+            "copy_tree": auto sub (string s, string t) { return copy_tree(s, t); },
+            "copy_tree overwrite": auto sub (string s, string t) { return copy_tree(s, t, False, True); },
+            "copy_tree depth": auto sub (string s, string t) { return copy_tree(s, t, False, False, True, 1); },
+            "copy_tree collect": auto sub (string s, string t) { return copy_tree(s, t, False, False, False); },
+            "copy_path": auto sub (string s, string t) { return copy_path(s, t); },
+            "merge_tree": auto sub (string s, string t) { return merge_tree(s, t); },
+            "merge_path": auto sub (string s, string t) { return merge_path(s, t, False, True); },
+            "copy_dir_structure": auto sub (string s, string t) { return copy_dir_structure(s, t); },
+        };
+        foreach hash<auto> op in (ops.pairIterator()) {
+            foreach string target in ("/new", "/sub/new", "/sub/deep/new", "/sub/../new", "/./new") {
+                refused("PATH-OVERLAP-ERROR", makeCall(op.value, d, d + target), dir, op.key + " " + target);
+            }
+        }
+        # an existing directory in the source
+        foreach string name in ("copy_tree", "copy_tree overwrite", "copy_path", "merge_tree", "merge_path") {
+            refused("PATH-OVERLAP-ERROR", makeCall(ops{name}, d, d + "/sub"), dir, name + " existing");
+        }
+        # relative paths
+        string cwd = getcwd();
+        on_exit {
+            chdir(cwd);
+        }
+        chdir(dir);
+        refused("PATH-OVERLAP-ERROR", auto sub () { return copy_tree("d", "d/new"); }, dir, "relative");
+        chdir(d);
+        refused("PATH-OVERLAP-ERROR", auto sub () { return copy_tree(d, "new"); }, dir, "relative target");
+    }
+
+    #! returns the call of a function with a source and a target
+    private static code makeCall(code f, string source, string target) {
+        return auto sub () { return f(source, target); };
+    }
+
+    #! returns a call of copy_tree()
+    private static code copyCall(string source, string target, bool follow) {
+        return auto sub () { return copy_tree(source, target, follow); };
+    }
+
+    throughLinkTest() {
+        string dir = setup("through-link");
+        symlink(dir + "/d/sub", dir + "/link");
+        symlink(dir + "/d", dir + "/src");
+        foreach bool follow in (False, True) {
+            refused("PATH-OVERLAP-ERROR", copyCall(dir + "/d", dir + "/link/new", follow), dir,
+                "target " + follow.toInt());
+            # the path with a separator at the end is that of the directory
+            refused("PATH-OVERLAP-ERROR", copyCall(dir + "/src/", dir + "/d/new", follow), dir,
+                "directory " + follow.toInt());
+        }
+        refused("PATH-OVERLAP-ERROR", copyCall(dir + "/src", dir + "/d/new", True), dir, "source");
+        # the link itself is no directory
+        refused("NOT-DIRECTORY-ERROR", copyCall(dir + "/src", dir + "/d/new", False), dir, "link",
+            Err::ENOTDIR);
+        refused("PATH-OVERLAP-ERROR", auto sub () { return merge_tree(dir + "/d", dir + "/link"); }, dir, "merge");
+        # with "overwrite", the symbolic link at the target is replaced and not the directory that it leads to
+        assertEq(dir + "/link", copy_tree(dir + "/d", dir + "/link", False, True));
+        assertEq("DIRECTORY", hlstat(dir + "/link").type);
+        assertEq(CopyIntoItselfTest::tree(dir + "/d"), CopyIntoItselfTest::tree(dir + "/link"));
+        assertEq("file g", ReadOnlyFile::readTextFile(dir + "/d/sub/g"));
+    }
+
+    linkBackTest() {
+        string dir = setup("link-back");
+        symlink(dir + "/d", dir + "/d/sub/back");
+        # a link is copied as a link if it is not followed
+        copy_tree(dir + "/d", dir + "/out1");
+        assertEq(dir + "/d", readlink(dir + "/out1/sub/back"));
+        *hash<ExceptionInfo> e;
+        try {
+            copy_tree(dir + "/d", dir + "/out2", True);
+        } catch (hash<ExceptionInfo> ex) {
+            e = ex;
+        }
+        assertEq("COPY-LOOP-ERROR", e.err);
+        assertEq(Err::ELOOP, e.arg);
+        assertFalse(path_exists(dir + "/out2/sub/back/sub"));
+        # the rest of the tree is copied if the errors are collected
+        remove e;
+        try {
+            copy_tree(dir + "/d", dir + "/out", True, False, False);
+        } catch (hash<ExceptionInfo> ex) {
+            e = ex;
+        }
+        assertEq("COPY-TREE-ERROR", e.err);
+        assertEq("file f", ReadOnlyFile::readTextFile(dir + "/out/f"));
+        assertEq("file g", ReadOnlyFile::readTextFile(dir + "/out/sub/g"));
+        assertTrue(is_dir(dir + "/out/sub/deep"));
+
+        # a symbolic link to a directory that holds the target
+        string other = setup("link-out");
+        mkdir(other + "/from");
+        symlink(other + "/d", other + "/from/l");
+        assertThrows("COPY-LOOP-ERROR", \copy_tree(), (other + "/from", other + "/d/new", True));
+        # two links to one directory don't lead back
+        symlink(other + "/d/sub", other + "/from/a");
+        unlink(other + "/from/l");
+        symlink(other + "/d/sub", other + "/from/b");
+        assertEq(other + "/both", copy_tree(other + "/from", other + "/both", True));
+        assertEq("file g", ReadOnlyFile::readTextFile(other + "/both/a/g"));
+        assertEq("file g", ReadOnlyFile::readTextFile(other + "/both/b/g"));
+    }
+
+    sourceInTargetTest() {
+        string dir = setup("in-target");
+        symlink(dir + "/d", dir + "/to-d");
+        refused("PATH-OVERLAP-ERROR", auto sub () { return copy_tree(dir + "/d/sub", dir + "/d", False, True); }, dir,
+            "copy_tree");
+        refused("PATH-OVERLAP-ERROR", auto sub () { return copy_path(dir + "/d/sub/deep", dir + "/d", False, True); },
+            dir, "copy_path");
+        refused("PATH-OVERLAP-ERROR", auto sub () { return copy_tree(dir + "/to-d/sub", dir + "/d", True, True); }, dir,
+            "through a link");
+        refused("PATH-OVERLAP-ERROR", auto sub () { return move_path(dir + "/d/sub", dir + "/d", True); }, dir,
+            "move_path up");
+        refused("PATH-OVERLAP-ERROR", auto sub () { return move_path(dir + "/d", dir + "/d/sub", True); }, dir,
+            "move_path down");
+        # a merge replaces no directory: the source is copied out of its place
+        assertEq(dir + "/d", merge_tree(dir + "/d/sub", dir + "/d"));
+        assertEq("file g", ReadOnlyFile::readTextFile(dir + "/d/g"));
+        assertEq("file g", ReadOnlyFile::readTextFile(dir + "/d/sub/g"));
+    }
+
+    sameFileTest() {
+        string dir = setup("same-file");
+        assertThrows("SAME-FILE-ERROR", \copy_file(), (dir + "/d/f", dir + "/d", False, True));
+        assertEq("file f", ReadOnlyFile::readTextFile(dir + "/d/f"));
+        symlink("f", dir + "/d/l");
+        assertThrows("SAME-FILE-ERROR", \copy_file(), (dir + "/d/l", dir + "/d", False, True));
+        assertEq("f", readlink(dir + "/d/l"));
+        assertThrows("PATH-EXISTS-ERROR", \copy_file(), (dir + "/d/f", dir + "/d"));
+    }
+
+    allowedTest() {
+        string dir = setup("allowed");
+        list<string> d = CopyIntoItselfTest::tree(dir + "/d");
+        # a name that begins with that of the source is not in it
+        assertEq(dir + "/d2", copy_tree(dir + "/d", dir + "/d2"));
+        assertEq(d, CopyIntoItselfTest::tree(dir + "/d2"));
+        assertEq(dir + "/d2", copy_tree(dir + "/d", dir + "/d2", False, True));
+        assertEq(d, CopyIntoItselfTest::tree(dir + "/d2"));
+        # into another directory, and out of the source beside it
+        assertEq(dir + "/d2/d", copy_tree(dir + "/d", dir + "/d2"));
+        assertEq(d, CopyIntoItselfTest::tree(dir + "/d2/d"));
+        assertEq(dir + "/sub", copy_tree(dir + "/d/sub", dir));
+        assertEq(("deep:DIRECTORY", "g:REGULAR"), CopyIntoItselfTest::tree(dir + "/sub"));
+        assertEq(dir + "/d/sub2", copy_tree(dir + "/d/sub", dir + "/d/sub2"));
+        assertEq(dir + "/d3", copy_dir_structure(dir + "/d", dir + "/d3"));
+        assertEq(("sub:DIRECTORY", "sub/deep:DIRECTORY", "sub2:DIRECTORY", "sub2/deep:DIRECTORY"),
+            CopyIntoItselfTest::tree(dir + "/d3"));
+        assertEq(dir + "/d3", move_path(dir + "/d2", dir + "/d3", True));
+        assertEq("file g", ReadOnlyFile::readTextFile(dir + "/d3/d/sub/g"));
+    }
+
+    relativeLinkTest() {
+        string dir = setup("relative");
+        mkdir(dir + "/from");
+        symlink("../d/sub", dir + "/from/dir");
+        symlink("../d/f", dir + "/from/file");
+        symlink("loop2", dir + "/from/loop1");
+        symlink("loop1", dir + "/from/loop2");
+        *hash<ExceptionInfo> e;
+        try {
+            copy_tree(dir + "/from", dir + "/to", True, False, False);
+        } catch (hash<ExceptionInfo> ex) {
+            e = ex;
+        }
+        # the two links that lead to each other are the only errors
+        assertEq("COPY-TREE-ERROR", e.err);
+        assertEq(2, e.desc.size());
+        assertEq(("dir:DIRECTORY", "dir/deep:DIRECTORY", "dir/g:REGULAR", "file:REGULAR"),
+            CopyIntoItselfTest::tree(dir + "/to"));
+        assertEq("file f", ReadOnlyFile::readTextFile(dir + "/to/file"));
+    }
+
+    removeLinkTest() {
+        string dir = setup("remove-link");
+        list<string> d = CopyIntoItselfTest::tree(dir + "/d");
+        symlink(dir + "/d", dir + "/abs");
+        symlink("d", dir + "/rel");
+        assertThrows("REMOVE-TREE-ERROR", "symbolic link", \remove_tree(), dir + "/abs");
+        assertTrue(is_link(dir + "/abs"));
+        foreach string name in ("abs", "rel") {
+            remove_path(dir + "/" + name);
+            assertFalse(path_exists(dir + "/" + name), name);
+        }
+        # a move with "overwrite" replaces the link as well
+        symlink(dir + "/d", dir + "/abs");
+        mkdir(dir + "/other");
+        assertEq(dir + "/abs", move_path(dir + "/other", dir + "/abs", True));
+        assertEq("DIRECTORY", hlstat(dir + "/abs").type);
+        assertEq(d, CopyIntoItselfTest::tree(dir + "/d"));
+    }
+
+    # the depth is limited in the copies that must be refused: a wrong copy would stay small
+    separatorTest() {
+        string dir = setup("separator");
+        string d = dir + "/d";
+        hash<string, code<auto(string, string)>> ops = {
+            "copy_tree": auto sub (string s, string t) { return copy_tree(s, t, False, False, True, 2); },
+            "copy_tree overwrite": auto sub (string s, string t) { return copy_tree(s, t, False, True, True, 2); },
+            "merge_tree": auto sub (string s, string t) { return merge_tree(s, t, False, False, True, 2); },
+            "copy_dir_structure": auto sub (string s, string t) { return copy_dir_structure(s, t, 2); },
+        };
+        foreach hash<auto> op in (ops.pairIterator()) {
+            foreach string target in ("/new/", "/new//", "/sub/new/", "/new/.", "/new/./") {
+                refused("PATH-OVERLAP-ERROR", makeCall(op.value, d, d + target), dir, op.key + " " + target);
+            }
+            refused("PATH-OVERLAP-ERROR", makeCall(op.value, d + "/", d + "/new/"), dir, op.key + " both");
+        }
+        # a separator at the end changes nothing else
+        list<string> tree = CopyIntoItselfTest::tree(d);
+        assertEq(dir + "/out/", copy_tree(d + "/", dir + "/out/"));
+        assertEq(tree, CopyIntoItselfTest::tree(dir + "/out"));
+
+        # with a separator, the system takes the path of a link as that of the directory
+        symlink(d, dir + "/link");
+        foreach string end in ("/", "//", "/.", "/./") {
+            assertThrows("REMOVE-TREE-ERROR", "symbolic link", \remove_tree(), dir + "/link" + end);
+            assertTrue(is_link(dir + "/link"), end);
+            remove_path(dir + "/link" + end);
+            assertFalse(path_exists(dir + "/link"), end);
+            symlink(d, dir + "/link");
+            mkdir(dir + "/other");
+            move_path(dir + "/other", dir + "/link" + end, True);
+            assertEq("DIRECTORY", hlstat(dir + "/link").type, end);
+            remove_path(dir + "/link" + end);
+            symlink(d, dir + "/link");
+        }
+        assertEq(tree, CopyIntoItselfTest::tree(d));
+        remove_path(dir + "/out/");
+        assertFalse(path_exists(dir + "/out"));
+        # a file has no directory at its path: nothing is removed
+        assertThrows("REMOVE-FILE-ERROR", \remove_path(), d + "/f/");
+        assertEq("file f", ReadOnlyFile::readTextFile(d + "/f"));
+    }
+
+    linkAtTargetTest() {
+        string dir = setup("link-at-target");
+        string f = dir + "/d/f";
+        symlink(f, dir + "/l");
+        symlink(f, dir + "/l2");
+        mkdir(dir + "/t");
+        symlink(f, dir + "/t/f");
+        refused("SAME-FILE-ERROR", auto sub () { return copy_path(f, dir + "/l", False, True); }, dir, "a link");
+        refused("SAME-FILE-ERROR", auto sub () { return copy_file(f, dir + "/t", False, True); }, dir,
+            "in a directory");
+        refused("SAME-FILE-ERROR", auto sub () { return copy_file(dir + "/l", f, True, True); }, dir, "followed");
+        # a merge replaces the link itself
+        list<string> before = CopyIntoItselfTest::tree(dir + "/d");
+        assertEq(dir + "/t", merge_path(dir + "/d", dir + "/t", False, True));
+        assertEq(before, CopyIntoItselfTest::tree(dir + "/t"));
+        assertEq("file f", ReadOnlyFile::readTextFile(dir + "/t/f"));
+        # the link would replace the file that it leads to
+        refused("SAME-FILE-ERROR", auto sub () { return copy_file(dir + "/l", f, False, True); }, dir, "the link");
+        assertEq("file f", ReadOnlyFile::readTextFile(f));
+        # a link replaces another link to the same file
+        assertEq(dir + "/l2", copy_file(dir + "/l", dir + "/l2", False, True));
+        assertEq(f, readlink(dir + "/l2"));
+
+        # a link on the way from the copied link to its file
+        symlink("l2", dir + "/chain");
+        refused("SAME-FILE-ERROR", auto sub () { return copy_file(dir + "/chain", dir + "/l2", False, True); }, dir,
+            "a chain");
+
+        # a merge into a directory whose entry is a link into the source
+        mkdir(dir + "/s");
+        mkdir(dir + "/s/a");
+        mkdir(dir + "/s/a/b");
+        write(dir + "/s/a/b/f", "f");
+        mkdir(dir + "/m");
+        symlink(dir + "/s/a/b", dir + "/m/a");
+        refused("PATH-EXISTS-ERROR", auto sub () { return merge_tree(dir + "/s", dir + "/m", False, False, True, 5); },
+            dir, "merge_tree", Err::EEXIST);
+        list<string> source = CopyIntoItselfTest::tree(dir + "/s");
+        assertEq(dir + "/m", merge_path(dir + "/s", dir + "/m", False, True, True, 5));
+        assertEq(source, CopyIntoItselfTest::tree(dir + "/s"));
+        assertEq(source, CopyIntoItselfTest::tree(dir + "/m"));
+    }
+
+    #! makes links by which the path of a source leads through the directory "d" or the link "lk" to it
+    private string setupThrough(string name) {
+        string dir = setup(name);
+        mkdir(dir + "/e");
+        mkdir(dir + "/e/x");
+        CopyIntoItselfTest::write(dir + "/e/h", "file h");
+        CopyIntoItselfTest::write(dir + "/e/x/i", "file i");
+        symlink(dir + "/e", dir + "/d/l");
+        symlink("d", dir + "/lk");
+        return dir;
+    }
+
+    pathThroughTargetTest() {
+        # the target is there until the copy is complete: the source can be read
+        list<string> e = ("h:REGULAR", "x:DIRECTORY", "x/i:REGULAR");
+        foreach bool follow in (False, True) {
+            string label = "follow " + follow.toInt();
+            string dir = setupThrough("through-target-" + follow.toInt());
+            assertEq(dir + "/d", copy_tree(dir + "/d/l/", dir + "/d", follow, True), label);
+            assertEq(e, CopyIntoItselfTest::tree(dir + "/d"), label);
+            assertEq(e, CopyIntoItselfTest::tree(dir + "/e"), label);
+            dir = setupThrough("through-target-link-" + follow.toInt());
+            list<string> d = CopyIntoItselfTest::tree(dir + "/d");
+            assertEq(dir + "/lk", copy_tree(dir + "/lk/sub", dir + "/lk", follow, True), label);
+            assertEq("DIRECTORY", hlstat(dir + "/lk").type, label);
+            assertEq(("deep:DIRECTORY", "g:REGULAR"), CopyIntoItselfTest::tree(dir + "/lk"), label);
+            assertEq(d, CopyIntoItselfTest::tree(dir + "/d"), label);
+        }
+
+        # a move needs the path when the target is gone
+        string dir = setupThrough("through-target");
+        refused("PATH-OVERLAP-ERROR", auto sub () { return move_path(dir + "/d/l/x", dir + "/d", True); }, dir,
+            "move");
+        refused("PATH-OVERLAP-ERROR", auto sub () { return move_path(dir + "/lk/sub", dir + "/lk", True); }, dir,
+            "move, the link");
+        refused("PATH-OVERLAP-ERROR", auto sub () { return move_path(dir + "/lk/l/x", dir + "/lk/", True); }, dir,
+            "move, two links");
+        refused("SAME-PATH-ERROR", auto sub () { return move_path(dir + "/d/l", dir + "/d", True); }, dir,
+            "move onto itself");
+        # relative paths
+        string cwd = getcwd();
+        on_exit {
+            chdir(cwd);
+        }
+        chdir(dir);
+        refused("PATH-OVERLAP-ERROR", auto sub () { return move_path("d/l/x", "d", True); }, dir, "relative");
+        chdir(dir + "/d");
+        refused("PATH-OVERLAP-ERROR", auto sub () { return move_path("l/x", dir + "/d", True); }, dir, "in it");
+        # a copy from inside the directory that it replaces
+        refused("PATH-OVERLAP-ERROR", auto sub () { return copy_tree("sub", dir + "/d", False, True); }, dir,
+            "in it, copy");
+        list<string> x = CopyIntoItselfTest::tree(dir + "/e/x");
+        mkdir(dir + "/d3");
+        symlink(dir + "/e", dir + "/d3/l");
+        chdir(dir + "/d3");
+        assertEq(dir + "/d3", copy_tree("l/x", dir + "/d3", False, True));
+        assertEq(x, CopyIntoItselfTest::tree(dir + "/d3"));
+        chdir(dir);
+        assertEq("d3", copy_tree("e/x", "d3", False, True));
+        assertEq(x, CopyIntoItselfTest::tree(dir + "/d3"));
+        # the directory that holds the source
+        refused("SAME-DIR-ERROR", auto sub () { return copy_tree("e/x", "e"); }, dir, "into its directory");
+
+        # a path that only passes beside the target
+        chdir(cwd);
+        assertEq(dir + "/d/sub", copy_tree(dir + "/d/l/x", dir + "/d/sub", False, True));
+        assertEq(("i:REGULAR",), CopyIntoItselfTest::tree(dir + "/d/sub"));
+        assertEq(dir + "/d/sub", move_path(dir + "/d/l/x", dir + "/d/sub", True));
+        assertEq(("i:REGULAR",), CopyIntoItselfTest::tree(dir + "/d/sub"));
+        assertEq(("h:REGULAR",), CopyIntoItselfTest::tree(dir + "/e"));
+    }
+
+    mergeSourceLinkTest() {
+        foreach bool follow in (False, True) {
+            foreach string type in ("directory", "file", "link") {
+                string label = sprintf("%s follow %d", type, follow);
+                string dir = setup(sprintf("merge-source-link-%s-%d", type, follow));
+                mkdir(dir + "/e");
+                mkdir(dir + "/e/src");
+                switch (type) {
+                    case "directory": mkdir(dir + "/e/src/lk"); break;
+                    case "file": CopyIntoItselfTest::write(dir + "/e/src/lk", "file lk"); break;
+                    case "link": symlink(dir + "/d/f", dir + "/e/src/lk"); break;
+                }
+                symlink(dir + "/e", dir + "/d/lk");
+                refused("PATH-OVERLAP-ERROR", auto sub () {
+                    return merge_tree(dir + "/d/lk/src", dir + "/d", follow, True);
+                }, dir, label);
+                CopyIntoItselfTest::write(dir + "/e/src/z", "file z");
+                # errors are collected: the rest is copied, and the link stays
+                assertThrows("COPY-TREE-ERROR", \merge_tree(), (dir + "/d/lk/src", dir + "/d", follow, True, False));
+                assertEq(dir + "/e", readlink(dir + "/d/lk"), label);
+                assertEq("file z", ReadOnlyFile::readTextFile(dir + "/d/z"), label);
+                # the source has another path
+                assertEq(dir + "/d", merge_tree(dir + "/e/src", dir + "/d", follow, True), label);
+                assertEq(type == "directory" ? "DIRECTORY" : type == "link" && !follow ? "SYMBOLIC-LINK" : "REGULAR",
+                    hlstat(dir + "/d/lk").type, label);
+            }
+        }
+    }
+
+    invalidNameTest() {
+        string dir = setup("invalid-name");
+        # the byte 0xe9 alone is invalid in UTF-8 (qore#6862)
+        string name = binary_to_string(binary(dir + "/") + <636166e9>, get_default_encoding());
+        if (mkdir(name)) {
+            # some file systems take only valid names
+            int code = errno();
+            assertTrue(code == Err::EILSEQ || code == Err::EINVAL, strerror(code));
+            testSkip("the file system takes no such name");
+        }
+        write(name + "/f", "file");
+        string sub_name = name + "/sub";
+        assertEq(0, mkdir(sub_name));
+        refused("PATH-OVERLAP-ERROR", auto sub () {
+            return copy_tree(name, sub_name + "/new/", False, False, True, 2);
+        }, dir, "into itself");
+        string target = binary_to_string(binary(dir + "/") + <75e9>, get_default_encoding());
+        copy_tree(name, target + "/");
+        assertEq("file", ReadOnlyFile::readTextFile(target + "/f"));
+        copy_tree(name, target, False, True);
+        assertEq("file", ReadOnlyFile::readTextFile(target + "/f"));
+        remove_path(target);
+        assertFalse(path_exists(target));
+        copy_dir_structure(name, target);
+        assertTrue(is_dir(target + "/sub"));
+        remove_tree(target);
+        assertFalse(path_exists(target));
+        # in a tree that is removed
+        remove_tree(dir);
+        assertFalse(path_exists(dir));
+    }
+
+    #! returns a Program with copy() and move() and a policy that allows only the given paths
+    private static Program getProgram(hash<string, int> allowed) {
+        SandboxManager sm();
+        sm.setFilesystemDefaultPolicy(False);
+        map sm.addFilesystemAllowedPath($1.key, $1.value), allowed.pairIterator();
+        Program p(PO_NEW_STYLE);
+        p.setSandboxManager(sm);
+        p.loadModule("FsUtil");
+        p.parse("%modern
+auto sub copy(string s, string t) { return copy_tree(s, t, False, True, True, 3); }
+auto sub move(string s, string t) { return move_path(s, t, True); }
+", "sandbox");
+        return p;
+    }
+
+    #! returns a call of a function of the Program
+    private static code programCall(Program p, string func, string source, string target) {
+        return auto sub () { return p.callFunction(func, source, target); };
+    }
+
+    policyTest() {
+        string dir = setupThrough("policy");
+        Program p = CopyIntoItselfTest::getProgram({dir: QSEC_ALL});
+        refused("PATH-OVERLAP-ERROR", CopyIntoItselfTest::programCall(p, "copy", dir + "/d", dir + "/d/new"), dir,
+            "into itself");
+        refused("PATH-OVERLAP-ERROR", CopyIntoItselfTest::programCall(p, "move", dir + "/d/l/x", dir + "/d"), dir,
+            "move");
+
+        # no name is allowed beside the target, which is removed first then: a copy needs the path as well
+        p = CopyIntoItselfTest::getProgram({dir + "/d": QSEC_ALL, dir + "/e": QSEC_ALL});
+        foreach string func in ("copy", "move") {
+            refused("PATH-OVERLAP-ERROR", CopyIntoItselfTest::programCall(p, func, dir + "/d/l/x", dir + "/d"), dir,
+                func + " through a link, no other name");
+        }
+        # a source beside it is copied, without an access that the policy refuses
+        int refused = p.getSandboxManager().getAccessRefusals().filesystem;
+        assertEq(dir + "/d", p.callFunction("copy", dir + "/e/x", dir + "/d"));
+        assertEq(("i:REGULAR",), CopyIntoItselfTest::tree(dir + "/d"));
+        assertEq(dir + "/d", p.callFunction("move", dir + "/e/x", dir + "/d"));
+        assertEq(("i:REGULAR",), CopyIntoItselfTest::tree(dir + "/d"));
+        assertEq(refused, p.getSandboxManager().getAccessRefusals().filesystem);
+    }
+
+    unreadableTest() {
+        if (!geteuid()) {
+            testSkip("the superuser can read each directory");
+        }
+        string dir = setup("unreadable");
+        mkdir(dir + "/closed");
+        chmod(dir + "/closed", 0300);
+        on_exit {
+            chmod(dir + "/closed", 0700);
+        }
+        mkdir(dir + "/old");
+        write(dir + "/old/keep", "kept");
+        assertThrows("DIR-READ-FAILURE", \copy_tree(), (dir + "/closed", dir + "/old", False, True));
+        assertEq("kept", ReadOnlyFile::readTextFile(dir + "/old/keep"), "the destination is not removed");
+    }
+
+    mergeOutTest() {
+        # the copy makes D/c/<name>/new, and the source can still have D/c/<name> before it: whatever the order is
+        string dir = setup("merge-out");
+        list<string> names = map "n" + $1, xrange(8);
+        mkdir(dir + "/D");
+        mkdir(dir + "/D/c");
+        mkdir(dir + "/D/c/c");
+        foreach string name in (names) {
+            mkdir(dir + "/D/c/" + name);
+            mkdir(dir + "/D/c/c/" + name);
+            mkdir(dir + "/D/c/c/" + name + "/new");
+        }
+        assertEq(dir + "/D", merge_tree(dir + "/D/c", dir + "/D"));
+        foreach string name in (names) {
+            assertTrue(is_dir(dir + "/D/c/" + name + "/new"), name);
+            assertTrue(is_dir(dir + "/D/" + name), name);
+        }
+    }
+
+    depthTest() {
+        string dir = setup("depth");
+        symlink(".", dir + "/d/me");
+        assertThrows("COPY-LOOP-ERROR", \copy_tree(), (dir + "/d", dir + "/n", True, False, True, 2));
+        # the last level is made without what it holds
+        assertEq(dir + "/n2", copy_tree(dir + "/d", dir + "/n2", False, False, True, 1));
+        assertEq(("f:REGULAR", "me:SYMBOLIC-LINK", "sub:DIRECTORY"), CopyIntoItselfTest::tree(dir + "/n2"));
+    }
+
+    existsTest() {
+        string dir = setup("exists");
+        write(dir + "/x", "x");
+        mkdir(dir + "/m");
+        mkdir(dir + "/m/d");
+        hash<string, code<auto()>> ops = {
+            "copy_file": auto sub () { return copy_file(dir + "/d/f", dir + "/x"); },
+            "copy_tree": auto sub () { return copy_tree(dir + "/d", dir + "/m"); },
+            "move_path": auto sub () { return move_path(dir + "/d/f", dir + "/x"); },
+            "copy_dir_structure": auto sub () { return copy_dir_structure(dir + "/d", dir + "/m"); },
+            "create_file_no_replace": auto sub () {
+                create_file_no_replace(dir + "/x", sub (File f) { f.write("y"); });
+                return NOTHING;
+            },
+        };
+        foreach hash<auto> op in (ops.pairIterator()) {
+            *hash<ExceptionInfo> e;
+            try {
+                op.value();
+            } catch (hash<ExceptionInfo> ex) {
+                e = ex;
+            }
+            assertEq("PATH-EXISTS-ERROR", e.err, op.key);
+            assertEq(Err::EEXIST, e.arg, op.key);
+        }
+        assertEq("x", ReadOnlyFile::readTextFile(dir + "/x"));
+    }
+}

@@ -132,7 +132,7 @@ int HttpKeepAlivePollOperationPriv::getValuesForCheck(QoreListNode& values) cons
             op = header_op;
         }
     }
-    // header_output is not read, as no lock protects it: it is the request header received, a hash of strings
+    // header_output is not read: it is the request header received, a hash of strings
     return op ? qore_poll_operation_add_inner_values(*op, values) : 0;
 }
 
@@ -158,9 +158,11 @@ void HttpKeepAlivePollOperationPriv::releaseHeaderOp(ExceptionSink* xsink) {
 }
 
 QoreValue HttpKeepAlivePollOperationPriv::getOutput() const {
-    if (header_output) {
-        header_output->ref();
-        return header_output;
+    {
+        QorePollOutputLocker ol(this);
+        if (header_output) {
+            return header_output->hashRefSelf();
+        }
     }
 
     ExceptionSink xsink;
@@ -197,10 +199,14 @@ void HttpKeepAlivePollOperationPriv::resetForIdle() {
         ExceptionSink xsink;
         releaseHeaderOp(&xsink);
     }
-    if (header_output) {
-        header_output->deref(nullptr);
-        header_output = nullptr;
-    }
+    setHeaderOutput(nullptr);
+}
+
+void HttpKeepAlivePollOperationPriv::setHeaderOutput(QoreHashNode* output) {
+    ReferenceHolder<QoreHashNode> old(nullptr);
+    QorePollOutputLocker ol(this);
+    old = header_output;
+    header_output = output;
 }
 
 void HttpKeepAlivePollOperationPriv::cleanup(ExceptionSink* xsink) {
@@ -277,6 +283,9 @@ QoreHashNode* HttpKeepAlivePollOperationPriv::continueIdlePoll(ExceptionSink* xs
     // a socket deleted while it is polled is kept as it is: the operation sees it closed (qore#7779)
     qore_hash_private::setKeyValueAsStored(**info, "socket", sock, xsink);
     info->setKeyValue("poll_timeout_ms", remaining_ms, xsink);
+    if (*xsink) {
+        return nullptr;
+    }
     return info.release();
 }
 
@@ -343,8 +352,7 @@ QoreHashNode* HttpKeepAlivePollOperationPriv::continueHeaderPoll(ExceptionSink* 
             return nullptr;
         }
         QoreValue output = header_op->getOutput();
-        header_output = output.getType() == NT_HASH
-            ? output.get<QoreHashNode>() : nullptr;
+        setHeaderOutput(output.getType() == NT_HASH ? output.get<QoreHashNode>() : nullptr);
         return nullptr;
     }
     return info;
@@ -363,6 +371,24 @@ QoreHashNode* HttpKeepAlivePollOperationPriv::continueHeaderPoll(ExceptionSink* 
 
     When data arrives during idle, transitions to header reading inline
     (no return to controller).
+
+    @par Example:
+    @code{.py}
+Socket sock();
+HttpKeepAlivePollOperationBase op(sock, 30000);
+while (!op.goalReached()) {
+    *hash<SocketPollInfo> info = op.continuePoll();
+    if (!info) {
+        break;
+    }
+}
+if (op.headersReady()) {
+    hash<auto> hdr = op.getOutput();
+    printf("phase=%s state=%s hdr=%Y\n", op.getPhase(), op.getState(), hdr);
+} else if (op.timedOut() || op.wasClosed()) {
+    printf("ended: state=%s\n", op.getState());
+}
+    @endcode
 
     @since %Qore 3.0
 */
@@ -484,6 +510,14 @@ string HttpKeepAlivePollOperationBase::getPhase() [flags=RET_VALUE_ONLY] {
 
 //! Resets the operation for another idle cycle (persistent registration)
 /** Resets phase to idle, clears header state, and sets a new deadline.
+
+    @par Example:
+    @code{.py}
+Socket sock();
+HttpKeepAlivePollOperationBase op(sock, 30000);
+op.resetForIdle();
+printf("goal=%s phase=%s\n", op.getGoal(), op.getPhase());
+    @endcode
 */
 nothing HttpKeepAlivePollOperationBase::resetForIdle() {
     priv->resetForIdle();

@@ -34,6 +34,7 @@
 #include <stdlib.h>
 #include <cmath>
 #include <cassert>
+#include <string_view>
 #include <openssl/crypto.h>
 #include <openssl/err.h>
 #include <openssl/evp.h>
@@ -47,7 +48,8 @@ const TypedHashDecl* hashdeclJwtHeader = nullptr;
 const TypedHashDecl* hashdeclJwtClaims = nullptr;
 const TypedHashDecl* hashdeclJwtDecodeResult = nullptr;
 
-static const EVP_MD* jwt_get_md(const QoreString& alg_name, bool& is_hmac, bool& is_rsa, ExceptionSink* xsink) {
+static const EVP_MD* jwt_get_alg_md(const QoreString& alg_name, bool& is_hmac, bool& is_rsa,
+        ExceptionSink* xsink) {
     is_hmac = false;
     is_rsa = false;
     // the whole name: one with a NUL byte names no algorithm, also when the text before it does (issue #6841)
@@ -85,6 +87,69 @@ static const EVP_MD* jwt_get_md(const QoreString& alg_name, bool& is_hmac, bool&
     return nullptr;
 }
 
+/* Returns true if the key has the start of a PEM block: OpenSSL skips any text before the "BEGIN" line and
+   reads a long line in parts, so the start counts wherever it is in the key
+*/
+static bool jwt_is_pem_key(const QoreStringNode& key, ExceptionSink* xsink) {
+    static constexpr std::string_view pem_begin = "-----BEGIN ";
+    if (std::string_view(key.c_str(), key.size()).find(pem_begin) != std::string_view::npos) {
+        return true;
+    }
+    if (key.getEncoding()->isAsciiCompat()) {
+        return false;
+    }
+    // the bytes of a key in an encoding such as UTF-16 do not have the marker as it is
+    TempEncodingHelper str(key, QCS_UTF8, xsink);
+    if (!str) {
+        return false;
+    }
+    return std::string_view(str->c_str(), str->size()).find(pem_begin) != std::string_view::npos;
+}
+
+/* Returns the digest of a JWS algorithm, or nullptr with an exception if the key must not be used with it.  Everybody
+   can know a public key, so its text must never be the secret of an HMAC algorithm (issue #10489).  Every function that
+   signs or verifies gets its digest here
+*/
+static const EVP_MD* jwt_get_md(const QoreString& alg_name, const QoreStringNode& key, bool& is_hmac, bool& is_rsa,
+        ExceptionSink* xsink) {
+    const EVP_MD* md = jwt_get_alg_md(alg_name, is_hmac, is_rsa, xsink);
+    if (!md || !is_hmac) {
+        return md;
+    }
+    const bool is_pem = jwt_is_pem_key(key, xsink);
+    if (*xsink) {
+        return nullptr;
+    }
+    if (is_pem) {
+        xsink->raiseException("JWT-ERROR", "the HMAC algorithm \"%s\" cannot be used with a key or certificate in PEM "
+            "format; it needs a shared secret", alg_name.c_str());
+        return nullptr;
+    }
+    return md;
+}
+
+// returns true if the algorithm is in the list, otherwise false with an exception
+static bool jwt_accepts_algorithm(const QoreListNode& algorithms, const QoreString& alg_name, ExceptionSink* xsink) {
+    const std::string_view alg(alg_name.c_str(), alg_name.size());
+    ConstListIterator i(algorithms);
+    while (i.next()) {
+        QoreStringValueHelper str(i.getValue(), QCS_UTF8, xsink);
+        if (*xsink) {
+            return false;
+        }
+        if (std::string_view(str->c_str(), str->size()) == alg) {
+            return true;
+        }
+    }
+    // the whole name is shown, also after a NUL byte
+    std::string name(alg);
+    for (size_t pos = 0; (pos = name.find('\0', pos)) != std::string::npos; pos += 4) {
+        name.replace(pos, 1, "\\x00");
+    }
+    xsink->raiseException("JWT-ERROR", "the algorithm \"%s\" of the token is not accepted", name.c_str());
+    return false;
+}
+
 static BinaryNode* jwt_sign_hmac(const EVP_MD* md, const QoreString& key, const QoreString& input,
         ExceptionSink* xsink) {
     unsigned int len = 0;
@@ -99,6 +164,25 @@ static BinaryNode* jwt_sign_hmac(const EVP_MD* md, const QoreString& key, const 
     return bin.release();
 }
 
+// gives no password for an encrypted key: without a callback, OpenSSL asks for it at the terminal of the process, or
+// reads it from the standard input, and the call waits for somebody to answer
+static int jwt_no_password(char* buf, int size, int rwflag, void* arg) {
+    return -1;
+}
+
+/* Raises an exception and frees the key if it is not an RSA key: OpenSSL reads each type of key and signs with the
+   algorithm of the key, so the signature of another key would have the name of an algorithm that did not make it.
+   An RSA-PSS key is another type too, as it signs with the PSS padding and not with that of the RS* algorithms. */
+static int jwt_check_rsa_key(EVP_PKEY* pkey, ExceptionSink* xsink) {
+    assert(pkey);
+    if (EVP_PKEY_base_id(pkey) == EVP_PKEY_RSA) {
+        return 0;
+    }
+    EVP_PKEY_free(pkey);
+    xsink->raiseException("JWT-ERROR", "an RS* algorithm needs an RSA key; the key given has another type");
+    return -1;
+}
+
 static BinaryNode* jwt_sign_rsa(const EVP_MD* md, const QoreString& key, const QoreString& input,
         ExceptionSink* xsink) {
     BIO* bio = BIO_new_mem_buf(key.getBuffer(), key.size());
@@ -106,10 +190,13 @@ static BinaryNode* jwt_sign_rsa(const EVP_MD* md, const QoreString& key, const Q
         xsink->raiseException("JWT-ERROR", "failed to allocate key buffer");
         return nullptr;
     }
-    EVP_PKEY* pkey = PEM_read_bio_PrivateKey(bio, nullptr, nullptr, nullptr);
+    EVP_PKEY* pkey = PEM_read_bio_PrivateKey(bio, nullptr, jwt_no_password, nullptr);
     BIO_free(bio);
     if (!pkey) {
         xsink->raiseException("JWT-ERROR", "failed to read RSA private key");
+        return nullptr;
+    }
+    if (jwt_check_rsa_key(pkey, xsink)) {
         return nullptr;
     }
 
@@ -174,7 +261,7 @@ static bool jwt_verify_rsa(const EVP_MD* md, const QoreString& key, const QoreSt
         xsink->raiseException("JWT-ERROR", "failed to allocate key buffer");
         return false;
     }
-    EVP_PKEY* pkey = PEM_read_bio_PUBKEY(bio, nullptr, nullptr, nullptr);
+    EVP_PKEY* pkey = PEM_read_bio_PUBKEY(bio, nullptr, jwt_no_password, nullptr);
     BIO_free(bio);
     if (!pkey) {
         bio = BIO_new_mem_buf(key.getBuffer(), key.size());
@@ -182,11 +269,14 @@ static bool jwt_verify_rsa(const EVP_MD* md, const QoreString& key, const QoreSt
             xsink->raiseException("JWT-ERROR", "failed to allocate key buffer");
             return false;
         }
-        pkey = PEM_read_bio_PrivateKey(bio, nullptr, nullptr, nullptr);
+        pkey = PEM_read_bio_PrivateKey(bio, nullptr, jwt_no_password, nullptr);
         BIO_free(bio);
     }
     if (!pkey) {
         xsink->raiseException("JWT-ERROR", "failed to read RSA public/private key");
+        return false;
+    }
+    if (jwt_check_rsa_key(pkey, xsink)) {
         return false;
     }
 
@@ -1209,8 +1299,8 @@ string makeFormattedJSONRPCErrorString(auto version, auto id, auto error_msg) [f
     @throw JSON-SERIALIZATION-ERROR cannot serialize value passed (ex: binary, object), or \a error_msg is nested more
     than 253 levels deep: the message has at most 255 levels, so that it can also stand in a batch
 
-    @par Example:
-    @code string json = make_jsonrpc11_error(200, msg, id, error); @endcode
+    @par JSON-RPC 1.0 alternative
+    @code string json = make_jsonrpc_error("1.0", id, error); @endcode
 
     @since json 1.5 as a replacement for deprecated camel-case makeJSONRPC11ErrorString() and makeFormattedJSONRPC11ErrorString()
 
@@ -1277,7 +1367,7 @@ namespace Qore::Json;
 //! Retrieves a value from a data structure using a JSON Pointer (RFC 6901)
 /** @par Example:
     @code{.py}
-    auto data = {"foo": {"bar": [1, 2, 3]}};
+    auto data = {"foo": {"bar": (1, 2, 3)}};
     auto val = json_pointer_get(data, "/foo/bar/1");
     # val = 2
     @endcode
@@ -1377,9 +1467,9 @@ auto json_pointer_get(auto data, string pointer) [flags=RET_VALUE_ONLY,NAMED_ARG
 //! Checks if a value exists at the specified JSON Pointer location
 /** @par Example:
     @code{.py}
-    auto data = {"foo": {"bar": [1, 2, 3]}};
-    bool exists = json_pointer_exists(data, "/foo/bar/1");
-    # exists = True
+    auto data = {"foo": {"bar": (1, 2, 3)}};
+    bool found = json_pointer_exists(data, "/foo/bar/1");
+    # found = True
     @endcode
 
     @param data the data structure to query
@@ -1531,7 +1621,9 @@ namespace Qore::Json;
     string token = jwt_encode(claims, "secret", "HS256", header);
     @endcode
 
-    @throw JWT-ERROR if encoding fails or the algorithm is unsupported (also one whose name contains a NUL byte)
+    @throw JWT-ERROR if encoding fails, the algorithm is unsupported (also one whose name contains a NUL byte), or the
+    algorithm is an HMAC algorithm (\c HS*) and the key is a public key, a private key or a certificate in PEM format
+    (since json 3.0), or the algorithm is an \c RS* algorithm and the key is not an RSA key (since json 3.0)
 
     @since json 1.11
 */
@@ -1587,7 +1679,7 @@ string jwt_encode(hash<auto> claims, string key, *string algorithm, *hash<auto> 
 
     bool is_hmac = false;
     bool is_rsa = false;
-    const EVP_MD* md = jwt_get_md(alg_str, is_hmac, is_rsa, xsink);
+    const EVP_MD* md = jwt_get_md(alg_str, *key, is_hmac, is_rsa, xsink);
     if (*xsink) {
         return 0;
     }
@@ -1615,30 +1707,46 @@ string jwt_encode(hash<auto> claims, string key, *string algorithm, *hash<auto> 
 }
 
 //! Decodes a JWT token and optionally verifies the signature
-/** @param token the JWT token string
+/** The signature algorithm is the one that the header of the token names; give the algorithms that the issuer of the
+    tokens uses in \a algorithms, so that a token with any other algorithm is refused.
+
+    Only the signature is verified: the claims \c exp, \c nbf and \c aud are returned as they are in the token, and
+    the caller must check them.  With a wrong key, \c signature_valid is @ref False in the result, and no exception is
+    raised.
+
+    @param token the JWT token string
     @param key optional verification key (HMAC secret or RSA public key in PEM; private key is accepted as fallback)
     @param verify_signature flag (default: True)
+    @param algorithms the algorithms that are accepted (ex: \c "RS256"); a token with another algorithm is refused
+    with a \c JWT-ERROR exception, also if \a verify_signature is @ref False.  With an empty list every token is
+    refused; without this argument (or with @ref nothing) each supported algorithm is accepted (since json 3.0)
 
     @return decoded header, claims, and signature verification info (hash<JwtDecodeResult>)
 
     @par Example:
     @code{.py}
-    hash<JwtDecodeResult> result = cast<hash<JwtDecodeResult>>(jwt_decode(token, "secret"));
+    hash<JwtDecodeResult> result = cast<hash<JwtDecodeResult>>(jwt_decode(token, public_key_pem, True, "RS256"));
     if (!result.signature_valid) {
-        raise "JWT-ERROR", "signature validation failed";
+        throw "JWT-ERROR", "signature validation failed";
+    }
+    if (!result.claims.exp || result.claims.exp <= get_epoch_seconds(now_utc())) {
+        throw "JWT-ERROR", "the token has expired";
     }
     printf("alg=%s sub=%s\n", result.alg, result.claims.sub);
     @endcode
 
     @throw JWT-ERROR if decoding fails, the token contains a NUL byte, or verification fails due to missing
     key/unsupported algorithm (also one whose name contains a NUL byte)
+    @throw JWT-ERROR if the algorithm of the token is not in \a algorithms, or if the signature is verified, the token
+    has an HMAC algorithm (\c HS*) and the key is a public key, a private key or a certificate in PEM format (since
+    json 3.0), or the token has an \c RS* algorithm and the key is not an RSA key (since json 3.0)
     @throw BASE64-PARSE-ERROR if any token segment is not valid base64url
     @throw JSON-ERROR if decoded header or payload is not valid JSON
     @throw INVALID-ENCODING if the decoded header or payload is not valid UTF-8 (since json 3.0)
 
     @since json 1.11
 */
-hash<auto> jwt_decode(string token, *string key, bool verify_signature = True) [flags=RET_VALUE_ONLY,NAMED_ARGS] {
+hash<auto> jwt_decode(string token, *string key, bool verify_signature = True, *softlist<string> algorithms) [flags=RET_VALUE_ONLY,NAMED_ARGS] {
     assert(hashdeclJwtDecodeResult);
     assert(hashdeclJwtHeader);
     assert(hashdeclJwtClaims);
@@ -1702,6 +1810,9 @@ hash<auto> jwt_decode(string token, *string key, bool verify_signature = True) [
         return QoreValue();
     }
     QoreString alg_str(alg_value->c_str(), alg_value->size(), QCS_UTF8);
+    if (algorithms && !jwt_accepts_algorithm(*algorithms, alg_str, xsink)) {
+        return QoreValue();
+    }
 
     ReferenceHolder<QoreHashNode> claims(jwt_extract_claims(payload_hash, xsink), xsink);
     if (*xsink) {
@@ -1726,7 +1837,7 @@ hash<auto> jwt_decode(string token, *string key, bool verify_signature = True) [
         }
         bool is_hmac = false;
         bool is_rsa = false;
-        const EVP_MD* md = jwt_get_md(alg_str, is_hmac, is_rsa, xsink);
+        const EVP_MD* md = jwt_get_md(alg_str, *key, is_hmac, is_rsa, xsink);
         if (*xsink) {
             return QoreValue();
         }
@@ -1744,7 +1855,7 @@ hash<auto> jwt_decode(string token, *string key, bool verify_signature = True) [
     ReferenceHolder<QoreHashNode> result(new QoreHashNode(hashdeclJwtDecodeResult, xsink), xsink);
     result->setKeyValue("header", header.release(), xsink);
     result->setKeyValue("claims", claims.release(), xsink);
-    result->setKeyValue("alg", new QoreStringNode(alg_str.c_str()), xsink);
+    result->setKeyValue("alg", new QoreStringNode(alg_str.c_str(), alg_str.size(), QCS_UTF8), xsink);
     result->setKeyValue("signing_input", new QoreStringNode(signing_input.c_str()), xsink);
     result->setKeyValue("signature", signature.release(), xsink);
     result->setKeyValue("signature_valid", signature_valid, xsink);
@@ -1779,7 +1890,9 @@ string signature = make_base64_url_string(sig);
     @endcode
 
     @throw JWT-ERROR if the algorithm is unsupported (also one whose name contains a NUL byte), the key cannot be
-    read, or signing fails
+    read, signing fails, or the algorithm is an HMAC algorithm (\c HS*) and the key is a public key, a private key or a
+    certificate in PEM format (since json 3.0), or the algorithm is an \c RS* algorithm and the key is not an RSA key
+    (since json 3.0)
 
     @note \c ES* (ECDSA) algorithms are not supported; JWS requires the raw <tt>R||S</tt> signature encoding for
     those, which differs from the DER encoding OpenSSL produces
@@ -1793,7 +1906,7 @@ string signature = make_base64_url_string(sig);
 binary jws_sign(string signing_input, string key, string algorithm) [flags=RET_VALUE_ONLY,NAMED_ARGS] {
     bool is_hmac = false;
     bool is_rsa = false;
-    const EVP_MD* md = jwt_get_md(*algorithm, is_hmac, is_rsa, xsink);
+    const EVP_MD* md = jwt_get_md(*algorithm, *key, is_hmac, is_rsa, xsink);
     if (*xsink) {
         return QoreValue();
     }
@@ -1832,8 +1945,18 @@ bool ok = jws_verify(protected_b64 + "." + payload_b64, parse_base64_url_string(
     "RS256");
     @endcode
 
-    @throw JWT-ERROR if the algorithm is unsupported (also one whose name contains a NUL byte) or the key cannot be
-    read
+    @throw JWT-ERROR if the algorithm is unsupported (also one whose name contains a NUL byte), the key cannot be
+    read, or the algorithm is an HMAC algorithm (\c HS*) and the key is a public key, a private key or a certificate in
+    PEM format (since json 3.0), or the algorithm is an \c RS* algorithm and the key is not an RSA key (since json 3.0)
+
+    @note An encrypted private key cannot be read, as there is no argument for its password: it raises \c JWT-ERROR in
+    each function that takes a key for an \c RS* algorithm
+
+    @note A secret in an encoding that is not compatible with ASCII, such as UTF-16, is converted to look for the start
+    of a PEM key, so one with bytes that are not valid in its encoding raises \c ENCODING-CONVERSION-ERROR; this applies
+    to each function that takes a key for an \c HS* algorithm
+
+    @note If \a algorithm comes from the signed document, compare it with the algorithms that the signer uses first
 
     @note An invalid signature returns @ref False rather than raising an exception; an exception means the
     verification could not be attempted at all
@@ -1847,7 +1970,7 @@ bool ok = jws_verify(protected_b64 + "." + payload_b64, parse_base64_url_string(
 bool jws_verify(string signing_input, binary signature, string key, string algorithm) [flags=RET_VALUE_ONLY,NAMED_ARGS] {
     bool is_hmac = false;
     bool is_rsa = false;
-    const EVP_MD* md = jwt_get_md(*algorithm, is_hmac, is_rsa, xsink);
+    const EVP_MD* md = jwt_get_md(*algorithm, *key, is_hmac, is_rsa, xsink);
     if (*xsink) {
         return QoreValue();
     }

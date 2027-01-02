@@ -360,7 +360,8 @@ class ODataMutationPagesTest inherits QUnit::Test {
         handler.empties = -1;
         handler.cancel_tid = gettid();
         on_exit clear_thread_cancel();
-        assertThrows(getError(method), "THREAD-CANCELLED", \change(), (method, Open));
+        # the error that ends the work of the thread keeps its own code
+        assertThrows("THREAD-CANCELLED", \change(), (method, Open));
         assertEq((), handler.changes);
         assertEq(2, handler.pages_before);
     }

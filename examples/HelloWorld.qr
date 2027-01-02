@@ -1,5 +1,9 @@
 #!/usr/bin/env qore
 
+# Start a background method that prints a greeting.
+# Run   qore examples/HelloWorld.qr
+# Only Qore is needed.
+
 # set the exec-class option and give the class name in case the file is renamed
 %exec-class HelloWorld
 

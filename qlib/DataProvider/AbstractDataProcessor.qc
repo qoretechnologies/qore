@@ -1568,6 +1568,7 @@ public class AbstractDataProcessor inherits Qore::Serializable {
         @param field the field name for diagnostics
 
         @since %DataProvider 3.5
+        @throw PROCESSOR-SHAPE-ERROR the column length differs from the row count of the block
     */
     static list<auto> columnValuesToList(auto column, int count, string field) {
         switch (column.typeCode()) {

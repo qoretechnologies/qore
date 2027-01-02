@@ -316,6 +316,15 @@ public class MailgunDataProviderBase inherits DataProvider::AbstractDataProvider
         return response.body;
     }
 
+    #! Encodes an address as one path segment, preserving the literal address separator
+    static string addressSegment(string address) {
+        string segment = trim(address);
+        if (!segment || segment == "." || segment == "..") {
+            throw "MAILGUN-ERROR", "Mailing list and member addresses cannot be blank or dot segments";
+        }
+        return regex_subst(encode_url(address, True), "%40", "@");
+    }
+
     #! Returns an API path for the log, without the query and without the address of a member of a mailing list
     private static string getLogPath(string path) {
         return regex_subst(regex_subst(path, "\\?.*$", ""), "/members/(?!pages$).+$", "/members/<address>");
@@ -558,7 +567,7 @@ public class MailgunDataProviderBase inherits DataProvider::AbstractDataProvider
     private *list<hash<AllowedValueInfo>> getReferenceDomains() {
         list<hash<AllowedValueInfo>> rv = ();
         try {
-            hash<auto> response = doGet(ApiV3 + "/domains", {"limit": DefaultPageSize});
+            hash<auto> response = doGet(ApiV4 + "/domains", {"limit": DefaultPageSize});
             if (response.items) {
                 foreach hash<auto> domain in (response.items) {
                     string display_name = domain.name;
@@ -602,7 +611,7 @@ public class MailgunDataProviderBase inherits DataProvider::AbstractDataProvider
         return rv;
     }
 
-    #! Fetches pages from a skip/limit paginated Mailgun endpoint (e.g. /v3/domains, /v3/routes)
+    #! Fetches pages from a skip/limit paginated Mailgun endpoint (e.g. /v4/domains, /v3/routes)
     private list<hash<auto>> fetchAllPagesSkip(string path, *hash<auto> base_params,
             *hash<auto> where_cond, *hash<auto> search_options, *hash<string, AbstractDataField> record_type) {
         if (exists search_options.limit && search_options.limit == 0) {

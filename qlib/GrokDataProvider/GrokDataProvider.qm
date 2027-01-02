@@ -41,7 +41,7 @@ module GrokDataProvider {
     # the module registers process-wide functionality (data provider factories, types, apps or callbacks)
     # the module's own code starts the background thread that produces a streamed response
     domains = "PROCESS_CONTROL,THREAD_CONTROL";
-    version = "1.6";
+    version = "1.7";
     desc = "user module providing a data provider API for xAI Grok services";
     author = "Qore Technologies <info@qoretechnologies.com>";
     url = "https://qore.org";
@@ -318,8 +318,8 @@ GrokRestConnection rc = get_connection("grok");
 GrokDataProvider::GrokDataProvider prov(rc.getAsync());
 
 AbstractDataProvider stream = prov.getChildProvider("models").getChildProvider("grok-4.3").getChildProvider("stream");
-stream.registerObserver(myObserver);
-stream.observersReady();
+cast<DataProvider::Observable>(stream).registerObserver(myObserver);
+cast<DataProvider::DelayedObservable>(stream).observersReady();
 stream.doRequest({
     "input": "Stream a response about quantum computing",
 });
@@ -327,8 +327,10 @@ stream.doRequest({
 
     @section grokdataprovider_relnotes Release Notes
 
-    @subsection grokdataprovider_v1_6 GrokDataProvider v1.6
+    @subsection grokdataprovider_v1_7 GrokDataProvider v1.7
     - made \c usage optional on chat completion response types
+    - Deferred completion and response requests reject blank and dot IDs and encode IDs as one path segment.
+    - Simple chat omits the message name when none is supplied.
 
     @subsection grokdataprovider_v1_5 GrokDataProvider v1.5
     - the \c setLogger() method of the data providers gives the logger to their REST client, also to a

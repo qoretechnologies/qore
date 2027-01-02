@@ -86,7 +86,8 @@ public class SquarespaceDeleteProductVariantDataProvider inherits SquarespaceDat
     }
 
     private auto doRequestImpl(auto req, *hash<auto> request_options) {
-        doDelete(sprintf("v2/commerce/products/%s/variants/%s", req.product_id, req.variant_id));
+        doDelete(sprintf("v2/commerce/products/%s/variants/%s", productPathId(req.product_id),
+            productPathId(req.variant_id)));
         return {};
     }
 

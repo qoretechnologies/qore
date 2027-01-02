@@ -41,6 +41,8 @@ MODULES=(
     "qlib/QLS QLS"
     # base 2
     "qlib/FileLocationHandler FileLocationHandler"
+    "qlib/FtpLocationIo.qm FtpLocationIo"
+    "qlib/Qget.qm Qget"
     "qlib/Diff.qm Diff"
     "qlib/Logger.qm Logger"
     "qlib/Mime.qm Mime"
@@ -93,6 +95,7 @@ MODULES=(
     "qlib/Sqlite3SqlUtil.qm Sqlite3SqlUtil"
     "qlib/XdbcFirebirdSqlUtilBase.qm XdbcFirebirdSqlUtilBase"
     "qlib/WebSocketClient.qm WebSocketClient"
+    "qlib/DebugWebSocket.qm DebugWebSocket"
     "qlib/TableMapper.qm TableMapper"
     "qlib/DbDataProvider DbDataProvider"
     "qlib/FtpPoller.qm FtpPoller"

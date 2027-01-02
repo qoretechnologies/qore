@@ -63,6 +63,7 @@ class FtpClientMaxResponseBodySizeTest inherits QUnit::Test {
         }
 
         addTestCase("setter and getter", \setterTest());
+        addTestCase("limit of the maximum size", \limitTest());
         addTestCase("files", \fileTest());
         addTestCase("files with FTPS", \secureTest());
         addTestCase("data without an end", \endlessTest());
@@ -106,6 +107,50 @@ class FtpClientMaxResponseBodySizeTest inherits QUnit::Test {
         assertEq(MAXINT, ftp.getMaxResponseBodySize());
         ftp.setMaxResponseBodySize(0);
         assertEq(0, ftp.getMaxResponseBodySize(), "no limit again");
+    }
+
+    #! A client keeps the lowest limit that it was given, also for files and listings (qore#10305)
+    limitTest() {
+        writeFile("limited", strmul("x", 1000));
+        foreach string mode in (Modes) {
+            serv.setNoEpsv(mode == "PASV");
+            on_exit serv.setNoEpsv(False);
+            checkLimit(getClient(mode), mode);
+        }
+        # another client is not limited
+        assertEq(1000, getClient().getAsBinary(dir + DirSep + "limited").size());
+    }
+
+    private checkLimit(FtpClient ftp, string mode) {
+        string path = dir + DirSep + "limited";
+        assertEq(0, ftp.getMaxResponseBodySizeLimit(), "no limit by default");
+        foreach int size in (0, -1, MININT) {
+            assertThrows("FTP-OPTION-ERROR", "positive.*" + size, \ftp.limitMaxResponseBodySize(), size);
+        }
+        assertEq(0, ftp.getMaxResponseBodySizeLimit(), "not changed by a refused value");
+        assertEq(1000, ftp.getAsBinary(path).size());
+        foreach hash<auto> i in (
+            {"limit": 1000, "expected": 1000},
+            {"limit": MAXINT, "expected": 1000},
+            {"limit": 999, "expected": 999},
+        ) {
+            ftp.limitMaxResponseBodySize(i.limit);
+            foreach int size in (0, 1001, MAXINT) {
+                ftp.setMaxResponseBodySize(size);
+                string label = sprintf("%s: %y, %d", mode, i, size);
+                assertEq(i.expected, ftp.getMaxResponseBodySize(), label);
+                assertEq(i.expected, ftp.getMaxResponseBodySizeLimit(), label);
+                if (i.expected == 1000) {
+                    assertEq(1000, ftp.getAsBinary(path).size(), label);
+                } else {
+                    assertThrows("FTP-RESPONSE-BODY-TOO-LARGE", "999 bytes", \ftp.getAsBinary(), path, label);
+                }
+            }
+        }
+        ftp.setMaxResponseBodySize(500);
+        assertEq(500, ftp.getMaxResponseBodySize(), "a lower size");
+        ftp.limitMaxResponseBodySize(1);
+        assertThrows("FTP-RESPONSE-BODY-TOO-LARGE", "\\b1 byte", \ftp.list(), dir, mode);
     }
 
     #! Reads files with limits just below and above their size

@@ -608,6 +608,9 @@ int QoreDotEvalOperatorNode::parseInitIntern(QoreValue& val, QoreParseContext& p
                 mpath += "::";
                 mpath += mname;
                 parse_context.recordUserCode("calls user method", mpath.c_str(), "()");
+            } else {
+                // the arguments can be converted to a hashdecl that the type arguments of the class name
+                typed_hash_decl_private::parseRecordReceiverUserCode(typeInfo, parse_context);
             }
         } else if (!QoreTypeInfo::hasType(typeInfo) || QoreTypeInfo::parseAccepts(objectTypeInfo, typeInfo)) {
             parse_context.recordUserCode("calls method", mname, "()");
@@ -921,6 +924,15 @@ int QoreDotEvalOperatorNode::parseBindOrNothingNamedCall(QoreParseContext& parse
             : m->parseArgs(parse_context, func, nullptr)) && !err) {
         err = -1;
     }
+    if (!err && nqc && nqc->isSystem() && !strcmp(nqc->getName(), "ThreadPool") && !strcmp(mname, "submit")) {
+        if (const QoreParseListNode* submit_pargs = m->getParseArgs(); submit_pargs && submit_pargs->size() >= 1) {
+            qore_program_private::recordCallableThreadStart(parse_context.pgm, submit_pargs->get(0),
+                0, loc, "ThreadPool::submit");
+        } else if (const QoreListNode* submit_args = m->getArgs(); submit_args && submit_args->size() >= 1) {
+            qore_program_private::recordCallableThreadStart(parse_context.pgm, submit_args->retrieveEntry(0),
+                0, loc, "ThreadPool::submit");
+        }
+    }
     // a call resolved at run time by parameter name keeps the method of the receiver's static type, which
     // it is resolved on when the object is of that class (otherwise on the method of the class of the
     // object; see AbstractMethodCallNode::execNamed())
@@ -1041,6 +1053,15 @@ int QoreDotEvalOperatorNode::parseBindMethod(QoreParseContext& parse_context, co
     if ((call_args ? m->parseArgsFindVariant(parse_context, func, nullptr, *call_args)
             : m->parseArgs(parse_context, func, nullptr)) && !err) {
         err = -1;
+    }
+    if (!err && qc && qc->isSystem() && !strcmp(qc->getName(), "ThreadPool") && !strcmp(mname, "submit")) {
+        if (const QoreParseListNode* submit_pargs = m->getParseArgs(); submit_pargs && submit_pargs->size() >= 1) {
+            qore_program_private::recordCallableThreadStart(parse_context.pgm, submit_pargs->get(0),
+                0, loc, "ThreadPool::submit");
+        } else if (const QoreListNode* submit_args = m->getArgs(); submit_args && submit_args->size() >= 1) {
+            qore_program_private::recordCallableThreadStart(parse_context.pgm, submit_args->retrieveEntry(0),
+                0, loc, "ThreadPool::submit");
+        }
     }
     // a call of a method with abstract variants that the class of the method does not implement is resolved at run
     // time by name on the class of the object, as a call of an abstract method, unless it was resolved to a concrete

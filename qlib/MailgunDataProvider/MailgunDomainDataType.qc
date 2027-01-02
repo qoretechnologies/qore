@@ -106,6 +106,7 @@ public class MailgunDomainDataType inherits HashDataType {
     #! Creates the type
     constructor() {
         addQoreFields(Fields);
+        setDefaultOtherFieldType(AbstractDataProviderTypeMap."auto");
     }
 }
 

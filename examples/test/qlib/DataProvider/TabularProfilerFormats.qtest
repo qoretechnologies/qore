@@ -1,0 +1,191 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright 2026 Qore Technologies, s.r.o.
+# SPDX-License-Identifier: MIT
+
+%modern
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+
+%requires QUnit
+%requires DataProvider
+%requires CsvUtil
+
+%try-module ExcelDataProvider
+%define NoExcel
+%endtry
+
+%try-module OdsDataProvider
+%define NoOds
+%endtry
+
+%exec-class TabularProfilerFormatsTest
+
+#! Tests the header row that DataProvider::TabularProfiler finds in csv, xlsx and ods files (qore#10482)
+public class TabularProfilerFormatsTest inherits QUnit::Test {
+    private {
+        #! Sheets: the rows, and the expected header row and candidates
+        const Sheets = (
+            {"name": "a shift plan", "rows": (("Name", 1, 2, 3), ("Anna", "F", "S", "N"), ("Petr", "S", "S", "F")),
+                "header_row": 1, "candidates": (1, 2)},
+            {"name": "years over text", "rows": (("SKU", 2024, 2025, 2026), ("A-1", "open", "closed", "open"),
+                ("A-2", "closed", "open", "open")), "header_row": 1, "candidates": (1, 2)},
+            {"name": "two years over the names", "rows": (("Stock", 2025, 2026), ("SKU", "Name", "City"),
+                ("A-1", "Nut", "Brno")), "header_row": 2, "candidates": (2, 1)},
+            {"name": "years over numbers", "rows": (("SKU", 2024, 2025), ("A-1", 5, 6), ("A-2", 7, 8)),
+                "candidates": (1,)},
+            {"name": "date cells over text", "rows": (("Name", 2026-01-01, 2026-01-02, 2026-01-03),
+                ("Anna", "F", "S", "N"), ("Petr", "S", "N", "F")), "header_row": 1, "candidates": (1, 2)},
+            {"name": "date cells over numbers", "rows": (("SKU", 2026-01-01, 2026-02-01), ("A-1", 5, 6),
+                ("A-2", 7, 8)), "candidates": (1,)},
+            {"name": "an empty first cell", "rows": ((NOTHING, 1, 2, 3), ("Anna", "F", "S", "N"),
+                ("Petr", "S", "S", "F")), "header_row": 2, "candidates": (2, 1)},
+            {"name": "a title row", "rows": (("Plan 2026", NOTHING, NOTHING, NOTHING), ("Name:", 1, 2, 3),
+                ("Anna", "F", "S", "N"), ("Petr", "S", "N", "F")), "header_row": 2, "candidates": (2, 3)},
+            {"name": "column numbers over the names", "rows": ((1, 2, 3), ("SKU", "Name", "Qty"), ("A-1", "Nut", 5)),
+                "header_row": 2, "candidates": (2, 1)},
+            {"name": "no header row, a rising series", "rows": (("Alice", 1, 2, 3), ("Bob", 4, 5, 6)),
+                "candidates": (1,)},
+            {"name": "no header row, dates and amounts", "rows": (("Rent", 2026-01-05, 1200),
+                ("Power", 2026-01-06, 80))},
+            {"name": "a certain header row", "rows": (("Supplier:", "ACME", NOTHING), ("SKU", "Name", "Qty"),
+                ("A-1", "Nut", 5)), "header_row": 2},
+        );
+    }
+
+    constructor() : Test("TabularProfilerFormatsTest", "1.0") {
+        addTestCase("csv", \csv());
+        addTestCase("xlsx", \xlsx());
+        addTestCase("ods", \ods());
+        addTestCase("numbers as headers in csv files (qore#10487)", \csvNumbers());
+        addTestCase("numbers as headers in xlsx files (qore#10487)", \xlsxNumbers());
+        addTestCase("numbers as headers in ods files (qore#10487)", \odsNumbers());
+        set_return_value(main());
+    }
+
+    csv() {
+        check(new CsvProfileDataProvider(), \csvFile());
+    }
+
+    xlsx() {
+%ifdef NoExcel
+        testSkip("no ExcelDataProvider module");
+%else
+        check(new ExcelProfileDataProvider(), \xlsxFile());
+%endif
+    }
+
+    ods() {
+%ifdef NoOds
+        testSkip("no OdsDataProvider module");
+%else
+        check(new OdsProfileDataProvider(), \odsFile());
+%endif
+    }
+
+    csvNumbers() {
+        numbers(new CsvProfileDataProvider(), \csvFile());
+    }
+
+    xlsxNumbers() {
+%ifdef NoExcel
+        testSkip("no ExcelDataProvider module");
+%else
+        numbers(new ExcelProfileDataProvider(), \xlsxFile());
+%endif
+    }
+
+    odsNumbers() {
+%ifdef NoOds
+        testSkip("no OdsDataProvider module");
+%else
+        numbers(new OdsProfileDataProvider(), \odsFile());
+%endif
+    }
+
+    private static binary csvFile(list<auto> rows) {
+        return binary((map (foldl $1 + "," + $2, (map $1.typeCode() == NT_DATE ? $1.format("YYYY-MM-DD")
+            : $1.toString(), $1)), rows).join("\n") + "\n");
+    }
+
+%ifndef NoExcel
+    private static binary xlsxFile(list<auto> rows) {
+        return write(rows, new ExcelWriteDataProvider(getWriteOptions(rows)));
+    }
+%endif
+
+%ifndef NoOds
+    private static binary odsFile(list<auto> rows) {
+        return write(rows, new OdsWriteDataProvider(getWriteOptions(rows)));
+    }
+%endif
+
+    #! A number in a header cell is the name that the file shows; the types and the samples of the data stay
+    private numbers(AbstractDataProvider profiler, code<binary(list<auto>)> file) {
+        binary data = file((("SKU", 0, 2026, 2026.5, -3, "2027.0"), ("A-1", 1, 2.5, 7, "x", 4),
+            ("A-2", 2, 3, 8, "y", 5)));
+        auto sheet = profiler.doRequest({"data": data, "header_row": 1, "redact": False}).sheets[0];
+        assertEq(("SKU", "0", "2026", "2026.5", "-3", "2027.0"), (map $1.header, sheet.columns));
+        assertEq(("string", "int", "number", "int", "string", "int"), (map $1.type, sheet.columns));
+        assertEq((1.0, 2.5, 7.0), (map $1.toFloat(), sheet.samples[0][1..3]));
+        assertEq((), (select sheet.findings, $1.code == "duplicate_header"));
+        # with no header row, the numbers are data
+        sheet = profiler.doRequest({"data": data, "header_row": 0, "redact": False}).sheets[0];
+        assertEq((0.0, 2026.0, 2026.5, -3.0), (map $1.toFloat(), sheet.samples[0][1..4]));
+
+        # the number and its text are the same name
+        data = file((("SKU", 2026, "2026"), ("A-1", 1, 2)));
+        sheet = profiler.doRequest({"data": data, "header_row": 1}).sheets[0];
+        assertEq((3,), (map $1.col, (select sheet.findings, $1.code == "duplicate_header")));
+
+        # a year as the group name of a header of two rows
+        data = file(((NOTHING, 2026, NOTHING, 2027), ("SKU", "Plan", "Actual", "Plan"), ("A-1", 5, 6, 7),
+            ("A-2", 7, 8, 9)));
+        sheet = profiler.doRequest({"data": data}).sheets[0];
+        assertEq((1, 2), (sheet.header_rows.first, sheet.header_rows.last));
+        assertEq(("SKU", "2026 Plan", "Actual", "2027 Plan"), (map $1.header, sheet.columns));
+    }
+
+    private static list<string> getColumns(list<auto> rows) {
+        return map "c" + $1, xrange(rows[0].size());
+    }
+
+    private static hash<auto> getWriteOptions(list<auto> rows) {
+        return {"headers": getColumns(rows), "write_headers": False};
+    }
+
+    #! Writes the rows with their own types, without a header row
+    private static binary write(list<auto> rows, AbstractDataProvider writer) {
+        list<string> columns = getColumns(rows);
+        foreach list<auto> row in (rows) {
+            writer.createRecord(map {$1: row[$#]}, columns);
+        }
+        return writer.finishCreate().data;
+    }
+
+    private check(AbstractDataProvider profiler, code<binary(list<auto>)> file) {
+        foreach hash<auto> i in (Sheets) {
+            binary data = file(i.rows);
+            auto sheet = profiler.doRequest({"data": data}).sheets[0];
+            assertEq(i.header_row, sheet.header_row, i.name);
+            *hash<auto> found = (select sheet.findings, $1.code == "header_row_uncertain")[0];
+            assertEq(i.candidates, found.detail.rows, i.name);
+            assertEq(i.candidates[0], found.row, i.name);
+            assertEq(i.candidates ? i.candidates.size() : NOTHING, found.detail.count, i.name);
+            assertEq(!i.header_row, exists (select sheet.findings, $1.code == "no_header_row")[0], i.name);
+
+            # each answer: the rows under the given one are data, and with no header row all are
+            foreach int row in ((0,) + (i.candidates ?? ())) {
+                string what = sprintf("%s: header_row %d", i.name, row);
+                sheet = profiler.doRequest({"data": data, "header_row": row, "redact": False}).sheets[0];
+                assertEq(row ? row : NOTHING, sheet.header_row, what);
+                assertEq(i.rows.size() - row, sheet.samples.size(), what);
+                # a number is text in a csv file and a float in a workbook
+                auto first = sheet.samples[0][0] ?? "";
+                assertEq((i.rows[row][0] ?? "").toString(), first.typeCode() == NT_FLOAT ? first.toInt().toString() : first,
+                    what + ": the first record");
+                assertFalse(exists (select sheet.findings, $1.code == "header_row_uncertain")[0], what);
+            }
+        }
+    }
+}

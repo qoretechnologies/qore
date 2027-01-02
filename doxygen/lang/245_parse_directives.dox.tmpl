@@ -1423,7 +1423,7 @@ i+ =4;
     @code{.py}
 %enable-debug
 
-sub validate_input(int value, int max_value) {
+int sub validate_input(int value, int max_value) {
     @debug(printf("validate_input called with: %d\n", value));
     @debug {
         printf("Detailed debug info:\n");
@@ -2654,8 +2654,9 @@ string value = c("legacy");
 
     This option cannot be set while @ref modern "%modern" is in effect, and @ref modern "%modern" cannot be set while it is in effect, unless the application set it as a default for legacy code, which a @ref modern "%modern" directive resets (see @ref modern_option_consistency).
 
-    @par Example:
+    @par Example in a <tt>.q</tt> file:
     @code{.py}
+%allow-bare-refs
 %no-string-index-char
 
 *string s = "abc"[1];  # "b"
@@ -3140,7 +3141,7 @@ if (str)
     For example:\n
     @code{.py}
 %push-parse-options
-%new-style
+%allow-bare-refs
     @endcode
 
     This is a legacy directive for legacy code: it cannot be used while @ref modern "%modern" is in effect, which
@@ -3475,7 +3476,6 @@ int sub get() {
     A comparison operator (one of <tt>\<, \<=, =, \>=, or \></tt>) and version information can be optionally given after the module name; version numbers are compared as with @ref requires "%requires".  A child that is installed with a non-matching version is reported as a failed child, not as an absent one.\n\n
     For example:\n
     @code{.py}
-%modern
 %try-child-module SalesforcePubSubDataProvider
 
 module SalesforceRestDataProvider {
@@ -3518,7 +3518,6 @@ module SalesforceRestDataProvider {
     A comparison operator (one of <tt>\<, \<=, =, \>=, or \></tt>) and version information can be optionally given after the module name as well. Version numbers are compared via integer comparisons of each element, where elements are separated by a \c ".". If one of the versions does not have as many elements as another, the missing elements are assumed to be \c "0" (i.e. version \c "1.0" compared with version \c "1.0.1" will be extended to \c "1.0.0").  Version errors are handled in the same was as any other module loading error.\n\n
     For example:\n
     @code{.py}
-%new-style
 %try-module (ex) some_module > 2.0
 %define DontHaveSomeModule
     printf("error loading module %y: %s: %s\n", ex.arg, ex.err, ex.desc);
@@ -3533,7 +3532,6 @@ module SalesforceRestDataProvider {
     The @ref variable_declarations "variable declaration" in parentheses is optional; use the variant without the exception variable in code where parse option @ref Qore::PO_NO_TOP_LEVEL_STATEMENTS "PO_NO_TOP_LEVEL_STATEMENTS" is set, for example.  In this case, for example, other parse options can be set before the @ref endtry "%endtry" directive.\n\n
     Here is an example without a @ref variable_declarations "variable declaration" in parentheses:\n
     @code{.py}
-%new-style
 %try-module some_module > 2.0
 %define DontHaveSomeModule
 %endtry
@@ -3572,7 +3570,6 @@ module SalesforceRestDataProvider {
     code that requires the importing module.\n\n
     For example:\n
     @code{.py}
-%new-style
 %try-reexport-module (ex) some_module > 2.0
 %define DontHaveSomeModule
     printf("error loading module %y: %s: %s\n", ex.arg, ex.err, ex.desc);
@@ -3587,7 +3584,6 @@ module SalesforceRestDataProvider {
     The @ref variable_declarations "variable declaration" in parentheses is optional; use the variant without the exception variable in code where parse option @ref Qore::PO_NO_TOP_LEVEL_STATEMENTS "PO_NO_TOP_LEVEL_STATEMENTS" is set, for example.  In this case, for example, other parse options can be set before the @ref endtry "%endtry" directive.\n\n
     Here is an example without a @ref variable_declarations "variable declaration" in parentheses:\n
     @code{.py}
-%new-style
 %try-reexport-module some_module > 2.0
 %define DontHaveSomeModule
 %endtry

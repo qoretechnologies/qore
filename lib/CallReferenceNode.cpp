@@ -3433,7 +3433,7 @@ int UnresolvedCallReferenceNode::parseInit(QoreValue& val, QoreParseContext& par
                 // a reference to a method of the object needs an object (qore#8987)
                 QoreParseObjectUseRecorder::parseUse();
                 val = new ParseSelfMethodReferenceNode(loc, m);
-                delete this;
+                deref();
                 return err;
             }
         }
@@ -3452,7 +3452,7 @@ int UnresolvedCallReferenceNode::parseInit(QoreValue& val, QoreParseContext& par
             // a reference allows the call that naming the method would
             int err = check_call_reference_domain(loc, parse_context, m);
             val = new LocalStaticMethodCallReferenceNode(loc, m);
-            delete this;
+            deref();
             return err;
         }
     }

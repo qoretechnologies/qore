@@ -25,12 +25,12 @@
 %requires qore >= 3.0
 
 %requires Hl7v2Util
-%requires(reexport) ConnectionProvider >= 3.10
+%requires(reexport) ConnectionProvider >= 3.43
 
 %modern
 
 module MllpUtil {
-    version = "1.4.1";
+    version = "1.5";
     desc = "user module for sending and receiving MLLP-framed HL7 v2 messages";
     author = "Qore Technologies, s.r.o.";
     url = "https://qore.org";
@@ -130,6 +130,14 @@ listener.start(*string sub (string msg) {
     @since 2.0
 
     @par Release Notes
+
+    @par MllpUtil 1.5
+    - a connection keeps the references to environment variables in the locations of its certificate and CA files and
+      replaces them when a file is read, not when the connection is created; sandboxed code that the connection is lent
+      to can use such a location only with the host's permission (see
+      @ref util_env_subst_grants "the permission")
+    - the clients of an \c mllp connection have at most the \c max_frame_size limit that the connection's creator gave
+      (<a href="https://github.com/qoretechnologies/qore/issues/10305">issue 10305</a>)
 
     @par MllpUtil 1.4
     - the threads of a @ref MllpUtil::MllpListener "MllpListener" give up the listener before they report their end, so

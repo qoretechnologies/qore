@@ -70,8 +70,9 @@ public class FileCreateDataProvider inherits FileDataProviderBase {
     private auto doRequestImpl(auto req, *hash<auto> request_options) {
         # the paths are the caller's input (qore#7806)
         checkCallerFileAccess();
+        string given = req.path;
         if (isConfined()) {
-            checkPath(\req.path);
+            checkPath(\req.path, new FileProviderKey());
         }
         checkReadOnly("create");
 
@@ -80,10 +81,10 @@ public class FileCreateDataProvider inherits FileDataProviderBase {
         bool exclusive = req.exclusive ?? False;
         runConfined(sub () {
             FileCreateDataProvider::createFile(req.path, req."data", req.mode, exclusive);
-        });
+        }, given);
         return {
             # relative to the root directory for code restricted from external information (qore#7954)
-            "path": getResponsePath(req.path),
+            "path": getResponsePath(req.path, given),
         };
     }
 
@@ -112,7 +113,7 @@ public class FileCreateDataProvider inherits FileDataProviderBase {
             create_file_no_replace(path, sub (File nf) { nf.write(data); }, mode);
         } catch (hash<ExceptionInfo> ex) {
             if (ex.err == "PATH-EXISTS-ERROR") {
-                throw "PATH-EXISTS-ERROR", sprintf("file %y already exists", path);
+                throw "PATH-EXISTS-ERROR", sprintf("file %y already exists", path), Err::EEXIST;
             }
             rethrow;
         }

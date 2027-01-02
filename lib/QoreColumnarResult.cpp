@@ -15,6 +15,7 @@
 #include "qore/intern/QoreAsciiCompatStringHelper.h"
 #include "qore/intern/QoreBufferNodePrivate.h"
 #include "qore/intern/QoreColumnarResultPrivate.h"
+#include "qore/intern/QoreSandboxMemory.h"
 
 #include <algorithm>
 #include <cctype>
@@ -616,6 +617,10 @@ static QoreValue columnar_make_column_value(const QoreListNode* source, const Co
     if (shape.column_type == QoreColumnarColumnType::Date && shape.buffer_type == QoreBufferElementType::Int64
             && (shape.kind == QoreColumnarTypeKind::Date || shape.kind == QoreColumnarTypeKind::Timestamp
                 || shape.kind == QoreColumnarTypeKind::Duration)) {
+        if (qore_buffer_node_private::checkSize(QoreBufferElementType::Int64, shape.nullable,
+                source ? source->size() : 0, xsink)) {
+            return QoreValue();
+        }
         ReferenceHolder<QoreBufferNode> rv(new QoreBufferNode(QoreBufferElementType::Int64, shape.nullable,
             source ? source->size() : 0), xsink);
         if (!source) {
@@ -664,6 +669,9 @@ static QoreValue columnar_make_column_value(const QoreListNode* source, const Co
             // number/float values, so coerce each non-null element to int while building the
             // dense int64 buffer to match the scalar/row fetch paths; a value given by a script must
             // be an int, float, number or numeric string (columnar_check_script_int_value())
+            if (qore_buffer_node_private::checkSize(shape.buffer_type, shape.nullable, source->size(), xsink)) {
+                return QoreValue();
+            }
             ReferenceHolder<QoreBufferNode> rv(new QoreBufferNode(shape.buffer_type, shape.nullable,
                 source->size()), xsink);
             ConstListIterator i(source);
@@ -937,6 +945,10 @@ static QoreValue columnar_filter_value(QoreValue value, QoreValue mask, size_t s
             return *xsink ? QoreValue() : rv.release();
         }
 
+        if (qore_buffer_node_private::checkSize(source->getElementType(), source->hasNullableElements(), selected,
+                xsink)) {
+            return QoreValue();
+        }
         // carry the source buffer's decimal precision and scale (ignored for other element types)
         ReferenceHolder<QoreBufferNode> rv(new QoreBufferNode(source->getElementType(),
             source->hasNullableElements(), selected, source->getDecimalPrecision(), source->getDecimalScale()),
@@ -1045,6 +1057,10 @@ static QoreValue columnar_take_value(QoreValue value, const std::vector<size_t>&
             return *xsink ? QoreValue() : rv.release();
         }
 
+        if (qore_buffer_node_private::checkSize(source->getElementType(), source->hasNullableElements(),
+                indices.size(), xsink)) {
+            return QoreValue();
+        }
         // carry the source buffer's decimal precision and scale (ignored for other element types)
         ReferenceHolder<QoreBufferNode> rv(new QoreBufferNode(source->getElementType(),
             source->hasNullableElements(), indices.size(), source->getDecimalPrecision(),
@@ -2453,6 +2469,12 @@ static QoreBufferElementType columnar_required_buffer_type(const QoreHashNode* h
 struct ColumnarSerializedBufferOwner {
     std::vector<uint8_t> data;
     std::vector<uint8_t> validity;
+    //! what the copies are charged to
+    QoreSandboxChargeRecord sb;
+
+    ~ColumnarSerializedBufferOwner() {
+        sb.release();
+    }
 };
 
 static int columnar_copy_binary(const BinaryNode* bin, std::vector<uint8_t>& out) {
@@ -2546,6 +2568,11 @@ static QoreValue columnar_deserialize_raw_buffer(const QoreHashNode* h, Exceptio
     }
 
     std::shared_ptr<ColumnarSerializedBufferOwner> owner = std::make_shared<ColumnarSerializedBufferOwner>();
+    size_t copy_size = data_bin->size() + (validity_bin ? validity_bin->size() : 0);
+    if (qore_sb_check_alloc(copy_size, xsink, "buffer allocation")) {
+        return QoreValue();
+    }
+    owner->sb.sync(copy_size);
     columnar_copy_binary(data_bin, owner->data);
     const uint8_t* validity = nullptr;
     int64 null_count = 0;
@@ -5658,6 +5685,9 @@ QoreValue QoreColumnarResult::combineMasks(QoreValue lhs, QoreValue rhs, const c
         return QoreValue();
     }
 
+    if (qore_buffer_node_private::checkSize(QoreBufferElementType::Bool, false, lhs_size, xsink)) {
+        return QoreValue();
+    }
     ReferenceHolder<QoreBufferNode> rv(new QoreBufferNode(QoreBufferElementType::Bool, false, lhs_size), xsink);
     for (size_t i = 0; i < lhs_size; ++i) {
         if (i && !(i % 100) && qore_check_cancel(xsink, "combining columnar row masks")) {
@@ -5683,6 +5713,9 @@ QoreValue QoreColumnarResult::invertMask(QoreValue mask, ExceptionSink* xsink) {
         return QoreValue();
     }
 
+    if (qore_buffer_node_private::checkSize(QoreBufferElementType::Bool, false, mask_size, xsink)) {
+        return QoreValue();
+    }
     ReferenceHolder<QoreBufferNode> rv(new QoreBufferNode(QoreBufferElementType::Bool, false, mask_size), xsink);
     for (size_t i = 0; i < mask_size; ++i) {
         if (i && !(i % 100) && qore_check_cancel(xsink, "inverting columnar row mask")) {
@@ -5704,6 +5737,9 @@ QoreValue QoreColumnarResult::nullMask(const char* name, bool invert, ExceptionS
         return QoreValue();
     }
 
+    if (qore_buffer_node_private::checkSize(QoreBufferElementType::Bool, false, row_count, xsink)) {
+        return QoreValue();
+    }
     ReferenceHolder<QoreBufferNode> rv(new QoreBufferNode(QoreBufferElementType::Bool, false, row_count), xsink);
     for (size_t i = 0; i < row_count; ++i) {
         if (i && !(i % 100) && qore_check_cancel(xsink, "building columnar null mask")) {
@@ -5732,6 +5768,9 @@ QoreValue QoreColumnarResult::stringPredicateMask(const char* name, const char* 
         return QoreValue();
     }
 
+    if (qore_buffer_node_private::checkSize(QoreBufferElementType::Bool, false, row_count, xsink)) {
+        return QoreValue();
+    }
     ReferenceHolder<QoreBufferNode> rv(new QoreBufferNode(QoreBufferElementType::Bool, false, row_count), xsink);
     for (size_t i = 0; i < row_count; ++i) {
         if (i && !(i % 100) && qore_check_cancel(xsink, "building columnar string predicate mask")) {

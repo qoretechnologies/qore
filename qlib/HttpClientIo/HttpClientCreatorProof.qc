@@ -989,7 +989,17 @@ public final class HttpClientCreatorProof {
         if (!file.val() && !path.val()) {
             return True;
         }
-        return ca_locations && (file ?? "") == (ca_file ?? "") && (path ?? "") == (ca_path ?? "");
+        return ca_locations && HttpClientCreatorProof::isLocation(file, ca_file)
+            && HttpClientCreatorProof::isLocation(path, ca_path);
+    }
+
+    #! Returns True if a CA certificate location is the one that the proof is bound to
+    /** The proof is bound to the location as it was written; a client of code that gets environment variables has it
+        with the values of its references
+    */
+    private:internal static bool isLocation(*string location, *string bound) {
+        return (location ?? "") == (bound ?? "")
+            || (location_has_reference(bound) && env_vars_allowed() && location == substitute_env_vars(bound));
     }
 
     #! Grants this proof to the next client created in this thread, while the returned object exists

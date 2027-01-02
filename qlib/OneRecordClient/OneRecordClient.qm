@@ -29,15 +29,15 @@
 %requires Util >= 3.13
 %requires Logger
 %requires JsonLd
-%requires HttpClientIo >= 1.20
+%requires HttpClientIo >= 1.57
 %requires HttpUtil >= 1.3
-%requires RestClient >= 2.58
-%requires(reexport) ConnectionProvider >= 3.2
+%requires RestClient >= 2.61
+%requires(reexport) ConnectionProvider >= 3.42
 
 %modern
 
 module OneRecordClient {
-    version = "1.10";
+    version = "1.12";
     desc = "IATA ONE Record client module for air cargo data sharing via REST/JSON-LD";
     author = "David Nichols <david@qore.org>";
     url = "http://qore.org";
@@ -219,6 +219,21 @@ module OneRecordClient {
     @endcode
 
     @section onerecordclientrelnotes OneRecordClient Release Notes
+
+    @subsection onerecordclientv1_12 OneRecordClient v1.12
+    - added @ref OneRecordClient::OneRecordClient::limitMaxResponseBodySize()
+      "OneRecordClient::limitMaxResponseBodySize()" and
+      @ref OneRecordClient::OneRecordClient::getMaxResponseBodySizeLimit()
+      "OneRecordClient::getMaxResponseBodySizeLimit()"
+      (<a href="https://github.com/qoretechnologies/qore/issues/10305">issue 10305</a>)
+
+    @subsection onerecordclientv1_11 OneRecordClient v1.11
+    - removed the redundant refused-copy check from the destructor now that a failed \c copy() no longer invokes the
+      destructor (<a href="https://github.com/qoretechnologies/qore/issues/10009">issue 10009</a>)
+    - a connection keeps the references to environment variables in the locations of its certificate and CA files and
+      replaces them when a file is read, not when the connection is created; sandboxed code that the connection is lent
+      to can use such a location only with the host's permission (see
+      @ref util_env_subst_grants "the permission")
 
     @subsection onerecordclientv1_10 OneRecordClient v1.10
     - a token response with a blank \c access_token raises \c ONE-RECORD-AUTH-ERROR, as one with an empty token does

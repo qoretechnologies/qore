@@ -29,17 +29,17 @@ extern const TypedHashDecl* hashdeclTokenizerModelInputBatch;
 
     @par Example:
     @code{.py}
-    %requires json
-    %requires tokenizer
+%requires json
+%requires tokenizer
 
-    hash<auto> config = parse_json(ReadOnlyFile::readTextFile("tokenizer.json"));
-    Tokenizer::HFTokenizer tok(config);
+hash<auto> config = parse_json(ReadOnlyFile::readTextFile("tokenizer.json"));
+Tokenizer::HFTokenizer tok(config);
 
-    hash<auto> enc = tok.encode("Hello, world!");
-    printf("Token IDs: %y\n", enc.input_ids);
+hash<auto> enc = tok.encode("Hello, world!");
+printf("Token IDs: %y\n", enc.input_ids);
 
-    string text = tok.decode(enc.input_ids);
-    printf("Decoded: %s\n", text);
+string text = tok.decode(enc.input_ids);
+printf("Decoded: %s\n", text);
     @endcode
 
     @since tokenizer 1.0
@@ -57,6 +57,8 @@ qclass HFTokenizer [arg=QoreHFTokenizer* tok; ns=Qore::Tokenizer; flags=final,no
     @throw TOKENIZER-NORMALIZER-ERROR the configuration of the normalizer is invalid
     @throw TOKENIZER-POSTPROCESSOR-ERROR the configuration of the post-processor is invalid
     @throw TOKENIZER-DECODER-ERROR the configuration of the decoder is invalid
+    @throw SANDBOX-ACCESS-ERROR a \c Split pre-tokenizer or a \c Replace normalizer or decoder has a regular expression,
+    and the caller is governed by a sandbox that does not allow uncontrolled APIs; see @ref tokenizer_sandbox
     @throw STACK-LIMIT-EXCEEDED the thread's stack would be exhausted by the nesting of \c Sequence components
     @throw INVALID-ENCODING the content of an added token, or a string or token key of the configuration of the model,
     normalizer, pre-tokenizer, post-processor or decoder, is not valid in its encoding (ex:

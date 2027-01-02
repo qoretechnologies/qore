@@ -962,25 +962,48 @@ interrupt, as with `qore_check_cancel()`.  An exit block of trusted code has the
 
 Conversions that copy a value (`copy_strip_complex_types()`, `auto_cast()` and others) use `QoreSharedCopies`: after
 100000 copied elements, a container that is in the value more than once is copied once, and the copy is shared as the
-source is.  A loop that copies the elements of a container one by one uses one table for all of them.  These copies have
-no exception sink and no check: their time is that of the size of the value.
+source is. A loop that copies the elements of a container one by one uses one table for all of them. These copies have
+no exception sink and no check: their time is that of the size of the value. The loops around them check before each
+list or hash that they copy: the conversion of a container to an element type (`"type conversion"`,
+`QorePlainElementCopies`), the conversion of the elements of an operand that holds an iterator
+(`QoreBindRetry::convertOperand()` and `qore_object_private::mergeConvertIterators()`), and the merge of a hash or an
+object with a hash without a type (`"hash merge"`, `qore_hash_private::swapMergedValue()`). `QoreHashNode::merge()`,
+for C++ callers, does not check.
+
+`+=` and `splice` with 100 or more elements are cancellation points, so an `on_exit` block that collects a long list
+while a limit or a cancellation is pending can end with a part of it.
 
 A match of a value with a type (the choice of a variant for a call, `instanceof` and `cast` with a soft list) has no
 exception sink either, and an answer at the limit would be a wrong answer.  `QoreElementMatches` remembers the result
-for each container and element type after 1000 containers, so a container that is in the value more than once is matched
+for each container and element type after 10000 entries, so a container that is in the value more than once is matched
 once with each type.
 
 The look for an iterator in a value that is stored (`QoreTypeInfo::storeReadsIterator()`) runs with the lock of the
-target held and has no exception sink.  It remembers each container with the type that it is stored with, likewise after
-1000 containers, for this one look.  The faster look before it (`storeMayReadIterator()`) gives up after 1000000
-entries inside the value and leaves the answer to it.
+target held and has no exception sink. `QoreStoreContainers` remembers each container with the type that it is stored
+with, likewise after 10000 entries. An operation that stores several values, such as `+=` or `splice` with a list, uses
+one such object for all of them until it finds an iterator. The faster look before it (`storeMayReadIterator()`) gives
+up after 1000000 entries inside the value and leaves the answer to it.
+
+A text or a binary value that is split at a separator (`split_intern()`, `split_with_quote()`, `"split"`) is checked
+after every 4096 fields, and in a quoted field after every 4096 quotes (`SplitLimit`). A caller without an exception
+sink gets all fields without a check.
+
+**The text of a value** (`getAsString()` of a list, hash or object, and the arguments of `sprintf()` and the like) can
+be much larger than the value, as the same long string can be in it many times.  `QoreTextWork` makes the check by the
+bytes that were added before each element.  The text is charged to the sandbox as it grows, so the check finds the
+memory limit as well as the time limit.  `make_cbor()` does the same: it writes into the binary value that it returns.
+A check that the bytes cause counts as 4096 parts, however large the element was, so host code that goes on past a limit
+is stopped after about 25 more such checks.  In a list, hash or object and in `make_cbor()`, no check follows the last
+element: the text can be over the limit by one string that exists already.  `sprintf()` makes a check after each
+argument, but the finished text of an argument such as `%y` is copied before it: the memory can be over the limit by one
+more copy of that text.
 
 A search for a sequence in a text (`qore_string_private::memmem_aligned()`) looks for the first byte
 with `memchr(3)`, compares the first two places that have it, as the setup of `memmem(3)` costs more than the pieces of
 a text that is split, and calls `memmem(3)` after them.
 
 **Regular expressions.**  A match in a call that a sandbox governs (`qore_sandbox_governs_call()`) goes through
-`QoreRegexBase::matchLimited()`; any other match is unchanged.  PCRE2 can be stopped only by a callout, and callouts
+`QoreRegexBase::matchLimited()`; for any other match see below.  PCRE2 can be stopped only by a callout, and callouts
 before each item make a match several times slower, so there are two steps:
 
 1. the pattern is compiled with one callout at its start, which PCRE2 calls before each attempt, and the check is made
@@ -990,12 +1013,63 @@ before each item make a match several times slower, so there are two steps:
 2. a match that reaches the lowered limit is made again, from the attempt that reached it, with code compiled with
    `PCRE2_AUTO_CALLOUT`, whose callout before each item makes the check.
 
+The callouts of both steps also look for a cancellation of the thread (`qore_check_work_cancel()`).  A match is no
+cancellation point: cleanup code uses regular expressions on a cancelled thread, so an ordinary match must complete
+there.  From the first callout that finds a request of `cancel_thread()` or of a cancellation scope the work is counted,
+in the unit of the walk limits (one part for the callout and one for every 100 bytes of the rest of the subject), and
+`THREAD-CANCELLED` is raised only after `QORE_WORK_PAST_CANCEL` (10000000) parts.  That is more than the attempts of a
+pattern with a few items at all start offsets of a subject of 10000 bytes take, also without the PCRE2 JIT.  The count
+begins again with each match.  The check is that of `qore_check_cancel()` without the limits of the sandbox, so a
+deferred request is not raised.
+
 The results are those of an unlimited match.  A pattern with `\G` or a backtracking verb goes to the second step
 directly, as its result can depend on where the search starts.  A pattern that is too large to be compiled with a callout
 before each item (a list of about 900 words) runs with the code of the first step instead, with a match limit that a list
 of words does not reach: PCRE2's own one, and less for a long subject, but at least 100000 steps.  An attempt that needs
 more ends with `REGEX-ERROR`.  The code of both steps is compiled when it is first needed, and kept with
 the pattern.
+
+A match that no sandbox governs (`qore_regex_host_match()`) can be cancelled as well, but an ordinary one must not cost
+more.  The match context of each thread has a match limit of 2000 steps instead of PCRE2's 10000000, which is set
+once.  Only a match that reaches it, and one whose subject has 64 KiB or more left, goes to
+`QoreRegexBase::matchLong()`:
+
+- the pattern, compiled with `PCRE2_USE_OFFSET_LIMIT`, is matched at a window of start offsets, then the thread looks
+  for a cancellation, and so on.  The first window has 256 start offsets; the next one is larger while a window takes
+  less than 10 ms, or no more time than it takes to read the rest of the subject, and smaller if it took more than
+  50 ms;
+- when an attempt reaches the limit, the window is made again with a limit of 400000 steps, then with fewer start
+  offsets, until the attempt is found.  It is made with a callout before each item and with PCRE2's own limit, whose
+  error is still `REGEX-ERROR`.  A pattern that is too large for these callouts is matched without them there.
+  From then on, a start offset counts one part for every 10 bytes of the rest of the subject instead of 100, as such
+  attempts take far longer than reading it.
+
+The matches of a global match on a large subject are mostly found in the first window.  It is tried before everything
+else, without a look at the clock or at the pattern, once that is known to have JIT code and to be fit for windows
+(`LimitedCodes::use_windows`).
+
+There is no callout at the start of the pattern here: with one, PCRE2's JIT reads a run of characters with which the
+pattern begins again at each start offset, so that a search for `[a-z]+://[^/@]+@` in 800 KB of letters takes more than
+half a minute instead of less than a millisecond.  For the same reason, a match on a large subject first looks for a
+character that each match needs (`qore_pcre2_last_start()`), in sandboxed code as well: there is no match without it.
+
+PCRE2's interpreter, which runs a pattern without JIT code (without the JIT, in the check step of a poll pipeline, or
+with a lookbehind assertion of variable length), does not have this disadvantage, but it looks for the next start up to
+the end of the subject, not only in the window.  Such a pattern is matched at once with a callout at its start, which
+also tells which attempt reached the limit: from there on, the code with a callout before each item tries 1 start
+offset, then 2, 4 and so on, each time that this happens, and the match goes on after them.  So the number of matches
+grows only with the logarithm of the number of such attempts: each match of binary data reads the rest of the subject
+once, as PCRE2 looks for what is not valid UTF-8.  From the first attempt that needs more than 2000 steps on, the
+callout counts one part for every 10 bytes here as well.
+
+A pattern with `\G`, `(*NOTEMPTY_ATSTART)` or a backtracking verb cannot be matched in windows, as its result can depend
+on where the search starts.  It is matched at once, with a callout at the start of the pattern (behind settings such as
+`(*CRLF)`), which is rare enough for the disadvantage above, and with the last occurrence of the character that each
+match needs as the limit of the start offsets: PCRE2 itself looks for it only in the last 5000000 bytes.  A window does
+not end between CR and LF, so that PCRE2 decides by the newline setting whether a match can start there.  A pattern that
+is anchored has one attempt.  Both have a check after 400000 steps, or after fewer on a subject of more than 50000
+bytes, where each step can read the rest of it: after 20000 steps for 1000000 bytes.  A caller without an exception sink
+has no check.
 
 **Compression** gives the libraries at most 1 MiB at a time (64 KiB for Brotli, whose highest quality is the slowest),
 with a cancellation point between the steps, but not before the first one.

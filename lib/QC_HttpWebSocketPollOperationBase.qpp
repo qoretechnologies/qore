@@ -45,6 +45,7 @@
 #include "qore/intern/SocketPollEventsOps.h"
 #include "qore/intern/QorePollOperationValues.h"
 #include "qore/intern/QoreQueueIntern.h"
+#include "qore/intern/QoreSandboxMemory.h"
 
 #include <typeinfo>
 #include <utility>
@@ -1121,7 +1122,7 @@ QoreValue HttpWebSocketPollOperationPriv::getReceivedFrame(ExceptionSink* xsink)
             wakeIoThread(xsink);
         }
     }
-    return val;
+    return qore_sb_adopted(val);
 }
 
 void HttpWebSocketPollOperationPriv::queueSendRawFrame(const BinaryNode* data, ExceptionSink* xsink) {
@@ -1485,6 +1486,15 @@ void HttpWebSocketPollOperationPriv::cleanup(ExceptionSink* xsink) {
     - Completion context for HttpConnectionPollOperationBase
     - Channel integration for the WebSocket handler
 
+    @par Example:
+    @code{.py}
+Socket sock();
+HttpWebSocketPollOperationBase op(sock);
+op.setHeartbeat(30000);
+op.setIdleTimeout(60000);
+printf("goal=%s state=%s closed=%y\n", op.getGoal(), op.getState(), op.isClosed());
+    @endcode
+
     @since %Qore 3.0
 */
 qclass HttpWebSocketPollOperationBase [
@@ -1601,6 +1611,20 @@ hash<auto> HttpWebSocketPollOperationBase::getOutput() [flags=RET_VALUE_ONLY] {
 /** The text is encoded as a WebSocket TEXT frame and queued for sending.
     Thread-safe: can be called from any thread.
 
+    @par Example:
+    @code{.py}
+Socket sock();
+HttpWebSocketPollOperationBase op(sock);
+op.sendText("hello");
+op.sendBinary(<010203>);
+while (op.hasReceivedFrames()) {
+    *hash<auto> frame = op.getReceivedFrame();
+    if (frame) {
+        printf("frame=%Y\n", frame);
+    }
+}
+    @endcode
+
     @param text the text to send; a string in another encoding is converted to UTF-8, as a WebSocket text message is
     UTF-8 (RFC 6455 section 5.6; qore#6775)
     @throw WEBSOCKET-CLOSING-ERROR the close handshake has started (the server's close frame was queued, or the
@@ -1651,6 +1675,15 @@ nothing HttpWebSocketPollOperationBase::sendPing(*binary payload) [flags=NAMED_A
     handshake, @ref getCloseCode() and @ref getCloseReason() return the code and reason of the client's CLOSE frame
     (RFC 6455 sections 7.1.5 and 7.1.6).  A call made after the server's CLOSE frame was queued has no effect: an
     endpoint sends one CLOSE frame.  A call made after the client's CLOSE frame arrived sends the answer to it.
+
+    @par Example:
+    @code{.py}
+Socket sock();
+HttpWebSocketPollOperationBase op(sock);
+op.setCloseTimeout(5s);
+op.sendClose(1000, "done");
+printf("close_code=%d close_reason=%y\n", op.getCloseCode(), op.getCloseReason());
+    @endcode
 
     @param code the close code (default 1000 = normal closure); 1005 and 1006 are never sent in a CLOSE frame (RFC
     6455 section 7.4.1): with one of them, the frame has no status code and no reason

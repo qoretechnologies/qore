@@ -76,8 +76,8 @@ class ForkLeafLocksTest inherits QUnit::Test {
             "sandbox_binary_charges", "sandbox_enclosing_cancel_callbacks", "sandbox_enforcement_level",
             "sandbox_serials", "sandbox_slot_waiters", "sandbox_untrusted_creators", "scan_done_wait",
             "scan_wait_notify", "scan_waits", "ssl_trust_stores", "thread_cleanup_list", "thread_local_vars",
-            "thread_pool_wait_graph", "tpd_live_count", "u_tld_seq", "url_parse_warnings", "utc_offset_zones",
-            "vouched_objects", "watchdog"
+            "thread_pool_wait_graph", "tpd_live_count", "type_accounts", "u_tld_seq", "url_parse_warnings",
+            "utc_offset_zones", "vouched_objects", "watchdog"
         );
 
         #! the source of the generic declaration whose caches the child uses
@@ -213,26 +213,29 @@ class ForkLeafLocksTest inherits QUnit::Test {
     testPollOperations() {
         # the start, the wake and the deletion of a poll operation take the lock of its stripe; a child made while a
         # thread of the parent held one waited forever for it (qore#10143): each connection of the child has operations
-        # of its own, so that they are spread over the stripes
-        forkWhileHeld("poll_op_stripes", int sub () {
-            Socket listener();
-            listener.bind("127.0.0.1:0");
-            listener.listen();
-            string address = "127.0.0.1:" + listener.getSocketInfo().port;
-            for (int i = 0; i < 20; ++i) {
-                Socket client();
-                client.connect(address, 30s);
-                *Socket server = listener.accept(30s);
-                if (!server) {
-                    return 2;
-                }
-                client.send("x");
-                if (server.recv(1, 30s) != "x") {
-                    return 3;
-                }
+        # of its own, so that they are spread over the stripes; the data received are given with the lock of the outputs
+        map forkWhileHeld($1, \ForkLeafLocksTest::connectInChild()), ("poll_op_stripes", "poll_output");
+    }
+
+    #! makes connections and sends data over them; returns 0 if all data arrived
+    static int connectInChild() {
+        Socket listener();
+        listener.bind("127.0.0.1:0");
+        listener.listen();
+        string address = "127.0.0.1:" + listener.getSocketInfo().port;
+        for (int i = 0; i < 20; ++i) {
+            Socket client();
+            client.connect(address, 30s);
+            *Socket server = listener.accept(30s);
+            if (!server) {
+                return 2;
             }
-            return 0;
-        });
+            client.send("x");
+            if (server.recv(1, 30s) != "x") {
+                return 3;
+            }
+        }
+        return 0;
     }
 
     testThreadStartHold() {

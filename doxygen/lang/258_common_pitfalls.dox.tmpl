@@ -25,6 +25,8 @@
 
     |!What you see|!Cause|!Read
     |<tt>RUNTIME-TYPE-ERROR: &lt;lvalue&gt; expects type 'int', but got no value instead</tt>|a declared variable was read before being assigned; a declaration does not initialize|@ref declaration_vs_initialization
+    |<tt>PSEUDO-METHOD-DOES-NOT-EXIST: no pseudo method &lt;nothing&gt;::push() has been defined</tt>|the variable has no value: it was declared but never assigned (<tt>Queue q;</tt> creates no object), or it is a top-level variable without @ref our "our" that is used in another thread|@ref pitfalls_declaration, @ref pitfalls_thread_local
+    |a top-level variable that was assigned has no value in a @ref background "background" thread or in @ref Qore::call_async "call_async()"|only variables declared with @ref our "our" are shared between threads; each thread has its own copy of any other top-level variable|@ref pitfalls_thread_local
     |<tt>PARSE-TYPE-ERROR: ... the container's element type was inferred from an earlier assignment</tt>|an uncaptured, unreferenced function- or method-local \c hash<auto> or \c list<auto> was narrowed by an assignment|@ref auto_no_narrow
     |<tt>RUNTIME-TYPE-ERROR: ... this type is the declared value type of the hash (or list) holding the target</tt>|a hash or list received from elsewhere, such as a caller's literal option hash, kept its narrowed type in a \c hash<auto> or \c list<auto> lvalue|@ref auto_no_narrow
     |a \c map result fails to satisfy a \c list&lt;T&gt; lvalue, but only sometimes|the source was @ref nothing, so \c map returned @ref nothing rather than an empty list|@ref map
@@ -41,11 +43,14 @@
     @section pitfalls_types Types and Declarations
 
     @subsection pitfalls_declaration Declaring a variable does not initialize it
-    <tt>int i;</tt> leaves \c i with no value, not \c 0.  Reads mostly appear to work because
-    @ref nothing converts to \c 0, \c "" or @ref False as needed, so the failure arrives only where
-    the declared type is actually required. The strict @ref warning-language-traps "language-traps"
-    warning reports a direct non-optional read that is not definitely assigned, while remaining quiet for
-    optional declarations, @ref exists checks, and reads after every control-flow branch assigns. See
+    A variable has no value (@ref nothing) until it is assigned, whatever its declared type is: <tt>int i;</tt> leaves
+    \c i with no value, not \c 0, and <tt>Queue q;</tt> creates no object, unlike <tt>Queue q();</tt>.  Reads mostly
+    appear to work because @ref nothing converts to \c 0, \c "" or @ref False as needed, so the failure arrives only where
+    the declared type is actually required. A read of a non-optional local variable that is proven to have
+    never been assigned is reported by default under @ref unassigned-variable (\c UNINITIALIZED-LOCAL-READ),
+    while reads that may be unassigned on some path or follow \c delete or \c remove are reported by the
+    strict @ref warning-language-traps "language-traps" warning. Optional declarations, @ref exists checks,
+    mutating operators, and reads after every control-flow branch assigns remain quiet. See
     @ref declaration_vs_initialization.
 
     @subsection pitfalls_narrowing Container types are narrowed by the first assignment
@@ -138,6 +143,35 @@
     See @ref private_methods.
 
     @section pitfalls_threading Threading
+
+    @anchor pitfalls_top_level_non_our_thread
+    @subsection pitfalls_thread_local A top-level variable without "our" has no value in other threads
+    Only variables declared with @ref our "our" are shared between threads.  Any other variable declared at the top
+    level of a program is in effect a global thread-local variable: a function can use it, but each thread has its own
+    copy, which has no value until that thread assigns one.  The program therefore works as long as one thread runs it,
+    and the same function finds @ref nothing when it runs in a @ref background "background" thread, in
+    @ref Qore::call_async "call_async()" or in a @ref Qore::Thread::ThreadPool "ThreadPool":
+    @code{.py}
+Queue q(10);
+our Queue shared(10);
+
+sub work() {
+    # in another thread, q has no value: PSEUDO-METHOD-DOES-NOT-EXIST
+    q.push(1);
+    # the same queue in every thread
+    shared.push(1);
+}
+background work();
+    @endcode
+    Where the operation accepts @ref nothing, such as <tt>q.size()</tt> or <tt>count + 1</tt>, there is no error but a
+    wrong result.  Declare the variable with @ref our "our", or pass its value as an argument
+    (<tt>background work(q)</tt>).  A @ref closure "closure" shares the top-level variables that it refers to with the
+    thread that created it.
+
+    When a function is started directly in another thread via @ref background "background",
+    @ref Qore::call_async() "call_async()", or @ref Qore::Thread::ThreadPool::submit() "ThreadPool::submit()"
+    and its body reads such a variable before any assignment in the function can run, the parser reports
+    @ref unassigned-variable (\c UNSHARED-TOP-LEVEL-VAR-IN-THREAD) by default.  See @ref threading_and_variables.
 
     @anchor pitfalls_background_lifetime
     @subsection pitfalls_background_callref A background thread keeps its object alive, but a call reference does not

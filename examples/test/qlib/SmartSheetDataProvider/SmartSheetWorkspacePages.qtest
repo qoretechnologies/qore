@@ -1,0 +1,80 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# test-platform: macos - local HTTP requests over loopback sockets
+#
+# Copyright 2026 Qore Technologies, s.r.o.
+
+%modern
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires ../../TestConnectionCount.qm
+%requires QUnit
+%requires Logger
+%requires json
+%requires HttpServer
+%requires DataProvider
+%requires SmartSheetDataProvider >= 1.8
+%requires RestClientIo
+%exec-class SmartSheetWorkspacePagesTest
+
+class WorkspaceHandler inherits AbstractHttpRequestHandler {
+    public {
+        list<string> paths = ();
+        bool repeat = False;
+    }
+
+    hash<HttpResponseInfo> handleRequest(hash<auto> cx, hash<auto> hdr, *data body) {
+        if (TestConnectionCount::foreignTcpRequest(cx) || hdr.method != "GET") {
+            return <HttpResponseInfo>{"code": 404};
+        }
+        paths += cx.raw_path;
+        hash<auto> reply;
+        switch (cx.raw_path) {
+            case "/2.0/workspaces?maxItems=100":
+                reply = {"data": ({"id": 1, "name": "First"},), "lastKey": "a+b&="};
+                break;
+            case "/2.0/workspaces?maxItems=100&lastKey=a%2Bb%26%3D":
+                reply = {"data": (), "lastKey": repeat ? "a+b&=" : "next"};
+                break;
+            case "/2.0/workspaces?maxItems=100&lastKey=next":
+                reply = {"data": ({"id": 2, "name": "Second"},)};
+                break;
+            case "/2.0/workspaces/2/metadata":
+                reply = {"id": 2, "name": "Second"};
+                break;
+            case "/2.0/folders/3/metadata":
+                reply = {"id": 3, "name": "Folder"};
+                break;
+            default:
+                return <HttpResponseInfo>{"code": 404};
+        }
+        return <HttpResponseInfo>{"code": 200, "hdr": {"Content-Type": "application/json"}, "body": make_json(reply)};
+    }
+}
+
+class SmartSheetWorkspacePagesTest inherits QUnit::Test {
+    constructor() : Test("SmartSheetWorkspacePages", "1.0") {
+        addTestCase("workspace cursor and metadata", \pages());
+        set_return_value(main());
+    }
+
+    private pages() {
+        HttpServer server(<HttpServerOptionInfo>{"logger": new Logger("test", LoggerLevel::getLevelError())});
+        on_exit server.stop();
+        int port = server.addListener(<HttpListenerOptionInfo>{"node": "127.0.0.1", "service": 0}).port;
+        WorkspaceHandler handler();
+        server.setDefaultHandler("test", handler);
+        RestClientIo::RestClientIo client({"url": "http://127.0.0.1:" + port + "/2.0"});
+        SmartSheetDataProvider::SmartSheetWorkspacesDataProvider workspaces(client);
+        SmartSheetDataProvider::SmartSheetFoldersDataProvider folders(client);
+        assertEq(("First", "Second"), (map $1.name, workspaces.searchRecords({})));
+        assertEq(3, handler.paths.size());
+        assertEq(("1", "2"), (map $1.value, workspaces.getReferenceData("workspaces")));
+        assertEq(6, handler.paths.size());
+        assertEq(("Second",), (map $1.name, workspaces.searchRecords({}, {"workspaceId": "2"})));
+        assertEq(("Folder",), (map $1.name, folders.searchRecords({}, {"folderId": "3"})));
+        assertEq(8, handler.paths.size());
+        handler.repeat = True;
+        assertThrows("SMARTSHEET-ERROR", sub () { workspaces.searchRecords({}); });
+        assertEq(10, handler.paths.size());
+    }
+}

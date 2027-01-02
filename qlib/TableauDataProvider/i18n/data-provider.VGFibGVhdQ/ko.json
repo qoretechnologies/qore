@@ -512,8 +512,8 @@
           "message": "데이터 원본 파일 다운로드"
         },
         "app.VGFibGVhdQ.action.ZG93bmxvYWQtZGF0YXNvdXJjZQ.desc": {
-          "source": "Download the datasource file content from Tableau",
-          "message": "Tableau에서 데이터 원본 파일 콘텐츠 다운로드"
+          "source": "Download up to 64 MiB of binary datasource content with available file metadata",
+          "message": "사용 가능한 파일 메타데이터와 함께 최대 64 MiB의 바이너리 데이터 소스 콘텐츠를 다운로드합니다"
         },
         "app.VGFibGVhdQ.action.ZG93bmxvYWQtZGF0YXNvdXJjZQ.option.ZGF0YXNvdXJjZV9pZA.display_name": {
           "source": "Datasource ID",

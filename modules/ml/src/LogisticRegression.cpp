@@ -265,6 +265,12 @@ void QoreLogisticRegression::fitSparse(const SparseMatrixXd& X, const VectorXd& 
 
     // Number of weight vectors: 1 for binary, n_classes for OvR multiclass
     int n_models = new_is_binary ? 1 : n_classes;
+    // the number of features is an argument of the sparse matrix: the weights of the models, and the weights, their
+    // previous values and the gradient of the model that is fitted
+    if (mlCheckMemory(mlMatrixBytes(static_cast<int64_t>(n_models) + 4, new_n_features),
+            "LogisticRegression sparse fit", xsink)) {
+        return;
+    }
     MatrixXd new_weights = MatrixXd::Zero(n_models, new_n_features);
     VectorXd new_intercepts = VectorXd::Zero(n_models);
 

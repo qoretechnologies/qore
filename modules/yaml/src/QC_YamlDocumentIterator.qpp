@@ -206,8 +206,8 @@ YamlDocumentIterator::constructor(Qore::InputStream[InputStream] stream, *hash<Y
             limits, xsink));
 }
 
-//! Returns a copy of the YamlDocumentIterator object
-/** YamlDocumentIterator objects cannot be copied
+//! YamlDocumentIterator objects cannot be copied
+/** @throw COPY-ERROR every attempt to copy this object fails
 */
 YamlDocumentIterator::copy() {
     xsink->raiseException("COPY-ERROR", "YamlDocumentIterator objects cannot be copied");

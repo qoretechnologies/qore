@@ -280,6 +280,18 @@ DLLEXPORT void qore_aot_record_source_parse_type_import(QoreProgram* pgm, const 
 DLLEXPORT const QoreClass* qore_reflection_find_class(QoreProgram* pgm, const char* path, ExceptionSink* xsink,
         const QoreProgramLocation* loc);
 
+//! References a class pointer (handle) for a reflection object that keeps it, as an object holds its class
+/** Released with qore_class_deref_handle().  The handle and the class definition stay valid while the reference is
+    held, also after the Program that declared the class or the object that the handle was taken from is gone.
+*/
+DLLEXPORT void qore_class_ref_handle(const QoreClass& qc);
+
+//! Releases a reference taken with qore_class_ref_handle()
+/** The last reference can delete the handle and the class definition; the values of the class that the handle still
+    holds are released then, and the exceptions of their destructors go to \a xsink, or are reported if it is null.
+*/
+DLLEXPORT void qore_class_deref_handle(const QoreClass& qc, ExceptionSink* xsink = nullptr);
+
 //! Finds a hashdecl for reflection APIs, using parse-commit visibility when active.
 DLLEXPORT const TypedHashDecl* qore_reflection_find_hashdecl(QoreProgram* pgm, const char* path,
         const QoreNamespace*& ns);

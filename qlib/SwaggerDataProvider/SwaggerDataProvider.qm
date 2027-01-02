@@ -84,6 +84,38 @@ module SwaggerDataProvider {
     - @ref SwaggerDataProvider::SwaggerDataProviderFactory "SwaggerDataProviderFactory"
     - @ref SwaggerDataProvider::SwaggerRequestDataProvider "SwaggerRequestDataProvider"
 
+    @par Example:
+    @code{.py}
+%requires SwaggerDataProvider
+
+string schema = '{
+    "swagger": "2.0",
+    "info": {"title": "Pets API", "version": "1.0.0"},
+    "paths": {
+        "/pets/{id}": {
+            "get": {
+                "summary": "Get a pet",
+                "parameters": [
+                    {"name": "id", "in": "path", "required": true, "type": "integer"}
+                ],
+                "responses": {
+                    "200": {"description": "OK"}
+                }
+            }
+        }
+    }
+}';
+
+SwaggerDataProvider::SwaggerDataProvider provider({"schema": schema});
+AbstractDataProvider op = provider.getChildProviderPath("pets/{id}/GET");
+printf("children: %y\n", provider.getChildProviderNames());
+printf("op: %s\n", op.getName());
+printf("request fields: %y\n", keys op.getRequestType().getFields());
+# children: ["pets"]
+# op: GET
+# request fields: ["path"]
+    @endcode
+
     @section swaggerdataprovider_relnotes Release Notes
 
     @subsection swaggerdataprovider_v1_17 SwaggerDataProvider v1.17

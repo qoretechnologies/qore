@@ -12,7 +12,8 @@
 %include frameless-call-frames-code.q
 
 const Cases = ("plain", "nested", "recursion", "method", "methods", "methodRecursion", "staticMethod", "closure",
-    "builtinCall", "defaultValue", "closureDefault");
+    "builtinCall", "defaultValue", "closureDefault", "closureDefaultFrame", "closureDefaultCall",
+    "closureNestedDefault", "closureForeignDefault");
 const Frames = 9;
 # enough calls for every call site to take its final path
 const Rounds = 3;
@@ -56,6 +57,15 @@ sub run(string title, code runner) {
     }
 }
 
+#! a closure of this Program with a default value that looks up a frame, in a frame of its own
+code sub get_foreign() {
+    string base = "";
+    return string sub (int n, string s = base + glook()) {
+        return n ? s : "";
+    };
+}
+
+set_foreign(get_foreign());
 run("script", \run_case());
 
 foreach bool allow in (False, True) {
@@ -65,7 +75,10 @@ foreach bool allow in (False, True) {
         pgm.disableParseOptions(PO_ALLOW_DEBUGGER);
     }
     pgm.parse("%modern\n" + File::readTextFile(ENV.FRAMELESS_CALLS_CODE), "calls");
+    pgm.callFunction("set_foreign", get_foreign());
     run(allow ? "debugger" : "plain", string sub (string name, code look) {
+        # for the closure of this Program
+        set_look(look);
         return pgm.callFunction("run_case", name, look);
     });
 }

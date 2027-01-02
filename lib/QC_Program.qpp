@@ -315,8 +315,8 @@ hashdecl ParseDiagnosticInfo {
     @par Example:
     @code{.py}
 try {
-    int i;
-    int j = i;
+    hash<auto> values = {};
+    int count = values.count;
 } catch (hash<ExceptionInfo> ex) {
     if (ex.arg instanceof hash<RuntimeDiagnosticInfo>) {
         printf("%s: %s\n", ex.arg.id, ex.arg.hint);
@@ -1689,6 +1689,16 @@ const WARN_INVALID_CATCH = QP_WARN_INVALID_CATCH;
     @since %Qore 3.0
 */
 const WARN_NONEXHAUSTIVE_SWITCH = QP_WARN_NONEXHAUSTIVE_SWITCH;
+
+//! This warns when a local variable with a non-optional type is read before any assignment, or when a function started directly in another thread reads a top-level local variable declared without \c our before assigning it
+/** Included in @ref WARN_DEFAULT and @ref WARN_ALL, but excluded from @ref WARN_MODULES so that user modules with
+    such reads still load under \c %%requires and @ref Qore::load_module() "load_module()".
+
+    @see @ref unassigned-variable
+
+    @since %Qore 3.0
+*/
+const WARN_UNASSIGNED_VARIABLE = QP_WARN_UNASSIGNED_VARIABLE;
 ///@}
 
 //! Program objects allow %Qore programs to support subprograms with the option to restrict capabilities, for example, to support user-defined logic for application actions
@@ -2672,7 +2682,7 @@ auto Program::callFunctionArgs(string function_name, *softlist<auto> arguments) 
 //! Calls a static method of an object, passing the arguments to the function as arguments to the method
 /** @par Example:
     @code{.py}
-auto result = p.callStaticMethod("Namespace::Class::method", arg1, arg2);
+auto result = p.callStaticMethod("Namespace::Class", "method", arg1, arg2);
     @endcode
 
     @param class_name the with an optional namespace prefix
@@ -2731,7 +2741,7 @@ auto Program::callStaticMethod(string class_name, string method, ...) {
 //! Calls a static method of an object, passing the arguments to the function as arguments to the method
 /** @par Example:
     @code{.py}
-auto result = p.callStaticMethodArgs("Namespace::Class::method", (arg1, arg2));
+auto result = p.callStaticMethodArgs("Namespace::Class", "method", (arg1, arg2));
     @endcode
 
     @param class_name the with an optional namespace prefix
@@ -5685,9 +5695,9 @@ bool Program::setThreadEntryHandler(*code on_enter, *code on_exit)
 
     @par Example:
     @code{.py}
-Program pgm(PO_NEW_STYLE);
+Program pgm();
 Queue events();
-hash<ProgramThreadSubscription> sub = pgm.subscribeThreadEvents(events);
+hash<ProgramThreadSubscription> subscription = pgm.subscribeThreadEvents(events);
 pgm.parse("background sub () { throw \"ERR\", \"error\"; }();", "example");
 pgm.run();
 while (True) {
@@ -5697,7 +5707,7 @@ while (True) {
         break;
     }
 }
-pgm.unsubscribeThreadEvents(sub.id);
+pgm.unsubscribeThreadEvents(subscription.id);
     @endcode
 
     @par Thread Lifetime
@@ -5827,7 +5837,7 @@ nothing Program::setOutput(Qore::Thread::Queue[Queue] queue) [dom=THREAD_CONTROL
 
     @par Example:
     @code{.py}
-pgm.unsubscribeThreadEvents(sub.id);
+pgm.unsubscribeThreadEvents(subscription.id);
     @endcode
 
     @throw PROGRAM-THREAD-EVENT-ERROR the calling code runs in this Program
@@ -6036,6 +6046,14 @@ nothing Program::setThreadVarValue(string variable_name, auto value) [dom=DEBUGG
 
 //! finds all variants of a function or class method and returns a list of the results
 /** @param function_name the function or class method name; may also be namespace-justified
+
+    @code{.py}
+Program child();
+child.parse("int sub twice(int n) { return n * 2; }", "math.q");
+foreach hash<auto> variant in (child.findFunctionVariants("twice")) {
+    printf("%s\n", variant.desc);
+}
+    @endcode
 
     @return a list of hashes for each resolved name; when matched, each hash element has the following keys:
     - \c desc: a string description of the call which includes the name and the full text call signature
@@ -6267,6 +6285,13 @@ nothing Program::issueModuleCmd(string module_name, string command) [dom=MODULES
 
 //! resolve the string as a call reference in the given Program
 /** @param identifier the string to resolve; function or static class method, can include namespace path
+
+    @code{.py}
+Program child();
+child.parse("int sub twice(int n) { return n * 2; }", "math.q");
+code doubleValue = child.getCallReference("twice");
+printf("%d\n", doubleValue(9));  # 18
+    @endcode
 
     @return the call reference to the given function or static method; the string is resolved in the Program as
     follows:
@@ -6720,6 +6745,15 @@ nothing Program::saveObject(object obj) {
 //! Removes an object from the %Program's object cache and dereferences it
 /** @param obj the object to remove from the object cache
 
+    @code{.py}
+Program child();
+Mutex guard();
+child.saveObject(guard);
+if (child.clearObject(guard)) {
+    print("Removed the saved mutex\n");
+}
+    @endcode
+
     @return @ref True if the object was present in the cache and was removed, @ref False if not
 
     @see @ref Qore::Program::saveObject() "Program::saveObject()"
@@ -6742,6 +6776,16 @@ bool Program::clearObject(object obj) {
 //! Returns the date/time the object was saved in the object cache, or @ref nothing if not cached
 /** @param obj the object to check
 
+    @code{.py}
+Program child();
+Mutex guard();
+child.saveObject(guard);
+*date saved = child.checkObjectCache(guard);
+if (exists saved) {
+    printf("Saved at %s\n", saved.toString());
+}
+    @endcode
+
     @return the date/time the object was cached, or @ref nothing if the object is not in the cache
 
     @since %Qore 3.0
@@ -6759,6 +6803,15 @@ bool Program::clearObject(object obj) {
 
 //! Clears the entire object cache, dereferencing all saved objects
 /** @return the number of objects cleared from the cache
+
+    @code{.py}
+Program child();
+Mutex guard();
+child.saveObject(guard);
+Mutex second();
+child.saveObject(second);
+printf("Cleared %d objects\n", child.clearObjectCache());  # 2
+    @endcode
 
     @since %Qore 3.0
     @throw SANDBOX-REGISTRATION-ERROR the Program is registered in a process-wide registry, and code that a sandbox

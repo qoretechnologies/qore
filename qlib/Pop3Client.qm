@@ -26,9 +26,9 @@
 %requires qore >= 3.0
 
 %requires Mime >= 1.7
-%requires Util >= 3.13
+%requires Util >= 3.19
 %requires(reexport) MailMessage >= 1.5
-%requires(reexport) ConnectionProvider >= 3.41
+%requires(reexport) ConnectionProvider >= 3.43
 %requires(reexport) Logger >= 1.12
 
 %requires json
@@ -37,7 +37,7 @@
 %modern
 
 module Pop3Client {
-    version = "2.7";
+    version = "2.8";
     desc = "POP3 client support module";
     author = "David Nichols <david@qore.org>";
     url = "http://qore.org";
@@ -96,6 +96,16 @@ if (!h) {
     @note based on http://tools.ietf.org/html/rfc1939 (POP3)
 
     @section pop3client_relnotes Pop3Client Module Release Notes
+
+    @subsection pop3client_v2_8 Pop3Client 2.8
+    - the environment variables in a CA certificate location that the host permitted are also used for the clients of
+      polling operations and pings that sandboxed code starts (see @ref util_env_subst_grants "the permission")
+    - the clients of a POP3 connection use the \c logger, \c connect_timeout, \c io_timeout, \c max_mail_size and
+      \c max_response_size runtime options given to
+      @ref ConnectionProvider::AbstractConnection::get() "AbstractConnection::get()", which were ignored before
+    - the size that the client uses for the value 0 of the \c max_response_size option is not raised by a higher limit
+      of a connection's creator (see @ref ConnectionProvider::AbstractConnection::getClientLimits())
+      (<a href="https://github.com/qoretechnologies/qore/issues/10305">issue 10305</a>)
 
     @subsection pop3client_v2_7 Pop3Client 2.7
     - the connection class checks a sandboxed caller with
@@ -976,9 +986,12 @@ hash<auto> h = pop3.stat();
 
         @par Example:
         @code{.py}
-*hash<auto> h = pop3.list();
-HashIterator hi(h);
-map printf("%s: %d byte%s\n", $1.getKey(), $1.getValue(), $1.getValue() == 1 ? "" : "s"), hi;
+if (*hash<auto> messages = pop3.list()) {
+    foreach hash<auto> message in (messages.pairIterator()) {
+        int size = message.value.size;
+        printf("%s: %d byte%s\n", message.key, size, size == 1 ? "" : "s");
+    }
+}
         @endcode
 
         @throw POP3-SERVER-ERROR the POP3 server responded with an error message
@@ -1194,9 +1207,10 @@ pop3.clearCapabilities();
     #! Returns a hash of unique IDs for all messages using the \c "UIDL" command
     /** @par Example:
         @code{.py}
-*hash<string, string> uidls = pop3.uidl();
-foreach hash<auto> i in (uidls.pairIterator()) {
-    printf("Message %s has UIDL: %s\n", i.key, i.value);
+if (*hash<string, string> uidls = pop3.uidl()) {
+    foreach hash<auto> i in (uidls.pairIterator()) {
+        printf("Message %s has UIDL: %s\n", i.key, i.value);
+    }
 }
         @endcode
 
@@ -1225,8 +1239,9 @@ foreach hash<auto> i in (uidls.pairIterator()) {
     #! Returns the unique ID for a specific message using the \c "UIDL" command
     /** @par Example:
         @code{.py}
-*string uid = pop3.uidl("1");
-printf("Message 1 has UIDL: %s\n", uid);
+if (*string uid = pop3.uidl("1")) {
+    printf("Message 1 has UIDL: %s\n", uid);
+}
         @endcode
 
         @param msg the message number to get the unique ID for
@@ -3092,9 +3107,9 @@ public class Pop3FetchPollOperation {
 }
 
 #! class for POP3 connections; returns an object of class @ref Pop3Client for receiving or polling for emails
-/** supports the following runtime options in getImpl() for connection logging:
-    - \c "log": a closure accepting a single string for logging
-    - \c "dbglog": a closure taking a single string for detailed technical connection logging
+/** These runtime options given to @ref ConnectionProvider::AbstractConnection::get() "get()" replace the connection's
+    own: \c logger, \c connect_timeout, \c io_timeout, \c max_mail_size and \c max_response_size; other runtime
+    options are ignored
 
     The \c ssl_verify_cert connection option sets the verification of the server in TLS connections:
     @ref True "True": the certificate chain and the host name of the server are verified; @ref False "False": the
@@ -3250,6 +3265,13 @@ public class Pop3Connection inherits ConnectionProvider::AbstractConnectionWithI
         return "pop3";
     }
 
+    #! Returns the default maximum response size, which the client uses for the value 0
+    /** See AbstractConnection::getClientLimits() (qoretechnologies/qore#10305)
+    */
+    private *int getZeroSizeMeaningImpl(string option) {
+        return Pop3Client::DefaultMaxResponseSize;
+    }
+
     #! returns @ref True, since this connection type supports the %Qore @ref Qore::Socket "Socket-based" polling API
     /** @return @ref True
 
@@ -3280,6 +3302,7 @@ public class Pop3Connection inherits ConnectionProvider::AbstractConnectionWithI
         }
         # the client is created from the connection's members, which restricted code that was lent the connection can
         # change: for such code, from a private copy with its creator's target (qore#7327)
+        *EnvReferenceGrant env_grant = has_env_permission ? grantEnvReferences() : NOTHING;
         return new Pop3PingPollOperation(cast<Pop3Connection>(getLentTargetSource()).getImpl(False));
     }
 
@@ -3304,6 +3327,7 @@ public class Pop3Connection inherits ConnectionProvider::AbstractConnectionWithI
         }
         # the client is created from the connection's members, which restricted code that was lent the connection can
         # change: for such code, from a private copy with its creator's target (qore#7327)
+        *EnvReferenceGrant env_grant = has_env_permission ? grantEnvReferences() : NOTHING;
         return new Pop3FetchPollOperation(cast<Pop3Connection>(getLentTargetSource()).getImpl(False), do_delete);
     }
 
@@ -3320,14 +3344,26 @@ public class Pop3Connection inherits ConnectionProvider::AbstractConnectionWithI
         execPollOperation(op, sprintf("pop3-ping:%s", name));
     }
 
+    #! The runtime options that replace the connection's own options for a client; see get()
+    /** @since %Pop3Client 2.8
+    */
+    const RuntimeOptions = ("logger", "connect_timeout", "io_timeout", "max_mail_size", "max_response_size");
+
     #! returns a @ref Pop3Client object
     /** @param connect if @ref True "True", then \c Pop3Client::Pop3Client::connect() is called
         @param rtopts runtime options for the connection
 
+        These runtime options replace the connection's own: \c logger, \c connect_timeout, \c io_timeout,
+        \c max_mail_size and \c max_response_size; other runtime options, such as credentials, are ignored, as is an
+        option without a value.  Restricted code that was lent the connection may give only \c logger and
+        \c connect_timeout of them (see @ref ConnectionProvider::AbstractConnection::get() "get()")
+
         @return a @ref Pop3Client object
     */
     private Pop3Client getImpl(bool connect = True, *hash<auto> rtopts) {
-        Pop3Client sc(url, opts + {"logger": logger});
+        # the target and the credentials are always the connection's own
+        Pop3Client sc(url, bindEnvReferences(opts) + {"logger": logger}
+            + (map {$1.key: $1.value}, rtopts{RuntimeOptions}.pairIterator(), exists $1.value));
         if (connect) {
             sc.connect();
         }
@@ -3376,6 +3412,11 @@ public class Pop3Connection inherits ConnectionProvider::AbstractConnectionWithI
     #! Returns the ConnectionSchemeInfo hash for this object
     private hash<ConnectionSchemeInfo> getConnectionSchemeInfoImpl() {
         return ConnectionScheme;
+    }
+
+    #! Returns @ref True "True": the clients replace the environment variable references in the file locations
+    private bool keepsEnvReferences() {
+        return True;
     }
 }
 }

@@ -1,0 +1,187 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright 2026 Qore Technologies, s.r.o.
+
+%modern
+%no-child-restrictions
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+%requires YamlTagHandler
+%requires reflection
+
+%exec-class SandboxReflectionRegistrationCallersTest
+
+#! a class of the host whose static variable the test sets
+class HostC6948r {
+    public {
+        static auto sv;
+    }
+}
+
+#! a generic class of the host, for the types with wildcards
+class HostBox6948r<T> {
+    public {
+        *T v;
+    }
+}
+
+#! a class of the host with a member whose type names a class in the bound of a wildcard
+class HostMember6948r {
+    public {
+        *HostBox6948r<? super HostC6948r> m;
+    }
+}
+
+#! an object of the host that holds a value
+class HostHolder6948r {
+    public {
+        auto v;
+    }
+}
+
+#! a handler of the host that holds a value
+class HostTagHandler6948r inherits AbstractYamlTagHandler {
+    public {
+        auto v;
+    }
+
+    constructor(auto v) {
+        self.v = v;
+    }
+
+    string getTagPrefix() {
+        return "!q6948r";
+    }
+
+    auto parseScalar(string tag, string value) {
+        return value;
+    }
+
+    bool canEmit(auto value) {
+        return False;
+    }
+
+    hash<YamlTagEmitInfo> getEmitInfo(auto value) {
+        throw "YAML-TAG-ERROR", "not used";
+    }
+}
+
+#! The callers and the calls that judge the declarations behind a \c Type or \c Class object
+/** The Program with the sandbox lives as long as the test, and each reflection object is released before it.
+*/
+class SandboxReflectionRegistrationCallersTest inherits QUnit::Test {
+    private {
+        #! the sandboxed Program
+        Program pgm;
+
+        #! a type that names the class with the static variable in the bound of a wildcard
+        const WildcardType = "HostBox6948r<? super HostC6948r>";
+
+        const TenantSource = "
+class Foo { }
+code sub get_code() { return string sub () { return 'x'; }; }
+auto sub get_list() { list<union<int, code<Foo()>>> l = (); return l; }
+string sub register(object o) {
+    try {
+        SandboxManager::checkProcessWideRegistrationOf('probe', o);
+    } catch (hash<ExceptionInfo> ex) {
+        return ex.err;
+    }
+    return 'accepted';
+}
+";
+    }
+
+    constructor() : QUnit::Test("SandboxReflectionRegistrationCallersTest", "1.0", \ARGV) {
+        # a trusted sandbox: its code can register values that carry no sandbox
+        SandboxManager sm();
+        sm.setFilesystemDefaultPolicy(True);
+        sm.setNetworkDefaultPolicy(True);
+        sm.setUncontrolledApiPolicy(True);
+        pgm = new Program(PO_NEW_STYLE);
+        pgm.setSandboxManager(sm);
+        pgm.parse(TenantSource, "tenant-6948r");
+
+        addTestCase("code that a sandbox governs registers Type and Class objects", \sandboxedCallerTest());
+        addTestCase("code that no sandbox governs registers a Class object", \classTest());
+        addTestCase("a Type object is stored in a registered object", \laterStoreTest());
+        addTestCase("a registry with an error of its own", \registryTest());
+        set_return_value(main());
+    }
+
+    globalTearDown() {
+        HostC6948r::sv = NOTHING;
+    }
+
+    #! registers an object in code that no sandbox governs
+    private static register(object o) {
+        SandboxManager::checkProcessWideRegistrationOf("probe", o);
+    }
+
+    #! stores a value in an object
+    private static store(HostHolder6948r h, auto v) {
+        h.v = v;
+    }
+
+    sandboxedCallerTest() {
+        # the host makes each object before it calls the sandboxed code, so the object records no sandbox; accepted
+        # while the static variable of the class holds nothing
+        assertEq("accepted", pgm.callFunction("register", new Type("list<int>")), "Type: builtin");
+        assertEq("accepted", pgm.callFunction("register", new Type(WildcardType)), "Type: wildcard");
+        assertEq("accepted", pgm.callFunction("register", Class::forName("HostHolder6948r")), "Class: no such type");
+        assertEq("accepted", pgm.callFunction("register", Class::forName("HostMember6948r")), "Class: wildcard");
+
+        HostC6948r::sv = pgm.callFunction("get_code");
+        on_exit HostC6948r::sv = NOTHING;
+        assertEq("accepted", pgm.callFunction("register", new Type("list<int>")), "Type: builtin, again");
+        assertEq("SANDBOX-REGISTRATION-ERROR", pgm.callFunction("register", new Type(WildcardType)),
+            "Type: wildcard, refused");
+        assertEq("accepted", pgm.callFunction("register", Class::forName("HostHolder6948r")),
+            "Class: no such type, again");
+        assertEq("SANDBOX-REGISTRATION-ERROR", pgm.callFunction("register", Class::forName("HostMember6948r")),
+            "Class: wildcard, refused");
+    }
+
+    classTest() {
+        assertNothing(register(Class::forName("HostMember6948r")), "accepted");
+
+        HostC6948r::sv = pgm.callFunction("get_code");
+        on_exit HostC6948r::sv = NOTHING;
+        assertNothing(register(Class::forName("HostHolder6948r")), "a class without such a type");
+        assertThrows("SANDBOX-REGISTRATION-ERROR", \register(), Class::forName("HostMember6948r"), "refused");
+    }
+
+    laterStoreTest() {
+        HostHolder6948r h();
+        register(h);
+        assertTrue(SandboxManager::isRegisteredObject(h));
+
+        store(h, new Type("list<int>"));
+        assertEq("list<int>", h.v.getName(), "builtin");
+        store(h, NOTHING);
+
+        # the class that the type names is declared by the sandboxed Program
+        assertThrows("SANDBOX-REGISTRATION-ERROR", \store(), (h, Type::getType(pgm.callFunction("get_list"))),
+            "a class of the sandboxed Program");
+        assertNothing(h.v, "nothing is stored");
+
+        # a type of the host's own declarations
+        store(h, new Type(WildcardType));
+        assertTrue(h.v instanceof Type, "a class of the host");
+        store(h, NOTHING);
+    }
+
+    registryTest() {
+        YamlTagHandlerRegistry registry = globalTagRegistry();
+        registry.register(new HostTagHandler6948r(new Type(WildcardType)));
+        assertTrue(registry.isRegistered("!q6948r"));
+        registry.unregister("!q6948r");
+
+        HostC6948r::sv = pgm.callFunction("get_code");
+        on_exit HostC6948r::sv = NOTHING;
+        assertThrows("YAML-TAG-REGISTRATION-DENIED", \registry.register(),
+            new HostTagHandler6948r(new Type(WildcardType)));
+        assertFalse(registry.isRegistered("!q6948r"));
+    }
+}

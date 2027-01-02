@@ -1,0 +1,35 @@
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+%modern
+
+module RethrowBuiltinLocationMod {
+    version = "1.0";
+    desc = "Helper module for testing rethrow location of builtin exceptions";
+    author = "Qore Technologies, s.r.o.";
+}
+
+public namespace RethrowBuiltinLocationMod {
+    public class BuiltinThrower {
+        #! Raises a builtin exception from a known line and returns nothing
+        static raiseFromBuiltin() {
+            ReadOnlyFile::readTextFile("/nonexistent/qore/rethrow-builtin-location/module-file");
+        }
+
+        #! Catches and rethrows a builtin exception inside the module method itself
+        static hash<auto> catchAndRethrowInMethod() {
+            hash<ExceptionInfo> before;
+            try {
+                try {
+                    ReadOnlyFile::readTextFile("/nonexistent/qore/rethrow-builtin-location/module-method");
+                } catch (hash<ExceptionInfo> ex1) {
+                    before = ex1;
+                    rethrow;
+                }
+            } catch (hash<ExceptionInfo> ex2) {
+                return {"before": before, "after": ex2};
+            }
+            throw "UNREACHABLE", "expected exception";
+        }
+    }
+}

@@ -28,6 +28,8 @@ class DateTest inherits QUnit::Test {
         addTestCase("RFC 5322 obsolete zone names", \rfc5322ObsoleteZoneTests());
         addTestCase("Qore's own date strings, UTC and GMT, and trailing text", \dateSuffixTests());
 
+        addTestCase("calendar days and relative dates", \calendarDays());
+        addTestCase("local epoch and fractional seconds", \localEpoch());
         set_return_value(main());
     }
 
@@ -679,5 +681,49 @@ class DateTest inherits QUnit::Test {
         assertEq("7", 2017-01-01.format("ID"));
         assertEq("7", 0834-01-01.format("Id"));
         assertEq("7", 0834-01-01.format("ID"));
+    }
+
+    private calendarDays() {
+        date sunday = 2023-01-01T00:01:00+14:00;
+        date monday = 2024-01-01T23:59:00-10:00;
+        date leap = 2024-02-29;
+        date last = 2000-12-31;
+        date interval = -1s;
+        assertEq(1, sunday.dayNumber());
+        assertEq(60, leap.dayNumber());
+        assertEq(366, last.dayNumber());
+        assertEq(0, interval.dayNumber());
+        assertEq(0, get_day_of_week(sunday));
+        assertEq(1, get_day_of_week(monday));
+        assertEq(0, get_day_of_week(interval));
+        assertEq(0, sunday.dayOfWeek());
+        assertEq(4, leap.dayOfWeek());
+        assertEq(0, interval.dayOfWeek());
+        assertEq(7, sunday.isoDayOfWeek());
+        assertEq(1, monday.isoDayOfWeek());
+        assertEq(7, interval.isoDayOfWeek());
+    }
+
+    private localEpoch() {
+        assertEq(1970-01-01T00:00:00, date_ms(0));
+        assertEq(1969-12-31T23:59:59.999, date_ms(-1));
+        assertEq(1970-01-02T00:00:00.001, date_ms(86400001));
+        date before = 1969-12-31T23:59:59+02:00;
+        date after = 1970-01-01T01:00:00-05:00;
+        date interval = 3s;
+        assertEq(-1, before.getEpochSecondsLocalTime());
+        assertEq(3600, after.getEpochSecondsLocalTime());
+        assertEq(0, interval.getEpochSecondsLocalTime());
+        assertEq(0.0, get_duration_seconds_f(0s));
+        assertEq(-1.5, get_duration_seconds_f(-1500ms));
+        assertEq(135.000003, get_duration_seconds_f(PT2M15S3u));
+        assertEq(0.0, get_duration_seconds_f(1970-01-01Z));
+        int start_ms = clock_getmillis();
+        date sample = now_ms();
+        int end_ms = clock_getmillis();
+        assertTrue(sample.getEpochMilliseconds() >= start_ms);
+        assertTrue(sample.getEpochMilliseconds() <= end_ms);
+        assertTrue(is_date_absolute(sample));
+        assertEq(0, sample.microseconds() % 1000);
     }
 }

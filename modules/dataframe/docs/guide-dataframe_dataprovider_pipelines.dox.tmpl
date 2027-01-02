@@ -94,7 +94,7 @@ dense_pipeline.waitDone();
     CSV option hashes can also be typed explicitly:
 
     @code{.py}
-hash<DataFrame::CsvOptions> options = {
+hash<DataFrame::CsvOptions> options = <DataFrame::CsvOptions>{
     "separator": "\t",
     "header": True,
     "null_string": "NULL",
@@ -108,7 +108,7 @@ tsv.writeCSV("employees-copy.tsv", options);
     predicate filters, compression, and writer tuning:
 
     @code{.py}
-hash<DataFrame::ParquetReadOptions> read_options = {
+hash<DataFrame::ParquetReadOptions> read_options = <DataFrame::ParquetReadOptions>{
     "columns": ("id", "dept", "salary"),
     "filters": ({
         "column": "dept",
@@ -124,7 +124,7 @@ hash<DataFrame::ParquetReadOptions> read_options = {
 DataFrame::DataFrame salary = DataFrame::DataFrame::readParquet(
     "employees.parquet", read_options);
 
-hash<DataFrame::ParquetWriteOptions> write_options = {
+hash<DataFrame::ParquetWriteOptions> write_options = <DataFrame::ParquetWriteOptions>{
     "compression": "zstd",
     "row_group_size": 100000,
     "use_dictionary": True,

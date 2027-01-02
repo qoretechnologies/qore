@@ -52,11 +52,10 @@ public class GoHighLevelCreateOpportunityRequestDataType inherits HashDataType {
                 "required": True,
             },
             "contactId": {
-                "type": StringType,
+                "type": StringOrNothingType,
                 "display_name": "Contact ID",
                 "short_desc": "The contact ID for the opportunity",
                 "desc": "The contact ID for the opportunity",
-                "required": True,
             },
             "pipelineStageId": {
                 "type": StringOrNothingType,

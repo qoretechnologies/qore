@@ -2668,8 +2668,8 @@
           "message": "List and search orders"
         },
         "app.U2hpcHBv.action.bGlzdC1vcmRlcnM.desc": {
-          "source": "Retrieve a list of orders from Shippo with optional filtering by creation date, shop app, or order status.",
-          "message": "Retrieve a list of orders from Shippo with optional filtering by creation date, shop app, or order status."
+          "source": "Retrieve a list of orders from Shippo with optional filtering by shop app, or order status.",
+          "message": "Retrieve a list of orders from Shippo with optional filtering by shop app, or order status."
         },
         "app.U2hpcHBv.action.bGlzdC1vcmRlcnM.option.b3JkZXJfc3RhdHVz.display_name": {
           "source": "Order status",

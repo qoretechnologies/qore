@@ -142,6 +142,8 @@ public class Http2ClientStreamHandle inherits HttpClientStreamHandle {
 
         @return the stream ID
 
+        @throw HTTPCLIENT-CANCELLED the stream was cancelled during connection setup
+        @throw HTTPCLIENT-NOT-READY the connection is not ready for the streaming request
         @throw HTTPCLIENT-STATE-ERROR if the stream is already in use
         @throw HTTPCLIENT-TIMEOUT if connection establishment times out
         @throw HTTPCLIENT-REQUEST-BODY-ERROR a GET request specifies a body or enables request-body streaming
@@ -257,6 +259,8 @@ public class Http2ClientStreamHandle inherits HttpClientStreamHandle {
 
     #! Starts an SSE streaming request with I/O-thread event parsing
     /** @see HttpClientStreamHandle::startSseStreaming() for full documentation
+        @throw HTTPCLIENT-CANCELLED the stream was cancelled during connection setup
+        @throw HTTPCLIENT-STATE-ERROR the stream is already in use
         @throw HTTPCLIENT-REQUEST-BODY-ERROR a GET request specifies a body or enables request-body streaming
         @throw HTTPCLIENT-REQUEST-HEADER-ERROR a header field is refused (see @ref httpclientio_request_headers)
         @throw THREAD-CANCELLED the thread was cancelled (with @ref Qore::cancel_thread() "cancel_thread()" or by the
@@ -326,7 +330,7 @@ public class Http2ClientStreamHandle inherits HttpClientStreamHandle {
         try {
             checkTls();
             cancelled = recordSubmittedStream(h2conn.submitRequestSse(method, path, headers, body, queue, notifier,
-                \request_sent));
+                \request_sent, max_response_body_size));
             @assert(stream_id >= 0);
         } catch (hash<ExceptionInfo> ex) {
             # before the lock, which raises an interrupt again
@@ -836,7 +840,7 @@ public class Http2ClientStreamHandle inherits HttpClientStreamHandle {
             if (event_stream) {
                 h2conn.installEventStreamState(sid, queue, notifier, install_body);
             } else {
-                h2conn.installSseState(sid, queue, notifier, install_body);
+                h2conn.installSseState(sid, queue, notifier, install_body, max_response_body_size);
             }
         } catch (hash<ExceptionInfo> ex) {
             AutoLock al(lock);

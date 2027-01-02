@@ -1,0 +1,163 @@
+#!/usr/bin/env qore
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+%requires FsUtil
+%requires SqlUtil
+%requires Schema
+%requires ../SqlUtil/ListValueTables.qm
+
+%exec-class SchemaDefinitionsTest
+
+# Supply the stored version without looking up a version table.
+class OfflineSchema inherits DataSchema {
+    private {
+        *string stored;
+    }
+
+    constructor(ListValueDatasource ds, hash<auto> data, *string version) : DataSchema(ds, data) {
+        stored = version;
+    }
+
+    private *softstring getSchemaVersion() {
+        return stored;
+    }
+}
+
+class SchemaDefinitionsTest inherits QUnit::Test {
+    constructor() : Test("SchemaDefinitions", "1.0", \ARGV) {
+        addTestCase("binary column options", \binaryColumn());
+        addTestCase("shared column and index resolution", \sharing());
+        addTestCase("JSON and YAML files", \files());
+        addTestCase("schema option composition", \options());
+        addTestCase("schema sections", \sections());
+        addTestCase("migration selection", \migrations());
+        addTestCase("inspection rejects incomplete contracts", \inspection());
+        set_return_value(main());
+    }
+
+    binaryColumn() {
+        hash<GenericColumnInfo> col = c_binary();
+        assertEq(Type::Binary, col.qore_type);
+        assertFalse(col.notnull);
+        assertNothing(col.comment);
+        assertEq("", c_binary("").comment);
+        assertEq("画像", c_binary("画像").comment);
+        hash<GenericColumnInfo> required = c_binary(True, "payload");
+        assertEq(True, required.notnull);
+        assertEq("payload", required.comment);
+        assertNothing(c_binary(False, NOTHING).comment);
+        string longComment;
+        for (int i = 0; i < 2048; ++i) {
+            longComment += "字";
+        }
+        assertEq(2048, c_binary(longComment).comment.length());
+    }
+
+    sharing() {
+        hash<auto> columns = {"stamp": {"type": "timestamp", "notnull": True}};
+        hash<auto> indexes = {"by_stamp": {"columns": ("created",)}};
+        hash<auto> table = {
+            "columns": {"created": {"$use": "stamp"}, "updated": {"$use": "stamp", "notnull": False}},
+            "indexes": {"events_created": {"$use": "by_stamp"}},
+        };
+        hash<auto> resolved = DataSchemaLoader::resolveSharedDefinitions("events", table, columns, indexes);
+        assertEq({"type": "timestamp", "notnull": True}, resolved.columns.created);
+        assertEq({"type": "timestamp", "notnull": False}, resolved.columns.updated);
+        assertEq({"columns": ("created",)}, resolved.indexes.events_created);
+        assertEq({}, DataSchemaLoader::resolveSharedDefinitions("events", {}, NOTHING, NOTHING));
+        assertThrows("DATA-SCHEMA-ERROR", sub () {
+            DataSchemaLoader::resolveSharedDefinitions("events", table, NOTHING, indexes);
+        });
+        assertThrows("DATA-SCHEMA-ERROR", sub () {
+            DataSchemaLoader::resolveSharedDefinitions("events", table, columns, {});
+        });
+    }
+
+    private writeFixture(string path, string data) {
+        File f();
+        f.open2(path, O_CREAT | O_WRONLY | O_TRUNC);
+        f.write(data);
+        f.close();
+    }
+
+    files() {
+        string dir = make_tmp_dir();
+        on_exit remove_tree(dir);
+        string json = dir + "/sample.json";
+        string yaml = dir + "/sample.yaml";
+        writeFixture(json, "{\"title\":\"東京\",\"values\":[-1,2]}");
+        writeFixture(yaml, "title: 東京\nvalues: [-1, 2]\n");
+        hash<auto> expected = {"title": "東京", "values": (-1, 2)};
+        assertEq(expected, DataSchemaLoader::loadJsonFile(json));
+        assertEq(expected, DataSchemaLoader::loadYamlFile(yaml));
+        writeFixture(json, "{}");
+        writeFixture(yaml, "{}");
+        assertEq({}, DataSchemaLoader::loadJsonFile(json));
+        assertEq({}, DataSchemaLoader::loadYamlFile(yaml));
+        writeFixture(json, "[]");
+        writeFixture(yaml, "- item\n");
+        assertThrows("DATA-SCHEMA-ERROR", sub () { DataSchemaLoader::loadJsonFile(json); });
+        assertThrows("DATA-SCHEMA-ERROR", sub () { DataSchemaLoader::loadYamlFile(yaml); });
+    }
+
+    options() {
+        assertEq({}, AbstractSchema::combineOptions(NOTHING));
+        hash<auto> merged = AbstractSchema::combineOptions({"index": {"first": 1}}, NOTHING,
+            {"index": {"second": 2}}, {"table": {"label": "行"}});
+        assertEq({"index": {"first": 1, "second": 2}, "table": {"label": "行"}}, merged);
+    }
+
+    sections() {
+        ListValueDatasource ds("pgsql");
+        OfflineSchema schema(ds, {
+            "schema": {"name": "orders", "version": "1.0"},
+            "index_options": {"index_tablespace": "fast"},
+            "materialized_views": {"summary": {"comment": "集計"}},
+            "reference_data": {
+                "create_only": {"countries": ({"name": "日本"},)},
+                "insert_only": {"states": ({"name": "active"},)},
+            },
+        });
+        assertEq("fast", schema.getIndexOptions().index_tablespace);
+        assertEq("集計", schema.getMaterializedViews().summary.comment);
+        assertEq("日本", schema.getCreateOnlyReferenceData().countries[0].name);
+        assertEq("active", schema.getInsertOnlyReferenceData().states[0].name);
+        OfflineSchema empty(ds, {"schema": {"name": "empty", "version": "1.0"}});
+        assertNothing(empty.getMaterializedViews());
+        assertNothing(empty.getCreateOnlyReferenceData());
+        assertNothing(empty.getInsertOnlyReferenceData());
+        assertNothing(empty.getMigrations());
+        assertEq((), ds.log);
+    }
+
+    migrations() {
+        ListValueDatasource ds("pgsql");
+        hash<auto> data = {
+            "schema": {"name": "orders", "version": "3.0"},
+            "migrations": ({"version": "1.0"}, {"version": "2.0"},
+                {"version": "2.5", "min_source_version": "1.5"}, {"version": "3.0"}, {"version": "4.0"}),
+        };
+        OfflineSchema upgrade(ds, data, "1.0");
+        assertEq(5, upgrade.getMigrations().size());
+        list<hash<auto>> pending = upgrade.getPendingMigrations();
+        assertEq(("2.0", "3.0"), (map $1.version, pending));
+        OfflineSchema fresh(ds, data, NOTHING);
+        assertEq((), fresh.getPendingMigrations());
+        OfflineSchema current(ds, data, "3.0");
+        assertEq((), current.getPendingMigrations());
+        assertEq((), ds.log);
+    }
+
+    inspection() {
+        ListValueDatasource ds("pgsql");
+        assertThrows("DATA-SCHEMA-TABLE-MIGRATION-ARG-ERROR", sub () {
+            DataSchemaTableMigration::inspect_target(ds, {});
+        });
+        assertThrows("DATA-SCHEMA-TABLE-MIGRATION-ARG-ERROR", sub () {
+            DataSchemaTableMigration::inspect_alignment(ds, {});
+        });
+        assertEq((), ds.log);
+    }
+}

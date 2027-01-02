@@ -391,6 +391,12 @@ void QoreGMM::fitLocked(const StateLock& lk,
 
         n_features = static_cast<int>(data.cols());
 
+        // the covariance matrices and three more for a calculation, and the shares of each sample in the components
+        if (mlCheckMemory(mlAddBytes(mlMatrixBytes(n_features, n_features, static_cast<size_t>(n_components) + 3),
+                mlMatrixBytes(data.rows(), n_components)), "GaussianMixture fit", xsink)) {
+            return;
+        }
+
         // Initialize parameters using k-means++ seeding refined by Lloyd's k-means iterations
         initializeKMeansPP(data);
         refineInitialization(data);
@@ -456,6 +462,12 @@ void QoreGMM::update(const MatrixXd& data, ExceptionSink* xsink) {
         }
 
         if (qore_check_cancel(xsink, "GMM update")) {
+            return;
+        }
+
+        // the covariance matrices are there once more until the update is complete, and three for a calculation
+        if (mlCheckMemory(mlAddBytes(mlMatrixBytes(n_features, n_features, static_cast<size_t>(n_components) + 3),
+                mlMatrixBytes(data.rows(), n_components)), "GaussianMixture update", xsink)) {
             return;
         }
 

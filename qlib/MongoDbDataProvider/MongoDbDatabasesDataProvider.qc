@@ -92,8 +92,10 @@ public class MongoDbDatabasesDataProvider inherits DataProvider::AbstractDataPro
         return client.listDatabaseNames();
     }
 
-    #! Returns the given child provider or @ref nothing if the given child is unknown
-    /** @return the given child provider or @ref nothing if the given child is unknown
+    #! Creates a provider for the named database
+    /** @param name the database name
+
+        @return a new database provider for the supplied name
 
         @see getChildProviderEx()
     */

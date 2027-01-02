@@ -28,6 +28,9 @@
 # do not use $ for vars, assume local var scope
 %modern
 
+# the register of grants has weak references to them
+%allow-weak-references
+
 # require type definitions everywhere
 
 # enable all warnings
@@ -39,7 +42,7 @@
 %requires reflection
 
 module Util {
-    version = "3.18";
+    version = "3.19";
     desc    = "user module for generally useful routines";
     author  = "David Nichols <david@qore.org>";
     url     = "http://qore.org";
@@ -47,7 +50,7 @@ module Util {
     init    = sub () { init(); };
     # the functional domains of the module's own code; its public members that would hand one of them to a caller
     # restricted from it declare it or check the calling code (qore#6954)
-    domains = "NETWORK,FILESYSTEM,EXTERNAL_INFO,REFLECTION";
+    domains = "NETWORK,FILESYSTEM,EXTERNAL_INFO,REFLECTION,THREAD_CONTROL";
 }
 
 /** @mainpage Util Module
@@ -108,6 +111,7 @@ module Util {
     - @ref Util::slice()
     - @ref Util::substitute_env_vars()
     - @ref Util::substitute_env_vars_with_escape()
+    - @ref Util::substitute_path_env_vars()
     - @ref Util::tmp_location()
     - @ref Util::uniq()
     - @ref Util::zip()
@@ -119,6 +123,20 @@ module Util {
 */
 /** @page utilrelnotes Release Notes
 
+    @section util_3_19 Util 3.19
+    - @ref Util::substitute_env_vars() "substitute_env_vars()" and @ref Util::get_file_from_url()
+      "get_file_from_url()" raise \c ENV-SUBSTITUTION-ERROR for a reference to an environment variable in the text of
+      code that a restricting sandbox governs; environment variables are not replaced for such code (see
+      @ref util_env_subst_callers "the rules")
+    - added @ref Util::substitute_path_env_vars() "substitute_path_env_vars()",
+      @ref Util::env_vars_allowed() "env_vars_allowed()" and
+      @ref Util::has_env_reference() "has_env_reference()"
+    - the path of a \c file URL given to @ref Util::get_file_from_url() "get_file_from_url()" has the same references as
+      a string of @ref Util::substitute_env_vars() "substitute_env_vars()": <tt>\${NAME}</tt> and <tt>\$(NAME)</tt>
+      are replaced as well, and a name that begins with a digit or an underscore, such as in \c $5, is no reference
+    - added the classes @ref Util::EnvReferenceProof "EnvReferenceProof" and
+      @ref Util::EnvReferenceGrant "EnvReferenceGrant", with which a host permits the replacement for the file
+      locations that it gave (see @ref util_env_subst_grants "the permission")
 
     @section util_3_18 Util 3.18
     - the string of @ref Util::get_exception_string() "get_exception_string()" has limits for the text of an argument,
@@ -4773,7 +4791,8 @@ public data sub get_local_file(string path, *hash<UrlRetrievalOptions> options) 
 }
 
 #! Retrieves file data from the given URL
-/** File paths expand <tt>\$NAME</tt> to the environment value or an empty string if unset or inaccessible.
+/** File paths expand <tt>\$NAME</tt>, <tt>\${NAME}</tt> and <tt>\$(NAME)</tt> to the environment value or an empty
+    string if unset or inaccessible.
 
     @param url the URL for the file
     @param options retrieval options
@@ -4811,11 +4830,7 @@ public data sub get_file_from_url(string url, *hash<UrlRetrievalOptions> options
                     path += DirSep;
                 path += url_info.path;
             }
-            # do environment variable substitution
-            # the environment of the host only for a caller that could read it itself (qore#6844)
-            # (an empty value for each variable, as in the caller's own environment)
-            bool env_allowed = SandboxManager::callerMayReadExternalInfo();
-            map path = replace(path, "\$" + $1, env_allowed ? (ENV.$1 ?? "") : ""), (path =~ x/\$(\w+)/g);
+            path = substitute_path_env_vars(path);
 
             bool use_default = exists options.default_path && !absolute_path(path);
             if (use_default) {
@@ -4868,10 +4883,30 @@ public data sub get_file_from_url(string url, *hash<UrlRetrievalOptions> options
 
     @return the string with environment variables substituted; undefined variables are replaced with empty strings
 
-    For code restricted from external information (see @ref Qore::SandboxManager::callerMayReadExternalInfo()
-    "SandboxManager::callerMayReadExternalInfo()"), the environment is empty, as it is in that code itself: every
-    variable is replaced with an empty string (qore#6844); this also holds for the connection options, file locations
-    and paths that library code expands for such code
+    @anchor util_env_subst_callers
+    The environment is that of the host, so the calling code decides about the values; this also holds for the
+    connection options, file locations and paths that library code expands for it:
+    - code that a restricting sandbox governs (see @ref Qore::SandboxManager::isRestricted()
+      "SandboxManager::isRestricted()") gets no value: each reference in its text raises \c ENV-SUBSTITUTION-ERROR,
+      whether the variable exists or not, so that a part of a path is never left out silently.  The host can grant
+      the values with a policy barrier or a system-policy capability (see
+      @ref Qore::SandboxManager::callerMayReceiveHostSecrets() "SandboxManager::callerMayReceiveHostSecrets()")
+    - for other code restricted from external information (see
+      @ref Qore::SandboxManager::callerMayReadExternalInfo() "SandboxManager::callerMayReadExternalInfo()"), the
+      environment is empty, as it is in that code itself: every variable is replaced with an empty string (qore#6844)
+    - all other code gets the values, also trusted code that is governed only by a sandbox that allows uncontrolled
+      APIs
+
+    Code that must give a result for a text with such a reference, such as the name of a log file, replaces it with an
+    empty string where @ref env_vars_allowed() returns @ref False "False".
+
+    @anchor util_env_subst_grants
+    A host that makes an object with such a text and gives it to code that a restricting sandbox governs can permit the
+    replacement for exactly the texts that it gave.  For a connection, it calls
+    @ref ConnectionProvider::AbstractConnection::allowEnvReferences() "AbstractConnection::allowEnvReferences()"; an
+    object that it makes itself takes the permission from a grant of an
+    @ref Util::EnvReferenceProof "EnvReferenceProof" that is in force while the object is created.  The sandboxed code
+    can use the object, but gets neither the permission nor the values, and a text of its own is still refused.
 
     Supports the following syntax:
     - \c $VAR - simple variable reference
@@ -4890,7 +4925,9 @@ public data sub get_file_from_url(string url, *hash<UrlRetrievalOptions> options
     - at most 4 MiB added to the string
 
     @throw ENV-SUBSTITUTION-ERROR the replacement exceeded one of the limits above; the description names the limit and
-    the variables replaced last (in a cycle, the variables of the cycle), but not their values
+    the variables replaced last (in a cycle, the variables of the cycle), but not their values; also raised for a
+    reference in the text of code that a restricting sandbox governs (see above); the description gives only the
+    reference as written in the text
 
     @par Example:
     @code{.py}
@@ -4904,8 +4941,24 @@ s = substitute_env_vars("$UNDEFINED");               # returns "" (undefined var
     @since %Util 1.5.1
 */
 public string sub substitute_env_vars(string str) {
-    # a caller that could not read the environment itself gets no values from it (qore#6844)
-    hash<auto> env = SandboxManager::callerMayReadExternalInfo() ? ENV : {};
+    # each reference begins with "$"
+    if (str.find("$") < 0) {
+        return str;
+    }
+    return replace_env_references(str, get_env_for_caller(get_env_reference(str)));
+}
+
+#! Replaces the environment variable references in a string until none is left
+/** So the result can be given to a reader that replaces references itself.
+
+    @param str the string
+    @param env the variables
+
+    @return the string with all references replaced
+
+    @throw ENV-SUBSTITUTION-ERROR see substitute_env_vars()
+*/
+string sub replace_env_references(string str, hash<auto> env) {
     int steps = 0;
     return substitute_env_vars_intern(str, env, \steps, 0);
 }
@@ -4935,18 +4988,645 @@ string s = substitute_env_vars_with_escape("$HOME/price$$usd.csv");  # e.g., "/h
     @since %Util 3.17
 */
 public string sub substitute_env_vars_with_escape(string str) {
-    # a caller that could not read the environment itself gets no values from it (qore#6844)
-    hash<auto> env = SandboxManager::callerMayReadExternalInfo() ? ENV : {};
+    if (str.find("$") < 0) {
+        return str;
+    }
+    list<string> input = str.split("$$", False, True);
+    # the first reference in a part
+    hash<auto> env = get_env_for_caller((map $1, (map get_env_reference($1), input), exists $1)[0]);
     int steps = 0;
     # the limits are those of the whole string
     list<string> parts = ();
     int growth = 0;
-    foreach string part in (str.split("$$", False, True)) {
+    foreach string part in (input) {
         string expanded = substitute_env_vars_intern(part, env, \steps, growth);
         growth += expanded.size() - part.size();
         push parts, expanded;
     }
     return parts.join("$");
+}
+
+#! Substitutes the environment variables in a file path or in a reference to a file and returns the path
+/** Library code that reads a file for its caller uses it for a path.  A path has the same references as a string of
+    substitute_env_vars(); a \c $ that does not begin one, such as in <tt>"a$5"</tt>, is an ordinary character for any
+    calling code.
+
+    Unlike in substitute_env_vars(), references in the value of a variable are not replaced.
+
+    @param path the path to process
+
+    @return the path with each reference replaced with the value of the variable; undefined variables are replaced with
+    empty strings; the calling code decides about the values as for
+    @ref util_env_subst_callers "substitute_env_vars()"
+
+    @throw ENV-SUBSTITUTION-ERROR a restricting sandbox governs the calling code and \a path has a reference
+
+    @par Example:
+    @code{.py}
+string path = substitute_path_env_vars("$HOME/schemas/api.yaml");
+    @endcode
+
+    @since %Util 3.19
+*/
+public string sub substitute_path_env_vars(string path) {
+    if (path.find("$") < 0) {
+        return path;
+    }
+    *list<*string> refs = regex_extract(path, "(" + EnvReferencePattern + ")", RE_Global);
+    if (!refs) {
+        return path;
+    }
+    hash<auto> env = get_env_for_caller(refs[0]);
+    # one pass from left to right: a value is not searched, and "$A" is not replaced in "$AB"; the encoding of the path
+    # is kept
+    string rv = path.substr(0, 0);
+    foreach string ref in (refs) {
+        int pos = path.find(ref);
+        rv += path.substr(0, pos);
+        rv += env{(ref =~ x/^\$[{(]?(.*?)[)}]?$/s)[0]} ?? "";
+        path = path.substr(pos + ref.length());
+    }
+    return rv + path;
+}
+
+#! Returns @ref True "True" if the calling code gets values of the host's environment variables from library code
+/** Library code that puts the value of a variable that its caller names into a text of the caller asks this function
+    or uses @ref Util::substitute_env_vars() "substitute_env_vars()" (see @ref util_env_subst_callers "the rules").
+
+    @par Example:
+    @code{.py}
+string value = env_vars_allowed() ? ENV{name} ?? "" : "";
+    @endcode
+
+    @return @ref True "True" if the calling code gets the values; @ref False "False" for code restricted from external
+    information and for code that a restricting sandbox governs without a grant of the host
+
+    @since %Util 3.19
+*/
+public bool sub env_vars_allowed() {
+    return SandboxManager::callerMayReadExternalInfo() && !env_vars_refused();
+}
+
+#! Returns True if a restricting sandbox governs the calling code without a grant of the host
+/** A sandbox that allows uncontrolled APIs governs trusted code, such as the interfaces of a host, so the question is
+    not whether there is a sandbox; only callerMayReceiveHostSecrets() sees a grant of the host
+*/
+bool sub env_vars_refused() {
+    return SandboxManager::isRestricted() && !SandboxManager::callerMayReceiveHostSecrets();
+}
+
+#! Returns @ref True "True" if a text has a reference that substitute_env_vars() replaces
+/** A \c $ that does not begin a reference, such as in <tt>"a$5"</tt>, is an ordinary character.
+
+    @par Example:
+    @code{.py}
+bool b = has_env_reference("$HOME/config");
+    @endcode
+
+    @param str the text
+
+    @return @ref True "True" if the text has at least one reference to an environment variable; whether the calling code
+    gets the value is not checked (see @ref env_vars_allowed())
+
+    @since %Util 3.19
+*/
+public bool sub has_env_reference(string str) {
+    return exists get_env_reference(str);
+}
+
+#! Returns the first reference in the text that substitute_env_vars() replaces, or nothing if there is none
+*string sub get_env_reference(string str) {
+    if (str.find("$") < 0) {
+        return;
+    }
+    return regex_extract(str, "(" + EnvReferencePattern + ")")[0];
+}
+
+#! Matches each reference that substitute_env_vars() replaces
+const EnvReferencePattern = "\\$[A-Za-z][A-Za-z0-9_]*|\\${[^{}]*}|\\$\\([^()]*\\)";
+
+#! Returns the environment variables that the calling code gets for the references in a text
+/** The one place that decides about the values of the host's environment in the text of a caller; see
+    @ref util_env_subst_callers "substitute_env_vars()"
+
+    @param ref the first reference in the text of the caller, if it has one
+
+    @return the environment, or an empty hash if the calling code gets no values
+
+    @throw ENV-SUBSTITUTION-ERROR a restricting sandbox governs the calling code and the text has a reference
+*/
+hash<auto> sub get_env_for_caller(*string ref) {
+    if (env_vars_refused()) {
+        if (exists ref) {
+            throw "ENV-SUBSTITUTION-ERROR", sprintf("the reference %y to an environment variable is not allowed: a "
+                "sandbox governs the calling code, which gets no environment variables of the host", ref);
+        }
+        return {};
+    }
+    # a caller that could not read the environment itself gets no values from it (qore#6844)
+    return SandboxManager::callerMayReadExternalInfo() ? ENV : {};
+}
+
+#! The register of the open grants of environment reference proofs
+/** Not public: only EnvReferenceProof uses it.  It serves the objects of all code of the process, so it is a shared
+    object that only its own methods change, each in an update scope (see
+    @ref Qore::SandboxManager::updateSharedObject() "SandboxManager::updateSharedObject()").
+*/
+class EnvReferenceRegistry {
+    public {
+        #! the lock of \c grants
+        Mutex lock();
+
+        #! the open grants by thread, innermost last; each has the \c id of its EnvReferenceGrant object, a weak
+        #! reference to this object as \c grant, its \c proof and the \c frame of the code that made it
+        /** A record counts only as long as its object exists: a limit of a sandbox can end the thread's cleanup before
+            the object's destructor has removed the record
+        */
+        hash<string, list<hash<auto>>> grants = {};
+    }
+
+    constructor() {
+        SandboxManager::shareObject(self);
+    }
+
+    #! Adds a grant for the given thread, and removes those whose objects are gone; the caller holds \c lock
+    addGrant(string tid, EnvReferenceGrant grant, EnvReferenceProof proof, int frame) {
+        hash<auto> entry = {"id": get_object_unique_hash(grant), "proof": proof, "frame": frame};
+        entry.grant := grant;
+        SandboxManager::updateSharedObject(self, sub () {
+            grants{tid} = (select (grants{tid} ?? ()), $1.grant) + (entry,);
+        });
+    }
+
+    #! Removes the grant with the given ID of the given thread, if there is one; the caller holds \c lock
+    removeGrant(string tid, string id) {
+        SandboxManager::updateSharedObject(self, sub () {
+            *list<hash<auto>> l = grants{tid};
+            if (list<hash<auto>> keep = (select l, $1.id != id) ?? ()) {
+                grants{tid} = keep;
+            } else {
+                remove grants{tid};
+            }
+        });
+    }
+}
+
+#! The host's permission to replace the environment variable references in given texts, also for governed code
+/** Code that a restricting sandbox governs gets no environment variables for the references in a text (see
+    @ref util_env_subst_callers "substitute_env_vars()").  A library object of the host that keeps the location of a
+    file with a reference and reads it later, such as a connection with a path in an option, can hold a proof that the
+    host made for exactly this text, and then reads with resolve() and readWith().
+
+    A proof covers only the location of a file: a path, or a location with the scheme \c file.  The references are
+    replaced where @ref filelocationhandlerintro "FileLocationHandler" replaces them: not in the options at the end of
+    the location (<tt>{...}</tt>), and the values never make another kind of location of a path.
+
+    A proof
+    - is made only by code that gets the values itself and only when it asks for it with create(); an object without a
+      proof has no permission
+    - covers only the file locations that it was made for: another text that the code that uses the object gives is
+      refused
+    - cannot be made by code that a restricting sandbox governs, and cannot be copied or serialized
+    - gives a value only to unrestricted code and to library code that calls it directly, not to the code that a
+      sandbox governs and that got the proof
+
+    The file-system and network policies stay in force for the read.  An object that takes a proof from a grant decides
+    whether its copies have it: they read only the same text.
+
+    @par Example:
+    @code{.py}
+# in the host
+EnvReferenceProof proof = EnvReferenceProof::create("file://$APP_DIR/config.yaml");
+# in the library object that keeps the location, when it reads it for a caller
+string text = proof.readWith(location, string sub (string l) {
+    return FileLocationHandler::getTextFileFromLocation(l);
+});
+    @endcode
+
+    @note
+    - the holder keeps the proof in a \c private:internal \c transient member, and never gives the resolved text to
+      its caller, also not in an option, a log message or an exception
+    - the object calls resolve() and readWith() in a function or method, not in a closure or a call reference, which
+      get no values during a governed call
+    - an object that reads in another thread calls resolve() in the thread that starts the read and gives the other
+      thread the resolved text
+
+    @since %Util 3.19
+*/
+public final class EnvReferenceProof {
+    private:internal {
+        #! the texts that the proof covers
+        hash<string, bool> texts;
+
+        #! the register of the open grants
+        static EnvReferenceRegistry registry();
+
+        #! the register for the grants of this proof, which therefore outlives the proof
+        EnvReferenceRegistry reg;
+    }
+
+    #! Creates a proof
+    private:internal constructor(hash<string, bool> texts) {
+        self.texts = texts;
+        reg = registry;
+    }
+
+    #! A copy of a proof is not a proof
+    /** @throw PERMISSION-DENIED always
+    */
+    copy() {
+        throw "PERMISSION-DENIED", "an environment reference proof cannot be copied";
+    }
+
+    #! Returns a proof for the given texts
+    /** @param texts the file locations whose references may be replaced; a text without a reference that is replaced
+        when the file is read and a location with another scheme than \c file are ignored
+
+        @return the proof, or nothing if no text is covered
+
+        @throw PERMISSION-DENIED the calling code gets no values of the host's environment variables itself (see
+        env_vars_allowed())
+    */
+    static *EnvReferenceProof create(softlist<string> texts) {
+        if (!env_vars_allowed()) {
+            throw "PERMISSION-DENIED", "the calling code may not permit the replacement of environment variables, as "
+                "it gets no environment variables of the host itself";
+        }
+        hash<string, bool> h = map {$1: True}, texts, exists EnvReferenceProof::getPath($1);
+        return h ? new EnvReferenceProof(h) : NOTHING;
+    }
+
+    #! Returns the part of a file location whose references are replaced, or nothing if there is no reference in it
+    /** The location is divided as FileLocationHandler does it
+    */
+    private:internal static *string getPath(string text) {
+        if (text.find("$") < 0) {
+            return;
+        }
+        *string scheme = (text =~ x/^([A-Za-z0-9_][A-Za-z0-9_+.-]*:\/\/)/)[0];
+        if (exists scheme && scheme != "file://") {
+            return;
+        }
+        # the braces of a reference such as "${NAME}" do not start the options
+        string opts = (text =~ x/((?<!\$){.*}\n?)\z/)[0] ?? "";
+        int start = scheme ? scheme.length() : 0;
+        string path = text.substr(start, text.length() - start - opts.length());
+        return has_env_reference(path) ? path : NOTHING;
+    }
+
+    #! Returns the covered text with the references in its path replaced
+    /** A value never makes a location with another scheme of a path
+    */
+    private:internal static string replaceReferences(string text) {
+        string path = EnvReferenceProof::getPath(text) ?? "";
+        string resolved = replace_env_references(path, ENV);
+        int start = text.startsWith("file://") ? 7 : 0;
+        string rv = (start || resolved =~ /^[A-Za-z0-9_][A-Za-z0-9_+.-]*:\/\// ? "file://" : "") + resolved
+            + text.substr(start + path.length());
+        # the options are divided from the path again when the location is read
+        if (text.substr(start + path.length()) != ((rv =~ x/((?:{).*(?:})\n?)\z/)[0] ?? "")) {
+            throw "ENV-SUBSTITUTION-ERROR", sprintf("the environment variables in the file location %y have values "
+                "that would be read as options of the location", text);
+        }
+        return rv;
+    }
+
+    #! Returns True if the proof covers the given text
+    bool covers(string text) {
+        return texts{text} ?? False;
+    }
+
+    #! Returns the text with its references replaced if the proof covers it, else the text as it is
+    /** References in the text that is returned as it is are decided when it is read, for the code that reads it.
+
+        @param text the text
+
+        @return the text with the values, only for unrestricted code and for library code that calls this method
+        directly; other code gets the text as it is
+
+        @throw ENV-SUBSTITUTION-ERROR the values would be read as options at the end of the location (<tt>{...}</tt>),
+        or see substitute_env_vars(); the description does not give the values
+    */
+    string resolve(string text) {
+        if (!texts{text}) {
+            return text;
+        }
+        return EnvReferenceProof::mayResolve(SandboxManager::getImmediateCaller())
+            ? EnvReferenceProof::replaceReferences(text)
+            : text;
+    }
+
+    #! Calls the code with the resolved text and keeps the values out of the exceptions that it raises
+    /** @param text the text; see resolve()
+        @param c the code that reads; it is called with the resolved text, or with the text as it is if the calling code
+        gets the values itself (see env_vars_allowed()), so that the read is the same as without a proof
+
+        @return the value that \a c returns
+
+        @throw ENV-SUBSTITUTION-ERROR see resolve()
+
+        @note if the proof replaced a reference, an exception that \a c raises is raised again with its code and its
+        error number (see get_expanded_path_error()), but with a description that gives only the text as given and the
+        reason, and without another argument and its chain: a library can give a path in many forms, such as a
+        normalized or an encoded one, so that a value could not be found in the description.
+        The exception of a cancelled thread, an interrupted %Program or an exceeded sandbox limit keeps the argument
+        that tells the request.
+    */
+    auto readWith(string text, code c) {
+        if (!texts{text} || env_vars_allowed()
+            || !EnvReferenceProof::mayResolve(SandboxManager::getImmediateCaller())) {
+            return c(text);
+        }
+        return EnvReferenceProof::callHidingValues(text, c, EnvReferenceProof::replaceReferences(text));
+    }
+
+    #! Calls the code with a value of the environment and keeps the value out of the exceptions that it raises
+    /** @param text the text as it was given, for the description
+        @param c the code
+        @param arg the argument of the code
+    */
+    private:internal static auto callHidingValues(string text, code c, auto arg) {
+        *string err;
+        bool interrupted;
+        *hash<auto> info;
+        *hash<auto> error;
+        try {
+            return c(arg);
+        } catch (hash<ExceptionInfo> ex) {
+            err = ex.err;
+            # the code, the reason and the error number, with the text as it was given; nothing of the description
+            error = get_expanded_path_error(text, "", ex, True);
+            if (inlist(err, ("THREAD-CANCELLED", "PROGRAM-INTERRUPTED", "SANDBOX-TIMEOUT", "SANDBOX-MEMORY-LIMIT"))) {
+                # the code that made the request finds it by the argument (see CancellationScope::isOwn()).  A library
+                # can add the location to the description, also of an exception of the runtime, so that is never kept.
+                # The runtime's argument has only numbers, and the source and the reason of a cancellation
+                if (ex.arg.typeCode() == NT_HASH
+                    && !(select ex.arg.pairIterator(), !inlist($1.key, ("source", "reason"))
+                    && !inlist($1.value.typeCode(), (NT_INT, NT_BOOLEAN, NT_NOTHING)))) {
+                    info = ex.arg;
+                }
+                interrupted = True;
+            }
+        }
+        if (interrupted) {
+            throw err, sprintf("interrupted while the file location %y was used", text), info;
+        }
+        throw err, "the file location cannot be used: " + (error ? error.desc : "the reason is not known"), error.arg;
+    }
+
+    #! Hands the permission on to the library code that the calling code calls in this thread
+    /** An object that creates another one, such as a connection that creates a client, calls this method so that the
+        constructor of the new object can read a location with readGranted().  It never gets the proof itself.
+
+        The grant is recorded only if unrestricted code or library code calls this method directly.
+
+        @return an object that must be kept in a local variable until the other object was created: the grant ends when
+        it is destroyed
+    */
+    EnvReferenceGrant grant() {
+        EnvReferenceGrant rv(self);
+        *hash<ImmediateCallerInfo> caller = SandboxManager::getImmediateCaller();
+        if (caller && !caller.restricted) {
+            AutoLock al(reg.lock);
+            reg.addGrant(string(gettid()), rv, self, caller.frame);
+        }
+        return rv;
+    }
+
+    #! Ends the given grant of this proof (see EnvReferenceGrant)
+    /** The grant ends also if the calling code has used up the time that its cleanups have after a limit of its
+        sandbox: the lock would raise the limit again, and the grant would stay for a later call of the thread
+
+        @param tid the thread that the grant is for
+        @param id the unique hash of its EnvReferenceGrant object
+    */
+    endGrant(string tid, string id) {
+        defer_thread_cancel(\endGrantIntern(), tid, id);
+    }
+
+    #! Ends the given grant of this proof; called with interrupts deferred
+    private:internal endGrantIntern(string tid, string id) {
+        AutoLock al(reg.lock);
+        reg.removeGrant(tid, id);
+    }
+
+    #! Calls the code with the text, resolved if a grant in this thread covers it (see grant() and readWith())
+    /** A grant counts only if every frame between the code that made it and the code that calls this method is
+        unrestricted or library code: code that a sandbox governs and that runs in between, such as a callback, a logger
+        or a derived class, and what such code calls, gets the text as it is.
+
+        @param text the text
+        @param c the code that reads; it is called with the text (see readWith())
+
+        @return the value that \a c returns
+
+        @par Example:
+        @code{.py}
+# in the constructor of a client that a connection creates
+validator = EnvReferenceProof::readGranted(opts.swagger, auto sub (string loc) {
+    return SwaggerLoader::fromUrl(loc);
+});
+        @endcode
+    */
+    static auto readGranted(string text, code c) {
+        *EnvReferenceProof proof = EnvReferenceProof::getGranted(text,
+            SandboxManager::getImmediateCaller().trusted_frame);
+        return proof ? proof.readWith(text, c) : c(text);
+    }
+
+    #! Calls the code that reads the file or directory of an option with the references in the text replaced
+    /** An object keeps the location of a file as it was given: the values of the references are used only while the
+        file is read, so they are not in its options, its errors or its serialized form.
+
+        The references are replaced as with readGranted() if a grant covers the text, and otherwise with
+        substitute_env_vars() for code that gets the values (see env_vars_allowed()).  Any other code is refused: also
+        code restricted from external information, for which substitute_env_vars() gives empty values, as an empty value
+        would name another file or directory.
+
+        @param text the text as it was given
+        @param c the code that reads; it is called with the location to read, in which nothing is left to
+        replace, so that it can read with @ref filelocationhandlerintro "FileLocationHandler" as well
+
+        @return the value that \a c returns
+
+        @throw ENV-SUBSTITUTION-ERROR the text has a reference, and the calling code gets no environment variables; see
+        also substitute_env_vars() and resolve()
+
+        @par Example:
+        @code{.py}
+SSLTrustStore store = EnvReferenceProof::readLocation(opts.ssl_ca_path, SSLTrustStore sub (string dir) {
+    return SSLTrustStore::fromDirectory(dir);
+});
+        @endcode
+    */
+    static auto readLocation(string text, code c) {
+        if (text.find("$") < 0) {
+            return c(text);
+        }
+        *EnvReferenceProof proof = env_vars_allowed()
+            ? NOTHING
+            : EnvReferenceProof::getGranted(text, SandboxManager::getImmediateCaller().trusted_frame);
+        if (proof) {
+            return EnvReferenceProof::callHidingValues(text, c, EnvReferenceProof::replaceReferences(text));
+        }
+        return c(EnvReferenceProof::replaceWithoutProof(text));
+    }
+
+    #! Returns the text with the references replaced for code that gets the values itself, and refuses other code
+    private:internal static string replaceWithoutProof(string text) {
+        # code restricted from external information would get another location, as substitute_env_vars() gives it empty
+        # values
+        if (!SandboxManager::callerMayReadExternalInfo()
+            && (*string ref = get_env_reference(text))) {
+            throw "ENV-SUBSTITUTION-ERROR", sprintf("the reference %y to an environment variable is not allowed: the "
+                "calling code is restricted from external information", ref);
+        }
+        return substitute_env_vars(text);
+    }
+
+    #! Returns the proof for an object that uses the file locations in the given texts itself, later
+    /** For a client that keeps its locations as they were given and uses them for a request: made by code that gets the
+        values, or in a grant (see grant()), it goes on working for the code that it is lent to.  The client keeps the
+        proof in a \c private:internal \c transient member and uses the locations with useWith().
+
+        @param texts the locations; values that are not set are ignored
+
+        @return the proof, or nothing if no text has a reference or there is no permission
+    */
+    static *EnvReferenceProof takeForHolder(list<auto> texts) {
+        list<string> l = map $1, texts, $1.typeCode() == NT_STRING && $1.find("$") >= 0;
+        if (!l) {
+            return;
+        }
+        if (env_vars_allowed()) {
+            return EnvReferenceProof::create(l);
+        }
+        *int trusted_frame = SandboxManager::getImmediateCaller().trusted_frame;
+        foreach string text in (l) {
+            if (*EnvReferenceProof proof = EnvReferenceProof::getGranted(text, trusted_frame)) {
+                return proof;
+            }
+        }
+    }
+
+    #! Calls the code with the locations of an object that keeps them as they were given, with the references replaced
+    /** The references are replaced for code that gets the values itself (see env_vars_allowed()), and otherwise in the
+        texts that \a proof covers; the exceptions of \a c are as those of readWith().  A reference in any other text is
+        refused, as by readLocation().
+
+        @param proof the proof of the object (see takeForHolder())
+        @param texts the locations as they were given; a value that is not set is given to \a c as it is
+        @param c the code that uses the locations; it is called with the list of the locations to use
+
+        @return the value that \a c returns
+
+        @throw ENV-SUBSTITUTION-ERROR a text has a reference that is not replaced for the calling code
+    */
+    static auto useWith(*EnvReferenceProof proof, list<auto> texts, code c) {
+        if (!(select texts, $1.typeCode() == NT_STRING && $1.find("$") >= 0)) {
+            return c(texts);
+        }
+        if (env_vars_allowed()) {
+            return c((map $1.typeCode() == NT_STRING ? substitute_env_vars($1) : $1, texts));
+        }
+        hash<string, bool> covered = proof && EnvReferenceProof::mayResolve(SandboxManager::getImmediateCaller())
+            ? proof.texts
+            : {};
+        list<auto> l = map $1.typeCode() != NT_STRING ? $1
+            : (covered{$1} ? EnvReferenceProof::replaceReferences($1) : EnvReferenceProof::replaceWithoutProof($1)),
+            texts;
+        list<string> names = map EnvReferenceProof::getName($1), texts, $1.typeCode() == NT_STRING && covered{$1};
+        return names ? EnvReferenceProof::callHidingValues((foldl $1 + ", " + $2, names), c, l) : c(l);
+    }
+
+    #! Returns the text for an error: without the type in front of the name of a Kerberos credential cache or key table
+    /** A type and a name look like a user and a password, which an error does not give
+    */
+    private:internal static string getName(string text) {
+        return (text =~ x/^[A-Z]+::?([^:]+)$/)[0] ?? text;
+    }
+
+    #! Returns the proof of a grant in this thread that covers the text, for an object that reads the text later
+    /** For the constructor of an object that a connection creates and that reads a location each time that it needs it,
+        such as a credential for each request; see readGranted() for the code that gets it and for an object that reads
+        only once.  The object keeps the proof in a \c private:internal \c transient member, as the object that made
+        the grant does.
+
+        @param text the text
+
+        @return the proof, or nothing if there is no grant for the text and the calling code
+    */
+    static *EnvReferenceProof takeGranted(*string text) {
+        return text.val()
+            ? EnvReferenceProof::getGranted(text, SandboxManager::getImmediateCaller().trusted_frame)
+            : NOTHING;
+    }
+
+    #! Returns the proof of the innermost grant of this thread that covers the text for the given caller
+    private:internal static *EnvReferenceProof getGranted(string text, *int trusted_frame) {
+        if (!exists trusted_frame || text.find("$") < 0) {
+            return;
+        }
+        EnvReferenceRegistry r = registry;
+        AutoLock al(r.lock);
+        *list<hash<auto>> l = r.grants{string(gettid())};
+        for (int i = l.size() - 1; i >= 0; --i) {
+            # false if the object of the grant is gone
+            if (!l[i].grant) {
+                continue;
+            }
+            EnvReferenceProof granted = l[i].proof;
+            if (granted.texts{text} && l[i].frame >= trusted_frame) {
+                return granted;
+            }
+        }
+    }
+
+    #! Returns True if the code that called a method of this class directly gets the values
+    /** The code of a library module gets them when one of its functions or methods makes the call itself, also when it
+        runs for a governed call.  The code of the governed call, an unknown caller, and any closure or call reference
+        that is created during the governed call do not, also when library code calls it: a reference to a method of the
+        proof that governed code gives to library code therefore gives no value.
+    */
+    private:internal static bool mayResolve(*hash<ImmediateCallerInfo> caller) {
+        return caller && !caller.restricted;
+    }
+}
+
+#! A grant of an EnvReferenceProof; it ends when the object is destroyed (see EnvReferenceProof::grant())
+/** The object gives its holder nothing: it has no public member or method
+
+    @since %Util 3.19
+*/
+public final class EnvReferenceGrant {
+    private:internal {
+        #! the proof that the grant is for
+        transient EnvReferenceProof proof;
+
+        #! the thread that the grant is for
+        string tid = string(gettid());
+    }
+
+    #! Creates the object; only EnvReferenceProof::grant() records a grant for it
+    constructor(EnvReferenceProof proof) {
+        self.proof = proof;
+    }
+
+    #! A grant cannot be copied
+    /** @throw PERMISSION-DENIED always
+    */
+    copy() {
+        throw "PERMISSION-DENIED", "a grant for environment references cannot be copied";
+    }
+
+    #! Ends the grant, also in another thread
+    destructor() {
+        # a destructor raises no exception
+        try {
+            proof.endGrant(tid, get_object_unique_hash(self));
+        } catch (hash<ExceptionInfo> ex) {
+        }
+    }
 }
 
 #! The maximum number of steps in one substitute_env_vars() call; each step replaces one variable (qore#9667)

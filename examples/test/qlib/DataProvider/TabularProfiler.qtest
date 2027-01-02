@@ -81,9 +81,18 @@ public class TabularProfilerTest inherits QUnit::Test {
         addTestCase("mixed types report counter-examples", \mixedTypes());
         addTestCase("duplicate and empty headers", \headers());
         addTestCase("wide period columns", \widePeriods());
+        addTestCase("header rows with years, weeks, days or dates", \periodHeaders());
+        addTestCase("only a series of periods takes the place of a header row", \periodSeries());
+        addTestCase("periods over a header of two rows", \periodsOverGroups());
+        addTestCase("overlapping merged ranges", \overlappingMerged());
+        addTestCase("sheets without a header whose first row looks like periods", \periodData());
+        addTestCase("title rows are no candidates for the header row", \certainHeaders());
+        addTestCase("the candidates for the header row", \headerCandidates());
+        addTestCase("the header row is decided by the caller", \headerDecided());
         addTestCase("sheets without a header, empty sheets, and partial reads", \noHeader());
         addTestCase("the header row the caller gives, or none", \givenHeaderRow());
         addTestCase("hidden sheets, formulas, named ranges, and text formats", \workbook());
+        addTestCase("numbers as headers (qore#10487)", \numberHeaders());
         addTestCase("text-only and single-column sheets", \textOnly());
         addTestCase("redaction", \redaction());
         addTestCase("empty markers", \emptyMarkers());
@@ -914,6 +923,36 @@ public class TabularProfilerTest inherits QUnit::Test {
         assertEq("Ship date", sheet.columns[0].header);
     }
 
+    numberHeaders() {
+        foreach hash<auto> i in ((
+            {"cell": 2026.0, "header": "2026"},
+            {"cell": 0.0, "header": "0"},
+            {"cell": -0.0, "header": "0"},
+            {"cell": -3.0, "header": "-3"},
+            {"cell": 2026.5, "header": "2026.5"},
+            {"cell": 0.1, "header": "0.1"},
+            {"cell": 1234567.891, "header": "1234567.891"},
+            # the greatest number of digits that a float holds, and whole numbers that are no int
+            {"cell": 999999999999999.0, "header": "999999999999999"},
+            {"cell": 1e15, "header": "1000000000000000"},
+            {"cell": 1e19, "header": "10000000000000000000"},
+            {"cell": -1e19, "header": "-10000000000000000000"},
+            {"cell": 2026, "header": "2026"},
+            {"cell": 12.50n, "header": "12.5"},
+            # a text stays as it is
+            {"cell": "2026.0", "header": "2026.0"},
+            {"cell": " 1e3 ", "header": "1e3"},
+        )) {
+            auto sheet = TabularProfiler::profile(<TabularWorkbookGrid>{
+                "format": "xlsx",
+                "sheets": (<TabularSheetGrid>{"name": "s", "rows": (("SKU", i.cell), ("A-1", 1.0), ("A-2", 2.0))},),
+            }, <TabularProfileOptions>{"header_row": 1, "redact": False}).sheets[0];
+            assertEq(i.header, sheet.columns[1].header, sprintf("%y", i.cell));
+            assertEq(("int", (("A-1", 1.0), ("A-2", 2.0))), (sheet.columns[1].type, sheet.samples),
+                sprintf("%y: the data stays", i.cell));
+        }
+    }
+
     redaction() {
         assertEq("XXX-999 xx", TabularProfiler::redact("ACM-123 kg"));
         assertEq("Xxxxx", TabularProfiler::redact("Žluťá"));
@@ -1223,11 +1262,401 @@ public class TabularProfilerTest inherits QUnit::Test {
         assertThrows("LOCATION-ERROR", \prov.doRequest(), {"path": "file:///missing"});
     }
 
-    private hash<TabularSheetProfile> profileOne(list<list<auto>> rows) {
+    #! Header rows that hold numbers or dates: none of them is passed over in silence (qore#10482)
+    periodHeaders() {
+        list<list<auto>> shifts = (("Anna", "F", "S", "N"), ("Petr", "S", "S", "F"), ("Eva", "N", "F", "F"));
+        list<list<auto>> amounts = (("A-1", 5, 6, 7), ("A-2", 8, 9, 10));
+        foreach list<auto> header in ((
+            ("Name", 1, 2, 3),
+            ("Name", "1", "2", "3"),
+            ("Name", 1.0, 2.0, 3.0),
+            ("Name:", 1, 2, 3),
+            # the end of a month and of a year
+            ("Name", 30, 31, 1),
+            ("Name", 51, 52, 1),
+            ("Name", 2024, 2025, 2026),
+            ("Name", 2026-01-01, 2026-01-02, 2026-01-03),
+            ("Name", "2026-01-01", "2026-01-02", "2026-01-03"),
+            ("Name", "30.01.2026", "31.01.2026", "01.02.2026"),
+            # the month first
+            ("Name", "01/30/2026", "01/31/2026", "02/01/2026"),
+            ("Name", "2026-01-01 06:00", "2026-01-01 14:00", "2026-01-01 22:00"),
+        )) {
+            string what = sprintf("%y", header);
+            # text under it: the row is the header row, and the finding says that it is uncertain
+            hash<TabularSheetProfile> sheet = profileOne((header,) + shifts);
+            assertEq(1, sheet.header_row, what);
+            assertEq((), sheet.title_rows, what);
+            assertEq(2, sheet.data_region.first_row, what + ": the first record is data");
+            assertEq(3, sheet.samples.size(), what);
+            assertUncertain((1, 2), 2, sheet, what);
+            assertNothing(finding(sheet, "no_header_row"), what);
+
+            # numbers under it: no row is taken, the row is the proposal
+            sheet = profileOne((header,) + amounts);
+            assertNothing(sheet.header_row, what);
+            assertEq(1, sheet.data_region.first_row, what + ": every row is data");
+            assertEq("no_header_row", sheet.findings[0].code, what);
+            assertUncertain((1,), 1, sheet, what);
+        }
+
+        # a title row above it
+        hash<TabularSheetProfile> sheet = profileOne((("Plan 2026",), (), ("Name", 1, 2, 3)) + shifts);
+        assertEq(3, sheet.header_row);
+        assertEq((1,), sheet.title_rows);
+        assertUncertain((3, 4), 2, sheet, "under a title row");
+
+        # one year: not enough to take the row, but it is reported
+        sheet = profileOne((("Part", "Site", 2024), ("A-1", "Brno", "x"), ("A-2", "Praha", "y")));
+        assertEq(2, sheet.header_row);
+        assertUncertain((2, 1), 2, sheet, "one year");
+
+        # an empty first cell: a shift plan, or column numbers over the names
+        sheet = profileOne(((NOTHING, 1, 2, 3),) + shifts);
+        assertEq(2, sheet.header_row);
+        assertUncertain((2, 1), 2, sheet, "an empty first cell");
+        sheet = profileOne(((NOTHING, 2024, 2025, 2026),) + amounts);
+        assertNothing(sheet.header_row);
+        assertUncertain((1,), 1, sheet, "an empty first cell over numbers");
+
+        # text with an empty first cell, over text
+        sheet = profileOne(((NOTHING, "Shift", "Place"), ("Anna", "F", "Brno"), ("Petr", "S", "Praha")));
+        assertEq(2, sheet.header_row);
+        assertUncertain((2, 1), 2, sheet, "labels with an empty first cell");
+
+        # recognized without a guess
+        sheet = profileOne((("SKU", "W1", "W2", "W3"),) + amounts);
+        assertEq(1, sheet.header_row);
+        assertNothing(finding(sheet, "header_row_uncertain"));
+    }
+
+    #! At least three periods in equal steps are a header row; fewer or uneven ones are only reported (qore#10482)
+    periodSeries() {
+        list<list<auto>> table = (("SKU", "Name", "City"), ("A-1", "Nut", "Brno"), ("A-2", "Bolt", "Praha"));
+        foreach list<auto> row in ((
+            ("Total", 2, 5),
+            ("Stock", 2025, 2026),
+            ("Plan", 2026-01-01, 2026-01-02),
+        )) {
+            hash<TabularSheetProfile> sheet = profileOne((row,) + table);
+            assertEq(2, sheet.header_row, sprintf("%y", row));
+            assertEq(("SKU", "Name", "City"), (map $1.header, sheet.columns), sprintf("%y", row));
+            assertUncertain((2, 1), 2, sheet, sprintf("%y", row));
+        }
+
+        # three periods in the three columns after the label
+        table = map $1 + ("x" + $#,), table;
+        foreach list<auto> row in ((
+            ("Stock", 2024, 2025, 2026),
+            ("Stock", 1, 2, 3),
+            ("Stock", 5, 10, 15),
+            # 1 after the end of a month or a year is a step
+            ("Stock", 30, 31, 1),
+            ("Stock", 12, 1, 2),
+            # weeks, over the change of the year and a leap day
+            ("Stock", 2025-12-22, 2025-12-29, 2026-01-05),
+            ("Stock", "2024-02-26", "2024-03-04", "2024-03-11"),
+            ("Stock", "28.02.2024", "29.02.2024", "01.03.2024"),
+            # the same day of each month
+            ("Stock", 2026-01-01, 2026-02-01, 2026-03-01),
+            ("Stock", "15.11.2026", "15.12.2026", "15.01.2027"),
+            # dates in different forms are on one scale
+            ("Stock", "01.01.2026", "2026-01-02", 2026-01-03),
+            ("Stock", "2026-01-01 00:00", "02.01.2026", "2026-01-03"),
+        )) {
+            hash<TabularSheetProfile> sheet = profileOne((row,) + table);
+            assertEq(1, sheet.header_row, sprintf("%y", row));
+            assertUncertain((1, 2), 2, sheet, sprintf("%y", row));
+        }
+
+        foreach list<auto> row in ((
+            ("Stock", 1, 2, 4),
+            ("Stock", 2020, 2025, 2026),
+            # 1 again is a step of 1
+            ("Stock", 20, 30, 1),
+            ("Stock", 2026-01-01, 2026-01-02, 2026-01-04),
+            # not each one month after the one before
+            ("Stock", 2026-01-01, 2026-01-05, 2026-02-05),
+            ("Stock", 2026-01-01, 2026-02-01, 2026-04-01),
+            ("Stock", 2026-01-01, 2026-02-01, 2026-03-02),
+            ("Stock", "01.01.2026", "2026-01-02", "2026-01-05"),
+            # no periods, but the same columns
+            ("Stock", 3, 2, 1),
+            ("Stock", "01.01.2026", "2025-01-02", "2024-01-03"),
+            ("Stock", 1, 2026, 2027),
+            # a date that does not exist
+            ("Stock", "31.02.2026", "01.03.2026", "02.03.2026"),
+        )) {
+            hash<TabularSheetProfile> sheet = profileOne((row,) + table);
+            assertEq(2, sheet.header_row, sprintf("%y", row));
+            assertUncertain((2, 1), 2, sheet, sprintf("%y", row));
+        }
+
+        # one rule holds for the whole series: equal steps in days, or the same day of each month
+        table = (("SKU", "Name", "City", "Street", "Unit", "Note"), ("A-1", "Nut", "Brno", "x", "pc", "y"));
+        foreach hash<auto> i in ((
+            {"row": ("Months", "2025-01-01", "2025-02-01", "2025-03-01", "2025-04-01", "2025-05-01"), "header": 1},
+            # 31, 28, 31, 31 days: neither equal steps nor months
+            {"row": ("Months", "2025-01-01", "2025-02-01", "2025-03-01", "2025-04-01", "2025-05-02"), "header": 2},
+            # 31 days each, of which the first is a month as well
+            {"row": ("Days", "2025-01-01", "2025-02-01", "2025-03-04", "2025-04-04", "2025-05-05"), "header": 1},
+            # 31, 31, 31, 30 days: the last is a month, but the second is none
+            {"row": ("Days", "2025-01-01", "2025-02-01", "2025-03-04", "2025-04-04", "2025-05-04"), "header": 2},
+        )) {
+            hash<TabularSheetProfile> sheet = profileOne((i.row,) + table);
+            assertEq(i.header, sheet.header_row, sprintf("%y", i.row));
+            assertUncertain((i.header, 3 - i.header), 2, sheet, sprintf("%y", i.row));
+        }
+
+        # mixed forms of dates: in order they are proposed, out of order they are not
+        foreach hash<auto> i in ((
+            {"row": ("SKU", "01.01.2026", "2026-02-01"), "found": True},
+            {"row": ("SKU", "2025-01-01", "01.01.2026"), "found": True},
+            {"row": ("SKU", "01.01.2026", "2025-01-01"), "found": False},
+            {"row": ("SKU", "2026-02-01 08:00", "01.01.2026"), "found": False},
+            {"row": ("SKU", 2026-02-01, "01.01.2026"), "found": False},
+        )) {
+            hash<TabularSheetProfile> sheet = profileOne((i.row, ("A-1", 5, 6), ("A-2", 7, 8)));
+            assertNothing(sheet.header_row, sprintf("%y", i.row));
+            assertEq(i.found, exists finding(sheet, "header_row_uncertain"), sprintf("%y", i.row));
+        }
+    }
+
+    #! A series over a header of two rows does not take its place: the group names would be lost (qore#10482)
+    periodsOverGroups() {
+        hash<TabularSheetGrid> grid({
+            "name": "s",
+            "rows": (
+                ("Stock", 2024, 2025, 2026),
+                ("Part", "Plan", NOTHING, "Note"),
+                ("No", "first", "second", "text"),
+                ("A-1", "x", "y", "z"),
+            ),
+            "merged": (<TabularCellRange>{"first_row": 1, "last_row": 1, "first_col": 1, "last_col": 2},),
+        });
+        hash<TabularSheetProfile> sheet = TabularProfiler::profile(<TabularWorkbookGrid>{
+            "format": "xlsx",
+            "sheets": (grid,),
+        }).sheets[0];
+        assertEq(3, sheet.header_row);
+        assertEq(<TabularRowRange>{"first": 2, "last": 3}, sheet.header_rows);
+        assertEq(("Part No", "Plan first", "Plan second", "Note text"), (map $1.header, sheet.columns));
+        assertUncertain((3, 1), 2, sheet, "periods over a header of two rows");
+    }
+
+    #! A column that two merged ranges cover counts once (qore#10482)
+    overlappingMerged() {
+        # the second row has one cell of its own, and two ranges reach into its first two columns
+        hash<TabularSheetGrid> grid({
+            "name": "s",
+            "rows": (
+                ("Report", "of", NOTHING, NOTHING, NOTHING),
+                (NOTHING, NOTHING, "Note", NOTHING, NOTHING),
+                ("SKU", "Name", "City", "Qty", "Price"),
+                ("A-1", "Nut", "Brno", 5, 6),
+            ),
+            "merged": (
+                <TabularCellRange>{"first_row": 0, "last_row": 1, "first_col": 0, "last_col": 1},
+                <TabularCellRange>{"first_row": 0, "last_row": 1, "first_col": 1, "last_col": 1},
+                <TabularCellRange>{"first_row": 0, "last_row": 1, "first_col": 0, "last_col": 1},
+                <TabularCellRange>{"first_row": 0, "last_row": 1, "first_col": 1, "last_col": 1},
+            ),
+        });
+        # the third row is the widest with 5 columns; counted more than once, the second one has 7
+        hash<TabularSheetProfile> sheet = TabularProfiler::profile(<TabularWorkbookGrid>{
+            "format": "xlsx",
+            "sheets": (grid,),
+        }).sheets[0];
+        assertEq(3, sheet.header_row);
+        # all rows are labels: the widest one is the header row
+        grid.rows[3] = ("A-1", "Nut", "Brno", "x", "y");
+        sheet = TabularProfiler::profile(<TabularWorkbookGrid>{"format": "xlsx", "sheets": (grid,)}).sheets[0];
+        assertEq(3, sheet.header_row);
+    }
+
+    #! Sheets without a header row: no record is lost, whatever its first row looks like (qore#10482)
+    periodData() {
+        # the first record looks like a rising series
+        list<list<auto>> rows = (("Alice", 1, 2, 3), ("Bob", 4, 5, 6));
+        hash<TabularSheetProfile> sheet = profileOne(rows);
+        assertNothing(sheet.header_row);
+        assertEq(1, sheet.data_region.first_row);
+        assertEq(2, sheet.samples.size(), "both records");
+        assertEq((NOTHING, NOTHING, NOTHING, NOTHING), (map $1.header, sheet.columns));
+        assertUncertain((1,), 1, sheet, "a rising series");
+
+        # the same over text: a row is proposed, and with no header row every record stays
+        rows = (("Alice", 1, 2, 3), ("Bob", "F", "S", "N"));
+        sheet = profileOne(rows);
+        assertNothing(sheet.header_row, "one row under it is not enough to find a header row");
+        assertUncertain((1,), 1, sheet, "a rising series over one row of text");
+        rows += (("Eva", "S", "S", "F"),);
+        sheet = profileOne(rows);
+        assertEq(1, sheet.header_row);
+        assertUncertain((1, 2), 2, sheet, "a rising series over text");
+        sheet = profileOne(rows, <TabularProfileOptions>{"header_row": 0, "redact": False});
+        assertEq(rows, sheet.samples);
+
+        # no periods: nothing is proposed
+        foreach list<auto> row in ((
+            ("Rent", 2026-01-05, 1200),
+            ("A-1", 1200, 80),
+            ("A-1", 5, 5),
+            ("A-1", 7, 3),
+            # a start with 1 again only after the end of a month or a year
+            ("A-1", 15, 1),
+            ("A-1", 0, 1),
+            ("A-1", 53, 54),
+            ("A-1", 1899, 1900),
+            ("A-1", 2100, 2101),
+            ("A-1", 5, 2026),
+            ("A-1", 1.5, 2.5),
+            ("A-1", -2, -1),
+            ("A-1", 1, True),
+            ("A-1", 1, NOTHING, 2),
+            ("A-1", 1, 2, "x"),
+            ("A-1", 2026-02-01, 2026-01-01),
+            ("A-1", "31.01.2026", "01.31.2026"),
+            ("A-1", 5),
+            (1, 2, 3),
+            (NOTHING, NOTHING, 1, 2),
+        )) {
+            sheet = profileOne((row, ("B", 900, 800, 700)));
+            assertNothing(sheet.header_row, sprintf("%y", row));
+            assertEq("no_header_row", sheet.findings[0].code, sprintf("%y", row));
+            assertNothing(finding(sheet, "header_row_uncertain"), sprintf("%y", row));
+        }
+
+        # nothing under the row
+        sheet = profileOne((("Alice", 1, 2, 3),));
+        assertNothing(finding(sheet, "header_row_uncertain"));
+    }
+
+    #! Sheets whose header row stays certain (qore#10482)
+    certainHeaders() {
+        list<list<auto>> table = (("SKU", "Name", "Qty"), ("A-1", "Nut", 5), ("A-2", "Bolt", 7));
+        foreach list<auto> title in ((
+            ("Stock report",),
+            ("Stock report", NOTHING, 2026-01-05),
+            ("Supplier:", "ACME"),
+            ("Order no:", 4711),
+            (NOTHING, NOTHING, "Page 1"),
+        )) {
+            hash<TabularSheetProfile> sheet = profileOne((title,) + table);
+            assertEq(2, sheet.header_row, sprintf("%y", title));
+            assertEq((1,), sheet.title_rows, sprintf("%y", title));
+            assertNothing(finding(sheet, "header_row_uncertain"), sprintf("%y", title));
+        }
+        assertNothing(finding(profileOne(table), "header_row_uncertain"));
+        # one cell over the second of two columns
+        assertNothing(finding(profileOne(((NOTHING, "Page 1"), ("SKU", "Qty"), ("A-1", 5))), "header_row_uncertain"));
+
+        # group names over the column names, also if most names are merged down from their row
+        hash<TabularSheetGrid> grid({
+            "name": "s",
+            "rows": (
+                ("Report", NOTHING, NOTHING, 2026-01-05),
+                ("Pos", "Article", "Qty", NOTHING),
+                (NOTHING, NOTHING, "confirmed", "open"),
+                (1, "A-1", 5, 2),
+            ),
+            "merged": (
+                <TabularCellRange>{"first_row": 1, "last_row": 2, "first_col": 0, "last_col": 0},
+                <TabularCellRange>{"first_row": 1, "last_row": 2, "first_col": 1, "last_col": 1},
+                <TabularCellRange>{"first_row": 1, "last_row": 1, "first_col": 2, "last_col": 3},
+            ),
+        });
+        hash<TabularSheetProfile> sheet = TabularProfiler::profile(<TabularWorkbookGrid>{
+            "format": "xlsx",
+            "sheets": (grid,),
+        }).sheets[0];
+        assertEq(<TabularRowRange>{"first": 2, "last": 3}, sheet.header_rows);
+        assertNothing(finding(sheet, "header_row_uncertain"), "the row of group names and the title row");
+
+        # a group name over each column
+        grid.rows = (("Pos", "Article", "Qty", "Price"), (NOTHING, "No", "confirmed", "net"), (1, "A-1", 5, 2));
+        grid.merged = (<TabularCellRange>{"first_row": 0, "last_row": 1, "first_col": 0, "last_col": 0},);
+        sheet = TabularProfiler::profile(<TabularWorkbookGrid>{"format": "xlsx", "sheets": (grid,)}).sheets[0];
+        assertEq(<TabularRowRange>{"first": 1, "last": 2}, sheet.header_rows);
+        assertNothing(finding(sheet, "header_row_uncertain"), "a group name over each column");
+    }
+
+    #! The rows that the finding lists: order, limit and the searched rows (qore#10482)
+    headerCandidates() {
+        # a row with data under it stays the proposal: column numbers, a second row of names, a title with a year
+        hash<TabularSheetProfile> sheet = profileOne(((1, 2, 3), ("SKU", "Name", "Qty"), ("A-1", "Nut", 5)));
+        assertEq(2, sheet.header_row);
+        assertEq((1,), sheet.title_rows);
+        assertUncertain((2, 1), 2, sheet, "column numbers");
+        sheet = profileOne((("Stock", 2026), ("SKU", "Qty"), ("A-1", 5)));
+        assertEq(2, sheet.header_row);
+        assertUncertain((2, 1), 2, sheet, "a title over two columns");
+        sheet = profileOne((("Stock", 2025, 2026), ("SKU", "Name", "Qty"), ("A-1", "Nut", 5)));
+        assertEq(2, sheet.header_row, "periods over a row with data under it");
+        assertUncertain((2, 1), 2, sheet, "periods over a row with data under it");
+
+        # the first row with periods is the proposal, then the others from the top
+        sheet = profileOne(((1, 2, 3, 4), ("Name", 1, 2, 3), ("Name", 2024, 2025, 2026), ("Anna", "F", "S", "N"),
+            ("Petr", "S", "S", "F")));
+        assertEq(2, sheet.header_row);
+        assertUncertain((2, 1, 3, 4), 4, sheet, "several rows");
+
+        # more than the limit
+        list<list<auto>> rows = map (100, 200, 300), xrange(7);
+        rows += (("SKU", "Name", "Qty"), ("A-1", "Nut", 5));
+        sheet = profileOne(rows);
+        assertEq(8, sheet.header_row);
+        assertUncertain((8, 1, 2, 3, 4), 8, sheet, "more than the limit");
+
+        # only the searched rows
+        rows = (("Plan",), ("Notes",), ("Name", 1, 2), ("Anna", 5, 6), ("Petr", 7, 8));
+        assertUncertain((3,), 1, profileOne(rows), "the default number of rows");
+        assertUncertain((3,), 1, profileOne(rows, <TabularProfileOptions>{"header_search_rows": 3}), "3 rows");
+        sheet = profileOne(rows, <TabularProfileOptions>{"header_search_rows": 2});
+        assertNothing(finding(sheet, "header_row_uncertain"), "2 rows");
+
+        # no cell value in the finding, and a code that the data type allows
+        sheet = profileOne((("PLANTED-1", 1, 2, 3), ("PLANTED-2", "F", "S", "N"), ("PLANTED-3", "S", "S", "F")));
+        assertEq(<TabularProfileFinding>{
+            "code": "header_row_uncertain",
+            "row": 1,
+            "detail": {"rows": (1, 2), "count": 2},
+        }, finding(sheet, "header_row_uncertain"));
+        assertEq(1, (select TabularFindingCodeValues, $1.value == "header_row_uncertain").size());
+    }
+
+    #! A header row that the caller gives decides, and the first record is read (qore#10482)
+    headerDecided() {
+        list<list<auto>> rows = (("Name", 1, 2, 3), ("Anna", "F", "S", "N"), ("Petr", "S", "S", "F"));
+        foreach hash<auto> i in ((
+            {"header_row": 1, "headers": ("Name", "1", "2", "3"), "first": "Anna", "records": 2},
+            {"header_row": 2, "headers": ("Anna", "F", "S", "N"), "first": "Petr", "records": 1},
+            {"header_row": 0, "headers": (NOTHING, NOTHING, NOTHING, NOTHING), "first": "Name", "records": 3},
+        )) {
+            hash<TabularSheetProfile> sheet = profileOne(rows,
+                <TabularProfileOptions>{"header_row": i.header_row, "redact": False});
+            string what = sprintf("header_row %d", i.header_row);
+            assertEq(i.header_row ? i.header_row : NOTHING, sheet.header_row, what);
+            assertEq(i.headers, (map $1.header, sheet.columns), what);
+            assertEq(i.first, sheet.samples[0][0], what);
+            assertEq(i.records, sheet.samples.size(), what);
+            assertNothing(finding(sheet, "header_row_uncertain"), what);
+            assertNothing(finding(sheet, "no_header_row"), what);
+        }
+    }
+
+    #! Asserts the finding for an uncertain header row: its rows, the proposal first, and their number
+    private assertUncertain(list<int> rows, int count, hash<TabularSheetProfile> sheet, string what) {
+        *hash<TabularProfileFinding> f = finding(sheet, "header_row_uncertain");
+        assertEq({"rows": rows, "count": count}, f.detail, what);
+        assertEq(rows[0], f.row, what);
+    }
+
+    private hash<TabularSheetProfile> profileOne(list<list<auto>> rows, *hash<TabularProfileOptions> options) {
         return TabularProfiler::profile(<TabularWorkbookGrid>{
             "format": "csv",
             "sheets": (<TabularSheetGrid>{"name": "sheet", "rows": rows},),
-        }).sheets[0];
+        }, options).sheets[0];
     }
 
     private *hash<TabularProfileFinding> finding(hash<TabularSheetProfile> sheet, string code) {

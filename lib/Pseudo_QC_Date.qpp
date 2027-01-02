@@ -683,7 +683,7 @@ int <date>::getEpochSecondsLocalTime() [const;flags=CONSTANT] {
 //! Returns a @ref DateTimeInfo hash for the date (can be either a @ref relative_dates "relative" or @ref absolute_dates "absolute" date)
 /** @par Example:
     @code{.py}
-hash<DateTimeInfo> h = d.info(date);
+hash<DateTimeInfo> h = d.info();
     @endcode
 
     @return a @ref DateTimeInfo hash for the given date argument

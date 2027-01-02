@@ -193,6 +193,15 @@ class HostApi {
         create_object("no-such-class"); # @HOST-BUILTIN
     }
 
+    #! runs \a c and rethrows any exception from trusted code
+    static rethrowOf(code c) {
+        try {
+            c();
+        } catch () {
+            rethrow;
+        }
+    }
+
     #! runs the top-level code of a source for a caller, and asks if that fails
     static hash<auto> runFor(string source, string label, bool restricted, ExecMode mode) {
         Program p(PO_NEW_STYLE);
@@ -769,6 +778,7 @@ code sub getCode() { return auto sub (hash<ExceptionInfo> ex) { return ex; }; }
         addTestCase("the code of a module gets the paths of the host", \libraryTest());
         addTestCase("the work to leave the paths of the host out of an error is bounded", \scrubbedTest());
         addTestCase("an error in a class that another Program imported has the place of the class", \importedTest());
+        addTestCase("restricted view of a rethrown builtin error", \restrictedViewBuiltinRethrowTest());
         set_return_value(main());
     }
 
@@ -1021,6 +1031,10 @@ auto sub handle(code c) { try { throw 'OTHER', 'other'; } catch () { return Host
                 "place": "HOST-THROW", "rethrows": 1},
             "host-text": {"src": "try { HostApi::fail('x'); } catch () { rethrow 'E', 'CALL 555'; }",
                 "place": "HOST-THROW", "rethrows": 1},
+            "host-builtin-rethrow": {"src": "try { HostApi::failBuiltin(); } catch () { rethrow; }",
+                "place": "HOST-BUILTIN", "desc": "no-such-class", "rethrows": 1},
+            "host-builtin-text": {"src": "try { HostApi::failBuiltin(); } catch () { rethrow 'E', 'CALL 555'; }",
+                "place": "HOST-BUILTIN", "rethrows": 1},
         };
         foreach hash<auto> m in (Modes.pairIterator()) {
             foreach string label in ("restricted.q", "<builtin>", file) {
@@ -1049,6 +1063,88 @@ auto sub handle(code c) { try { throw 'OTHER', 'other'; } catch () { return Host
                 map assertEq(("own.q", 2), ($1.file, $1.line), info), rethrows(r.origin);
                 assertEq(rethrows(r.origin) ? NOTHING : r.origin.desc, r.reason, info);
             }
+        }
+    }
+
+    #! INVARIANT: for restricted code, its own builtin error rethrown by trusted code keeps its own place, while a
+    #! builtin error of trusted code stays hidden even after rethrow
+    restrictedViewBuiltinRethrowTest() {
+        string code = "%modern\n"
+            "hash<ExceptionInfo> sub ownRethrownByHost() {\n"
+            "    try {\n"
+            "        HostApi::rethrowOf(sub () {\n"
+            "            create_object('no-such-class');\n"
+            "        });\n"
+            "    } catch (hash<ExceptionInfo> ex) {\n"
+            "        return ex;\n"
+            "    }\n"
+            "    throw 'NO-ERROR', 'expected exception';\n"
+            "}\n"
+            "hash<ExceptionInfo> sub ownRethrownBySelf() {\n"
+            "    try {\n"
+            "        try {\n"
+            "            create_object('no-such-class');\n"
+            "        } catch () {\n"
+            "            rethrow;\n"
+            "        }\n"
+            "    } catch (hash<ExceptionInfo> ex) {\n"
+            "        return ex;\n"
+            "    }\n"
+            "    throw 'NO-ERROR', 'expected exception';\n"
+            "}\n"
+            "hash<ExceptionInfo> sub hostBuiltinRethrownByHost() {\n"
+            "    try {\n"
+            "        HostApi::rethrowOf(sub () {\n"
+            "            HostApi::failBuiltin();\n"
+            "        });\n"
+            "    } catch (hash<ExceptionInfo> ex) {\n"
+            "        return ex;\n"
+            "    }\n"
+            "    throw 'NO-ERROR', 'expected exception';\n"
+            "}\n"
+            "hash<ExceptionInfo> sub hostBuiltinRethrownByRestricted() {\n"
+            "    try {\n"
+            "        try {\n"
+            "            HostApi::failBuiltin();\n"
+            "        } catch () {\n"
+            "            rethrow;\n"
+            "        }\n"
+            "    } catch (hash<ExceptionInfo> ex) {\n"
+            "        return ex;\n"
+            "    }\n"
+            "    throw 'NO-ERROR', 'expected exception';\n"
+            "}\n";
+        foreach hash<auto> m in (Modes.pairIterator()) {
+            Program p(PO_NEW_STYLE);
+            p.setExecMode(m.value);
+            p.importClass("HostApi");
+            p.setSandboxManager(new SandboxManager());
+            p.parse(code, "restricted.q");
+
+            # restricted code's own builtin error rethrown by host keeps restricted code's own place (line 5)
+            hash<ExceptionInfo> own = p.callFunction("ownRethrownByHost");
+            string info = m.key + " own-builtin-host-rethrow";
+            assertEq(("restricted.q", 5), (own.file, own.line), info);
+            list<auto> own_rethrows = rethrows(own);
+            assertEq(1, own_rethrows.size(), info + " rethrows");
+            assertHidden(own_rethrows[0], info + " host rethrow frame hidden");
+
+            # restricted code's own builtin error rethrown by itself keeps its own line (15), with its rethrow entry at 17
+            hash<ExceptionInfo> own_self = p.callFunction("ownRethrownBySelf");
+            string self_info = m.key + " own-builtin-self-rethrow";
+            assertEq(("restricted.q", 15), (own_self.file, own_self.line), self_info);
+            list<auto> self_rethrows = rethrows(own_self);
+            assertEq(1, self_rethrows.size(), self_info + " rethrows");
+            assertEq(("restricted.q", 17), (self_rethrows[0].file, self_rethrows[0].line),
+                self_info + " own rethrow frame visible");
+
+            # host's builtin error rethrown by host stays hidden from restricted code
+            hash<ExceptionInfo> host_by_host = p.callFunction("hostBuiltinRethrownByHost");
+            assertHidden(host_by_host, m.key + " host-builtin-host-rethrow");
+
+            # host's builtin error rethrown by restricted code still stays hidden from restricted code
+            hash<ExceptionInfo> host_by_rest = p.callFunction("hostBuiltinRethrownByRestricted");
+            assertHidden(host_by_rest, m.key + " host-builtin-restricted-rethrow");
         }
     }
 

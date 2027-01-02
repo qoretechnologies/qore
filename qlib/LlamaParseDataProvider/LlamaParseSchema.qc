@@ -151,7 +151,7 @@ public class LlamaParseSchema {
                 LlamaParseSchema::getSchemaIntern(),
                 LlamaParseManifest::Manifest,
                 LlamaParseManifest::ReferenceData,
-                NOTHING, NOTHING, RestSchemaActions::RestSchemaActionSet::LazyResponseTypes);
+                NOTHING, NOTHING, RestSchemaActions::RestSchemaActionSet::LazyTypes);
         }
         return action_set;
     }

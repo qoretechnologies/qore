@@ -450,10 +450,15 @@ public class VscDebugAdapter inherits DebugCommandLine {
 
         @par Example:
         @code{.py}
-VscDebugAdapter vda = new VscDebugAdapterLocal(logger, dpc, opts);
-vda.captureProgramOutput();
-on_exit vda.stopProgramOutputCapture();
-vda.run();
+nothing sub runAdapter(VscDebugAdapter vda) {
+    bool captured = vda.captureProgramOutput();
+    on_exit {
+        if (captured) {
+            vda.stopProgramOutputCapture();
+        }
+    }
+    vda.run();
+}
         @endcode
 
         @see stopProgramOutputCapture()

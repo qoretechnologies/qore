@@ -122,16 +122,20 @@ class SemaphoreTest inherits QUnit::Test {
             }();
         }
 
-        # Observe each blocked acquire in a debug build. Give the waiters time to block in a release build.
+        # Observe each blocked acquire in a debug build and the waiter count on every build.
         if (Option::HAVE_LIBRARY_DEBUGGING) {
             map assertTrue(call_function("dbg_wait_for_cancellable_wait", $1, 30000), "acquire() waits"), tids;
-            assertEq(3, sem.getWaiting(), "all threads wait for a permit");
         } else {
-            usleep(50ms);
+            int deadline = clock_getmicros_monotonic() + 30000000;
+            while (sem.getWaiting() < 3 && clock_getmicros_monotonic() < deadline) {
+                usleep(1ms);
+            }
         }
+        int waiting = sem.getWaiting();
         # Release 3 permits at once - should wake all 3 waiters
         sem.release(3);
         done.waitForZero();
+        assertEq(3, waiting, "all threads wait for a permit");
         assertEq(3, acquired_count);
     }
 

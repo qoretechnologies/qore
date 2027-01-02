@@ -1030,6 +1030,9 @@ public class HttpBasedConnection inherits AbstractConnectionWithInfo {
         # the module's code starts the poll operation, also with the client of a subclass, only for code that may use
         # the network (qore#6954)
         checkCallerClientDomains(DOM_NETWORK);
+        *EnvReferenceGrant env_grant = has_env_permission
+            ? grantEnvReferencesInModule(new ConnectionModuleKey())
+            : NOTHING;
         if (opts.ping_method && opts.ping_path) {
             try {
                 return givePathErrors(new HttpPingPollOperation(getPingBaseUrl(), opts.ping_method, opts.ping_path,
@@ -1098,6 +1101,9 @@ public class HttpBasedConnection inherits AbstractConnectionWithInfo {
         request through the proxy (see @ref HttpProxyPingPollOperation); otherwise calls @ref get().
     */
     private pingImpl() {
+        *EnvReferenceGrant env_grant = has_env_permission
+            ? grantEnvReferencesInModule(new ConnectionModuleKey())
+            : NOTHING;
         if (usesConnectOnlyPing() && !opts.ping_method
                 && HttpProxyPingPollOperation::applies(getPingBaseUrl(), opts.proxy)) {
             string base_url = getPingBaseUrl();
@@ -1144,6 +1150,9 @@ public class HttpBasedConnection inherits AbstractConnectionWithInfo {
         }
         # the module's code starts the request only for code that may use the network (qore#6954)
         checkCallerClientDomains(DOM_NETWORK);
+        *EnvReferenceGrant env_grant = has_env_permission
+            ? grantEnvReferencesInModule(new ConnectionModuleKey())
+            : NOTHING;
         try {
             return givePathErrors(new HttpRequestPollOperation(real_url, method, path, body, getPingHttpOpts(),
                 getPingHeaders() + headers, logger));
@@ -1184,7 +1193,11 @@ public class HttpBasedConnection inherits AbstractConnectionWithInfo {
         a client from its \c real_opts without the HttpClientIo module's own processing of the TLS client options (a
         synchronous client that is an \c HTTPClient) gives it the options with this method
 
+        A class that overrides this method must return the certificates of the given options: clients with the same CA
+        certificate options can share a login (since %ConnectionProvider 3.41)
+
         @param client_opts the options of the connection's client
+        @param only_tls if the client needs the certificates only for a TLS connection (since %ConnectionProvider 3.41)
 
         @return the options of the client
 
@@ -1193,8 +1206,13 @@ public class HttpBasedConnection inherits AbstractConnectionWithInfo {
 
         @since ConnectionProvider 3.5
     */
-    private hash<auto> getCaTrustClientOptions(hash<auto> client_opts) {
-        return HttpClientIo::http_client_ca_trust_options(client_opts, "CONNECTION-OPTION-ERROR");
+    private hash<auto> getCaTrustClientOptions(hash<auto> client_opts, bool only_tls = False) {
+        # also outside of get() and getAsync(), such as for the settings of a token signer: the certificates are read,
+        # but the options get no value of a reference that the host permitted
+        *EnvReferenceGrant env_grant = has_env_permission
+            ? grantEnvReferencesInModule(new ConnectionModuleKey())
+            : NOTHING;
+        return HttpClientIo::http_client_ca_trust_options(client_opts, "CONNECTION-OPTION-ERROR", only_tls);
     }
 
     #! Returns \c real_opts: the copy of the options that the clients of HTTP-based connections are created from
@@ -1270,7 +1288,8 @@ public class HttpBasedConnection inherits AbstractConnectionWithInfo {
 
     #! Returns HTTP options for ping operations
     private hash<auto> getPingHttpOpts() {
-        return opts{keys HttpConnection::ConnectionScheme.options} + {"url": getPingBaseUrl()};
+        return limitClientOptions(bindEnvReferences(opts){keys HttpConnection::ConnectionScheme.options}
+            + {"url": getPingBaseUrl()}, True);
     }
 
     #! Returns HTTP headers for ping operations

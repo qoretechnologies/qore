@@ -71,7 +71,7 @@ public class VertexAiEmbedDataProvider inherits VertexAiDataProviderCommon {
     private auto doRequestImpl(auto req, *hash<auto> request_options) {
         string model = remove req.model;
         string path = getVertexPath("google", model, "predict");
-        return rest.restPost(path, req, getAuthHeader()).body;
+        return getRestClient().restPost(path, req, getAuthHeader()).body;
     }
 }
 }

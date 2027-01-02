@@ -846,7 +846,8 @@ int qore_ds_private::checkRawDatasourceChoosers(ExceptionSink* xsink) const {
         if (!denied) {
             return 0;
         }
-        xsink->raiseException("DATASOURCE-ACCESS-DENIED", "the connection target of the datasource was chosen by "
+        qore_raise_access_refusal(xsink, QoreAccessKind::Datasource,
+            "the connection target of the datasource was chosen by "
             "code that may not choose the connection target of a datasource (%s): a sandbox that governs it does "
             "not allow raw datasources, or the code is restricted from database access; such code may use only the "
             "datasources and pools that trusted code lends it", desc.c_str());
@@ -984,11 +985,13 @@ static QoreHashNode* qore_dbi_check_tcp_target(const char* driver, const QoreStr
     const bool restricted = qore_dbi_msg_restricted();
     if (host->empty() || port < 1 || port > 65535) {
         if (!restricted) {
-            xsink->raiseException("NETWORK-ACCESS-DENIED", "the %s driver reported an invalid destination of a "
+            qore_raise_access_refusal(xsink, QoreAccessKind::Network,
+                "the %s driver reported an invalid destination of a "
                 "connection (host '%s', port " QLLD "), which cannot be checked against the sandbox", driver,
                 qore_msg_text(*host).c_str(), port);
         } else {
-            xsink->raiseException("NETWORK-ACCESS-DENIED", "the %s driver reported an invalid destination of a "
+            qore_raise_access_refusal(xsink, QoreAccessKind::Network,
+                "the %s driver reported an invalid destination of a "
                 "connection, which cannot be checked against the sandbox", driver);
         }
         return nullptr;
@@ -1020,10 +1023,12 @@ static QoreHashNode* qore_dbi_check_tcp_target(const char* driver, const QoreStr
             }
             rxsink.clear();
             if (!restricted) {
-                xsink->raiseException("NETWORK-ACCESS-DENIED", "the host '%s' of a %s connection cannot be resolved, "
+                qore_raise_access_refusal(xsink, QoreAccessKind::Network,
+                    "the host '%s' of a %s connection cannot be resolved, "
                     "so the connection cannot be checked against the sandbox", qore_msg_text(*host).c_str(), driver);
             } else {
-                xsink->raiseException("NETWORK-ACCESS-DENIED", "a destination of a %s connection cannot be resolved, "
+                qore_raise_access_refusal(xsink, QoreAccessKind::Network,
+                    "a destination of a %s connection cannot be resolved, "
                     "so the connection cannot be checked against the sandbox", driver);
             }
             return nullptr;
@@ -1051,11 +1056,13 @@ static QoreHashNode* qore_dbi_check_tcp_target(const char* driver, const QoreStr
         std::string addr = qore_dbi_numeric_address(p->ai_addr, (socklen_t)p->ai_addrlen);
         if (addr.empty()) {
             if (!restricted) {
-                xsink->raiseException("NETWORK-ACCESS-DENIED", "an address of the host '%s' of a %s connection cannot "
+                qore_raise_access_refusal(xsink, QoreAccessKind::Network,
+                    "an address of the host '%s' of a %s connection cannot "
                     "be given to the driver, so the connection cannot be checked against the sandbox",
                     qore_msg_text(*host).c_str(), driver);
             } else {
-                xsink->raiseException("NETWORK-ACCESS-DENIED", "an address of a %s connection cannot be given to the "
+                qore_raise_access_refusal(xsink, QoreAccessKind::Network,
+                    "an address of a %s connection cannot be given to the "
                     "driver, so the connection cannot be checked against the sandbox", driver);
             }
             return nullptr;
@@ -1076,11 +1083,13 @@ static QoreHashNode* qore_dbi_check_tcp_target(const char* driver, const QoreStr
     }
     if (addresses->empty()) {
         if (!restricted) {
-            xsink->raiseException("NETWORK-ACCESS-DENIED", "the host '%s' of a %s connection has no IPv4 or IPv6 "
+            qore_raise_access_refusal(xsink, QoreAccessKind::Network,
+                "the host '%s' of a %s connection has no IPv4 or IPv6 "
                 "address, so the connection cannot be checked against the sandbox", qore_msg_text(*host).c_str(),
                 driver);
         } else {
-            xsink->raiseException("NETWORK-ACCESS-DENIED", "a destination of a %s connection has no IPv4 or IPv6 "
+            qore_raise_access_refusal(xsink, QoreAccessKind::Network,
+                "a destination of a %s connection has no IPv4 or IPv6 "
                 "address, so the connection cannot be checked against the sandbox", driver);
         }
         return nullptr;
@@ -1098,10 +1107,12 @@ static QoreHashNode* qore_dbi_check_socket_target(const char* driver, const Qore
     const bool restricted = qore_dbi_msg_restricted();
 #ifdef _Q_WINDOWS
     if (!restricted) {
-        xsink->raiseException("NETWORK-ACCESS-DENIED", "the %s connection uses the UNIX socket '%s', which cannot be "
+        qore_raise_access_refusal(xsink, QoreAccessKind::Network,
+            "the %s connection uses the UNIX socket '%s', which cannot be "
             "checked against the sandbox on this platform", driver, qore_msg_path(*path).c_str());
     } else {
-        xsink->raiseException("NETWORK-ACCESS-DENIED", "the %s connection uses a UNIX socket, which cannot be "
+        qore_raise_access_refusal(xsink, QoreAccessKind::Network,
+            "the %s connection uses a UNIX socket, which cannot be "
             "checked against the sandbox on this platform", driver);
     }
     return nullptr;
@@ -1109,10 +1120,12 @@ static QoreHashNode* qore_dbi_check_socket_target(const char* driver, const Qore
     // an abstract socket (Linux) is not a file that the filesystem policy can decide on
     if (path->empty() || path->c_str()[0] != '/') {
         if (!restricted) {
-            xsink->raiseException("NETWORK-ACCESS-DENIED", "the %s connection uses the UNIX socket '%s', which is not "
+            qore_raise_access_refusal(xsink, QoreAccessKind::Network,
+                "the %s connection uses the UNIX socket '%s', which is not "
                 "an absolute path and cannot be checked against the sandbox", driver, qore_msg_path(*path).c_str());
         } else {
-            xsink->raiseException("NETWORK-ACCESS-DENIED", "the %s connection uses a UNIX socket that is not an "
+            qore_raise_access_refusal(xsink, QoreAccessKind::Network,
+                "the %s connection uses a UNIX socket that is not an "
                 "absolute path and cannot be checked against the sandbox", driver);
         }
         return nullptr;
@@ -1152,7 +1165,7 @@ int qore_ds_private::checkConnectTargets(ExceptionSink* xsink) {
         return 0;
     }
     if (!drv->f.get_connect_targets) {
-        xsink->raiseException("NETWORK-ACCESS-DENIED", "the %s driver cannot report the destinations of its "
+        qore_raise_access_refusal(xsink, QoreAccessKind::Network, "the %s driver cannot report the destinations of its "
             "connections, so it cannot be used for a connection chosen by code whose sandbox restricts network or "
             "filesystem access", drv->name);
         return -1;
@@ -1162,7 +1175,8 @@ int qore_ds_private::checkConnectTargets(ExceptionSink* xsink) {
         return -1;
     }
     if (!targets || targets->empty()) {
-        xsink->raiseException("NETWORK-ACCESS-DENIED", "the %s driver reported no destination for a connection, "
+        qore_raise_access_refusal(xsink, QoreAccessKind::Network,
+            "the %s driver reported no destination for a connection, "
             "which therefore cannot be checked against the sandbox", drv->name);
         return -1;
     }
@@ -1182,7 +1196,8 @@ int qore_ds_private::checkConnectTargets(ExceptionSink* xsink) {
             c = qore_dbi_check_tcp_target(drv->name, *QoreStringNodeValueHelper(host), port.getAsBigInt(),
                 managers, xsink);
         } else {
-            xsink->raiseException("NETWORK-ACCESS-DENIED", "the %s driver reported an invalid destination of a "
+            qore_raise_access_refusal(xsink, QoreAccessKind::Network,
+                "the %s driver reported an invalid destination of a "
                 "connection, which cannot be checked against the sandbox", drv->name);
             return -1;
         }
@@ -1206,7 +1221,8 @@ static int qore_dbi_recheck_tcp_target(const char* driver, const QoreHashNode& t
     QoreValue addresses = t.getKeyValue("addresses");
     if (host.getType() != NT_STRING || port.getType() != NT_INT || addresses.getType() != NT_LIST
             || addresses.get<const QoreListNode>()->empty()) {
-        xsink->raiseException("NETWORK-ACCESS-DENIED", "a destination of the %s connection that was checked when it "
+        qore_raise_access_refusal(xsink, QoreAccessKind::Network,
+            "a destination of the %s connection that was checked when it "
             "was opened cannot be read, so its reconnect cannot be checked against the sandbox", driver);
         return -1;
     }
@@ -1229,11 +1245,13 @@ static int qore_dbi_recheck_tcp_target(const char* driver, const QoreHashNode& t
                 freeaddrinfo(res);
             }
             if (!restricted) {
-                xsink->raiseException("NETWORK-ACCESS-DENIED", "an address of the host '%s' of the %s connection that "
+                qore_raise_access_refusal(xsink, QoreAccessKind::Network,
+                    "an address of the host '%s' of the %s connection that "
                     "was checked when it was opened cannot be read, so its reconnect cannot be checked against the "
                     "sandbox", qore_msg_text(*h).c_str(), driver);
             } else {
-                xsink->raiseException("NETWORK-ACCESS-DENIED", "an address of the %s connection that was checked when "
+                qore_raise_access_refusal(xsink, QoreAccessKind::Network,
+                    "an address of the %s connection that was checked when "
                     "it was opened cannot be read, so its reconnect cannot be checked against the sandbox", driver);
             }
             return -1;
@@ -1300,14 +1318,16 @@ int qore_ds_private::checkReconnect(ExceptionSink* xsink) const {
     }
     if (!checked_targets) {
         // opened while no sandbox restricted it: the driver would resolve and reach destinations never checked
-        xsink->raiseException("NETWORK-ACCESS-DENIED", "the %s connection was opened while no sandbox restricted it, "
+        qore_raise_access_refusal(xsink, QoreAccessKind::Network,
+            "the %s connection was opened while no sandbox restricted it, "
             "and a sandbox restricts it now: it cannot reconnect, and must be reopened, so that its destinations are "
             "checked", drv->name);
         return -1;
     }
     if (checked_targets->empty()) {
         // checkConnectTargets() never keeps an empty list; refused all the same
-        xsink->raiseException("NETWORK-ACCESS-DENIED", "the %s connection has no checked destination, so its "
+        qore_raise_access_refusal(xsink, QoreAccessKind::Network,
+            "the %s connection has no checked destination, so its "
             "reconnect cannot be checked against the sandbox", drv->name);
         return -1;
     }
@@ -1319,7 +1339,8 @@ int qore_ds_private::checkReconnect(ExceptionSink* xsink) const {
         if (socket.getType() == NT_STRING) {
 #ifdef _Q_WINDOWS
             // checkConnectTargets() refuses a UNIX socket on Windows, so this is not reached; refused all the same
-            xsink->raiseException("NETWORK-ACCESS-DENIED", "the %s connection uses a UNIX socket, which cannot be "
+            qore_raise_access_refusal(xsink, QoreAccessKind::Network,
+                "the %s connection uses a UNIX socket, which cannot be "
                 "checked against the sandbox on this platform", drv->name);
             return -1;
 #else
@@ -1406,17 +1427,15 @@ QoreDbiPinnedPath* qore_dbi_pin_connect_path(Datasource* ds, const char* path, i
         return nullptr;
     }
     // every policy checks the name
-    for (QoreSandboxManager* sm : managers.get()) {
-        if (!restricted) {
-            if (!sm->checkFilesystemAccess(path, mode, xsink)) {
-                return nullptr;
-            }
-        } else {
-            ExceptionSink local_xsink;
-            if (!sm->checkFilesystemAccess(path, mode, &local_xsink)) {
-                qore_dbi_filter_policy_exception(local_xsink, xsink, driver);
-                return nullptr;
-            }
+    if (!restricted) {
+        if (!QoreSandboxComposition::checkFilesystemAccess(managers.get(), path, mode, xsink)) {
+            return nullptr;
+        }
+    } else {
+        ExceptionSink local_xsink;
+        if (!QoreSandboxComposition::checkFilesystemAccess(managers.get(), path, mode, &local_xsink)) {
+            qore_dbi_filter_policy_exception(local_xsink, xsink, driver);
+            return nullptr;
         }
     }
 #ifndef _Q_WINDOWS
@@ -1450,10 +1469,12 @@ QoreDbiPinnedPath* qore_dbi_pin_connect_path(Datasource* ds, const char* path, i
         if (pin.alias) {
             // a descriptor alias names the file of a descriptor, which a connection does not keep
             if (!restricted) {
-                xsink->raiseException("FILESYSTEM-ACCESS-DENIED", "Access to '%s' denied: a descriptor alias cannot "
+                qore_raise_access_refusal(xsink, QoreAccessKind::Filesystem,
+                    "Access to '%s' denied: a descriptor alias cannot "
                     "be the file of a connection", qore_msg_path(path).c_str());
             } else {
-                xsink->raiseException("FILESYSTEM-ACCESS-DENIED", "a file required by the %s connection is denied: "
+                qore_raise_access_refusal(xsink, QoreAccessKind::Filesystem,
+                    "a file required by the %s connection is denied: "
                     "a descriptor alias cannot be the file of a connection", driver);
             }
             return nullptr;
@@ -1574,17 +1595,15 @@ int qore_dbi_check_connect_path(Datasource* ds, const char* path, int mode, Exce
     }
     const bool restricted = qore_dbi_msg_restricted();
     const char* driver = ds->getDriverName();
-    for (QoreSandboxManager* sm : managers.get()) {
-        if (!restricted) {
-            if (!sm->checkFilesystemAccess(path, mode, xsink)) {
-                return -1;
-            }
-        } else {
-            ExceptionSink local_xsink;
-            if (!sm->checkFilesystemAccess(path, mode, &local_xsink)) {
-                qore_dbi_filter_policy_exception(local_xsink, xsink, driver);
-                return -1;
-            }
+    if (!restricted) {
+        if (!QoreSandboxComposition::checkFilesystemAccess(managers.get(), path, mode, xsink)) {
+            return -1;
+        }
+    } else {
+        ExceptionSink local_xsink;
+        if (!QoreSandboxComposition::checkFilesystemAccess(managers.get(), path, mode, &local_xsink)) {
+            qore_dbi_filter_policy_exception(local_xsink, xsink, driver);
+            return -1;
         }
     }
     return 0;
@@ -1635,8 +1654,8 @@ int qore_dbi_check_reconnect(Datasource* ds, ExceptionSink* xsink) {
     if (rc || check_xsink) {
         if (!check_xsink) {
             // a refusal is never silent
-            check_xsink.raiseException("DATASOURCE-ACCESS-DENIED", "the reconnect of the %s connection was refused "
-                "by the sandbox", ds->getDriverName());
+            qore_raise_access_refusal(&check_xsink, QoreAccessKind::Datasource, "the reconnect of the %s connection "
+                "was refused by the sandbox", ds->getDriverName());
         }
         xsink->assimilate(check_xsink);
         return -1;
@@ -3337,7 +3356,9 @@ bool QoreDsObserverCall::isLive(const qore_ds_private* ds) {
 
 int Datasource::commit(ExceptionSink* xsink) {
     if (priv->hasLostTransaction()) {
-        if (priv->isopen && priv->inTransaction()) {
+        // a connection opened by the parent of a child process created with fork() is not used: the next action gives
+        // it up; see qore_ds_private::forkCheck()
+        if (priv->isopen && priv->inTransaction() && !priv->isInherited()) {
             // the driver connected again: the transaction goes on there without the work that was lost
             priv->rollback(xsink);
         }
@@ -3359,8 +3380,9 @@ int Datasource::commit(ExceptionSink* xsink) {
 }
 
 int Datasource::rollback(ExceptionSink* xsink) {
-    if (priv->hasLostTransaction() && !(priv->isopen && priv->inTransaction())) {
-        // the transaction ended with its connection, so there is nothing to send to the server
+    if (priv->hasLostTransaction() && (!(priv->isopen && priv->inTransaction()) || priv->isInherited())) {
+        // the transaction ended with its connection, or the connection belongs to the parent of a child process created
+        // with fork(), so there is nothing to send to the server
         return priv->endLostTransaction(false, xsink);
     }
     // a connection opened by the parent of a child process created with fork() is not used

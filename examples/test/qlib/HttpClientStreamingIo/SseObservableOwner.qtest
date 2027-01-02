@@ -28,10 +28,18 @@ const HangGuard = 20s;
 class HoldingHandler inherits ServerSentEventHandler {
     public {
         Queue connections();
+        #! gets the hash of each connection that has ended, if the test sets it
+        *Queue ended;
     }
 
     connectionRegisteredImpl(ServerSentEventConnection conn) {
         connections.push(conn);
+    }
+
+    deregisterConnectionImpl(ServerSentEventConnection conn) {
+        if (ended) {
+            ended.push(get_object_unique_hash(conn));
+        }
     }
 }
 
@@ -180,6 +188,8 @@ class HandoverObservable inherits HttpClientStreamingIo::SseObservable {
 class ReportingObserver inherits DataProvider::Observer {
     public {
         Queue events();
+        #! gets the data of each EVENT_SSE_CLOSED
+        Queue ends();
         #! run in each call
         *code<nothing(string)> hook;
     }
@@ -191,6 +201,9 @@ class ReportingObserver inherits DataProvider::Observer {
             "sandboxed": SandboxManager::isSandboxed(),
             "limited": exists get_call_context().timeLimitRemainingUs(),
         });
+        if (event_id == EVENT_SSE_CLOSED) {
+            ends.push(data);
+        }
         if (hook) {
             hook(event_id);
         }
@@ -226,6 +239,15 @@ class SseObservableOwnerTest inherits QUnit::Test {
         addTestCase("a REST stream that sandboxed code started goes on for the owner", \restActiveTest(), False);
         addTestCase("a REST stream that sandboxed code started with a time limit goes on for the owner",
             \restActiveTest(), True);
+        map addTestCase("the start of a stream fails while the observers hear that it is connected: " + $1.value,
+            \failedWhileConnectedTest(), $1.key), {
+                "interrupted": "the starter's Program is interrupted",
+                "cancelled": "the starter's thread is cancelled",
+                "raises": "an observer raises an error",
+                "raises-twice": "an observer also raises an error when it hears of the end",
+            }.pairIterator();
+        addTestCase("the error of an observer that hears that a REST stream is connected is reported with its end",
+            \restFailedWhileConnectedTest());
         addTestCase("a REST stream whose starter is stopped while its start gives the stream away",
             \restHandoverTest());
         addTestCase("a REST stream whose starter is stopped before the answer", \restTest(), "stopped");
@@ -490,6 +512,97 @@ class SseObservableOwnerTest inherits QUnit::Test {
         h.program.getSandboxManager().requestInterrupt();
         rest_server.connections.get(HangGuard).send("data: \"one\"\n\n");
         assertEq({"event": EVENT_SSE_DATA, "data": "one"} + Host, getEvent(observer));
+    }
+
+    #! Another thread has to do it; the cancellation is pending when this method returns
+    private static cancelThisThread() {
+        int tid = gettid();
+        Counter cancelled(1);
+        background sub () {
+            on_exit cancelled.dec();
+            cancel_thread(tid);
+        }();
+        defer_thread_cancel(sub () { cancelled.waitForZero(); });
+    }
+
+    #! The observers, which have heard of the stream, hear of its end as well, and the starter gets the first error
+    failedWhileConnectedTest(string how) {
+        SseObservable obs = getObservable();
+        on_exit obs.stopEvents();
+        ReportingObserver observer();
+        Program p = getSandbox();
+        handler.ended = new Queue();
+        on_exit remove handler.ended;
+        *ServerSentEventConnection conn;
+        observer.hook = sub (string event_id) {
+            if (event_id == EVENT_SSE_CONNECTED) {
+                # the request is at the server, so that its connection is there also if the stream is cancelled at once
+                conn = handler.connections.get(HangGuard);
+                switch (how) {
+                    case "interrupted": p.getSandboxManager().requestInterrupt(); break;
+                    case "cancelled": cancelThisThread(); break;
+                    default: throw "CONNECTED-ERROR", "an error of the observer";
+                }
+            } else if (how == "raises-twice") {
+                throw "CLOSED-ERROR", "another error of the observer";
+            }
+        };
+        on_exit remove observer.hook;
+        obs.registerObserver(observer);
+        Queue result();
+        # a thread of its own, as the test cancels it
+        background sub () {
+            try {
+                p.callFunction("start", obs);
+                result.push({});
+            } catch (hash<ExceptionInfo> ex) {
+                defer_thread_cancel(sub () { result.push({"err": ex.err, "desc": ex.desc}); });
+            }
+        }();
+        hash<auto> error = result.get(HangGuard);
+        switch (how) {
+            case "interrupted": assertEq("PROGRAM-INTERRUPTED", error.err); break;
+            case "cancelled": assertEq("THREAD-CANCELLED", error.err); break;
+            default: {
+                assertEq("OBSERVER-NOTIFICATION-ERROR", error.err);
+                assertRegex("CONNECTED-ERROR", error.desc);
+            }
+        }
+        assertEq(EVENT_SSE_CONNECTED, getEvent(observer).event);
+        assertEq(EVENT_SSE_CLOSED, getEvent(observer).event);
+        assertEq(0, observer.events.size());
+        hash<auto> end = observer.ends.get(HangGuard);
+        assertEq("startup-error", end.reason);
+        assertEq(error, end.error{"err", "desc"});
+        # the stream was cancelled: the server's connection ends while the observable is not stopped
+        string id = get_object_unique_hash(conn);
+        while (handler.ended.get(HangGuard) != id) {
+        }
+        # the owner can start it again
+        remove observer.hook;
+        obs.observersReady();
+        assertEq("one", send(handler.connections.get(HangGuard), observer, "one").data);
+    }
+
+    #! Nobody gets the exception there: the end of the stream is the only report of it
+    restFailedWhileConnectedTest() {
+        HoldingServer rest_server();
+        on_exit rest_server.shutdown();
+        ReportingObserver observer();
+        observer.hook = sub (string event_id) {
+            if (event_id == EVENT_SSE_CONNECTED) {
+                throw "CONNECTED-ERROR", "an error of the observer";
+            }
+        };
+        on_exit remove observer.hook;
+        hash<auto> h = startRest(rest_server, observer, "active", True);
+        on_exit h.obs.stopEvents();
+        assertEq(EVENT_SSE_CONNECTED, getEvent(observer).event);
+        assertEq(EVENT_SSE_CLOSED, getEvent(observer).event);
+        hash<auto> end = observer.ends.get(HangGuard);
+        assertEq("startup-error", end.reason);
+        assertRegex("CONNECTED-ERROR", end.error.desc);
+        assertEq(0, observer.events.size());
     }
 
     #! The owner hears of the stream before the last step of the start has ended, which runs in the starter's sandbox

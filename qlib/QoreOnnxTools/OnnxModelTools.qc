@@ -218,8 +218,8 @@ public class OnnxModelTools {
         @code
 hash<auto> info = QoreOnnxTools::OnnxModelTools::inspect(
     "/models/churn.onnx");
-log(LL_INFO, "active provider: %s", info.provider_report.active_provider);
-log(LL_INFO, "recommended actions: %y",
+printf("active provider: %s\n", info.provider_report.active_provider);
+printf("recommended actions: %y\n",
     info.diagnostics.recommended_actions);
         @endcode
 

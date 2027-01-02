@@ -334,7 +334,7 @@
     overwrites or removes the parameter; see @ref temporary_lifetime "the lifetime of temporary values".
 
     @par The Operand of a Compound Assignment to an int or float Variable Lives Until the End of the Statement
-    In <tt>r = (sum += f()) + g()</tt> with an \c int, \c float or \c bool variable \c sum, an object returned by
+    In <tt>r = (sum += f()) + g()</tt> with an \c int or \c float variable \c sum, an object returned by
     \c f() is now destroyed after \c g() has run, and if its destructor raises an exception, \c r has been assigned
     already; before, it was destroyed when \c += ended; see @ref temporary_lifetime "the lifetime of temporary values".
 
@@ -602,6 +602,12 @@
     <tt>list&lt;*int&gt;</tt>, so an enclosing hashdecl, class, or typed hash member declared <tt>list&lt;int&gt;</tt>
     raises \c RUNTIME-TYPE-ERROR naming it (issue #10043).  Declare the member <tt>list&lt;*int&gt;</tt>, or populate
     the missing elements before upgrading.
+
+    @par HashListIterator::set() Returns True for a Valid Position
+    @ref Qore::HashListIterator::set() "HashListIterator::set()" (and
+    @ref Qore::HashListReverseIterator "HashListReverseIterator") now returns @ref True "True" for a valid position
+    and @ref False "False" for an invalid one, matching @ref Qore::ListIterator::set() "ListIterator::set()".
+    Code that checked for the inverted value must be updated.
 
     @section porting_3_0_strings Strings, Encodings and Formatting
 
@@ -1006,10 +1012,20 @@
     \c SIGBUS, \c SIGILL, \c SIGFPE and \c SIGTRAP, like \c SIGSEGV, are never masked and cannot have
     %Qore-language signal handlers.  See @ref signal_handling.
 
+    @par geteuid() and getegid() Return the Effective IDs
+    @ref Qore::geteuid() "geteuid()" returns the effective user ID and @ref Qore::getegid() "getegid()" the effective
+    group ID of the process; before, they returned the real IDs, which @ref Qore::getuid() "getuid()" and
+    @ref Qore::getgid() "getgid()" return.
+
     @par Process, User and Group IDs Must Fit in 32 Bits
     @ref Qore::kill() "kill()", the functions and methods that change the owner of a file, and those that set the user
     or groups of the process, such as @ref Qore::setuid() "setuid()", raise an exception for a number that does not
     fit in 32 bits; the functions that look up a user or group find none for such an ID.
+
+    @par setgroups() With an Empty List Removes All Supplementary Groups
+    @ref Qore::setgroups() "setgroups()" with an empty list, or without a value, removes all supplementary groups of
+    the process (on macOS all but its effective group, which does not change), and raises \c SETGROUPS-ERROR if the
+    system does not allow it; before, the call was ignored.
 
     @par A Command Ended by a Signal Gives 128 + the Signal Everywhere
     @ref Qore::backquote() "backquote()" and @ref Qore::system() "system()" give a command that a signal ended 128 + the
@@ -1250,6 +1266,11 @@
     closed, requests raise \c PERSISTENCE-ERROR until @ref Qore::HTTPClient::connect() "connect()" is called or
     persistence is ended; before, the flag was reset and the next request reconnected
     (<a href="https://github.com/qoretechnologies/qore/issues/9677">issue 9677</a>).
+
+    @par The Timeout of HTTPClient and RestClient Limits the Time Without Data
+    The \c timeout starts again with all data of a request and its response (see @ref httpclient_timeouts "timeouts"),
+    so the whole timeout applies to the wait for the response after an upload too, and a warning queue (see
+    @ref Qore::HTTPClient::setWarningQueue() "HTTPClient::setWarningQueue()") can get a receive warning for this wait.
 
     @par HTTPClient Describes a Connection Only If It Is Bound to One
     @ref Qore::HTTPClient::getRemoteCertificate() "HTTPClient::getRemoteCertificate()", \c getPeerInfo() and the like
@@ -1764,6 +1785,18 @@
     @ref Qore::SQL::SQLStatement::describe() "SQLStatement::describe()" reads metadata without executing prepared SQL
     and raises \c SQLSTATEMENT-DESCRIBE-ERROR when the driver can only describe executed results.
 
+    @par Bound Values Are Kept After a Transaction
+    The values bound to an @ref Qore::SQL::SQLStatement "SQLStatement" are kept until
+    @ref Qore::SQL::SQLStatement::close() "SQLStatement::close()", another bind or
+    @ref Qore::SQL::SQLStatement::prepare() "SQLStatement::prepare()"; after the end of a transaction they are bound
+    again.  An object among the values lives as long; see @ref sqlstatement_bound_values "How Long Values Stay Bound".
+
+    @par Reading a Result Does Not Execute a Statement Again
+    After a commit or a rollback, the methods of @ref Qore::SQL::SQLStatement "SQLStatement" that read a result raise
+    \c SQLSTATEMENT-ERROR if the statement was executed in the transaction that ended.  Call
+    @ref Qore::SQL::SQLStatement::exec() "SQLStatement::exec()" in each transaction, and read the result before its end;
+    see @ref sqlstatement_ended_result "A Result Ends With Its Transaction".
+
     @par A Statement Whose Bind Failed Is Not Executed
     After an error of a bind, an @ref Qore::SQL::SQLStatement "SQLStatement" raises \c SQLSTATEMENT-BIND-ERROR until it
     is bound again.  An error is also raised by reading the output after a new bind or a failed execution, and by
@@ -1805,9 +1838,11 @@
     \c currentThreadInTransaction() return @ref True until then.
 
     Code that rolls back after an error, for example with @ref on_error, needs no change. Code that catches the error of
-    the lost connection and goes on must call \c rollback() first and repeat the whole transaction. The exception's
-    argument is a hash with the key \c transaction_lost set to @ref True; a DBI driver can set the key in an exception
-    of its own, so check the key and not the error code.
+    the lost connection and goes on must call \c rollback() first and repeat the whole transaction.
+
+    The exception's argument is a hash with the key \c transaction_lost set to @ref True. The driver's own exception for
+    the loss can be without it: to decide if a transaction can be repeated, call \c get_restart_transaction_reason() in
+    the \c SqlUtil module.
     @endparblock
 
     @par Committing a Failed PostgreSQL Transaction Raises an Error
@@ -2084,6 +2119,11 @@
     inherited writer to a writer class such as \c CsvFileWriter, or call \c getFileName() on it; see
     @ref csvutil_v1_16 "CsvUtil 1.16", @ref fixedlengthutil_v1_8 "FixedLengthUtil 1.8" and @ref edifactutil_v1_2 "EdifactUtil 1.2" for alternatives
     (<a href="https://github.com/qoretechnologies/qore/issues/9835">issue 9835</a>).
+
+    @par Buffered Writes After a Pipeline Error
+    After an error or abort, a @ref DataProvider::DataProviderPipeline "DataProviderPipeline" no longer flushes
+    buffered records and cannot take back blocks already sent by a writer, which remain written unless their
+    transaction is rolled back.
 
     @par AbstractConnection::post_processing Removed
     The public static member \c AbstractConnection::post_processing of the ConnectionProvider module, which any code
@@ -2381,8 +2421,28 @@
 
     @par Converted Values of Schema Alternatives
     @ref asyncapiintro "AsyncApi" and @ref openapi3intro "OpenApi3" keep the value converted by the matching
-    oneOf or first matching anyOf alternative. A received date or byte string can now be a date or binary value.
-    Remove any second conversion in application code.
+    oneOf or first matching anyOf alternative. With OpenApi3, a received date or byte string can now be a date or
+    binary value: remove any second conversion in application code.
+
+    @par Limits of Received Dates and Base64 Texts
+    @ref openapi3intro "OpenApi3" and @ref swaggerintro "Swagger" check \c enum, \c pattern, \c minLength and
+    \c maxLength of a string with the format \c byte, \c date or \c date-time with the text that they receive, and
+    refuse a value that breaks them. Before, these limits were ignored for received values.
+
+    @par Single Values and Lists in Schema Alternatives
+    %Qore 2.2 has no module for OpenAPI 3 and AsyncAPI, and Swagger 2.0 has neither \c anyOf nor \c oneOf, so nothing
+    changes for code written for it.  @ref asyncapiintro "AsyncApi" makes a list with one element of a single value only
+    if no alternative accepts the value as it is, as @ref openapi3intro "OpenApi3" does (see
+    @ref asyncapi_single_values "Single Values for Arrays"):
+    - with <tt>{"anyOf": [{"type": "array", "items": {"type": "string"}}, {"type": "string"}]}</tt>, <tt>"x"</tt> is sent
+      as <tt>"x"</tt>
+    - <tt>{"oneOf": [{"type": "string"}, {"type": "array", "items": {"type": "string"}}]}</tt> accepts <tt>"x"</tt>
+
+    @par Undeclared Properties in OpenAPI Documents
+    @ref openapi3intro "OpenApi3" refuses a property that a schema excludes with <tt>additionalProperties: false</tt> in
+    all places. Unlike in JSON Schema, a member of an \c allOf with it does not exclude the properties of the other
+    members. A received response can have properties that the document neither declares nor excludes; see
+    @ref openapi3_undeclared "Properties that a Schema Does Not Declare".
 
     @par OpenAPI 3.1 Lists of Types
     @ref openapi3intro "OpenApi3" tries the listed types in order for parameter text. With integer before string,
@@ -2510,6 +2570,12 @@
     stood for all errors in %Qore 2.2.1, and an integer with a bit that is no flag is refused; @ref True "True" and
     \c -1 stand for all errors (issue #10153).
 
+    @par FsUtil Copies Symbolic Links to Directories as Links
+    Without \c follow_symlinks, \c copy_path(), \c merge_path(), \c copy_tree() and \c merge_tree() copy a link to a
+    directory as a link, as does the \c copy action of the @ref filedataproviderintro "FileDataProvider"; they copied or
+    merged the directory, which \c follow_symlinks still does. \c copy_tree() and \c merge_tree() refuse such a link as
+    the source. See the @ref fsutil_v1_6 "release notes of FsUtil" for this and other changed errors.
+
     @par FixedLengthUtil Validates Numeric Field Values
     A @ref fixedlengthutilintro "FixedLengthUtil" \c "int", \c "float" or \c "number" field value that is not a number
     of its type (ex: \c "12abc", read as \c 12 before) raises an exception when read or written; see
@@ -2579,6 +2645,18 @@
     %Program through @ref Qore::Program "Program", @ref Qore::Expression "Expression", debugger or reflection calls,
     nor delete their objects, also ones that other code gave it (see
     @ref sandbox_program_capability; <a href="https://github.com/qoretechnologies/qore/issues/9125">issue 9125</a>).
+
+    @par Environment Variables in Locations Used by Sandboxed Code
+    Environment variables in a file location or connection option are no longer replaced for code that a restricting
+    sandbox governs, also when the host made the object; a host that wants this calls
+    @ref ConnectionProvider::AbstractConnection::allowEnvReferences() "AbstractConnection::allowEnvReferences()" or
+    creates the object under a grant (see @ref util_env_subst_grants "EnvReferenceProof").
+
+    @par Environment Variables in the Path of a File URL
+    The references in the path of a \c file URL given to @ref Util::get_file_from_url() "get_file_from_url()" changed
+    for all code: <tt>\${NAME}</tt> and <tt>\$(NAME)</tt> are references as well as \c $NAME, and a dollar sign
+    before an underscore or a digit is not (\c $_NAME, \c $5); write <tt>\${_NAME}</tt> for such a name (see
+    @ref util_3_19 "Util 3.19").
 
     @par Name Resolution Requires the NETWORK Functional Domain
     @ref Qore::gethostbyname() "gethostbyname()", @ref Qore::getaddrinfo() "getaddrinfo()" and the other name-resolution
@@ -2693,9 +2771,15 @@
 
     @par File Data Providers and Connections Give Restricted Code Paths Relative to Their Root Directory
     For code restricted from external information, a locked @ref FileDataProvider::FileDataProvider "FileDataProvider"
-    gives the paths of its responses and errors relative to its root directory, and a
+    gives the paths of its responses relative to its root directory, and those of its errors as given, and a
     @ref ConnectionProvider::FilesystemConnection "FilesystemConnection" shows its directory as the root directory
     (see @ref filedataprovider_root_lock "Root Directory and Lock"; <a href="https://github.com/qoretechnologies/qore/issues/7954">issue 7954</a>).
+
+    @par Locked File Data Providers Take Only Relative Paths From Code That Does Not See Their Root Directory
+    Code that the root directory of a locked @ref FileDataProvider::FileDataProvider "FileDataProvider" is not shown to
+    gets \c SANDBOX-ERROR for an absolute path, and for one that leaves the root directory by its text and comes back,
+    such as \c "../root/file"; a host gives such code relative paths (see
+    @ref filedataprovider_v2_6 "FileDataProvider v2.6").
 
     @par Sandboxed Code Serializes and Deserializes Only the Public State of Trusted Classes
     Code with sandboxed callers, or restricted from a domain that a lent object is lent for, cannot serialize
@@ -2865,6 +2949,12 @@
     that it names raise \c PERMISSION-DENIED, also for a lent object (see @ref sandbox_caller_domains;
     <a href="https://github.com/qoretechnologies/qore/issues/6980">issue 6980</a>).
 
+    @par FsUtil Removes and Copies a Symbolic Link as a Link
+    FsUtil follows a symbolic link only with \a follow_symlinks or at the destination that the caller names: a merge
+    with \a overwrite replaces a link in the destination tree, and without it a directory that meets one raises
+    \c PATH-EXISTS-ERROR. Replacing a directory also removes directories without write permission in it, and copying a
+    file with \c copy_tree() always raises \c DIR-READ-FAILURE (see @ref fsutil_symlinks "Symbolic Links").
+
     @par Sandboxed Code Adds REST Classes Only to Its Own Objects
     Code of a sandboxed %Program can add a class with
     @ref RestHandler::AbstractRestClass::addClass() "AbstractRestClass::addClass()" only to an object of its own, and
@@ -3003,5 +3093,10 @@
     header given to the constructor (while updating token state and placing tokens in \c token_api_key_header when
     configured), instead of replacing that header as in %RestClient 2.x; a live OAuth2 login response still replaces
     the header (see @ref restclientv2_57 "RestClient v2.57").
+
+    @par DataProvider Arithmetic With Text Numbers Preserves Decimals and Rejects Non-Numeric Text
+    Arithmetic of data providers with numbers given as text keeps decimals and raises
+    \c DATA-PROVIDER-EXPRESSION-ERROR for text that is empty or no number, instead of cutting decimals or taking 0
+    as in %Qore 2.x (see @ref dataprovider_v3_80 "DataProvider v3.80", issue #10484).
 
 */

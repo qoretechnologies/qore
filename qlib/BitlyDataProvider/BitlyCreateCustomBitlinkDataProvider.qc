@@ -54,6 +54,37 @@ public class BitlyCreateCustomBitlinkRequestDataType inherits HashDataType {
     }
 }
 
+#! Response type for creating a custom bitlink
+public class BitlyCustomBitlinkDataType inherits HashDataType {
+    public {
+        #! Field definitions for a custom bitlink response
+        const Fields = {
+            "custom_bitlink": {
+                "type": StringType,
+                "display_name": "Custom bitlink",
+                "short_desc": "The custom back-half URL",
+                "desc": "The custom bitlink URL (e.g., `mydom.ain/custom-slug`)",
+            },
+            "bitlink": {
+                "type": new BitlyBitlinkDataType().getOrNothingType(),
+                "display_name": "Bitlink",
+                "short_desc": "Associated bitlink details",
+                "desc": "The underlying bitlink object associated with the custom bitlink",
+            },
+            "bitlink_history": {
+                "type": SoftAutoListOrNothingType,
+                "display_name": "Bitlink history",
+                "short_desc": "Historical bitlink associations",
+                "desc": "History of bitlinks previously associated with this custom bitlink",
+            },
+        };
+    }
+
+    constructor() {
+        addQoreFields(Fields);
+    }
+}
+
 #! Bitly create custom bitlink action data provider
 public class BitlyCreateCustomBitlinkDataProvider inherits BitlyDataProviderBase {
     public {
@@ -84,7 +115,7 @@ public class BitlyCreateCustomBitlinkDataProvider inherits BitlyDataProviderBase
     }
 
     private *AbstractDataProviderType getResponseTypeImpl() {
-        return new BitlyBitlinkDataType();
+        return new BitlyCustomBitlinkDataType();
     }
 
     private auto doRequestImpl(auto req, *hash<auto> request_options) {

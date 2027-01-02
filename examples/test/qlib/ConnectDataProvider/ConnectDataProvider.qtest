@@ -94,6 +94,8 @@ l50Xb2GWQesIt9k5jF5IOw==
         addTestCase("stream error type fields", \testStreamErrorTypeFields());
         addTestCase("failed stream observer thread start resets started state", \testFailedStreamObserverStart());
         addTestCase("failed datagram observer thread start resets started state", \testFailedDatagramObserverStart());
+        addTestCase("stream observer thread cancel clears active state", \testStreamObserverThreadCancel());
+        addTestCase("datagram observer thread cancel clears active state", \testDatagramObserverThreadCancel());
         addTestCase("unary RPC via provider", \testUnaryRpc());
         addTestCase("connection data provider", \testConnectionDataProvider());
         addTestCase("connection from a configuration", \testConnectionFromConfig());
@@ -530,5 +532,79 @@ l50Xb2GWQesIt9k5jF5IOw==
         prov.observersReady();
         assertTrue(prov.waitForInactive(10s));
         assertFalse(prov.isActive());
+    }
+
+    testStreamObserverThreadCancel() {
+        CancelTestStreamProvider prov("Greeter", "SayHello", Connect::CONNECT_RPC_SERVER_STREAM,
+            <ConnectDataProviderOptions>{"url": url, "accept_all_certs": True});
+        prov.observersReady();
+        int tid = prov.loop_started.get(30s);
+        cancel_thread(tid);
+        prov.go.dec();
+        assertTrue(prov.exited.get(30s));
+        assertTrue(prov.waitForInactive(500ms),
+            "waitForInactive must succeed when streamLoop thread is cancelled");
+        assertFalse(prov.isActive(),
+            "isActive must be False after streamLoop thread is cancelled");
+    }
+
+    testDatagramObserverThreadCancel() {
+        CancelTestDatagramProvider prov("Greeter", "SayHello",
+            <ConnectDataProviderOptions>{"url": url, "accept_all_certs": True});
+        prov.observersReady();
+        int tid = prov.loop_started.get(30s);
+        cancel_thread(tid);
+        prov.go.dec();
+        assertTrue(prov.exited.get(30s));
+        assertTrue(prov.waitForInactive(500ms),
+            "waitForInactive must succeed when datagramLoop thread is cancelled");
+        assertFalse(prov.isActive(),
+            "isActive must be False after datagramLoop thread is cancelled");
+    }
+}
+
+class CancelTestStreamProvider inherits ConnectStreamEventDataProvider {
+    public {
+        Queue loop_started();
+        Counter go(1);
+        Queue exited();
+    }
+
+    constructor(string svc, string meth, int rpc_type, hash<ConnectDataProviderOptions> opts)
+            : ConnectStreamEventDataProvider(svc, meth, rpc_type, opts) {
+    }
+
+    private streamLoop() {
+        on_exit defer_thread_cancel(sub () {
+            exited.push(True);
+        });
+        defer_thread_cancel(sub () {
+            loop_started.push(gettid());
+            go.waitForZero();
+        });
+        ConnectStreamEventDataProvider::streamLoop();
+    }
+}
+
+class CancelTestDatagramProvider inherits ConnectDatagramEventDataProvider {
+    public {
+        Queue loop_started();
+        Counter go(1);
+        Queue exited();
+    }
+
+    constructor(string svc, string meth, hash<ConnectDataProviderOptions> opts)
+            : ConnectDatagramEventDataProvider(svc, meth, opts) {
+    }
+
+    private datagramLoop() {
+        on_exit defer_thread_cancel(sub () {
+            exited.push(True);
+        });
+        defer_thread_cancel(sub () {
+            loop_started.push(gettid());
+            go.waitForZero();
+        });
+        ConnectDatagramEventDataProvider::datagramLoop();
     }
 }

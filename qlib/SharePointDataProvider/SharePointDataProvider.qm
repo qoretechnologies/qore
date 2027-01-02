@@ -32,14 +32,14 @@
 %requires Mime >= 1.3
 %requires(reexport) DataProvider >= 3.79
 %requires OneDriveRestClient >= 1.3
-%requires(reexport) OneDriveDataProvider >= 1.8
+%requires(reexport) OneDriveDataProvider >= 1.9
 %requires RestClientIo >= 1.45
 %requires FileLocationHandler
 
 module SharePointDataProvider {
     # the module registers process-wide functionality (data provider factories, types, apps or callbacks)
     domains = "PROCESS_CONTROL";
-    version = "1.9";
+    version = "1.10";
     desc = "user module providing a data provider API for Microsoft SharePoint via Microsoft Graph";
     author = "David Nichols <david@qore.org>";
     url = "http://qore.org";
@@ -783,7 +783,7 @@ module SharePointDataProvider {
 
     @section sharepointdataproviderrelnotes Release Notes
 
-    @subsection sharepointdataproviderv1_9 SharePointDataProvider v1.9
+    @subsection sharepointdataproviderv1_10 SharePointDataProvider v1.10
     - added @ref SharePointDataProvider::SharePointFileLocationHandler "SharePointFileLocationHandler" for streaming
       \c conn:// document-library downloads (fresh \c 302 \c /content redirects with cross-origin \c Authorization
       stripping) and 320 KiB-aligned upload sessions without \c Authorization headers on \c uploadUrl; a transfer cut
@@ -795,6 +795,13 @@ module SharePointDataProvider {
       text that is not a number or a date has no order to one, so such an item does not fit (see
       @ref DataProvider::DataProviderSearchCondition "DataProviderSearchCondition")
       (<a href="https://github.com/qoretechnologies/qore/issues/10434">issue 10434</a>)
+    - date fields on SharePoint site, drive, list, and list item response types accept ISO-8601 date strings returned
+      in Microsoft Graph JSON payloads, and response types accept additional Microsoft Graph properties (such as column
+      type facets and \c @odata metadata)
+    - list and list item IDs are validated for encoding, NUL characters, and dot path segments (\c "." and \c "..")
+      before constructing request paths
+    - drive, list, column, and list item searches stop fetching pages once enough matching records have been
+      collected for \c limit and \c offset
 
     @subsection sharepointdataproviderv1_8 SharePointDataProvider v1.8
     - the stored position of an event source has a mark of its account: with another account, or if the service

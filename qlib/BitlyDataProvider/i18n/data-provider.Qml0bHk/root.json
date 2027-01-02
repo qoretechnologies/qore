@@ -1400,8 +1400,8 @@
           "message": "Update an existing QR code"
         },
         "app.Qml0bHk.action.dXBkYXRlLXFyLWNvZGU.desc": {
-          "source": "Update the title, destination, appearance, or archive status of a QR code",
-          "message": "Update the title, destination, appearance, or archive status of a QR code"
+          "source": "Update the title, appearance, tags, expiration, or archive status of a QR code",
+          "message": "Update the title, appearance, tags, expiration, or archive status of a QR code"
         },
         "app.Qml0bHk.action.dXBkYXRlLXFyLWNvZGU.option.cXJjb2RlX2lk.display_name": {
           "source": "QR code ID",
@@ -1444,12 +1444,12 @@
           "message": "Destination"
         },
         "app.Qml0bHk.action.dXBkYXRlLXFyLWNvZGU.option.ZGVzdGluYXRpb24.short_desc": {
-          "source": "New target URL or bitlink",
-          "message": "New target URL or bitlink"
+          "source": "Deprecated; ignored by Bitly QR code update",
+          "message": "Deprecated; ignored by Bitly QR code update"
         },
         "app.Qml0bHk.action.dXBkYXRlLXFyLWNvZGU.option.ZGVzdGluYXRpb24.desc": {
-          "source": "The new destination for the QR code. Provide either `long_url` or `bitlink_id`",
-          "message": "The new destination for the QR code. Provide either `long_url` or `bitlink_id`"
+          "source": "Bitly's `PATCH /v4/qr-codes/{qrcode_id}` endpoint does not accept `destination`; this option has no effect and is not sent (retained for compatibility with saved actions)",
+          "message": "Bitly's `PATCH /v4/qr-codes/{qrcode_id}` endpoint does not accept `destination`; this option has no effect and is not sent (retained for compatibility with saved actions)"
         },
         "app.Qml0bHk.action.dXBkYXRlLXFyLWNvZGU.option.ZGVzdGluYXRpb24.field.Yml0bGlua19pZA.display_name": {
           "source": "Bitlink ID",
@@ -1618,6 +1618,14 @@
         "app.Qml0bHk.action.bGlzdC1xci1jb2Rlcw.option.Z3JvdXBfZ3VpZA.short_desc": {
           "source": "Group to list QR codes for",
           "message": "Group to list QR codes for"
+        },
+        "app.Qml0bHk.action.bGlzdC1xci1jb2Rlcw.option.bGltaXQ.display_name": {
+          "source": "Limit",
+          "message": "Limit"
+        },
+        "app.Qml0bHk.action.bGlzdC1xci1jb2Rlcw.option.bGltaXQ.short_desc": {
+          "source": "Maximum results",
+          "message": "Maximum results"
         },
         "app.Qml0bHk.action.Z2V0LXFyLWNvZGU.display_name": {
           "source": "Get a QR code",

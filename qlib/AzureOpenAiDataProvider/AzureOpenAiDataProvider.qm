@@ -30,13 +30,13 @@
 %requires(reexport) AzureAuth
 %requires RestClientIo
 %requires Logger >= 1.12
-%requires RestSchemaActions
+%requires RestSchemaActions >= 1.21
 %requires OpenApi3 >= 1.17
 
 module AzureOpenAiDataProvider {
     # the module registers process-wide functionality (data provider factories, types, apps or callbacks)
     domains = "PROCESS_CONTROL";
-    version = "1.6";
+    version = "1.7";
     desc = "Azure OpenAI actions for inference, media, files, batches, evaluation, and model customization";
     author = "Qore Technologies, s.r.o.";
     url = "https://qore.org";
@@ -177,6 +177,9 @@ AbstractDataProvider p = DataProvider::getFactoryObjectFromString(
     @endcode
 
     @section azureopenaidataproviderrelnotes Release Notes
+
+    @subsection azureopenaidataprovider_v1_7 AzureOpenAiDataProvider v1.7
+    - options and response types of actions are built when they are first used
 
     @subsection azureopenaidataprovider_v1_6 AzureOpenAiDataProvider v1.6
     - declared optional \c system_fingerprint and \c service_tier fields on

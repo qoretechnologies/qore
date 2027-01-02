@@ -119,7 +119,7 @@ ListReverseIterator::copy() {
 
     @par Example:
     @code{.py}
-while (i.prev()) {
+while (i.next()) {
     printf(" + %y\n", i.getValue());
 }
     @endcode
@@ -143,7 +143,7 @@ bool ListReverseIterator::next() {
 
     @par Example:
     @code{.py}
-while (i.next()) {
+while (i.prev()) {
     printf(" + %y\n", i.getValue());
 }
     @endcode

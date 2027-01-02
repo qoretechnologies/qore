@@ -1,0 +1,152 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+
+/** AgUiPureHelpers.qtest Copyright 2026 Qore Technologies, s.r.o.
+
+    Permission is hereby granted, free of charge, to any person obtaining a
+    copy of this software and associated documentation files (the "Software"),
+    to deal in the Software without restriction, including without limitation
+    the rights to use, copy, modify, merge, publish, distribute, sublicense,
+    and/or sell copies of the Software, and to permit persons to whom the
+    Software is furnished to do so, subject to the following conditions:
+
+    The above copyright notice and this permission notice shall be included in
+    all copies or substantial portions of the Software.
+
+    THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+    IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+    FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+    AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+    LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING
+    FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
+    DEALINGS IN THE SOFTWARE.
+*/
+
+%modern
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires json
+%requires QUnit
+%requires AgUi
+%exec-class AgUiPureHelpersTest
+
+class TestAgUiHttpAgent inherits AgUi::AgUiHttpAgent {
+    constructor(string url) : AgUiHttpAgent(url) {
+    }
+
+    timeout getEventTimeoutForTest() {
+        return event_timeout;
+    }
+}
+
+class AgUiPureHelpersTest inherits QUnit::Test {
+    constructor() : Test("AgUiPureHelpersTest", "1.0") {
+        addTestCase("agui_strip_nothing_value", \testStripNothingValue());
+        addTestCase("AgUiEmitter::encodeSse", \testEncodeSse());
+        addTestCase("AgUiEmitter::setSink and emitEvent", \testSetSinkAndEmitEvent());
+        addTestCase("AgUiHttpAgent::setEventTimeout", \testSetEventTimeout());
+        set_return_value(main());
+    }
+
+    private testStripNothingValue() {
+        # Scalars and NOTHING pass through unchanged
+        assertNothing(agui_strip_nothing_value(NOTHING));
+        assertEq(42, agui_strip_nothing_value(42));
+        assertEq("hello", agui_strip_nothing_value("hello"));
+        assertEq(False, agui_strip_nothing_value(False));
+
+        # Empty containers
+        assertEq({}, agui_strip_nothing_value({}));
+        assertEq((), agui_strip_nothing_value(()));
+
+        # Nested hash inside list and list inside hash: NOTHING hash keys dropped recursively
+        auto input = {
+            "keep": "yes",
+            "drop": NOTHING,
+            "nested": {
+                "a": 1,
+                "b": NOTHING,
+                "c": False,
+                "d": "",
+            },
+            "items": (
+                {"x": 10, "y": NOTHING},
+                {"z": NOTHING},
+                "unicode-\u00e9",
+            ),
+        };
+        auto expected = {
+            "keep": "yes",
+            "nested": {
+                "a": 1,
+                "c": False,
+                "d": "",
+            },
+            "items": (
+                {"x": 10},
+                {},
+                "unicode-\u00e9",
+            ),
+        };
+        assertEq(expected, agui_strip_nothing_value(input));
+    }
+
+    private testEncodeSse() {
+        hash<auto> event = {"type": "TEXT_MESSAGE_CONTENT", "delta": "hi"};
+        string frame = AgUiEmitter::encodeSse(event);
+        assertTrue(frame.equalPartial("data: "));
+        assertEq("\n\n", frame.substr(-2));
+        string payload = frame.substr(6, frame.size() - 8);
+        assertEq(event, parse_json(payload));
+
+        # Unicode payload round-trips cleanly
+        hash<auto> uni_event = {"type": "CUSTOM", "text": "caf\u00e9 \u2603"};
+        string uni_frame = AgUiEmitter::encodeSse(uni_event);
+        assertEq(uni_event, parse_json(uni_frame.substr(6, uni_frame.size() - 8)));
+
+        # Empty hash
+        assertEq("data: {}\n\n", AgUiEmitter::encodeSse({}));
+    }
+
+    private testSetSinkAndEmitEvent() {
+        list<string> sink_a = ();
+        list<string> sink_b = ();
+
+        # Constructing with NOTHING sink makes emitEvent() a safe no-op
+        AgUiEmitter emitter();
+        emitter.emitEvent({"type": "STEP_STARTED", "stepName": "ignored"});
+
+        # Attach first sink: emitEvent strips NOTHING keys and encodes as SSE
+        emitter.setSink(sub (string frame) {
+            push sink_a, frame;
+        });
+        emitter.emitEvent({"type": "STEP_STARTED", "stepName": "s1", "extra": NOTHING});
+        assertEq(1, sink_a.size());
+        hash<auto> decoded = parse_json(sink_a[0].substr(6, sink_a[0].size() - 8));
+        assertEq({"type": "STEP_STARTED", "stepName": "s1"}, decoded);
+        assertFalse(exists decoded.extra);
+
+        # Replace sink: subsequent events go only to sink_b
+        emitter.setSink(sub (string frame) {
+            push sink_b, frame;
+        });
+        emitter.emitEvent({"type": "STEP_FINISHED", "stepName": "s1"});
+        assertEq(1, sink_a.size());
+        assertEq(1, sink_b.size());
+        assertEq({"type": "STEP_FINISHED", "stepName": "s1"},
+            parse_json(sink_b[0].substr(6, sink_b[0].size() - 8)));
+
+        # Clearing sink disables delivery again
+        emitter.setSink(NOTHING);
+        emitter.emitEvent({"type": "STEP_STARTED", "stepName": "s2"});
+        assertEq(1, sink_a.size());
+        assertEq(1, sink_b.size());
+    }
+
+    private testSetEventTimeout() {
+        TestAgUiHttpAgent agent("http://localhost:8080/agent");
+        agent.setEventTimeout(2500ms);
+        assertEq(2500, agent.getEventTimeoutForTest());
+        agent.setEventTimeout(10s);
+        assertEq(10000, agent.getEventTimeoutForTest());
+    }
+}

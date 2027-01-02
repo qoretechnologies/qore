@@ -149,6 +149,10 @@ public class ShippoAddressDataType inherits HashDataType {
     }
 
     #! Creates the object
+    constructor(Type base_type) : HashDataType(base_type, "ShippoAddressDataType") {
+        addQoreFields(Fields);
+    }
+
     constructor() : HashDataType("ShippoAddressDataType") {
         addQoreFields(Fields);
     }

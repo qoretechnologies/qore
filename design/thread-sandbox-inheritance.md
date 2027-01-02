@@ -143,6 +143,37 @@ worker reserves the slot of its first worker in `submit()` and raises `THREAD-CR
 (`include/qore/intern/ThreadPool.h`), and a pool with a worker gives the task to that worker.
 Lowering the limit does not affect threads already running.
 
+### Enclosing sandboxes
+
+A thread counts against the manager that governs the code that starts it and against the manager of every enclosing
+call with a thread limit. `QoreEnclosingSandboxes::threadAccountRef()` (`lib/thread.cpp`) returns what is counted: the
+governing manager itself if no other one has to be counted (no allocation then), otherwise a composition of all of them,
+which is used only for counting and governs nothing. `acquireThreadSlot()` of a composition takes one slot of each
+member, or none if one is full, so the rules for a composed call hold unchanged. The composition is referenced by the
+thread (`QoreInheritedSandbox::counted`), so its slots are given back exactly once, whichever Program or manager is
+released before.
+
+The enclosing sandboxes are those whose interrupts reach the code ("Enclosing sandboxes" in
+`cooperative-cancellation.md`): a trusted build's threads do not count at its caller, unless code of the caller that the
+build calls starts them. An operation that is continued in a call belongs to the call that started it, and its code
+counts at the Program that it goes on in as well. A thread, a pool task and a timer callback carry the enclosing
+sandboxes with them, so the threads that they start are counted against the same managers. Whether a sandbox has a
+limit, and which, is read at each start of a thread; nothing is recorded when a call enters a sandbox.
+
+A `ThreadPool` asks once at its creation (its own thread and idle workers) and for each submitted task (a worker started
+for it). For the latter, the frames that the call of `submit()` applied for the pool object are left out, as they are
+for the governing sandbox. As each task can have a composition of its own, the pool compares managers by their members
+(`QoreSandboxComposition::same()`), for a reserved slot as for the sandboxes that are full.
+
+`qore_sandbox_limit_caps()` includes the thread limits of the enclosing sandboxes, so a sandbox that the code creates
+cannot have a looser one than any of them.
+
+`qore_sandbox_member_ids()`, by which a module counts for each sandbox, returns the enclosing sandboxes as well.
+
+Tests: `examples/test/qore/security/thread-limit-enclosing.qtest`,
+`examples/test/module-cpp-api/sandbox-capture/capture-thread-limit.qtest` and
+`examples/test/module-cpp-api/call-site-program/sandbox-member-ids.qtest`.
+
 ### Restricted callers and module code
 
 `PO_NO_THREAD_CONTROL` restricts the code of the Program that has it, when that code is parsed; it does not stop

@@ -24,6 +24,7 @@
 
 # minimum required Qore version
 %requires qore >= 2.0
+%requires Util >= 3.19
 %modern
 
 %requires(reexport) DataProvider >= 3.73
@@ -38,14 +39,14 @@
 %requires QoreGuardrails
 %requires QoreOcrUtils >= 1.2
 %requires QoreVisionExtraction
-%requires FileLocationHandler
+%requires FileLocationHandler >= 3.30
 
 module DataProviderML {
     # the module registers process-wide functionality (data provider factories, types, apps or callbacks) and
     # binds ONNX device outputs behind explicit SandboxManager::isUncontrolledApiAllowed() and
     # isLentToRestricted(DOM_UNCONTROLLED_API | UNCONTROLLED_API_RESTRICTION_DOMAINS) checks
     domains = "PROCESS_CONTROL,UNCONTROLLED_API";
-    version = "1.6";
+    version = "1.7";
     desc = "user module providing ML-based data pipeline processors wrapping the ml binary module";
     author = "David Nichols <david@qore.org>";
     url = "http://qore.org";
@@ -1670,6 +1671,12 @@ module DataProviderML {
       classification, or a gradient-boosted model for credit scoring, without needing Python at
       runtime (requires ONNX Runtime)
 
+    @section dataproviderml_sandbox Tokenizers in a Sandbox
+
+    Models whose \c tokenizer.json has a \c Split or \c Replace component with a regular expression are not available to
+    sandboxed code without the host's permission (@ref Qore::SandboxManager::setUncontrolledApiPolicy()
+    "SandboxManager::setUncontrolledApiPolicy()"); the error is \c SANDBOX-ACCESS-ERROR.
+
     @section dataproviderml_example Pipeline Example: Transaction Monitoring
 
     A typical pipeline might combine several processors to analyze incoming transactions:
@@ -1998,6 +2005,17 @@ list<string> generated = replies.getColumn("generated_text").toList();
     @endcode
 */
 /** @page dataproviderml_relnotes Release Notes
+
+    @section dataproviderml_v1_7 DataProviderML v1.7
+    - a reference to an environment variable in the \c tokenizer_config_path option
+      raises \c ENV-SUBSTITUTION-ERROR for code that a restricting sandbox governs
+      (see @ref util_env_subst_callers "the rules")
+    - a reference to an environment variable in the location of the tokenizer configuration of the tokenize, chunk-text
+      and embed-text processors is replaced for code that a restricting sandbox governs only if the host permitted it
+      when the processor was created
+      (see @ref util_env_subst_grants "the permission")
+    - the helper methods that take rows, field values or a matrix from input records return empty lists and hashes for
+      no records or no fields
 
     @section dataproviderml_v1_6 DataProviderML v1.6
     - the validation errors of extracted rows keep the positions of the rows also if only some rows have an error

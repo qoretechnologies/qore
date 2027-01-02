@@ -49,7 +49,10 @@
     "SandboxManager::createTrustedBuildCall()"), so that @ref Qore::SandboxManager::createsSharedObjects()
     "SandboxManager::createsSharedObjects()" is @ref True in it and nothing that it creates takes the caller's sandbox
     or restrictions; otherwise it runs directly, which is the same for such a caller.  The value that it returns is
-    published and returned to every later caller without a lock.
+    published and returned to every later caller without a lock.  Once the value is published, the builder is released
+    outside the internal lock; if a destructor of a value captured by the builder raises an exception then, that
+    exception is raised to the caller of that get() call while the built value remains published for subsequent
+    callers.
 
     Other threads that need the value while it is being built wait for it: their own sandbox's interrupts and limits
     end their wait (the build continues), and they can give a timeout.  If the builder raises an exception, nothing is
@@ -123,7 +126,7 @@ class MySchema {
     }
 
     private:internal static OpenApi3Schema load() {
-        return OpenApi3Loader::fromFile(get_module_dir() + "/schema.json");
+        return OpenApi3Loader::fromFile(get_script_dir() + "/schema.json");
     }
 }
     @endcode
@@ -150,12 +153,22 @@ LazySharedValue::constructor(code builder, bool require_shared = False) [flags=N
         return;
     }
     bool shared = v->isProcessShared();
-    self->setPrivate(CID_LAZYSHAREDVALUE, v.release());
+    QoreLazySharedValue* ptr = v.release();
+    self->setPrivate(CID_LAZYSHAREDVALUE, ptr);
+    ptr->attachScanHolder(*self, CID_LAZYSHAREDVALUE);
     // a process-shared object is shared state of trusted code: sandboxed code cannot delete it (see
     // SandboxManager::shareObject())
     if (shared && qore_caller_creates_shared_objects()) {
         qore_object_private::get(*self)->setShared();
     }
+}
+
+//! Destroys the object
+/** Detaches the object from garbage-collector private-data scanning and releases its private data.
+*/
+LazySharedValue::destructor() {
+    v->detachScanHolder();
+    v->deref(xsink);
 }
 
 //! Copying is not supported

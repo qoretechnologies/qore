@@ -29,6 +29,7 @@
 #define _QORE_MODULE_ML_COMMON_H
 
 #include <qore/Qore.h>
+#include <qore/QoreSandboxManager.h>
 
 #include <Eigen/Dense>
 
@@ -42,6 +43,38 @@
 using MatrixXd = Eigen::MatrixXd;
 using VectorXd = Eigen::VectorXd;
 using RowVectorXd = Eigen::RowVectorXd;
+
+//! the bytes of @p count elements of @p size bytes each, or SIZE_MAX if there is no such size
+DLLLOCAL inline size_t mlBytes(size_t count, size_t size) {
+    return size && count > SIZE_MAX / size ? SIZE_MAX : count * size;
+}
+
+//! the bytes of @p count dense matrices of doubles, or SIZE_MAX if there is no such size
+DLLLOCAL inline size_t mlMatrixBytes(int64_t rows, int64_t cols, size_t count = 1) {
+    assert(rows >= 0 && cols >= 0);
+    return mlBytes(mlBytes(mlBytes(static_cast<size_t>(rows), static_cast<size_t>(cols)), sizeof(double)), count);
+}
+
+//! the sum of two sizes, or SIZE_MAX if there is no such size
+DLLLOCAL inline size_t mlAddBytes(size_t a, size_t b) {
+    return a > SIZE_MAX - b ? SIZE_MAX : a + b;
+}
+
+//! checks memory that arguments determine against the memory limit of the sandbox, before it is allocated (qore#10369)
+/** For sizes that are more than a small multiple of the size of the data given.  Without a sandbox with a memory limit
+    every size is allowed.
+
+    @return 0 if the memory may be allocated, -1 if not (a \c SANDBOX-MEMORY-LIMIT exception was raised)
+*/
+DLLLOCAL inline int mlCheckMemory(size_t bytes, const char* what, ExceptionSink* xsink) {
+    return q_sb_check_alloc(bytes, xsink, what);
+}
+
+//! Sizes a matrix for the given number of rows and columns of input data, whose size is checked first
+DLLLOCAL int mlAllocMatrix(MatrixXd& matrix, size_t n_rows, size_t n_cols, ExceptionSink* xsink);
+
+//! Returns a matrix as a list of rows, whose size is checked first, or nullptr if an exception was raised
+DLLLOCAL QoreListNode* mlMatrixToList(const MatrixXd& matrix, const char* what, ExceptionSink* xsink);
 
 #ifdef DEBUG
 //! debug builds: holds the calling thread at the named point if a test armed it (qore#7893)

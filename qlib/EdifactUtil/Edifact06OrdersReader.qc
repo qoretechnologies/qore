@@ -104,6 +104,8 @@ public namespace EdifactUtil {
         }
 
         #! Creates an EdifactOrdersReader with optional validator and partner profile options
+        /** @throw EDIFACT-ORDERS-ERROR the price qualifier is neither AAA nor AAB
+        */
         constructor(*hash<auto> opts) {
             validator = new EdifactEnvelopeValidator(opts);
             party_qualifiers = DefaultPartyQualifiers;

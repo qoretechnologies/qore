@@ -341,15 +341,21 @@ public class GraphQLWsConnection inherits WebSocketHandler::WebSocketConnection 
         @ref stopSubscription() / @ref connectionClosed() can unblock a source waiting for an event
     */
     private streamLoop(string id, hash<auto> subscription) {
+        on_exit defer_thread_cancel(sub () {
+            AutoLock al(sub_lock);
+            remove active{id};
+            remove sources{id};
+        });
         AbstractIterator it;
         try {
             # the context of the resolvers is decided again for the event source and for each event (qore#7303)
             subscription.ctx = getExecutionContext();
             it = executor.getSubscriptionStream(subscription);
         } catch (hash<ExceptionInfo> ex) {
+            if (ex.err == "THREAD-CANCELLED") {
+                rethrow;
+            }
             sendMsg({"type": "error", "id": id, "payload": ({"message": ex.desc},)});
-            AutoLock al(sub_lock);
-            remove active{id};
             return;
         }
         # register a cancellable source so a blocked next() can be interrupted from another thread;
@@ -372,11 +378,11 @@ public class GraphQLWsConnection inherits WebSocketHandler::WebSocketConnection 
                 sendMsg({"type": "complete", "id": id});
             }
         } catch (hash<ExceptionInfo> ex) {
+            if (ex.err == "THREAD-CANCELLED") {
+                rethrow;
+            }
             sendMsg({"type": "error", "id": id, "payload": ({"message": ex.desc},)});
         }
-        AutoLock al(sub_lock);
-        remove active{id};
-        remove sources{id};
     }
 
     #! returns @ref True if the given subscription is still active

@@ -1399,10 +1399,6 @@
           "source": "Update an existing QR code",
           "message": "Aktualizovať existujúci QR kód"
         },
-        "app.Qml0bHk.action.dXBkYXRlLXFyLWNvZGU.desc": {
-          "source": "Update the title, destination, appearance, or archive status of a QR code",
-          "message": "Aktualizovať názov, cieľ, vzhľad alebo stav archivácie QR kódu"
-        },
         "app.Qml0bHk.action.dXBkYXRlLXFyLWNvZGU.option.cXJjb2RlX2lk.display_name": {
           "source": "QR code ID",
           "message": "ID QR kódu"
@@ -1442,14 +1438,6 @@
         "app.Qml0bHk.action.dXBkYXRlLXFyLWNvZGU.option.ZGVzdGluYXRpb24.display_name": {
           "source": "Destination",
           "message": "Cieľ"
-        },
-        "app.Qml0bHk.action.dXBkYXRlLXFyLWNvZGU.option.ZGVzdGluYXRpb24.short_desc": {
-          "source": "New target URL or bitlink",
-          "message": "Nová cieľová URL alebo bitlink"
-        },
-        "app.Qml0bHk.action.dXBkYXRlLXFyLWNvZGU.option.ZGVzdGluYXRpb24.desc": {
-          "source": "The new destination for the QR code. Provide either `long_url` or `bitlink_id`",
-          "message": "Nový cieľ pre QR kód. Zadajte buď `long_url` alebo `bitlink_id`"
         },
         "app.Qml0bHk.action.dXBkYXRlLXFyLWNvZGU.option.ZGVzdGluYXRpb24.field.Yml0bGlua19pZA.display_name": {
           "source": "Bitlink ID",
@@ -1686,6 +1674,26 @@
         "app.Qml0bHk.action.Yml0bGluay1jbGljaw.option.Z3JvdXBfZ3VpZA.desc": {
           "source": "The group GUID to watch for bitlink click events. If not provided, uses the default group",
           "message": "GUID skupiny, v ktorej sa sledujú kliknutia na bitlinky. Ak nie je zadaný, použije sa predvolená skupina"
+        },
+        "app.Qml0bHk.action.bGlzdC1xci1jb2Rlcw.option.bGltaXQ.display_name": {
+          "source": "Limit",
+          "message": "Limit"
+        },
+        "app.Qml0bHk.action.bGlzdC1xci1jb2Rlcw.option.bGltaXQ.short_desc": {
+          "source": "Maximum results",
+          "message": "Maximálny počet výsledkov"
+        },
+        "app.Qml0bHk.action.dXBkYXRlLXFyLWNvZGU.desc": {
+          "source": "Update the title, appearance, tags, expiration, or archive status of a QR code",
+          "message": "Aktualizovať názov, vzhľad, štítky, platnosť alebo stav archivácie QR kódu"
+        },
+        "app.Qml0bHk.action.dXBkYXRlLXFyLWNvZGU.option.ZGVzdGluYXRpb24.short_desc": {
+          "source": "Deprecated; ignored by Bitly QR code update",
+          "message": "Zastaralé; pri aktualizácii QR kódu v Bitly je ignorované"
+        },
+        "app.Qml0bHk.action.dXBkYXRlLXFyLWNvZGU.option.ZGVzdGluYXRpb24.desc": {
+          "source": "Bitly's `PATCH /v4/qr-codes/{qrcode_id}` endpoint does not accept `destination`; this option has no effect and is not sent (retained for compatibility with saved actions)",
+          "message": "Koncový bod Bitly `PATCH /v4/qr-codes/{qrcode_id}` neprijíma `destination`; táto voľba nemá žiadny účinok a neodosiela sa (ponechané kvôli kompatibilite s uloženými akciami)"
         }
       }
     }

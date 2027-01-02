@@ -859,15 +859,14 @@ void qore_pending_class_collect_named_locked(QoreTypeOwner* retiring, std::set<c
                 ++r.skipped;
                 continue;
             }
-            // its last reference was released, and it is being retired (or is about to be) by
-            // qore_type_owner_released(), which keeps it: its class object lives, it lives on retired after the
-            // class bound is freed, and its types and their copies must be orphaned from the class like those of a
-            // live placeholder.  This holds because only the placeholder of a Program-scoped pending class can be
-            // found here (bound_owner is set only for one), and such a placeholder is a mortal declaration whose key
-            // is a derived-type key from its creation (init()), so it is always retired, never freed directly, when
-            // its last reference is released.  The retirement handles a reference taken now: a placeholder that has
-            // references when its retirement takes the lock is kept by them, and the release of a reference taken
-            // once it is retired leaves the decision to the retiring thread
+            // its last reference was released, and it is being retired by qore_type_owner_release_last(), which
+            // keeps it: its class object lives, it lives on retired after the class bound is freed, and its types and
+            // their copies must be orphaned from the class like those of a live placeholder.  This holds because
+            // only the placeholder of a Program-scoped pending class can be found here (bound_owner is set only for
+            // one), and such a placeholder is a mortal declaration whose key is a derived-type key from its creation
+            // (init()), so it is always retired, never freed directly, when its last reference is released.  It is
+            // marked retired under the lock that its last reference was released under, so it is retired here, and
+            // the release of a reference taken now leaves the decision to the retiring thread
             assert(pp->program_local.load(std::memory_order_acquire));
             pp->refs.ROreference();
         }

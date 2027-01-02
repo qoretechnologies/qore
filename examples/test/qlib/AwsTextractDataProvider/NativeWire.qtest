@@ -1,0 +1,113 @@
+#!/usr/bin/env qore
+# Copyright 2026 Qore Technologies, s.r.o.
+# Offline native provider contracts. Request and response fields follow
+# https://docs.aws.amazon.com/textract/latest/APIReference/API_<operation>.html
+
+%modern
+%allow-injection
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires ../../LiveProviderTest.qm
+%requires ../../TestConnectionCount.qm
+%requires QUnit
+%requires ../../LiveProviderTest.qm
+%requires AwsTextractDataProvider
+%requires AwsTextractRestClient
+%requires HttpServer
+%requires HttpServerUtil
+%requires Logger
+%requires json
+%exec-class NativeWireTest
+
+class NativeRecorder inherits AbstractHttpRequestHandler {
+    public {
+        int calls = 0;
+        hash<auto> received;
+        hash<auto> reply;
+        int status = 200;
+    }
+
+    hash handleRequest(hash cx, hash hdr, *data body) {
+        if (TestConnectionCount::foreignTcpRequest(cx)) {
+            return <HttpResponseInfo>{"code": 404};
+        }
+        received = parse_json(string(body));
+        ++calls;
+        return makeResponse({"Content-Type": "application/x-amz-json-1.1"}, status, make_json(reply));
+    }
+}
+
+class NativeWireTest inherits QUnit::Test {
+    private {
+        HttpServer server;
+        NativeRecorder recorder;
+        AwsTextractDataProvider::AwsTextractDataProvider root;
+    }
+
+    constructor() : Test("Textract native wire", "1.0", \ARGV) {
+        server = new HttpServer(<HttpServerOptionInfo>{
+            "logger": new Logger("native-wire", LoggerLevel::getLevelInfo())});
+        recorder = new NativeRecorder();
+        server.setDefaultHandler("native", recorder);
+        string endpoint = "http://127.0.0.1:"
+            + server.addListener(<HttpListenerOptionInfo>{"node": "127.0.0.1", "service": 0}).port;
+        root = new AwsTextractDataProvider::AwsTextractDataProvider(
+            new AwsTextractRestClient::AwsTextractRestClientIo({
+                "url": endpoint, "aws_region": "us-east-1",
+                "aws_keyid": "fixture-only", "aws_secret": "fixture-only",
+            }));
+
+        hash<auto> s3 = {"Bucket": "invented-bucket", "Name": "form.pdf"};
+        hash<auto> start = {"DocumentLocation": {"S3Object": s3}, "FeatureTypes": ("FORMS",)};
+        hash<auto> get_req = {"JobId": "job-42", "MaxResults": 2, "NextToken": "page-2"};
+        list<hash<auto>> rows = (
+            {"name": "analyze-document",
+                "input": {"document_bytes": binary("abc"), "feature_types": ("TABLES",)},
+                "wire": {"Document": {"Bytes": "YWJj"}, "FeatureTypes": ("TABLES",)},
+                "reply": {"AnalyzeDocumentModelVersion": "1.2", "DocumentMetadata": {"Pages": 1}}},
+            {"name": "detect-document-text",
+                "input": {"s3_bucket": "invented-bucket", "s3_name": "form.pdf"},
+                "wire": {"Document": {"S3Object": s3}},
+                "reply": {"DetectDocumentTextModelVersion": "2.0", "Blocks": ({"BlockType": "LINE",
+                    "Text": "Example", "Page": 1},)}},
+            {"name": "analyze-expense", "input": {"Document": {"Bytes": binary("bill")}},
+                "wire": {"Document": {"Bytes": "YmlsbA=="}},
+                "reply": {"ExpenseDocuments": ({"ExpenseIndex": 1},)}},
+            {"name": "analyze-id", "input": {"DocumentPages": ({"Bytes": binary("id")},)},
+                "wire": {"DocumentPages": ({"Bytes": "aWQ="},)},
+                "reply": {"IdentityDocuments": ({"DocumentIndex": 1},)}},
+            {"name": "start-document-analysis", "input": start, "wire": start,
+                "reply": {"JobId": "job-42"}},
+            {"name": "get-document-analysis", "input": get_req, "wire": get_req,
+                "reply": {"JobStatus": "SUCCEEDED", "NextToken": "page-3", "DocumentMetadata": {"Pages": 3}}},
+        );
+        foreach hash<auto> row in (rows) {
+            addTestCase(row.name, \checkAction(), (row,));
+        }
+        set_return_value(main());
+    }
+
+    globalTearDown() { delete server; }
+
+    private checkAction(hash<auto> row) {
+        DataProvider::AbstractDataProvider provider = root.getChildProvider(row.name);
+        int before = recorder.calls;
+        recorder.status = 200;
+        recorder.reply = row.reply;
+        hash<auto> answer = provider.doRequest(row.input);
+        assertEq(before + 1, recorder.calls);
+        assertEq(row.wire, recorder.received);
+        assertEq(row.reply, answer);
+        assertEq(row.reply, provider.getResponseType().acceptsValue(answer));
+
+        recorder.status = 400;
+        recorder.reply = {"__type": "InvalidParameterException", "message": "invented invalid parameter"};
+        assertThrows("REST-RESPONSE-ERROR", sub () { provider.doRequest(row.input); });
+        assertEq(before + 2, recorder.calls);
+        assertEq(row.wire, recorder.received);
+
+        assertThrows("AWS-TEXTRACT-INPUT-ERROR", sub () {
+            provider.doRequest(row.input + {"UnexpectedOption": "invented"});
+        });
+        assertEq(before + 2, recorder.calls);
+    }
+}

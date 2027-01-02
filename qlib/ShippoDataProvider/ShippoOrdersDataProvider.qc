@@ -47,15 +47,15 @@ public class ShippoOrdersDataProvider inherits ShippoDataProviderBase {
         const SearchOptions = {
             "object_created_gt": <DataProviderOptionInfo>{
                 "display_name": "Created after",
-                "short_desc": "Filter by creation date (after)",
+                "short_desc": "Unsupported by Shippo for orders. This option is ignored.",
                 "type": AbstractDataProviderType::get(DateOrNothingType),
-                "desc": "Return orders created after this date/time",
+                "desc": "Unsupported by Shippo for orders. This option is ignored.",
             },
             "object_created_lt": <DataProviderOptionInfo>{
                 "display_name": "Created before",
-                "short_desc": "Filter by creation date (before)",
+                "short_desc": "Unsupported by Shippo for orders. This option is ignored.",
                 "type": AbstractDataProviderType::get(DateOrNothingType),
-                "desc": "Return orders created before this date/time",
+                "desc": "Unsupported by Shippo for orders. This option is ignored.",
             },
             "shop_app": <DataProviderOptionInfo>{
                 "display_name": "Shop app",
@@ -132,17 +132,12 @@ public class ShippoOrdersDataProvider inherits ShippoDataProviderBase {
         hash<auto> params;
 
         # Build query parameters from search options
-        if (search_options.object_created_gt) {
-            params.object_created_gt = search_options.object_created_gt;
-        }
-        if (search_options.object_created_lt) {
-            params.object_created_lt = search_options.object_created_lt;
-        }
+        # Shippo start_date and end_date filter placed_at, not object creation.
         if (search_options.shop_app) {
             params.shop_app = search_options.shop_app;
         }
         if (search_options.order_status) {
-            params.order_status = search_options.order_status;
+            params."order_status[]" = search_options.order_status;
         }
         if (search_options.page) {
             params.page = search_options.page;

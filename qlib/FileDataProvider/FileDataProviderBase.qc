@@ -24,6 +24,10 @@
 
 #! contains all public definitions in the FileDataProvider module
 public namespace FileDataProvider {
+# proves that the calling code is this module's (see FileDataProviderBase::checkRootAccess()); not exported
+class FileProviderKey {
+}
+
 #! The base file data provider class
 public class FileDataProviderBase inherits DataProvider::AbstractDataProvider {
     public {
@@ -49,7 +53,8 @@ public class FileDataProviderBase inherits DataProvider::AbstractDataProvider {
                 "type": AbstractDataProviderTypeMap."string",
                 "desc": "Any root directory for relative paths or for sandboxing access; environment variables "
                     "(`$VAR`, `${VAR}`, `$(VAR)`) are substituted with `Util::substitute_env_vars()`, where an "
-                    "undefined variable becomes an empty string and `$` has no escape syntax",
+                    "undefined variable becomes an empty string and `$` has no escape syntax; code "
+                    "that gets no environment variables is given the paths relative to the root directory then",
             },
         };
     }
@@ -79,7 +84,7 @@ public class FileDataProviderBase inherits DataProvider::AbstractDataProvider {
         #! The root directory when code that may use the file system confined the provider (qore#6980)
         /** With @ref confined_readonly, what the provider's checks and confinement use whenever it is confined by
             such code (@ref creator_bound): the \c private members \c root, \c lock and \c readonly can be changed
-            by a subclass, also of an object that is lent (qore#8007); see getRootDir(), isRootLocked() and
+            by a subclass, also of an object that is lent (qore#8007); see getRootDirIntern(), isRootLocked() and
             isReadOnly()
         */
         transient *string confined_root;
@@ -109,7 +114,7 @@ public class FileDataProviderBase inherits DataProvider::AbstractDataProvider {
         */
         static *code fsutil_confined = FileDataProviderBase::initFsUtilConfined();
 
-        #! The text given for a value that would name the root directory's host path (qore#7954)
+        #! The text given for a value that can name the root directory's host path (qore#7954)
         const HiddenPath = "<path not shown>";
 
         #! The description of an error of the root directory for code that the directory is not shown to
@@ -118,17 +123,31 @@ public class FileDataProviderBase inherits DataProvider::AbstractDataProvider {
         #! The description of a cancellation or an interruption while the root directory is resolved, for the same code
         const RootCancelled = "the request was cancelled while the root directory of the data provider was resolved";
 
-        #! The characters of paths, which an encoding that is compatible with ASCII gives their ASCII bytes
-        const PathChars = "/.-_~+0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz";
+        #! The description of a cancellation or an interruption of a request, for the same code
+        const RequestCancelled = "the request was cancelled";
+    }
+
+    private:internal {
+        #! True if the "root" option has a reference to an environment variable; \c root is then the text of the option
+        bool root_reference = False;
+
+        #! The root directory if \c root is a text with a reference; not serialized
+        transient *string root_dir;
     }
 
     #! Creates the object from constructor options
     constructor(*hash<auto> options) {
         options = checkOptions("CONSTRUCTOR-ERROR", ConstructorOptions, options);
         if (options.root.val()) {
-            string dir = substitute_env_vars(options.root);
-            root = normalize_dir(dir);
-            root_expanded = dir != options.root;
+            if (!has_env_reference(options.root)) {
+                root = normalize_dir(options.root);
+            } else {
+                # the provider keeps the text: the directory is only in a member that is not serialized
+                root = options.root;
+                root_reference = True;
+                root_expanded = True;
+                root_dir = EnvReferenceProof::readLocation(root, string sub (string l) { return normalize_dir(l); });
+            }
         }
         if (options.lock) {
             lock = True;
@@ -176,14 +195,18 @@ public class FileDataProviderBase inherits DataProvider::AbstractDataProvider {
         checkCallerFileAccess())
 
         @param cls the class of the child provider, a subclass of FileDataProviderBase
+        @param key proves that the calling code is this module's
 
         @return the child provider
+
+        @throw PERMISSION-DENIED see checkRootAccess()
     */
-    final private FileDataProviderBase createChildProvider(Class cls) {
+    final private FileDataProviderBase createChildProvider(Class cls, *FileProviderKey key) {
+        checkRootAccess(key);
         # the root and flags that the checks use: a confined provider's snapshot (qore#6980)
         FileDataProviderBase child;
         try {
-            child = cls.newObject(getRootDir(), isRootLocked(), isReadOnly());
+            child = cls.newObject(getRootDirIntern(), isRootLocked(), isReadOnly());
         } catch (hash<ExceptionInfo> ex) {
             # the child does not know yet that its root directory may not be shown
             if (mayShowRoot()) {
@@ -193,6 +216,11 @@ public class FileDataProviderBase inherits DataProvider::AbstractDataProvider {
         }
         # a deserialized provider has none of the transient flags (which are then not set)
         child.root_expanded = root_expanded ? True : False;
+        if (root_reference) {
+            child.root = root;
+            child.root_reference = True;
+            child.root_dir = getRootDirIntern();
+        }
         child.creator_bound = creator_bound ? True : False;
         child.creator_unsandboxed = creator_unsandboxed ? True : False;
         child.confined_root = confined_root;
@@ -208,7 +236,7 @@ public class FileDataProviderBase inherits DataProvider::AbstractDataProvider {
         if (creator_bound) {
             # what the checks and the confinement of the provider trust from now on; a root that cannot be resolved
             # now gives the capability no root (the requests of a restricted caller that need it are then refused)
-            confined_root = normalize_dir(root);
+            confined_root = normalize_dir(root_dir ?? root);
             confined_real_root = resolveRoot();
             confined_readonly = readonly ? True : False;
         }
@@ -229,19 +257,59 @@ public class FileDataProviderBase inherits DataProvider::AbstractDataProvider {
         @ref Qore::SandboxManager::callerMayReadExternalInfo() "SandboxManager::callerMayReadExternalInfo()") gets no
         host path; a root directory made from the environment is shown only to code that may receive the values of the
         host (see
-        @ref Qore::SandboxManager::callerMayReceiveHostSecrets() "SandboxManager::callerMayReceiveHostSecrets()")
+        @ref Qore::SandboxManager::callerMayReceiveHostSecrets() "SandboxManager::callerMayReceiveHostSecrets()"), and
+        that gets environment variables if the \c root option has a reference to one (see
+        @ref Util::env_vars_allowed() "env_vars_allowed()")
     */
     final private bool mayShowRoot() {
         return SandboxManager::callerMayReadExternalInfo()
-            && (!root_expanded || SandboxManager::callerMayReceiveHostSecrets());
+            && (!root_expanded || SandboxManager::callerMayReceiveHostSecrets())
+            && (!root_reference || env_vars_allowed());
     }
 
     #! Returns the root directory of the provider: the one that it had when it was confined (qore#6980)
     /** For a provider that code that may use the file system confined (@ref creator_bound), the snapshot
         (@ref confined_root); otherwise \c root
     */
-    final private *string getRootDir() {
-        return creator_bound ? confined_root : root;
+    private:internal *string getRootDirIntern() {
+        if (creator_bound) {
+            return confined_root;
+        }
+        if (root_reference && !exists root_dir) {
+            # a deserialized provider: replaced for the code that uses it, if it gets environment variables
+            root_dir = EnvReferenceProof::readLocation(root, string sub (string l) { return normalize_dir(l); });
+        }
+        return root_dir ?? root;
+    }
+
+    #! Returns the root directory of the provider for the code of a subclass
+    /** @param key proves that the calling code is this module's
+
+        @throw PERMISSION-DENIED see checkRootAccess()
+    */
+    final private *string getRootDir(*FileProviderKey key) {
+        checkRootAccess(key);
+        return getRootDirIntern();
+    }
+
+    #! Refuses the root directory to code that gets no environment variables if the \c root option has a reference
+    /** A class that such code declares can call the private methods of a provider that was lent to it (see
+        @ref Util::env_vars_allowed() "env_vars_allowed()").  The immediate caller of this module's own subclasses is
+        the code that called the module, so they prove with the key that the call is theirs
+
+        @param key proves that the calling code is this module's
+
+        @throw PERMISSION-DENIED the calling code gets no environment variables
+    */
+    private:internal checkRootAccess(*FileProviderKey key) {
+        if (key || !root_reference || env_vars_allowed()) {
+            return;
+        }
+        *hash<ImmediateCallerInfo> caller = SandboxManager::getImmediateCaller();
+        if (!caller || caller.restricted) {
+            throw "PERMISSION-DENIED", "the root directory of the provider has a reference to an environment variable, "
+                "whose value the calling code does not get";
+        }
     }
 
     #! Returns True if the provider is locked to its root directory (qore#6980): always for a confined provider
@@ -256,7 +324,7 @@ public class FileDataProviderBase inherits DataProvider::AbstractDataProvider {
 
     #! Returns True if the paths of the provider's requests are confined to its root directory ("root" and "lock")
     final private bool isConfined() {
-        *string r = getRootDir();
+        *string r = getRootDirIntern();
         return r.val() && isRootLocked();
     }
 
@@ -327,14 +395,15 @@ public class FileDataProviderBase inherits DataProvider::AbstractDataProvider {
 
         @param op the name of the FsUtil function: \c remove_path, \c copy_path or \c move_path
         @param args its arguments
+        @param given the paths of the request as the caller gave them (see runConfined())
     */
-    final private auto runFsUtilConfined(string op, list<auto> args) {
+    final private auto runFsUtilConfined(string op, list<auto> args, *softlist<string> given) {
         if (*string real_root = getCapabilityRoot()) {
             *code confined_op = fsutil_confined;
             bool ro = confined_readonly;
-            return runHidingRoot(real_root, auto sub () { return confined_op(real_root, ro, op, args); });
+            return runHidingRoot(auto sub () { return confined_op(real_root, ro, op, args); }, given);
         }
-        return runConfined(auto sub () { return FileDataProviderBase::fsUtilOp(op, args); });
+        return runConfined(auto sub () { return FileDataProviderBase::fsUtilOp(op, args); }, given);
     }
 
     #! Check the given path when "lock" and "root" are set
@@ -350,19 +419,32 @@ public class FileDataProviderBase inherits DataProvider::AbstractDataProvider {
 
         The error names the normalized path and the root directory, except for code that the root directory may not be
         shown to (see mayShowRoot()), such as code that the provider is lent to: it names the path as the caller gave
-        it, and not the root directory (qore#7927).
+        it, and not the root directory (qore#7927).  Such code can use only relative paths that do not lead out of the
+        root directory by their text: an absolute path, or one whose \c ".." parts leave the root directory, is refused
+        before it is joined with the root directory, always with the same error, so that such a path tells nothing of
+        the root directory's name.
 
         @param path the path to check; normalized relative to the root directory on output
+        @param key proves that the calling code is this module's
 
+        @throw PERMISSION-DENIED see checkRootAccess()
         @throw SANDBOX-ERROR the path is outside of the root directory, or it cannot be resolved
     */
-    final private checkPath(reference<string> path) {
+    final private checkPath(reference<string> path, *FileProviderKey key) {
+        checkRootAccess(key);
         string given = path;
-        string root = getRootDir();
+        bool shown = mayShowRoot();
+        if (!shown) {
+            if (FileDataProviderBase::leavesRoot(given)) {
+                throw "SANDBOX-ERROR", sprintf("%y: attempt to access path outside of the sandbox", given);
+            }
+            FileDataProviderBase::checkEncoding(given);
+        }
+        string root = getRootDirIntern();
         path = normalize_dir(path, root);
         if (!FileDataProviderBase::isUnder(path, root)) {
             # the host directories only for a caller that could read them itself (qore#7927)
-            if (!mayShowRoot()) {
+            if (!shown) {
                 throw "SANDBOX-ERROR", sprintf("%y: attempt to access path outside of the sandbox", given);
             }
             throw "SANDBOX-ERROR", sprintf("%y: attempt to access path outside of sandbox %y", path, root);
@@ -370,7 +452,75 @@ public class FileDataProviderBase inherits DataProvider::AbstractDataProvider {
         string real_root = getRealRoot();
         string checked = path;
         # a file-system policy can refuse to resolve the path: its error names the path under the root directory
-        runHidingRoot(real_root, sub () { checkRealPath(checked, real_root, given); });
+        *string err = runHidingRoot(*string sub () { return getRealPathError(checked, real_root, given); }, given);
+        if (err) {
+            throw "SANDBOX-ERROR", err;
+        }
+    }
+
+    #! Refuses the root directory itself as the source of a copy or a move for code that it may not be shown to
+    /** The target of a copy or a move into a directory has the name of the source
+
+        @param path the path of the source, checked with checkPath()
+        @param given the path as the caller gave it
+
+        @throw SANDBOX-ERROR the path is the root directory
+    */
+    final private checkSource(string path, string given) {
+        if (isConfined() && !mayShowRoot() && getRootRelativePath(path) == ".") {
+            throw "SANDBOX-ERROR", sprintf("%y: the root directory cannot be copied or moved", given);
+        }
+    }
+
+    #! Raises an exception if the bytes of a path as given are not valid in its encoding
+    /** Called before the path is joined with a root directory that is not shown to the caller: the error has the
+        position of the first byte that is not valid, which is that in the caller's path then and says nothing about
+        the length of the root directory
+
+        @throw INVALID-ENCODING the bytes of the path are not valid in its encoding
+    */
+    final private static checkEncoding(string path) {
+        # the pattern matches every text; the text is checked before
+        if (path !~ /^/) {
+            throw "INVALID-ENCODING", "the path is not valid in its encoding";
+        }
+    }
+
+    #! Returns @ref True if a path as given is absolute, or if its \c ".." parts lead out of the directory it is in
+    /** Decided from the text of the path alone, so the answer says nothing about the root directory
+    */
+    final private static bool leavesRoot(string path) {
+        if (absolute_path(path) || FileDataProviderBase::hasNul(path)) {
+            return True;
+        }
+        int depth = 0;
+%ifdef Windows
+        # both separators separate the parts of a path
+        path = replace(path, "/", DirSep);
+%endif
+        foreach string name in (path.split(DirSep)) {
+            if (name == "..") {
+                if (!depth) {
+                    return True;
+                }
+                --depth;
+            } else if (!name.empty() && name != ".") {
+                ++depth;
+            }
+        }
+        return False;
+    }
+
+    #! Returns @ref True if a path has a NUL character
+    /** The system reads a path only up to it, so such a path does not name what its text says
+    */
+    final private:internal static bool hasNul(string path) {
+        try {
+            return path =~ /\x00/;
+        } catch (hash<ExceptionInfo> ex) {
+            # the bytes of the path are not valid in its encoding: refused by checkEncoding()
+            return False;
+        }
     }
 
     #! Removes the given path, as @ref FsUtil::remove_path() "remove_path()" does, confined to the root directory
@@ -380,61 +530,69 @@ public class FileDataProviderBase inherits DataProvider::AbstractDataProvider {
         (qore#7821).
 
         @param path the path to remove, checked with checkPath()
+        @param given the path as the caller gave it (see runConfined())
 
         @throw SANDBOX-ERROR the directory holds a symbolic link that leads outside of the root directory or that
         cannot be resolved
     */
-    final private removePathConfined(string path) {
+    final private removePathConfined(string path, string given) {
         # the removal of a restricted caller runs through the capability, which confines it to the snapshot of the
         # root: the path must be under it before anything about it is read (qore#6980)
+        *string err;
         if (*string snapshot = getCapabilityRoot()) {
             # the path as code restricted from external information may see it: relative to the root (qore#7927)
-            runHidingRoot(snapshot, sub () { checkRealPath(path, snapshot, getRootRelativePath(path)); });
+            err = runHidingRoot(*string sub () {
+                return getRealPathError(path, snapshot, getRootRelativePath(path));
+            }, given);
         }
-        string real_root = getRealRoot();
-        runHidingRoot(real_root, sub () {
-            *hash<auto> h = hlstat(path);
-            if (h.type == "DIRECTORY") {
-                checkTreeLinks(path, real_root, getRootRelativePath(path));
-            }
-        });
-        runFsUtilConfined("remove_path", (path,));
+        if (!err) {
+            string real_root = getRealRoot();
+            err = runHidingRoot(*string sub () {
+                *hash<auto> h = hlstat(path);
+                return h.type == "DIRECTORY" ? getTreeLinkError(path, real_root, getRootRelativePath(path)) : NOTHING;
+            }, given);
+        }
+        if (err) {
+            throw "SANDBOX-ERROR", err;
+        }
+        runFsUtilConfined("remove_path", (path,), given);
     }
 
-    #! Checks that the real path of the given path is under the real path of the root directory
+    #! Returns the error if the real path of the given path is not under the real path of the root directory
     /** @param path the normalized path to check, under the root directory
         @param real_root the real path of the root directory
         @param given the path as the caller gave it, or relative to the root directory, for the error given to code
         restricted from external information (qore#7927)
+
+        @return the description of the error, or @ref nothing if the path can be used; the error is not raised here, as
+        its description is not one of the system (see runHidingRoot())
     */
-    private:internal checkRealPath(string path, string real_root, string given) {
+    private:internal *string getRealPathError(string path, string real_root, string given) {
         *string real = FileDataProviderBase::getRealPath(path);
+        # the host directories only for a caller that could read them itself (qore#7927)
         if (!real) {
-            # the host directories only for a caller that could read them itself (qore#7927)
-            if (!mayShowRoot()) {
-                throw "SANDBOX-ERROR", sprintf("%y: attempt to access a path that cannot be resolved in the sandbox",
-                    given);
-            }
-            throw "SANDBOX-ERROR", sprintf("%y: attempt to access a path that cannot be resolved in sandbox %y", path,
-                getRootDir());
+            return mayShowRoot()
+                ? sprintf("%y: attempt to access a path that cannot be resolved in sandbox %y", path,
+                    getRootDirIntern())
+                : sprintf("%y: attempt to access a path that cannot be resolved in the sandbox", given);
         }
         if (!FileDataProviderBase::isUnder(real, real_root)) {
-            if (!mayShowRoot()) {
-                throw "SANDBOX-ERROR", sprintf("%y: attempt to access path outside of the sandbox through a symbolic "
-                    "link", given);
-            }
-            throw "SANDBOX-ERROR", sprintf("%y: attempt to access path outside of sandbox %y through a symbolic link",
-                path, getRootDir());
+            return mayShowRoot()
+                ? sprintf("%y: attempt to access path outside of sandbox %y through a symbolic link", path,
+                    getRootDirIntern())
+                : sprintf("%y: attempt to access path outside of the sandbox through a symbolic link", given);
         }
     }
 
-    #! Checks the symbolic links in the given directory and its subdirectories with checkRealPath()
+    #! Returns the error of the first symbolic link in the directory and its subdirectories that cannot be used
     /** @param dir_path the normalized path of the directory, under the root directory
         @param real_root the real path of the root directory
         @param rel_path the path of the directory relative to the root directory, for the errors given to code
         restricted from external information (qore#7927)
+
+        @return see getRealPathError()
     */
-    private:internal checkTreeLinks(string dir_path, string real_root, string rel_path) {
+    private:internal *string getTreeLinkError(string dir_path, string real_root, string rel_path) {
         # directory entries are file-system bytes, which may not be valid text in the path's encoding
         Dir dir("ISO-8859-1");
         dir.chdir(dir_path);
@@ -444,17 +602,21 @@ public class FileDataProviderBase inherits DataProvider::AbstractDataProvider {
             string path = join_paths(parent, name);
             string rel = join_paths(rel_parent, name);
             *hash<auto> h = hlstat(path);
+            *string err;
             if (h.type == "SYMBOLIC-LINK") {
-                checkRealPath(path, real_root, rel);
+                err = getRealPathError(path, real_root, rel);
             } else if (h.type == "DIRECTORY") {
-                checkTreeLinks(path, real_root, rel);
+                err = getTreeLinkError(path, real_root, rel);
+            }
+            if (err) {
+                return err;
             }
         }
     }
 
     #! Returns the normalized path under the root directory relative to the root directory (\c "." for the root)
     private:internal string getRootRelativePath(string path) {
-        string root = getRootDir();
+        string root = getRootDirIntern();
         if (path == root || path + DirSep == root) {
             return ".";
         }
@@ -474,125 +636,176 @@ public class FileDataProviderBase inherits DataProvider::AbstractDataProvider {
         example by a symbolic link that replaces a component of it (qore#7821)
 
         @param op the operation
+        @param given the paths of the request as the caller gave them, for its errors (see runHidingRoot())
 
         @return the return value of the operation
-
-        For code that the root directory may not be shown to (see mayShowRoot()), its host paths in the description of
-        an exception that the operation raises are given relative to it (see runHidingRoot())
 
         @throw SANDBOX-ERROR the root directory cannot be resolved
         @throw FILESYSTEM-ACCESS-DENIED the operation reached a file outside of the root directory
     */
-    final private auto runConfined(code op) {
+    final private auto runConfined(code op, *softlist<string> given) {
         if (!isConfined()) {
             # only a root directory that holds the values of environment variables is not shown then
-            return root_expanded ? runHidingRoot(NOTHING, op) : op();
+            return root_expanded || root_reference ? runHidingRoot(op, given) : op();
         }
         string real_root = getRealRoot();
         # every path is under the root directory of the file system
         if (real_root == DirSep) {
-            return runHidingRoot(real_root, op);
+            return runHidingRoot(op, given);
         }
-        return runHidingRoot(real_root, auto sub () {
+        return runHidingRoot(auto sub () {
             return SandboxManager::callWithFilesystemRoot(real_root, isReadOnly() ? QSEC_READ : QSEC_ALL, op);
-        });
+        }, given);
     }
 
-    #! Runs the operation, giving the errors that it raises without the root directory's host path (qore#7927)
-    /** The paths of a request are made absolute in the root directory by checkPath(), so the errors of the file
-        system name the root directory; code that it may not be shown to (see mayShowRoot()), such as code that the
-        provider is lent to, gets them relative to it: in the error codes, the descriptions and the
-        arguments (also the strings in a hash or a list argument) of the exception and of the exceptions chained to
-        it (qore#7954).  The exception is rethrown with its call stack; if a chained exception names the root
-        directory, the exception is raised again here with the chained exceptions rewritten, as a rethrow keeps the
-        chain as it is: only the error codes, descriptions and arguments are kept then, and the call stacks and
-        locations of the exception and of the chained exceptions start here.
+    #! Runs the operation, giving the errors that it raises without a host path (qore#7927)
+    /** The errors of the file system name the paths that were used, which are under the root directory or lead out of
+        it.  For code that the root directory may not be shown to (see mayShowRoot()), such as code that the provider is
+        lent to, a text with a directory separator is not given, whatever it names: a description is made anew from the
+        paths of the request as the caller gave them and the system's text of the error number, if the argument of the
+        exception is one; the error code, and the strings and binary values in the argument, are replaced by
+        <tt>"&lt;path not shown&gt;"</tt> (qore#7954).  That depends on the text alone and never on the root directory:
+        a text of the caller's own that an error repeats, such as an option or the name of a directory that it has
+        created, does not tell whether it names the root directory or a part of it.  A text without a directory
+        separator is given as it is.  The exceptions chained to it are treated in the same way.
 
-        @param real_root the real path of the root directory; if @ref nothing, it is resolved only for an error
+        The exception is rethrown with its call stack; if a chained exception is changed, the exception is raised again
+        here, as a rethrow keeps the chain as it is: only the error codes, descriptions and arguments are kept then,
+        and the call stacks and locations of the exception and of the chained exceptions start here.
+
+        The error of a request with a path that leaves the root directory by its text (see leavesRoot()) always gets a
+        new description, and no chained exceptions.
+
         @param op the operation
+        @param given the paths of the request as the caller gave them
 
         @return the return value of the operation
     */
-    private:internal auto runHidingRoot(*string real_root, code op) {
+    private:internal auto runHidingRoot(code op, *softlist<string> given) {
         if (mayShowRoot()) {
             return op();
         }
         try {
             return op();
         } catch (hash<ExceptionInfo> ex) {
-            if (!exists real_root) {
-                try {
-                    real_root = FileDataProviderBase::getRealPath(getRootDir() ?? "") ?? "";
-                } catch (hash<ExceptionInfo> ex0) {
-                    # the error can name the real path of the root directory, which is not known here
-                    FileDataProviderBase::throwWithoutRoot(FileDataProviderBase::isCancelled(ex0) ? ex0 : ex);
-                }
+            bool cancelled = FileDataProviderBase::isCancelled(ex);
+            if (!cancelled && (map True, given, FileDataProviderBase::leavesRoot($1))[0]) {
+                throw FileDataProviderBase::hideValue(ex.err), FileDataProviderBase::getErrorText(ex.arg, given),
+                    FileDataProviderBase::getErrorNumber(ex.arg);
             }
-            # hideRootValue() raises no error: the error is always raised again
-            auto err = hideRootValue(ex.err, real_root);
-            auto desc = hideRootValue(ex.desc, real_root);
-            auto arg = hideRootValue(ex.arg, real_root);
-            # the chained exceptions, rewritten; raised again only if one of them names the root directory; the loop
-            # also raises a pending cancellation, which hideRootValue() does not raise
+            hash<auto> e = FileDataProviderBase::hideError(ex, given);
+            # the chained exceptions; the loop also raises a pending cancellation
             list<hash<auto>> chain = ();
             bool chain_changed;
             *hash<auto> next = ex.next;
             while (next) {
-                hash<auto> e = {
-                    "err": hideRootValue(next.err, real_root),
-                    "desc": hideRootValue(next.desc, real_root),
-                    "arg": hideRootValue(next.arg, real_root),
-                };
-                if (!chain_changed && (e.err !== next.err || e.desc !== next.desc || e.arg !== next.arg)) {
+                hash<auto> e0 = FileDataProviderBase::hideError(next);
+                if (!chain_changed && (e0.err !== next.err || e0.desc !== next.desc || e0.arg !== next.arg)) {
                     chain_changed = True;
                 }
-                push chain, e;
+                push chain, e0;
                 next = next.next;
             }
             if (chain_changed) {
                 # its destructor raises the chained exceptions after this one (qore#7954)
                 FileDataProviderChainedExceptions chained(chain);
-                throw err, desc, arg;
+                throw e.err, e.desc, e.arg;
             }
-            # an exception that names no root directory is the operation's own: it is rethrown unchanged, so that
-            # it keeps its origin (an exception that restricted code raised keeps its text, qore#9181)
-            if (err === ex.err && desc === ex.desc && arg === ex.arg) {
+            # an exception that names no path is the operation's own: it is rethrown unchanged, so that it keeps its
+            # origin (an exception that restricted code raised keeps its text, qore#9181)
+            if (e.err === ex.err && e.desc === ex.desc && e.arg === ex.arg) {
                 rethrow;
             }
-            rethrow err, desc, arg;
+            rethrow e.err, e.desc, e.arg;
         }
     }
 
-    #! Returns the value with the root directory's host paths hidden in its strings, as hideRoot() does (qore#7954)
-    /** Strings, and the strings in hashes and lists, are rewritten; a binary value that holds the bytes of a path of
-        the root directory is replaced by the bytes of <tt>"&lt;path not shown&gt;"</tt>; other values (objects, for
-        example) are returned as they are.  A value that cannot be rewritten (a string in a typed hash that cannot take the
-        rewritten value, for example) is replaced by <tt>"&lt;path not shown&gt;"</tt>: the rewriting raises no error.
+    #! Returns the error code, the description and the argument of an exception without a host path
+    /** See runHidingRoot().  The argument of a cancellation is given as it is: it holds the cancellation request, which
+        the code that made the request recognizes the exception by (see throwWithoutRoot())
     */
-    private:internal auto hideRootValue(auto v, string real_root) {
+    private:internal static hash<auto> hideError(hash<auto> ex, *softlist<string> given) {
+        bool cancelled = ex.err === "THREAD-CANCELLED" || ex.err === "PROGRAM-INTERRUPTED";
+        auto desc = ex.desc;
+        if (desc.typeCode() != NT_STRING) {
+            desc = FileDataProviderBase::hideValue(desc);
+        } else if (FileDataProviderBase::hasSeparator(desc)) {
+            desc = cancelled ? RequestCancelled : FileDataProviderBase::getErrorText(ex.arg, given);
+        }
+        return {
+            "err": FileDataProviderBase::hideValue(ex.err),
+            "desc": desc,
+            "arg": cancelled ? ex.arg : FileDataProviderBase::hideValue(ex.arg),
+        };
+    }
+
+    #! Returns the error number in the argument of an exception, if it is one
+    private:internal static *int getErrorNumber(auto arg) {
+        return arg.typeCode() == NT_INT && arg > 0 ? arg : NOTHING;
+    }
+
+    #! Returns the description of an error made from the paths given and the system's text of the error number
+    private:internal static string getErrorText(auto arg, *softlist<string> given) {
+        *int errnum = FileDataProviderBase::getErrorNumber(arg);
+        return (given ? (map sprintf("%y", $1), given).join(", ") + ": " : "") + "the request failed"
+            + (errnum ? ": " + strerror(errnum) : "");
+    }
+
+    #! Returns @ref True if the text can name a path: it has a directory separator
+    /** Decided by the bytes of the text, so that a text whose bytes are not in its encoding is found as well, and by
+        its characters in an encoding that gives a directory separator other bytes
+    */
+    private:internal static bool hasSeparator(string text) {
+        if (FileDataProviderBase::hasSeparatorByte(binary(text))) {
+            return True;
+        }
+        if (text.encoding() == "UTF-8") {
+            return False;
+        }
+        try {
+            return FileDataProviderBase::hasSeparatorByte(binary(convert_encoding(text, "UTF-8")));
+        } catch (hash<ExceptionInfo> ex) {
+            # what the text says is not known
+            return True;
+        }
+    }
+
+    #! Returns @ref True if the bytes hold that of a directory separator
+    private:internal static bool hasSeparatorByte(binary b) {
+        string bytes = binary_to_string(b, "ISO-8859-1");
+%ifdef Windows
+        if (bytes.find("\\") != -1) {
+            return True;
+        }
+%endif
+        return bytes.find("/") != -1;
+    }
+
+    #! Returns the value with the strings and binary values that can name a path replaced, also in hashes and lists
+    /** Other values (objects, for example) are returned as they are.  A value that cannot be changed (a typed hash that
+        cannot take the text, for example) is replaced as a whole: no error is raised here
+    */
+    private:internal static auto hideValue(auto v) {
         try {
             switch (v.typeCode()) {
                 case NT_STRING:
-                    return hideRoot(v, real_root);
-                case NT_BINARY: {
-                    string bytes = binary_to_string(v, "ISO-8859-1");
-                    foreach string dir in (getRootPathBytes(real_root)) {
-                        if (bytes.find(dir) != -1) {
-                            return binary(HiddenPath);
-                        }
-                    }
-                    return v;
-                }
+                    return FileDataProviderBase::hasSeparator(v) ? HiddenPath : v;
+                case NT_BINARY:
+                    return FileDataProviderBase::hasSeparatorByte(v) ? binary(HiddenPath) : v;
                 case NT_HASH: {
                     # the type of a typed hash is kept: only its string and binary values change
                     foreach string k in (keys v) {
+                        # a key cannot be replaced without the risk that two get the same name
+                        if (FileDataProviderBase::hasSeparator(k)) {
+                            return HiddenPath;
+                        }
                         auto val = v{k};
                         switch (val.typeCode()) {
                             case NT_STRING:
                             case NT_BINARY:
                             case NT_HASH:
                             case NT_LIST:
-                                v{k} = hideRootValue(val, real_root);
+                                v{k} = FileDataProviderBase::hideValue(val);
                                 break;
                         }
                     }
@@ -606,7 +819,7 @@ public class FileDataProviderBase inherits DataProvider::AbstractDataProvider {
                             case NT_BINARY:
                             case NT_HASH:
                             case NT_LIST:
-                                v[i] = hideRootValue(val, real_root);
+                                v[i] = FileDataProviderBase::hideValue(val);
                                 break;
                         }
                     }
@@ -614,7 +827,7 @@ public class FileDataProviderBase inherits DataProvider::AbstractDataProvider {
                 }
             }
         } catch (hash<ExceptionInfo> ex) {
-            # the rewriting never replaces the error: a value that cannot be rewritten is not given
+            # the error is always raised: a value that cannot be changed is not given
             return HiddenPath;
         }
         return v;
@@ -623,42 +836,54 @@ public class FileDataProviderBase inherits DataProvider::AbstractDataProvider {
     #! Returns @ref True if the paths of the responses and errors are given relative to the root directory
     /** That is for code restricted from external information (see
         @ref Qore::SandboxManager::callerMayReadExternalInfo() "SandboxManager::callerMayReadExternalInfo()"), such as
-        code that the provider is lent to, when the provider is locked to its root directory (qore#7954)
+        code that the provider is lent to, when the provider is locked to its root directory (qore#7954), and for code
+        that may not get the values of environment variables when the root directory holds them (see setRootExpanded()),
+        such as with a \c root option that has a reference to one
     */
     final private bool hidesRoot() {
         # the root and lock of a confined provider: the snapshot (qore#6980, qore#8007)
-        return isConfined() && !SandboxManager::callerMayReadExternalInfo();
+        return (root_expanded || root_reference || isConfined()) && !mayShowRoot();
     }
 
     #! Returns the path for the response of a request (qore#7954)
     /** For code restricted from external information, when the provider is locked to its root directory (see
-        hidesRoot()), a path under the root directory is given relative to it (\c "." for the root directory itself);
-        for other code, the path as it is
+        hidesRoot()), a path under the root directory is given relative to it (\c "." for the root directory itself),
+        and any other path exactly as the caller gave it: one that leaves the root directory by its text (see
+        leavesRoot()), also if it is under the root directory, as the normalized path would name a parent of the root
+        directory or confirm a guess; for other code, the path as it is
 
-        @param path a normalized path under the root directory, such as a path that checkPath() checked
+        @param path the path that was used, such as a path that checkPath() checked
+        @param given the path as the caller gave it
     */
-    final private string getResponsePath(string path) {
+    final private string getResponsePath(string path, string given) {
         if (!hidesRoot()) {
             return path;
         }
-        return getHiddenRootPath(path);
-    }
-
-    #! Returns the path under the root directory relative to it, or with the root directory's host paths hidden
-    private:internal string getHiddenRootPath(string path) {
-        string root = getRootDir();
-        if (FileDataProviderBase::isUnder(path, root)) {
+        if (FileDataProviderBase::leavesRoot(given)) {
+            return given;
+        }
+        if (FileDataProviderBase::isUnder(path, getRootDirIntern())) {
             return getRootRelativePath(path);
         }
-        *string real_root = resolveRoot();
-        if (real_root && absolute_path(path) && FileDataProviderBase::isUnder(path, real_root)) {
-            if (path == real_root) {
-                return ".";
-            }
-            return path.substr(real_root.length() + (real_root[real_root.length() - 1] == DirSep ? 0 : 1));
-        }
-        # the root directory cannot be resolved: only its path as given is hidden
-        return hideRoot(path, exists real_root ? real_root : "");
+        # an operation can return the path by its real path
+        *string real_root = isConfined() ? resolveRoot() : NOTHING;
+        return real_root && absolute_path(path) && FileDataProviderBase::isUnder(path, real_root)
+            ? FileDataProviderBase::getRealRootRelativePath(path, real_root)
+            : given;
+    }
+
+    #! Returns the path of the target of a copy or a move for the response of a request
+    /** As getResponsePath(); the target is in the directory given if there is one, under the name of the source
+
+        @param result the path of the target that the operation returned
+        @param target the path of the target that was used
+        @param given_target the path of the target as the caller gave it
+        @param source the path of the source that was used: the last component of the path that the caller gave can be
+        \c "..", which is not the name of the source
+    */
+    final private string getResponseTarget(string result, string target, string given_target, string source) {
+        return getResponsePath(result, result == target ? given_target
+            : join_paths(given_target, basename(source)));
     }
 
     #! Returns the target of a symbolic link in a directory under the root directory for a listing (qore#7954)
@@ -669,7 +894,9 @@ public class FileDataProviderBase inherits DataProvider::AbstractDataProvider {
         target is given relative to the link's directory, as a relative target names it, if the real path of the
         link (the link followed by the system) is under the root directory; any other target, or one that cannot be
         resolved, has no value (one that leads above the root directory names host directories, and the provider
-        refuses to reach one outside of it); for other code, the target as it is
+        refuses to reach one outside of it).  When the provider is not locked, a target is given if it is a relative
+        path that does not leave the directory of the link by its text, whatever the root directory is; for other code,
+        the target as it is
 
         @param dir_path the normalized path of the directory that holds the link, under the root directory
         @param name the name of the link in the directory
@@ -678,6 +905,9 @@ public class FileDataProviderBase inherits DataProvider::AbstractDataProvider {
     final private *string getResponseLinkTarget(string dir_path, string name, *string link) {
         if (!exists link || !hidesRoot()) {
             return link;
+        }
+        if (!isConfined()) {
+            return FileDataProviderBase::leavesRoot(link) ? NOTHING : link;
         }
         try {
             # the root of a confined provider: the snapshot (qore#6980, qore#8007)
@@ -742,117 +972,12 @@ public class FileDataProviderBase inherits DataProvider::AbstractDataProvider {
         return map $1, rel.split(DirSep), $1.val() && $1 != ".";
     }
 
-    #! Returns the paths of the root directory (as given and by its real path) by their bytes, as ISO-8859-1 text
-    /** Without a trailing directory separator, the longer ones first, so that a root directory whose name is a prefix
-        of another one is replaced whole
-
-        @param real_root the real path of the root directory
-        @param enc an encoding whose bytes of the paths are returned as well, if it can hold them
-    */
-    private:internal list<string> getRootPathBytes(string real_root, *string enc) {
-        # a list, not a hash: the bytes of a path in an encoding such as UTF-16 hold NUL characters
-        list<string> rv = ();
-        foreach string dir in ((getRootDir(), real_root)) {
-            if (!dir.val() || dir == DirSep) {
-                continue;
-            }
-            list<binary> forms = (binary(dir),);
-            if (enc) {
-                try {
-                    push forms, binary(convert_encoding(dir, enc));
-                } catch (hash<ExceptionInfo> ex) {
-                    # the encoding cannot hold the path: only its own bytes are looked for
-                }
-            }
-            foreach binary b in (forms) {
-                string bytes = binary_to_string(b, "ISO-8859-1");
-                if (bytes.length() > 1 && bytes[bytes.length() - 1] == DirSep) {
-                    bytes = bytes.substr(0, -1);
-                }
-                if (bytes.val() && !inlist(bytes, rv)) {
-                    push rv, bytes;
-                }
-            }
-        }
-        return sort(rv, int sub (string l, string r) { return r.length() <=> l.length(); });
-    }
-
-    #! Returns the text with the paths under the root directory relative to it, and the root directory as \c "."
-    /** For a text in an encoding that is compatible with ASCII for the characters of paths (its directory separator,
-        \c "." and the characters of names have their ASCII bytes), the text is rewritten by its bytes, so that a
-        text that is not valid in its encoding is rewritten as well: the root directory's paths are looked for by
-        their bytes in the text's encoding and by their own bytes (a text whose encoding does not match its bytes);
-        only the ASCII characters of names count as part of a name after the root directory's name, so that it is
-        replaced in any other case.  A text in another encoding (UTF-16, UTF-32, EBCDIC) is rewritten in UTF-8 and
-        converted back.  A text that still holds the bytes of a path of the root directory after the rewriting (a
-        text whose bytes are not in its encoding, or a path of a directory whose name starts with the root
-        directory's name, for example) is replaced by <tt>"&lt;path not shown&gt;"</tt> (qore#7954).
-
-        @throw INVALID-ENCODING a text in an encoding that is not compatible with ASCII is not valid in it; the
-        caller (hideRootValue()) gives <tt>"&lt;path not shown&gt;"</tt> for it
-    */
-    private:internal string hideRoot(string text, string real_root) {
-        string enc = text.encoding();
-        string rv;
-        if (FileDataProviderBase::isAsciiCompatible(enc)) {
-            rv = hideRootBytes(text, real_root, enc);
-        } else {
-            rv = convert_encoding(hideRootBytes(convert_encoding(text, "UTF-8"), real_root, "UTF-8"), enc);
-        }
-        # what is left of a path of the root directory, by its own bytes or in the text's encoding, is not given
-        string bytes = binary_to_string(binary(rv), "ISO-8859-1");
-        foreach string dir in (getRootPathBytes(real_root, enc)) {
-            if (bytes.find(dir) != -1) {
-                return HiddenPath;
-            }
-        }
-        return rv;
-    }
-
-    #! Rewrites the paths of the root directory in a text in an encoding that is compatible with ASCII by its bytes
-    private:internal string hideRootBytes(string text, string real_root, string enc) {
-        list<string> dirs = getRootPathBytes(real_root, enc);
-        if (!dirs) {
-            return text;
-        }
-        # every byte is a character in ISO-8859-1: the bytes are compared and replaced, and no byte is invalid
-        string bytes = binary_to_string(binary(text), "ISO-8859-1");
-        foreach string dir in (dirs) {
-            bytes = replace(bytes, dir + DirSep, "");
-            # the root directory itself, but not a directory whose name starts with its name; the pieces are
-            # joined once, so that the time is linear in the size of the text
-            list<string> pieces = ();
-            int start = 0;
-            int i;
-            while ((i = bytes.find(dir, start)) != -1) {
-                int end = i + dir.length();
-                push pieces, bytes.substr(start, i - start);
-                push pieces, (end == bytes.length() || !(bytes[end] =~ /^[a-zA-Z0-9._~+-]$/)) ? "." : dir;
-                start = end;
-            }
-            if (pieces) {
-                push pieces, bytes.substr(start);
-                bytes = pieces.join("");
-            }
-        }
-        return binary_to_string(binary(bytes), enc);
-    }
-
-    #! Returns @ref True if the encoding gives the characters of paths their ASCII bytes
-    private:internal static bool isAsciiCompatible(string enc) {
-        try {
-            return binary(convert_encoding(PathChars, enc)) == binary(PathChars);
-        } catch (hash<ExceptionInfo> ex) {
-            return False;
-        }
-    }
-
     #! Returns the real path of the root directory, or @ref nothing if it cannot be resolved
     /** An error raised while it is resolved (by a file-system policy, for example) can name the root directory or a
         parent of it: code that the root directory is not shown to gets it with a description that names no directory
     */
     private:internal *string resolveRoot() {
-        *string dir = getRootDir();
+        *string dir = getRootDirIntern();
         if (!dir.val()) {
             return;
         }
@@ -868,8 +993,8 @@ public class FileDataProviderBase inherits DataProvider::AbstractDataProvider {
 
     #! Raises the error of the root directory again with a description that names no directory
     /** A cancellation, or an interruption of the program, gets a description of its own, and its argument is given:
-        that of a cancellation holds the cancellation request (for @ref Qore::cancel_thread() "cancel_thread()", with the
-        reason given there), and the code that made the request recognizes the exception by it (see
+        that of a cancellation holds the cancellation request (for @ref Qore::cancel_thread() "cancel_thread()", with
+        the reason given there), and the code that made the request recognizes the exception by it (see
         @ref Qore::Thread::CancellationScope::isOwn() "CancellationScope::isOwn()"); an interruption has none.
         Nothing else of the exception is given, neither its description nor the exceptions chained to it.
     */
@@ -891,7 +1016,7 @@ public class FileDataProviderBase inherits DataProvider::AbstractDataProvider {
         @throw SANDBOX-ERROR the root directory cannot be resolved
     */
     private:internal string getRealRoot() {
-        string root = getRootDir();
+        string root = getRootDirIntern();
         *string real_root = resolveRoot();
         if (!real_root) {
             # the host directories only for a caller that could read them itself (qore#7927)

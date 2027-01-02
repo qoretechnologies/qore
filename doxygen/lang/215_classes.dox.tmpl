@@ -39,7 +39,7 @@ class MyClass inherits MyBaseClass {
     public {
          string pub_attr = "hello";
 	 const pub_const = "foo";
-	 static pub_static_var = "bar";
+	 static string pub_static_var = "bar";
     }
 
     constructor(string arg) : MyBaseClass(arg + 1) {
@@ -358,6 +358,7 @@ ConstructsOnly<int> typed_constructs(1);
     As with inline class definitions, when defining a @ref user_modules "user module", class declarations can be preceded by @ref mod_public "public", which means that the class will be available (imported) in the @ref Qore::Program "Program" object importing the module. When a class is declared @ref mod_public "public" outside of a @ref user_modules "user module", it means that the class can be inherited in any child @ref Qore::Program "Program" objects created in the same scope. See @ref mod_public "public" for more information. Note that classes can also be imported singly by using the @ref Qore::Program::importClass() "Program::importClass()" method.
 
     @par Out-Of-Line Class Declaration Example
+    Use a <tt>.q</tt> file with @ref allow-bare-refs "%allow-bare-refs" for this example. The default @ref strong-encapsulation "%strong-encapsulation" option in <tt>.qr</tt> files requires inline definitions.
     @code{.py}
 class MyNamespace::MyClass inherits MyBaseClass;
 
@@ -479,8 +480,8 @@ OldApi o();
     @code{.py}
 class Document {
     private {
-        int id;
-        string name;
+        int id = 1;
+        string name = "draft";
     }
 
     int getId() const {
@@ -496,7 +497,7 @@ class Document {
     }
 }
 
-const Document d = getDocument();
+const Document d = new Document();
 int id = d.getId();          # OK
 # d.rename("x");            # READONLY-RECEIVER-ERROR
     @endcode

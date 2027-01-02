@@ -46,7 +46,10 @@ namespace Qore::Linenoise;
     <b>Example:</b>
     @code{.py}
 while (True) {
-    *string line = line("my prompt> ");
+    *string line = Linenoise::line("my prompt> ");
+    if (!exists line) {
+        break;
+    }
     printf("echo: %s\n", line);
 }
     @endcode
@@ -388,7 +391,7 @@ nothing set_auto_dedent(string indent_str, string dedent_char) {
 
     @par Example
     @code{.py}
-Linenoise::set_hints_callback(sub (string input) {
+Linenoise::set_hints_callback(*string sub (string input) {
     if (input == "printf(") {
         return " string fmt, ...";
     }
@@ -641,7 +644,7 @@ try {
 
     @par Example
     @code{.py}
-Linenoise::set_syntax_callback(sub (string input) {
+Linenoise::set_syntax_callback(string sub (string input) {
     # Simple keyword highlighting example
     string output = regex_subst(input, "\\b(if|else|while|for)\\b", "\x1b[1;33m$1\x1b[0m", RE_Global);
     return output;
@@ -948,6 +951,7 @@ Linenoise::edit_stop(sid);
 
     @since linenoise 1.2.0
 
+    @throw LINENOISE-EDIT-ERROR the line editor could not create an editing session
     @throw SANDBOX-REGISTRATION-ERROR code that is restricted or acts for restricted code cannot use the line editor,
     which is process-wide (see @ref linenoise_sandbox)
  */

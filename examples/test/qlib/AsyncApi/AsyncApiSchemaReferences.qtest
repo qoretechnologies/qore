@@ -1,0 +1,337 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright 2026 Qore Technologies, s.r.o. SPDX-License-Identifier: MIT
+
+%modern
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+
+%requires QUnit
+%requires AsyncApi
+%requires json
+
+%exec-class AsyncApiSchemaReferencesTest
+
+#! A schema that is only a reference checks what the schema that it leads to checks, or the document has an error
+class AsyncApiSchemaReferencesTest inherits QUnit::Test {
+    private {
+        const Prefix = "#/components/schemas/";
+
+        const Good = "2026-01-02";
+        const Bad = "2026-01-03";
+
+        const Day = {"type": "string", "enum": (Good,)};
+
+        #! Named schemas: a chain in the reverse order of the document, one in its order, and the other forms
+        const Schemas = {
+            "last": {"$ref": Prefix + "middle"},
+            "middle": {"$ref": Prefix + "first"},
+            "first": {"$ref": Prefix + "day"},
+            "day": Day,
+            "after": {"$ref": Prefix + "day"},
+            "afterAfter": {"$ref": Prefix + "after"},
+            # the keywords beside a reference are not used
+            "beside": {"$ref": Prefix + "day", "type": "integer", "enum": (5,)},
+            "day/~s": Day,
+            "escaped": {"$ref": Prefix + "day~1~0s"},
+            # a name that looks like an escaped one: "~01" is "~1", not "/"
+            "day~1": Day,
+            "escapedTilde": {"$ref": Prefix + "day~01"},
+            "composed": {"allOf": ({"$ref": Prefix + "last"},)},
+            "toComposed": {"$ref": Prefix + "composed"},
+        };
+
+        #! The places where a schema can be, with a function that makes a value with the given part
+        const Places = {
+            "the schema": hash<auto> sub (hash<auto> ref) { return ref; },
+            "property": hash<auto> sub (hash<auto> ref) {
+                return {"type": "object", "properties": {"a": ref}};
+            },
+            "items": hash<auto> sub (hash<auto> ref) { return {"type": "array", "items": ref}; },
+            "additionalProperties": hash<auto> sub (hash<auto> ref) {
+                return {"type": "object", "additionalProperties": ref};
+            },
+            "allOf": hash<auto> sub (hash<auto> ref) { return {"allOf": (ref,)}; },
+            "oneOf": hash<auto> sub (hash<auto> ref) { return {"oneOf": (ref,)}; },
+            "anyOf": hash<auto> sub (hash<auto> ref) { return {"anyOf": (ref,)}; },
+        };
+    }
+
+    constructor() : Test("AsyncApiSchemaReferencesTest", "1.0", \ARGV) {
+        addTestCase("an alias checks what its schema checks", \aliasTest());
+        addTestCase("an alias in each place of a schema", \placesTest());
+        addTestCase("an alias in the headers of a message", \headersTest());
+        addTestCase("an alias is the object of its schema", \sameObjectTest());
+        addTestCase("a long chain of aliases", \longChainTest());
+        addTestCase("aliases that lead back to themselves", \circleTest());
+        addTestCase("a tree through an alias", \treeTest());
+        addTestCase("a reference to a missing schema", \missingTest());
+        addTestCase("references in a not", \notTest());
+        addTestCase("named schemas that are true or false", \booleanTest());
+        addTestCase("a failed load leaves no alias", \failedLoadTest());
+        set_return_value(main());
+    }
+
+    aliasTest() {
+        AsyncApi::AsyncApi3Schema api = load(Schemas, {"type": "string"});
+        foreach string name in (keys Schemas) {
+            api = load(Schemas, getRef(replace(replace(name, "~", "~0"), "/", "~1")));
+            assertEq("ok", check(api, Good), name + ": accepted");
+            assertEq("SCHEMA-VALIDATION-ERROR", check(api, Bad), name + ": refused");
+            # the same for a message that is sent
+            api = load(Schemas, getRef(replace(replace(name, "~", "~0"), "/", "~1")), NOTHING, "send");
+            assertEq("ok", check(api, Good, NOTHING, True), name + ": accepted, sent");
+            assertEq("SCHEMA-VALIDATION-ERROR", check(api, Bad, NOTHING, True), name + ": refused, sent");
+        }
+    }
+
+    placesTest() {
+        foreach hash<auto> i in (Places.pairIterator()) {
+            hash<auto> schema = i.value(getRef("last"));
+            foreach hash<auto> doc in (
+                {"schemas": Schemas, "payload": schema},
+                # the schema with the reference is itself a named one, before and after the others
+                {"schemas": {"it": schema} + Schemas, "payload": getRef("it")},
+                {"schemas": Schemas + {"it": schema}, "payload": getRef("it")},
+            ) {
+                AsyncApi::AsyncApi3Schema api = load(doc.schemas, doc.payload);
+                string text = sprintf("%s (%d)", i.key, $#);
+                assertEq("ok", check(api, getValue(i.key, Good)), text + ": accepted");
+                assertEq("SCHEMA-VALIDATION-ERROR", check(api, getValue(i.key, Bad)), text + ": refused");
+            }
+        }
+    }
+
+    headersTest() {
+        AsyncApi::AsyncApi3Schema api = load(Schemas, {"type": "string"}, getRef("last"));
+        assertEq("ok", check(api, "x", {"h": Good}));
+        assertEq("SCHEMA-VALIDATION-ERROR", check(api, "x", {"h": Bad}));
+    }
+
+    sameObjectTest() {
+        AsyncApi::AsyncApi3Schema api = load(Schemas, getRef("last"));
+        assertEq(sort(keys Schemas), sort(keys api.components.schemas));
+        string day = get_object_unique_hash(api.components.schemas.day);
+        foreach string name in ("first", "middle", "last", "after", "afterAfter", "beside") {
+            assertEq(day, get_object_unique_hash(api.components.schemas{name}), name);
+            assertEq(day, get_object_unique_hash(api.resolveSchemaRef(Prefix + name)), name + ", by its reference");
+        }
+        assertEq(NOTHING, api.resolveSchemaRef(Prefix + "none"), "no such schema");
+    }
+
+    longChainTest() {
+        # longer than any limit of nested calls would allow, with the last one first
+        hash<auto> schemas = {};
+        for (int i = 20000; i; --i) {
+            schemas{"n" + i} = getRef("n" + (i - 1));
+        }
+        schemas.n0 = Day;
+        AsyncApi::AsyncApi3Schema api = load(schemas, getRef("n20000"));
+        assertEq("ok", check(api, Good));
+        assertEq("SCHEMA-VALIDATION-ERROR", check(api, Bad));
+    }
+
+    circleTest() {
+        foreach hash<auto> row in (
+            {"schemas": {"a": getRef("a")}, "way": "a -> a"},
+            {"schemas": {"a": getRef("b"), "b": getRef("a")}, "way": "a -> b -> a"},
+            {"schemas": {"a": getRef("b"), "b": getRef("c"), "c": getRef("b")}, "way": "a -> b -> c -> b"},
+        ) {
+            # with and without a use of the schema
+            foreach hash<auto> payload in ({"type": "string"}, getRef("a")) {
+                hash<ExceptionInfo> ex = getError(row.schemas, payload);
+                assertEq("INVALID-REFERENCE", ex.err, row.way);
+                assertTrue(ex.desc.find(row.way) > 0, ex.desc);
+                assertTrue(ex.desc.find(Prefix + row.way.substr(-1)) > 0, "the reference is named");
+            }
+        }
+    }
+
+    treeTest() {
+        # the alias leads back to the schema for a part of the value only
+        hash<auto> schemas = {
+            "alias": getRef("node"),
+            "node": {
+                "type": "object",
+                "required": ("v",),
+                "properties": {"v": getRef("day"), "next": getRef("alias")},
+            },
+            "day": Day,
+        };
+        foreach string name in ("alias", "node") {
+            AsyncApi::AsyncApi3Schema api = load(schemas, getRef(name));
+            assertEq("ok", check(api, {"v": Good, "next": {"v": Good, "next": {"v": Good}}}), name);
+            assertEq("SCHEMA-VALIDATION-ERROR", check(api, {"v": Good, "next": {"v": Good, "next": {"v": Bad}}}),
+                name);
+        }
+        # a circle for the same value through an alias: the document can be used, and the value is refused
+        AsyncApi::AsyncApi3Schema api = load({"alias": getRef("all"), "all": {"allOf": (getRef("alias"),)}},
+            getRef("alias"));
+        assertEq("INVALID-REFERENCE", check(api, Good));
+    }
+
+    missingTest() {
+        foreach string ref in (Prefix + "none", "#/definitions/day", "other.yaml#/day", Prefix) {
+            foreach hash<auto> i in (Places.pairIterator()) {
+                hash<auto> schema = i.value({"$ref": ref});
+                foreach hash<auto> doc in (
+                    {"schemas": Schemas, "payload": schema},
+                    {"schemas": Schemas + {"it": schema}, "payload": {"type": "string"}},
+                    {"schemas": Schemas, "payload": {"type": "string"}, "headers": schema},
+                ) {
+                    hash<ExceptionInfo> ex = getError(doc.schemas, doc.payload, doc.headers);
+                    string text = sprintf("%s: %s (%d)", ref, i.key, $#);
+                    assertEq("INVALID-REFERENCE", ex.err, text);
+                    assertTrue(ex.desc.find(sprintf("%y", ref)) > 0, text + ": " + ex.desc);
+                }
+            }
+        }
+        # a document without named schemas
+        assertEq("INVALID-REFERENCE", getError(NOTHING, getRef("day")).err);
+        # an alias over another one
+        hash<ExceptionInfo> ex = getError({"a": getRef("b"), "b": getRef("none")}, getRef("a"));
+        assertEq("INVALID-REFERENCE", ex.err);
+        assertTrue(ex.desc.find(Prefix + "none") > 0, ex.desc);
+        # a name without a schema
+        assertEq("INVALID-REFERENCE", getError({"a": NOTHING}, getRef("a")).err);
+    }
+
+    notTest() {
+        AsyncApi::AsyncApi3Schema api = load(Schemas, {"not": getRef("last")});
+        assertEq("SCHEMA-VALIDATION-ERROR", check(api, Good));
+        assertEq("ok", check(api, Bad));
+        # also with escaped characters in the name
+        foreach string name in ("day~1~0s", "day~01", "escapedTilde") {
+            api = load(Schemas, {"not": getRef(name)});
+            assertEq("SCHEMA-VALIDATION-ERROR", check(api, Good), name);
+            assertEq("ok", check(api, Bad), name);
+        }
+
+        # a reference to another place: directly in a "not", it refuses nothing
+        hash<auto> other = {"$ref": "#/definitions/day"};
+        api = load(Schemas, {"not": other});
+        assertEq("ok", check(api, Good));
+        # deeper in a "not", it is not decided
+        api = load(Schemas, {"not": {"allOf": (other,)}});
+        assertEq("SCHEMA-VALIDATION-ERROR", check(api, Good));
+        # beside a "not", it is an error, also after one
+        assertEq("INVALID-REFERENCE", getError(Schemas, {"not": other, "allOf": (other,)}).err);
+        assertEq("INVALID-REFERENCE", getError(Schemas, {"allOf": ({"not": other}, other)}).err);
+        # also in a named schema that a "not" leads to first
+        assertEq("INVALID-REFERENCE", getError({
+            "it": {"not": getRef("wrong")},
+            "wrong": {"properties": {"a": other}},
+        }, {"type": "string"}).err);
+        # a schema that does not exist is an error in a "not" as well
+        assertEq("INVALID-REFERENCE", getError(Schemas, {"not": getRef("none")}).err);
+    }
+
+    booleanTest() {
+        hash<auto> schemas = {"any": True, "none": False, "anyAlias": getRef("any"), "noneAlias": getRef("none")};
+        foreach string name in ("any", "anyAlias") {
+            assertEq("ok", check(load(schemas, getRef(name)), Good), name);
+        }
+        foreach string name in ("none", "noneAlias") {
+            assertEq("SCHEMA-VALIDATION-ERROR", check(load(schemas, getRef(name)), Good), name);
+            AsyncApi::AsyncApi3Schema api = load(schemas, {"type": "object", "properties": {"a": getRef(name)}});
+            assertEq("ok", check(api, {"b": 1}), name + ": the property is not there");
+            assertEq("SCHEMA-VALIDATION-ERROR", check(api, {"a": 1}), name + ": the property is there");
+        }
+    }
+
+    failedLoadTest() {
+        FailedLoadSchema api(make_json(getDocument({}, {"type": "string"})), getDocument({}, {"type": "string"}));
+        assertEq((), api.getNamesAfterFailedLoad({
+            "broken": {"properties": {"a": getRef("alias"), "b": getRef("none")}},
+            "alias": getRef("day"),
+            "day": Day,
+        }, Prefix + "broken"));
+    }
+
+    private static hash<auto> getRef(string name) {
+        return {"$ref": Prefix + name};
+    }
+
+    private static auto getValue(string place, string part) {
+        switch (place) {
+            case "property":
+            case "additionalProperties": return {"a": part};
+            case "items": return (part, part);
+        }
+        return part;
+    }
+
+    private static hash<auto> getDocument(*hash<auto> schemas, hash<auto> payload, *hash<auto> headers,
+            string action = "receive") {
+        hash<auto> message = {"name": "msg", "payload": payload};
+        if (headers) {
+            message.headers = headers;
+        }
+        hash<auto> rv = {
+            "asyncapi": "3.0.0",
+            "defaultContentType": "application/json",
+            "info": {"title": "References", "version": "1.0.0"},
+            "channels": {"main": {"address": "/main", "messages": {"msg": message}}},
+            "operations": {
+                "op": {
+                    "action": action,
+                    "channel": {"$ref": "#/channels/main"},
+                    "messages": ({"$ref": "#/channels/main/messages/msg"},),
+                },
+            },
+        };
+        if (exists schemas) {
+            rv.components.schemas = schemas;
+        }
+        return rv;
+    }
+
+    private static AsyncApi::AsyncApi3Schema load(*hash<auto> schemas, hash<auto> payload, *hash<auto> headers,
+            string action = "receive") {
+        return AsyncApi::AsyncApi3Loader::fromString(make_json(getDocument(schemas, payload, headers, action)),
+            True);
+    }
+
+    #! Returns the error of the load
+    private hash<ExceptionInfo> getError(*hash<auto> schemas, hash<auto> payload, *hash<auto> headers) {
+        try {
+            load(schemas, payload, headers);
+        } catch (hash<ExceptionInfo> ex) {
+            return ex;
+        }
+        fail(sprintf("the document was read: payload %y headers %y", payload, headers));
+        throw "UNREACHABLE";
+    }
+
+    #! Returns the error of the check of a message, or "ok"
+    private static string check(AsyncApi::AsyncApi3Schema api, auto value, *hash<auto> headers, bool sent = False) {
+        hash<auto> h = headers ?? {};
+        try {
+            if (sent) {
+                api.validateOutgoingMessage("main", \value, \h);
+            } else {
+                api.validateIncomingMessage("main", \value, h);
+            }
+        } catch (hash<ExceptionInfo> ex) {
+            return ex.err;
+        }
+        return "ok";
+    }
+}
+
+#! Shows the names of the schemas that are kept after a load that failed
+class FailedLoadSchema inherits AsyncApi::AsyncApi3Schema {
+    constructor(string src, hash<auto> oh) : AsyncApi3Schema(src, oh) {
+    }
+
+    list<auto> getNamesAfterFailedLoad(hash<auto> schemas, string ref) {
+        source_definition_hash = schemas;
+        on_exit delete source_definition_hash;
+        try {
+            resolveSchemaRef(ref);
+        } catch (hash<ExceptionInfo> ex) {
+            return keys schema_cache ?? ();
+        }
+        throw "TEST-ERROR", "the load did not fail";
+    }
+}

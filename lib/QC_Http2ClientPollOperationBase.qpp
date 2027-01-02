@@ -50,6 +50,7 @@
 #include "qore/intern/QorePollStepRelease.h"
 #include "qore/intern/ql_debug.h"
 #include "qore/intern/qore_url_authority.h"
+#include "qore/intern/QoreSandboxMemory.h"
 
 #include <openssl/ssl.h>
 
@@ -2750,8 +2751,10 @@ int64_t Http2ClientPollOperationPriv::submitRequest(const char* method, const ch
     int64_t submit_start_us = q_get_monotonic_us();
     int64_t submit_header_bytes = HttpClientEventSink::estimateHttpHeaderBytes(*req_headers);
     bool is_connect = (qore_ascii_strcasecmp(method, "CONNECT") == 0);
+    // the record of the request's data is set with the submission: submission_lock keeps out the passes of this
+    // operation, but not the sending of another stream's data, which serializes the frames of all streams
     int32_t stream_id = qore_socket_object_private(sock_obj).submitHttp2RequestNoWake(*req_headers, body, body_len, xsink,
-        streaming, !action->isStreaming());
+        streaming, !action->isStreaming(), qore_async_action_http_progress(action));
     if (*xsink || stream_id < 0) {
         if (HttpClientEventSink* sink = action->getEventSink()) {
             int64_t now_us = q_get_monotonic_us();
@@ -3522,7 +3525,7 @@ void Http2ClientPollOperationPriv::installFrameState(int32_t stream_id, Queue* m
 
 void Http2ClientPollOperationPriv::installSseState(int32_t stream_id, Queue* queue,
         QoreEventNotifier* notifier, QoreObject* notifier_obj, QoreValue initial,
-        ExceptionSink* xsink, bool aws_event_stream) {
+        ExceptionSink* xsink, bool aws_event_stream, int64 max_event_size) {
     // the parser installed: server-sent events, or the AWS binary event stream (qore#7247)
     const char* kind = aws_event_stream ? "AWS event-stream" : "SSE";
     ChannelAction* ch_action = nullptr;
@@ -3563,7 +3566,7 @@ void Http2ClientPollOperationPriv::installSseState(int32_t stream_id, Queue* que
     }
 
     ch_action->installSseState(queue, notifier, notifier_obj, initial_holder.release(), xsink,
-        aws_event_stream);
+        aws_event_stream, max_event_size);
     ch_action->deref(xsink);
     if (completed_action) {
         ch_action->deref(xsink);
@@ -3624,6 +3627,17 @@ HttpClientIdleCheck::Result Http2ClientPollOperationPriv::checkStreamIdle(int32_
     \c 120 in the argument of \c SOCKET-SSL-ERROR, see @ref Qore::Socket::setAlpnProtocols() "Socket::setAlpnProtocols()"),
     give the error \c HTTP2-ALPN-ERROR, whose argument is the hash of the original error, if any; a client with an
     automatic protocol selection then uses HTTP/1.1.  Every other TLS error is recorded as it is
+
+    @par Example:
+    @code{.py}
+Socket sock();
+HttpClientConnectionBase conn();
+Http2ClientPollOperationBase op(sock, "example.com:80", "example.com", 80, False, False, conn);
+op.setConnectTimeout(10000);
+op.setIdleTimeout(30000);
+op.setPingInterval(15000);
+printf("goal=%s state=%s ready=%y\n", op.getGoal(), op.getState(), op.isReady());
+    @endcode
 
     @since %Qore 3.0
 */
@@ -3916,7 +3930,7 @@ nothing Http2ClientPollOperationBase::setPingInterval(int ping_interval_ms) [fla
 /** @return any output data from the inner operation
 */
 auto Http2ClientPollOperationBase::getOutput() [flags=RET_VALUE_ONLY] {
-    return priv->getOutput();
+    return qore_sb_adopted(priv->getOutput());
 }
 
 //! Returns True if the connection is closed
@@ -3968,7 +3982,18 @@ int Http2ClientPollOperationBase::getActiveStreamCount() [flags=RET_VALUE_ONLY] 
 }
 
 //! Submits an HTTP/2 request with Promise-based response delivery
-/** @param method HTTP method (GET, POST, etc.)
+/** @par Example:
+    @code{.py}
+Socket sock();
+HttpClientConnectionBase conn();
+Http2ClientPollOperationBase op(sock, "example.com:80", "example.com", 80, False, False, conn);
+Promise p();
+Future f = p.getFuture();
+int stream_id = op.submitRequest("GET", "/items", {"accept": "application/json"}, NOTHING, p, 0);
+printf("stream_id=%d active=%d done=%y\n", stream_id, op.getActiveStreamCount(), f.isDone());
+    @endcode
+
+    @param method HTTP method (GET, POST, etc.)
     @param path request path
     @param headers optional request headers; a \c ":method", \c ":path", \c ":scheme" or \c ":authority" pseudo-header is not sent, as the request's own are sent from the arguments and the connection (since %Qore 3.0), and the \c ":protocol" pseudo-header of an extended \c CONNECT request is given here
     @param body optional request body (string or binary)
@@ -3976,6 +4001,7 @@ int Http2ClientPollOperationBase::getActiveStreamCount() [flags=RET_VALUE_ONLY] 
     @param max_streams maximum concurrent streams (0 = unlimited)
     @return the stream ID assigned to this request
 
+    @throw HTTP2-ERROR the supplied request body is neither a string nor binary data
     @throw HTTP2-REQUEST-ERROR the method or path contains a NUL, a NEL or another control character than horizontal tab in any encoding; or the method is not an HTTP token, or the path contains a space or a horizontal tab; the request was not sent, and the error is not an error of the connection (since %Qore 3.0)
     @throw HTTP2-CONNECT-UNSUPPORTED the method is \c CONNECT without a \c :protocol pseudo-header: a \c CONNECT request that is not an extended \c CONNECT is not supported on HTTP/2 (since %Qore 3.0; see <a href="https://github.com/qoretechnologies/qore/issues/9133">issue 9133</a>)
     @throw HTTP-HEADER-ERROR a header name or value contains a NUL, a NEL or another control character than horizontal tab in any encoding; neither is shown in the exception
@@ -4040,6 +4066,7 @@ int Http2ClientPollOperationBase::submitRequest(string method, string path,
 
     @since %Qore 3.0
 
+    @throw HTTP2-ERROR the supplied request body is neither a string nor binary data
     @throw HTTP2-REQUEST-ERROR the method or path contains a NUL, a NEL or another control character than horizontal tab in any encoding; or the method is not an HTTP token, or the path contains a space or a horizontal tab; the request was not sent, and the error is not an error of the connection (since %Qore 3.0)
     @throw HTTP2-CONNECT-UNSUPPORTED the method is \c CONNECT without a \c :protocol pseudo-header: a \c CONNECT request that is not an extended \c CONNECT is not supported on HTTP/2 (since %Qore 3.0; see <a href="https://github.com/qoretechnologies/qore/issues/9133">issue 9133</a>)
     @throw HTTP-HEADER-ERROR a header name or value contains a NUL, a NEL or another control character than horizontal tab in any encoding; neither is shown in the exception
@@ -4110,6 +4137,8 @@ int Http2ClientPollOperationBase::submitRequestWithNotifier(string method, strin
     holding the action for the lifetime of the connection
     @return the stream ID assigned to this request
 
+    @throw HTTP2-ERROR the supplied request body is neither a string nor binary data
+    @throw CHANNEL-ERROR the channel object is invalid
     @throw HTTP2-REQUEST-ERROR the method or path contains a NUL, a NEL or another control character than horizontal tab in any encoding; or the method is not an HTTP token, or the path contains a space or a horizontal tab; the request was not sent, and the error is not an error of the connection (since %Qore 3.0)
     @throw HTTP2-CONNECT-UNSUPPORTED the method is \c CONNECT without a \c :protocol pseudo-header: a \c CONNECT request that is not an extended \c CONNECT is not supported on HTTP/2 (since %Qore 3.0; see <a href="https://github.com/qoretechnologies/qore/issues/9133">issue 9133</a>)
     @throw HTTP-HEADER-ERROR a header name or value contains a NUL, a NEL or another control character than horizontal tab in any encoding; neither is shown in the exception
@@ -4190,18 +4219,21 @@ int Http2ClientPollOperationBase::submitRequestStreaming(string method, string p
     @param queue Queue for parsed SSE event delivery
     @param max_streams maximum concurrent streams (0 = unlimited)
     @param notifier optional EventNotifier signaled after queue updates
+    @param max_event_size the maximum size of an event in bytes; a larger event ends the stream with an
+        \c SSE-EVENT-TOO-LARGE error item; \c 0 or a negative value means 128 MiB (qore#10305)
 
     @return the stream ID assigned to this request
 
     @since %Qore 3.0
 
+    @throw HTTP2-ERROR the supplied request body is neither a string nor binary data
     @throw HTTP2-REQUEST-ERROR the method or path contains a NUL, a NEL or another control character than horizontal tab in any encoding; or the method is not an HTTP token, or the path contains a space or a horizontal tab; the request was not sent, and the error is not an error of the connection (since %Qore 3.0)
     @throw HTTP2-CONNECT-UNSUPPORTED the method is \c CONNECT without a \c :protocol pseudo-header: a \c CONNECT request that is not an extended \c CONNECT is not supported on HTTP/2 (since %Qore 3.0; see <a href="https://github.com/qoretechnologies/qore/issues/9133">issue 9133</a>)
     @throw HTTP-HEADER-ERROR a header name or value contains a NUL, a NEL or another control character than horizontal tab in any encoding; neither is shown in the exception
 */
 int Http2ClientPollOperationBase::submitRequestSse(string method, string path,
         *hash<auto> headers, *data body, Queue[Queue] queue, int max_streams,
-        *EventNotifier[QoreEventNotifier] notifier) [flags=NAMED_ARGS] {
+        *EventNotifier[QoreEventNotifier] notifier, int max_event_size = 0) [flags=NAMED_ARGS] {
     // the method and path are sent as C strings, which would be cut at a NUL character; the header fields are checked
     // by Http2Session when the request is submitted (q_check_http_fields()); an error of the request is raised as
     // HTTP2-REQUEST-ERROR, so that the connection manager does not take it for an error of the connection
@@ -4242,7 +4274,7 @@ int Http2ClientPollOperationBase::submitRequestSse(string method, string path,
 
     // Create SseAction — priv takes ownership; release from QPP holder
     Queue* queue_ptr = queue.release();
-    SseAction* action = new SseAction(queue_ptr, notifier_ptr, notifier_obj_ptr);
+    SseAction* action = new SseAction(queue_ptr, notifier_ptr, notifier_obj_ptr, max_event_size);
     queue_ptr->deref(xsink);  // SseAction refs the queue itself
     if (notifier_ptr) {
         notifier_ptr->deref(xsink);  // SseAction refs the notifier itself
@@ -4263,10 +4295,23 @@ bool Http2ClientPollOperationBase::cancelStream(int stream_id) [flags=NAMED_ARGS
 }
 
 //! Send data on a streaming HTTP/2 request
-/** @param stream_id the stream ID to send data on
+/** @par Example:
+    @code{.py}
+Socket sock();
+HttpClientConnectionBase conn();
+Http2ClientPollOperationBase op(sock, "example.com:80", "example.com", 80, False, False, conn);
+Channel ch();
+int stream_id = op.submitRequestStreaming("POST", "/stream", {"content-type": "application/octet-stream"},
+    NOTHING, ch, 0, True);
+op.sendStreamData(stream_id, "payload-chunk", True);
+op.releaseStream(stream_id);
+    @endcode
+
+    @param stream_id the stream ID to send data on
     @param data the data to send (string or binary)
     @param end_stream if True, signals end of stream
 
+    @throw HTTP2-ERROR the stream data is neither a string nor binary data
     @throw HTTP2-CONNECTION-CLOSED the connection is closed, whether or not the I/O thread has recorded the close yet
     @throw HTTP2-STATE-ERROR the connection is not ready yet
     @throw HTTP2-STREAM-CLOSED the stream is closed without an error, for example because the server closed it with
@@ -4440,12 +4485,14 @@ nothing Http2ClientPollOperationBase::installFrameState(int stream_id,
     @param notifier optional EventNotifier signaled after queue updates
     @param initial_body optional body bytes already received before installing
         the SSE parser
+    @param max_event_size the maximum size of an event in bytes; a larger event ends the stream with an
+        \c SSE-EVENT-TOO-LARGE error item; \c 0 or a negative value means 128 MiB (qore#10305)
 
     @since %Qore 3.0
 */
 nothing Http2ClientPollOperationBase::installSseState(int stream_id,
         Queue[Queue] queue, *EventNotifier[QoreEventNotifier] notifier,
-        *data initial_body) [flags=NAMED_ARGS] {
+        *data initial_body, int max_event_size = 0) [flags=NAMED_ARGS] {
     QoreEventNotifier* notifier_ptr = nullptr;
     QoreObject* notifier_obj_ptr = nullptr;
     if (notifier) {
@@ -4467,7 +4514,7 @@ nothing Http2ClientPollOperationBase::installSseState(int stream_id,
         initial = h.release();
     }
     priv->installSseState(static_cast<int32_t>(stream_id), queue_ptr,
-        notifier_ptr, notifier_obj_ptr, initial, xsink);
+        notifier_ptr, notifier_obj_ptr, initial, xsink, false, max_event_size);
     queue_ptr->deref(xsink);
     if (notifier_ptr) {
         notifier_ptr->deref(xsink);

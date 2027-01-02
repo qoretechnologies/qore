@@ -62,7 +62,7 @@ public class GeminiSimpleChatDataProvider inherits GeminiDataProviderBase {
 
     #! Makes a request and returns the response
     private auto doRequestImpl(auto req, *hash<auto> request_options) {
-        string model = remove req.model;
+        string model = geminiResourceId("models", remove req.model);
         string role = remove req.role ?? "user";
         string content = remove req.content;
         *string system_instruction = remove req.systemInstruction;

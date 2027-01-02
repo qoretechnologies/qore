@@ -1,0 +1,126 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+
+/*
+    Copyright (C) 2026 Qore Technologies, s.r.o., all rights reserved
+
+    Permission is hereby granted, free of charge, to any person obtaining a
+    copy of this software and associated documentation files (the "Software"),
+    to deal in the Software without restriction, including without limitation
+    the rights to use, copy, modify, merge, publish, distribute, sublicense,
+    and/or sell copies of the Software, and to permit persons to whom the
+    Software is furnished to do so, subject to the following conditions:
+
+    The above copyright notice and this permission notice shall be included in
+    all copies or substantial portions of the Software.
+
+    THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+    IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+    FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+    AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+    LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING
+    FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
+    DEALINGS IN THE SOFTWARE.
+*/
+
+%modern
+%enable-all-warnings
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+%requires DataProvider
+%requires SqlUtil
+%requires DbDataProvider
+
+%exec-class ChildProviderEndedWorkTest
+
+#! a datasource whose reads raise the error that it is given
+class ErrorDatasource inherits Datasource {
+    public {
+        #! the error, if any
+        *string err;
+    }
+
+    constructor(string connstr) : Datasource(connstr) {
+    }
+
+    auto select(string sql) {
+        check();
+        return Datasource::vselect(sql, argv);
+    }
+
+    auto vselect(string sql, *softlist<auto> args) {
+        check();
+        return Datasource::vselect(sql, args);
+    }
+
+    auto selectRow(string sql) {
+        check();
+        return Datasource::vselectRow(sql, argv);
+    }
+
+    auto vselectRow(string sql, *softlist<auto> args) {
+        check();
+        return Datasource::vselectRow(sql, args);
+    }
+
+    private check() {
+        if (err) {
+            throw err, "raised", {"detail": 1};
+        }
+    }
+}
+
+#! Tests the error of a lookup of a table or view that ended with the work of the thread
+class ChildProviderEndedWorkTest inherits QUnit::Test {
+    public {
+        #! the errors of AbstractDataProviderType::isCheckEnded()
+        const Ended = ("THREAD-CANCELLED", "PROGRAM-INTERRUPTED", "STACK-LIMIT-EXCEEDED", "SANDBOX-TIMEOUT",
+            "SANDBOX-MEMORY-LIMIT");
+    }
+
+    constructor() : Test("ChildProviderEndedWork", "1.0", \ARGV) {
+        addTestCase("lookups of tables and views", \lookupTest());
+        set_return_value(main());
+    }
+
+    lookupTest() {
+        try {
+            load_module("sqlite3");
+        } catch (hash<ExceptionInfo> ex) {
+            testSkip("the sqlite3 driver is not available");
+        }
+        ErrorDatasource ds("sqlite3:@:memory:");
+        on_exit {
+            ds.rollback();
+            ds.close();
+        }
+        ds.exec("create table ended_t (id int primary key)");
+        ds.exec("create view ended_v as select id from ended_t");
+        ds.commit();
+        foreach hash<auto> i in ({
+            "database": {"dp": new DbDataProvider(ds), "name": "ended_t"},
+            "tables": {"dp": new DbTablesDataProvider(ds), "name": "ended_t"},
+            "views": {"dp": new DbViewsDataProvider(ds), "name": "ended_v"},
+        }.pairIterator()) {
+            AbstractDataProvider dp = i.value.dp;
+            string name = i.value.name;
+            ds.err = "SERVICE-ERROR";
+            assertThrows("CHILD-PROVIDER-ERROR", "SERVICE-ERROR: raised", \dp.getChildProviderEx(), name, i.key);
+            foreach string err in (Ended) {
+                ds.err = err;
+                try {
+                    dp.getChildProviderEx(name);
+                    fail(i.key + ": no error was raised");
+                } catch (hash<ExceptionInfo> ex) {
+                    assertEq(err, ex.err, i.key);
+                    assertEq("raised", ex.desc, i.key);
+                    assertEq({"detail": 1}, ex.arg, i.key);
+                }
+            }
+            # the lookup works again when nothing is raised
+            remove ds.err;
+            assertEq(name, dp.getChildProviderEx(name).getName(), i.key);
+        }
+    }
+}

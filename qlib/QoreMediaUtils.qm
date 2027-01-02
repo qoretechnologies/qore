@@ -64,7 +64,6 @@ module QoreMediaUtils {
     @par Example: generate an image via Stability AI
 
     @code{.py}
-%modern
 %requires QoreMediaUtils
 %requires StabilityAiRestClient
 

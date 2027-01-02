@@ -33,8 +33,10 @@
 #define _QORE_INTERN_QORETYPEOWNER_H
 
 #include <qore/common.h>
+#include <qore/QoreReferenceCounter.h>
 
 #include <atomic>
+#include <cassert>
 #include <chrono>
 #include <cstddef>
 #include <cstdint>
@@ -89,7 +91,7 @@ DLLLOCAL inline void qore_decl_ns_clear_lock(std::mutex& m, const char*) {
       yet released) or referenced member names it, directly or through other members, and the members that no such
       member reaches anymore are released; when the last live member is released, the group is collected, unless a
       member is referenced again (ex: by the reflection API): it is then live again.
-    - When the last reference to a declaration is released (qore_type_owner_released()) and a derived type or a
+    - When the last reference to a declaration is released (qore_type_owner_release_last()) and a derived type or a
       generic cache entry names its types, it is retired and kept until library cleanup (derived types are never
       freed before that), and so is a declaration that a retired one names (a retired hashdecl keeps its members);
       otherwise it is freed.
@@ -101,10 +103,11 @@ DLLLOCAL inline void qore_decl_ns_clear_lock(std::mutex& m, const char*) {
     changed, a type check in another thread is not affected.  It holds a reference to itself, so the references that
     other code takes to it and releases never bring its count to zero again.
 
-    The decisions are made under the type lock, which guards the state of the class; a declaration that is referenced
-    when it would be decided is decided when that reference is released.  So a reference taken to a declaration whose
-    count is zero (by the reflection API, through a type that names it) is safe: only a declaration that nothing can
-    reach is freed.
+    The decisions are made under the type lock, which guards the state of the class.  The last reference to a
+    declaration is released under it as well (QoreTypeOwnerReferenceCounter), so that the release and the decision are
+    one step, and one thread decides; a declaration that is referenced when it would be decided is decided when that
+    reference is released.  So a reference taken to a declaration whose count is zero (by the reflection API, through a
+    type that names it) is safe: only a declaration that nothing can reach is freed.
 */
 //! Returns true if the current Program can be deleted before library cleanup and is not a module's (issue #6419)
 DLLLOCAL bool qore_type_owner_in_deletable_program();
@@ -379,7 +382,9 @@ public:
         retired, not freed, while it exists (their type_owner_kept_by counts it), so that a base class that only a
         retired subclass held is retired with it instead of being kept by it, and a derived type that the base class
         names (a list of the subclass in a signature) does not keep the subclass retired and both alive.  The
-        references are taken again before it is destroyed (qore_type_owner_destroying())
+        references are taken again under the same hold of the type lock that ends the keeping, before
+        type_owner_kept_by is lowered, when the declaration is freed after its retirement
+        (type_owner_release_keeps()); its destructor releases them
     */
     std::vector<QoreTypeOwner*> type_owner_retired_held;
     //! true once type_owner_group_held or type_owner_retired_held got an entry; set under the type lock first
@@ -415,7 +420,16 @@ public:
     uint64_t type_owner_retire_epoch = 0;
     //! true if a derived type could not be orphaned from the declaration: it is kept until library cleanup
     bool type_owner_unfreeable = false;
-    //! true once the declaration is being freed after its retirement (qore_type_owner_released() returns false)
+    //! true once the declaration is being freed after its retirement (qore_type_owner_release_last())
+    /** Set under the type lock, when the retirement holds the only reference.  qore_type_owner_release_last() reads it
+        without the lock, and must not read an old value: the declaration would then be kept, and never freed.  Two
+        things order the flag before that read in another thread:
+        - a reference taken under the type lock after the flag was set (qore_pending_class_collect_named_locked()):
+          the lock;
+        - any other reference: the count.  The thread that frees the declaration releases the retirement's reference
+          after it set the flag, and QoreTypeOwnerReferenceCounter::derefShared() reads the count with acquire
+          ordering before it leaves the release to qore_type_owner_release_last()
+    */
     bool type_owner_freeing = false;
     //! true once its retirement has taken the retired derived types recorded as naming it; guarded by the type lock
     /** A retired derived type found to name it afterwards is orphaned from it at once by the thread that finds it
@@ -423,8 +437,9 @@ public:
     */
     bool type_owner_naming_taken = false;
     //! the tombstone of the declaration once it has been made, guarded by the tombstone registry's lock
-    /** Made while the declaration and what it names are alive (QoreTypeOwnerBatch), so that a later lookup does not
-        read what can have been freed since
+    /** Made when a derived type is orphaned from the declaration, from the declaration and what it keeps until it is
+        freed (type_owner_keeps, type_owner_retired_held); for a declaration that does not make the types built on it
+        mortal, before its Program's declarations are released (QoreTypeOwnerBatch)
     */
     const void* type_owner_tombstone = nullptr;
     //! true if the declaration was made in a Program that can be deleted before library cleanup (not a module's), so
@@ -588,6 +603,16 @@ private:
 //! Returns true if \a owner is a declaration that has not been freed (debug builds)
 DLLLOCAL bool qore_type_owner_is_live(const QoreTypeOwner* owner);
 
+//! Makes the assertion that a tombstone is made only from declarations that are not freed fail for the declarations
+//! with the name given, which are not changed; an empty name: for none (debug builds)
+/** Shows that the assertion covers a path, without a declaration that is freed
+*/
+DLLLOCAL void qore_dbg_type_tombstone_refuse_source(const char* name);
+
+//! Returns the number of type parameters of classes and hashdecls whose declaration was not found when a tombstone was
+//! made, which fails (debug builds); 0 in normal use
+DLLLOCAL int64_t qore_dbg_tombstone_type_param_misses();
+
 //! Returns the number of declarations of Programs (not builtin ones) that have not been freed (debug builds)
 /** Called at the end of qore_cleanup(): a declaration that is still alive then was leaked, unless its owner keeps it
     on purpose (a Program held at static scope)
@@ -608,11 +633,57 @@ DLLLOCAL std::mutex* qore_type_tombstone_dbg_fork_lock();
 DLLLOCAL size_t qore_type_epoch_hold_count();
 #endif
 
-//! Called by a declaration whose last reference was released; see QoreTypeOwner
-/** @return true if the declaration was retired (or is kept as already retired): the caller must not free it; false if
-    the caller frees it
+//! The reference count of a declaration; see QoreTypeOwner
+/** References are taken and released without a lock, except the last one: derefShared() releases every other one, and
+    qore_type_owner_release_last() the last one, under the type lock
 */
-DLLLOCAL bool qore_type_owner_released(QoreTypeOwner* owner);
+class QoreTypeOwnerReferenceCounter : public QoreReferenceCounter {
+public:
+    //! Releases a reference if it is not the last one
+    /** @return true if it was released; false if it can be the last one: nothing was done then
+    */
+    DLLLOCAL bool derefShared() const {
+        // acquire, also when the exchange fails, as either can read the 1 that ends the loop: if another thread
+        // released its reference before, the caller then reads what that thread wrote before its release without a
+        // lock (QoreTypeOwner::type_owner_freeing)
+        int r = references.load(std::memory_order_acquire);
+        assert(r > 0);
+        while (r > 1) {
+            // ordered as QoreReferenceCounter::ROdereference()
+            if (references.compare_exchange_weak(r, r - 1, std::memory_order_seq_cst, std::memory_order_acquire)) {
+                return true;
+            }
+        }
+        return false;
+    }
+};
+
+//! What the release of a reference to a declaration leaves to its caller; see qore_type_owner_release_last()
+enum class QoreTypeOwnerRelease : unsigned char {
+    //! the declaration has other references
+    Referenced,
+    //! it was the last reference; the declaration was retired, or it is kept: the caller must not free it
+    Kept,
+    //! it was the last reference; the caller frees the declaration
+    Free,
+};
+
+//! Releases a reference to a declaration that can be its last one, and decides what becomes of the declaration if it
+//! is; see QoreTypeOwner
+/** The type lock is taken before the reference is released, and the declaration is decided before the lock is
+    released, so that no other thread can take and release a reference in between and decide it as well.  The caller
+    does not hold the type lock (asserted in debug builds) and, unless \c Free is returned, does not use the
+    declaration afterwards.
+
+    The type lock is not taken for a declaration that is not decided: a builtin one, one that is destroyed with its
+    object, one that is freed after its retirement, and any one at library cleanup.
+
+    @param owner the declaration
+    @param refs its reference count, in which the caller has a reference
+    @param destroying true if the declaration is destroyed with its object in any case
+*/
+DLLLOCAL QoreTypeOwnerRelease qore_type_owner_release_last(QoreTypeOwner* owner,
+        const QoreTypeOwnerReferenceCounter& refs, bool destroying = false);
 
 //! Sets the flags of the parameterized class types made before a declaration that a type argument names became mortal
 //! (QoreParameterizedClassTypeInfo::upgradeUserTypeArgs(); qore#7540)
@@ -808,11 +879,22 @@ enum QoreTypeRetirementHoldPoint : int {
     QTRH_INSTANCE_KEPT = 8,
     //! the making of a concrete declaration, once the cache holds it, before it is returned
     QTRH_INSTANCE_ADDED = 9,
-    QTRH_COUNT = 10,
+    //! the release of a reference to a declaration that can be the last one, before it takes the lock
+    //! (qore_type_owner_release_last())
+    QTRH_RELEASE_LAST = 10,
+    //! the deletion of a Program, after it made the tombstones that are made then, before it releases any declaration
+    QTRH_BATCH = 11,
+    QTRH_COUNT = 12,
 };
 
 //! Holds the calling thread at \a point if the hold is armed for it; returns true if it was held
-DLLLOCAL bool qore_type_dbg_retirement_hold(int point);
+/** \param point the point (QoreTypeRetirementHoldPoint)
+    \param start called once if the thread is held, before any other thread is told so
+*/
+DLLLOCAL bool qore_type_dbg_retirement_hold(int point, void (*start)() = nullptr);
+//! Returns how often a thread held at QTRH_RELEASE_LAST found its declaration decided by another thread, and sets the
+//! number to 0
+DLLLOCAL int64_t qore_type_dbg_decided_twice();
 //! Arms the hold at \a point for the thread \a tid (0: any thread), once; returns false for an unknown point
 DLLLOCAL bool qore_type_dbg_retirement_hold_arm(int point, int tid);
 //! Waits until a thread is held at \a point; returns false on timeout
@@ -907,13 +989,18 @@ struct QoreTypeRetirementInfo {
     //! (type_owner_neg_blockers_unchanged()) (qore#8923)
     int64_t neg_cycle_cache_blocker_invalidations = 0;
     //! the number of scans started (qore_type_retirement_free()); a scan whose number is a multiple of
-    //! QORE_TYPE_CYCLE_BLOCKER_CHECK_RATE checks the blockers of a cached negative result (qore#8923)
+    //! QORE_TYPE_CYCLE_BLOCKER_CHECK_RATE checks the blockers of a cached negative result, as the first scan of a burst
+    //! does, but not if it is in a pause of the full scans (qore#8923)
     int64_t retirement_scans = 0;
 #ifdef DEBUG
     //! the number of full thread scans performed by qore_type_retirement_scan*() (qore#9410)
     int64_t full_thread_scans = 0;
     //! the number of scans answered by the O(1) epoch-witness fast path without a full thread scan (qore#9410)
     int64_t witness_cache_hits = 0;
+    //! the number of scans that did not examine all retired declarations
+    int64_t partial_scans = 0;
+    //! the number of pauses of the full scans that ended because of their time
+    int64_t timed_scan_bursts = 0;
 #endif
 };
 
@@ -925,14 +1012,21 @@ DLLLOCAL void qore_type_retirement_info(QoreTypeRetirementInfo& info);
 /** Every thread has passed a quiescent point since the declaration's retirement epoch, no derived type or declaration
     names it, and nothing but its retirement holds a reference to it.  Cheap when nothing is pending; never waits.
     Called after retirements, at the outermost exit of a thread from Qore code, at the end of a quiescent wait and by
-    the debug hooks; a call made while one runs in the same thread does nothing.
+    the debug hooks; a call made while one runs in the same thread does nothing.  With many retired declarations, only
+    some scans examine all of them (type_owner_scan_begin()).
 
-    @param drain_all if true, every group of survivors with holds that no sweep released yet is swept; otherwise a
-    scan sweeps such a group only once the scans since its last sweep pay for it (qore_drain_unswept_groups())
+    @param drain_all if true, all retired declarations are examined, and every group of survivors with holds that no
+    sweep released yet is swept; otherwise a scan sweeps such a group only once the scans since its last sweep pay for
+    it (qore_drain_unswept_groups())
 
     @return the number of declarations freed
 */
 DLLLOCAL size_t qore_type_retirement_free(bool drain_all = false);
+
+#ifdef DEBUG
+//! Makes a pause of the full scans of the retired declarations as old as the longest one; returns false without one
+DLLLOCAL bool qore_dbg_type_scan_pause_expire();
+#endif
 
 //! Makes a mortal derived type immortal, with the mortal derived types that it is built on and caches, as an
 //! immortal type built on it does; returns true if \a ti was mortal (issue #6419)
@@ -1087,13 +1181,19 @@ DLLLOCAL const TypedHashDecl* qore_hashdecl_tombstone(const TypedHashDecl* hd);
 DLLLOCAL const QoreEnumDecl* qore_enum_tombstone(const QoreEnumDecl* ed);
 //! Returns the type built on the tombstones of the declarations that a type names (the type itself if it names none);
 //! \a ok is false if one cannot be made
-DLLLOCAL const QoreTypeInfo* qore_type_tombstone(const QoreTypeInfo* ti, bool& ok);
+/** \a owner: the retired declaration whose own type \a ti is, if any; the caller makes it unfreeable if the call fails,
+    and later calls for it fail without making anything
+*/
+DLLLOCAL const QoreTypeInfo* qore_type_tombstone(const QoreTypeInfo* ti, bool& ok,
+    const QoreTypeOwner* owner = nullptr);
 //! Returns true if the declaration is a tombstone
 DLLLOCAL bool qore_is_type_tombstone(const void* decl);
 //! Returns the numbers of tombstones made and of the declarations written to fingerprints to find them
 DLLLOCAL void qore_type_tombstone_counts(size_t& classes, size_t& hashdecls, size_t& enums, size_t& written);
-//! Frees the tombstones at library cleanup
+//! Frees the tombstones at library cleanup, except those of the type parameters of functions
 DLLLOCAL void qore_free_type_tombstones();
+//! Frees the tombstones of the type parameters of functions, once library cleanup has freed the types that name them
+DLLLOCAL void qore_free_type_param_tombstones();
 //! Makes the tombstone of a declaration whose types a derived type names, while it is alive (QoreTypeOwnerBatch)
 DLLLOCAL void qore_type_owner_make_tombstone(QoreTypeOwner* owner);
 

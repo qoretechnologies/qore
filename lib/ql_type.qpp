@@ -371,15 +371,15 @@ bool boolean(auto value) [flags=CONSTANT,NAMED_ARGS] {
 
     @par Example:
     @code{.py}
-int("fe", 16);   // returns 254
-int("34", 5);    // returns 19
-int("2p", 25);   // returns 2  (p means 25, which is out of range)
-int("2p", 26);   // returns 77
-int("2z", 36);   // returns 107
-int("21");       // returns 21 (base = 10)
-int("21", 0);    // returns 21 (base = 10)
-int("021", 0);   // returns 17 (base =  8)
-int("0x21", 0);  // returns 33 (base = 16)
+printf("%y\n", int("fe", 16));  # 254
+printf("%y\n", int("34", 5));  # 19
+printf("%y\n", int("2p", 25));  # 2  (p means 25, which is out of range)
+printf("%y\n", int("2p", 26));  # 77
+printf("%y\n", int("2z", 36));  # 107
+printf("%y\n", int("21"));  # 21 (base = 10)
+printf("%y\n", int("21", 0));  # 21 (base = 10)
+printf("%y\n", int("021", 0));  # 17 (base =  8)
+printf("%y\n", int("0x21", 0));  # 33 (base = 16)
     @endcode
 
     @throw INVALID-BASE the base is invalid; must be 0 or 2 - 36 inclusive
@@ -404,7 +404,7 @@ int int(string value, int base = 10) [flags=RET_VALUE_ONLY,NAMED_ARGS] {
     @par Example:
     @code{.py}
 int i = int("1");
-int j = int(NULL); // returns 0
+int j = int(NULL); # returns 0
     @endcode
 
     @note a float or number value is truncated toward zero; a value out of the range of an integer gives the largest
@@ -701,7 +701,7 @@ hash<auto> hash() [flags=CONSTANT] {
 
     @par Example:
     @code{.py}
-string type = type(v);
+string name = type(v);
     @endcode
 
     @note

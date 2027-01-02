@@ -89,6 +89,9 @@ public class YamlRpcClientIo {
         #! Async I/O connection manager for all HTTP requests
         HttpClientIo::HttpClientConnectionManager mgr;
 
+        #! Held while the connection manager is replaced or limited
+        Mutex mgr_lck();
+
         #! Connect timeout in milliseconds
         int connect_timeout;
 
@@ -151,7 +154,7 @@ YamlRpcClientIo client("http://localhost:8080/YAML", {"timeout": 30000});
     */
     constructor(string url, *hash<auto> opts) {
         # the TLS client options of the caller, checked (qore#9124)
-        hash<auto> tls = HttpClientIo::http_client_tls_client_options(opts);
+        hash<auto> tls = HttpClientIo::http_client_tls_client_options({"url": url} + opts);
         if (exists opts.proxy && (opts.proxy.typeCode() != NT_STRING || opts.proxy.val())) {
             proxy_url = opts.proxy;
         }
@@ -398,6 +401,41 @@ auto result = client.callArgsWithInfo(\info, "method.name", arg_list);
         return url;
     }
 
+    #! Limits the maximum size of a response body for all requests of the client
+    /** A maximum size given in the options of the client that is higher than the limit, or that is \c 0 (no limit), is
+        lowered to it; a response body that exceeds it raises an exception.  The limit can only be lowered, and applies
+        until the client is destroyed, also after @ref close(): a higher limit than the current one has no effect.  Any
+        code that has the client can lower the limit, for all users of the client.
+
+        @param limit the limit in bytes, which must be positive
+
+        @par Example
+        @code{.py}
+client.limitMaxResponseBodySize(10 * 1024 * 1024);
+        @endcode
+
+        @throw HTTPCLIENT-OPTION-ERROR \a limit is not positive
+
+        @see @ref getMaxResponseBodySizeLimit()
+
+        @since YamlRpcClientIo 1.8
+    */
+    limitMaxResponseBodySize(int limit) {
+        # pinned: the client can be deleted while the call waits
+        Mutex lck_pin = mgr_lck;
+        AutoLock al(lck_pin);
+        mgr.limitMaxResponseBodySize(limit);
+    }
+
+    #! Returns the highest maximum size of a response body that the client uses; 0 means any
+    /** @return the limit set with @ref limitMaxResponseBodySize(); 0 if there is none
+
+        @since YamlRpcClientIo 1.8
+    */
+    int getMaxResponseBodySizeLimit() {
+        return mgr.getMaxResponseBodySizeLimit();
+    }
+
     #! Closes the client and releases resources
     /** The client can be reused after calling close(); a new connection will be established
         on the next request.
@@ -410,7 +448,7 @@ auto result = client.callArgsWithInfo(\info, "method.name", arg_list);
         # the closure does not keep the manager
         HttpClientIo::HttpClientConnectionManager old = mgr;
         code<nothing()> closer = old.getCloser();
-        mgr = createConnectionManager();
+        useConnectionManager(createConnectionManager());
         closer();
     }
 
@@ -479,6 +517,19 @@ auto result = client.callArgsWithInfo(\info, "method.name", arg_list);
         }
 
         return parse_yaml(resp.body, yaml_peer_parse_options(resp.body.size()));
+    }
+
+    #! Uses a new connection manager, with the limit that the client has (see limitMaxResponseBodySize())
+    /** @param new_mgr the connection manager; it is made before the call, as that can be refused
+    */
+    private:internal useConnectionManager(HttpClientIo::HttpClientConnectionManager new_mgr) {
+        # a limit that is set at the same time is not lost
+        Mutex lck_pin = mgr_lck;
+        AutoLock al(lck_pin);
+        if (*int limit = mgr.getMaxResponseBodySizeLimit()) {
+            new_mgr.limitMaxResponseBodySize(limit);
+        }
+        mgr = new_mgr;
     }
 
     #! Internal: Creates a new HttpClientConnectionManager

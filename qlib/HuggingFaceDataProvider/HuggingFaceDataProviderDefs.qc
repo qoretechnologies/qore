@@ -293,7 +293,8 @@ public class HuggingFaceSpaceCreateRequestDataType inherits HashDataType {
             "space_sdk": {
                 "display_name": "SDK",
                 "short_desc": "Space SDK",
-                "desc": "The SDK to use for the Space",
+                "desc": "Hugging Face documents gradio, docker and static for new Spaces. "
+                    "Streamlit remains available for compatibility with saved actions.",
                 "type": AbstractDataProviderTypeMap."string",
                 "required": True,
                 "allowed_values": (
@@ -558,6 +559,24 @@ public class HuggingFaceRepoResponseDataType inherits HashDataType {
                 "short_desc": "Repository URL",
                 "desc": "The URL of the repository",
                 "type": AbstractDataProviderTypeMap."*uri",
+            },
+            "name": {
+                "display_name": "Name",
+                "short_desc": "Repository name",
+                "desc": "The name of the created repository",
+                "type": AbstractDataProviderTypeMap."*string",
+            },
+            "id": {
+                "display_name": "ID",
+                "short_desc": "Repository ID",
+                "desc": "The identifier of the created repository",
+                "type": AbstractDataProviderTypeMap."*string",
+            },
+            "filesCopyPending": {
+                "display_name": "File copy pending",
+                "short_desc": "Whether files are still being copied",
+                "desc": "True if Hugging Face is still copying files into the new repository",
+                "type": AbstractDataProviderTypeMap."*bool",
             },
             "repoUrl": {
                 "display_name": "Repository URL",

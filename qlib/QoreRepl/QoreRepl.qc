@@ -373,6 +373,8 @@ repl.addEventListener(sub (hash<ReplEvent> ev) { notices.push(ev); });
     /** With output capture enabled the thread keeps draining output until close(). Otherwise the last removal
         stops the thread and waits for it unless called by a listener.
 
+        @param id the listener ID returned by addEventListener()
+
         @return @ref True if the listener was removed, @ref False if there is no such listener
     */
     bool removeEventListener(int id) {

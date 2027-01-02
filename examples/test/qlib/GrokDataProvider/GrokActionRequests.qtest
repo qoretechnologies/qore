@@ -1,0 +1,179 @@
+#!/usr/bin/env qore
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+# SPDX-License-Identifier: MIT
+%modern
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires ../../TestConnectionCount.qm
+%requires QUnit
+%requires HttpServer
+%requires HttpServerUtil
+%requires Logger
+%requires json
+%requires DataProvider
+%requires GrokDataProvider
+%exec-class GrokActionRequests
+
+class GrokRecorder inherits AbstractHttpRequestHandler {
+    public {
+        list<hash<auto>> calls = ();
+        auto answer;
+        bool reject;
+        *string raw;
+    }
+
+    hash<HttpResponseInfo> handleRequest(hash<auto> cx, hash<auto> hdr, *data body) {
+        if (TestConnectionCount::foreignTcpRequest(cx)) {
+            return <HttpResponseInfo>{"code": 404};
+        }
+        calls += {"method": hdr.method, "path": cx.raw_path, "body": body ? parse_json(body.toString()) : NOTHING};
+        return <HttpResponseInfo>{"code": reject ? 400 : 200,
+            "hdr": {"Content-Type": !reject && raw ? "text/event-stream" : "application/json"},
+            "body": reject ? make_json({"error": "fixture rejected"}) : (raw ?? make_json(answer))};
+    }
+}
+
+class GrokActionRequests inherits QUnit::Test {
+    constructor() : Test("Grok action requests", "1.0", \ARGV) {
+        HttpServer server(<HttpServerOptionInfo>{"logger": new Logger("server", LoggerLevel::getLevelError())});
+        on_exit server.stop();
+        int port = server.addListener(<HttpListenerOptionInfo>{"node": "127.0.0.1", "service": 0}).port;
+        GrokRecorder handler();
+        server.setDefaultHandler("fixture", handler);
+        foreach hash<auto> row in (cases()) {
+            addTestCase(row.name, \checkAction(), (port, handler, row));
+        }
+        set_return_value(main());
+    }
+
+    # https://docs.x.ai/developers/rest-api-reference/inference/
+    private list<hash<auto>> cases() {
+        hash<auto> chat = {"model": "grok-3", "messages": ({"role": "user", "content": "Hello"},)};
+        hash<auto> completion = {"id": "c1", "object": "chat.completion", "created": 1700000000,
+            "model": "grok-3", "choices": ({"index": 0, "message": {"role": "assistant", "content": "Hi"},
+                "finish_reason": "stop"},), "usage": {"prompt_tokens": 1, "completion_tokens": 1, "total_tokens": 2}};
+        hash<auto> response = {"id": "r1", "object": "response", "model": "grok-3", "status": "completed",
+            "created_at": 1700000000, "output": ({"type": "message", "role": "assistant",
+                "content": ({"type": "output_text", "text": "Hi"},)},)};
+        hash<auto> create = {"model": "grok-3", "input": ({"text": "Hello"},)};
+        hash<auto> wire = {"model": "grok-3", "input": chat.messages,
+            "text": {"format": {"type": "text"}}};
+        return (
+            {"name": "multi-chat", "path": "chat/completions", "input": chat, "body": chat, "reply": completion},
+            {"name": "simple-chat", "path": "chat/completions",
+                "input": {"model": "grok-3", "role": "user", "content": "Hello"}, "body": chat,
+                "reply": completion, "expected": {"content": "Hi", "role": "assistant", "model": "grok-3",
+                    "finish_reason": "stop", "usage": completion.usage}},
+            {"name": "deferred-completion", "method": "GET", "path": "chat/deferred-completion/task%2B1",
+                "input": {"request_id": "task+1"}, "reply": completion},
+            {"name": "create-response", "input": {"input": create.input}, "path": "responses",
+                "body": wire, "reply": response, "expected": {"id": "r1", "output_text": "Hi"}},
+            {"name": "create-response-direct", "input": create, "path": "responses",
+                "body": wire, "reply": response, "expected": {"id": "r1", "output_text": "Hi"}},
+            {"name": "get-response", "method": "GET", "path": "responses/r%2B1", "input": {"id": "r+1"},
+                "reply": response, "expected": {"id": "r1", "output_text": "Hi"}},
+            {"name": "delete-response", "method": "DELETE", "path": "responses/r%2B1", "input": {"id": "r+1"},
+                "reply": {"id": "r1", "object": "response", "deleted": True}},
+            {"name": "stream-response", "path": "responses", "input": create,
+                "body": wire + {"stream": True}, "reply": response},
+        );
+    }
+
+    private checkAction(int port, GrokRecorder handler, hash<auto> row) {
+        GrokRestClient::GrokRestClientIo client({"token": "fixture", "url": "http://127.0.0.1:" + port});
+        GrokDataProvider::GrokDataProvider root(client);
+        AbstractDataProvider dp;
+        if (row.name == "stream-response") {
+            dp = new GrokResponseStreamDataProvider(client, {"id": "grok-3"});
+        } else if (row.name == "create-response") {
+            dp = new GrokModelCreateResponseDataProvider(client, {"id": "grok-3"});
+        } else {
+            dp = root.getChildProviderPath(DataProviderActionCatalog::getAppActionEx("Grok", row.name).path);
+        }
+        handler.calls = ();
+        handler.reject = False;
+        handler.answer = row.reply;
+        handler.raw = NOTHING;
+        assertThrows("REQUEST-OPTION-ERROR", \dp.doRequest(), (row.input, {"unknown_option": True}));
+        if (exists row.input.id || exists row.input.request_id) {
+            string key = exists row.input.id ? "id" : "request_id";
+            foreach string invalid in ("", "  ", ".", "..") {
+                assertThrows("INVALID-REQUEST", \dp.doRequest(), ({key: invalid},));
+            }
+        }
+        assertEq(0, handler.calls.size());
+        if (row.name == "stream-response") {
+            handler.raw = "data: " + make_json({"type": "response.completed", "response": row.reply})
+                + "\n\ndata: [DONE]\n\n";
+            checkStream(dp, row.input, False);
+        } else {
+            auto result = dp.doRequest(row.input);
+            if (row.expected) {
+                foreach auto pair in (row.expected.pairIterator()) {
+                    assertEq(pair.value, result{pair.key});
+                }
+            } else {
+                assertEq(row.reply, result);
+            }
+            dp.getResponseType().acceptsValue(result);
+        }
+        assertEq(1, handler.calls.size());
+        assertEq(row.method ?? "POST", handler.calls[0].method);
+        assertEq("/v1/" + row.path, handler.calls[0].path);
+        assertEq(row.body, handler.calls[0].body);
+        handler.reject = True;
+        if (row.name == "stream-response") {
+            checkStream(new GrokResponseStreamDataProvider(client, {"id": "grok-3"}), row.input, True);
+        } else {
+            assertThrows("REST-RESPONSE-ERROR", \dp.doRequest(), (row.input,));
+        }
+        assertEq(2, handler.calls.size());
+        assertEq(handler.calls[0], handler.calls[1]);
+    }
+
+    private checkStream(GrokResponseStreamDataProvider dp, hash<auto> input, bool reject) {
+        GrokObserver observer();
+        dp.registerObserver(observer);
+        dp.observersReady();
+        on_exit dp.stopEvents();
+        auto response = dp.doRequest(input);
+        assertEq({"status": "streaming"}, response);
+        dp.getResponseType().acceptsValue(response);
+        observer.wait(reject ? 1 : 2);
+        if (reject) {
+            assertEq("error", observer.events[0].type);
+        } else {
+            assertEq(("response.completed", "done"), map $1.type, observer.events);
+            assertEq("r1", observer.events[0].response.id);
+        }
+    }
+}
+
+class GrokObserver inherits Observer {
+    public {
+        list<hash<auto>> events = ();
+    }
+
+    private {
+        Mutex m();
+        Condition cond();
+    }
+
+    update(string event_id, hash<auto> data_) {
+        m.lock();
+        on_exit m.unlock();
+        events += data_;
+        cond.broadcast();
+    }
+
+    wait(int count) {
+        int start = clock_get_monotonic_us();
+        m.lock();
+        on_exit m.unlock();
+        while (events.lsize() < count) {
+            cond.wait(m, 1s);
+            if ((microseconds(clock_get_monotonic_us() - start)) > 5s) {
+                throw "ERROR", "no stream events in timeout";
+            }
+        }
+    }
+}

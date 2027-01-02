@@ -63,6 +63,8 @@ class DatasourceForkTest inherits QUnit::Test {
             \testUsePoolInTransaction());
         addTestCase("a child uses a DatasourcePool in a transaction after an action that needs no connection",
             \testUsePoolInTransactionAfterNoConnection());
+        addTestCase("the values bound to a statement", \testBoundValues());
+        addTestCase("a result of the parent", \testParentResult());
         addTestCase("a child ends its script with the connections of its parent", \testScriptEnd());
         addTestCase("a child uses the typed results of a Datasource of its parent, reconnects and forks",
             \testTypedResults());
@@ -507,6 +509,72 @@ class DatasourceForkTest inherits QUnit::Test {
         assertEq("DATASOURCE-FORK-ERROR opens=1 closes=0 commits=1 rollbacks=0 stmt_closes=0 inherited_calls=0",
             result);
         pool.rollback();
+    }
+
+    #! a method of the child that reads the result of the parent's execution does not execute the statement again
+    testParentResult() {
+        Datasource ds(ConnStr);
+        on_exit ds.rollback();
+        SQLStatement stmt(ds);
+        stmt.prepare("insert into t values (%v, %v)");
+        stmt.bind(1, 2);
+        stmt.exec();
+        string result = runChild(string sub () {
+            list<string> errors = ();
+            # the first error is that of the parent's connection, which is given up
+            for (int i = 0; i < 2; ++i) {
+                try {
+                    stmt.affectedRows();
+                    errors += "executed";
+                } catch (hash<ExceptionInfo> ex) {
+                    errors += ex.err;
+                }
+            }
+            # it can be closed and used again
+            stmt.close();
+            stmt.bind(3, 4);
+            stmt.affectedRows();
+            string rv = errors.join(",") + ":" + ds.getOption("bound-stats").values.join(",");
+            ds.rollback();
+            return rv;
+        });
+        assertEq("DATASOURCE-FORK-ERROR,SQLSTATEMENT-ERROR:3,4", result);
+        # the parent's result is still there
+        assertEq(Type::Int, stmt.affectedRows().type());
+    }
+
+    #! a statement of the child has the values that were bound to it in the parent, also after the end of a transaction
+    testBoundValues() {
+        foreach string how in (("open", "ended in the parent", "ended in the child")) {
+            Datasource ds(ConnStr);
+            on_exit ds.rollback();
+            SQLStatement stmt(ds);
+            stmt.prepare("insert into t values (%v, %v)");
+            stmt.bind(1, 2);
+            if (how == "ended in the parent") {
+                ds.commit();
+            }
+            string result = runChild(string sub () {
+                if (how == "ended in the child") {
+                    ds.rollback();
+                }
+                try {
+                    stmt.exec();
+                } catch (hash<ExceptionInfo> ex) {
+                    if (ex.err != "DATASOURCE-FORK-ERROR") {
+                        rethrow;
+                    }
+                    # the parent's connection was given up; the statement uses a new one
+                    stmt.exec();
+                }
+                string rv = ds.getOption("bound-stats").values.join(",");
+                ds.rollback();
+                return rv;
+            });
+            assertEq("1,2", result, how);
+            stmt.exec();
+            assertEq(("1", "2"), ds.getOption("bound-stats").values, how + ": the parent");
+        }
     }
 
     testUsePoolInTransactionAfterNoConnection() {

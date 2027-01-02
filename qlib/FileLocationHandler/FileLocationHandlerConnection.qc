@@ -485,7 +485,7 @@ class FileLocationHandlerConnection inherits AbstractFileLocationHandler {
                 "scheme": redirect.scheme,
                 "location": redirect.location,
                 "opts": passOptions(scheme, conn_name, path, handler, opts, write, redirect.opts,
-                    redirect.fixed_opts, redirect.secret_opts),
+                    redirect.fixed_opts, redirect.secret_opts, redirect.limits),
                 "conn_opts": redirect.opts,
             };
         }
@@ -615,6 +615,8 @@ class FileLocationHandlerConnection inherits AbstractFileLocationHandler {
         @param secret the options of \a fixed whose value is secret: a location option with one of these names and
         a value is refused whatever its value, so that a location cannot test a guess; one without a value is
         accepted only if \a add has none either (qore#8931)
+        @param limits the limits of the connection's creator for size options, by option name: applied to the result,
+        after the options were compared with those of \a add (qore#10305)
 
         @return the options to pass to the target handler
 
@@ -626,7 +628,7 @@ class FileLocationHandlerConnection inherits AbstractFileLocationHandler {
     */
     private *hash<auto> passOptions(string scheme, string conn_name, string path,
             AbstractFileLocationHandler handler, *hash<auto> opts, bool write, *hash<auto> add,
-            *list<string> fixed, *list<string> secret) {
+            *list<string> fixed, *list<string> secret, *hash<string, int> limits) {
         # options declared by this handler are consumed here; everything else is passed through to the target
         hash<auto> pass = (opts ?? {}) - (keys ConnectionLocationOpts);
         # ... except options that this handler and the target both declare, which must be forwarded
@@ -655,6 +657,12 @@ class FileLocationHandlerConnection inherits AbstractFileLocationHandler {
                 throw "LOCATION-ERROR", sprintf("location %y: connection %y sets the %y option of its locations; "
                     "the location's %y option cannot set another value; use a connection with that setting instead",
                     mask_diagnostic_url(loc), mask_diagnostic_url(conn_name), key, key);
+            }
+        }
+        foreach hash<auto> i in (limits.pairIterator()) {
+            # no value and 0 mean that there is no limit
+            if (target_opt_info{i.key} && (!rv{i.key} || rv{i.key} > i.value)) {
+                rv{i.key} = i.value;
             }
         }
         return rv;

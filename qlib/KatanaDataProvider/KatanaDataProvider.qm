@@ -35,7 +35,7 @@
 module KatanaDataProvider {
     # the module registers process-wide functionality (data provider factories, types, apps or callbacks)
     domains = "PROCESS_CONTROL";
-    version = "1.7";
+    version = "1.8";
     desc = "User module providing a data provider API for Katana MRP";
     author = "Qore Technologies <info@qoretechnologies.com>";
     url = "https://qore.org";
@@ -2371,6 +2371,13 @@ module KatanaDataProvider {
     All the public symbols in the module are defined in the KatanaDataProvider namespace.
 
     @section katanadataproviderrelnotes Release Notes
+
+    @subsection katanadataproviderv1_8 KatanaDataProvider v1.8
+    - searches with \c limit: 0 return an empty iterator without making any HTTP request
+    - searches with local \c where_cond filtering or \c offset fetch all pages before applying \c limit instead of
+      truncating to a single page, and do not forward iterator options (\c offset, \c columns, etc.) as API query
+      parameters
+    - single-record lookups returning an empty or non-hash body yield zero records instead of an empty hash
 
     @subsection katanadataproviderv1_7 KatanaDataProvider v1.7
     - fixed the registered action output types of \c create-variant, \c update-variant, and the \c delete-* actions to

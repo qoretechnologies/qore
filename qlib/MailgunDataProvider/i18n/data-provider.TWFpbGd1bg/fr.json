@@ -795,6 +795,14 @@
           "source": "List all configured inbound email routes for processing incoming emails.",
           "message": "Lister toutes les routes d'e-mails entrants configurées pour traiter les e-mails entrants."
         },
+        "app.TWFpbGd1bg.action.bGlzdC1yb3V0ZXM.option.c2tpcA.display_name": {
+          "source": "Skip",
+          "message": "Ignorer"
+        },
+        "app.TWFpbGd1bg.action.bGlzdC1yb3V0ZXM.option.c2tpcA.short_desc": {
+          "source": "Number of routes to skip",
+          "message": "Nombre de routes à ignorer"
+        },
         "app.TWFpbGd1bg.action.bGlzdC1yb3V0ZXM.option.bGltaXQ.display_name": {
           "source": "Limit",
           "message": "Limite"

@@ -83,9 +83,11 @@ auto sub e() {
 code cthr = sub () { throw "CTHR"; };
 auto sub r1() { T z("r1-z"); if (True) { on_exit { log += "x"; int a = 0; int b = 1 / a; } T t("r1-t"); return t; } }
 auto sub r2() { T z("r2-z"); if (True) { on_exit { log += "x"; cthr(); } T t("r2-t"); return t; } }
+%disable-warning unassigned-variable
 auto sub r3() { T z("r3-z"); if (True) { on_exit { log += "x"; z.m(); } T t("r3-t"); return t; } }
 auto sub r4() { T z("r4-z"); if (True) { on_exit { log += "x"; hash<auto> h; string s = h.a.b; } T t("r4-t"); return t; } }
 auto sub r5() { T z("r5-z"); if (True) { on_exit { log += "x"; auto v = "a"; int i = v; } T t("r5-t"); return t; } }
+%enable-warning unassigned-variable
 auto sub r6(*T a) { T z("r6-z"); if (True) { on_exit { log += "x"; a.m(); } T t("r6-t"); return t; } }
 
 # a temporary of a statement that an exception leaves (the result of a fold) is released before the function's locals:

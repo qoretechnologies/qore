@@ -190,6 +190,9 @@ public class HttpClientStreamHandle {
         #! The maximum size of a response body that is returned whole, after decoding; <= 0 means no limit
         int max_response_body_size = 0;
 
+        #! The highest maximum size of a response body that the stream uses; 0 means any (qore#10305)
+        int max_response_body_size_limit = 0;
+
         #! The encoding assumed for text response bodies whose encoding is not determined otherwise
         string assumed_encoding = "ISO-8859-1";
 
@@ -246,17 +249,40 @@ public class HttpClientStreamHandle {
         self.connect_timeout = connect_timeout;
     }
 
-    #! Sets the maximum size of a response body that is returned whole, after its content encoding is decoded
+    #! Sets the maximum size of a response body that is returned whole, as received and as decoded
     /** @param max_size the maximum size in bytes; <= 0 means no limit
+
+        @note
+        - a value higher than the limit set with @ref limitMaxResponseBodySize(), or none, sets that limit
+        - the maximum size is also that of a server-sent event if the events are parsed for a Queue (see
+          @ref startSseStreaming() and @ref installSseState()); without one, an event can have 128 MiB; a larger event
+          ends the stream with an \c SSE-EVENT-TOO-LARGE error item
 
         @see
         @ref HttpClientIo::HttpClientConnectionManagerOptions::max_response_body_size "max_response_body_size"
     */
     setMaxResponseBodySize(int max_size) {
-        max_response_body_size = max_size;
+        max_response_body_size = http_client_limit_body_size(max_size, max_response_body_size_limit);
     }
 
-    #! Returns the maximum size of a response body that is returned whole, after its content encoding is decoded
+    #! Lowers the highest maximum size of a response body that the stream uses, and the current one to it
+    /** A higher limit than the current one changes nothing: a limit is never raised or removed.  The limit applies to
+        the bodies that the maximum size applies to, also to the one given to @ref requestWithBodyLimit().
+
+        @param limit the limit in bytes, which must be positive
+
+        @throw HTTPCLIENT-OPTION-ERROR \a limit is not positive
+
+        @see @ref HttpClientConnectionManager::limitMaxResponseBodySize()
+
+        @since HttpClientIo 1.57
+    */
+    limitMaxResponseBodySize(int limit) {
+        max_response_body_size_limit = http_client_lower_body_size_limit(limit, max_response_body_size_limit);
+        max_response_body_size = http_client_limit_body_size(max_response_body_size, max_response_body_size_limit);
+    }
+
+    #! Returns the maximum size of a response body that is returned whole, as received and as decoded
     /** @return the maximum size in bytes; <= 0 means no limit
 
         @see @ref setMaxResponseBodySize()
@@ -1752,7 +1778,8 @@ if (!checkBinding(stream.getTlsExporter("EXPORTER-Channel-Binding", 32, binary()
         @param headers request headers (optional)
         @param body request body (optional)
         @param timeout_ms request timeout (uses default if not specified)
-        @param max_body the maximum size of the response body, as received and as decoded; 0 means no limit
+        @param max_body the maximum size of the response body, as received and as decoded; 0 means no limit; a value
+        higher than the limit set with @ref limitMaxResponseBodySize(), or none, is lowered to that limit
         @param discarded if given, called with the response headers (the hash returned by @ref getResponse()) when the
         first octets of the body arrive; @ref True means that the caller discards the body (a redirect that is
         followed, for example): the body is then neither limited nor returned
@@ -1777,6 +1804,7 @@ if (!checkBinding(stream.getTlsExporter("EXPORTER-Channel-Binding", 32, binary()
     */
     hash<auto> requestWithBodyLimit(string method, string path, *hash<auto> headers, *data body,
             *timeout timeout_ms, int max_body, *code discarded) {
+        max_body = http_client_limit_body_size(max_body, max_response_body_size_limit);
         # the waits of this call are bounded as those of request()
         timeout wait_timeout = timeout_ms ?? request_timeout;
         *int end_time = wait_timeout > 0 ? clock_get_monotonic_us() + wait_timeout * 1000 : NOTHING;
@@ -1901,6 +1929,8 @@ if (!checkBinding(stream.getTlsExporter("EXPORTER-Channel-Binding", 32, binary()
 
     #! Submits an async request and returns a Future for the response
     /** @return hash with "stream_id" (int) and "future" (Future)
+        @throw HTTPCLIENT-CANCELLED the stream was cancelled during connection setup
+        @throw HTTPCLIENT-STATE-ERROR the stream is already in use
         @throw HTTPCLIENT-REQUEST-BODY-ERROR a GET request specifies a body or enables request-body streaming
         @throw HTTPCLIENT-REQUEST-HEADER-ERROR a header field is refused (see @ref httpclientio_request_headers)
         @throw THREAD-CANCELLED the thread was cancelled (with @ref Qore::cancel_thread() "cancel_thread()" or by the
@@ -1985,6 +2015,8 @@ if (!checkBinding(stream.getTlsExporter("EXPORTER-Channel-Binding", 32, binary()
 
         @return hash with "stream_id" (int) and "future" (Future)
 
+        @throw HTTPCLIENT-CANCELLED the stream was cancelled during connection setup
+        @throw HTTPCLIENT-STATE-ERROR the stream is already in use
         @throw HTTPCLIENT-REQUEST-BODY-ERROR a GET request specifies a body or enables request-body streaming
         @throw HTTPCLIENT-REQUEST-HEADER-ERROR a header field is refused (see @ref httpclientio_request_headers)
         @throw HTTPCLIENT-NOT-READY the connection is not ready, or it refused the request because it takes no
@@ -2359,7 +2391,7 @@ if (!checkBinding(stream.getTlsExporter("EXPORTER-Channel-Binding", 32, binary()
         return bodies as received, so the rules are applied here, once.
 
         @param resp the response
-        @param max_size the maximum size of the decoded body; <= 0 means no limit
+        @param max_size the maximum size of the body, as received and as decoded; <= 0 means no limit
         @param assumed_encoding the encoding assumed for text whose encoding is not determined otherwise
         @param decode_text if @ref False, the body is returned as binary data after its content encoding is
         decompressed: the octets of the resource
@@ -2375,6 +2407,11 @@ if (!checkBinding(stream.getTlsExporter("EXPORTER-Channel-Binding", 32, binary()
     static hash<auto> normalizeResponseBody(hash<auto> resp, int max_size = 0,
             string assumed_encoding = "ISO-8859-1", bool decode_text = True, bool decode_content = True) {
         if (resp.body) {
+            # the connection stops a body that exceeds its own maximum, which can be higher (qore#10305)
+            if (max_size > 0 && resp.body.size() > max_size) {
+                throw "HTTP-CLIENT-RESPONSE-BODY-TOO-LARGE", sprintf("the response body exceeds the maximum response "
+                    "body size of %d bytes", max_size);
+            }
             bool has_unsupported = False;
             *string unsupported_coding;
             bool too_many = False;

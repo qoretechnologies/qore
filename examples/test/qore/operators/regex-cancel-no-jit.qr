@@ -1,0 +1,21 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+# regex-cancel.qtest runs this program without the PCRE2 JIT: a match with many steps at each start offset of a text of
+# less than 64 KiB, in a thread that is cancelled
+
+string text = strmul("a", 60000);
+string result;
+{
+    CancellationScope s();
+    on_exit s.release();
+    s.cancel("stop");
+    try {
+        result = sprintf("%y", regex(text, "(?:a|b)+[cd]"));
+    } catch (hash<ExceptionInfo> ex) {
+        result = ex.err;
+    }
+}
+printf("result: %s\n", result);

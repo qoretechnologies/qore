@@ -1123,7 +1123,7 @@ int ReadOnlyFile::getPos() [flags=RET_VALUE_ONLY] {
 
     @par Example:
     @code{.py}
-if (!isDataAvailable(30s))
+if (!f.isDataAvailable(30s))
     return;
     @endcode
 
@@ -1713,7 +1713,7 @@ static hash<StatInfo> ReadOnlyFile::hstat(string path) [flags=NAMED_ARGS;dom=FIL
 
     @par Example:
     @code{.py}
-hash<StatInfo> h = ReadOnlyFile::hstat(path);
+hash<StatInfo> h = ReadOnlyFile::hlstat(path);
     @endcode
 
     @param path the file to stat()

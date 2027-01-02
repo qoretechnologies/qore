@@ -30,7 +30,7 @@
 
 %requires Mime >= 1.3
 %requires(reexport) DataProvider >= 3.76
-%requires(reexport) RestSchemaActions >= 1.12
+%requires(reexport) RestSchemaActions >= 1.21
 %requires GitLabRestClient
 %requires RestClientIo >= 1.43
 
@@ -39,7 +39,7 @@
 module GitLabDataProvider {
     # the module registers process-wide functionality (data provider factories, types, apps or callbacks)
     domains = "PROCESS_CONTROL";
-    version = "1.9";
+    version = "1.11";
     desc = "user module providing a data provider API for GitLab";
     author = "Qore Technologies <info@qoretechnologies.com>";
     url = "https://qore.org";
@@ -116,6 +116,7 @@ module GitLabDataProvider {
                 "groups": (GitLabManifest::GroupProjects,),
                 "options": DataProviderActionCatalog::getActionOptionFromFields(
                     GitLabProjectIdByUrlDataProvider::RequestType.getFields()),
+                "output_type": GitLabProjectIdByUrlDataProvider::ResponseType,
             };
 
             # the polling event actions
@@ -168,6 +169,16 @@ module GitLabDataProvider {
 */
 /** @page gitlabdataproviderrelnotes Release Notes
 
+
+    @section gitlabdataproviderv1_11 GitLabDataProvider v1.11
+    - options and response types of actions are built when they are first used
+    - @ref GitLabDataProvider::GitLabCreateCommitDataProvider "Create commit" rejects an empty \c actions list unless
+      \c allow_empty is \c true, and rejects dot path segments (\c "." and \c ".."), NUL bytes, and invalid encodings
+      in the project ID
+    - @ref GitLabDataProvider::GitLabProjectIdByUrlDataProvider "Get project ID by URL" rejects dot path segments,
+      NUL bytes, and invalid encodings in resolved project paths and declares its \c output_type in the action catalog
+    - GitLab event providers validate \c project and \c commit path segments, honor an empty \c X-Next-Page response
+      header to avoid redundant page fetches, and enforce a maximum page bound (@ref GitLabMaxPaginationPages)
 
     @section gitlabdataproviderv1_9 GitLabDataProvider v1.9
     - a running event source takes over a changed connection with
@@ -436,7 +447,7 @@ class MergeRequestObserver inherits DataProvider::Observer {
 
 AbstractDataProvider event = gitlab.getChildProviderEx("events")
     .getChildProviderEx("new_merge_request");
-event.registerObserver(new MergeRequestObserver());
+cast<DataProvider::Observable>(event).registerObserver(new MergeRequestObserver());
 cast<DelayedObservable>(event).observersReady();
     @endcode
 

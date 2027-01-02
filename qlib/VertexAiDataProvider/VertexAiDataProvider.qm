@@ -23,11 +23,13 @@
 */
 
 %requires qore >= 2.0
+%requires Util >= 3.19
 %modern
 
 %requires(reexport) DataProvider >= 3.27
 %requires(reexport) VertexAiRestClient >= 1.6
 %requires(reexport) GcpAuth >= 1.7
+%requires FileLocationHandler >= 3.30
 %requires(reexport) GeminiBodyShape
 %requires RestClientIo >= 1.43
 %requires Logger >= 1.12
@@ -35,7 +37,7 @@
 module VertexAiDataProvider {
     # the module registers process-wide functionality (data provider factories, types, apps or callbacks)
     domains = "PROCESS_CONTROL";
-    version = "1.5";
+    version = "1.6";
     desc = "user module providing a data provider API for Google Vertex AI — "
         "Gemini :generateContent + Gecko :predict embeddings via regional "
         "endpoints with Application Default Credentials / service-account "
@@ -153,8 +155,8 @@ module VertexAiDataProvider {
 
     The %VertexAiDataProvider module provides a
     @ref dataproviderintro "data provider" API for Google Vertex AI so
-    Gemini chat completions and Gecko embeddings are discoverable from
-    <tt>qctl</tt>, the Qorus action catalog, and DPQL expressions.
+    Gemini chat completions and Gecko embeddings are discoverable in
+    the action catalog and can be used in DPQL expressions.
 
     Gemini 3.x and 4.x generation requests omit sampling parameters and use thinking levels. Gemini 2.5 requests keep
     their sampling parameters and numeric thinking budgets; see @ref geminibodyshapegeneration.
@@ -174,6 +176,14 @@ AbstractDataProvider p = DataProvider::getFactoryObjectFromString(
     @endcode
 
     @section vertexaidataproviderrelnotes Release Notes
+
+    @subsection vertexaidataprovider_v1_6 VertexAiDataProvider v1.6
+    - a reference to an environment variable in the \c gcp_sa_json_path option
+      raises \c ENV-SUBSTITUTION-ERROR for code that a restricting sandbox governs,
+      unless the host permitted the replacement
+      (see @ref util_env_subst_callers "the rules")
+    - the REST client is a member for internal use only; derived classes get it with
+      \c getRestClient()
 
     @subsection vertexaidataprovider_v1_5 VertexAiDataProvider v1.5
     - the \c setLogger() method of the data providers gives the logger to their REST client, also to a

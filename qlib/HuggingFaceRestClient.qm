@@ -70,8 +70,6 @@ module HuggingFaceRestClient {
     @code{.py}
 #!/usr/bin/env qore
 
-%modern
-
 %requires HuggingFaceRestClient
 %requires ConnectionProvider
 

@@ -1,0 +1,308 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+#
+# Copyright 2026 Qore Technologies, s.r.o.
+
+%modern
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+%requires DataProvider
+
+%exec-class DpqlStructuredKeywordsTest
+
+#! Tests DPQL keyword literals (null, true, false) inside structured list and hash literals
+class DpqlStructuredKeywordsTest inherits QUnit::Test {
+    public {
+        #! Comparison word operators that take a list literal after the word
+        const ListWordOperators = ("notIn", "containsAny", "listContainsAny", "findIn", "listContains");
+    }
+
+    constructor() : Test("DpqlStructuredKeywordsTest", "1.0", \ARGV) {
+        addTestCase("list word operators and comparison symbols parse keywords and round-trip",
+            \listOperatorsAndRoundTrip());
+        addTestCase("in, not in, between and inRange match function form and round-trip",
+            \keywordAndCallOperators());
+        addTestCase("hash keys, %STR= values, placeholders and prefix-like words stay text",
+            \hashesStrAndEdgeCases());
+        addTestCase("in-memory search with null in list", \inMemorySearchWithNull());
+        set_return_value(main());
+    }
+
+    static hash<DataProviderExpression> parse(string text) {
+        return DataProvider::parseDpqlExpression(text);
+    }
+
+    static string ser(hash<DataProviderExpression> exp) {
+        return DataProvider::serializeDpqlExpression(exp);
+    }
+
+    #! Recursively asserts structural equality including exact Qore value types (NOTHING vs "null", bool vs string)
+    private assertExactValue(auto expected, auto actual, string label) {
+        assertEq(expected.typeCode(), actual.typeCode(), label + " (typeCode)");
+        switch (expected.typeCode()) {
+            case NT_LIST: {
+                assertEq(expected.size(), actual.size(), label + " (list size)");
+                for (int i = 0; i < expected.size(); ++i) {
+                    assertExactValue(expected[i], actual[i], sprintf("%s[%d]", label, i));
+                }
+                return;
+            }
+            case NT_HASH: {
+                assertEq(sort(keys expected), sort(keys actual), label + " (hash keys)");
+                foreach string k in (keys expected) {
+                    assertExactValue(expected{k}, actual{k}, sprintf("%s{%y}", label, k));
+                }
+                return;
+            }
+            default:
+                assertEq(expected, actual, label);
+        }
+    }
+
+    #! Checks that serializing an expression and parsing it back reproduces the exact same expression and text
+    private assertRoundTrip(hash<DataProviderExpression> exp, string label) {
+        string text = DpqlStructuredKeywordsTest::ser(exp);
+        hash<DataProviderExpression> back = DpqlStructuredKeywordsTest::parse(text);
+        assertEq(exp.exp, back.exp, label + ": exp (" + text + ")");
+        assertExactValue(exp.args, back.args, label + ": round-trip args (" + text + ")");
+        assertEq(text, DpqlStructuredKeywordsTest::ser(back), label + ": serialized text stable");
+    }
+
+    private listOperatorsAndRoundTrip() {
+        date d1 = 2026-01-02;
+        date d2 = 2026-01-02T03:04:05Z;
+        list<list<auto>> cases = (
+            ('(null, 5)', (NOTHING, 5)),
+            ('(NULL, Null, nUlL)', (NOTHING, NOTHING, NOTHING)),
+            ('(null,)', (NOTHING,)),
+            ("(\"null\", 'null', \"NULL\")", ("null", "null", "NULL")),
+            ('(true, TRUE, True, tRuE, false, FALSE, False, fAlSe)',
+                (True, True, True, True, False, False, False, False)),
+            ('("true", "TRUE", "false", "FALSE")', ("true", "TRUE", "false", "FALSE")),
+            ('(null, "null", TRUE, "TRUE", FALSE, "FALSE", -5, -1.5, 2026-01-02, 2026-01-02T03:04:05Z)',
+                (NOTHING, "null", True, "TRUE", False, "FALSE", -5, -1.5, d1, d2)),
+            ('((null, TRUE), ("null", "TRUE"), ((FALSE, null), ("FALSE", "null")))',
+                ((NOTHING, True), ("null", "TRUE"), ((False, NOTHING), ("FALSE", "null")))),
+            ('((null,), (TRUE,))', ((NOTHING,), (True,))),
+            ('(nullable, TRUEST, falsehood, nullify, nothing, nil, yes, no, none)',
+                ("nullable", "TRUEST", "falsehood", "nullify", "nothing", "nil", "yes", "no", "none")),
+            ('({k=null, null=1, true=TRUE, false=FALSE, "TRUE"="TRUE"}, null)',
+                ({"k": NOTHING, "null": 1, "true": True, "false": False, "TRUE": "TRUE"}, NOTHING)),
+        );
+
+        foreach string op in (ListWordOperators) {
+            foreach list<auto> c in (cases) {
+                string infix = "@a " + op + " " + c[0];
+                string func = op + "(@a, " + c[0] + ")";
+                hash<DataProviderExpression> exp_infix = DpqlStructuredKeywordsTest::parse(infix);
+                hash<DataProviderExpression> exp_func = DpqlStructuredKeywordsTest::parse(func);
+                assertEq(2, exp_infix.args.size(), infix);
+                assertExactValue(c[1], exp_infix.args[1], infix);
+                assertEq(exp_func.exp, exp_infix.exp, infix + " vs " + func);
+                assertExactValue(exp_func.args, exp_infix.args, infix + " vs " + func);
+                assertRoundTrip(exp_infix, infix);
+            }
+        }
+
+        foreach string sym in ("==", "!=", "===", "!==") {
+            foreach list<auto> c in (cases) {
+                string text = "@a " + sym + " " + c[0];
+                hash<DataProviderExpression> exp = DpqlStructuredKeywordsTest::parse(text);
+                assertExactValue(c[1], exp.args[1], text);
+                assertRoundTrip(exp, text);
+            }
+        }
+    }
+
+    private keywordAndCallOperators() {
+        hash<DataProviderFieldReference> a = <DataProviderFieldReference>{"field": "a"};
+        date d1 = 2026-01-02;
+        date d2 = 2026-01-02T03:04:05Z;
+
+        # in / not in: infix varargs form equals function varargs form, and round-trips
+        list<list<auto>> varargs_cases = (
+            ('null, 5', (NOTHING, 5)),
+            ('NULL, "null", true, TRUE, "TRUE", false, FALSE, "FALSE", -5, -1.5, 2026-01-02, 2026-01-02T03:04:05Z',
+                (NOTHING, "null", True, True, "TRUE", False, False, "FALSE", -5, -1.5, d1, d2)),
+            ('nullable, TRUEST, falsehood', ("nullable", "TRUEST", "falsehood")),
+        );
+        foreach list<auto> c in (varargs_cases) {
+            list<auto> expected_args = (a,) + c[1];
+            hash<DataProviderExpression> in_infix = DpqlStructuredKeywordsTest::parse("@a in (" + c[0] + ")");
+            hash<DataProviderExpression> in_func = DpqlStructuredKeywordsTest::parse("in(@a, " + c[0] + ")");
+            assertEq(DP_SEARCH_OP_IN, in_infix.exp);
+            assertExactValue(expected_args, in_infix.args, "@a in (" + c[0] + ")");
+            assertExactValue(in_func.args, in_infix.args, "in infix vs func: " + c[0]);
+            assertRoundTrip(in_infix, "@a in (" + c[0] + ")");
+
+            hash<DataProviderExpression> notin_infix = DpqlStructuredKeywordsTest::parse("@a not in (" + c[0] + ")");
+            hash<DataProviderExpression> notin_func = DpqlStructuredKeywordsTest::parse("notIn(@a, " + c[0] + ")");
+            assertEq(DP_OP_NOT_IN, notin_infix.exp);
+            assertExactValue(expected_args, notin_infix.args, "@a not in (" + c[0] + ")");
+            assertExactValue(notin_func.args, notin_infix.args, "not in infix vs func: " + c[0]);
+            assertRoundTrip(notin_infix, "@a not in (" + c[0] + ")");
+        }
+
+        # List argument in in(...) and notIn(...) function calls, and nested list in in/not in
+        foreach string text in ('in(@a, (null, 5))', 'notIn(@a, (null, 5))',
+                'in(@a, (null, "null", TRUE, "TRUE", FALSE, -5, 2026-01-02))',
+                'notIn(@a, (null, "null", TRUE, "TRUE", FALSE, -5, 2026-01-02))') {
+            hash<DataProviderExpression> exp = DpqlStructuredKeywordsTest::parse(text);
+            assertEq(NT_NOTHING, exp.args[1][0].typeCode(), text);
+            assertRoundTrip(exp, text);
+        }
+        hash<DataProviderExpression> nested_in = DpqlStructuredKeywordsTest::parse('@a in ((null, 5))');
+        assertExactValue((a, NOTHING, 5), nested_in.args, '@a in ((null, 5))');
+        assertRoundTrip(nested_in, '@a in ((null, 5))');
+
+        # between / not between: infix equals function form for null, booleans, quoted "null", signed numbers, dates
+        list<list<auto>> between_cases = (
+            ("null", "5", NOTHING, 5),
+            ('"null"', '"TRUE"', "null", "TRUE"),
+            ("FALSE", "TRUE", False, True),
+            ("(-5)", "5", -5, 5),
+            ("(-5)", "(-1)", -5, -1),
+            ("2026-01-02", "2026-01-02T03:04:05Z", d1, d2),
+        );
+        foreach list<auto> c in (between_cases) {
+            string infix = sprintf("@a between %s and %s", c[0], c[1]);
+            string func = sprintf("between(@a, %s, %s)", c[0], c[1]);
+            hash<DataProviderExpression> exp_infix = DpqlStructuredKeywordsTest::parse(infix);
+            hash<DataProviderExpression> exp_func = DpqlStructuredKeywordsTest::parse(func);
+            assertExactValue((a, c[2], c[3]), exp_infix.args, infix);
+            assertExactValue(exp_func.args, exp_infix.args, infix + " vs " + func);
+            assertRoundTrip(exp_infix, infix);
+
+            string not_infix = sprintf("@a not between %s and %s", c[0], c[1]);
+            hash<DataProviderExpression> exp_not = DpqlStructuredKeywordsTest::parse(not_infix);
+            assertEq(DP_SEARCH_OP_NOT, exp_not.exp);
+            assertExactValue((a, c[2], c[3]), exp_not.args[0].args, not_infix);
+            assertRoundTrip(exp_not, not_infix);
+        }
+
+        # inRange: function form with null, booleans, quoted "null", signed numbers, dates; infix list stays refused
+        foreach list<auto> c in (between_cases) {
+            string func = sprintf("inRange(@a, %s, %s)", c[0], c[1]);
+            hash<DataProviderExpression> exp = DpqlStructuredKeywordsTest::parse(func);
+            assertEq(DP_OP_RANGE, exp.exp);
+            assertExactValue((a, c[2], c[3]), exp.args, func);
+            assertRoundTrip(exp, func);
+        }
+        assertThrows("DPQL-PARSE-ERROR", "'inRange' needs 3 values", \DpqlStructuredKeywordsTest::parse(),
+            "@a inRange (null, 5)");
+    }
+
+    private hashesStrAndEdgeCases() {
+        # Hash keys stay text; values convert keywords; quoted values stay text at every depth
+        list<list<auto>> hash_cases = (
+            ('@a == {null=1, true=2, false=3, NULL=4, TRUE=5, FALSE=6}',
+                {"null": 1, "true": 2, "false": 3, "NULL": 4, "TRUE": 5, "FALSE": 6}),
+            ('@a == { null = null , true = TRUE , false = FALSE }',
+                {"null": NOTHING, "true": True, "false": False}),
+            ('@a == {"null"=null, "true"="true", "false"=FALSE, "TRUE"="TRUE"}',
+                {"null": NOTHING, "true": "true", "false": False, "TRUE": "TRUE"}),
+            ('@a == (a=null, b=TRUE, c=FALSE, null=1)',
+                {"a": NOTHING, "b": True, "c": False, "null": 1}),
+            ('@a == (a, b=null)',
+                ("a", {"b": NOTHING})),
+            ('@a == {outer={inner=(null, "null", TRUE, "TRUE", nullable, TRUEST), null=1}}',
+                {"outer": {"inner": (NOTHING, "null", True, "TRUE", "nullable", "TRUEST"), "null": 1}}),
+        );
+        foreach list<auto> c in (hash_cases) {
+            hash<DataProviderExpression> exp = DpqlStructuredKeywordsTest::parse(c[0]);
+            assertExactValue(c[1], exp.args[1], c[0]);
+            assertRoundTrip(exp, c[0]);
+        }
+
+        # Malformed chained '=' with a keyword keeps the structured-literal parse error (never quoted-fragment error)
+        assertThrows("DPQL-PARSE-ERROR", "This list can't be read", \DpqlStructuredKeywordsTest::parse(),
+            '@a == (x=y=null)');
+        assertThrows("DPQL-PARSE-ERROR", "These key-value pairs can't be read", \DpqlStructuredKeywordsTest::parse(),
+            '@a == {x=y=null}');
+        assertThrows("DPQL-PARSE-ERROR", "This list can't be read", \DpqlStructuredKeywordsTest::parse(),
+            '@a == (x=null=y)');
+
+        # %STR= values stay text everywhere (top-level, inside lists, inside hashes, with nested parens)
+        list<list<auto>> str_cases = (
+            ('@a == (%STR=null)', "null"),
+            ('@a == (%STR=NULL)', "NULL"),
+            ('@a == (%STR=TRUE)', "TRUE"),
+            ('@a == (%STR=FALSE)', "FALSE"),
+            ('@a == (a, (%STR=null), (%STR=TRUE), (%STR=FALSE))', ("a", "null", "TRUE", "FALSE")),
+            ('@a == ((%STR=null), null)', ("null", NOTHING)),
+            ('@a == {k=(%STR=null), m=null}', {"k": "null", "m": NOTHING}),
+            ('@a == (%STR=(null, TRUE))', "(null, TRUE)"),
+        );
+        foreach list<auto> c in (str_cases) {
+            hash<DataProviderExpression> exp = DpqlStructuredKeywordsTest::parse(c[0]);
+            assertExactValue(c[1], exp.args[1], c[0]);
+            assertRoundTrip(exp, c[0]);
+        }
+
+        # Base64 placeholder with '=' padding and literal word prefix collision
+        hash<DataProviderExpression> b64 = DpqlStructuredKeywordsTest::parse('@a == ($base64data<YQ==>, null, TRUE)');
+        assertExactValue((<61>, NOTHING, True), b64.args[1], "base64 padding with keywords");
+        assertRoundTrip(b64, "base64 padding with keywords");
+
+        hash<DataProviderExpression> coll = DpqlStructuredKeywordsTest::parse(
+            '@a == ("__dpqlstr0_", null, TRUE, "null")');
+        assertExactValue(("__dpqlstr0_", NOTHING, True, "null"), coll.args[1], "placeholder prefix collision");
+        assertRoundTrip(coll, "placeholder prefix collision");
+    }
+
+    private inMemorySearchWithNull() {
+        list<hash<auto>> rows = (
+            {"id": 1, "a": 5},
+            {"id": 2, "a": 6},
+            {"id": 3, "a": NOTHING},
+            {"id": 4, "a": "null"},
+        );
+
+        # All forms of notIn with bare null agree: a missing value in the list makes the result unknown for each value
+        # that is not in the list, as in SQL, so no record is found
+        foreach string query in ('@a notIn (null, 5)', 'notIn(@a, (null, 5))',
+                '@a not in (null, 5)', 'notIn(@a, null, 5)') {
+            hash<DataProviderExpression> exp = DpqlStructuredKeywordsTest::parse(query);
+            assertFalse(AbstractDataProvider::evalGenericExpression(rows[0], exp), query + " (a=5)");
+            assertFalse(AbstractDataProvider::evalGenericExpression(rows[1], exp), query + " (a=6)");
+            assertFalse(AbstractDataProvider::evalGenericExpression(rows[2], exp), query + " (a=NOTHING)");
+            assertFalse(AbstractDataProvider::evalGenericExpression(rows[3], exp), query + " (a=\"null\")");
+
+            DefaultRecordIterator it(rows.iterator(), exp);
+            assertEq((), (map $1.id, it), query + " search");
+        }
+
+        # Quoted "null" is the string "null"; a record without a value is not found with notIn
+        {
+            hash<DataProviderExpression> exp = DpqlStructuredKeywordsTest::parse('@a notIn ("null", 5)');
+            DefaultRecordIterator it(rows.iterator(), exp);
+            assertEq((2,), (map $1.id, it), '@a notIn ("null", 5) search');
+        }
+
+        # in with bare null matches a=5 only: the comparison with a missing value is unknown, as in SQL
+        {
+            hash<DataProviderExpression> exp = DpqlStructuredKeywordsTest::parse('@a in (null, 5)');
+            DefaultRecordIterator it(rows.iterator(), exp);
+            assertEq((1,), (map $1.id, it), '@a in (null, 5) search');
+        }
+
+        # listContainsAny with bare null, which fits no element, and with quoted "null"
+        list<hash<auto>> list_rows = (
+            {"id": 1, "tags": (NOTHING, 1)},
+            {"id": 2, "tags": ("null", 1)},
+            {"id": 3, "tags": (5,)},
+            {"id": 4, "tags": (6,)},
+        );
+        {
+            DefaultRecordIterator it(list_rows.iterator(),
+                DpqlStructuredKeywordsTest::parse('@tags listContainsAny (null, 5)'));
+            assertEq((3,), (map $1.id, it), '@tags listContainsAny (null, 5)');
+        }
+        {
+            DefaultRecordIterator it(list_rows.iterator(),
+                DpqlStructuredKeywordsTest::parse('@tags listContainsAny ("null", 5)'));
+            assertEq((2, 3), (map $1.id, it), '@tags listContainsAny ("null", 5)');
+        }
+    }
+}

@@ -1,0 +1,113 @@
+#!/usr/bin/env qore
+%modern
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+%requires FsUtil
+%requires DataProvider
+%requires SqlUtil
+%requires ./ListValueTables.qm
+%requires ./PgsqlTestIsolation.qm
+%try-module sqlite3
+%define NoSqlite3
+%endtry
+%try-module pgsql
+%define NoPgsql
+%endtry
+%exec-class NestedComparisonTest
+
+class NestedComparisonTest inherits QUnit::Test {
+    constructor() : QUnit::Test("SqlUtilNestedComparison", "1.0", \ARGV) {
+        foreach hash<auto> i in (get_list_value_tables(True).pairIterator()) {
+            string name = i.key;
+            AbstractTable t = i.value.table;
+            addTestCase(name, sub () { generated(name, t); });
+        }
+        addTestCase("SQLite rows", \sqlite());
+        addTestCase("PostgreSQL rows", \pgsql());
+        set_return_value(main());
+    }
+
+    generated(string name, AbstractTable t) {
+        bool refuse = name == "mssql" || name == "oracle" || name == "oracle-jdbc";
+        foreach hash<auto> c in ((
+            {"cond": "@a == (@b == True)", "sql": "a = (b = %v)", "args": (True,)},
+            {"cond": "(@a == 5) == True", "sql": "(a = %v) = %v", "args": (5, True)},
+            {"cond": "@a == (@b != null)", "sql": "a = (b is not null)", "args": ()},
+            {"cond": "(@a < @b) != (@b >= @a)", "sql": "(a < b) != (b >= a)", "args": ()},
+            {"cond": "(@a <= @b) == null", "sql": "(a <= b) is null", "args": ()},
+            {"cond": "True == (@a > @b)", "sql": "%v = (a > b)", "args": (True,)}
+        )) {
+            hash<auto> query = {"columns": ("id",), "where_dpql": c.cond};
+            list<auto> args;
+            if (refuse) {
+                assertThrows("EXPRESSION-ERROR", "nested comparison", sub () {
+                    t.getSelectDpqlSql(query, \args);
+                });
+            } else {
+                string sql = t.getSelectDpqlSql(query, \args);
+                assertEq(c.sql, sql.split(" where ")[1], name + " " + c.cond);
+                assertEq(c.args, args ?? ());
+            }
+        }
+        string sql = t.getSelectDpqlSql({"columns": ("id",), "where_dpql": "@a == @b"});
+        assertEq("a = b", sql.split(" where ")[1]);
+        sql = t.getSelectDpqlSql({"columns": ("id",), "where_dpql": "(@a == @b && @b > @id) || !(@a < @id)"});
+        assertEq("((a = b and b > id) or not (a < id))", sql.split(" where ")[1]);
+
+        auto inner = <DataProviderExpression>{"exp": "eq", "args": (5, 6)};
+        auto outer = <DataProviderExpression>{"exp": "ne", "args": (True, inner)};
+        if (refuse) {
+            hash<QueryInfo> info = <QueryInfo>{"table": t, "args": ()};
+            assertThrows("EXPRESSION-ERROR", "nested comparison", sub () {
+                t.getComparisonExpression(\info, ER_Search, OP_NE, outer.args);
+            });
+            assertEq((), info.args);
+        } else {
+            list<auto> bound;
+            sql = t.getSelectSql({"columns": ("id",), "where": outer}, \bound);
+            string value = name == "firebird" ? "cast(%v as bigint)" : "%v";
+            assertEq("%v != (" + value + " = " + value + ")", sql.split(" where ")[1]);
+            assertEq((True, 5, 6), bound);
+        }
+    }
+
+    rows(Datasource ds) {
+        ds.exec("create table nested_cmp (id integer primary key, n boolean, m boolean)");
+        ds.exec("insert into nested_cmp values (1, true, true), (2, false, false), (3, true, false), (4, null, true)");
+        ds.commit();
+        AbstractTable t = (new Table(ds, "nested_cmp")).getTable();
+        assertEq(({"id": 1}, {"id": 2}), t.selectRowsDpql({"columns": ("id",), "orderby": ("id",),
+            "where_dpql": "@n == (@m == True)"}));
+        assertEq(({"id": 3},), t.selectRowsDpql({"columns": ("id",), "where_dpql": "(@id == 3) == True"}));
+    }
+
+    sqlite() {
+%ifdef NoSqlite3
+        testSkip("no sqlite3 module");
+%else
+        TmpDir dir();
+        Datasource ds("sqlite3:x@" + dir.path + "/nested.db");
+        on_exit ds.rollback();
+        rows(ds);
+        # Left association would also select ids 3 and 4.
+        AbstractTable t = (new Table(ds, "nested_cmp")).getTable();
+        assertEq(({"id": 1},), t.selectRowsDpql({"columns": ("id",), "where_dpql": "@id == (@id != 2)"}));
+%endif
+    }
+
+    pgsql() {
+%ifdef NoPgsql
+        testSkip("no pgsql module");
+%else
+        if (!ENV.QORE_DB_CONNSTR_PGSQL) {
+            testSkip("QORE_DB_CONNSTR_PGSQL is not set");
+        }
+        PgsqlRunSchema::setup(ENV.QORE_DB_CONNSTR_PGSQL, "SqlUtilNestedComparison");
+        on_exit PgsqlRunSchema::teardown();
+        Datasource ds(PgsqlRunSchema::getConnectionString(ENV.QORE_DB_CONNSTR_PGSQL));
+        on_exit ds.close();
+        on_exit ds.rollback();
+        rows(ds);
+%endif
+    }
+}

@@ -2064,7 +2064,13 @@ RTIME           PT(-?[0-9]+(\.[0-9]+)?[YMWDHSu])+
 ^%old-style{WS}*$                       { QORE_EXPR_DIRECTIVE(); parse_disable_parse_options(yylloc, PO_NEW_STYLE); }
 ^%modern{WS}*$                          { QORE_EXPR_DIRECTIVE();
                                            parse_set_parse_options(yylloc, PO_MODERN);
-                                           getProgram()->setWarningMask(QP_WARN_ALL);
+                                           QoreProgram* pgm = getProgram();
+                                           int wm = QP_WARN_ALL;
+                                           if ((pgm->getParseOptions64() & PO_IN_MODULE)
+                                                   && !(pgm->getWarningMask() & QP_WARN_UNASSIGNED_VARIABLE)) {
+                                               wm &= ~QP_WARN_UNASSIGNED_VARIABLE;
+                                           }
+                                           pgm->setWarningMask(wm);
                                         }
 ^%perl-bool-eval{WS}*$                  { QORE_EXPR_DIRECTIVE();
                                             parse_disable_parse_options(yylloc, PO_STRICT_BOOLEAN_EVAL); }
@@ -2298,8 +2304,14 @@ RTIME           PT(-?[0-9]+(\.[0-9]+)?[YMWDHSu])+
                                            QORE_FLEX_DO_EOF
                                         }
 ^%enable-all-warnings{WS}*$             { QORE_EXPR_DIRECTIVE();
-                                           if (getProgram()->setWarningMask(QP_WARN_ALL))
-                                              qore_program_private::makeParseWarning(getProgram(), *get_loc(yylloc), QP_WARN_WARNING_MASK_UNCHANGED, "CANNOT-UPDATE-WARNING-MASK", "this program has its warning mask locked; cannot enable all warnings");
+                                           QoreProgram* pgm = getProgram();
+                                           int wm = QP_WARN_ALL;
+                                           if ((pgm->getParseOptions64() & PO_IN_MODULE)
+                                                   && !(pgm->getWarningMask() & QP_WARN_UNASSIGNED_VARIABLE)) {
+                                               wm &= ~QP_WARN_UNASSIGNED_VARIABLE;
+                                           }
+                                           if (pgm->setWarningMask(wm))
+                                              qore_program_private::makeParseWarning(pgm, *get_loc(yylloc), QP_WARN_WARNING_MASK_UNCHANGED, "CANNOT-UPDATE-WARNING-MASK", "this program has its warning mask locked; cannot enable all warnings");
                                         }
 ^%strict-warnings{WS}*$                 { QORE_EXPR_DIRECTIVE();
                                            int warn_mask = getProgram()->getWarningMask() | QP_WARN_STRICT;

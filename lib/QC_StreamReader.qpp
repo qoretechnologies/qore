@@ -150,7 +150,7 @@ InputStream StreamReader::getInputStream() {
 //! Reads a string from the input stream
 /** @par Example:
     @code{.py}
-string str = sr.read(len);
+*string str = sr.readString(len);
     @endcode
 
     @param limit maximum amount of characters of string data to read; if not given or equal to -1, all the data from the @ref InputStream will be read; if equal to 0, @ref nothing will be read

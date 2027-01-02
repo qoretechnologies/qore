@@ -43,6 +43,17 @@
     - @ref Qore::File "File" sock: the File being polled
     - @ref string_type "string" goal: the goal of the poll operation
 
+    Advance a file operation once. A successful final step returns no further request.
+    @code{.py}
+*hash<SocketPollInfo> sub advanceFile(FilePollOperation op) {
+    *hash<SocketPollInfo> request = op.continuePoll();
+    if (!exists request) {
+        print("File operation complete\n");
+    }
+    return request;
+}
+    @endcode
+
     @since %Qore 1.19
 */
 qclass FilePollOperation [dom=FILESYSTEM; arg=SocketPollOperationBase* op; vparent=SocketPollOperationBase<auto>];
@@ -111,7 +122,10 @@ FilePollOperation::copy() {
     reached), otherwise this method must return a new socket poll hash to continue the polling operation with another
     operation, after which this method will be called again if a matching event is received for the socket.  If a
     socket poll hash is returned, then the internal state is also updated.
+
+    @throw SOCKET-POLL-OPERATION-ERROR another thread is making a step of the operation
+    @throw SOCKET-POLL-OPERATION-ENDED the operation was aborted while the step ran
 */
 *hash<SocketPollInfo> FilePollOperation::continuePoll() {
-    return op->continuePoll(xsink);
+    return qore_socket_poll_op_continue_from_code(op, xsink);
 }

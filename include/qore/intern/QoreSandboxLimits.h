@@ -1076,7 +1076,8 @@ public:
     //! Sets the limit bit of the thread if it is charged again for memory whose limit is exceeded
     /** Code that ran under another charge has cleared the bit, as it does not see that limit; otherwise the limit
         would not be enforced until the next allocation that is charged.  Also for the thread that forked, in the child
-        (qore_cancel_after_fork())
+        (qore_cancel_after_fork()).  A new call is not checked: the code of a sandbox that is over its limit can run to
+        free memory until it needs more (qore#10483)
     */
     DLLLOCAL static void flagOverLimit();
 

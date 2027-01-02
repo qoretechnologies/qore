@@ -26,11 +26,13 @@ sub show(string label, auto v) {
 sub tryCaught(float fv, int iv) {
     float f = fv;
     int i = iv;
+%disable-warning unassigned-variable
     float unassigned;
     try {
         if (unassigned.nanp()) {
         }
     } catch (hash<ExceptionInfo> ex) {
+%enable-warning unassigned-variable
     }
     hash<auto> h = {"f": f, "i": i};
     show("tryCaught.f", h.f);
@@ -245,11 +247,13 @@ sub constantLocals() {
     int big = (1 << 60) + 3;
     int small = 7;
     string str = "str-const";
+%disable-warning unassigned-variable
     float unassigned;
     try {
         if (unassigned.nanp()) {
         }
     } catch () {
+%enable-warning unassigned-variable
     }
     hash<auto> h = {"neg_nan": neg_nan, "tag_float": tag_float, "big": big, "small": small};
     show("constantLocals.neg_nan", h.neg_nan);

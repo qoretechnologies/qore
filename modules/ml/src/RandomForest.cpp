@@ -134,6 +134,9 @@ void QoreRandomForest::fit(const MatrixXd& X, const VectorXd& y,
         // the trees are added as they are fitted, so that the memory follows the work done
         std::vector<FlatTree> new_trees;
         int x_has_nan = X.hasNaN() ? 1 : 0;
+        // the bytes of the trees fitted so far, and what the next one can need
+        size_t held = 0;
+        const size_t next = FlatTree::getFitBytes(n_samples, max_depth, new_classes.size());
 
         for (int t = 0; t < n_trees; ++t) {
             if ((t % 10) == 0 && t > 0) {
@@ -141,6 +144,11 @@ void QoreRandomForest::fit(const MatrixXd& X, const VectorXd& y,
                     // the trees fitted so far are discarded; the model is as it was
                     return;
                 }
+            }
+
+            if (mlCheckMemory(mlAddBytes(held, next), "RandomForest fit", xsink)) {
+                // the model is as it was
+                return;
             }
 
             // Bootstrap sample
@@ -166,6 +174,7 @@ void QoreRandomForest::fit(const MatrixXd& X, const VectorXd& y,
                 criterion, task, rng,
                 &feature_subset,
                 bootstrap ? &sample_indices : nullptr, x_has_nan);
+            held = mlAddBytes(held, new_trees.back().getBytes());
         }
 
         n_features = new_n_features;
@@ -452,7 +461,9 @@ QoreListNode* QoreRandomForest::getTreesData(ExceptionSink* xsink) const {
                 }
                 nh->setKeyValue("class_probs", probs.release(), xsink);
             }
-            node_list->push(nh.release(), xsink);
+            if (*xsink || node_list->push(nh.release(), xsink)) {
+                return nullptr;
+            }
         }
         rv->push(node_list.release(), xsink);
     }

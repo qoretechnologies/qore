@@ -98,6 +98,102 @@ public class SegmentMetadataDataType inherits HashDataType {
                 "short_desc": "Integration logos",
                 "desc": "Logo URLs for the integration (contains `default`, `mark`, and `alt` keys)",
             },
+            "options": {
+                "type": new ListDataType("SegmentOptions", AutoHashType, True),
+                "display_name": "Integration configuration options",
+                "short_desc": "Integration configuration options",
+                "desc": "Integration configuration options",
+            },
+            "components": {
+                "type": new ListDataType("SegmentComponents", AutoHashType, True),
+                "display_name": "Destination components",
+                "short_desc": "Destination components",
+                "desc": "Destination components",
+            },
+            "actions": {
+                "type": new ListDataType("SegmentActions", AutoHashType, True),
+                "display_name": "Destination actions",
+                "short_desc": "Destination actions",
+                "desc": "Destination actions",
+            },
+            "presets": {
+                "type": new ListDataType("SegmentPresets", AutoHashType, True),
+                "display_name": "Subscription presets",
+                "short_desc": "Subscription presets",
+                "desc": "Subscription presets",
+            },
+            "contacts": {
+                "type": new ListDataType("SegmentContacts", AutoHashType, True),
+                "display_name": "Integration contacts",
+                "short_desc": "Integration contacts",
+                "desc": "Integration contacts",
+            },
+            "previousNames": {
+                "type": new ListDataType("SegmentPreviousNames", StringType, True),
+                "display_name": "Previous destination names",
+                "short_desc": "Previous destination names",
+                "desc": "Previous destination names",
+            },
+            "supportedRegions": {
+                "type": new ListDataType("SegmentSupportedRegions", StringType, True),
+                "display_name": "Supported regions",
+                "short_desc": "Supported regions",
+                "desc": "Supported regions",
+            },
+            "regionEndpoints": {
+                "type": new ListDataType("SegmentRegionEndpoints", StringType, True),
+                "display_name": "Regional endpoints",
+                "short_desc": "Regional endpoints",
+                "desc": "Regional endpoints",
+            },
+            "supportedFeatures": {
+                "type": AutoHashOrNothingType,
+                "display_name": "Supported destination features",
+                "short_desc": "Supported destination features",
+                "desc": "Supported destination features",
+            },
+            "supportedMethods": {
+                "type": AutoHashOrNothingType,
+                "display_name": "Supported destination methods",
+                "short_desc": "Supported destination methods",
+                "desc": "Supported destination methods",
+            },
+            "supportedPlatforms": {
+                "type": AutoHashOrNothingType,
+                "display_name": "Supported destination platforms",
+                "short_desc": "Supported destination platforms",
+                "desc": "Supported destination platforms",
+            },
+            "partnerOwned": {
+                "type": BoolOrNothingType,
+                "display_name": "Managed by a partner",
+                "short_desc": "Managed by a partner",
+                "desc": "Managed by a partner",
+            },
+            "isCloudEventSource": {
+                "type": BoolOrNothingType,
+                "display_name": "Cloud event source",
+                "short_desc": "Cloud event source",
+                "desc": "Cloud event source",
+            },
+            "status": {
+                "type": StringOrNothingType,
+                "display_name": "Integration status",
+                "short_desc": "Integration status",
+                "desc": "Integration status",
+            },
+            "website": {
+                "type": StringOrNothingType,
+                "display_name": "Integration website",
+                "short_desc": "Integration website",
+                "desc": "Integration website",
+            },
+            "multiInstanceSupportedVersion": {
+                "type": StringOrNothingType,
+                "display_name": "Version supporting multiple instances",
+                "short_desc": "Version supporting multiple instances",
+                "desc": "Version supporting multiple instances",
+            },
         };
     }
 
@@ -123,6 +219,12 @@ public class SegmentLabelItemDataType inherits HashDataType {
                 "display_name": "Value",
                 "short_desc": "Label value",
                 "desc": "The value of the label",
+            },
+            "description": {
+                "type": StringOrNothingType,
+                "display_name": "Label description",
+                "short_desc": "Label description",
+                "desc": "Label description",
             },
         };
     }

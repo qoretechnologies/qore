@@ -212,6 +212,16 @@ static QoreObject* create_object_intern(QoreProgram* pgm, const QoreStringNode* 
     @return a list of strings of the names of the methods of the class of the object passed as a parameter; returns all methods in the class, both private and public but does not return inherited methods
 
     @deprecated use get_method_list(); camel-case function names were deprecated in %Qore 0.8.12
+
+    @par Example for legacy code
+    @code{.py}
+class Bell {
+    nothing ring() {
+        printf("ding\n");
+    }
+}
+printf("%s\n", getMethodList(new Bell()).contains("ring") ? "yes" : "no");  # yes
+    @endcode
  */
 list getMethodList(object obj) [flags=CONSTANT,DEPRECATED] {
     return obj->getClass()->getMethodList();
@@ -250,7 +260,7 @@ list<string> get_method_list(object object_value) [flags=CONSTANT,NAMED_ARGS] {
 
     @par Example:
     @code{.py}
-auto result = callObjectMethod(obj, "method", arg1, arg2);
+auto result = call_object_method(obj, "method", arg1, arg2);
     @endcode
 
     @throw METHOD-DOES-NOT-EXIST The named method does not exist in this class, or the method name contains a NUL character (since %Qore 3.0)
@@ -353,6 +363,16 @@ auto call_object_method(object object_value, string method, ...) {
     @note the method called could cause additional exceptions to be thrown
 
     @deprecated use call_object_method_args(); camel-case function names were deprecated in %Qore 0.8.12
+
+    @par Example for legacy code
+    @code{.py}
+class Scale {
+    int twice(int value) {
+        return 2 * value;
+    }
+}
+printf("%d\n", callObjectMethodArgs(new Scale(), "twice", (6,)));  # 12
+    @endcode
  */
 auto callObjectMethodArgs(object obj, string method, *softlist<auto> varg) [flags=DEPRECATED] {
     // the name is looked up as a C string, which would be cut at a NUL character and name another method
@@ -516,6 +536,11 @@ auto call_static_method_args(string class_name, string method, *softlist<auto> a
     @since %Qore 0.8.5
 
     @throw PSEUDO-METHOD-DOES-NOT-EXIST the method name contains a NUL character (since %Qore 3.0)
+
+    @par Example
+    @code{.py}
+printf("%s\n", call_pseudo("January", "substr", 0, 3));  # Jan
+    @endcode
  */
  auto call_pseudo(auto value, string method, ...) {
     // the name is looked up as a C string, which would be cut at a NUL character and name another method
@@ -544,6 +569,12 @@ auto call_static_method_args(string class_name, string method, *softlist<auto> a
 
 
     @throw PSEUDO-METHOD-DOES-NOT-EXIST the method name contains a NUL character (since %Qore 3.0)
+
+    @par Example
+    @code{.py}
+list args = (0, 3);
+printf("%s\n", call_pseudo_args("January", "substr", args));  # Jan
+    @endcode
  */
 auto call_pseudo_args(auto value, string method, *softlist<auto> arguments) [flags=NAMED_ARGS] {
     // the name is looked up as a C string, which would be cut at a NUL character and name another method

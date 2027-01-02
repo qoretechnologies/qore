@@ -187,7 +187,7 @@ public class ParallelToolDispatcher {
         @throw AGENT-TIMEOUT if the total time budget is exceeded before a batch is started
         @throw PARALLEL-DISPATCH-CLOSED the dispatcher was closed (close()) or the host asked it to close
         @throw THREAD-ERROR the starter released the code of a tool worker without running it
-        @throw LOCK-ERROR (with Qorus; any exception of the host's registration) the host is closing and refuses the
+        @throw LOCK-ERROR (for example; any exception of the host's registration) the host is closing and refuses the
         dispatch
     */
     list<hash<auto>> dispatchToolsParallel(list<hash<auto>> tool_calls,

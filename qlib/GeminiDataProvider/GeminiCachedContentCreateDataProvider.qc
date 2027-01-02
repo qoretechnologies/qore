@@ -78,6 +78,7 @@ public class GeminiCachedContentCreateDataProvider inherits GeminiDataProviderBa
         } else if (req.systemInstruction) {
             delete req.systemInstruction.role;
         }
+        req.model = "models/" + geminiResourceId("models", req.model);
         return doRestCommand("POST", "cachedContents", req).body;
     }
 

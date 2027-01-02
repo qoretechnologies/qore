@@ -3,15 +3,15 @@
 # class per line; checked by deserialize-members.qtest.
 # Each deserializeMembers() method was checked: it keeps no value for one of these members from the data of its class.
 # The library ignores them in the data of a class without such a method.
-ConnectionProvider::AbstractConnection (deserializeMembers): creator_lent_restrictions creator_may_load_classes creator_may_receive creator_program_id creator_proof creator_restrictions creator_target credential_redaction_cache logger own_safe_url read_ca_paths redaction_cache redaction_cache_lock sandbox_access_app sandbox_check state_lock transient_info
-ConnectionProvider::FilesystemConnection (deserializeMembers): logger transient_info
+ConnectionProvider::AbstractConnection (deserializeMembers): created_path creator_lent_restrictions creator_may_load_classes creator_may_receive creator_program_id creator_proof creator_restrictions creator_target credential_redaction_cache env_proof has_env_permission logger own_safe_url read_ca_paths redaction_cache redaction_cache_lock sandbox_access_app sandbox_check state_lock transient_info
+ConnectionProvider::FilesystemConnection (deserializeMembers): has_env_permission logger transient_info
 DataProvider::AbstractDataProcessor (serializeMembers): in_dispatch in_flush_dispatch keep_limit keep_limited keep_what kept_count kept_size record_count record_size replaced_count replaced_size thread_local_data
 DataProvider::DataProviderTypeCache (deserializeMembers): rwlock
 DataProvider::QoreDataType (deserializeMembers): decimal_limits enum_cache frozen own_class pattern_cache shared_object
-DbDataProvider::DatasourceConnection (deserializeMembers): creator_snapshot creator_snapshot_urlh logger transient_info
+DbDataProvider::DatasourceConnection (deserializeMembers): creator_snapshot creator_snapshot_urlh has_env_permission logger transient_info
 MysqlSqlUtil::MysqlNumericColumn (deserializeMembers):
 OpenApi3::OpenApi3HashDataType (serializeMembers): building_fields building_followers building_source decimal_limits enum_cache frozen optional_members own_class pattern_cache shared_object
-OpenApi3::OpenApi3Schema (deserializeMembers): external_sources logger not_owners not_sources pending_compositions schema_depth unresolved_mappings
+OpenApi3::OpenApi3Schema (deserializeMembers): external_names external_schemas external_sources logger not_owners not_sources open_references pending_compositions schema_depth unresolved_mappings
 OpenApi3::OpenApi3TupleDataType (serializeMembers): decimal_limits enum_cache frozen own_class pattern_cache shared_object
 OpenApi3::OpenApi3UnionDataType (serializeMembers): decimal_limits enum_cache frozen pattern_cache shared_object
 OpenApi3::OperationObject (deserializeMembers): path_template_re
@@ -20,12 +20,12 @@ OpenApi3::SchemaObject (deserializeMembers): composing mappings_restored pattern
 RedisDataProvider::RedisClient (deserializeMembers): logger
 RestSchemaValidator::AbstractObjectBase (deserializeMembers):
 RestSchemaValidator::AbstractRestSchemaObject (deserializeMembers): pattern_cache shared_object
-RestSchemaValidator::AbstractRestSchemaValidator (deserializeMembers): caller_types_owner in_type_build logger opaque_type_cache_holders opaque_type_caches release_opaque_type_caches type_build_cached type_build_commit_id type_build_committing type_build_id type_build_lock type_build_private type_build_stage_hit type_build_undo type_build_undoing type_publications
+RestSchemaValidator::AbstractRestSchemaValidator (deserializeMembers): caller_types_owner in_type_build logger opaque_type_cache_holders opaque_type_caches release_opaque_type_caches type_build_cached type_build_commit_id type_build_committing type_build_id type_build_lock type_build_private type_build_stage_hit type_build_state type_build_undo type_build_undoing type_publications
 RestSchemaValidator::AbstractSchemaBaseValidator (deserializeMembers): pattern_cache
 RestSchemaValidator::RestSchemaExternalReferences (deserializeMembers, serializeMembers): files_allowed from_data restored trusted
 SqlUtil::AbstractSqlUtilBase (deserializeMembers, serializeMembers): driver_option_keys ds ds_creator ds_owner initial_server_version l
 Swagger::OperationObject (deserializeMembers): path_template_re
 Swagger::PathComponent (deserializeMembers): template_res
 Swagger::SchemaObject (deserializeMembers): composing pattern_cache pending_composition pending_copy shared_object
-Swagger::SwaggerSchema (deserializeMembers): logger pending_compositions response_types schema_depth
-UnstructuredRestClient::UnstructuredRestConnection (deserializeMembers): alt_token_signer alt_token_signer_header alt_token_signer_opts alt_token_signer_origin alt_token_signer_url logger pending_options postpone_update_options postpone_update_options_logger transform_proof transient_info update_options
+Swagger::SwaggerSchema (deserializeMembers): external_names external_schemas logger open_references pending_compositions response_types schema_depth
+UnstructuredRestClient::UnstructuredRestConnection (deserializeMembers): alt_token_signer alt_token_signer_header alt_token_signer_opts alt_token_signer_origin alt_token_signer_url has_env_permission logger pending_options postpone_update_options postpone_update_options_logger transform_proof transient_info update_options

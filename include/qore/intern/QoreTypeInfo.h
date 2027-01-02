@@ -44,6 +44,7 @@
 #include "qore/intern/QoreRetryableOnce.h"
 #include <atomic>
 #include <memory>
+#include <tuple>
 #include <unordered_set>
 
 #include "qore/intern/QoreTypeSpec.h"
@@ -122,6 +123,77 @@ DLLLOCAL int64_t qore_dbg_derived_reads_after_free();
 //! Returns true if \a p, a list (\a t is NT_LIST) or a hash (NT_HASH), was freed under a weak reference, or is a copy
 //! of one, which a type takes as no value (qore#7760); defined inline in qore/intern/QoreContainerFreed.h
 DLLLOCAL inline bool qore_container_is_freed(const AbstractQoreNode* p, qore_type_t t);
+
+//! The lists and hashes that QoreTypeInfo::storeReadsIterator() has found in the values that one operation stores
+/** The values can hold the same list or hash any number of times, and the look at them has no exception sink, so no
+    limit can stop it.  It looks at each container once with each type.
+
+    Most values are small, so nothing is remembered for the first entries: there is then only the count.  No reference
+    is taken: nothing is released while an object of this class is in use.
+*/
+class QoreStoreContainers {
+public:
+    //! what else decides what is looked at in a hash without a hashdecl
+    enum Kind : unsigned char {
+        //! the hash is not converted to a hashdecl
+        Member,
+        //! the hash is converted to a hashdecl unless the type keeps it
+        Element,
+        //! the value that is stored itself: its members are added to a hashdecl one by one
+        Top,
+    };
+
+    //! nothing is remembered before this number of entries was found
+    static constexpr size_t MinEntries = 10000;
+
+    //! returns true if the container has to be looked at
+    /** @param node the list or hash
+        @param size its number of entries
+        @param ti the type that it is stored with
+        @param kind what else decides what is looked at
+    */
+    DLLLOCAL bool add(const AbstractQoreNode* node, size_t size, const QoreTypeInfo* ti, Kind kind) {
+        if (entries < MinEntries) {
+            entries += size + 1;
+            return true;
+        }
+        // a container with one reference is only found again with the one that holds it
+        return node->is_unique() || seen.emplace(node, ti, kind).second;
+    }
+
+    //! keeps out the changes that other threads make through weak references, until the containers are forgotten
+    /** Called when the first container that a weak reference designates is found: the containers are only borrowed, and
+        such a change can release one of them.  No code runs, and nothing is released, while this object exists
+        (qore#9670)
+    */
+    DLLLOCAL void lockChanges() {
+        if (!locked) {
+            lockChangesIntern();
+            locked = true;
+        }
+    }
+
+    DLLLOCAL QoreStoreContainers() {
+    }
+
+    DLLLOCAL ~QoreStoreContainers() {
+        if (locked) [[unlikely]] {
+            unlockChangesIntern();
+        }
+    }
+
+    QoreStoreContainers(const QoreStoreContainers&) = delete;
+    QoreStoreContainers& operator=(const QoreStoreContainers&) = delete;
+
+private:
+    //! take and release the lock of QoreWeakReadGuard, which is not declared here
+    DLLLOCAL static void lockChangesIntern();
+    DLLLOCAL static void unlockChangesIntern() noexcept;
+
+    size_t entries = 0;
+    bool locked = false;
+    std::set<std::tuple<const AbstractQoreNode*, const QoreTypeInfo*, Kind>> seen;
+};
 
 class QoreTypeInfo {
 public:
@@ -591,6 +663,12 @@ public:
     */
     DLLLOCAL QORE_INTERN_NOINLINE static bool storeReadsIterator(const QoreTypeInfo* ti, const QoreValue& n);
 
+    //! as above, for one of the values that an operation stores
+    /** @param found the containers that were found in the values of the operation
+    */
+    DLLLOCAL QORE_INTERN_NOINLINE static bool storeReadsIterator(const QoreTypeInfo* ti, const QoreValue& n,
+            QoreStoreContainers& found);
+
     //! returns false if storeReadsIterator() is false for \a n, found with less work; true if it has to be called
     /** For the values that are stored normally, which hold no object where the type has a list: they are looked at in
         place, and the types only once for each container.  Every store of a list or hash into a type with a
@@ -638,9 +716,6 @@ public:
 
     //! the number of entries that storeMayReadIterator() looks at in the containers inside a value
     static constexpr size_t StoreNestedEntriesMax = 1000000;
-
-    //! storeReadsIterator() remembers the containers that it finds in a value after this number
-    static constexpr size_t StoreContainersCounted = 1000;
 
     //! the number of entries that valueMayHoldIterator() looks at for one value
     static constexpr unsigned StoreEntriesMax = 256;
@@ -1965,7 +2040,9 @@ public:
 #ifdef DEBUG
     //! Returns true if no answer that depends on the members of a hashdecl has been stored in the type
     DLLLOCAL bool hasNoConversionCache() const {
-        return !store_entries_cache.load(std::memory_order_relaxed)
+        // whether the type accepts nothing does not depend on members
+        return !(store_entries_cache.load(std::memory_order_relaxed) & ~StoreEntriesOrNothing)
+            && store_check_cache.load(std::memory_order_relaxed) == -1
             && convert_runs_code_cache.load(std::memory_order_relaxed) == -1;
     }
 #endif
@@ -2704,6 +2781,15 @@ public:
             const QoreTypeParameterTypeInfo* value_type = nullptr);
     DLLLOCAL QoreTypeParameterTypeInfo(const UserSignature* owner, size_t index, const char* name, bool or_nothing,
             const QoreTypeParameterTypeInfo* value_type = nullptr);
+    //! Creates the tombstone of the type parameters of functions with the index and name; it never has an owner
+    /** only for the registry of the tombstones (see lib/QoreTypeTombstone.cpp)
+
+        @param index the index of the type parameter
+        @param name the name of the type parameter
+        @param value_type the tombstone of A if the one of *A is created, otherwise nullptr
+    */
+    DLLLOCAL QoreTypeParameterTypeInfo(size_t index, const char* name,
+            const QoreTypeParameterTypeInfo* value_type = nullptr);
 
     //! Returns the class that declares the type parameter, if any; nullptr once the class is destroyed
     DLLLOCAL const QoreClass* getOwnerClass() const {
@@ -2738,6 +2824,15 @@ public:
         owner_signature.store(nullptr, std::memory_order_relaxed);
     }
 
+    //! Returns the serial number of the class or hashdecl that declares the type parameter, also once the type is
+    //! orphaned; 0 if a function or method declares it
+    /** The number is never used for another declaration, so it tells which declaration the type parameter belongs to
+        without a pointer to it (see lib/QoreTypeTombstone.cpp)
+    */
+    DLLLOCAL uint64_t getOwnerSerial() const {
+        return owner_serial;
+    }
+
     DLLLOCAL size_t getIndex() const {
         return index;
     }
@@ -2764,6 +2859,8 @@ protected:
     std::string param_name;
     bool or_nothing;
     std::string pname;
+    //! see getOwnerSerial()
+    const uint64_t owner_serial;
 
     DLLLOCAL virtual void getThisTypeImpl(QoreString& str) const {
         concatName(str);
@@ -6605,6 +6702,9 @@ public:
 private:
     bool old;
 };
+
+//! Raises the parse error for a type that is beyond a limit of types; returns -1
+DLLLOCAL int qore_parse_raise_type_limit_error(const QoreProgramLocation* loc, const char* name);
 
 //! Raises the exception for a type that is beyond a limit of types; returns -1
 DLLLOCAL int qore_raise_type_limit_error(ExceptionSink* xsink, const char* what, const char* name,

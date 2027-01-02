@@ -116,6 +116,10 @@ QoreHashNode* mlConfusionMatrix(const VectorXd& y_true, const VectorXd& y_pred,
                 " cells; at most %d are supported", (int64)all_labels.size(), (int64)n_cells, INT32_MAX);
             return nullptr;
         }
+        // the counts, and the lists that are returned
+        if (mlCheckMemory(mlBytes(n_cells, sizeof(int) + sizeof(QoreValue)), "confusion matrix", xsink)) {
+            return nullptr;
+        }
         std::vector<double> labels(all_labels.begin(), all_labels.end());
         int n_classes = static_cast<int>(labels.size());
 

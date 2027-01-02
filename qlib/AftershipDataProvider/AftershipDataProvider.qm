@@ -35,7 +35,7 @@
 module AftershipDataProvider {
     # the module registers process-wide functionality (data provider factories, types, apps or callbacks)
     domains = "PROCESS_CONTROL";
-    version = "1.7";
+    version = "1.8";
     desc = "user module providing a data provider API for Aftership tracking and returns services";
     author = "David Nichols <david@qore.org>";
     url = "http://qore.org";
@@ -640,6 +640,11 @@ module AftershipDataProvider {
       the data provider factory for Aftership services
 
     @section aftershipdataproviderrelnotes Release Notes
+
+    @subsection aftershipdataprovider_v1_8 AftershipDataProvider v1.8
+    - Tracking actions and courier detection use the current request and response formats.
+    - Return searches filter by outcome. Rejecting a return requires a reason. Attaching a shipment
+      requires a shipping label. Invalid path IDs are rejected before contacting AfterShip.
 
     @subsection aftershipdataprovider_v1_7 AftershipDataProvider v1.7
     - the \c setLogger() method of the data providers gives the logger to their REST client, also to a

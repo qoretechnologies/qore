@@ -116,8 +116,8 @@ public class UnbounceAccountsDataProvider inherits UnbounceDataProviderBase {
             return new DefaultRecordIterator<hash<auto>>(new ListHashIterator(()), where_cond, search_options);
         }
         # If account_id provided, get single record
-        if (search_options.account_id) {
-            hash<auto> result = doGet("accounts/" + search_options.account_id);
+        if (exists search_options.account_id) {
+            hash<auto> result = doGet("accounts/" + pathId(search_options.account_id));
             return new DefaultRecordIterator<hash<auto>>(new ListHashIterator((result,)),
                 where_cond, search_options);
         }

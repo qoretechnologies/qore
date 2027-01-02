@@ -1,4 +1,4 @@
-# Goal: Migrate Qore/Qorus documentation generation from C++ transpilation (Qdx) to a native Qore-based "Docs-as-Code" pipeline targeting Docusaurus.
+# Goal: Migrate the Qore documentation generation from C++ transpilation (Qdx) to a native Qore-based "Docs-as-Code" pipeline targeting Docusaurus.
 
 ## Work Done
 1.  **Exploration:**
@@ -23,8 +23,8 @@
     *   Verified output against `RestClient.qm` (Qore core) and `SoapClient` (Module).
 
 4.  **Integration:**
-    *   Configured `qorus-docs` sidebars to include the new "Reference" section.
-    *   Successfully generated docs for `qore` core, `module-*`, and `Qorus`.
+    *   Configured the sidebars to include the new "Reference" section.
+    *   Successfully generated docs for `qore` core and `module-*`.
 
 ## Outstanding / Next Steps
 1.  **Build System Integration:**

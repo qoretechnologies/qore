@@ -2471,6 +2471,18 @@
           "source": "New time-to-live for the cached content (e.g., `3600s` for one hour)",
           "message": "快取內容的新存活時間 (TTL) (例如，一小時為 `3600s`)"
         },
+        "app.R2VtaW5p.action.dXBkYXRlLWNhY2hlZC1jb250ZW50.option.dXBkYXRlTWFzaw.display_name": {
+          "source": "Update mask",
+          "message": "更新遮罩"
+        },
+        "app.R2VtaW5p.action.dXBkYXRlLWNhY2hlZC1jb250ZW50.option.dXBkYXRlTWFzaw.short_desc": {
+          "source": "Update mask",
+          "message": "更新遮罩"
+        },
+        "app.R2VtaW5p.action.dXBkYXRlLWNhY2hlZC1jb250ZW50.option.dXBkYXRlTWFzaw.desc": {
+          "source": "Comma-separated fields to update, such as ttl or expireTime.",
+          "message": "以逗號分隔的要更新欄位，例如 ttl 或 expireTime。"
+        },
         "app.R2VtaW5p.action.Y3JlYXRlLWZpbGUtc2VhcmNoLXN0b3Jl.display_name": {
           "source": "Create file search store",
           "message": "建立檔案搜尋存放區"
@@ -2518,6 +2530,18 @@
         "app.R2VtaW5p.action.ZGVsZXRlLWZpbGUtc2VhcmNoLXN0b3Jl.option.ZmlsZVNlYXJjaFN0b3Jl.desc": {
           "source": "The resource name of the file search store to delete",
           "message": "要刪除的檔案搜尋存放區資源名稱"
+        },
+        "app.R2VtaW5p.action.ZGVsZXRlLWZpbGUtc2VhcmNoLXN0b3Jl.option.Zm9yY2U.display_name": {
+          "source": "Force deletion",
+          "message": "強制刪除"
+        },
+        "app.R2VtaW5p.action.ZGVsZXRlLWZpbGUtc2VhcmNoLXN0b3Jl.option.Zm9yY2U.short_desc": {
+          "source": "Force deletion",
+          "message": "強制刪除"
+        },
+        "app.R2VtaW5p.action.ZGVsZXRlLWZpbGUtc2VhcmNoLXN0b3Jl.option.Zm9yY2U.desc": {
+          "source": "Delete the store even if it contains documents. This also deletes its documents.",
+          "message": "即使存放區仍包含文件也要刪除。此操作同時會刪除其中的文件。"
         },
         "app.R2VtaW5p.action.aW1wb3J0LWZpbGUtdG8tc3RvcmU.display_name": {
           "source": "Import file to search store",

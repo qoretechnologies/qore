@@ -139,6 +139,7 @@ public class TestSchema {
         addTestCase("replacing a parameter the vendor declares wrongly",
             \replaceParameterTest());
         addTestCase("retained operations", \retainTest());
+        addTestCase("retained declarations with a percent sign in the name", \retainEncodedTest());
         addTestCase("retained operations: refused", \retainRefusedTest());
         addTestCase("retained operations: names of declarations", \retainNamesTest());
         addTestCase("retained operations: what the document says for all operations", \retainDocumentTest());
@@ -273,6 +274,20 @@ public class TestSchema {
         }),);
         result = RestSchemaImporter::normalize(source, (norm,), \count);
         assertEq(("id",), result.components.schemas."A/B~C".required);
+        # percent-encoded text is decoded first, in each kind of repair
+        source.components.schemas."A b%" = source.components.schemas.Board + {"oneOf": ({"type": "object"},)};
+        norm.replace_required = (cast<hash<RestSchemaRequiredFieldsRepairInfo>>(repair + {
+            "pointer": "#/components/schemas/A%20b%25",
+        }),);
+        result = RestSchemaImporter::normalize(source, (norm,), \count);
+        assertEq(("id",), result.components.schemas."A b%".required);
+        assertEq(keys source.components.schemas, keys result.components.schemas);
+        result = RestSchemaImporter::normalize(source, (<RestSchemaNormalizationInfo>{
+            "reason": "alternatives overlap", "operations": (),
+            "relax_oneof": ("#/components/schemas/A%20b%25",),
+        },), \count);
+        assertEq(({"type": "object"},), result.components.schemas."A b%".anyOf);
+        assertEq(keys source.components.schemas, keys result.components.schemas);
         # A JSON Pointer can also traverse composition arrays or name an empty key.
         source.components.schemas.Composed = {"allOf": (source.components.schemas.Board,)};
         source.components.schemas."" = source.components.schemas.Board;
@@ -411,6 +426,57 @@ public class TestSchema {
         rv.components.securitySchemes = {"key": {"type": "apiKey", "in": "header", "name": "X-Key"}};
         rv.components.schemas.Unchanged = {"type": "string", "maxLength": 5};
         return rv;
+    }
+
+    #! A renamed declaration whose name has a "%", which the references write in two ways
+    private retainEncodedTest() {
+        TmpDir tmp("rest-schema-importer-");
+        list<string> ops = ("GET /labels/{id}", "PATCH /contacts/{contact_id}");
+        code rename = hash<auto> sub (hash<auto> doc) {
+            doc.components.schemas = map {$1.key == "Contact" ? "a%b" : $1.key: $1.value},
+                doc.components.schemas.pairIterator();
+            string text = replace(make_json(doc), "#/components/schemas/Contact", "#/components/schemas/a%b");
+            return parse_json(replace(text, "\"Contact\"", "\"a%b\""));
+        };
+        string out = tmp.path + DirSep + "out.json";
+        RestSchemaImporter::import(<RestSchemaImportInfo>{
+            "name": "test",
+            "source": writeDocument(tmp, "new.json", rename(getNew())),
+            "output": out,
+            "operations": RestSchemaImporter::parseOperations(("GET /contacts/{contact_id}",) + ops),
+            "normalize": (getRetain(writeDocument(tmp, "former.json", rename(getFormer())), ops),),
+        });
+        hash<auto> written = parse_json(File::readTextFile(out));
+        assertEq(("a%b", "a%bRetained"), sort((map $1, keys written.components.schemas, $1 =~ /%/)));
+        hash<auto> answer = written.paths."/labels/{id}".get.responses."200".content."application/json".schema;
+        # the mapping names the alternative, so it gets no second name
+        assertEq({"label": "Label", "contact": "#/components/schemas/a%25bRetained"}, answer.discriminator.mapping);
+        assertEq("#/components/schemas/a%bRetained", answer.oneOf[1]."$ref");
+
+        # the former document has another declaration with the new name, and refers to it with an encoded "%"
+        hash<auto> former = rename(getFormer());
+        hash<auto> other = {"type": "object", "properties": {"other": {"type": "string"}}};
+        former.components.schemas."a%bRetained" = other;
+        former.paths."/contacts/{contact_id}".patch.responses."404" = {
+            "description": "missing",
+            "content": {"application/json": {"schema": {"$ref": "#/components/schemas/a%25bRetained"}}},
+        };
+        out = tmp.path + DirSep + "out2.json";
+        RestSchemaImporter::import(<RestSchemaImportInfo>{
+            "name": "test",
+            "source": writeDocument(tmp, "new.json", rename(getNew())),
+            "output": out,
+            "operations": RestSchemaImporter::parseOperations(("GET /contacts/{contact_id}",) + ops),
+            "normalize": (getRetain(writeDocument(tmp, "former2.json", former), ops),),
+        });
+        written = parse_json(File::readTextFile(out));
+        assertEq(("a%b", "a%bRetained", "a%bRetained2"),
+            sort((map $1, keys written.components.schemas, $1 =~ /%/)));
+        assertEq(other, written.components.schemas."a%bRetained");
+        assertEq("#/components/schemas/a%25bRetained", written.paths."/contacts/{contact_id}".patch.responses."404".
+            content."application/json".schema."$ref");
+        answer = written.paths."/labels/{id}".get.responses."200".content."application/json".schema;
+        assertEq("#/components/schemas/a%bRetained2", answer.oneOf[1]."$ref");
     }
 
     private retainTest() {

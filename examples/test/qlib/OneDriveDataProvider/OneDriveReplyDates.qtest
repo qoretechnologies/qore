@@ -1,0 +1,77 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright 2026 Qore Technologies, s.r.o.
+
+%modern
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires ../../TestConnectionCount.qm
+%requires QUnit
+%requires Logger
+%requires DataProvider
+%requires RestClient
+%requires RestClientIo
+%requires HttpServerUtil
+%requires HttpServer
+%requires json
+%requires OneDriveRestClient
+%requires OneDriveDataProvider
+%exec-class OneDriveReplyDatesTest
+
+class DriveReplies inherits AbstractHttpRequestHandler {
+    public {
+        int calls = 0;
+        auto answer;
+    }
+
+    hash<HttpResponseInfo> handleRequest(hash<auto> cx, hash<auto> hdr, *data body) {
+        if (TestConnectionCount::foreignTcpRequest(cx)) {
+            return <HttpResponseInfo>{"code": 404};
+        }
+        ++calls;
+        return <HttpResponseInfo>{"code": 200, "hdr": {"Content-Type": MimeTypeJson}, "body": make_json(answer)};
+    }
+}
+
+# https://learn.microsoft.com/en-us/graph/api/resources/drive
+# https://learn.microsoft.com/en-us/graph/api/resources/driveitem
+# https://learn.microsoft.com/en-us/graph/api/resources/permission
+# https://learn.microsoft.com/en-us/graph/api/resources/uploadsession
+class OneDriveReplyDatesTest inherits QUnit::Test {
+    constructor() : Test("OneDriveReplyDatesTest", "1.0", \ARGV) {
+        hash<auto> times = {"createdDateTime": "2025-02-02T00:00:00Z",
+            "lastModifiedDateTime": "2025-03-03T10:20:30.523Z"};
+        hash<auto> expiry = {"expirationDateTime": "2025-03-03T10:20:30.523Z"};
+        addTestCase("drive", \check(), ("get-drive-info", NOTHING, times + {"id": "drive1", "driveType": "personal"}));
+        addTestCase("item", \check(), ("get-item", {"id": "item1"}, times + {"id": "item1", "name": "sample.txt"}));
+        addTestCase("permission", \check(), ("create-sharing-link", {"id": "item1", "type": "view"},
+            expiry + {"id": "permission1", "link": {"type": "view", "webUrl": "https://example.invalid/share"}}));
+        addTestCase("upload", \check(), ("create-upload-session", {"filename": "sample.txt"},
+            expiry + {"uploadUrl": "https://example.invalid/upload", "nextExpectedRanges": ("0-",)}));
+        set_return_value(main());
+    }
+
+    private check(string name, *hash<auto> input, hash<auto> reply) {
+        HttpServer server(<HttpServerOptionInfo>{"logger": new Logger("server", LoggerLevel::getLevelError())});
+        on_exit server.stop();
+        int port = server.addListener(<HttpListenerOptionInfo>{"node": "127.0.0.1", "service": 0}).port;
+        DriveReplies handler();
+        handler.answer = reply;
+        server.setHandler("drive", "", NOTHING, handler);
+        server.setDefaultHandler("drive", handler);
+        RestClientIo::RestClientIo client({"url": sprintf("http://127.0.0.1:%d/v1.0", port), "data": "json"});
+        on_exit client.getConnectionManager().closeAll();
+        OneDriveDataProvider::OneDriveDataProvider drive(client);
+        AbstractDataProvider action = drive.getChildProvider(name);
+        auto actual = action.doRequest(input);
+        assertEq(1, handler.calls);
+        assertEq(reply, actual);
+        hash<auto!> expected = reply;
+        if (exists reply.expirationDateTime) {
+            expected.expirationDateTime = 2025-03-03T10:20:30.523Z;
+        } else {
+            expected.createdDateTime = 2025-02-02T00:00:00Z;
+            expected.lastModifiedDateTime = 2025-03-03T10:20:30.523Z;
+        }
+        assertEq(expected, action.getResponseType().acceptsValue(actual));
+    }
+}

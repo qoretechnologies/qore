@@ -33,6 +33,8 @@ class FusedIntOperandValueTest inherits ExecModeOutputTest {
     public {
         #! the script run in every execution mode
         const Script = '%modern
+# variables without a value are read on purpose
+%disable-warning unassigned-variable
 # v += o on an int local v and an int local o, and i < n on int locals, are fused instructions that read their
 # operands as ints; the operands keep their values
 string sub add_unset() { int v = 1; int o; v += o; return sprintf("%y %y %y", v, o, exists o); }

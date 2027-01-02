@@ -426,10 +426,12 @@ public namespace ReturnNoValueChecks {
             "return-unassigned-bool": check(bool sub () { return return_unassigned_bool(0); }),
             "return-unassigned-softint": check(softint sub () { return return_unassigned_softint(0); }),
             "closure": check(int sub () {
+%disable-warning unassigned-variable
                 code c = int sub () {
                     int rv;
                     return rv;
                 };
+%enable-warning unassigned-variable
                 return c();
             }),
             "object-getter-int": check(int sub () { return holder.getN(); }),

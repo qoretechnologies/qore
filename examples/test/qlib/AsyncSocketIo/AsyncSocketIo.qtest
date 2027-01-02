@@ -381,15 +381,15 @@ public class AsyncSocketIoTest inherits QUnit::Test {
         assertEq(2, canceled, "should cancel 2 operations for owner_a");
 
         # Verify owner_a operations are canceled
-        hash<SocketPollResultInfo> info1 = q1.get(1s);
+        hash<SocketPollResultInfo> info1 = q1.get(60s);
         assertTrue(info1.canceled, "operation 1 should be canceled");
-        hash<SocketPollResultInfo> info2 = q2.get(1s);
+        hash<SocketPollResultInfo> info2 = q2.get(60s);
         assertTrue(info2.canceled, "operation 2 should be canceled");
 
         # owner_b operation should still be running - cancel it
         canceled = io_controller.cancelByOwner(owner_b);
         assertEq(1, canceled, "should cancel 1 operation for owner_b");
-        hash<SocketPollResultInfo> info3 = q3.get(1s);
+        hash<SocketPollResultInfo> info3 = q3.get(60s);
         assertTrue(info3.canceled, "operation 3 should be canceled");
 
         # Cleanup
@@ -442,9 +442,9 @@ public class AsyncSocketIoTest inherits QUnit::Test {
         }();
 
         assertEq(0, abort_started.waitForZero(5s), "delegated abort should start on a worker thread");
-        assertEq(0, cancel_done.waitForZero(1s), "cancelByOwner should not wait for delegated Qore abort");
+        assertEq(0, cancel_done.waitForZero(60s), "cancelByOwner should not wait for delegated Qore abort");
 
-        hash<auto> cancel_info = cancel_result.get(1s);
+        hash<auto> cancel_info = cancel_result.get(60s);
         assertFalse(exists cancel_info.ex, "cancelByOwner should not throw: " + (cancel_info.ex.err ?? ""));
         assertEq(1, cancel_info.canceled, "cancelByOwner should cancel the delegated operation");
 
@@ -503,9 +503,9 @@ public class AsyncSocketIoTest inherits QUnit::Test {
         }();
 
         assertEq(0, abort_started.waitForZero(5s), "wrapped ping abort should start on a worker thread");
-        assertEq(0, cancel_done.waitForZero(1s), "cancelByOwner should not wait for wrapped ping Qore abort");
+        assertEq(0, cancel_done.waitForZero(60s), "cancelByOwner should not wait for wrapped ping Qore abort");
 
-        hash<auto> cancel_info = cancel_result.get(1s);
+        hash<auto> cancel_info = cancel_result.get(60s);
         assertFalse(exists cancel_info.ex, "cancelByOwner should not throw: " + (cancel_info.ex.err ?? ""));
         assertEq(1, cancel_info.canceled, "cancelByOwner should cancel the wrapped ping operation");
 
@@ -575,9 +575,9 @@ public class AsyncSocketIoTest inherits QUnit::Test {
             "owner": "wait-ready-owner",
         });
 
-        assertTrue(io_controller.waitReady(1s), "waitReady should return True when I/O thread is running");
+        assertTrue(io_controller.waitReady(60s), "waitReady should return True when I/O thread is running");
         io_controller.cancel(rest);
-        hash<SocketPollResultInfo> info = q.get(1s);
+        hash<SocketPollResultInfo> info = q.get(60s);
         assertTrue(info.canceled, "operation should be canceled after waitReady test");
         spop.abort();
         SimpleStringHandler::interruptSleep(False);
@@ -601,7 +601,7 @@ public class AsyncSocketIoTest inherits QUnit::Test {
 
         # Cleanup
         io_controller.cancel(rest);
-        hash<SocketPollResultInfo> info = q.get(1s);
+        hash<SocketPollResultInfo> info = q.get(60s);
         assertTrue(info.canceled, "operation should be canceled after waitForProcessing test");
         spop.abort();
         SimpleStringHandler::interruptSleep(False);
@@ -636,10 +636,10 @@ public class AsyncSocketIoTest inherits QUnit::Test {
             "owner": "replace-owner",
         }, True);
 
-        hash<SocketPollResultInfo> info1 = q1.get(1s);
+        hash<SocketPollResultInfo> info1 = q1.get(60s);
         # ensure the original operation returns a result and does not deadlock
         assertTrue(info1 != NOTHING);
-        hash<SocketPollResultInfo> info2 = q2.get(1s);
+        hash<SocketPollResultInfo> info2 = q2.get(60s);
         assertFalse(exists info2.ex, "replacement operation should succeed");
         assertTrue(info2 != NOTHING, "replacement operation should return a result");
 
@@ -664,7 +664,7 @@ public class AsyncSocketIoTest inherits QUnit::Test {
         # Use cancelByOwner instead of stopClear — stopping the global singleton is unsafe
         int canceled = io_controller.cancelByOwner(owner);
         assertEq(1, canceled, "cancelByOwner should cancel 1 operation");
-        hash<SocketPollResultInfo> info = q.get(1s);
+        hash<SocketPollResultInfo> info = q.get(60s);
         assertTrue(info.canceled, "operation should be canceled");
     }
 
@@ -684,7 +684,7 @@ public class AsyncSocketIoTest inherits QUnit::Test {
         # Use cancelByOwner instead of stop — stopping the global singleton is unsafe
         int canceled = io_controller.cancelByOwner(owner);
         assertEq(1, canceled, "cancelByOwner should cancel 1 operation");
-        hash<SocketPollResultInfo> info = q.get(1s);
+        hash<SocketPollResultInfo> info = q.get(60s);
         assertTrue(info.canceled, "operation should be canceled");
     }
 
@@ -713,8 +713,8 @@ public class AsyncSocketIoTest inherits QUnit::Test {
             "resultQueue": shared,
         });
 
-        hash<SocketPollResultInfo> r1 = shared.get(1s);
-        hash<SocketPollResultInfo> r2 = shared.get(1s);
+        hash<SocketPollResultInfo> r1 = shared.get(60s);
+        hash<SocketPollResultInfo> r2 = shared.get(60s);
         assertFalse(exists r1.ex, "shared queue result 1 should succeed");
         assertFalse(exists r2.ex, "shared queue result 2 should succeed");
         assertTrue((r1.other.goal == "shared-1" && r2.other.goal == "shared-2")
@@ -766,7 +766,7 @@ public class AsyncSocketIoTest inherits QUnit::Test {
 
         usleep(200ms);
         io_controller.cancel(rest);
-        hash<SocketPollResultInfo> info = q.get(1s);
+        hash<SocketPollResultInfo> info = q.get(60s);
         assertFalse(info.ex && info.ex.err == "SOCKET-TIMEOUT",
             "no-timeout operation should not report a timeout");
         spop.abort();

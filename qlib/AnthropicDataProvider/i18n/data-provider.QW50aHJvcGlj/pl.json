@@ -3232,8 +3232,8 @@
           "message": "Zaktualizuj istniejącą umiejętność (Beta)"
         },
         "app.QW50aHJvcGlj.action.dXBkYXRlLXNraWxs.desc": {
-          "source": "Update an existing custom skill. Requires the Skills API beta.",
-          "message": "Zaktualizuj istniejącą umiejętność niestandardową. Wymaga wersji beta interfejsu Skills API."
+          "source": "Publish a new version of a custom skill and return that version. The display title is used in the generated SKILL.md and does not rename the skill. Requires the Skills API beta.",
+          "message": "Opublikuj nową wersję niestandardowej umiejętności i zwróć tę wersję. Wyświetlany tytuł jest używany w generowanym pliku SKILL.md i nie zmienia nazwy umiejętności. Wymaga wersji beta Skills API."
         },
         "app.QW50aHJvcGlj.action.dXBkYXRlLXNraWxs.option.c2tpbGxfaWQ.display_name": {
           "source": "Skill ID",

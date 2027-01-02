@@ -1,5 +1,10 @@
 #!/usr/bin/env qore
 # -*- mode: qore; indent-tabs-mode: nil -*-
+
+# Expose files from a directory through a REST service.
+# Run   qore examples/restserver.qr --bind=127.0.0.1:8080 --dir=DIR
+# Needs HttpServer, RestHandler and a disposable directory intended for the example.
+
 #! @file restserver.qr example REST server that manages the files of a directory, using the RestHandler module
 
 /*  restserver.qr

@@ -33,12 +33,16 @@
 #include <new>
 
 //! Sizes a matrix for the given number of rows and columns of input data
-/** The rows of the data can be the same list or hash, so the size of the matrix is not bounded by the memory that
-    the data holds.
+/** The rows of the data can be the same list or hash, or hashes without most of the fields, so the size of the matrix
+    is not bounded by the memory that the data holds.
 
-    @return 0 if OK, -1 if an \c ML-DATA-ERROR exception was raised
+    @return 0 if OK, -1 if an \c ML-DATA-ERROR or a \c SANDBOX-MEMORY-LIMIT exception was raised
 */
-static int mlAllocMatrix(MatrixXd& matrix, size_t n_rows, size_t n_cols, ExceptionSink* xsink) {
+int mlAllocMatrix(MatrixXd& matrix, size_t n_rows, size_t n_cols, ExceptionSink* xsink) {
+    // the matrix, and the two copies that a model makes of it at most
+    if (mlCheckMemory(mlMatrixBytes(n_rows, n_cols, 3), "the matrix of the data", xsink)) {
+        return -1;
+    }
     try {
         matrix.resize(static_cast<Eigen::Index>(n_rows), static_cast<Eigen::Index>(n_cols));
     } catch (const std::bad_alloc&) {
@@ -47,6 +51,28 @@ static int mlAllocMatrix(MatrixXd& matrix, size_t n_rows, size_t n_cols, Excepti
         return -1;
     }
     return 0;
+}
+
+QoreListNode* mlMatrixToList(const MatrixXd& matrix, const char* what, ExceptionSink* xsink) {
+    if (mlCheckMemory(mlBytes(mlBytes(matrix.rows(), matrix.cols()), sizeof(QoreValue)), what, xsink)) {
+        return nullptr;
+    }
+    ReferenceHolder<QoreListNode> rv(new QoreListNode(autoTypeInfo), xsink);
+    for (Eigen::Index i = 0; i < matrix.rows(); ++i) {
+        if (i && !(i % 100) && qore_check_cancel(xsink, what)) {
+            return nullptr;
+        }
+        ReferenceHolder<QoreListNode> row(new QoreListNode(autoTypeInfo), xsink);
+        for (Eigen::Index j = 0; j < matrix.cols(); ++j) {
+            if (row->push(matrix(i, j), xsink)) {
+                return nullptr;
+            }
+        }
+        if (rv->push(row.release(), xsink)) {
+            return nullptr;
+        }
+    }
+    return rv.release();
 }
 
 #ifdef DEBUG
@@ -315,7 +341,10 @@ int QoreMLModel::getRecordMatrix(const StateLock& lk, const QoreListNode* data, 
 
     size_t n_rows = data->size();
     size_t n_cols = field_names.size();
-    MatrixXd new_X(n_rows, n_cols);
+    MatrixXd new_X;
+    if (mlAllocMatrix(new_X, n_rows, n_cols, xsink)) {
+        return -1;
+    }
     VectorXd new_y(n_rows);
     for (size_t i = 0; i < n_rows; ++i) {
         QoreValue row_val = data->retrieveEntry(i);

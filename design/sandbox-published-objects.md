@@ -396,10 +396,10 @@ hand-written and event actions of its module) with one publication walk for the 
   initialization the admission check (`checkRegistrationAdmission(..., publication=True)`) makes that check; in a
   deferred initialization that trusted code registered (`Priv::_trusted_deferred_init`) or in an already-checked
   registration the admission check returns at once, and `registerActions()` makes it itself. It must:
-  `prepareAction()` calls `get_output_type` and `get_dynamic_options` at once for code that a sandbox governs (and
-  `get_output_type` when there is no catalog worker), and a deferred initialization can run a value that a governed
-  Program passed to library code; the check refuses a closure that runs the code of a sandboxed Program before it is
-  called (the qore#7745 rule).
+  `prepareAction()` calls `get_options`, `get_output_type` and `get_dynamic_options` at once for code that a sandbox
+  governs (and the first two when there is no catalog worker), and a deferred initialization can run a value
+  that a governed Program passed to library code; the check refuses a closure that runs the code of a sandboxed Program
+  before it is called (the qore#7745 rule).
 - a duplicated action of the list is refused (`ACTION-ERROR`) before anything is registered.
 - the list is registered all or nothing, also when it spans several apps, in three steps: (1) under the catalog lock,
   the destination checks of every app (the app exists, an action class is allowed, no conflict with a registered
@@ -451,11 +451,11 @@ middle of the outer change.  No code of a caller runs there, except the debug bu
 - `recordActionRegistration()`: the pending registration of the action; `clearSuccessfulInitializationState()`: the
   retained failure; `replaceAction()`: the replaced action, its scheme list and resolved callback (so
   `registerAction()` and `registerActions()` both);
-- `reportInitializationFailure()` and `recordOutputTypeFailure()`: the failure that a new one replaces;
+- `reportInitializationFailure()` and `recordDeferredFailure()`: the failure that a new one replaces;
 - `registerApp()`: the pending registration of the app and the generic API call action that an opt-out removes;
 - `deregisterDynamicApp()`, `deregisterFailedApp()` and `deregisterAppIntern()`: everything of the app that holds such values (its pending
   registrations, deferred initializations, actions, failures, resolved callbacks, scheme list);
-- `publishDynamicOptions()` (for `checkAppActionOptions()`) and `publishOutputType()`: the action that the resolved
+- `publishDynamicOptions()` (for `checkAppActionOptions()`) and `publishDeferredValue()`: the action that the resolved
   one replaces, a callback resolved before and the scheme list (`replaceSchemeAction()`).
 
 Two other locks follow the same rule with a local declared before the lock (a local is released after the ones
@@ -514,10 +514,10 @@ results of each app in one walk:
   is stopped or busy keeps its stored output types and commits.
 - only the values of an action that still has the callback (not resolved, removed or replaced while it ran) go into
   the app's batch: its output type and its deferred values, which the output type need not reach. An app with one
-  output type and no deferred value is published by `publishOutputType()` alone.
+  output type and no deferred value is published by `publishDeferredValue()` alone.
 - the commits of the included actions run after the batch was published, outside the catalog lock (the commit takes
   the schema's build lock, which its group already holds). An action that the batch did not include commits nothing,
-  and its output type is published by `publishOutputType()`.
+  and its output type is published by `publishDeferredValue()`.
 - a refused batch (`DATA-PROVIDER-REGISTRATION-DENIED`) falls back to one publication per output type, so that only
   the refused actions record failures; nothing deferred is committed, and the shared objects stay pending. A stopped
   walk (`TransientFailures`: interrupt, cancellation, limit) and `SANDBOX-REGISTRATION-BUSY` are raised: the actions

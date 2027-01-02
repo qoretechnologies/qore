@@ -260,6 +260,8 @@ w.writeInterchangeHeader(<EdifactInterchangeInfo>{
         }
 
         #! Writes an interchange trailer (UNZ segment)
+        /** @throw EDIFACT-WRITE-ERROR no interchange header has been written
+        */
         writeInterchangeTrailer() {
             if (!m_interchange_started) {
                 throw "EDIFACT-WRITE-ERROR", "cannot write interchange trailer without interchange header";
@@ -286,6 +288,7 @@ w.writeMessageHeader(<EdifactMessageInfo>{
     "message_release": "96A",
 });
             @endcode
+            @throw EDIFACT-WRITE-ERROR no interchange header has been written
         */
         writeMessageHeader(hash<EdifactMessageInfo> info) {
             @assert(info.message_reference.val(), "message_reference is required");
@@ -317,6 +320,8 @@ w.writeMessageHeader(<EdifactMessageInfo>{
         }
 
         #! Writes a message trailer (UNT segment)
+        /** @throw EDIFACT-WRITE-ERROR no message header has been written
+        */
         writeMessageTrailer() {
             if (!m_message_started) {
                 throw "EDIFACT-WRITE-ERROR", "cannot write message trailer without message header";

@@ -1337,25 +1337,27 @@ set_signal_handler(SIGTERM, sub () { ProviderIndex::cancelWorkers(); });
             if (ex.err != "ACTION-OUTPUT-TYPE-ERROR") {
                 rethrow;
             }
-            # the actions whose output types resolved are published; the others are reported below
+            # the actions whose options and output types resolved are published; the others are reported below
             actions = DataProviderActionCatalog::getActionsNoInit(app);
         }
         foreach hash<DataProviderActionInfo> action in (actions) {
             try {
-                if (action.get_output_type) {
+                if (action.get_output_type || action.get_options) {
                     # Output types are not stored in the index, but an unresolved schema must not silently
-                    # qualify as complete metadata.  The catalog retains the failure of a callback, which the
-                    # warm-up attempted again, and the sealed discovery reports it for this action.
+                    # qualify as complete metadata, nor an action whose options are not known as one without options.
+                    # The catalog retains the failure of a callback, which the warm-up attempted again, and the sealed
+                    # discovery reports it for this action.
                     if ((map 1, DataProviderActionCatalog::getInitializationFailures((app,)),
                             $1.action == action.action)) {
                         continue;
                     }
-                    throw "DATA-PROVIDER-OUTPUT-TYPE-UNAVAILABLE", sprintf("no output type for %s/%s", app,
-                        action.action);
+                    throw "DATA-PROVIDER-OUTPUT-TYPE-UNAVAILABLE", sprintf("no %s for %s/%s",
+                        action.get_options ? "options" : "output type", app, action.action);
                 }
                 # the paths of the option type descriptions already known to be plain data
                 hash<string, bool> plain = {};
-                hash<auto> entry = (action - ("get_dynamic_options", "get_output_type", "output_type")) + {
+                hash<auto> entry = (action - ("get_dynamic_options", "get_options", "get_output_type",
+                    "output_type")) + {
                     "options": getSerializableActionOptions(action, types, \plain),
                     "data_provider_info": getSerializableDataProviderInfo(action.data_provider_info),
                 };

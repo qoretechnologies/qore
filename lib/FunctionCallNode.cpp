@@ -46,6 +46,7 @@
 #include "qore/intern/QoreMiscMembersOps.h"
 #include "qore/intern/QoreAllocFailure.h"
 #include "qore/intern/QoreForkHandlers.h"
+#include "qore/intern/typed_hash_decl_private.h"
 
 #include <string>
 #include <vector>
@@ -1186,6 +1187,16 @@ int FunctionCallBase::parseFindCallVariant(const QoreProgramLocation* loc, QoreP
         // function is not initialized for it, as it would be while the members of the enum are initialized
         if (parse_context.enum_ctx) {
             return -1;
+        }
+    }
+
+    // the arguments of a call of builtin code are converted to the types of its parameters, which can be made of the
+    // type arguments of the receiver or of the call (qore#9207); an inferred type argument is made from the types
+    // of the arguments and accepts each of them as it is, so that nothing is converted to a hashdecl
+    if (parse_context.user_code && parse_context.user_code->empty()) {
+        typed_hash_decl_private::parseRecordReceiverUserCode(receiver_type_info, parse_context);
+        for (const QoreTypeInfo* type_arg : explicit_type_args) {
+            typed_hash_decl_private::parseRecordUserCode(type_arg, parse_context);
         }
     }
 
@@ -2514,6 +2525,15 @@ int FunctionCallNode::parseInitFinalizedCall(QoreValue& val, QoreParseContext& p
     // parameters differently (see FunctionCallNode::evalImpl())
     allow_runtime_arg_names = true;
     int err = parseArgs(parse_context, func, fe->getNamespace());
+    if (!err && func && variant && !variant->getUserVariantBase() && !strcmp(func->getName(), "call_async")) {
+        if (parse_args && parse_args->size() >= 1) {
+            qore_program_private::recordCallableThreadStart(parse_context.pgm, parse_args->get(0),
+                parse_args->size() - 1, loc, "call_async");
+        } else if (args && args->size() >= 1) {
+            qore_program_private::recordCallableThreadStart(parse_context.pgm, args->retrieveEntry(0),
+                args->size() - 1, loc, "call_async");
+        }
+    }
     if (runtime_arg_names) {
         // the call is replaced with one of the class of named calls resolved at run time; this node is released
         assert(val.getInternalNode() == this);

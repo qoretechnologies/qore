@@ -379,7 +379,7 @@ qclass GetOpt [arg=GetOpt* g; flags=noQoreValues];
 
     @par Example:
     @code{.py}
-const ProgramPptions = (
+const ProgramOptions = (
      "url"  : "u,url=s",
      "xml"  : "x,xml",
      "lxml" : "X,literal-xml",

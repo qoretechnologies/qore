@@ -76,10 +76,12 @@ public class GeminiFileSearchStoreDeleteDataProvider inherits GeminiDataProvider
         } else {
             throw "DELETE-FILE-SEARCH-STORE-ERROR", "missing 'fileSearchStore' option";
         }
-        if (name !~ /^fileSearchStores\//) {
-            name = "fileSearchStores/" + name;
+        name = "fileSearchStores/" + geminiResourceId("fileSearchStores", name);
+        string path = name;
+        if (exists req.force) {
+            path += req.force ? "?force=true" : "?force=false";
         }
-        doRestCommand("DELETE", name);
+        doRestCommand("DELETE", path);
         return {"deleted": True, "name": name};
     }
 

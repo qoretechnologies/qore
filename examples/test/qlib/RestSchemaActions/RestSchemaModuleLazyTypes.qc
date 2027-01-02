@@ -4,10 +4,10 @@
 
 #! The cases of the RestSchemaModuleLazyTypes-<n>.qtest tests: each runs one part of them, so that each takes a short
 #! time, and together they run every case (see addPartCase())
-/** Verifies that every provider module building REST-schema actions builds its output types on first use, and that
-    they are the types built at load.  Each module is loaded twice, in separate processes: once with
+/** Verifies that every provider module building REST-schema actions builds its options and output types on first use,
+    and that they are the types built at load.  Each module is loaded twice, in separate processes: once with
     @ref RestSchemaActions::RestSchemaActionSet::setEagerResponseTypes() "RestSchemaActionSet::setEagerResponseTypes()"
-    forcing every output type to be built at construction, and once as shipped.  Every action's output type,
+    forcing every type to be built at construction, and once as shipped.  Every action's output type,
     options and other metadata must be identical.
 
     Part n compares the modules whose index in the sorted list of modules is n - 1 modulo Parts; part 1 also checks
@@ -25,6 +25,9 @@ class RestSchemaModuleLazyTypesBase inherits QUnit::Test {
 
         #! the part of the cases that this test runs (see addPartCase())
         int part;
+
+        #! The modules that change the options of their actions before they register them, so that they build them then
+        const OwnOptionModules = ("GoogleDocumentAiDataProvider", "TogetherDataProvider");
     }
 
     constructor(string name, int part) : Test(name, "1.0") {
@@ -54,7 +57,7 @@ class RestSchemaModuleLazyTypesBase inherits QUnit::Test {
     }
 
     #! Returns the modules in the source tree that build REST-schema action sets or register their actions
-    /** @return module name -> whether the module builds an action set without opting in to lazy response types
+    /** @return module name -> whether the module builds an action set without opting in to lazy types
     */
     private hash<string, bool> getModules() {
         hash<string, bool> rv = {};
@@ -75,7 +78,8 @@ class RestSchemaModuleLazyTypesBase inherits QUnit::Test {
                 builds = builds || RestSchemaModuleLazyTypesBase::constructsSet(src);
                 # a module registering the actions of a set another module builds
                 registers = registers || src.find(".getActionInfoList(") >= 0;
-                lazy = lazy || src.find("LazyResponseTypes") >= 0 || src.find("lazy_response_types") >= 0;
+                lazy = lazy || src.find("RestSchemaActionSet::LazyTypes") >= 0
+                    || (inlist(name, OwnOptionModules) && src.find("RestSchemaActionSet::LazyResponseTypes") >= 0);
             }
             if (builds || registers) {
                 rv{name} = builds && !lazy;
@@ -119,7 +123,7 @@ class RestSchemaModuleLazyTypesBase inherits QUnit::Test {
         hash<string, bool> modules = getModules();
         assertGt(20, modules.size(), "the REST-schema modules are found");
         assertEq((), (map $1.key, modules.pairIterator(), $1.value) ?? (),
-            "every module building a REST-schema action set opts in to lazy response types");
+            "every module building a REST-schema action set opts in to lazy types");
     }
 
     #! Compares the lazy and eager types of the modules of the given part
@@ -133,6 +137,7 @@ class RestSchemaModuleLazyTypesBase inherits QUnit::Test {
         assertEq(keys eager.apps, keys lazy.apps, "the same applications are registered");
         assertGt(0, eager.apps.size(), sprintf("part %d registers applications", n));
         hash<string, int> lazy_actions = {};
+        hash<string, int> lazy_options = {};
         # every difference, so that a failure names all of them: app -> action -> part
         hash<string, hash<string, list<string>>> differences = {};
         list<string> errors = ();
@@ -164,15 +169,24 @@ class RestSchemaModuleLazyTypesBase inherits QUnit::Test {
                 if (a.value.registered_lazy && !e.actions{a.key}.registered_lazy) {
                     ++lazy_actions{e.module};
                 }
+                if (a.value.registered_lazy_options && !e.actions{a.key}.registered_lazy_options) {
+                    ++lazy_options{e.module};
+                }
+                if (a.value.registered_both || a.value.unresolved) {
+                    differences{app}{a.key} += "not resolved, or not marked as such";
+                }
             }
         }
-        assertEq((), errors, "every output type is built");
+        assertEq((), errors, "every type is built");
         assertEq({}, differences, "the lazy actions equal the eager ones");
         # a module registering applications registers output types built on first use; a module that builds sets
         # for another one to register is covered by that one
         foreach string mod in (sort(keys (map {$1.module: True}, eager.apps.iterator()))) {
             if (inlist(mod, names)) {
                 assertGt(0, lazy_actions{mod} ?? 0, mod + " registers output types built on first use");
+                if (!inlist(mod, OwnOptionModules)) {
+                    assertGt(0, lazy_options{mod} ?? 0, mod + " registers options built on first use");
+                }
             }
         }
     }

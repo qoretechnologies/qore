@@ -28,6 +28,20 @@ module authors in `doxygen/lang/228_interruptible_io_module_guide.dox.tmpl` (`in
   and without a sandbox.  `QORE_PIN_RESOLVE_LEAF_LINK` follows a link at the path once, at the pin, as core File does
   for an open that follows links: the directory of the file at the end of the chain (which need not exist) is pinned
   and checked.
+- `QORE_PIN_TREE` checks the path pinned with `QSEC_PIN_TREE`, as core does for a rename and a new link.  The first
+  check by name leaves the flag out, as it follows a link at the path, which has nothing below it itself.
+- `QORE_PIN_ENTRY` leaves out the first check by name, so that a link to a place that is not allowed can be replaced
+  or removed: the decision is the check of the canonical path of the entry in the directory pinned, which fails closed
+  like the other one.  `qore_pinned_path_open()`, and `qore_pinned_path_access()` for more than `F_OK`, refuse the
+  entry of such a pin, also by its name, so that it is used only to make, replace, rename or remove an entry.  It
+  cannot be combined with `QORE_PIN_RESOLVE_LEAF_LINK` (`EINVAL`). An error of the system tells what is at a path, so
+  it is returned only if the policy allows the place where it was met: `canonicalize()` gives that place
+  (`QoreCanonFailure::place`) for an error while the directory is resolved, and the canonical path is asked for if the
+  directory cannot be opened.  The error is the one that the walk along the path met itself.  If it is not one of the
+  path (no descriptor is left), or the walk meets none while the system gave one (a link was changed), the place is
+  unknown and the access is denied, with one text for all such cases.  A path that goes through a place that is not
+  allowed and back with `..` is judged by where it ends if it can be resolved, as in every check.
+  On Windows, where the check by name is the only one, it is made with the flag, too.
 - The access pinned must not be 0 (`EINVAL`).
 - A path that reaches a descriptor whose file has no path (a procfs descriptor link of a pipe or socket, as
   `/dev/stdout` can; a descriptor alias such as macOS `/dev/fd/N`) cannot be pinned.  Without a policy,
@@ -38,6 +52,9 @@ module authors in `doxygen/lang/228_interruptible_io_module_guide.dox.tmpl` (`in
   a path, such as `/dev/stdout` of a process whose output is a pipe), so the rule for links does not depend on the
   file at the end of one; a module that replaces an open by name passes the flag.  With a policy the path is
   denied.
+- On macOS, the policy judges an entry of the pinned directory by its stored name (`q_policy_entry_name()`).  If that
+  name cannot be found out (several links of the file in the directory and a name that matches none of them, or
+  several links and a directory that cannot be read), the access is refused; without a policy, the name given is used.
 - The handle (`struct QorePinnedPath`) holds the pinned directory, the canonical directory, the access pinned, a
   reference to the policy manager and the generation of the work that pinned it (`runtime_get_thread_generation()`:
   unique in the process for a thread and for each work item of other code that a pooled thread runs, as Qore thread
@@ -58,6 +75,12 @@ module authors in `doxygen/lang/228_interruptible_io_module_guide.dox.tmpl` (`in
   are added.  A link met by an
   operation (`ELOOP`, `EMLINK` on FreeBSD) is a denial: "the path changed while it was checked" for the file of the
   path if it was not a link at the pin.  A FIFO or a device is not refused; the access check does not open the file.
+- A rename moves everything below a directory to other paths, and the rules of a policy are compared with paths.  The
+  checks of a rename therefore carry the internal flag `QSEC_PIN_TREE`: a path above a denied one is refused like an
+  access that is not allowed (`QoreFilesystemRules::checkRules()`), for the source and the target, by each policy in
+  force.  `symlink()` checks the path of the link in the same way.  The first check of `rename()` resolves a link at
+  the end of a path, so it leaves the flag out for a link; the check of the pinned entry has it.  For the file of the
+  path of a pin of the module API (name `nullptr`), the answer is taken at the pin (`move_denied`).
 - A rename to a name that no file had at the check uses the call that does not replace a file
   (`q_renameat_no_replace()` from `lib/ql_file.qpp`); if a file got the name since, its deletion is checked before it
   is replaced; without such a call the rename replaces it.

@@ -81,6 +81,8 @@ public class QoreHistogramProcessor inherits AbstractAnalyticsProcessor {
     }
 
     #! Creates the object with the given options
+    /** @throw CONSTRUCTOR-ERROR the bin count is not positive or the bin method is neither uniform nor quantile
+    */
     constructor(hash<auto> options) {
         if (exists options.n_bins) {
             int b = options.n_bins.toInt();

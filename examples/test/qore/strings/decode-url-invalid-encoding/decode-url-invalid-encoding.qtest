@@ -45,6 +45,8 @@ class DecodeUrlInvalidEncodingTest inherits QUnit::Test {
         assertThrows("URL-ENCODING-ERROR", \decode_uri_request(), ("/a?x=%C0%AF",));
         assertThrows("URL-ENCODING-ERROR", \decode_uri_request(), ("/a%80?x=1",));
         assertEq("/a b?x=é y", decode_uri_request("/a%20b?x=%C3%A9+y"));
+        # "+" is a space only in the query, which ends at the first "#" that is not encoded
+        assertEq("/a#b?c#d e#f+g", decode_uri_request("/a%23b?c%23d+e#f+g"));
     }
 
     validStrings() {

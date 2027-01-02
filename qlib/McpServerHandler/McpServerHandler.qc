@@ -3085,6 +3085,9 @@ hash<ExceptionInfo> formatToolError(hash<ExceptionInfo> ex) {
         try {
             rv = info.needs_map ? info.tool(params.arguments."data") : info.tool(params.arguments);
         } catch (hash<ExceptionInfo> ex) {
+            if (ex.err == InputRequiredException) {
+                rethrow;
+            }
             # put any response body data in the exception description, which formatToolError() gets, as the client
             # gets for the body: a structured body masked and bounded, the text of a body by its size only, as an
             # upstream body can hold credentials (qore#9390)
@@ -4442,45 +4445,47 @@ hash<ExceptionInfo> formatToolError(hash<ExceptionInfo> ex) {
         @param error optional error (for failure)
     */
     private setTaskResult(string sessionId, string taskId, *hash<auto> result, *hash<auto> error) {
-        *hash<McpTaskInfo> task = getTaskInfo(sessionId, taskId);
-        if (!task) {
-            throw "MCP-TASK-ERROR", sprintf("Task %y not found in session %s", taskId,
-                McpServerHandler::getSessionLogId(sessionId));
-        }
-
-        {
-            task.lck.lock();
-            on_exit task.lck.unlock();
-
-            {
-                AutoWriteLock al(rwl);
-                if (!smap{sessionId}.tasks{taskId}) {
-                    throw "MCP-TASK-ERROR", sprintf("Task %y not found in session %s", taskId,
-                        McpServerHandler::getSessionLogId(sessionId));
-                }
-                task = smap{sessionId}.tasks{taskId};
-
-                if (task.status == McpTaskStatus::Cancelled
-                        || task.cancelled) {
-                    task.status = McpTaskStatus::Cancelled;
-                    task.cancelled = True;
-                } else if (error) {
-                    task.status = McpTaskStatus::Failed;
-                    task.error = error;
-                } else {
-                    task.status = McpTaskStatus::Completed;
-                    task.result = result;
-                }
-                task.lastUpdatedAt = now_us();
-                smap{sessionId}.tasks{taskId} = task;
+        defer_thread_cancel(sub () {
+            *hash<McpTaskInfo> task = getTaskInfo(sessionId, taskId);
+            if (!task) {
+                throw "MCP-TASK-ERROR", sprintf("Task %y not found in session %s", taskId,
+                    McpServerHandler::getSessionLogId(sessionId));
             }
 
-            # Signal waiters while holding the condition lock so tasks/result
-            # cannot miss completion between checking status and waiting.
-            task.cond.broadcast();
-        }
+            {
+                task.lck.lock();
+                on_exit task.lck.unlock();
 
-        sendTaskStatusNotification(sessionId, taskId);
+                {
+                    AutoWriteLock al(rwl);
+                    if (!smap{sessionId}.tasks{taskId}) {
+                        throw "MCP-TASK-ERROR", sprintf("Task %y not found in session %s", taskId,
+                            McpServerHandler::getSessionLogId(sessionId));
+                    }
+                    task = smap{sessionId}.tasks{taskId};
+
+                    if (task.status == McpTaskStatus::Cancelled
+                            || task.cancelled) {
+                        task.status = McpTaskStatus::Cancelled;
+                        task.cancelled = True;
+                    } else if (error) {
+                        task.status = McpTaskStatus::Failed;
+                        task.error = error;
+                    } else {
+                        task.status = McpTaskStatus::Completed;
+                        task.result = result;
+                    }
+                    task.lastUpdatedAt = now_us();
+                    smap{sessionId}.tasks{taskId} = task;
+                }
+
+                # Signal waiters while holding the condition lock so tasks/result
+                # cannot miss completion between checking status and waiting.
+                task.cond.broadcast();
+            }
+
+            sendTaskStatusNotification(sessionId, taskId);
+        });
     }
 
     #! Stores a background task's result, tolerating a session/task removed mid-execution
@@ -4500,13 +4505,20 @@ hash<ExceptionInfo> formatToolError(hash<ExceptionInfo> ex) {
         try {
             setTaskResult(sessionId, taskId, result, error_info);
         } catch (hash<ExceptionInfo> ex) {
-            if (!getTaskInfo(sessionId, taskId)) {
-                info("Task %y (session %s) was removed before its result could be stored "
-                    "(session torn down during execution); discarding result", taskId,
-                    McpServerHandler::getSessionLogId(sessionId));
-            } else {
-                error("Failed to store result for task %y (session %s): %s", taskId,
-                    McpServerHandler::getSessionLogId(sessionId), http_get_masked_exception_string(ex));
+            bool exists_task = defer_thread_cancel(bool sub () {
+                return exists getTaskInfo(sessionId, taskId);
+            });
+            try {
+                if (!exists_task) {
+                    info("Task %y (session %s) was removed before its result could be stored "
+                        "(session torn down during execution); discarding result", taskId,
+                        McpServerHandler::getSessionLogId(sessionId));
+                } else {
+                    error("Failed to store result for task %y (session %s): %s", taskId,
+                        McpServerHandler::getSessionLogId(sessionId), http_get_masked_exception_string(ex));
+                }
+            } catch () {
+                # ignore logging failure in a cancelled thread
             }
         }
     }
@@ -5520,6 +5532,9 @@ hash<ExceptionInfo> formatToolError(hash<ExceptionInfo> ex) {
 
         @par Example:
         @code{.py}
+%requires McpServerHandler
+%requires QoreLlmUtils
+
 hash<auto> sub myTool(*hash<auto> args) {
     QoreLlmUtils::LlmCancellation token();
     *int id = McpServerHandler::addCallCancelHandler(sub (string reason) { token.cancel(reason); });
@@ -5695,7 +5710,9 @@ hash<auto> sub myTool(*hash<auto> args) {
     }
 
     #! Tracks a request in a session as in progress for cancellation, if it has a session and an ID
-    /** @return the request ID to give endActiveRequest(), or NOTHING when the request is not tracked
+    /** @param cx the request context containing the session and JSON-RPC ID
+
+        @return the request ID to give endActiveRequest(), or NOTHING when the request is not tracked
     */
     private:internal *string beginActiveRequest(hash<auto> cx) {
         *string rid = getRequestIdString(cx.jsonid);
@@ -6416,15 +6433,25 @@ hash<auto> sub myTool(*hash<auto> args) {
             }
             # an error of the tool is as formatToolError() gives it (see makeToolCall()); the client gets it with
             # tasks/get masked and bounded; the original, with its location, is in the server log, logged once
-            # (qore#9312, qore#9390)
-            if (!clientErrorLogged(scope, ex)) {
-                logClientError("tasks/get", info.name, ex);
-            }
-            hash<auto> ce = McpServerHandler::getSafeClientError(ex);
+            # (qore#9312, qore#9390). Record the terminal state before logging so a logger appender lock in a
+            # cancelled thread cannot prevent the task from leaving the "working" state (Refs #10170).
+            hash<auto> ce = defer_thread_cancel(hash<auto> sub () {
+                return McpServerHandler::getSafeClientError(ex);
+            });
             setModernTaskResult(taskId, McpTaskStatus::Failed, NOTHING, {
                 "code": JRE_InternalError,
                 "message": sprintf("%s: %s", ce.err, ce.desc),
             });
+            if (!clientErrorLogged(scope, ex)) {
+                try {
+                    logClientError("tasks/get", info.name, ex);
+                } catch () {
+                    # ignore logging failure in a cancelled thread
+                }
+            }
+            if (ex.err == "THREAD-CANCELLED") {
+                rethrow;
+            }
         }
     }
 
@@ -6456,37 +6483,43 @@ hash<auto> sub myTool(*hash<auto> args) {
     #! Records a modern task's terminal state
     private setModernTaskResult(string taskId, string status, *hash<auto> result,
             *hash<auto> error_info) {
-        {
+        bool updated = defer_thread_cancel(bool sub () {
             AutoWriteLock al(rwl);
             if (!mtasks{taskId}) {
-                return;
+                return False;
             }
             # a cancelled task keeps its terminal cancelled state even if the tool returns
             if (mtasks{taskId}.status == McpTaskStatus::Cancelled) {
-                return;
+                return False;
             }
             mtasks{taskId}.status = status;
             mtasks{taskId}.result = result;
             mtasks{taskId}.error = error_info;
             mtasks{taskId}.lastUpdatedAt = now_us();
             remove mtasks{taskId}.inputRequests;
+            return True;
+        });
+        if (updated) {
+            notifyTaskStatus(taskId);
         }
-        notifyTaskStatus(taskId);
     }
 
     #! Moves a modern task to \c input_required and records what it is waiting for
     private setModernTaskInputRequired(string taskId, *hash<auto> info) {
-        {
+        bool updated = defer_thread_cancel(bool sub () {
             AutoWriteLock al(rwl);
             if (!mtasks{taskId} || mtasks{taskId}.status == McpTaskStatus::Cancelled) {
-                return;
+                return False;
             }
             mtasks{taskId}.status = McpTaskStatus::InputRequired;
             mtasks{taskId}.inputRequests = info.inputRequests;
             mtasks{taskId}.requestState = info.state;
             mtasks{taskId}.lastUpdatedAt = now_us();
+            return True;
+        });
+        if (updated) {
+            notifyTaskStatus(taskId);
         }
-        notifyTaskStatus(taskId);
     }
 
     #! Delivers a task status notification to the subscribed modern streams of the owner of the task
@@ -6494,27 +6527,35 @@ hash<auto> sub myTool(*hash<auto> args) {
         @ref isTaskOwner()): the notification carries the result of the task.
     */
     private notifyTaskStatus(string taskId) {
-        *hash<McpTaskInfo> task = getModernTask(taskId);
-        if (!task) {
-            return;
-        }
-        hash<auto> params = getModernTaskResponse(task);
-        list<McpSubscriptionStream> streams;
-        {
-            McpHandlerReadLockHelper al(rwl);
-            streams = map $1, submap.iterator();
-        }
-        foreach McpSubscriptionStream stream in (streams) {
-            if (!stream.wants("tasksStatus") || !callerOwnsTask(stream.getSubscriberContext(), task)) {
-                continue;
+        # Reading the task/subscription maps and queuing SSE notifications via stream.notify() (which only
+        # enqueues to the async SSE stream without socket I/O or waiting) must succeed in a cancelled thread
+        # so subscribed clients still receive the terminal status notification (Refs #10170).
+        defer_thread_cancel(sub () {
+            *hash<McpTaskInfo> task = getModernTask(taskId);
+            if (!task) {
+                return;
             }
-            try {
-                stream.notify("tasksStatus", params);
-            } catch (hash<ExceptionInfo> ex) {
-                error("error delivering %y to subscription %y: %s", "tasksStatus",
-                    stream.getSubscriptionId(), http_get_masked_exception_string(ex));
+            hash<auto> params = getModernTaskResponse(task);
+            list<McpSubscriptionStream> streams;
+            {
+                McpHandlerReadLockHelper al(rwl);
+                streams = map $1, submap.iterator();
             }
-        }
+            foreach McpSubscriptionStream stream in (streams) {
+                if (!stream.wants("tasksStatus") || !callerOwnsTask(stream.getSubscriberContext(), task)) {
+                    continue;
+                }
+                try {
+                    stream.notify("tasksStatus", params);
+                } catch (hash<ExceptionInfo> ex) {
+                    try {
+                        error("error delivering %y to subscription %y: %s", "tasksStatus",
+                            stream.getSubscriptionId(), http_get_masked_exception_string(ex));
+                    } catch () {
+                    }
+                }
+            }
+        });
     }
 
     #! Returns the \c CreateTaskResult for a modern task
@@ -6904,11 +6945,22 @@ hash<auto> sub myTool(*hash<auto> args) {
         } catch (hash<ExceptionInfo> ex) {
             # an error of the tool is as formatToolError() gives it (see makeToolCall()); the client gets it with
             # tasks/result masked and bounded; the original, with its location, is in the server log, logged once
-            # (qore#9312, qore#9390)
+            # (qore#9312, qore#9390). Record the terminal state before logging so a logger appender lock in a
+            # cancelled thread cannot prevent the task from leaving the "working" state (Refs #10170).
+            hash<auto> ce = defer_thread_cancel(hash<auto> sub () {
+                return McpServerHandler::getSafeClientError(ex);
+            });
+            reportTaskResult(sessionId, taskId, NOTHING, ce);
             if (!clientErrorLogged(scope, ex)) {
-                logClientError("tasks/result", info.name, ex);
+                try {
+                    logClientError("tasks/result", info.name, ex);
+                } catch () {
+                    # ignore logging failure in a cancelled thread
+                }
             }
-            reportTaskResult(sessionId, taskId, NOTHING, McpServerHandler::getSafeClientError(ex));
+            if (ex.err == "THREAD-CANCELLED") {
+                rethrow;
+            }
         }
     }
 

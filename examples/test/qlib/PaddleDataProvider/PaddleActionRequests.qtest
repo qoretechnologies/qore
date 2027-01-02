@@ -1,0 +1,444 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# test-platform: macos - connections to a loopback test server
+# Copyright 2026 Qore Technologies, s.r.o.
+
+%modern
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires ../../TestConnectionCount.qm
+%requires QUnit
+%requires DataProvider
+%requires Logger
+%requires HttpServerUtil
+%requires HttpServer
+%requires json
+%requires PaddleDataProvider
+%requires PaddleRestClient
+%requires yaml
+%exec-class PaddleActionRequests
+
+#! Answer only requests sent to this test's listener.
+class PaddleRecorder inherits AbstractHttpRequestHandler {
+    public {
+        list<hash<auto>> calls = ();
+        hash<auto> reply;
+        int status;
+        bool reject;
+    }
+
+    hash<HttpResponseInfo> handleRequest(hash<auto> cx, hash<auto> hdr, *data body) {
+        if (TestConnectionCount::foreignTcpRequest(cx)) {
+            return <HttpResponseInfo>{"code": 404};
+        }
+        hash<auto> uri = parse_uri_query(hdr.path);
+        push calls, {"method": hdr.method, "path": uri.method, "query": uri.params ?? {},
+            "body": body ? parse_json(body.toString()) : NOTHING};
+        return <HttpResponseInfo>{
+            "code": reject ? 400 : status,
+            "hdr": {"Content-Type": MimeTypeJson},
+            "body": make_json(reject ? {"error": {"type": "request_error",
+                "code": "bad_request", "detail": "invalid sample"}} : reply),
+        };
+    }
+}
+
+public class PaddleActionRequests inherits QUnit::Test {
+    constructor() : Test("PaddleActionRequests", "1.0", \ARGV) {
+        HttpServer server(<HttpServerOptionInfo>{"logger": new Logger("server", LoggerLevel::getLevelError())});
+        on_exit server.stop();
+        int port = server.addListener(<HttpListenerOptionInfo>{"node": "127.0.0.1", "service": 0}).port;
+        PaddleRecorder handler();
+        server.setDefaultHandler("paddle", handler);
+        PaddleDataProvider::PaddleDataProvider root(new PaddleRestClientIo({
+            "url": "http://127.0.0.1:" + port, "token": "made-up",
+        }));
+        foreach hash<auto> item in (cases()) {
+            hash<auto> row = item;
+            addTestCase(row.name, sub () { checkAction(root, handler, row); });
+        }
+        set_return_value(main());
+    }
+
+    # https://developer.paddle.com/api-reference/overview
+    # Use the first documented example in the pinned Paddle schema for each entity.
+    private auto sample(hash<auto> paths, string path) {
+        hash<auto> examples = paths{path}.get.responses."200".content."application/json".examples;
+        return examples{(keys examples)[0]}.value.data;
+    }
+
+    private list<hash<auto>> cases() {
+        hash<auto> paths = parse_yaml(File::readTextFile(PaddleSchema::getSchemaPath())).paths;
+        hash<auto> meta = {"request_id": "sample"};
+        hash<auto> customer = sample(paths, "/customers/{customer_id}");
+        hash<auto> product = sample(paths, "/products/{product_id}");
+        hash<auto> price = sample(paths, "/prices/{price_id}");
+        hash<auto> transaction = sample(paths, "/transactions/{transaction_id}");
+        hash<auto> report = sample(paths, "/reports/{report_id}");
+        hash<auto> subscription = sample(paths, "/subscriptions/{subscription_id}");
+        return (
+            {
+                "name": "get_customer",
+                "input": {"customer_id": "ctm_01hrffh7gvp29kc7xahm8wddwa"},
+                "method": "GET",
+                "path": "customers/ctm_01hrffh7gvp29kc7xahm8wddwa",
+                "reply": {"data": customer, "meta": meta},
+                "expected": customer,
+            },
+            {
+                "name": "list_customers",
+                "input": {"per_page": 1},
+                "method": "GET",
+                "path": "customers",
+                "query": {"per_page": "1"},
+                "reply": {
+                    "data": (customer,),
+                    "meta": {
+                        "request_id": "sample",
+                        "pagination": {
+                            "per_page": 1,
+                            "next": "https://example.invalid/customers?after=ctm_01hrffh7gvp29kc7xahm8wddwa",
+                            "has_more": False,
+                            "estimated_total": 1,
+                        },
+                    },
+                },
+                "expected": {
+                    "data": (customer,),
+                    "meta": {
+                        "request_id": "sample",
+                        "pagination": {
+                            "per_page": 1,
+                            "next": "https://example.invalid/customers?after=ctm_01hrffh7gvp29kc7xahm8wddwa",
+                            "has_more": False,
+                            "estimated_total": 1,
+                        },
+                    },
+                },
+            },
+            {
+                "name": "list_customer_credit_balances",
+                "input": {"customer_id": "ctm_01hrffh7gvp29kc7xahm8wddwa"},
+                "method": "GET",
+                "path": "customers/ctm_01hrffh7gvp29kc7xahm8wddwa/credit-balances",
+                "reply": {"data": sample(paths, "/customers/{customer_id}/credit-balances"), "meta": meta},
+                "expected": sample(paths, "/customers/{customer_id}/credit-balances"),
+            },
+            {
+                "name": "create_customer",
+                "input": {"email": "buyer@example.invalid"},
+                "method": "POST",
+                "path": "customers",
+                "body": {"email": "buyer@example.invalid"},
+                "reply": {"data": customer + {"email": "buyer@example.invalid"}, "meta": meta},
+                "expected": customer + {"email": "buyer@example.invalid"},
+            },
+            {
+                "name": "update_customer",
+                "input": {"customer_id": "ctm_01hrffh7gvp29kc7xahm8wddwa", "name": "Revised"},
+                "method": "PATCH",
+                "path": "customers/ctm_01hrffh7gvp29kc7xahm8wddwa",
+                "body": {"name": "Revised"},
+                "reply": {"data": customer + {"name": "Revised"}, "meta": meta},
+                "expected": customer + {"name": "Revised"},
+            },
+            {
+                "name": "get_product",
+                "input": {"product_id": "pro_01gsz4t5hdjse780zja8vvr7jg"},
+                "method": "GET",
+                "path": "products/pro_01gsz4t5hdjse780zja8vvr7jg",
+                "reply": {"data": product, "meta": meta},
+                "expected": product,
+            },
+            {
+                "name": "list_products",
+                "input": {"per_page": 1},
+                "method": "GET",
+                "path": "products",
+                "query": {"per_page": "1"},
+                "reply": {
+                    "data": (product,),
+                    "meta": {
+                        "request_id": "sample",
+                        "pagination": {
+                            "per_page": 1,
+                            "next": "https://example.invalid/products?after=pro_01gsz4t5hdjse780zja8vvr7jg",
+                            "has_more": False,
+                            "estimated_total": 1,
+                        },
+                    },
+                },
+                "expected": {
+                    "data": (product,),
+                    "meta": {
+                        "request_id": "sample",
+                        "pagination": {
+                            "per_page": 1,
+                            "next": "https://example.invalid/products?after=pro_01gsz4t5hdjse780zja8vvr7jg",
+                            "has_more": False,
+                            "estimated_total": 1,
+                        },
+                    },
+                },
+            },
+            {
+                "name": "archive_product",
+                "input": {"product_id": "pro_01gsz4t5hdjse780zja8vvr7jg"},
+                "method": "PATCH",
+                "path": "products/pro_01gsz4t5hdjse780zja8vvr7jg",
+                "body": {"status": "archived"},
+                "reply": {"data": product + {"status": "archived"}, "meta": meta},
+                "expected": product + {"status": "archived"},
+            },
+            {
+                "name": "create_product",
+                "input": {"name": "Demo", "tax_category": "standard"},
+                "method": "POST",
+                "path": "products",
+                "body": {"name": "Demo", "tax_category": "standard"},
+                "reply": {"data": product + {"name": "Demo", "tax_category": "standard"}, "meta": meta},
+                "expected": product + {"name": "Demo", "tax_category": "standard"},
+            },
+            {
+                "name": "update_product",
+                "input": {"product_id": "pro_01gsz4t5hdjse780zja8vvr7jg", "name": "Revised"},
+                "method": "PATCH",
+                "path": "products/pro_01gsz4t5hdjse780zja8vvr7jg",
+                "body": {"name": "Revised"},
+                "reply": {"data": product + {"name": "Revised"}, "meta": meta},
+                "expected": product + {"name": "Revised"},
+            },
+            {
+                "name": "get_price",
+                "input": {"price_id": "pri_01gsz8x8sawmvhz1pv30nge1ke"},
+                "method": "GET",
+                "path": "prices/pri_01gsz8x8sawmvhz1pv30nge1ke",
+                "reply": {"data": price, "meta": meta},
+                "expected": price,
+            },
+            {
+                "name": "list_prices",
+                "input": {"per_page": 1},
+                "method": "GET",
+                "path": "prices",
+                "query": {"per_page": "1"},
+                "reply": {
+                    "data": (price,),
+                    "meta": {
+                        "request_id": "sample",
+                        "pagination": {
+                            "per_page": 1,
+                            "next": "https://example.invalid/prices?after=pri_01gsz8x8sawmvhz1pv30nge1ke",
+                            "has_more": False,
+                            "estimated_total": 1,
+                        },
+                    },
+                },
+                "expected": {
+                    "data": (price,),
+                    "meta": {
+                        "request_id": "sample",
+                        "pagination": {
+                            "per_page": 1,
+                            "next": "https://example.invalid/prices?after=pri_01gsz8x8sawmvhz1pv30nge1ke",
+                            "has_more": False,
+                            "estimated_total": 1,
+                        },
+                    },
+                },
+            },
+            {
+                "name": "create_price",
+                "input": {
+                    "description": "Demo",
+                    "product_id": product.id,
+                    "unit_price": {"amount": "1000", "currency_code": "USD"},
+                },
+                "method": "POST",
+                "path": "prices",
+                "body": {
+                    "description": "Demo",
+                    "product_id": product.id,
+                    "unit_price": {"amount": "1000", "currency_code": "USD"},
+                },
+                "reply": {
+                    "data": price + {"description": "Demo", "product_id": product.id, "unit_price": {"amount": "1000", "currency_code": "USD"}},
+                    "meta": meta,
+                },
+                "expected": price + {"description": "Demo", "product_id": product.id, "unit_price": {"amount": "1000", "currency_code": "USD"}},
+            },
+            {
+                "name": "update_price",
+                "input": {"price_id": "pri_01gsz8x8sawmvhz1pv30nge1ke", "description": "Revised"},
+                "method": "PATCH",
+                "path": "prices/pri_01gsz8x8sawmvhz1pv30nge1ke",
+                "body": {"description": "Revised"},
+                "reply": {"data": price + {"description": "Revised"}, "meta": meta},
+                "expected": price + {"description": "Revised"},
+            },
+            {
+                "name": "get_transaction",
+                "input": {"transaction_id": "txn_01hv8wptq8987qeep44cyrewp9"},
+                "method": "GET",
+                "path": "transactions/txn_01hv8wptq8987qeep44cyrewp9",
+                "reply": {"data": transaction, "meta": meta},
+                "expected": transaction,
+            },
+            {
+                "name": "list_transactions",
+                "input": {"per_page": 1},
+                "method": "GET",
+                "path": "transactions",
+                "query": {"per_page": "1"},
+                "reply": {
+                    "data": (transaction,),
+                    "meta": {
+                        "request_id": "sample",
+                        "pagination": {
+                            "per_page": 1,
+                            "next": "https://example.invalid/transactions?after=txn_01hv8wptq8987qeep44cyrewp9",
+                            "has_more": False,
+                            "estimated_total": 1,
+                        },
+                    },
+                },
+                "expected": {
+                    "data": (transaction,),
+                    "meta": {
+                        "request_id": "sample",
+                        "pagination": {
+                            "per_page": 1,
+                            "next": "https://example.invalid/transactions?after=txn_01hv8wptq8987qeep44cyrewp9",
+                            "has_more": False,
+                            "estimated_total": 1,
+                        },
+                    },
+                },
+            },
+            {
+                "name": "create_transaction",
+                "input": {"items": ({"price_id": price.id, "quantity": 2},)},
+                "method": "POST",
+                "path": "transactions",
+                "body": {"items": ({"price_id": price.id, "quantity": 2},)},
+                "reply": {"data": transaction, "meta": meta},
+                "expected": transaction,
+            },
+            {
+                "name": "get_report",
+                "input": {"report_id": "rep_01hvgdhtthn1q35n79dgeqm3pv"},
+                "method": "GET",
+                "path": "reports/rep_01hvgdhtthn1q35n79dgeqm3pv",
+                "reply": {"data": report, "meta": meta},
+                "expected": report,
+            },
+            {
+                "name": "list_reports",
+                "input": {"per_page": 1},
+                "method": "GET",
+                "path": "reports",
+                "query": {"per_page": "1"},
+                "reply": {
+                    "data": (report,),
+                    "meta": {
+                        "request_id": "sample",
+                        "pagination": {
+                            "per_page": 1,
+                            "next": "https://example.invalid/reports?after=rep_01hvgdhtthn1q35n79dgeqm3pv",
+                            "has_more": False,
+                            "estimated_total": 1,
+                        },
+                    },
+                },
+                "expected": {
+                    "data": (report,),
+                    "meta": {
+                        "request_id": "sample",
+                        "pagination": {
+                            "per_page": 1,
+                            "next": "https://example.invalid/reports?after=rep_01hvgdhtthn1q35n79dgeqm3pv",
+                            "has_more": False,
+                            "estimated_total": 1,
+                        },
+                    },
+                },
+            },
+            {
+                "name": "get_report_file",
+                "input": {"report_id": "rep_01hvgdhtthn1q35n79dgeqm3pv"},
+                "method": "GET",
+                "path": "reports/rep_01hvgdhtthn1q35n79dgeqm3pv/download-url",
+                "reply": {"data": {"url": "https://example.invalid/report.csv"}, "meta": meta},
+                "expected": {"url": "https://example.invalid/report.csv"},
+            },
+            {
+                "name": "get_subscription",
+                "input": {"subscription_id": "sub_01hv8y5ehszzq0yv20ttx3166y"},
+                "method": "GET",
+                "path": "subscriptions/sub_01hv8y5ehszzq0yv20ttx3166y",
+                "reply": {"data": subscription, "meta": meta},
+                "expected": subscription,
+            },
+            {
+                "name": "list_subscriptions",
+                "input": {"per_page": 1},
+                "method": "GET",
+                "path": "subscriptions",
+                "query": {"per_page": "1"},
+                "reply": {
+                    "data": (subscription,),
+                    "meta": {
+                        "request_id": "sample",
+                        "pagination": {
+                            "per_page": 1,
+                            "next": "https://example.invalid/subscriptions?after=sub_01hv8y5ehszzq0yv20ttx3166y",
+                            "has_more": False,
+                            "estimated_total": 1,
+                        },
+                    },
+                },
+                "expected": {
+                    "data": (subscription,),
+                    "meta": {
+                        "request_id": "sample",
+                        "pagination": {
+                            "per_page": 1,
+                            "next": "https://example.invalid/subscriptions?after=sub_01hv8y5ehszzq0yv20ttx3166y",
+                            "has_more": False,
+                            "estimated_total": 1,
+                        },
+                    },
+                },
+            },
+        );
+    }
+
+    private checkAction(AbstractDataProvider root, PaddleRecorder handler, hash<auto> row) {
+        AbstractDataProvider op = root.getChildProviderEx(row.name);
+        handler.calls = ();
+        handler.reject = False;
+        handler.reply = row.reply;
+        handler.status = row.method == "POST" ? 201 : 200;
+        auto result = op.doRequest(row.input);
+        assertEq(1, handler.calls.size(), row.name);
+        hash<auto> call = handler.calls[0];
+        assertEq(row.method, call.method, row.name);
+        assertEq(row.path, call.path, row.name);
+        assertEq(row.query ?? {}, call.query, row.name);
+        assertEq(row.body, call.body, row.name);
+        assertEq(make_json(row.expected), make_json(result), row.name);
+        op.getResponseType().acceptsValue(result);
+        assertThrows("REQUEST-OPTION-ERROR", \op.doRequest(), (row.input, {"unknown_option": True}));
+        assertEq(1, handler.calls.size());
+        handler.calls = ();
+        handler.reject = True;
+        try {
+            op.doRequest(row.input);
+            fail(row.name);
+        } catch (hash<ExceptionInfo> ex) {
+            assertEq("REST-RESPONSE-ERROR", ex.err, row.name);
+            assertEq(400, ex.arg.status_code, row.name);
+            assertEq("invalid sample", ex.arg.body.error.detail, row.name);
+        }
+        assertEq(1, handler.calls.size(), row.name);
+    }
+}

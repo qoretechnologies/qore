@@ -188,7 +188,7 @@ public class GoogleCloudStorageCreateSignedUrlDataProvider inherits GoogleCloudS
         # the owner check, then the REST clients (each read once here), which get the logger only if the caller may
         # give it to them, and the logger of the provider, which its child providers get: all or nothing
         *RestClientIo::RestClientIo client = iam;
-        Logger::LoggerWrapper::setLoggerAndGiveTo(logger, (rest, client));
+        Logger::LoggerWrapper::setLoggerAndGiveTo(logger, (getOwnRestClient(), client));
         # an IAM client that getIamClient() stored meanwhile can have the previous logger
         if (!client && (client = iam)) {
             syncLazyClientLogger(client, NOTHING, True);
@@ -308,7 +308,7 @@ public class GoogleCloudStorageCreateSignedUrlDataProvider inherits GoogleCloudS
     private *string readServiceAccountEmail(string location) {
         string text;
         try {
-            text = FileLocationHandler::getTextFileFromLocation(location);
+            text = getCredentialText();
         } catch (hash<ExceptionInfo> ex) {
             throw "GCS-SIGNED-URL-ERROR", sprintf("cannot read the service-account key at %y to "
                 "determine the signing service account: %s: %s",
@@ -337,8 +337,7 @@ public class GoogleCloudStorageCreateSignedUrlDataProvider inherits GoogleCloudS
         # used as supplied, which is why it has to carry cloud-platform when URLs are signed
         string token = auth.access_token.val()
             ? auth.access_token
-            : GcpAuth::getAccessToken(auth.sa_json_path,
-                (GoogleCloudStorageRestClient::ScopeCloudPlatform,), getProxyOption(), auth.tls_trust);
+            : getCredentialToken((GoogleCloudStorageRestClient::ScopeCloudPlatform,));
         string path = sprintf("/v1/projects/-/serviceAccounts/%s:signBlob", encode_url(signer, True));
 
         hash<auto> resp;
@@ -386,12 +385,12 @@ public class GoogleCloudStorageCreateSignedUrlDataProvider inherits GoogleCloudS
             opts += getProxyOption();
             # errors are masked as those of the client whose proxy is used
             GcsIamClient client = new GcsIamClient(RestClient::rest_service_tls_options(opts)
-                + {"url_path_mask_source": rest});
+                + {"url_path_mask_source": getOwnRestClient()});
             # the client is created on first use: once it is stored, where setLogger() reaches it, it gets the logger
             # that the provider has, or that of the provider's client, unless the calling code may not give it to the
             # client
             storeIamClient(client);
-            syncLazyClientLogger(client, rest, True);
+            syncLazyClientLogger(client, getOwnRestClient(), True);
         }
         return iam;
     }

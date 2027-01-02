@@ -226,7 +226,7 @@ public class XeroSchema {
             projects_set = new RestSchemaActionSet(XeroSchema::getSchemaIntern(ProjectsSchemaFileName),
                 XeroManifest::ProjectsManifest, XeroManifest::ProjectsReferenceData,
                 XeroSchema::getAccountingActionSetIntern(),
-                NOTHING, RestSchemaActionSet::LazyResponseTypes);
+                NOTHING, RestSchemaActionSet::LazyTypes);
         }
         return projects_set;
     }
@@ -249,7 +249,7 @@ public class XeroSchema {
             XeroCodecs::register();
             accounting_set = new RestSchemaActionSet(XeroSchema::getSchemaIntern(AccountingSchemaFileName),
                 XeroManifest::AccountingManifest, XeroManifest::AccountingReferenceData,
-                NOTHING, NOTHING, RestSchemaActionSet::LazyResponseTypes);
+                NOTHING, NOTHING, RestSchemaActionSet::LazyTypes);
         }
         return accounting_set;
     }

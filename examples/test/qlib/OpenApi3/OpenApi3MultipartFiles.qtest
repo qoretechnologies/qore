@@ -22,12 +22,14 @@ class MultipartFilesTest inherits QUnit::Test {
                         "settings": {"type": "object", "additionalProperties": True},
                         "metadata": {"type": "object", "additionalProperties": True},
                         "tags": {"type": "array", "items": {"type": "string"}},
+                        "photos": {"type": "array", "items": {"type": "string", "format": "binary"}},
                         "images": {"type": "array", "items": {"type": "string", "format": "binary"}},
                         "extra": {"anyOf": ({"type": "string", "format": "binary"}, {"type": "null"})},
                         "file_or_url": {"anyOf": ({"type": "string", "format": "binary"},
                             {"type": "string", "format": "uri"})},
                     },
-                }, "encoding": {"settings": {"style": "deepObject", "explode": True}}}}},
+                }, "encoding": {"photos": {"x-qore-repeat-file-name": True},
+                    "settings": {"style": "deepObject", "explode": True}}}}},
                 "responses": {"200": {"description": "Stored file", "content": {
                     "application/octet-stream": {"schema": {"type": "string", "format": "binary"}},
                 }}},
@@ -111,6 +113,14 @@ class MultipartFilesTest inherits QUnit::Test {
         assertEq(binary("one"), message.part[2].body);
         assertRegex("filename=\"two.png\"", message.part[3].hdr."content-disposition");
         assertEq(binary(), message.part[3].body);
+        request.photos = request.images;
+        body = op.getRequestBody(pio, op.getRequestBodyField(pio).acceptsValue(request), \headers);
+        list<hash<FormDataMessageInfo>> parts = MultiPartFormDataMessage::parseMessageParts(headers."Content-Type", body);
+        assertEq(("model", "file", "images[]", "images[]", "photos", "photos"), (map $1.name, parts));
+        assertEq(("one.png", "two.png"), (parts[4].filename, parts[5].filename));
+        assertEq(binary("one"), parts[4].body);
+        assertEq(binary(), parts[5].body);
+        delete request.photos;
         assertThrows("SCHEMA-VALIDATION-ERROR", sub () {
             schema.processRequest("POST", "/upload", {"model": "edit", "file": binary(),
                 "images": ({"name": "", "content": binary()},)});

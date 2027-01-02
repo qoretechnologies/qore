@@ -179,6 +179,20 @@ const char* HttpIdlePollOperationPriv::getStateImpl() const {
     - Connection close by peer
     - Timeout expiration
 
+    @par Example:
+    @code{.py}
+Socket sock();
+HttpIdlePollOperationBase op(sock, 30s);
+while (!op.goalReached()) {
+    *hash<SocketPollInfo> info = op.continuePoll();
+    if (!info) {
+        break;
+    }
+}
+printf("goal=%s state=%s data=%y timed_out=%y closed=%y\n",
+    op.getGoal(), op.getState(), op.hasData(), op.timedOut(), op.wasClosed());
+    @endcode
+
     @since %Qore 3.0
 */
 qclass HttpIdlePollOperationBase [
@@ -291,7 +305,14 @@ bool HttpIdlePollOperationBase::wasClosed() [flags=RET_VALUE_ONLY] {
 }
 
 //! Resets the timeout deadline from the current time
-/**
+/** @par Example:
+    @code{.py}
+Socket sock();
+HttpIdlePollOperationBase op(sock, 30s);
+op.resetTimeout();
+hash<auto> out = op.getOutput();
+printf("state=%Y\n", out.state);
+    @endcode
 */
 nothing HttpIdlePollOperationBase::resetTimeout() {
     priv->resetTimeout();

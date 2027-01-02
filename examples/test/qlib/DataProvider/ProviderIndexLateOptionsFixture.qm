@@ -1,0 +1,57 @@
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# ProviderIndexLateOptionsFixture.qm registers actions that build their options on first use, of which one fails
+
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+%modern
+%requires DataProvider
+
+module ProviderIndexLateOptionsFixture {
+    version = "1.0";
+    desc = "ProviderIndex fixture with deferred action options";
+    author = "Qore Technologies";
+    url = "http://qore.org";
+    license = "MIT";
+    init = sub () {
+        DataProviderActionCatalog::registerApp(<DataProviderAppInfo>{
+            "name": ProviderIndexLateOptionsFixture::App,
+            "display_name": ProviderIndexLateOptionsFixture::App,
+            "short_desc": "deferred options fixture",
+            "desc": "deferred options fixture",
+            "groups": (AppGroup::DataTransformation,),
+            "logo": "fixture",
+            "logo_mime_type": "image/svg+xml",
+            "logo_file_name": "fixture.svg",
+        });
+        ProviderIndexLateOptionsFixture::registerTestAction("good", *hash<string, hash<ActionOptionInfo>> sub () {
+            QoreDataField name({"name": "name", "type": StringType});
+            return DataProviderActionCatalog::getActionOptionFromFields({"name": name});
+        });
+        ProviderIndexLateOptionsFixture::registerTestAction("broken", *hash<string, hash<ActionOptionInfo>> sub () {
+            throw "QORE-TEST-OPTIONS-ERROR", ProviderIndexLateOptionsFixture::Description;
+        });
+    };
+}
+
+#! The fixture's app and helpers
+public namespace ProviderIndexLateOptionsFixture {
+#! An app with an action whose options can be built, and one whose options cannot
+public const App = "QoreTestIndexLateOptionsApp";
+#! The description of the failure
+public const Description = "the options of the broken test action cannot be built";
+
+#! Registers a test action whose options are built by the given callback
+sub registerTestAction(string action, code get_options) {
+    DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        "app": App,
+        "action": action,
+        "path": "/" + action,
+        "display_name": action,
+        "short_desc": "deferred options fixture action",
+        "desc": "deferred options fixture action",
+        "action_code": DPAT_API,
+        "get_options": get_options,
+        "output_type": AbstractDataProviderType::get(AutoHashType),
+    });
+}
+}

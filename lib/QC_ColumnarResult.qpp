@@ -235,6 +235,13 @@ static ColumnarResult ColumnarResult::fromColumnHash(hash<auto> columns, *hash<a
     @throw COLUMNAR-SCHEMA-ERROR a column schema does not match the column data (see fromColumnHash())
     @throw HASH-KEY-ERROR a column or field name in \a desc has a NUL character, which the keys of the records,
         column hashes and struct values of the result cannot contain
+
+    @par Example
+    @code{.py}
+SQL::ColumnarResult result = SQL::ColumnarResult::fromRows(({"name": "Ada"}, {"name": "Lin"}));
+printf("%s\n", result.getColumn("name")[1]);
+# Prints Lin
+    @endcode
 */
 static ColumnarResult ColumnarResult::fromRows(list<hash<auto>> rows, *hash<auto> desc)
         [flags=RET_VALUE_ONLY,NAMED_ARGS] {
@@ -243,6 +250,13 @@ static ColumnarResult ColumnarResult::fromRows(list<hash<auto>> rows, *hash<auto
 
 //! Returns the number of rows in the result
 /** @return row count
+
+    @par Example
+    @code{.py}
+SQL::ColumnarResult result = SQL::ColumnarResult::fromRows(({"id": 3}, {"id": 8}));
+printf("%d\n", result.numRows());
+# Prints 2
+    @endcode
 */
 int ColumnarResult::numRows() [flags=CONSTANT] {
     return result->numRows();
@@ -250,6 +264,13 @@ int ColumnarResult::numRows() [flags=CONSTANT] {
 
 //! Returns the number of columns in the result
 /** @return column count
+
+    @par Example
+    @code{.py}
+SQL::ColumnarResult result = SQL::ColumnarResult::fromRows(({"id": 3, "name": "Ada"},));
+printf("%d\n", result.numCols());
+# Prints 2
+    @endcode
 */
 int ColumnarResult::numCols() [flags=CONSTANT] {
     return result->numColumns();
@@ -257,6 +278,14 @@ int ColumnarResult::numCols() [flags=CONSTANT] {
 
 //! Returns the column names in result order
 /** @return ordered list of column names
+
+    @par Example
+    @code{.py}
+SQL::ColumnarResult result = SQL::ColumnarResult::fromRows(({"id": 3, "name": "Ada"},));
+list<string> names = result.columnNames();
+printf("%s %s\n", names[0], names[1]);
+# Prints id name
+    @endcode
 */
 list<string> ColumnarResult::columnNames() [flags=RET_VALUE_ONLY] {
     return result->getColumnNames(xsink);
@@ -324,6 +353,14 @@ list<hash<auto>> ColumnarResult::schemaV2() [flags=RET_VALUE_ONLY] {
     @return referenced column container
 
     @throw COLUMNAR-RESULT-ERROR if the column does not exist
+
+    @par Example
+    @code{.py}
+SQL::ColumnarResult result = SQL::ColumnarResult::fromRows(({"city": "Lima"}, {"city": "Oslo"}));
+auto cities = result.getColumn("city");
+printf("%s\n", cities[0]);
+# Prints Lima
+    @endcode
 */
 auto ColumnarResult::getColumn(string name) [flags=RET_VALUE_ONLY] {
     if (ColumnarResult_check_column_name(name, xsink)) {
@@ -381,6 +418,14 @@ hash<auto> ColumnarResult::toMaterializedColumnHash() [flags=RET_VALUE_ONLY] {
     paths, diagnostics, and APIs that require row-oriented data.
 
     @return list of row hashes
+
+    @par Example
+    @code{.py}
+SQL::ColumnarResult result = SQL::ColumnarResult::fromRows(({"id": 3}, {"id": 8}));
+list<hash<auto>> rows = result.toRows();
+printf("%d\n", rows[1].id);
+# Prints 8
+    @endcode
 */
 list<hash<auto>> ColumnarResult::toRows() [flags=RET_VALUE_ONLY] {
     return result->toRows(xsink);
@@ -393,7 +438,8 @@ list<hash<auto>> ColumnarResult::toRows() [flags=RET_VALUE_ONLY] {
 
     @par Example:
     @code{.py}
-ColumnarResult active = result.filter(result.getColumn("status_id") == 1);
+buffer<int64> status = result.getColumn("status_id");
+ColumnarResult active = result.filter(status == 1);
     @endcode
 
     @throw COLUMNAR-RESULT-ERROR if the mask type or length is invalid
@@ -466,9 +512,9 @@ ColumnarResult ColumnarResult::slice(int offset, int count) [flags=RET_VALUE_ONL
 
     @par Example:
     @code{.py}
-buffer<bool> active = result.getColumn("status_id") == 1;
-buffer<bool> large = result.getColumn("amount") >= 1000.0;
-ColumnarResult selected = result.filter(result.combineMasks(active, large, "&&"));
+buffer<int64> status = result.getColumn("status_id");
+buffer<float64> amounts = result.getColumn("amount");
+ColumnarResult selected = result.filter(result.combineMasks(status == 1, amounts >= 1000.0, "&&"));
     @endcode
 
     @throw COLUMNAR-RESULT-ERROR if either mask type or length is invalid, or the operator is not supported
@@ -488,6 +534,15 @@ auto ColumnarResult::combineMasks(auto lhs, auto rhs, string op) [flags=RET_VALU
     @return a \c buffer<bool> row mask with each element inverted
 
     @throw COLUMNAR-RESULT-ERROR if the mask type is invalid
+
+    @par Example
+    @code{.py}
+SQL::ColumnarResult result = SQL::ColumnarResult::fromRows(({"city": "Lima"}, {"city": "Oslo"}));
+buffer<bool> mask = result.stringPredicateMask("city", "starts-with", "L");
+SQL::ColumnarResult other = result.filter(result.invertMask(mask));
+printf("%s\n", other.toRows()[0].city);
+# Prints Oslo
+    @endcode
 */
 auto ColumnarResult::invertMask(auto mask) [flags=RET_VALUE_ONLY] {
     return QoreColumnarResult::invertMask(mask, xsink);
@@ -525,6 +580,14 @@ auto ColumnarResult::nullMask(string name, *bool invert) [flags=RET_VALUE_ONLY,N
     @throw COLUMNAR-RESULT-ERROR if the column does not exist or the predicate is not supported
 
     @since %Qore 3.0
+
+    @par Example
+    @code{.py}
+SQL::ColumnarResult result = SQL::ColumnarResult::fromRows(({"city": "Lima"}, {"city": "Oslo"}));
+buffer<bool> mask = result.stringPredicateMask("city", "ends-with", "MA", True);
+printf("%s\n", result.filter(mask).toRows()[0].city);
+# Prints Lima
+    @endcode
 */
 auto ColumnarResult::stringPredicateMask(string name, string op, softstring value, *bool ignore_case)
         [flags=RET_VALUE_ONLY,NAMED_ARGS] {

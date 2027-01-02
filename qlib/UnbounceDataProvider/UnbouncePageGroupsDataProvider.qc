@@ -132,7 +132,7 @@ public class UnbouncePageGroupsDataProvider inherits UnbounceDataProviderBase {
         }
 
         list<hash<auto>> all_records = fetchAllPages(
-            "sub_accounts/" + search_options.sub_account_id + "/page_groups",
+            "sub_accounts/" + pathId(search_options.sub_account_id) + "/page_groups",
             "page_groups", params, AbstractDataProvider::getFetchLimit(where_cond, search_options), where_cond, search_options);
         return new DefaultRecordIterator<hash<auto>>(new ListHashIterator(all_records), where_cond,
             search_options);

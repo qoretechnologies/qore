@@ -49,9 +49,18 @@
 #include "qore/intern/QoreSandboxPollOps.h"
 #include "qore/WebSocketFrameCodec.h"
 #include "qore/intern/ql_websocket.h"
+#include "qore/intern/QoreSandboxMemory.h"
+#include "qore/intern/SocketPollEventsOps.h"
 
 // the step type of the pipeline, for the operations of the ops class that are written outside the class
 using StepType = PollPipelinePriv::StepType;
+
+// the number of steps that a pipeline can make in one call of continuePoll() is this number and this many times the
+// number of its steps: steps that go back to an earlier step would otherwise not return to the caller, which can be an
+// I/O thread of an AsyncIoController.  A pipeline that makes progress goes on in the next call; one that makes this many
+// steps without any progress ends with an error
+static constexpr size_t PP_CALL_STEPS = 1024;
+static constexpr size_t PP_CALL_STEPS_FACTOR = 16;
 
 /** @cond INTERNAL */
 
@@ -297,11 +306,10 @@ static PollPipelinePriv::TransformFn makeWsControlFrameHandler(
                 } else {
                     close_frame = WebSocketFrameEncoder::encodeClose(code, nullptr, client_mask);
                 }
+                // set before the push, as another thread can take the item at once; an error ends the pipeline
+                ctx.extra->setKeyValue("ws_close_initiated", true, xsink);
+                ctx.extra->setKeyValue("ws_closing", true, xsink);
                 send_queue->push(xsink, close_frame.release());
-                if (!*xsink) {
-                    ctx.extra->setKeyValue("ws_close_initiated", true, xsink);
-                    ctx.extra->setKeyValue("ws_closing", true, xsink);
-                }
             }
         }
         // Pong: no action needed (just passes through to recv_queue via PUSH_QUEUE)
@@ -1134,33 +1142,8 @@ int PollPipelinePriv::addYield(int resume_step) {
 
 // --- Queue access methods (thread-safe) ---
 
-QoreValue PollPipelinePriv::getQueueItem(int queue_id, ExceptionSink* xsink) {
-    if (queue_id < 0 || queue_id >= (int)queue_table.size()) {
-        xsink->raiseException("PIPELINE-QUEUE-ERROR", "invalid queue ID %d", queue_id);
-        return QoreValue();
-    }
-    Queue* q = queue_table[queue_id];
-    if (q->empty()) {
-        return QoreValue();
-    }
-    bool timed_out = false;
-    QoreValue val = q->shift(xsink, -1, &timed_out);
-    if (*xsink || timed_out) {
-        if (*xsink) {
-            xsink->clear();
-        }
-        return QoreValue();
-    }
-    return val;
-}
-
-QoreValue PollPipelinePriv::getQueueItemBlocking(int queue_id, int timeout_ms,
-        ExceptionSink* xsink) {
-    if (queue_id < 0 || queue_id >= (int)queue_table.size()) {
-        xsink->raiseException("PIPELINE-QUEUE-ERROR", "invalid queue ID %d", queue_id);
-        return QoreValue();
-    }
-    Queue* q = queue_table[queue_id];
+// takes an item, waiting for the timeout, which is negative for no wait
+static QoreValue pp_take_queue_item(Queue* q, int timeout_ms, ExceptionSink* xsink) {
     bool timed_out = false;
     QoreValue val = q->shift(xsink, timeout_ms, &timed_out);
     if (*xsink || timed_out) {
@@ -1172,9 +1155,23 @@ QoreValue PollPipelinePriv::getQueueItemBlocking(int queue_id, int timeout_ms,
     return val;
 }
 
+QoreValue PollPipelinePriv::getQueueItem(int queue_id, ExceptionSink* xsink) {
+    if (!qore_poll_pipeline_ops(this).checkQueue(queue_id, xsink)) {
+        return QoreValue();
+    }
+    Queue* q = queue_table[queue_id];
+    return q->empty() ? QoreValue() : pp_take_queue_item(q, -1, xsink);
+}
+
+QoreValue PollPipelinePriv::getQueueItemBlocking(int queue_id, int timeout_ms,
+        ExceptionSink* xsink) {
+    return qore_poll_pipeline_ops(this).checkQueue(queue_id, xsink)
+        ? pp_take_queue_item(queue_table[queue_id], timeout_ms, xsink)
+        : QoreValue();
+}
+
 void PollPipelinePriv::pushQueueItem(int queue_id, QoreValue item, ExceptionSink* xsink) {
-    if (queue_id < 0 || queue_id >= (int)queue_table.size()) {
-        xsink->raiseException("PIPELINE-QUEUE-ERROR", "invalid queue ID %d", queue_id);
+    if (!qore_poll_pipeline_ops(this).checkQueue(queue_id, xsink)) {
         item.discard(xsink);
         return;
     }
@@ -1299,6 +1296,7 @@ int qore_poll_pipeline_ops::handleImapResponseImpl(PollPipelinePriv* b, Exceptio
 
     // Completes the step: publish the raw response and clear per-step state
     auto finish = [b, &step, xsink]() -> int {
+        qore_poll_pipeline_ops(b).prepareExtra(xsink);
         if (!b->ctx.extra) {
             b->ctx.extra = new QoreHashNode(autoTypeInfo);
         }
@@ -1440,6 +1438,9 @@ SocketPollOperationBase* qore_poll_pipeline_ops::currentDelegateOpImpl(PollPipel
 }
 
 SocketPollOperationBase* qore_poll_pipeline_delegate_op(SocketPollOperationBase* op) {
+    if (QoreSyncPollPipeline* sp = dynamic_cast<QoreSyncPollPipeline*>(op)) {
+        return sp->currentDelegateOp();
+    }
     PollPipelinePriv* pp = dynamic_cast<PollPipelinePriv*>(op);
     return pp ? qore_poll_pipeline_ops::currentDelegateOpImpl(pp) : nullptr;
 }
@@ -1448,6 +1449,11 @@ QoreHashNode* PollPipelinePriv::continuePoll(ExceptionSink* xsink) {
     items_pushed_in_cycle = 0;
     int cycle_ready_events = ready_events;
     ready_events = 0;
+    // the steps made in this call, and those made since the last one that made progress: one that connected the socket,
+    // sent or received something or took an item from a queue
+    size_t call_steps = 0;
+    size_t idle_steps = 0;
+    const size_t max_steps = PP_CALL_STEPS + steps.size() * PP_CALL_STEPS_FACTOR;
     while (true) {
         // If we have an active inner op, delegate to it
         if (current_op) {
@@ -1456,7 +1462,12 @@ QoreHashNode* PollPipelinePriv::continuePoll(ExceptionSink* xsink) {
             // its step is made at the shared step boundary, whose refusal is the pipeline's (qore#8311)
             bool rejected = false;
             bool terminal = false;
-            QoreHashNode* poll_info = qore_poll_pipeline_ops(this).isDelegateOp(current_op)
+            const bool is_delegate = qore_poll_pipeline_ops(this).isDelegateOp(current_op);
+            if (is_delegate) {
+                // what the operation does can be seen by another thread
+                qore_poll_pipeline_ops(this).publish();
+            }
+            QoreHashNode* poll_info = is_delegate
                 ? qore_socket_poll_op_continue(current_op, &poll_xsink, &rejected, &terminal)
                 : current_op->continuePoll(&poll_xsink);
             // a refused delegate step is the refusal of this pipeline's step, reported to its caller (which closes
@@ -1490,9 +1501,34 @@ QoreHashNode* PollPipelinePriv::continuePoll(ExceptionSink* xsink) {
             }
 
             if (current_op->goalReached()) {
-                qore_poll_pipeline_ops(this).extractOutput(xsink);
+                const bool has_output = qore_poll_pipeline_ops(this).extractOutput(xsink);
                 if (*xsink) {
                     return nullptr;
+                }
+                bool progress;
+                switch (steps[current_step].type) {
+                    case StepType::CONNECT:
+                    case StepType::CONNECT_SSL:
+                    case StepType::SSL_UPGRADE:
+                        progress = true;
+                        break;
+                    case StepType::SEND:
+                    case StepType::SEND_FROM_CONTEXT:
+                    case StepType::DRAIN_QUEUE_SEND:
+                        assert(dynamic_cast<SocketSendPollOperation*>(current_op));
+                        progress = qore_socket_poll_events_ops::getBytesSent(
+                            *static_cast<SocketSendPollOperation*>(current_op)) > 0;
+                        break;
+                    case StepType::DELEGATE:
+                        // an operation that has reached its goal reaches it again when the step is repeated
+                        progress = false;
+                        break;
+                    default:
+                        progress = has_output;
+                        break;
+                }
+                if (progress) {
+                    idle_steps = 0;
                 }
                 qore_poll_pipeline_ops(this).releaseCurrentOp(xsink);
 
@@ -1555,6 +1591,7 @@ QoreHashNode* PollPipelinePriv::continuePoll(ExceptionSink* xsink) {
                         }
 
                         // Store code in ctx.extra[code_key]
+                        qore_poll_pipeline_ops(this).prepareExtra(xsink);
                         if (!ctx.extra) {
                             ctx.extra = new QoreHashNode(autoTypeInfo);
                         }
@@ -1723,6 +1760,30 @@ QoreHashNode* PollPipelinePriv::continuePoll(ExceptionSink* xsink) {
             qore_poll_pipeline_ops(this).deliverResult(xsink);
             return nullptr;
         }
+        if (current_step < 0) {
+            QoreStringMaker desc("the pipeline goes to step %d, which does not exist", current_step);
+            qore_poll_pipeline_ops(this).endWithError(desc.c_str(), xsink);
+            return nullptr;
+        }
+        ++call_steps;
+        ++idle_steps;
+        // without a socket there is nothing to wait for, so the caller could not go on later
+        if (idle_steps > max_steps || (call_steps > max_steps && !sock_obj)) {
+            QoreStringMaker desc("the pipeline made %zu steps without %s; steps that are repeated must "
+                "include one that sends or receives data, or addYield()", max_steps,
+                idle_steps > max_steps ? "any progress" : "a socket to wait for");
+            qore_poll_pipeline_ops(this).endWithError(desc.c_str(), xsink);
+            return nullptr;
+        }
+        if (call_steps > max_steps) {
+            // the thread is given back; the next call goes on with this step.  The caller waits for nothing: the next
+            // step can need no event, such as one that takes the next frame from the data received
+            QoreHashNode* info = getSocketPollInfoHash(xsink, SOCK_POLLIN | SOCK_POLLOUT);
+            if (info) {
+                info->setKeyValue("poll_timeout_ms", 0, xsink);
+            }
+            return info;
+        }
 
         const Step& step = steps[current_step];
         switch (step.type) {
@@ -1738,6 +1799,7 @@ QoreHashNode* PollPipelinePriv::continuePoll(ExceptionSink* xsink) {
             }
 
             case StepType::TRANSFORM: {
+                qore_poll_pipeline_ops(this).prepareExtra(xsink);
                 step.transform(ctx, xsink);
                 if (*xsink) {
                     closed = true;
@@ -1797,6 +1859,7 @@ QoreHashNode* PollPipelinePriv::continuePoll(ExceptionSink* xsink) {
                         ctx.last_output.discard(xsink);
                         ctx.last_output = frame.release();
                         ctx.has_frame = true;
+                        idle_steps = 0;
                         // Advance to next step
                         if (step.next_step >= 0) {
                             current_step = step.next_step;
@@ -1842,6 +1905,7 @@ QoreHashNode* PollPipelinePriv::continuePoll(ExceptionSink* xsink) {
             case StepType::PUSH_QUEUE: {
                 // Push ctx.last_output to the specified queue
                 Queue* q = queue_table[step.queue_idx];
+                qore_poll_pipeline_ops(this).publish();
                 q->push(xsink, ctx.last_output.refSelf());
                 if (*xsink) {
                     closed = true;
@@ -1880,6 +1944,7 @@ QoreHashNode* PollPipelinePriv::continuePoll(ExceptionSink* xsink) {
                     if (timed_out || val_holder->isNothing()) {
                         break;
                     }
+                    idle_steps = 0;
                     if (val_holder->getType() == NT_BINARY) {
                         const BinaryNode* bin = val_holder->get<const BinaryNode>();
                         if (bin && bin->size() > 0) {
@@ -2205,10 +2270,17 @@ SocketPollOperationBase* qore_poll_pipeline_ops::createInnerOpImpl(PollPipelineP
 
 // --- Output extraction ---
 
-void qore_poll_pipeline_ops::extractOutputImpl(PollPipelinePriv* b, ExceptionSink* xsink) {
+bool qore_poll_pipeline_ops::extractOutputImpl(PollPipelinePriv* b, ExceptionSink* xsink) {
     QoreValue out = b->current_op->getOutput();
     if (out.isNullOrNothing()) {
-        return;
+        return false;
+    }
+    bool rv = true;
+    if (out.getType() == NT_BINARY) {
+        rv = out.get<const BinaryNode>()->size();
+    } else if (out.getType() == NT_STRING) {
+        QoreStringDataHelper str(out);
+        rv = str.size();
     }
 
     b->ctx.last_output.discard(xsink);
@@ -2272,6 +2344,7 @@ void qore_poll_pipeline_ops::extractOutputImpl(PollPipelinePriv* b, ExceptionSin
             b->ctx.body = body_val.get<BinaryNode>()->binRefSelf();
         }
     }
+    return rv;
 }
 
 // --- Current op release ---
@@ -2288,6 +2361,7 @@ void qore_poll_pipeline_ops::releaseCurrentOpImpl(PollPipelinePriv* b, Exception
 void qore_poll_pipeline_ops::deliverResultImpl(PollPipelinePriv* b, ExceptionSink* xsink) {
     b->completed = true;
     if (b->result_action) {
+        qore_poll_pipeline_ops(b).publish();
         ReferenceHolder<QoreHashNode> result(qore_poll_pipeline_ops(b).buildResultHash(xsink), xsink);
         if (*xsink) {
             return;
@@ -2297,23 +2371,31 @@ void qore_poll_pipeline_ops::deliverResultImpl(PollPipelinePriv* b, ExceptionSin
 }
 
 QoreHashNode* qore_poll_pipeline_ops::buildResultHashImpl(PollPipelinePriv* b, ExceptionSink* xsink) {
+    return buildResultHash(b->ctx.status_code, b->ctx.headers, b->ctx.body, b->ctx.last_output, b->ctx.extra, xsink);
+}
+
+QoreHashNode* qore_poll_pipeline_ops::buildResultHash(int status_code, const QoreHashNode* headers,
+        const BinaryNode* body, const QoreValue& last_output, const QoreHashNode* extra, ExceptionSink* xsink) {
     ReferenceHolder<QoreHashNode> h(new QoreHashNode(autoTypeInfo), xsink);
-    if (b->ctx.status_code) {
-        h->setKeyValue("status_code", b->ctx.status_code, xsink);
+    if (status_code) {
+        h->setKeyValue("status_code", status_code, xsink);
     }
-    if (b->ctx.headers) {
-        h->setKeyValue("hdr", b->ctx.headers->hashRefSelf(), xsink);
+    if (headers) {
+        h->setKeyValue("hdr", headers->hashRefSelf(), xsink);
     }
-    if (b->ctx.body) {
-        h->setKeyValue("body", b->ctx.body->refSelf(), xsink);
+    if (body) {
+        h->setKeyValue("body", body->refSelf(), xsink);
     }
-    if (!b->ctx.last_output.isNullOrNothing()) {
-        h->setKeyValue("output", b->ctx.last_output.refSelf(), xsink);
+    if (!last_output.isNullOrNothing()) {
+        h->setKeyValue("output", last_output.refSelf(), xsink);
     }
-    if (b->ctx.extra) {
-        h->setKeyValue("extra", b->ctx.extra->hashRefSelf(), xsink);
+    if (extra) {
+        h->setKeyValue("extra", extra->hashRefSelf(), xsink);
     }
-    return h.release();
+    // for getResult() and the result action: a call that makes the last step itself is charged, the I/O thread is not;
+    // the output can be a hash itself (a decoded WebSocket frame, the response of a delegate step)
+    qore_sb_adopted(last_output);
+    return qore_sb_adopted(h.release());
 }
 
 QoreHashNode* PollPipelinePriv::getResult(ExceptionSink* xsink) const {
@@ -2325,6 +2407,7 @@ QoreHashNode* PollPipelinePriv::getResult(ExceptionSink* xsink) const {
 void PollPipelinePriv::abort(ExceptionSink* xsink) {
     closed = true;
     completed = true;
+    qore_poll_pipeline_ops(this).publish();
     if (current_op) {
         // a delegate step's operation is the caller's: the shared abort entry (qore#8311)
         if (qore_poll_pipeline_ops(this).isDelegateOp(current_op)) {
@@ -2362,6 +2445,9 @@ const char* PollPipelinePriv::getStateImpl() const {
     if (current_step >= (int)steps.size()) {
         return "done";
     }
+    if (current_step < 0) {
+        return "unknown";
+    }
     switch (steps[current_step].type) {
         case StepType::CONNECT:     return "connecting";
         case StepType::CONNECT_SSL: return "connecting-ssl";
@@ -2393,9 +2479,419 @@ const char* PollPipelinePriv::getStateImpl() const {
 void qore_poll_pipeline_ops::setErrorImpl(PollPipelinePriv* b, const char* err, const char* desc, ExceptionSink* xsink) {
     b->closed = true;
     if (b->result_action) {
+        qore_poll_pipeline_ops(b).publish();
         b->result_action->executeError(err, desc, xsink);
         b->result_action->deref(xsink);
         b->result_action = nullptr;
+    }
+}
+
+void qore_poll_pipeline_ops::endWithErrorImpl(PollPipelinePriv* b, const char* desc, ExceptionSink* xsink) {
+    qore_poll_pipeline_ops(b).setError("POLL-PIPELINE-ERROR", desc, xsink);
+    xsink->raiseException("POLL-PIPELINE-ERROR", "%s", desc);
+}
+
+// --- Checks of the arguments of the builder methods ---
+
+bool qore_poll_pipeline_ops::checkStepImpl(const PollPipelinePriv* b, int64 idx, ExceptionSink* xsink) {
+    if (idx >= 0 && idx < static_cast<int64>(b->steps.size())) {
+        return true;
+    }
+    xsink->raiseException("POLL-PIPELINE-ERROR", "invalid step index %lld; the pipeline has %zu step%s", idx,
+        b->steps.size(), b->steps.size() == 1 ? "" : "s");
+    return false;
+}
+
+bool qore_poll_pipeline_ops::checkQueueImpl(const PollPipelinePriv* b, int64 id, ExceptionSink* xsink) {
+    if (id >= 0 && id < static_cast<int64>(b->queue_table.size())) {
+        return true;
+    }
+    xsink->raiseException("PIPELINE-QUEUE-ERROR", "invalid queue ID %lld", id);
+    return false;
+}
+
+// --- The state that the methods of other threads read ---
+
+void QorePollPipelineState::swap(QorePollPipelineState& other) noexcept {
+    std::swap(status_code, other.status_code);
+    std::swap(headers, other.headers);
+    std::swap(body, other.body);
+    std::swap(last_output, other.last_output);
+    std::swap(extra, other.extra);
+    std::swap(delegate_op, other.delegate_op);
+    std::swap(state, other.state);
+    std::swap(completed, other.completed);
+    std::swap(closed, other.closed);
+}
+
+void QorePollPipelineState::copyRefs(const QorePollPipelineState& other) {
+    assert(!headers && !body && !extra && !last_output.hasNode());
+    status_code = other.status_code;
+    headers = other.headers ? other.headers->hashRefSelf() : nullptr;
+    body = other.body ? other.body->binRefSelf() : nullptr;
+    last_output = other.last_output.refSelf();
+    extra = other.extra ? other.extra->hashRefSelf() : nullptr;
+    delegate_op = other.delegate_op;
+    state = other.state;
+    completed = other.completed;
+    closed = other.closed;
+}
+
+void QorePollPipelineState::release(ExceptionSink* xsink) {
+    if (headers) {
+        headers->deref(xsink);
+        headers = nullptr;
+    }
+    if (body) {
+        body->deref(xsink);
+        body = nullptr;
+    }
+    last_output.discard(xsink);
+    last_output = QoreValue();
+    if (extra) {
+        extra->deref(xsink);
+        extra = nullptr;
+    }
+}
+
+const char* qore_poll_pipeline_ops::getStateStringImpl(const PollPipelinePriv* b) {
+    return b->PollPipelinePriv::getStateImpl();
+}
+
+bool qore_poll_pipeline_ops::isStateImpl(const PollPipelinePriv* b, const QorePollPipelineState& s) {
+    // a value that is not a node is not compared: it has nothing to release
+    const QoreValue& out = b->ctx.last_output;
+    const bool same_output = out.hasNode()
+        ? s.last_output.hasNode() && out.getInternalNode() == s.last_output.getInternalNode()
+        : out.isNothing() && s.last_output.isNothing();
+    return same_output && b->ctx.status_code == s.status_code && b->ctx.headers == s.headers && b->ctx.body == s.body
+        && b->ctx.extra == s.extra && b->completed == s.completed && b->closed == s.closed
+        && currentDelegateOpImpl(const_cast<PollPipelinePriv*>(b)) == s.delegate_op
+        && getStateStringImpl(b) == s.state;
+}
+
+void qore_poll_pipeline_ops::getStateImpl(const PollPipelinePriv* b, QorePollPipelineState& s) {
+    s.status_code = b->ctx.status_code;
+    s.headers = b->ctx.headers ? b->ctx.headers->hashRefSelf() : nullptr;
+    s.body = b->ctx.body ? b->ctx.body->binRefSelf() : nullptr;
+    s.last_output = b->ctx.last_output.refSelf();
+    s.extra = b->ctx.extra ? b->ctx.extra->hashRefSelf() : nullptr;
+    s.delegate_op = currentDelegateOpImpl(const_cast<PollPipelinePriv*>(b));
+    s.state = getStateStringImpl(b);
+    s.completed = b->completed;
+    s.closed = b->closed;
+}
+
+void qore_poll_pipeline_ops::publishImpl(PollPipelinePriv* b) {
+    if (QoreSyncPollPipeline* p = dynamic_cast<QoreSyncPollPipeline*>(b)) {
+        p->publish();
+    }
+}
+
+void qore_poll_pipeline_ops::prepareExtraImpl(PollPipelinePriv* b, ExceptionSink* xsink) {
+    if (b->ctx.extra && !b->ctx.extra->is_unique()) {
+        QoreHashNode* h = b->ctx.extra->copy();
+        b->ctx.extra->deref(xsink);
+        b->ctx.extra = h;
+    }
+}
+
+Queue* qore_poll_pipeline_ops::findQueueImpl(const PollPipelinePriv* b, int64 id) {
+    return id >= 0 && id < static_cast<int64>(b->queue_table.size()) ? b->queue_table[id] : nullptr;
+}
+
+AbstractAsyncAction* qore_poll_pipeline_ops::swapResultActionImpl(PollPipelinePriv* b, AbstractAsyncAction* action) {
+    std::swap(b->result_action, action);
+    return action;
+}
+
+// --- QoreSyncPollPipeline ---
+
+class QoreSyncPollPipeline::StepEnd {
+public:
+    DLLLOCAL StepEnd(QoreSyncPollPipeline& p, ExceptionSink* xsink) : p(p), xsink(xsink) {
+    }
+
+    DLLLOCAL ~StepEnd() {
+        if (!ended) {
+            p.endStep(xsink);
+        }
+    }
+
+    //! a pipeline that was aborted while the step ran returns neither a live poll info nor a silent completion
+    DLLLOCAL QoreHashNode* finish(QoreHashNode* rv) {
+        ended = true;
+        const bool error = *xsink;
+        if (p.endStep(xsink) && !error) {
+            if (rv) {
+                rv->deref(xsink);
+                rv = nullptr;
+            }
+            SocketAcceptPollSocketOperationBase::raiseEnded(xsink);
+        }
+        return rv;
+    }
+
+private:
+    QoreSyncPollPipeline& p;
+    ExceptionSink* xsink;
+    bool ended = false;
+};
+
+QoreHashNode* QoreSyncPollPipeline::continuePoll(ExceptionSink* xsink) {
+    bool is_ended;
+    {
+        SafeLocker al(m);
+        is_ended = aborted || abort_requested;
+        if (!is_ended && !stepping) {
+            stepping = true;
+            PollPipelinePriv::setReadyEvents(next_ready_events);
+            next_ready_events = 0;
+        } else {
+            al.unlock();
+            // the refusal is that of a socket poll operation, for the caller that continues a pipeline as one
+            if (is_ended) {
+                SocketAcceptPollSocketOperationBase::raiseEnded(xsink);
+            } else {
+                SocketAcceptPollSocketOperationBase::raiseStepActive(xsink);
+            }
+            qore_socket_poll_step_report_rejected(is_ended);
+            return nullptr;
+        }
+    }
+    StepEnd end(*this, xsink);
+#ifdef DEBUG
+    qore_dbg_poll_step_hold(QoreDbgPollStepHoldPoint::Admitted, this);
+#endif
+    QoreHashNode* rv = PollPipelinePriv::continuePoll(xsink);
+#ifdef DEBUG
+    qore_dbg_poll_step_hold(QoreDbgPollStepHoldPoint::PipelineStepped, this);
+#endif
+    return end.finish(rv);
+}
+
+void QoreSyncPollPipeline::publish() {
+    // only this thread changes the published state
+    if (qore_poll_pipeline_ops::isStateImpl(this, published)) {
+        return;
+    }
+    replaced.emplace_back();
+    qore_poll_pipeline_ops::getStateImpl(this, replaced.back());
+    AutoLocker al(m);
+    published.swap(replaced.back());
+}
+
+void QoreSyncPollPipeline::abortIntern(ExceptionSink* xsink) {
+#ifdef DEBUG
+    qore_dbg_poll_step_hold(QoreDbgPollStepHoldPoint::AbortDeferred, this);
+#endif
+    PollPipelinePriv::abort(xsink);
+}
+
+bool QoreSyncPollPipeline::endStep(ExceptionSink* xsink) {
+    bool rv = false;
+    std::vector<QorePollPipelineState> old;
+    QorePollPipelineState last;
+    while (true) {
+        // no allocation is made here: this also runs when a step ends with a C++ exception.  An abort that waited for
+        // the step allocates its error
+        QorePollPipelineState now;
+        qore_poll_pipeline_ops::getStateImpl(this, now);
+        const int pushed = PollPipelinePriv::getAndClearItemsPushed();
+        bool make_abort;
+        {
+            AutoLocker al(m);
+            published.swap(now);
+            if (pushed) {
+                items_pushed = pushed;
+            }
+            make_abort = abort_requested;
+            abort_requested = false;
+            if (make_abort) {
+                aborted = true;
+            } else {
+                // the next step can start in another thread as soon as the lock is released
+                old.swap(replaced);
+                stepping = false;
+            }
+        }
+        if (!make_abort) {
+            last.swap(now);
+            break;
+        }
+        now.release(xsink);
+        abortIntern(xsink);
+        rv = true;
+    }
+    last.release(xsink);
+    for (QorePollPipelineState& s : old) {
+        s.release(xsink);
+    }
+    return rv;
+}
+
+void QoreSyncPollPipeline::abort(ExceptionSink* xsink) {
+    {
+        AutoLocker al(m);
+        // a requested, running or completed abort is the same abort
+        if (aborted || abort_requested) {
+            return;
+        }
+        if (stepping) {
+            abort_requested = true;
+            return;
+        }
+        aborted = true;
+        stepping = true;
+    }
+    StepEnd end(*this, xsink);
+    abortIntern(xsink);
+}
+
+bool QoreSyncPollPipeline::goalReached() const {
+    AutoLocker al(m);
+    return published.completed || aborted || abort_requested;
+}
+
+bool QoreSyncPollPipeline::isClosed() const {
+    AutoLocker al(m);
+    return published.closed || aborted || abort_requested;
+}
+
+const char* QoreSyncPollPipeline::getStateImpl() const {
+    AutoLocker al(m);
+    return aborted || abort_requested ? "closed" : published.state;
+}
+
+SocketPollOperationBase* QoreSyncPollPipeline::currentDelegateOp() const {
+    AutoLocker al(m);
+    return published.delegate_op;
+}
+
+QoreValue QoreSyncPollPipeline::getOutput() const {
+    AutoLocker al(m);
+    return published.last_output.isNullOrNothing() ? QoreValue() : published.last_output.refSelf();
+}
+
+QoreHashNode* QoreSyncPollPipeline::getResult(ExceptionSink* xsink) const {
+    QorePollPipelineState s;
+    {
+        AutoLocker al(m);
+        s.copyRefs(published);
+    }
+    ReferenceHolder<QoreHashNode> rv(qore_poll_pipeline_ops::buildResultHash(s.status_code, s.headers, s.body,
+        s.last_output, s.extra, xsink), xsink);
+    s.release(xsink);
+    return rv.release();
+}
+
+int QoreSyncPollPipeline::getAndClearItemsPushed() {
+    AutoLocker al(m);
+    int rv = items_pushed;
+    items_pushed = 0;
+    return rv;
+}
+
+void QoreSyncPollPipeline::setReadyEvents(int events) {
+    AutoLocker al(m);
+    next_ready_events = events;
+}
+
+int QoreSyncPollPipeline::getStepCount() const {
+    AutoLocker al(m);
+    return PollPipelinePriv::getStepCount();
+}
+
+Queue* QoreSyncPollPipeline::findQueue(int64 queue_id) const {
+    AutoLocker al(m);
+    return qore_poll_pipeline_ops::findQueueImpl(this, queue_id);
+}
+
+static void pp_raise_invalid_queue(int64 queue_id, ExceptionSink* xsink) {
+    xsink->raiseException("PIPELINE-QUEUE-ERROR", "invalid queue ID %lld", queue_id);
+}
+
+QoreValue QoreSyncPollPipeline::getQueueItem(int64 queue_id, ExceptionSink* xsink) {
+    Queue* q = findQueue(queue_id);
+    if (!q) {
+        pp_raise_invalid_queue(queue_id, xsink);
+        return QoreValue();
+    }
+    return q->empty() ? QoreValue() : pp_take_queue_item(q, -1, xsink);
+}
+
+QoreValue QoreSyncPollPipeline::getQueueItemBlocking(int64 queue_id, int timeout_ms, ExceptionSink* xsink) {
+    Queue* q = findQueue(queue_id);
+    if (!q) {
+        pp_raise_invalid_queue(queue_id, xsink);
+        return QoreValue();
+    }
+    return pp_take_queue_item(q, timeout_ms, xsink);
+}
+
+void QoreSyncPollPipeline::pushQueueItem(int64 queue_id, QoreValue item, ExceptionSink* xsink) {
+    Queue* q = findQueue(queue_id);
+    if (!q) {
+        pp_raise_invalid_queue(queue_id, xsink);
+        item.discard(xsink);
+        return;
+    }
+    q->push(xsink, item);
+}
+
+bool QoreSyncPollPipeline::queueHasItems(int64 queue_id) const {
+    Queue* q = findQueue(queue_id);
+    return q && !q->empty();
+}
+
+int QoreSyncPollPipeline::getQueueSize(int64 queue_id) const {
+    Queue* q = findQueue(queue_id);
+    return q ? q->size() : 0;
+}
+
+void QoreSyncPollPipeline::setResultAction(AbstractAsyncAction* action, ExceptionSink* xsink) {
+    assert(action);
+    // the action that is replaced is released after the lock
+    ReferenceHolder<AbstractAsyncAction> old(action, xsink);
+    QorePollPipelineBuildGuard guard(this, xsink);
+    if (guard) {
+        old = qore_poll_pipeline_ops::swapResultActionImpl(this, old.release());
+    }
+}
+
+void QoreSyncPollPipeline::deref(ExceptionSink* xsink) {
+    if (ROdereference()) {
+        // no other thread has the pipeline any more
+        published.release(xsink);
+        cleanup(xsink);
+        delete this;
+    }
+}
+
+void QoreSyncPollPipeline::deref() {
+    if (ROdereference()) {
+        ExceptionSink xsink;
+        published.release(&xsink);
+        cleanup(&xsink);
+        delete this;
+    }
+}
+
+QorePollPipelineBuildGuard::QorePollPipelineBuildGuard(QoreSyncPollPipeline* n_p, ExceptionSink* xsink) : p(n_p) {
+    p->m.lock();
+    if (p->stepping) {
+        p->m.unlock();
+        p = nullptr;
+        xsink->raiseException("POLL-PIPELINE-ERROR", "the pipeline cannot be changed while it is being continued or "
+            "aborted in another thread");
+    }
+}
+
+QorePollPipelineBuildGuard::~QorePollPipelineBuildGuard() {
+    if (p) {
+        // a step that is added can be the current one
+        p->published.state = qore_poll_pipeline_ops::getStateStringImpl(p);
+        p->m.unlock();
     }
 }
 
@@ -2413,6 +2909,34 @@ void qore_poll_pipeline_ops::setErrorImpl(PollPipelinePriv* b, const char* err, 
     to the AsyncIoController. The I/O thread drives the pipeline by calling
     continuePoll() repeatedly until all steps complete.
 
+    @anchor pollpipeline_repeated_steps
+    @par Repeated Steps
+    Steps can go back to an earlier step with addGoto(), addYield() and the branch methods.  One call of continuePoll()
+    makes at most 1024 steps, plus 16 for each step of the pipeline; then it returns poll information with a timeout
+    of 0 milliseconds, and the next call goes on with the next step.  Steps that are repeated must include one that makes progress
+    or addYield(): a pipeline that makes this many steps without connecting, sending or receiving anything and without
+    taking an item from a queue ends with a \c POLL-PIPELINE-ERROR exception.
+    A pipeline that goes to a step with a negative index ends with this exception too; a step index that is not less
+    than the number of steps ends the pipeline as its last step does.
+
+    @anchor pollpipeline_threads
+    @par Use in More Than One Thread
+    The methods can be called while another thread, such as an I/O thread of an AsyncIoController, continues the
+    pipeline:
+    - the methods that read, such as getOutput(), getResult(), getState() and goalReached(), give the state of the
+      pipeline at the end of a step, or at the last point of the running one where another thread can be told of it:
+      before a result is delivered, before a step made with addPushQueue() pushes its item, and before a delegate
+      operation is continued.  The pong and the close frame with which a WebSocket pipeline answers are pushed to its
+      send Queue before that: the state tells of them when the step has ended.  A value that was returned is not
+      changed by later steps
+    - abort() while the pipeline is being continued is made when the running step ends; the pipeline is closed for all
+      methods at once, and the continuePoll() call of this step raises \c SOCKET-POLL-OPERATION-ENDED.  That is also so
+      for an abort() that code makes when it gets the result, if the step that delivered it has not ended
+    - continuePoll() raises \c SOCKET-POLL-OPERATION-ERROR while another thread continues the pipeline, and
+      \c SOCKET-POLL-OPERATION-ENDED after abort()
+    - the methods that add or change steps, Queues and the result action raise \c POLL-PIPELINE-ERROR while the
+      pipeline is being continued; add all steps before the pipeline is submitted
+
     @par Example:
     @code{.py}
     Socket sock();
@@ -2429,7 +2953,7 @@ void qore_poll_pipeline_ops::setErrorImpl(PollPipelinePriv* b, const char* err, 
 */
 qclass PollPipeline [
     ns=Qore;
-    arg=PollPipelinePriv* priv;
+    arg=QoreSyncPollPipeline* priv;
     vparent=SocketPollOperationBase<auto>
 ];
 
@@ -2452,7 +2976,7 @@ PollPipeline::constructor(Socket[QoreSocketObject] socket) [flags=NAMED_ARGS] {
 
     sock_ptr->ref();
     self->setPrivate(CID_POLLPIPELINE,
-        new PollPipelinePriv(self, sock_ptr));
+        new QoreSyncPollPipeline(self, sock_ptr));
 }
 
 //! Creates a delegate-only pipeline (no socket required)
@@ -2468,7 +2992,7 @@ PollPipeline::constructor(*string goal) [flags=NAMED_ARGS] {
         goal ? new QoreStringNode(goal->c_str()) : new QoreStringNode("poll_pipeline"), xsink);
 
     self->setPrivate(CID_POLLPIPELINE,
-        new PollPipelinePriv(self, nullptr));
+        new QoreSyncPollPipeline(self, nullptr));
 }
 
 //! Destroys the object
@@ -2502,6 +3026,10 @@ int PollPipeline::addConnect(string target) [dom=NETWORK; flags=NAMED_ARGS] {
             xsink)) {
         return -1;
     }
+    QorePollPipelineBuildGuard guard(priv, xsink);
+    if (!guard) {
+        return -1;
+    }
     return priv->addConnect(target->c_str());
 }
 
@@ -2518,6 +3046,10 @@ int PollPipeline::addConnectSsl(string target) [dom=NETWORK; flags=NAMED_ARGS] {
             xsink)) {
         return -1;
     }
+    QorePollPipelineBuildGuard guard(priv, xsink);
+    if (!guard) {
+        return -1;
+    }
     return priv->addConnectSsl(target->c_str());
 }
 
@@ -2527,6 +3059,10 @@ int PollPipeline::addConnectSsl(string target) [dom=NETWORK; flags=NAMED_ARGS] {
     @since %Qore 3.0
 */
 int PollPipeline::addSslUpgrade() [dom=NETWORK] {
+    QorePollPipelineBuildGuard guard(priv, xsink);
+    if (!guard) {
+        return -1;
+    }
     return priv->addSslUpgrade();
 }
 
@@ -2552,6 +3088,10 @@ int PollPipeline::addSend(data payload) [dom=NETWORK; flags=NAMED_ARGS] {
             payload.getFullTypeName());
         return -1;
     }
+    QorePollPipelineBuildGuard guard(priv, xsink);
+    if (!guard) {
+        return -1;
+    }
     return priv->addSend(bin.release());
 }
 
@@ -2567,6 +3107,10 @@ int PollPipeline::addSend(data payload) [dom=NETWORK; flags=NAMED_ARGS] {
     @since %Qore 3.0
 */
 int PollPipeline::addReadHttpHeader() [dom=NETWORK] {
+    QorePollPipelineBuildGuard guard(priv, xsink);
+    if (!guard) {
+        return -1;
+    }
     return priv->addRecvHeader();
 }
 
@@ -2584,6 +3128,10 @@ int PollPipeline::addReadHttpHeader() [dom=NETWORK] {
     @since %Qore 3.0
 */
 int PollPipeline::addReadHttpBody(*string method) [dom=NETWORK; flags=NAMED_ARGS] {
+    QorePollPipelineBuildGuard guard(priv, xsink);
+    if (!guard) {
+        return -1;
+    }
     return priv->addReadHttpBody(method ? method->c_str() : "");
 }
 
@@ -2596,6 +3144,9 @@ int PollPipeline::addReadHttpBody(*string method) [dom=NETWORK; flags=NAMED_ARGS
 
     @param operation the poll operation object (must have C++ SocketPollOperationBase private data)
     @return the step index
+
+    @throw POLL-PIPELINE-ERROR \a operation is the pipeline itself, has no poll operation or needs a worker thread, or
+    the pipeline is being continued or aborted in another thread
 
     @since %Qore 3.0
 */
@@ -2616,8 +3167,17 @@ int PollPipeline::addDelegate(object operation) [dom=NETWORK; flags=NAMED_ARGS] 
             "delegate object requires worker dispatch and cannot be run from PollPipeline");
         return -1;
     }
-    // addDelegate takes its own refs; release the getReferencedPrivateData ref
-    int rv = priv->addDelegate(spop, const_cast<QoreObject*>(operation));
+    int rv = -1;
+    if (spop == priv) {
+        // its step could never be made, and the object would keep itself
+        xsink->raiseException("POLL-PIPELINE-ERROR", "a pipeline cannot delegate to itself");
+    } else {
+        QorePollPipelineBuildGuard guard(priv, xsink);
+        if (guard) {
+            rv = priv->addDelegate(spop, const_cast<QoreObject*>(operation));
+        }
+    }
+    // addDelegate() takes its own references; the one of getReferencedPrivateData() is released without the lock
     spop->deref(xsink);
     return rv;
 }
@@ -2630,6 +3190,10 @@ int PollPipeline::addDelegate(object operation) [dom=NETWORK; flags=NAMED_ARGS] 
     @since %Qore 3.0
 */
 int PollPipeline::addRecvExact(int byte_count, bool as_string = False) [dom=NETWORK; flags=NAMED_ARGS] {
+    QorePollPipelineBuildGuard guard(priv, xsink);
+    if (!guard) {
+        return -1;
+    }
     return priv->addRecvExact((size_t)byte_count, as_string);
 }
 
@@ -2655,6 +3219,10 @@ int PollPipeline::addRecvUntilBytes(string pattern, bool as_string = True, int m
         return xsink->raiseException("PIPELINE-ADD-ERROR", "the maximum size cannot be negative (" QLLD ")",
             max_size);
     }
+    QorePollPipelineBuildGuard guard(priv, xsink);
+    if (!guard) {
+        return -1;
+    }
     return priv->addRecvUntil(pattern->c_str(), as_string, static_cast<size_t>(max_size));
 }
 
@@ -2665,6 +3233,10 @@ int PollPipeline::addRecvUntilBytes(string pattern, bool as_string = True, int m
     @since %Qore 3.0
 */
 int PollPipeline::addRecvData(bool as_string = False) [dom=NETWORK; flags=NAMED_ARGS] {
+    QorePollPipelineBuildGuard guard(priv, xsink);
+    if (!guard) {
+        return -1;
+    }
     return priv->addRecvData(as_string);
 }
 
@@ -2677,6 +3249,10 @@ int PollPipeline::addRecvData(bool as_string = False) [dom=NETWORK; flags=NAMED_
     @since %Qore 3.0
 */
 int PollPipeline::addDeliverResult() {
+    QorePollPipelineBuildGuard guard(priv, xsink);
+    if (!guard) {
+        return -1;
+    }
     return priv->addDeliverResult();
 }
 
@@ -2693,6 +3269,10 @@ int PollPipeline::addDeliverResult() {
 */
 int PollPipeline::addValidateHeaderPrefix(
         string header_name, string expected_prefix, string error_code) [flags=NAMED_ARGS] {
+    QorePollPipelineBuildGuard guard(priv, xsink);
+    if (!guard) {
+        return -1;
+    }
     return priv->addValidateHeaderPrefix(header_name->c_str(), expected_prefix->c_str(), error_code->c_str());
 }
 
@@ -2706,6 +3286,10 @@ int PollPipeline::addValidateHeaderPrefix(
     @since %Qore 3.0
 */
 int PollPipeline::addExtractOutputField(string field_name) [flags=NAMED_ARGS] {
+    QorePollPipelineBuildGuard guard(priv, xsink);
+    if (!guard) {
+        return -1;
+    }
     return priv->addExtractOutputField(field_name->c_str());
 }
 
@@ -2720,6 +3304,10 @@ int PollPipeline::addExtractOutputField(string field_name) [flags=NAMED_ARGS] {
     @since %Qore 3.0
 */
 int PollPipeline::addValidateWebSocketAccept(string websocket_key, string error_code) [flags=NAMED_ARGS] {
+    QorePollPipelineBuildGuard guard(priv, xsink);
+    if (!guard) {
+        return -1;
+    }
     return priv->addValidateWebSocketAccept(websocket_key->c_str(), error_code->c_str());
 }
 
@@ -2738,6 +3326,10 @@ int PollPipeline::addValidateWebSocketAccept(string websocket_key, string error_
 */
 int PollPipeline::addValidateStatus(
         int min_status, int max_status, string error_code) [dom=NETWORK; flags=NAMED_ARGS] {
+    QorePollPipelineBuildGuard guard(priv, xsink);
+    if (!guard) {
+        return -1;
+    }
     return priv->addValidateStatus((int)min_status, (int)max_status, error_code->c_str());
 }
 
@@ -2754,6 +3346,10 @@ int PollPipeline::addValidateStatus(
 */
 int PollPipeline::addBranchOnStatus(
         int min_status, int max_status, int true_step, int false_step) [flags=NAMED_ARGS] {
+    QorePollPipelineBuildGuard guard(priv, xsink);
+    if (!guard) {
+        return -1;
+    }
     return priv->addBranchOnStatus((int)min_status, (int)max_status, (int)true_step, (int)false_step);
 }
 
@@ -2770,6 +3366,10 @@ int PollPipeline::addBranchOnStatus(
     @since %Qore 3.0
 */
 int PollPipeline::addSendFromContext(string context_key) [dom=NETWORK; flags=NAMED_ARGS] {
+    QorePollPipelineBuildGuard guard(priv, xsink);
+    if (!guard) {
+        return -1;
+    }
     return priv->addSendFromContext(context_key->c_str());
 }
 
@@ -2795,6 +3395,10 @@ int PollPipeline::addSendFromContext(string context_key) [dom=NETWORK; flags=NAM
 */
 int PollPipeline::addRecvLineResponse(
         string code_key, string text_key, string error_code) [dom=NETWORK; flags=NAMED_ARGS] {
+    QorePollPipelineBuildGuard guard(priv, xsink);
+    if (!guard) {
+        return -1;
+    }
     return priv->addRecvLineResponse(code_key->c_str(), text_key->c_str(), error_code->c_str());
 }
 
@@ -2810,6 +3414,10 @@ int PollPipeline::addRecvLineResponse(
     @since %Qore 3.0
 */
 int PollPipeline::addBranchOnContextKey(string context_key, int true_step, int false_step) [flags=NAMED_ARGS] {
+    QorePollPipelineBuildGuard guard(priv, xsink);
+    if (!guard) {
+        return -1;
+    }
     return priv->addBranchOnContextKey(context_key->c_str(), (int)true_step, (int)false_step);
 }
 
@@ -2828,6 +3436,10 @@ int PollPipeline::addBranchOnContextKey(string context_key, int true_step, int f
 */
 int PollPipeline::addBranchOnContextValue(
         string context_key, string value, int true_step, int false_step) [flags=NAMED_ARGS] {
+    QorePollPipelineBuildGuard guard(priv, xsink);
+    if (!guard) {
+        return -1;
+    }
     return priv->addBranchOnContextValue(context_key->c_str(), value->c_str(),
         (int)true_step, (int)false_step);
 }
@@ -2856,6 +3468,10 @@ pipeline.addBranchOnContextInt("login_code", 334, challenge_step, done_step);
 */
 int PollPipeline::addBranchOnContextInt(
         string context_key, int value, int true_step, int false_step) [flags=NAMED_ARGS] {
+    QorePollPipelineBuildGuard guard(priv, xsink);
+    if (!guard) {
+        return -1;
+    }
     return priv->addBranchOnContextInt(context_key->c_str(), value,
         (int)true_step, (int)false_step);
 }
@@ -2911,6 +3527,10 @@ int PollPipeline::addRecvImapResponse(string tag_key, string resp_key, string er
             (int)max_size);
         return -1;
     }
+    QorePollPipelineBuildGuard guard(priv, xsink);
+    if (!guard) {
+        return -1;
+    }
     return priv->addRecvImapResponse(tag_key->c_str(), resp_key->c_str(), error_code->c_str(),
         (size_t)max_size);
 }
@@ -2924,6 +3544,10 @@ int PollPipeline::addRecvImapResponse(string tag_key, string resp_key, string er
 */
 int PollPipeline::addSetContextValue(string context_key, string value) [flags=NAMED_ARGS] {
     // the string is stored with its encoding and all of its bytes
+    QorePollPipelineBuildGuard guard(priv, xsink);
+    if (!guard) {
+        return -1;
+    }
     return priv->addSetContextValue(context_key->c_str(), *value);
 }
 
@@ -2953,6 +3577,10 @@ int PollPipeline::addSetContextBinary(string context_key, data value) [flags=NAM
             value.getFullTypeName());
         return -1;
     }
+    QorePollPipelineBuildGuard guard(priv, xsink);
+    if (!guard) {
+        return -1;
+    }
     return priv->addSetContextBinary(context_key->c_str(), bin.release());
 }
 
@@ -2973,6 +3601,10 @@ int PollPipeline::addSetContextBinary(string context_key, data value) [flags=NAM
 */
 int PollPipeline::addCheckContains(
         string source_key, string substring, string result_key) [flags=NAMED_ARGS] {
+    QorePollPipelineBuildGuard guard(priv, xsink);
+    if (!guard) {
+        return -1;
+    }
     return priv->addCheckContains(source_key->c_str(), substring->c_str(),
         result_key->c_str());
 }
@@ -2992,6 +3624,10 @@ int PollPipeline::addCheckContains(
     @since %Qore 3.0
 */
 int PollPipeline::addValidateResponsePrefix(string expected_prefix, string error_code) [flags=NAMED_ARGS] {
+    QorePollPipelineBuildGuard guard(priv, xsink);
+    if (!guard) {
+        return -1;
+    }
     return priv->addValidateResponsePrefix(expected_prefix->c_str(), error_code->c_str());
 }
 
@@ -3021,6 +3657,10 @@ int PollPipeline::addMakePop3ApopCommand(
             "POLL-PIPELINE-ERROR", xsink)) {
         return QoreValue();
     }
+    QorePollPipelineBuildGuard guard(priv, xsink);
+    if (!guard) {
+        return -1;
+    }
     return priv->addMakePop3ApopCommand(
         command_key->c_str(), present_key->c_str(), username->c_str(), password->c_str());
 }
@@ -3033,6 +3673,10 @@ int PollPipeline::addMakePop3ApopCommand(
     @since %Qore 3.0
 */
 int PollPipeline::addSetContextBool(string context_key, bool value) [flags=NAMED_ARGS] {
+    QorePollPipelineBuildGuard guard(priv, xsink);
+    if (!guard) {
+        return -1;
+    }
     return priv->addSetContextBool(context_key->c_str(), value);
 }
 
@@ -3051,6 +3695,10 @@ int PollPipeline::addSetContextBool(string context_key, bool value) [flags=NAMED
 */
 int PollPipeline::addSelectContextValue(string result_key, string condition_key,
         string true_source_key, string false_source_key) [flags=NAMED_ARGS] {
+    QorePollPipelineBuildGuard guard(priv, xsink);
+    if (!guard) {
+        return -1;
+    }
     return priv->addSelectContextValue(result_key->c_str(), condition_key->c_str(),
         true_source_key->c_str(), false_source_key->c_str());
 }
@@ -3066,6 +3714,10 @@ int PollPipeline::addSelectContextValue(string result_key, string condition_key,
     @since %Qore 3.0
 */
 int PollPipeline::addContextOr(string result_key, string key_a, string key_b) [flags=NAMED_ARGS] {
+    QorePollPipelineBuildGuard guard(priv, xsink);
+    if (!guard) {
+        return -1;
+    }
     return priv->addContextOr(result_key->c_str(), key_a->c_str(), key_b->c_str());
 }
 
@@ -3104,6 +3756,10 @@ int PollPipeline::addCheckRegex(string source_key, string pattern, string result
         xsink->raiseException("REGEX-COMPILATION-ERROR", "the regular expression contains a NUL character");
         return QoreValue();
     }
+    QorePollPipelineBuildGuard guard(priv, xsink);
+    if (!guard) {
+        return -1;
+    }
     int rv = priv->addCheckRegex(source_key->c_str(), p->c_str(), p->size(), result_key->c_str(), xsink);
     if (*xsink) {
         return QoreValue();
@@ -3130,6 +3786,10 @@ pipeline.addRequireContextKey("server_has_smtputf8", "SMTP-SEND-ERROR", "the ser
     @since %Qore 3.0
 */
 int PollPipeline::addRequireContextKey(string context_key, string error_code, string desc) [flags=NAMED_ARGS] {
+    QorePollPipelineBuildGuard guard(priv, xsink);
+    if (!guard) {
+        return -1;
+    }
     return priv->addRequireContextKey(context_key->c_str(), error_code->c_str(), desc->c_str());
 }
 
@@ -3140,6 +3800,10 @@ int PollPipeline::addRequireContextKey(string context_key, string error_code, st
     @since %Qore 3.0
 */
 int PollPipeline::addGoto(int target_step) [flags=NAMED_ARGS] {
+    QorePollPipelineBuildGuard guard(priv, xsink);
+    if (!guard) {
+        return -1;
+    }
     return priv->addGoto((int)target_step);
 }
 
@@ -3152,6 +3816,10 @@ int PollPipeline::addGoto(int target_step) [flags=NAMED_ARGS] {
     @since %Qore 3.0
 */
 int PollPipeline::addQueue() {
+    QorePollPipelineBuildGuard guard(priv, xsink);
+    if (!guard) {
+        return -1;
+    }
     return priv->addQueue();
 }
 
@@ -3159,9 +3827,18 @@ int PollPipeline::addQueue() {
 /** @param queue_id the queue ID returned by addQueue()
     @return the step index
 
+    @throw PIPELINE-QUEUE-ERROR the pipeline has no Queue with this ID
+
     @since %Qore 3.0
 */
 int PollPipeline::addPushQueue(int queue_id) [flags=NAMED_ARGS] {
+    QorePollPipelineBuildGuard guard(priv, xsink);
+    if (!guard) {
+        return -1;
+    }
+    if (!qore_poll_pipeline_ops(priv).checkQueue(queue_id, xsink)) {
+        return -1;
+    }
     return priv->addPushQueue((int)queue_id);
 }
 
@@ -3172,9 +3849,18 @@ int PollPipeline::addPushQueue(int queue_id) [flags=NAMED_ARGS] {
     @param queue_id the queue ID returned by addQueue()
     @return the step index
 
+    @throw PIPELINE-QUEUE-ERROR the pipeline has no Queue with this ID
+
     @since %Qore 3.0
 */
 int PollPipeline::addDrainQueueSend(int queue_id) [dom=NETWORK; flags=NAMED_ARGS] {
+    QorePollPipelineBuildGuard guard(priv, xsink);
+    if (!guard) {
+        return -1;
+    }
+    if (!qore_poll_pipeline_ops(priv).checkQueue(queue_id, xsink)) {
+        return -1;
+    }
     return priv->addDrainQueueSend((int)queue_id);
 }
 
@@ -3188,6 +3874,10 @@ int PollPipeline::addDrainQueueSend(int queue_id) [dom=NETWORK; flags=NAMED_ARGS
     @since %Qore 3.0
 */
 int PollPipeline::addYield(int resume_step) [flags=NAMED_ARGS] {
+    QorePollPipelineBuildGuard guard(priv, xsink);
+    if (!guard) {
+        return -1;
+    }
     return priv->addYield((int)resume_step);
 }
 
@@ -3198,9 +3888,18 @@ int PollPipeline::addYield(int resume_step) [flags=NAMED_ARGS] {
     @param true_step the step index for the true condition
     @param false_step the step index for the false condition
 
+    @throw POLL-PIPELINE-ERROR the pipeline has no step with the index \a step_index
+
     @since %Qore 3.0
 */
 nothing PollPipeline::setStepTarget(int step_index, int true_step, int false_step) [flags=NAMED_ARGS] {
+    QorePollPipelineBuildGuard guard(priv, xsink);
+    if (!guard) {
+        return QoreValue();
+    }
+    if (!qore_poll_pipeline_ops(priv).checkStep(step_index, xsink)) {
+        return QoreValue();
+    }
     priv->setStepTarget((int)step_index, (int)true_step, (int)false_step);
 }
 
@@ -3220,6 +3919,10 @@ nothing PollPipeline::setStepTarget(int step_index, int true_step, int false_ste
     @since %Qore 3.0
 */
 int PollPipeline::addRecvWsFrame() [dom=NETWORK] {
+    QorePollPipelineBuildGuard guard(priv, xsink);
+    if (!guard) {
+        return -1;
+    }
     return priv->addRecvFramed(wsFrameSizer);
 }
 
@@ -3243,6 +3946,10 @@ int PollPipeline::addRecvWsFrame() [dom=NETWORK] {
     @since %Qore 3.0
 */
 int PollPipeline::addWsDecodeFrame() {
+    QorePollPipelineBuildGuard guard(priv, xsink);
+    if (!guard) {
+        return -1;
+    }
     return priv->addTransform(wsDecodeFrame);
 }
 
@@ -3257,10 +3964,19 @@ int PollPipeline::addWsDecodeFrame() {
 
     @return the step index
 
+    @throw PIPELINE-QUEUE-ERROR the pipeline has no Queue with this ID
+
     @since %Qore 3.0
 */
 int PollPipeline::addWsControlFrameHandler(
         int send_queue_id, bool client_mask = True) [flags=NAMED_ARGS] {
+    QorePollPipelineBuildGuard guard(priv, xsink);
+    if (!guard) {
+        return -1;
+    }
+    if (!qore_poll_pipeline_ops(priv).checkQueue(send_queue_id, xsink)) {
+        return -1;
+    }
     Queue* q = priv->getQueuePtr((int)send_queue_id);
     return priv->addTransform(makeWsControlFrameHandler(q, client_mask));
 }
@@ -3276,6 +3992,10 @@ int PollPipeline::addWsControlFrameHandler(
     @since %Qore 3.0
 */
 int PollPipeline::addBranchOnWsControlFrame(int true_step, int false_step) [flags=NAMED_ARGS] {
+    QorePollPipelineBuildGuard guard(priv, xsink);
+    if (!guard) {
+        return -1;
+    }
     return priv->addBranch(wsIsControlFrame, (int)true_step, (int)false_step);
 }
 
@@ -3288,6 +4008,10 @@ int PollPipeline::addBranchOnWsControlFrame(int true_step, int false_step) [flag
     @since %Qore 3.0
 */
 int PollPipeline::addBranchOnWsClosed(int true_step, int false_step) [flags=NAMED_ARGS] {
+    QorePollPipelineBuildGuard guard(priv, xsink);
+    if (!guard) {
+        return -1;
+    }
     return priv->addBranch(wsIsClosed, (int)true_step, (int)false_step);
 }
 
@@ -3300,6 +4024,10 @@ int PollPipeline::addBranchOnWsClosed(int true_step, int false_step) [flags=NAME
     @since %Qore 3.0
 */
 int PollPipeline::addBranchOnWsClosingDone(int true_step, int false_step) [flags=NAMED_ARGS] {
+    QorePollPipelineBuildGuard guard(priv, xsink);
+    if (!guard) {
+        return -1;
+    }
     return priv->addBranch(wsIsClosingDone, (int)true_step, (int)false_step);
 }
 
@@ -3312,6 +4040,10 @@ int PollPipeline::addBranchOnWsClosingDone(int true_step, int false_step) [flags
     @since %Qore 3.0
 */
 int PollPipeline::addBranchOnEof(int true_step, int false_step) [flags=NAMED_ARGS] {
+    QorePollPipelineBuildGuard guard(priv, xsink);
+    if (!guard) {
+        return -1;
+    }
     return priv->addBranch([](const PollPipelinePriv::Context& ctx) {
         return ctx.eof;
     }, (int)true_step, (int)false_step);
@@ -3326,6 +4058,10 @@ int PollPipeline::addBranchOnEof(int true_step, int false_step) [flags=NAMED_ARG
     @since %Qore 3.0
 */
 int PollPipeline::addBranchOnHasFrame(int true_step, int false_step) [flags=NAMED_ARGS] {
+    QorePollPipelineBuildGuard guard(priv, xsink);
+    if (!guard) {
+        return -1;
+    }
     return priv->addBranch([](const PollPipelinePriv::Context& ctx) {
         return ctx.has_frame;
     }, (int)true_step, (int)false_step);
@@ -3335,10 +4071,13 @@ int PollPipeline::addBranchOnHasFrame(int true_step, int false_step) [flags=NAME
 /** @param queue_id the queue ID
     @return the item or @ref nothing if empty
 
+    @note an item that is a string or a binary value counts toward the memory limit of the sandbox that takes it, if it
+    is not counted already
+
     @since %Qore 3.0
 */
 auto PollPipeline::getQueueItem(int queue_id) [flags=NAMED_ARGS] {
-    return priv->getQueueItem((int)queue_id, xsink);
+    return qore_sb_adopted(priv->getQueueItem(queue_id, xsink));
 }
 
 //! Gets the next item from an internal Queue (blocking with timeout)
@@ -3346,10 +4085,13 @@ auto PollPipeline::getQueueItem(int queue_id) [flags=NAMED_ARGS] {
     @param timeout_ms timeout in milliseconds (0 = wait forever)
     @return the item or @ref nothing if timed out
 
+    @note an item that is a string or a binary value counts toward the memory limit of the sandbox that takes it, if it
+    is not counted already
+
     @since %Qore 3.0
 */
 auto PollPipeline::getQueueItemBlocking(int queue_id, timeout timeout_ms) [flags=NAMED_ARGS] {
-    return priv->getQueueItemBlocking((int)queue_id, (int)timeout_ms, xsink);
+    return qore_sb_adopted(priv->getQueueItemBlocking(queue_id, (int)timeout_ms, xsink));
 }
 
 //! Pushes an item to an internal Queue (thread-safe)
@@ -3359,7 +4101,7 @@ auto PollPipeline::getQueueItemBlocking(int queue_id, timeout timeout_ms) [flags
     @since %Qore 3.0
 */
 nothing PollPipeline::pushQueueItem(int queue_id, auto item) [flags=NAMED_ARGS] {
-    priv->pushQueueItem((int)queue_id, item.refSelf(), xsink);
+    priv->pushQueueItem(queue_id, item.refSelf(), xsink);
 }
 
 //! Returns True if an internal Queue has items
@@ -3369,7 +4111,7 @@ nothing PollPipeline::pushQueueItem(int queue_id, auto item) [flags=NAMED_ARGS] 
     @since %Qore 3.0
 */
 bool PollPipeline::queueHasItems(int queue_id) [flags=RET_VALUE_ONLY,NAMED_ARGS] {
-    return priv->queueHasItems((int)queue_id);
+    return priv->queueHasItems(queue_id);
 }
 
 //! Returns the number of items in an internal Queue
@@ -3379,7 +4121,7 @@ bool PollPipeline::queueHasItems(int queue_id) [flags=RET_VALUE_ONLY,NAMED_ARGS]
     @since %Qore 3.0
 */
 int PollPipeline::getQueueSize(int queue_id) [flags=RET_VALUE_ONLY,NAMED_ARGS] {
-    return priv->getQueueSize((int)queue_id);
+    return priv->getQueueSize(queue_id);
 }
 
 //! Sets a Promise as the result action
@@ -3393,7 +4135,7 @@ int PollPipeline::getQueueSize(int queue_id) [flags=RET_VALUE_ONLY,NAMED_ARGS] {
 nothing PollPipeline::setResultPromise(Promise[QorePromise] promise) [flags=NAMED_ARGS] {
     QoreObject* promise_obj = const_cast<QoreObject*>(
         get_param_value(args, 0).get<const QoreObject>());
-    priv->setResultAction(new PromiseAction(*promise, promise_obj));
+    priv->setResultAction(new PromiseAction(*promise, promise_obj), xsink);
 }
 
 //! Sets a Channel as the result action (streaming)
@@ -3413,7 +4155,7 @@ nothing PollPipeline::setResultChannel(object channel) [flags=NAMED_ARGS] {
         return QoreValue();
     }
     ReferenceHolder<QoreChannel> ch_holder(ch, xsink);
-    priv->setResultAction(new ChannelAction(ch));
+    priv->setResultAction(new ChannelAction(ch), xsink);
 }
 
 //! Returns the goal
@@ -3460,13 +4202,18 @@ bool PollPipeline::goalReached() [flags=RET_VALUE_ONLY] {
 
 //! Continues the poll operation
 /** @return socket poll info for the next poll cycle, or NOTHING if complete
+
+    @throw SOCKET-POLL-OPERATION-ERROR another thread is continuing the pipeline
+    @throw SOCKET-POLL-OPERATION-ENDED the pipeline was aborted
+    @throw POLL-PIPELINE-ERROR a step failed; see @ref pollpipeline_repeated_steps
 */
 *hash<SocketPollInfo> PollPipeline::continuePoll() {
-    return priv->continuePoll(xsink);
+    return qore_socket_poll_op_continue_from_code(priv, xsink);
 }
 
 //! Aborts the pipeline
-/** Closes the pipeline and notifies the result action with an error.
+/** Closes the pipeline and notifies the result action with an error.  If another thread is continuing the pipeline,
+    that thread does it when its step ends; the pipeline is closed at once.
 */
 nothing PollPipeline::abort() {
     priv->abort(xsink);
@@ -3481,7 +4228,7 @@ nothing PollPipeline::abort() {
     @ref Qore::SandboxManager::isGovernedObject() "SandboxManager::isGovernedObject()")
 */
 auto PollPipeline::getOutput() [flags=RET_VALUE_ONLY] {
-    return priv->getOutput();
+    return qore_sb_adopted(priv->getOutput());
 }
 
 //! Returns the current pipeline result hash

@@ -228,6 +228,9 @@ public class InsightlyDataProviderBase inherits DataProvider::AbstractDataProvid
         @return a list of all result records
     */
     private list<hash<auto>> fetchPages(string path, *hash<auto> params, *int limit, reference<int> page_count) {
+        if (exists limit && limit <= 0) {
+            return ();
+        }
         list<hash<auto>> results = ();
         int skip = 0;
         int top = limit && limit < DefaultPageSize ? limit : DefaultPageSize;
@@ -446,16 +449,16 @@ public class InsightlyDataProviderBase inherits DataProvider::AbstractDataProvid
         if (search_options.top) {
             params.top = search_options.top;
         }
-        if (search_options.brief) {
+        if (exists search_options.brief) {
             params.brief = search_options.brief ? "true" : "false";
         }
-        if (search_options.count_total) {
+        if (exists search_options.count_total) {
             params.count_total = search_options.count_total ? "true" : "false";
         }
-        if (search_options.field_name) {
+        if (search_options.field_name.val()) {
             params.field_name = search_options.field_name;
         }
-        if (search_options.field_value) {
+        if (exists search_options.field_value && string(search_options.field_value).val()) {
             params.field_value = search_options.field_value;
         }
         if (search_options.updated_after_utc) {
@@ -491,17 +494,22 @@ public class InsightlyDataProviderBase inherits DataProvider::AbstractDataProvid
             *hash<auto> where_cond, *hash<auto> search_options, string id_field = "id") {
         if (search_options{id_field}) {
             hash<auto> result = doGet(resource + "/" + string(search_options{id_field}));
-            return new DefaultRecordIterator<hash<auto>>(new ListHashIterator((result,)),
+            list<hash<auto>> records = result ? (result,) : ();
+            return new DefaultRecordIterator<hash<auto>>(new ListHashIterator(records),
+                where_cond, search_options);
+        }
+        if (exists search_options.top && search_options.top <= 0) {
+            return new DefaultRecordIterator<hash<auto>>(new ListHashIterator(()),
                 where_cond, search_options);
         }
         bool use_search = InsightlyDataProviderBase::requiresSearchEndpoint(search_options);
         string path = use_search ? resource + "/Search" : resource;
         hash<auto> params = InsightlyDataProviderBase::buildListParams(search_options);
         list<hash<auto>> records;
-        if (search_options.top || search_options.skip || use_search) {
+        if (search_options.top || search_options.skip) {
             records = doGetList(path, params);
         } else {
-            records = fetchAllPages(path);
+            records = fetchAllPages(path, params);
         }
         return new DefaultRecordIterator<hash<auto>>(new ListHashIterator(records),
             where_cond, search_options);

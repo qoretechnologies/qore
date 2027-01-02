@@ -80,6 +80,8 @@ string sub get_error(Program p, hash<auto> info, string method, string dir) {
         "url": replace(info.url, "{dir}", dir),
         "opts": map {$1.key: replace($1.value, "{dir}", dir)}, (info.opts ?? {}).pairIterator(),
     });
+    # the host permits the references for the code that it lends the connection to
+    c.allowEnvReferences();
     string rv;
     try {
         p.callFunction("run", c, method);

@@ -1208,8 +1208,12 @@ nothing File::lockBlocking(softint[doc] lock_type = F_RDLCK, softint[doc] start 
 #endif
 }
 
-//! Returns a hash of lock information
-/** @par Platform Availability:
+//! Returns a hash of lock information for the whole file
+/** Checks whether a write lock covering the whole file (\c F_WRLCK, \c start 0, \c len 0, \c whence \c SEEK_SET) would
+    conflict with an existing lock held by another process, using \c fcntl(F_GETLK). A process does not conflict with
+    its own locks.
+
+    @par Platform Availability:
     @ref Qore::Option::HAVE_FILE_LOCKING
 
     @par Example:
@@ -1218,11 +1222,11 @@ hash hash = f.getLockInfo();
     @endcode
 
     @return a hash with the following keys:
-    - \c start: starting byte of the lock
-    - \c len: the length in bytes of the locked region
-    - \c pid: the PID of the process holding the lock
-    - \c type: see @ref file_locking_constants; if no lock is set on the file, the key type has the value \c F_UNLCK.
-    - \c whence: always returned as \c SEEK_SET when the call is successful
+    - \c start: starting byte of the conflicting lock, or \c 0 if no lock conflicts
+    - \c len: the length in bytes of the conflicting lock (\c 0 means to the end of the file), or \c 0 if no lock conflicts
+    - \c pid: the PID of the process holding the conflicting lock, or \c 0 if no lock conflicts
+    - \c type: see @ref file_locking_constants; if no lock is set on the file, the key \c type has the value \c F_UNLCK
+    - \c whence: \c SEEK_SET when the call is successful (note: on some platforms, this may differ when a conflicting lock is returned)
 
     @throw FILE-LOCK-ERROR %File is not open or the internal fcntl operation failed
     @throw MISSING-FEATURE-ERROR this exception is thrown when the method is not available on the runtime platform; for maximum portability, check the constant @ref Qore::Option::HAVE_FILE_LOCKING before calling this function.
@@ -1233,7 +1237,11 @@ hash File::getLockInfo() [flags=RET_VALUE_ONLY] {
     if (check_terminal_io(self, "File::getLockInfo", xsink))
         return QoreValue();
 
-    struct flock fl;
+    struct flock fl{};
+    fl.l_type = F_WRLCK;
+    fl.l_whence = SEEK_SET;
+    fl.l_start = 0;
+    fl.l_len = 0;
     if (f->getLockInfo(fl, xsink))
         return QoreValue();
 
@@ -1419,7 +1427,8 @@ nothing File::setTerminalAttributes(softint action = TCSANOW, TermIOS[QoreTermIO
 //! redirects an existing file to another file
 /** @par Example:
     @code{.py}
-File my_file("/tmp/my_stderr.txt", O_CREAT|O_TRUNC|O_WRONLY);
+File my_file();
+my_file.open2("my_stderr.txt", O_CREAT|O_TRUNC|O_WRONLY, 0600);
 stderr.redirect(my_file);
     @endcode
 

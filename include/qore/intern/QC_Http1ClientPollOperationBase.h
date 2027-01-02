@@ -297,7 +297,7 @@ public:
     //! Installs an SSE parser on an active ChannelAction stream
     DLLLOCAL void installSseState(int64_t stream_id, Queue* queue,
         QoreEventNotifier* notifier, QoreObject* notifier_obj, QoreValue initial,
-        ExceptionSink* xsink, bool aws_event_stream = false);
+        ExceptionSink* xsink, bool aws_event_stream = false, int64 max_event_size = 0);
 
     //! Returns the monotonic timestamp (microseconds) of the last data received on a stream, or 0 if none
     DLLLOCAL int64_t getStreamLastDataUs(int64_t stream_id);
@@ -308,6 +308,11 @@ public:
         @param idle_us the idle period in microseconds
     */
     DLLLOCAL HttpClientIdleCheck::Result checkStreamIdle(int64_t stream_id, int64_t since_us, int64_t idle_us);
+
+    //! Asks for a read pass, whose end \a waiter is told; the caller wakes the connection's I/O thread
+    DLLLOCAL void requestReadPass(const std::shared_ptr<HttpClientReadPassWaiter>& waiter) {
+        idle_check.requestPass(waiter);
+    }
 
     // --- Accessors ---
 
@@ -556,6 +561,16 @@ private:
 
     //! tells idle streams from those whose data was not read yet
     HttpClientIdleCheck idle_check;
+
+    //! the record of the data of the active request, if any; guarded by stream_lock
+    std::shared_ptr<HttpClientProgress> http_progress;
+
+    //! Records that data of the active request was sent or received; called with stream_lock held
+    DLLLOCAL void noteRequestDataLocked() {
+        if (stream_action && http_progress) {
+            http_progress->note();
+        }
+    }
     // Credentials for the target TLS handshake belong to this operation, not to its publicly accessible socket.
     SimpleRefHolder<QoreSSLCertificate> client_cert;
     SimpleRefHolder<QoreSSLPrivateKey> client_pk;

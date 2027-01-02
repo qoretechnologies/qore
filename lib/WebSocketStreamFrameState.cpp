@@ -31,6 +31,7 @@
 
 #include <qore/Qore.h>
 
+#include "qore/intern/QoreSandboxMemory.h"
 #include "qore/intern/HttpStreamConsumeHook.h"
 #include "qore/intern/WebSocketStreamFrameState.h"
 #include "qore/intern/QC_Queue.h"
@@ -439,6 +440,8 @@ QoreHashNode* WebSocketStreamFrameState::makeMessage(MessageKind kind, BinaryNod
 
 void WebSocketStreamFrameState::pushMessage(MessageKind kind, BinaryNode* payload,
         uint8_t rsv, uint16_t code, const char* reason, uint8_t all_rsv) {
+    // the data counts for the creator of the queue, also if it arrived before (qore#10483)
+    QoreSandboxReceivedData received;
     ExceptionSink xs;
     ReferenceHolder<QoreHashNode> h(makeMessage(kind, payload, rsv, code, reason, all_rsv, &xs), &xs);
     if (!xs && msg_queue) {

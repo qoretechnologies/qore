@@ -462,7 +462,9 @@ eagerly. Read-only catalog lookups keep their existing domains.
 
 ### qlib module audit (PO_NO_LOCALE_CONTROL, PO_NO_UNCONTROLLED_APIS; qore#6954)
 
-`QlibAllModulesLoad-1.qtest` also restricts `PO_NO_LOCALE_CONTROL` and `PO_NO_UNCONTROLLED_APIS` (and both parts fail on any unexpected load error other than an absent optional binary module in `OptionalBinaryModules`):
+`QlibAllModulesLoad-1.qtest`, `-3.qtest`, and `-4.qtest` (one time-balanced third of the modules each) also restrict
+`PO_NO_LOCALE_CONTROL` and `PO_NO_UNCONTROLLED_APIS` (and all parts fail on any unexpected load error other than an
+absent optional binary module in `OptionalBinaryModules`):
 
 - **`LOCALE_CONTROL`:** `RestSchemaValidator`, `OpenApi3`, and `Swagger` declare `domains = "LOCALE_CONTROL"` for `setTimeZoneLocaleImpl()` / `getTimeZoneLocaleImpl()` (`set_thread_tz()` / `get_thread_tz()`). `AbstractRestSchemaValidator::setTimeZoneLocale()` / `getTimeZoneLocale()` and the three concrete `private` overrides (`NullRestSchemaValidator`, `OpenApi3Schema`, `SwaggerSchema`) declare `[dom=LOCALE_CONTROL]` so callers restricted by `PO_NO_LOCALE_CONTROL` (including subclasses) are refused at parse time and run time (`LocaleControlDomain.qtest`).
 - **`UNCONTROLLED_API`:**

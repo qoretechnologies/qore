@@ -47,8 +47,8 @@
         printf("iter %d: %n\n", it.index(), it.getValue());
     }
 
-    iter 0: hash: (column1: 1, column2: "a")
-    iter 1: hash: (column1: 2, column2: "b")
+    iter 0: hash: (column1 : 1, column2 : "a")
+    iter 1: hash: (column1 : 2, column2 : "b")
     @endcode
 
     @note
@@ -170,8 +170,8 @@ bool ListHashIterator::last() [flags=CONSTANT] {
     return i->last();
 }
 
-//! returns the current row value as a hash or throws an \c INVALID-ITERATOR exception if the iterator is invalid
-/** @return the current row value as a hash or throws an \c INVALID-ITERATOR exception if the iterator is invalid
+//! returns the current row value as a hash or throws an \c ITERATOR-ERROR exception if the iterator is invalid
+/** @return the current row value as a hash or throws an \c ITERATOR-ERROR exception if the iterator is invalid
 
     @par Example:
     @code{.py}
@@ -184,7 +184,7 @@ while (i.next()) {
     - equivalent to ListHashIterator::getRow()
 
     @throw ITERATOR-THREAD-ERROR this exception is thrown if this method is called from any thread other than the thread that created the object
-    @throw INVALID-ITERATOR the iterator is not pointing at a valid element or the list being iterated does not contain a hash element at the current iterator position
+    @throw ITERATOR-ERROR the iterator is not pointing at a valid element or the list being iterated does not contain a hash element at the current iterator position
 */
 hash<auto> ListHashIterator::getValue() [flags=RET_VALUE_ONLY] {
     if (i->check(xsink))
@@ -192,20 +192,20 @@ hash<auto> ListHashIterator::getValue() [flags=RET_VALUE_ONLY] {
     return i->getRow(xsink);
 }
 
-//! returns the current row value as a hash or throws an \c INVALID-ITERATOR exception if the iterator is invalid
-/** @return the current row value as a hash or throws an \c INVALID-ITERATOR exception if the iterator is invalid
+//! returns the current row value as a hash or throws an \c ITERATOR-ERROR exception if the iterator is invalid
+/** @return the current row value as a hash or throws an \c ITERATOR-ERROR exception if the iterator is invalid
 
     @par Example:
     @code{.py}
 while (i.next()) {
-    printf(" + row %d: %y\n", i.index(), i.getValue());
+    printf(" + row %d: %y\n", i.index(), i.getRow());
 }
     @endcode
 
     @note equivalent to ListHashIterator::getValue()
 
     @throw ITERATOR-THREAD-ERROR this exception is thrown if this method is called from any thread other than the thread that created the object
-    @throw INVALID-ITERATOR the iterator is not pointing at a valid element or the list being iterated does not contain a hash element at the current iterator position
+    @throw ITERATOR-ERROR the iterator is not pointing at a valid element or the list being iterated does not contain a hash element at the current iterator position
 */
 hash<auto> ListHashIterator::getRow() [flags=RET_VALUE_ONLY] {
     if (i->check(xsink))
@@ -273,7 +273,8 @@ while (i.next()) {
     @endcode
 
     @throw ITERATOR-THREAD-ERROR this exception is thrown if this method is called from any thread other than the thread that created the object
-    @throw INVALID-ITERATOR the iterator is not pointing at a valid element or the list being iterated does not contain a hash element at the current iterator position or the given hash key does not exist
+    @throw ITERATOR-ERROR the iterator is not pointing at a valid element or the list being iterated does not contain a hash element at the current iterator position
+    @throw LISTHASHITERATOR-ERROR the current hash does not contain the given key
 
     @note equivalent to ListHashIterator::getKeyValue() when called explicitly
 */
@@ -297,7 +298,8 @@ while (i.next()) {
     @endcode
 
     @throw ITERATOR-THREAD-ERROR this exception is thrown if this method is called from any thread other than the thread that created the object
-    @throw INVALID-ITERATOR the iterator is not pointing at a valid element or the list being iterated does not contain a hash element at the current iterator position or the given hash key does not exist
+    @throw ITERATOR-ERROR the iterator is not pointing at a valid element or the list being iterated does not contain a hash element at the current iterator position
+    @throw LISTHASHITERATOR-ERROR the current hash does not contain the given key
 
     @note ListHashIterator::memberGate() allows for the iterator to act as if it is a hash with members equal to the current row being iterated
 */

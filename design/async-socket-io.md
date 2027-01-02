@@ -1300,6 +1300,36 @@ The child shares the connection with its parent: its step reads what the peer ha
 session holds unsent, and a close of the socket in the child shuts the connection down for both.  Only a step that finds
 nothing to read or to send leaves the connection of the parent as it is.
 
+### What other threads read of a poll operation
+
+`getOutput()`, `goalReached()` and `getState()` can be called in any thread while another one makes a step or an abort.
+A step keeps what it works on for itself.  A value with a reference, or one that is larger than a machine word, is given
+to these methods with `QorePollOutputLocker` held (`QorePollOutput.h`): a small lock that belongs to the address of the
+operation, as the layout of the exported operation classes cannot change.  Nothing else is done while it is held: no
+other lock is taken, no value is released and no other code runs, so a step that waits in a blocking call or a callback
+never holds up a getter.  An output is given only when the operation does not change it any more.  It is complete then,
+except that an FTP transfer that ends with an error gives the data that it received until then.  `fork()` waits for the
+holders of these locks (`design/fork-handlers.md`, rank 1097).
+`PollPipeline` publishes its whole state in the same way with a lock of its own (`QC_PollPipeline.h`).
+
+### Steps and aborts of an operation that runs other operations
+
+`qore_socket_poll_op_continue()` and `qore_socket_poll_op_abort()` are the entries for every caller outside of an
+operation.  They make the steps and the aborts of an operation one at a time: a step is refused while another thread
+makes one, and an abort that comes while a step runs is made by the thread of the step when it ends.  An operation that
+claims a socket keeps the state for it itself.  One that runs other operations, or works on a stream, has
+`QorePollStepGate` (`QorePollStepGate.h`) as a second base class: the FTP operations, the read of the body of an HTTP
+message, the read of a QUIC stream, the write to an output stream, and the read of a file.  A new operation of this kind
+that keeps a pointer to an inner operation, and has no lock of its own for it, needs it too.  A change of such an
+operation that is not a step, as `FtpControlPollOperation::submitCommand()`, is made with a `QorePollStepGate::Change`.
+
+The operation that negotiates the protocol of an HTTP client connection (`NegotiatingConnectionPollOpPriv`) has no gate,
+because it is never given to code: the connection submits it without a queue or a callback, the controller steps and
+aborts it in one I/O thread, and the connection aborts it itself only if it was never submitted.
+
+The Qore-language methods `continuePoll()` use `qore_socket_poll_op_continue_from_code()`: if code that runs in the step
+of an operation continues another one, and is refused, the refusal is an exception of that call only.
+
 ### Waits that stay guarded
 
 Operations that genuinely block stay guarded and must **not** grow a fast path —
@@ -1768,6 +1798,35 @@ reference: `poll_state.reset()` first, then drop the ref.
 This contract is required for **every** wrapper that holds both a `poll_state` and a refcounted
 owning reference, including HTTPClient-level wrappers, WebSocket/SSE wrappers, and any future
 poll-op composition.
+
+### PollPipeline: Steps, Aborts and Readers in Several Threads
+
+The object of a `PollPipeline` has a `QoreSyncPollPipeline` (`QC_PollPipeline.h`), a subclass of the exported
+`PollPipelinePriv`, whose layout does not change.  The steps work on the members of the base class without a lock,
+because one thread at a time makes a step or an abort:
+
+- `continuePoll()` marks the pipeline as being continued.  A second caller is refused with the exceptions of a socket
+  poll operation, and the refusal is reported to the wrapper of the step (`qore_socket_poll_step_report_rejected()`);
+  this is also what ends two
+  pipelines that delegate to each other.  `addDelegate()` refuses the pipeline itself.
+- `abort()` while a step runs sets a flag, which closes the pipeline for all readers, and the thread of the step makes
+  the abort when the step ends.  A pipeline that was aborted is not continued again.
+- The methods that add or change steps, Queues or the result action take the lock (`QorePollPipelineBuildGuard`) and are
+  refused while a step runs, as they change the tables that the step reads.
+- The methods that only read use a copy of the state with references of its own (`QorePollPipelineState`).  The thread
+  of the step replaces it with the lock held (`publish()`): at the end of the step, and before anything that another
+  thread can wait for, which is the result action, the item of an `addPushQueue()` step, and the step of a delegate
+  operation.  The answers to WebSocket control frames go to the send Queue from a transform, without this.
+
+Rules for a change of the steps:
+
+- The lock is never held while a value is released or other code runs.  A state that was replaced is kept until the step
+  has ended and is released then, as its values can be the last references to objects.
+- A value in the context that is changed in place must not be one that was given out.  The steps replace all values
+  except the `extra` hash: call `prepareExtra()` before it is changed, which copies it if it has another reference.
+- A new step that another thread can learn of before it ends calls `publish()` first.
+- A loop of steps that receive nothing ends with an error after a number of steps that depends on the size of the
+  pipeline: the step would otherwise never return to the I/O thread.
 
 ### HTTP Server References the Collector Does Not Follow
 

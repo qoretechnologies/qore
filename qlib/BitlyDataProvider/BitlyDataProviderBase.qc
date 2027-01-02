@@ -289,18 +289,31 @@ public class BitlyDataProviderBase inherits DataProvider::AbstractDataProvider {
         list<string> parts;
         foreach string key in (keys params) {
             auto val = params{key};
-            if (exists val) {
-                string sval = string(val);
-                sval = replace(sval, "%", "%25");
-                sval = replace(sval, "&", "%26");
-                sval = replace(sval, "=", "%3D");
-                sval = replace(sval, "#", "%23");
-                sval = replace(sval, "+", "%2B");
-                sval = replace(sval, " ", "%20");
-                parts += sprintf("%s=%s", key, sval);
+            if (!exists val) {
+                continue;
+            }
+            if (val.typeCode() == NT_LIST) {
+                foreach auto item in (val) {
+                    if (exists item) {
+                        parts += sprintf("%s=%s", key, encodeQueryValue(string(item)));
+                    }
+                }
+            } else {
+                parts += sprintf("%s=%s", key, encodeQueryValue(string(val)));
             }
         }
         return parts.join("&");
+    }
+
+    #! Encodes a single query parameter value
+    private static string encodeQueryValue(string sval) {
+        sval = replace(sval, "%", "%25");
+        sval = replace(sval, "&", "%26");
+        sval = replace(sval, "=", "%3D");
+        sval = replace(sval, "#", "%23");
+        sval = replace(sval, "+", "%2B");
+        sval = replace(sval, " ", "%20");
+        return sval;
     }
 
     #! Returns information on supported reference data

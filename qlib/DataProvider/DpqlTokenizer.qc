@@ -712,6 +712,83 @@ public class DpqlTokenizer {
         return getText(start, end).lwr();
     }
 
+    #! Returns the next non-whitespace byte after the current peeked token, or -1 at end of input
+    /** @since %DataProvider 3.80
+    */
+    int peekAheadNonWhitespaceByte() {
+        int start = skipWhitespaceBytes(pos);
+        bytes_ahead += (start < len ? start + 1 : len) - pos;
+        return start < len ? input_bytes[start] : -1;
+    }
+
+    #! Returns True if the non-whitespace bytes after the current peeked token start with ASCII \a word followed by a non-word boundary
+    /** @param word lowercase ASCII word to match
+
+        @since %DataProvider 3.80
+    */
+    bool peekAheadIsWord(string word) {
+        int start = skipWhitespaceBytes(pos);
+        int wlen = word.size();
+        if (start + wlen > len) {
+            bytes_ahead += len - pos;
+            return False;
+        }
+        for (int i = 0; i < wlen; ++i) {
+            int b = input_bytes[start + i];
+            if (b >= 0x41 && b <= 0x5a) {
+                b += 0x20;
+            }
+            if (b != ord(word, i)) {
+                bytes_ahead += (start + i + 1) - pos;
+                return False;
+            }
+        }
+        int end = start + wlen;
+        if (end < len) {
+            int nb = input_bytes[end];
+            bytes_ahead += (end + 1) - pos;
+            return nb >= 0x80 || !(DpqlByteClasses[nb] & DpqlClassWord);
+        }
+        bytes_ahead += end - pos;
+        return True;
+    }
+
+    #! Returns True if the non-whitespace bytes after the current peeked token form an empty pair of parentheses \c ()
+    /** @since %DataProvider 3.80
+    */
+    bool peekAheadIsEmptyParens() {
+        int start = skipWhitespaceBytes(pos);
+        if (start >= len || input_bytes[start] != DpqlByteParenOpen) {
+            bytes_ahead += (start < len ? start + 1 : len) - pos;
+            return False;
+        }
+        int close_pos = skipWhitespaceBytes(start + 1);
+        bytes_ahead += (close_pos < len ? close_pos + 1 : len) - pos;
+        return close_pos < len && input_bytes[close_pos] == DpqlByteParenClose;
+    }
+
+    #! Returns True if the non-whitespace bytes after the current peeked token start with an optional \c - and an ASCII digit
+    /** @since %DataProvider 3.80
+    */
+    bool peekAheadIsSignedInt() {
+        int start = skipWhitespaceBytes(pos);
+        if (start >= len) {
+            bytes_ahead += len - pos;
+            return False;
+        }
+        int i = start;
+        if (input_bytes[i] == DpqlByteMinus) {
+            ++i;
+            if (i >= len) {
+                bytes_ahead += len - pos;
+                return False;
+            }
+        }
+        int b = input_bytes[i];
+        bytes_ahead += (i + 1) - pos;
+        return b < 0x80 && (DpqlByteClasses[b] & DpqlClassDigit) != 0;
+    }
+
     #! Returns all tokens as a list (for syntax highlighting)
     /** @return a list of all tokens in the input
     */

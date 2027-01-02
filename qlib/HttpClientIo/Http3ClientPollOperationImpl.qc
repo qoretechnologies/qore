@@ -394,21 +394,27 @@ public class Http3ClientPollOperation inherits Http3ClientPollOperationBase, Htt
             if (Option::HAVE_LIBRARY_DEBUGGING && dbg_before_quic_submit_hook) {
                 try { dbg_before_quic_submit_hook(self); } catch () {}
             }
+            # see http_client_is_submit_refused()
+            sent = True;
             stream_id = submitQuicRequestWithStreamCredit(sock, method, path,
                 req_headers, body, streaming, max_streams);
-            if (stream_id < 0) {
-                throw "HTTP3-STATE-ERROR", sprintf("request submission did not open a stream (stream_id=%d, state=%y)",
-                    stream_id, self.getState());
-            }
-        } catch () {
+        } catch (hash<ExceptionInfo> ex) {
             # Ensure submits_in_progress is decremented on all failure paths
             self.endSubmitFail();
+            if (http_client_is_submit_refused(ex, self.getError())) {
+                sent = False;
+            }
             rethrow;
+        }
+        if (stream_id < 0) {
+            # not known if the session has the request
+            self.endSubmitFail();
+            throw "HTTP3-STATE-ERROR", sprintf("request submission did not open a stream (stream_id=%d, state=%y)",
+                stream_id, self.getState());
         }
 
         # Mark this stream_id as awaiting registration
         self.endSubmitOk(stream_id);
-        sent = True;
 
         # Phase 3: register Promise (C++ creates PromiseAction internally)
         *hash<auto> reg_result = self.registerStreamWithPromise(stream_id, promise);
@@ -471,19 +477,26 @@ public class Http3ClientPollOperation inherits Http3ClientPollOperationBase, Htt
         Socket sock = Http3ClientPollOperationBase::getSocket();
         int stream_id;
         try {
+            # see http_client_is_submit_refused()
+            sent = True;
             stream_id = submitQuicRequestWithStreamCredit(sock, method, path,
                 req_headers, body, False, max_streams);
-            if (stream_id < 0) {
-                throw "HTTP3-STATE-ERROR", sprintf("request submission did not open a stream (stream_id=%d, state=%y)",
-                    stream_id, self.getState());
-            }
-        } catch () {
+        } catch (hash<ExceptionInfo> ex) {
+            # Ensure submits_in_progress is decremented on all failure paths
             self.endSubmitFail();
+            if (http_client_is_submit_refused(ex, self.getError())) {
+                sent = False;
+            }
             rethrow;
+        }
+        if (stream_id < 0) {
+            # not known if the session has the request
+            self.endSubmitFail();
+            throw "HTTP3-STATE-ERROR", sprintf("request submission did not open a stream (stream_id=%d, state=%y)",
+                stream_id, self.getState());
         }
 
         self.endSubmitOk(stream_id);
-        sent = True;
 
         # Phase 3: register CompositeAction (PromiseAction + EventNotifierAction)
         *hash<auto> reg_result = self.registerStreamWithPromiseAndNotifier(stream_id, promise, notifier);
@@ -508,6 +521,8 @@ public class Http3ClientPollOperation inherits Http3ClientPollOperationBase, Htt
         @param sse_install_eligible permits installing the SSE parser for a qualifying response
         @param sent if given, set to @ref True once the request has been submitted to the QUIC session (before stream
         registration), or @ref False if submission fails before the request is sent (qore#9379)
+
+        @throw HTTP3-STATE-ERROR the connection is not ready or the request did not open a stream
     */
     int submitRequestWithChannel(string method, string path, *hash<auto> headers, *data body,
             Channel channel, int max_streams, bool streaming = False,
@@ -551,19 +566,26 @@ public class Http3ClientPollOperation inherits Http3ClientPollOperationBase, Htt
             if (Option::HAVE_LIBRARY_DEBUGGING && dbg_before_quic_submit_hook) {
                 try { dbg_before_quic_submit_hook(self); } catch () {}
             }
+            # see http_client_is_submit_refused()
+            sent = True;
             stream_id = submitQuicRequestWithStreamCredit(sock, method, path,
                 req_headers, body, streaming, max_streams);
-            if (stream_id < 0) {
-                throw "HTTP3-STATE-ERROR", sprintf("request submission did not open a stream (stream_id=%d, state=%y)",
-                    stream_id, self.getState());
-            }
-        } catch () {
+        } catch (hash<ExceptionInfo> ex) {
+            # Ensure submits_in_progress is decremented on all failure paths
             self.endSubmitFail();
+            if (http_client_is_submit_refused(ex, self.getError())) {
+                sent = False;
+            }
             rethrow;
+        }
+        if (stream_id < 0) {
+            # not known if the session has the request
+            self.endSubmitFail();
+            throw "HTTP3-STATE-ERROR", sprintf("request submission did not open a stream (stream_id=%d, state=%y)",
+                stream_id, self.getState());
         }
 
         self.endSubmitOk(stream_id);
-        sent = True;
 
         # Register Channel as the completion action
         *hash<auto> reg_result = self.registerStreamWithChannel(stream_id, channel, notifier,
@@ -589,11 +611,15 @@ public class Http3ClientPollOperation inherits Http3ClientPollOperationBase, Htt
         @param notifier optional EventNotifier signaled after queue updates
         @param sent if given, set to @ref True once the request has been submitted to the QUIC session (before stream
         registration), or @ref False if submission fails before the request is sent (qore#9379)
+        @param max_event_size the maximum size of an event in bytes; <= 0 means 128 MiB (qore#10305)
 
         @return the stream ID
+
+        @throw HTTP3-STATE-ERROR the connection is not ready or the request did not open a stream
     */
     int submitRequestWithQueue(string method, string path, *hash<auto> headers, *data body,
-            Queue queue, int max_streams, *EventNotifier notifier, *reference<bool> sent) {
+            Queue queue, int max_streams, *EventNotifier notifier, *reference<bool> sent,
+            int max_event_size = 0) {
         sent = False;
         if (!self.isReady()) {
             throw "HTTP3-STATE-ERROR", sprintf("cannot submit request in state: %y", self.getState());
@@ -629,22 +655,29 @@ public class Http3ClientPollOperation inherits Http3ClientPollOperationBase, Htt
         Socket sock = Http3ClientPollOperationBase::getSocket();
         int stream_id;
         try {
+            # see http_client_is_submit_refused()
+            sent = True;
             stream_id = submitQuicRequestWithStreamCredit(sock, method, path,
                 req_headers, body, False, max_streams);
-            if (stream_id < 0) {
-                throw "HTTP3-STATE-ERROR", sprintf("request submission did not open a stream (stream_id=%d, state=%y)",
-                    stream_id, self.getState());
-            }
-        } catch () {
+        } catch (hash<ExceptionInfo> ex) {
+            # Ensure submits_in_progress is decremented on all failure paths
             self.endSubmitFail();
+            if (http_client_is_submit_refused(ex, self.getError())) {
+                sent = False;
+            }
             rethrow;
+        }
+        if (stream_id < 0) {
+            # not known if the session has the request
+            self.endSubmitFail();
+            throw "HTTP3-STATE-ERROR", sprintf("request submission did not open a stream (stream_id=%d, state=%y)",
+                stream_id, self.getState());
         }
 
         self.endSubmitOk(stream_id);
-        sent = True;
 
         # Register Queue as the SSE completion action
-        *hash<auto> reg_result = self.registerStreamWithQueue(stream_id, queue, notifier);
+        *hash<auto> reg_result = self.registerStreamWithQueue(stream_id, queue, notifier, max_event_size);
         if (reg_result.need_cancel) {
             dropUnreadStream(stream_id);
             throwClosedDuringSubmission();

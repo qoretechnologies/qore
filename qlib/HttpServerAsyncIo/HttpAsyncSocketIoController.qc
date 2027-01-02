@@ -420,6 +420,15 @@ public class HttpAsyncSocketIoController {
         #! WebSocket connections, whose member is the listener's view for its handlers): connection key -> state
         hash<string, HttpListenerDrainState> conn_states = {};
 
+        #! Pending per-listener shared connection counters registered right before addListener()/addQuicListener()
+        hash<string, HttpConnectionLimit> pending_conn_limits = {};
+
+        #! Connection slots temporarily held while an HTTP/1.1 request is dispatched outside connections{}
+        hash<string, hash<auto>> in_flight_slots = {};
+
+        #! Monotonic dispatch sequence ID for in_flight_slots ownership matching
+        int in_flight_seq = 0;
+
         #! The open event streams of the HTTP/2 and HTTP/3 connections: connection key (for HTTP/3: the listener's
         #! entry) -> stream object's hash -> weak reference to the stream; an HTTP/1.x stream is its connection's
         #! operation (qore#9937)
@@ -1980,7 +1989,7 @@ if (cx."log-context") {
             push conn_keys, uh;
             if (!ci.drain_token) {
                 ci.drain_token = HttpDrainToken::make(c);
-                (connections{uh} @= (draining ? withDrainToken(uh, ci) : ci));
+                putConnUnlocked(uh, ci);
             } else if (!ci.drain_token.counts(c)) {
                 # the token is shared by every copy of the entry
                 ci.drain_token.add(c);
@@ -2389,6 +2398,76 @@ if (cx."log-context") {
         return ci;
     }
 
+    #! Writes an entry into #connections while preserving any active connection slot and applying drain tokens
+    private hash<HttpActiveConnectionInfo> putConnUnlocked(string uh, hash<HttpActiveConnectionInfo> ci) {
+        bool claimed_in_flight = False;
+        if (!ci.conn_slot) {
+            *HttpConnectionSlot slot = connections{uh}.conn_slot;
+            if (!slot && in_flight_slots) {
+                slot = in_flight_slots{uh}.slot;
+                claimed_in_flight = exists slot;
+            }
+            if (slot) {
+                ci.conn_slot = slot;
+            }
+        } else if (in_flight_slots) {
+            claimed_in_flight = in_flight_slots.hasKey(uh);
+        }
+        hash<HttpActiveConnectionInfo> rv = (connections{uh} @= (draining ? withDrainToken(uh, ci) : ci));
+        if (claimed_in_flight) {
+            remove in_flight_slots{uh};
+        }
+        return rv;
+    }
+
+    #! Clears an in-flight connection slot entry if it still belongs to the given dispatch ID
+    private:internal static clearInFlightSlotOf(*HttpAsyncSocketIoController ctrl, string uh, int slot_id) {
+        if (!slot_id || !ctrl) {
+            return;
+        }
+        # a cancelled thread gives the slot back, too: the connection would count for its listener until the listener is
+        # removed
+        defer_thread_cancel(sub () {
+            try {
+                RWLock m_pin = ctrl.m;
+                AutoWriteLock al(m_pin);
+                if (ctrl.in_flight_slots{uh}.id == slot_id) {
+                    remove ctrl.in_flight_slots{uh};
+                }
+            } catch () {
+            }
+        });
+    }
+
+    #! Registers a listener's shared connection counter before addListener() / addQuicListener()
+    private:internal registerListenerConnectionLimit(Socket listener, HttpConnectionLimit conn_limit) {
+        RWLock m_pin = m;
+        string lhash = get_object_unique_hash(listener);
+        AutoWriteLock al(m_pin);
+        pending_conn_limits{lhash} = conn_limit;
+    }
+
+    #! Removes an unconsumed pending connection counter on setup error
+    private:internal unregisterListenerConnectionLimit(Socket listener) {
+        RWLock m_pin = m;
+        string lhash = get_object_unique_hash(listener);
+        AutoWriteLock al(m_pin);
+        remove pending_conn_limits{lhash};
+    }
+
+    #! Logs a rate-limited warning when a listener reaches its connection limit; called without #m held
+    private logConnectionLimitRefused(hash<HttpListenerInfo> linfo, string owner, int suppressed) {
+        int max_conn = linfo.conn_limit.getMaxConnections();
+        int active = linfo.conn_limit.getActiveCount();
+        logIntern(LoggerLevel::WARN,
+            "Connection limit reached on listener %s (%d/%d active connections): closing TCP connection%s",
+            linfo.desc ?? owner, active, max_conn,
+            suppressed > 0
+                ? sprintf(" (%d refusal%s suppressed since the previous warning)", suppressed,
+                    suppressed == 1 ? "" : "s")
+                : "");
+    }
+
     #! Returns @ref True if a connection of a listener with the given drain state drains: the server drains, or its
     #! listener (qore#7692); only called while #draining is set
     private bool drainsConnUnlocked(*HttpListenerDrainState lds) {
@@ -2477,7 +2556,7 @@ if (cx."log-context") {
             AutoWriteLock al(m_pin);
             *hash<HttpActiveConnectionInfo> ci = connections{uh};
             if (ci && !ci.drain_token && drainsConnUnlocked(stateOfEntryUnlocked(uh, ci))) {
-                (connections{uh} @= (draining ? withDrainToken(uh, ci) : ci));
+                putConnUnlocked(uh, ci);
             }
         }
         dispatch_counter.dec();
@@ -2882,6 +2961,8 @@ if (cx."log-context") {
                     left_connections = connections;
                     connections = {};
                 }
+                in_flight_slots = {};
+                pending_conn_limits = {};
             } else if (stop_running) {
                 # two stops of the running controller at the same time waited for each other: one in a callback of the
                 # async I/O controller waited for the tasks of the handler pool, and one in a task of the pool for the
@@ -2943,6 +3024,7 @@ if (cx."log-context") {
                 listeners = {};
                 quic_listener_hash_by_http_listener = {};
                 connections = {};
+                pending_conn_limits = {};
                 accept_counts = {};
             }
             # the delayed accept operations and the series of accept errors of the listeners end with a stop, also with
@@ -3200,6 +3282,7 @@ if (cx."log-context") {
                 conn_keys = NOTHING;
                 conn_sockets = NOTHING;
             }
+            in_flight_slots = {};
         }
         foreach string uh in (conn_keys) {
             try {
@@ -4035,6 +4118,8 @@ if (cx."log-context") {
             "borrow": \self.borrowDispatch(),
             "end_borrow": \self.endBorrowedDispatch(),
             "give_back": \self.returnDispatch(),
+            "register_conn_limit": \self.registerListenerConnectionLimit(),
+            "unregister_conn_limit": \self.unregisterListenerConnectionLimit(),
         };
     }
 
@@ -4711,15 +4796,23 @@ if (cx."log-context") {
     }
 
     private bool routeRequestToPersistentQueue(string uh, hash<HttpConnectionInfo> conn_info) {
+        Priv::HttpInFlightSlotGuard slot_guard(self, uh, \HttpAsyncSocketIoController::clearInFlightSlotOf());
         if (!pushPersistentQueue(uh, conn_info.hdr, {
             "type": "request",
             "conn_info": conn_info,
+            "_slot_guard": slot_guard,
         }, sub () {
             # pinned where it is taken, so that a request with no persistent queue pays nothing: see
             # @ref httpasyncio_lock_pin
             RWLock route_m_pin = m;
             AutoWriteLock al(route_m_pin);
+            *HttpConnectionSlot slot = connections{uh}.conn_slot;
             remove connections{uh};
+            if (slot) {
+                int sid = ++in_flight_seq;
+                in_flight_slots{uh} = {"slot": slot, "id": sid};
+                slot_guard.arm(sid);
+            }
         })) {
             return False;
         }
@@ -4859,6 +4952,7 @@ if (cx."log-context") {
         @param http_listener optional HttpListenerInterface for handler dispatch and logging;
         when provided, this is passed to callbacks instead of the raw socket
 
+        @throw CONTROLLER-ADD-LISTENER-ERROR the controller has stopped
         @throw PERMISSION-DENIED the class of \a target was authored by code restricted from the \c THREAD_CONTROL domain
         (see @ref Qore::check_thread_callable() "check_thread_callable()"); nothing is registered then
     */
@@ -4898,6 +4992,7 @@ if (cx."log-context") {
                     sprintf("cannot add listener %s: controller has been stopped", lhash);
             }
             @assert(!listeners{lhash}, "listener already registered: %s", lhash);
+            *HttpConnectionLimit conn_limit = remove pending_conn_limits{lhash};
             listener_states{lhash} = newDrainState(http_listener ?? listener, http_listener);
             registration = ++registration_seq;
             listeners{lhash} = <HttpListenerInfo>{
@@ -4915,6 +5010,7 @@ if (cx."log-context") {
                 "http_listener": http_listener,
                 "http_listener_hash": http_listener ? get_object_unique_hash(http_listener) : NOTHING,
                 "desc": desc,
+                "conn_limit": conn_limit,
             };
             # a listener added again is no longer removed
             remove removed_listeners{http_listener ? get_object_unique_hash(http_listener) : lhash};
@@ -5045,6 +5141,7 @@ if (cx."log-context") {
         @note QUIC uses UDP and handles TLS 1.3 as part of the QUIC handshake.
         The socket must already be bound to a UDP port before calling this method.
 
+        @throw CONTROLLER-ADD-LISTENER-ERROR the controller has stopped
         @throw PERMISSION-DENIED the class of \a target was authored by code restricted from the \c THREAD_CONTROL domain
         (see @ref Qore::check_thread_callable() "check_thread_callable()"); nothing is registered then
     */
@@ -5119,6 +5216,7 @@ if (cx."log-context") {
                     sprintf("cannot add QUIC listener %s: controller has been stopped", lhash);
             }
             @assert(!listeners{lhash}, "listener already registered: %s", lhash);
+            *HttpConnectionLimit conn_limit = remove pending_conn_limits{lhash};
             listener_states{lhash} = newDrainState(http_listener, http_listener);
             listeners{lhash} = <HttpListenerInfo>{
                 "registration": ++registration_seq,
@@ -5136,6 +5234,7 @@ if (cx."log-context") {
                 "socket_info": socket_info,
                 "max_request_body_size": max_request_body_size,
                 "h3_conn": h3_conn,
+                "conn_limit": conn_limit,
             };
             quic_listener_hash_by_http_listener{http_listener_hash} = lhash;
             # a listener added again is no longer removed
@@ -5968,6 +6067,7 @@ if (cx."log-context") {
             }
             server_token = remove h3_drain_tokens{lhash};
             remove listeners{lhash};
+            remove pending_conn_limits{lhash};
             remove accept_counts{lhash};
             remove stopped_accepting{lhash};
             accept_backoff.forget(lhash);
@@ -6170,7 +6270,7 @@ if (cx."log-context") {
                 "ttl": ttl,
                 "ssl": cx.ssl ?? False,
             };
-            cinfo = (connections{uh} @= (draining ? withDrainToken(uh, new_entry1) : new_entry1));
+            cinfo = putConnUnlocked(uh, new_entry1);
         }
 
         submitConnectionOp(uh, cinfo);
@@ -6238,7 +6338,7 @@ if (cx."log-context") {
                     conn_states{uh} = lds;
                 }
             }
-            cinfo = (connections{uh} @= (draining ? withDrainToken(uh, new_entry2) : new_entry2));
+            cinfo = putConnUnlocked(uh, new_entry2);
         }
         submitConnectionOp(uh, cinfo);
         controller.wakeSocket(sock);
@@ -7026,6 +7126,22 @@ if (cx."log-context") {
             }
         }
 
+        # Enforce per-listener connection limit before TLS handshake or protocol setup;
+        # over-limit TCP connections are closed immediately with no HTTP 503 response, and
+        # refusal warnings are rate-limited (60s) outside any controller lock (qore#10346)
+        *HttpConnectionSlot conn_slot;
+        if (linfo.conn_limit) {
+            conn_slot = linfo.conn_limit.tryAcquireTcp();
+            if (!conn_slot) {
+                try { sock.close(); } catch () {}
+                int suppressed = linfo.conn_limit.recordRefusal();
+                if (suppressed >= 0) {
+                    logConnectionLimitRefused(linfo, owner, suppressed);
+                }
+                return;
+            }
+        }
+
         # test hook (a debug build of the library only): an accept that completes after the listener's stop checked
         # it above (qore#7692)
         if (Option::HAVE_LIBRARY_DEBUGGING && dbg_accept_hook) {
@@ -7094,6 +7210,7 @@ if (cx."log-context") {
             # Prepare connection info outside lock
             hash<HttpActiveConnectionInfo> new_cinfo = <HttpActiveConnectionInfo>{
                 "sock": sock,
+                "conn_slot": conn_slot,
                 "listener": linfo.http_listener,
                 "cx": cx,
                 "target": linfo.target,
@@ -7112,7 +7229,7 @@ if (cx."log-context") {
                         || (have_removed_listeners && acceptRefusedUnlocked(new_cinfo.listener, sock))) {
                     return;
                 }
-                cinfo = (connections{uh} @= (draining ? withDrainToken(uh, new_cinfo) : new_cinfo));
+                cinfo = putConnUnlocked(uh, new_cinfo);
             }
 
             # Submit SSL handshake operation
@@ -7128,6 +7245,7 @@ if (cx."log-context") {
 
             hash<HttpActiveConnectionInfo> new_cinfo = <HttpActiveConnectionInfo>{
                 "sock": sock,
+                "conn_slot": conn_slot,
                 "listener": linfo.http_listener,
                 "cx": cx,
                 "target": linfo.target,
@@ -7147,7 +7265,7 @@ if (cx."log-context") {
                         || (have_removed_listeners && acceptRefusedUnlocked(new_cinfo.listener, sock))) {
                     return;
                 }
-                cinfo = (connections{uh} @= (draining ? withDrainToken(uh, new_cinfo) : new_cinfo));
+                cinfo = putConnUnlocked(uh, new_cinfo);
                 drain_new = draining && drainsListenerUnlocked(new_cinfo.listener);
             }
 
@@ -7165,6 +7283,7 @@ if (cx."log-context") {
 
         hash<HttpActiveConnectionInfo> new_cinfo = <HttpActiveConnectionInfo>{
             "sock": sock,
+            "conn_slot": conn_slot,
             "listener": linfo.http_listener,
             "cx": cx,
             "target": linfo.target,
@@ -7195,7 +7314,7 @@ if (cx."log-context") {
                     || (have_removed_listeners && acceptRefusedUnlocked(new_cinfo.listener, sock))) {
                 return;
             }
-            cinfo = (connections{uh} @= (draining ? withDrainToken(uh, new_cinfo) : new_cinfo));
+            cinfo = putConnUnlocked(uh, new_cinfo);
             drain_new = draining && drainsListenerUnlocked(new_cinfo.listener);
         }
 
@@ -7393,6 +7512,7 @@ if (cx."log-context") {
         # the listener's limit, as for HTTP/1.x and HTTP/2 connections; a controller option applies to listeners
         # registered without one
         int max_request_body_size;
+        *HttpConnectionLimit conn_limit;
         {
             AutoWriteLock al(m_pin);
             *hash<HttpListenerInfo> li = listeners{owner};
@@ -7404,6 +7524,7 @@ if (cx."log-context") {
             }
             seq = ++accept_seq;
             max_request_body_size = li.max_request_body_size ?? 0;
+            conn_limit = li.conn_limit;
         }
         if (!max_request_body_size) {
             max_request_body_size = pool_opts.max_request_body_size ?? 0;
@@ -7448,6 +7569,9 @@ if (cx."log-context") {
         # client has acknowledged it (qore#7653)
         h3op.setStreamSendBound(send_settings.stream_send_min_rate, send_settings.stream_send_min_rate_window,
             HttpServer::StreamStallTimeout);
+        if (conn_limit) {
+            conn_limit.attachToHttp3Server(h3op);
+        }
         h3op.setCompletionContext(self, listener, target, owner);
         # Record the live h3op on the listener entry so reloadCertificate can
         # reach it without scanning the controller's ops cache.
@@ -8104,7 +8228,7 @@ if (cx."log-context") {
             if (old_uh != uh) {
                 remove connections{old_uh};
             }
-            (connections{uh} @= (draining ? withDrainToken(uh, new_cinfo) : new_cinfo));
+            putConnUnlocked(uh, new_cinfo);
             # a request that arrives ends a series of errors of the listener's operation
             if (h3_logged_errors{base_uh}) {
                 endH3Errors(base_uh);
@@ -9082,7 +9206,7 @@ if (cx."log-context") {
                     } else {
                         remove conn_info.cx{"peer-info-future"};
                     }
-                    cinfo = (connections{uh} @= (draining ? withDrainToken(uh, conn_info) : conn_info));
+                    cinfo = putConnUnlocked(uh, conn_info);
                     drain_new = draining && drainsListenerUnlocked(conn_info.listener);
                 }
             } else {
@@ -9119,7 +9243,7 @@ if (cx."log-context") {
                     } else {
                         remove conn_info.cx{"peer-info-future"};
                     }
-                    cinfo = (connections{uh} @= (draining ? withDrainToken(uh, conn_info) : conn_info));
+                    cinfo = putConnUnlocked(uh, conn_info);
                     drain_new = draining && drainsListenerUnlocked(conn_info.listener);
                 }
             }
@@ -9194,7 +9318,7 @@ if (cx."log-context") {
                     cast<hash<HttpActiveConnectionInfo>>(connections{uh});
                 conn_info_upd.stream_op = stream_op;
                 conn_info_upd.state = state;
-                resumed_cinfo = (connections{uh} @= (draining ? withDrainToken(uh, conn_info_upd) : conn_info_upd));
+                resumed_cinfo = putConnUnlocked(uh, conn_info_upd);
             }
         }
         if (resumed_cinfo) {
@@ -10171,7 +10295,7 @@ if (cx."log-context") {
                             hash<HttpActiveConnectionInfo> conn_info = cast<hash<HttpActiveConnectionInfo>>(connections{uh});
                             conn_info.stream_op = h3op;
                             conn_info.state = HttpConnectionState::Http3;
-                            new_cinfo = (connections{uh} @= (draining ? withDrainToken(uh, conn_info) : conn_info));
+                            new_cinfo = putConnUnlocked(uh, conn_info);
                         }
                         submitConnectionOp(uh, new_cinfo);
                     }
@@ -10214,7 +10338,7 @@ if (cx."log-context") {
                         hash<HttpActiveConnectionInfo> conn_info = cast<hash<HttpActiveConnectionInfo>>(connections{uh});
                         conn_info.stream_op = h3op;
                         conn_info.state = HttpConnectionState::Http3;
-                        new_cinfo = (connections{uh} @= (draining ? withDrainToken(uh, conn_info) : conn_info));
+                        new_cinfo = putConnUnlocked(uh, conn_info);
                     }
                     submitConnectionOp(uh, new_cinfo);
                 } else if (h3op.isClosed() || h3op.hasError()) {
@@ -10295,7 +10419,7 @@ if (cx."log-context") {
                             upd.stream_op = cinfo.pending_stream_op;
                             remove upd.pending_stream_type;
                             remove upd.pending_stream_op;
-                            new_cinfo = (connections{uh} @= (draining ? withDrainToken(uh, upd) : upd));
+                            new_cinfo = putConnUnlocked(uh, upd);
                         }
                         submitConnectionOp(uh, new_cinfo);
                         # Wake the socket to flush any data queued during
@@ -10453,7 +10577,7 @@ if (cx."log-context") {
                 "stream_op": op,
                 "ssl": ssl,
             };
-            cinfo = (connections{uh} @= (draining ? withDrainToken(uh, new_entry3) : new_entry3));
+            cinfo = putConnUnlocked(uh, new_entry3);
         }
         submitConnectionOp(uh, cinfo);
     }
@@ -10680,6 +10804,7 @@ if (cx."log-context") {
         # with no pending stream and no callback after the response, the connection is closed once it is sent
         hash<HttpActiveConnectionInfo> new_cinfo = <HttpActiveConnectionInfo>{
             "sock": cinfo.sock,
+            "conn_slot": cinfo.conn_slot,
             "listener": cinfo.listener,
             "cx": cinfo.cx,
             "target": cinfo.target,
@@ -10691,7 +10816,7 @@ if (cx."log-context") {
         };
         {
             AutoWriteLock al(m_pin);
-            (connections{uh} @= (draining ? withDrainToken(uh, new_cinfo) : new_cinfo));
+            new_cinfo = putConnUnlocked(uh, new_cinfo);
         }
         submitConnectionOp(uh, new_cinfo);
         return True;
@@ -10875,7 +11000,7 @@ if (cx."log-context") {
                         upd.pending_body_size = cl;
                         upd.pending_body_start = clock_get_monotonic_us() / 1000;
                         upd.pending_body_wait = HttpServer::PendingRequestBody::getLimits(cinfo.listener).wait;
-                        new_cinfo = (connections{dispatch_uh} @= (draining ? withDrainToken(dispatch_uh, upd) : upd));
+                        new_cinfo = putConnUnlocked(dispatch_uh, upd);
                     }
                     submitConnectionOp(dispatch_uh, new_cinfo);
                     return;
@@ -10902,6 +11027,7 @@ if (cx."log-context") {
         # Remove from our tracking; the dispatch is counted until it ends (see endDispatch())
         # the Counter that counts this dispatch, which the controller replaces when it is restarted (see start())
         Counter dispatch_counter;
+        int dispatch_slot_id = 0;
         # the dispatch is counted in the try of the inline request, whose catch refuses a request that cannot be
         # counted, which it tells by the lock that is still held or by dispatch_counter with no value: a try of its
         # own, or a local to tell it, would cost every request (qore#8005)
@@ -10922,6 +11048,7 @@ if (cx."log-context") {
                 m_pin.writeUnlock();
                 return;
             }
+            *HttpConnectionSlot dispatch_slot = connections{dispatch_uh}.conn_slot ?? cinfo.conn_slot;
             remove connections{dispatch_uh};
             # the dispatch is counted by its listener, whose stop waits for it (qore#7692); read from the
             # parameter, not from the locals that the request's closure captures, whose access costs more.  A
@@ -10930,6 +11057,10 @@ if (cx."log-context") {
             # catch below refuses it (qore#8005)
             dispatch_counter = (cinfo.listener ? cinfo.listener.getDispatchCounter() : NOTHING) ?? dispatch_count;
             dispatch_counter.inc();
+            if (dispatch_slot) {
+                dispatch_slot_id = ++in_flight_seq;
+                in_flight_slots{dispatch_uh} = {"slot": dispatch_slot, "id": dispatch_slot_id};
+            }
             m_pin.writeUnlock();
             # until it is handed to the handler pool, the dispatch runs in this thread (the callback dispatcher
             # worker), where an inline handler, or a preparation of the request, that stops or releases the server
@@ -10978,10 +11109,12 @@ if (cx."log-context") {
             HttpAsyncSocketIoController::endFailedDispatchOf(self, dispatch_uh, dispatch_counter, dispatch_sock,
                 dispatch_target, dispatch_listener, dispatch_cx, ex, "handling inline request", "inline request",
                 dispatch_state != HttpConnectionState::Http3 && dispatch_state != HttpConnectionState::Http3Sending);
+            HttpAsyncSocketIoController::clearInFlightSlotOf(self, dispatch_uh, dispatch_slot_id);
             return;
         }
         # the result was handled: the dispatch ends after it (outside the try, so that it ends once)
         if (handled1) {
+            HttpAsyncSocketIoController::clearInFlightSlotOf(self, dispatch_uh, dispatch_slot_id);
             # the dispatch ends here, unless a drain in this thread ended it
             if (Priv::running_dispatch) {
                 Priv::running_dispatch = NOTHING;
@@ -11024,10 +11157,12 @@ if (cx."log-context") {
             HttpAsyncSocketIoController::endFailedDispatchOf(self, dispatch_uh, dispatch_counter, dispatch_sock,
                 dispatch_target, dispatch_listener, dispatch_cx, ex, "preparing request", "request preparation",
                 dispatch_state != HttpConnectionState::Http3 && dispatch_state != HttpConnectionState::Http3Sending);
+            HttpAsyncSocketIoController::clearInFlightSlotOf(self, dispatch_uh, dispatch_slot_id);
             return;
         }
         # the result was handled: the dispatch ends after it (outside the try, so that it ends once)
         if (handled2) {
+            HttpAsyncSocketIoController::clearInFlightSlotOf(self, dispatch_uh, dispatch_slot_id);
             # the dispatch ends here, unless a drain in this thread ended it
             if (Priv::running_dispatch) {
                 Priv::running_dispatch = NOTHING;
@@ -11062,6 +11197,7 @@ if (cx."log-context") {
                     dispatch_target, conn_info,
                     dispatch_state != HttpConnectionState::Http3
                         && dispatch_state != HttpConnectionState::Http3Sending);
+                HttpAsyncSocketIoController::clearInFlightSlotOf(self, dispatch_uh, dispatch_slot_id);
                 return;
             }
             # the dispatch that this thread runs, which a drain that this thread waits for ends (see waitDrain())
@@ -11081,8 +11217,10 @@ if (cx."log-context") {
                     "keep-alive request",
                     dispatch_state != HttpConnectionState::Http3
                         && dispatch_state != HttpConnectionState::Http3Sending);
+                HttpAsyncSocketIoController::clearInFlightSlotOf(self, dispatch_uh, dispatch_slot_id);
                 return;
             }
+            HttpAsyncSocketIoController::clearInFlightSlotOf(self, dispatch_uh, dispatch_slot_id);
             # test hook (a debug build of the library only): the result was handled, the dispatch has not ended
             if (Option::HAVE_LIBRARY_DEBUGGING && dbg_dispatch_result_hook) {
                 HttpAsyncSocketIoController::callDispatchResultHook(self, dispatch_uh);
@@ -11116,6 +11254,7 @@ if (cx."log-context") {
             HttpAsyncSocketIoController::endUnsubmittedDispatchOf(self, dispatch_uh, dispatch_counter, dispatch_sock,
                 dispatch_target, conn_info, ex, "Failed to submit handler",
                 dispatch_state != HttpConnectionState::Http3 && dispatch_state != HttpConnectionState::Http3Sending);
+            HttpAsyncSocketIoController::clearInFlightSlotOf(self, dispatch_uh, dispatch_slot_id);
         }
     }
 
@@ -11594,7 +11733,7 @@ if (cx."log-context") {
             hash<HttpActiveConnectionInfo> upd = cast<hash<HttpActiveConnectionInfo>>(connections{uh});
             upd.stream_op = body_op;
             upd.pending_body = pending;
-            new_cinfo = (connections{uh} @= (draining ? withDrainToken(uh, upd) : upd));
+            new_cinfo = putConnUnlocked(uh, upd);
         }
         submitConnectionOp(uh, new_cinfo);
     }
@@ -11669,6 +11808,7 @@ if (cx."log-context") {
         # endDispatch())
         # the Counter that counts this dispatch, which the controller replaces when it is restarted (see start())
         Counter dispatch_counter;
+        int dispatch_slot_id = 0;
         # the dispatch is counted in the try of the preparation, whose catch refuses a request that cannot be counted,
         # which it tells by the lock that is still held or by dispatch_counter with no value: a try of its own, or a
         # local to tell it, would cost every request (qore#8005)
@@ -11691,6 +11831,7 @@ if (cx."log-context") {
                 m_pin.writeUnlock();
                 return;
             }
+            *HttpConnectionSlot dispatch_slot = connections{dispatch_uh}.conn_slot ?? cinfo.conn_slot;
             remove connections{dispatch_uh};
             # the dispatch is counted by its listener, whose stop waits for it (qore#7692); read from the
             # parameter, not from the locals that the request's closure captures, whose access costs more.  A
@@ -11699,6 +11840,10 @@ if (cx."log-context") {
             # catch below refuses it (qore#8005)
             dispatch_counter = (cinfo.listener ? cinfo.listener.getDispatchCounter() : NOTHING) ?? dispatch_count;
             dispatch_counter.inc();
+            if (dispatch_slot) {
+                dispatch_slot_id = ++in_flight_seq;
+                in_flight_slots{dispatch_uh} = {"slot": dispatch_slot, "id": dispatch_slot_id};
+            }
             m_pin.writeUnlock();
             # until it is handed to the handler pool, the dispatch runs in this thread (the callback dispatcher
             # worker), where an inline handler, or a preparation of the request, that stops or releases the server
@@ -11743,10 +11888,12 @@ if (cx."log-context") {
             HttpAsyncSocketIoController::endFailedDispatchOf(self, dispatch_uh, dispatch_counter, dispatch_sock,
                 dispatch_target, dispatch_listener, dispatch_cx, ex, "preparing request after body read",
                 "request preparation after body read", True);
+            HttpAsyncSocketIoController::clearInFlightSlotOf(self, dispatch_uh, dispatch_slot_id);
             return;
         }
         # the result was handled: the dispatch ends after it (outside the try, so that it ends once)
         if (handled3) {
+            HttpAsyncSocketIoController::clearInFlightSlotOf(self, dispatch_uh, dispatch_slot_id);
             # the dispatch ends here, unless a drain in this thread ended it
             if (Priv::running_dispatch) {
                 Priv::running_dispatch = NOTHING;
@@ -11776,6 +11923,7 @@ if (cx."log-context") {
                 # static, so that the dispatch ends also when the controller was deleted (qore#7784)
                 HttpAsyncSocketIoController::endAbortedDispatchOf(self, dispatch_uh, dispatch_counter, dispatch_sock,
                     dispatch_target, conn_info, True);
+                HttpAsyncSocketIoController::clearInFlightSlotOf(self, dispatch_uh, dispatch_slot_id);
                 return;
             }
             # the dispatch that this thread runs, which a drain that this thread waits for ends (see waitDrain())
@@ -11793,8 +11941,10 @@ if (cx."log-context") {
                 HttpAsyncSocketIoController::endFailedDispatchOf(self, dispatch_uh, dispatch_counter, dispatch_sock,
                     dispatch_target, dispatch_listener, dispatch_cx, ex, "handling request after body read",
                     "request after body read", True);
+                HttpAsyncSocketIoController::clearInFlightSlotOf(self, dispatch_uh, dispatch_slot_id);
                 return;
             }
+            HttpAsyncSocketIoController::clearInFlightSlotOf(self, dispatch_uh, dispatch_slot_id);
             # the dispatch ends here, unless a drain in this thread ended it
             if (Priv::running_dispatch) {
                 Priv::running_dispatch = NOTHING;
@@ -11823,6 +11973,7 @@ if (cx."log-context") {
             # controller, whose submission then fails (qore#8005)
             HttpAsyncSocketIoController::endUnsubmittedDispatchOf(self, dispatch_uh, dispatch_counter, dispatch_sock,
                 dispatch_target, conn_info, ex, "Failed to submit handler after body read", True);
+            HttpAsyncSocketIoController::clearInFlightSlotOf(self, dispatch_uh, dispatch_slot_id);
         }
     }
 
@@ -11902,11 +12053,13 @@ if (cx."log-context") {
             }
             # none if the connection refused it
             after_send = entry.after_send;
-            # test hook (a debug build of the library only): the target can be deleted here
-            if (Option::HAVE_LIBRARY_DEBUGGING && dbg_conn_update_hook) {
-                callConnectionUpdateHook("response-delayed", uh);
-            }
-            if (deferRequestResult(uh, response_delay, sub () {
+            bool deferred;
+            try {
+                # test hook (a debug build of the library only): the target can be deleted here
+                if (Option::HAVE_LIBRARY_DEBUGGING && dbg_conn_update_hook) {
+                    callConnectionUpdateHook("response-delayed", uh);
+                }
+                deferred = deferRequestResult(uh, response_delay, sub () {
                     # a target that was deleted during the delay is no value for its type: the response is not sent, and
                     # its after_send callback is told so
                     on_error {
@@ -11916,7 +12069,13 @@ if (cx."log-context") {
                         }
                     }
                     handleRequestResult(sock, uh, linfo, cx, result, target, after_send);
-                })) {
+                });
+            } catch () {
+                closeUnsentConnection(uh, sock);
+                notifyResponseSent(target, after_send, False);
+                rethrow;
+            }
+            if (deferred) {
                 return;
             }
         }
@@ -11977,7 +12136,7 @@ if (cx."log-context") {
                 hash<HttpActiveConnectionInfo> cinfo;
                 {
                     AutoWriteLock al(m_pin);
-                    cinfo = (connections{uh} @= (draining ? withDrainToken(uh, new_cinfo) : new_cinfo));
+                    cinfo = putConnUnlocked(uh, new_cinfo);
                 }
                 submitConnectionOp(uh, cinfo);
             } catch (hash<ExceptionInfo> ex) {
@@ -12053,7 +12212,7 @@ if (cx."log-context") {
                 hash<HttpActiveConnectionInfo> cinfo;
                 {
                     AutoWriteLock al(m_pin);
-                    cinfo = (connections{uh} @= (draining ? withDrainToken(uh, new_cinfo) : new_cinfo));
+                    cinfo = putConnUnlocked(uh, new_cinfo);
                 }
                 submitConnectionOp(uh, cinfo);
             } catch (hash<ExceptionInfo> ex) {
@@ -12089,7 +12248,7 @@ if (cx."log-context") {
                 hash<HttpActiveConnectionInfo> cinfo;
                 {
                     AutoWriteLock al(m_pin);
-                    cinfo = (connections{uh} @= (draining ? withDrainToken(uh, new_cinfo) : new_cinfo));
+                    cinfo = putConnUnlocked(uh, new_cinfo);
                 }
                 submitConnectionOp(uh, cinfo);
             } catch (hash<ExceptionInfo> ex) {
@@ -12206,7 +12365,7 @@ if (cx."log-context") {
                             "pending_stream_op": result.stream_operation,
                             "ssl": linfo.ssl,
                         };
-                        cinfo = (connections{uh} @= (draining ? withDrainToken(uh, new_entry5) : new_entry5));
+                        cinfo = putConnUnlocked(uh, new_entry5);
                     }
                     if (draining) {
                         endNewSseStream(cinfo);
@@ -12233,7 +12392,7 @@ if (cx."log-context") {
                         "ttl": result.ttl ?? DefaultIdleTimeout,
                         "ssl": linfo.ssl,
                     };
-                    cinfo = (connections{uh} @= (draining ? withDrainToken(uh, new_entry6) : new_entry6));
+                    cinfo = putConnUnlocked(uh, new_entry6);
                 }
                 if (draining) {
                     endNewSseStream(cinfo);
@@ -12302,7 +12461,7 @@ if (cx."log-context") {
             try { entry.sock.close(); } catch () {}
             return NOTHING;
         }
-        return (connections{uh} @= (draining ? withDrainToken(uh, entry) : entry));
+        return putConnUnlocked(uh, entry);
     }
 
     #! Reports the transmission result of an HTTP/1.x response to its after_send callback, if any
@@ -12404,7 +12563,7 @@ if (cx."log-context") {
             # Cast to typed hash to update fields and assign back
             hash<HttpActiveConnectionInfo> conn_info = cast<hash<HttpActiveConnectionInfo>>(connections{uh});
             conn_info.state = HttpConnectionState::ReadHeader;
-            cinfo = (connections{uh} @= (draining ? withDrainToken(uh, conn_info) : conn_info));
+            cinfo = putConnUnlocked(uh, conn_info);
             # a stop waits for the submission (qore#8097)
             submitting.inc();
             gen = start_gen;
@@ -12767,10 +12926,15 @@ if (cx."log-context") {
         # the stream's close callback runs exactly once, also when the pool no longer takes tasks
         dispatchSseStreamEnd(cinfo.target, op, uh, cinfo.cx."log-context");
 
+        # Extract fields into locals so the handler-pool closure does not capture cinfo.conn_slot
+        HttpAsyncTarget sse_target = cinfo.target;
+        Socket sse_sock = cinfo.sock;
+        *HttpServer::HttpListenerInterface sse_listener = cinfo.listener;
+        hash<auto> sse_cx = cinfo.cx;
         try {
-            submitToHandlerPool(cinfo.target, sub () {
+            submitToHandlerPool(sse_target, sub () {
                 try {
-                    cinfo.target.onSseDisconnect(cinfo.sock, cinfo.listener, cinfo.cx);
+                    sse_target.onSseDisconnect(sse_sock, sse_listener, sse_cx);
                 } catch (hash<ExceptionInfo> ex) {
                     logRequest(cinfo, LoggerLevel::ERROR, "onSseDisconnect callback threw for %s: %s",
                         uh, log_get_masked_exception_summary(ex));
@@ -12811,11 +12975,16 @@ if (cx."log-context") {
         # it can race with controller autostop and leave the completion worker
         # waiting on a cancel that has no useful work left to do.
 
+        # Extract fields into locals so the handler-pool closure does not capture cinfo.conn_slot
+        HttpAsyncTarget ws_target = cinfo.target;
+        Socket ws_sock = cinfo.sock;
+        *HttpServer::HttpListenerInterface ws_listener = cinfo.listener;
+        hash<auto> ws_cx = cinfo.cx;
         try {
-            submitToHandlerPool(cinfo.target, sub () {
+            submitToHandlerPool(ws_target, sub () {
                 try {
-                    cinfo.target.onWebSocketClose(cinfo.sock, close_code, close_reason,
-                        cinfo.listener, cinfo.cx);
+                    ws_target.onWebSocketClose(ws_sock, close_code, close_reason,
+                        ws_listener, ws_cx);
                 } catch (hash<ExceptionInfo> ex) {
                     logRequest(cinfo, LoggerLevel::ERROR, "onWebSocketClose callback threw for %s: %s",
                         uh, log_get_masked_exception_summary(ex));
@@ -12863,7 +13032,7 @@ if (cx."log-context") {
                 hash<HttpActiveConnectionInfo> conn_info = cast<hash<HttpActiveConnectionInfo>>(connections{uh});
                 conn_info.stream_op = h2op;
                 conn_info.state = HttpConnectionState::Http2;
-                new_cinfo = (connections{uh} @= (draining ? withDrainToken(uh, conn_info) : conn_info));
+                new_cinfo = putConnUnlocked(uh, conn_info);
             }
             submitConnectionOp(uh, new_cinfo);
             return;
@@ -12947,7 +13116,7 @@ if (cx."log-context") {
                     cast<hash<HttpActiveConnectionInfo>>(connections{uh});
                 conn_info_upd.stream_op = h2op;
                 conn_info_upd.state = HttpConnectionState::Http2;
-                new_cinfo = (connections{uh} @= (draining ? withDrainToken(uh, conn_info_upd) : conn_info_upd));
+                new_cinfo = putConnUnlocked(uh, conn_info_upd);
             }
             submitConnectionOp(uh, new_cinfo);
         } catch () {
@@ -13689,9 +13858,7 @@ if (cx."log-context") {
                     cast<hash<HttpActiveConnectionInfo>>(connections{dispatch_uh});
                 conn_info.stream_op = dispatch_h2op;
                 conn_info.state = HttpConnectionState::Http2;
-                new_cinfo = (connections{dispatch_uh} @= (draining
-                    ? withDrainToken(dispatch_uh, conn_info)
-                    : conn_info));
+                new_cinfo = putConnUnlocked(dispatch_uh, conn_info);
             }
             submitConnectionOp(dispatch_uh, new_cinfo);
         } else {
@@ -14475,7 +14642,7 @@ if (cx."log-context") {
                 hash<HttpActiveConnectionInfo> conn_info = cast<hash<HttpActiveConnectionInfo>>(connections{uh});
                 conn_info.stream_op = h2op;
                 conn_info.state = HttpConnectionState::Http2;
-                new_cinfo = (connections{uh} @= (draining ? withDrainToken(uh, conn_info) : conn_info));
+                new_cinfo = putConnUnlocked(uh, conn_info);
             }
             submitConnectionOp(uh, new_cinfo);
         } else {
@@ -16952,6 +17119,35 @@ class HttpAfterSendHolder {
     }
 }
 
+#! RAII guard that releases an unclaimed in-flight connection slot when a queued persistent request entry ends
+/** Holds a weak reference to the controller so it cannot form a reference cycle or keep a stopped controller alive.
+*/
+class HttpInFlightSlotGuard {
+    private {
+        *HttpAsyncSocketIoController ctrl;
+        string uh;
+        code<nothing(*HttpAsyncSocketIoController, string, int)> clear_fn;
+        int slot_id = 0;
+    }
+
+    constructor(HttpAsyncSocketIoController ctrl, string uh,
+            code<nothing(*HttpAsyncSocketIoController, string, int)> clear_fn) {
+        self.ctrl := ctrl;
+        self.uh = uh;
+        self.clear_fn = clear_fn;
+    }
+
+    arm(int sid) {
+        slot_id = sid;
+    }
+
+    destructor() {
+        if (slot_id) {
+            clear_fn(ctrl, uh, slot_id);
+        }
+    }
+}
+
 #! The active-task counter for this worker's pool. A stop in the worker releases its share before waiting for peers.
 thread_local *Counter handler_task_count;
 
@@ -17284,12 +17480,18 @@ hashdecl HttpListenerInfo {
         request, whose context is given with the request
     */
     hash<HttpActiveConnectionInfo> h3_conn;
+
+    #! Shared connection limit counter for this listener (and its paired QUIC/TCP listener, if any)
+    *HttpConnectionLimit conn_limit;
 }
 
 #! Internal hashdecl for active connection info
 hashdecl HttpActiveConnectionInfo {
     #! The socket
     Socket sock;
+
+    #! Held while this TCP connection is open; its destructor releases the connection slot once
+    *HttpConnectionSlot conn_slot;
 
     #! Set while the server or the connection's listener drains: counts the connection until its last copy of this
     #! entry is released

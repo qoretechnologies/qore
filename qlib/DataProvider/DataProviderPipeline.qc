@@ -2407,6 +2407,8 @@ public class PipelineMetricsCollector {
                when > 0, total_completed is incremented atomically before maybeGetSnapshot() so that
                completion and snapshot are consistent
         @param timestamp optional timestamp from the caller (avoids redundant now_us() inside the lock)
+        @param bytes_in input bytes processed in this batch, counted when \a bytes_out is supplied
+        @param bytes_out output bytes produced in this batch
 
         @note For accurate per-record min/max tracking, the processing_us is divided by records_in
               to compute per-record averages. For bulk operations, this provides approximate
@@ -2493,6 +2495,8 @@ public class PipelineMetricsCollector {
         @param records_out per-element output record counts
         @param records_completed per-element completed record counts (only last element normally > 0)
         @param timestamp caller-provided timestamp to avoid redundant now_us() calls
+        @param bytes_in input byte counts in the order of \a element_ids
+        @param bytes_out output byte counts in the same order, used when \a bytes_in is supplied
 
         @return the number of records counted toward the collector's record interval since its last report, after
         this batch (0 if this batch triggered a report)

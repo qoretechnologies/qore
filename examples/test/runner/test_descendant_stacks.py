@@ -137,7 +137,9 @@ STAYS = "import os, sys; os.open(sys.argv[1], os.O_RDONLY); r, w = os.pipe(); os
 
 # the frame of a read(): gdb's "read ()" or "__GI___libc_read", eu-stack's "read", lldb's "`read + 8", sample's
 # "read  (in libsystem_kernel.dylib)" or "__read_nocancel"; not "Thread" or "pthread_..."
-READ_FRAME = re.compile(r"(?<![A-Za-z])read(_nocancel)?\b")
+# With glibc 2.41 on arm64, read() jumps to the function that makes the cancellable system call, so gdb shows no frame of
+# its own but "__internal_syscall_cancel (..., nr=63)", where 63 is the number of read() there
+READ_FRAME = re.compile(r"(?<![A-Za-z])read(_nocancel)?\b|__internal_syscall_cancel \([^)]*\bnr=63\)")
 
 
 def ptrace_attach_works(tool):

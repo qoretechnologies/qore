@@ -169,7 +169,7 @@ public class StabilityAiApi {
                 "engines": <RestSchemaReferenceDataInfo>{"name": "engines", "action": "list-engines",
                     "value_field": "id", "display_field": "name", "desc": "Available legacy image engine."},
             },
-            NOTHING, NOTHING, RestSchemaActionSet::LazyResponseTypes);
+            NOTHING, NOTHING, RestSchemaActionSet::LazyTypes);
         }
         return actions;
     }

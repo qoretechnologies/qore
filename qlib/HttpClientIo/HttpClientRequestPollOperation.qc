@@ -660,6 +660,8 @@ public class HttpClientRequestPollOperation inherits Qore::AbstractPollOperation
 HttpCancellableFuture f = new HttpClientRequestPollOperation(mgr, "https://example.com/data.json").startAsync();
 hash<HttpClientResponseInfo> resp = f.get(30s);
         @endcode
+
+        @throw HTTPCLIENT-STATE-ERROR the operation has already started
     */
     HttpCancellableFuture startAsync() {
         Future f;
@@ -1099,6 +1101,13 @@ hash<HttpClientResponseInfo> resp = f.get(30s);
         }
     }
 
+    #! Returns the maximum size of the response body: that of the request, at most the limit of the manager, if given
+    private int getMaxBodySize() {
+        return exists opts.max_response_body_size
+            ? http_client_limit_body_size(opts.max_response_body_size, mgr.getMaxResponseBodySizeLimit())
+            : mgr.getMaxResponseBodySize();
+    }
+
     #! Adds a chunk of the response body
     /** The body of a redirect response is discarded
 
@@ -1112,7 +1121,7 @@ hash<HttpClientResponseInfo> resp = f.get(30s);
         binary bin = chunk.typeCode() == NT_BINARY ? chunk : binary(chunk);
         body_size += bin.size();
         # a body that is kept in memory whole is limited as it arrives
-        int max_size = opts.max_response_body_size ?? mgr.getMaxResponseBodySize();
+        int max_size = getMaxBodySize();
         if (max_size > 0 && !opts.keep_stream && !opts.headers_only && body_size > max_size) {
             throw "HTTP-CLIENT-RESPONSE-BODY-TOO-LARGE", sprintf("the response body from %y exceeds the maximum "
                 "response body size of %d bytes", http_client_diagnostic_target(rf.getRequestUrl()), max_size);
@@ -1192,7 +1201,7 @@ hash<HttpClientResponseInfo> resp = f.get(30s);
                 resp.body = HttpClientStreamHandle::normalizeResponseBody({
                     "headers": resp.headers,
                     "body": bin,
-                }, opts.max_response_body_size ?? mgr.getMaxResponseBodySize(),
+                }, getMaxBodySize(),
                     opts.assume_encoding ?? mgr.getAssumeEncoding(),
                     opts.decode_text).body;
             } else {

@@ -52,8 +52,114 @@ class ExceptionSink;
 class QoreString;
 class QoreHashNode;
 class QoreProgram;
+class QoreSandboxManager;
 class ResolvedCallReferenceNode;
 class QoreSandboxMemoryAccount;
+
+//! The kinds of access that a sandbox refuses; see qore_raise_access_refusal()
+/** @since %Qore 3.0
+*/
+enum class QoreAccessKind : unsigned char {
+    //! \c FILESYSTEM-ACCESS-DENIED
+    Filesystem = 0,
+    //! \c NETWORK-ACCESS-DENIED
+    Network = 1,
+    //! \c PROCESS-ACCESS-DENIED
+    Process = 2,
+    //! \c DATASOURCE-ACCESS-DENIED
+    Datasource = 3,
+};
+
+//! defined if QoreAccessKind, qore_raise_access_refusal(), qore_raise_access_refusal_errno(),
+//! qore_count_access_refusal(), QoreAccessProbe, QoreAccessDeciderHelper and QoreSandboxManager::getAccessRefusals() are
+//! available
+/** @since %Qore 3.0
+*/
+#define _QORE_HAS_ACCESS_REFUSALS 1
+
+//! Refuses an access to code that a sandbox governs: counts the refusal and raises its exception
+/** Every refusal of an access to a file, an address, a process or a datasource must be raised with this function:
+    the host reads the numbers with SandboxManager::getAccessRefusals() and SandboxManager::getThreadAccessRefusals().
+    A refusal is counted because it is raised here, never because of the text of its error code, which a program can
+    choose for its own exceptions.  Code that passes on the exception of a refusal, also with another text, raises it
+    with ExceptionSink::raiseException(), so that it is counted once.
+
+    It is counted once for each sandbox that governs the calling code, also for those of the calls that enclose it, for
+    the sandbox whose check method made the decision, and once for the calling thread.  On the async I/O thread, it is
+    counted for the thread that submitted the operation instead.  No refusal is counted for the sink of a
+    @ref QoreAccessProbe.
+
+    @param xsink the exception is raised here, also if it holds one already; nullptr = the refusal is only counted (for
+    code that reports it in another way, such as with an error number)
+    @param kind the kind of access, which gives the code of the exception
+    @param fmt the format of the description, as for ExceptionSink::raiseException()
+
+    @return always nullptr, as ExceptionSink::raiseException()
+
+    @since %Qore 3.0
+*/
+DLLEXPORT AbstractQoreNode* qore_raise_access_refusal(ExceptionSink* xsink, QoreAccessKind kind, const char* fmt, ...)
+    QORE_PRINTF_FORMAT(3, 4);
+
+//! As qore_raise_access_refusal() for an error of the system, as ExceptionSink::raiseErrnoException()
+/** @since %Qore 3.0
+*/
+DLLEXPORT AbstractQoreNode* qore_raise_access_refusal_errno(ExceptionSink* xsink, QoreAccessKind kind, int en,
+    const char* fmt, ...) QORE_PRINTF_FORMAT(4, 5);
+
+//! Counts a refusal whose exception other code raises; see qore_raise_access_refusal()
+/** @since %Qore 3.0
+*/
+DLLEXPORT void qore_count_access_refusal(QoreAccessKind kind);
+
+//! Asks a policy with an exception sink of its own whose refusals are not counted, while the object exists
+/** For code that asks if an access is allowed and does something else if it is not, or that raises the refusal again
+    with a text of its own: refusals raised in the given sink are not counted (see qore_raise_access_refusal()).
+    Refusals in any other sink are, also those of code that runs meanwhile.  To be created and destroyed on one
+    thread, the last one first
+
+    @since %Qore 3.0
+*/
+class QoreAccessProbe {
+public:
+    DLLEXPORT explicit QoreAccessProbe(ExceptionSink& xsink);
+
+    DLLEXPORT ~QoreAccessProbe();
+
+    QoreAccessProbe(const QoreAccessProbe&) = delete;
+    QoreAccessProbe& operator=(const QoreAccessProbe&) = delete;
+
+    //! Returns true if a refusal was raised in the sink since the object was created
+    DLLEXPORT bool isRefused() const;
+
+private:
+    friend struct QoreAccessProbeOps;
+
+    const ExceptionSink* xsink;
+    QoreAccessProbe* prev;
+    bool refused = false;
+};
+
+//! Names the sandbox whose policy is asked, while the object exists: a refusal counts for it, too
+/** Needed only where a sandbox that does not govern the calling code decides, such as that of the code that created an
+    object which other code uses, and the refusal is not raised in a check method of the sandbox, which does this
+    itself; see qore_raise_access_refusal().  To be created and destroyed on one thread, the last one first
+
+    @since %Qore 3.0
+*/
+class QoreAccessDeciderHelper {
+public:
+    //! \a sm must exist as long as the object
+    DLLEXPORT explicit QoreAccessDeciderHelper(QoreSandboxManager& sm);
+
+    DLLEXPORT ~QoreAccessDeciderHelper();
+
+    QoreAccessDeciderHelper(const QoreAccessDeciderHelper&) = delete;
+    QoreAccessDeciderHelper& operator=(const QoreAccessDeciderHelper&) = delete;
+
+private:
+    QoreSandboxManager* prev;
+};
 
 //! @defgroup sandbox_fs_access_modes Filesystem Access Mode Constants
 //! Constants for specifying filesystem access modes in sandboxing
@@ -243,8 +349,9 @@ public:
         that paths naming files that have not been created yet can be checked.  Symbolic links
         are always resolved before the containment checks, including links whose target does not
         exist.  A path that cannot be resolved for any other reason (for example a component that
-        cannot be searched) raises SANDBOX-PATH-ERROR; this is a resolution failure and not an
-        access denial.
+        cannot be searched) raises SANDBOX-PATH-ERROR if the policy allows the place where the error is met; this is
+        a resolution failure and not an access denial.  The error tells what is there, so that in any other place, or
+        if the place is not known, the access is denied as for a path that can be resolved.
     */
     DLLEXPORT bool checkAccess(const char* path, int mode, ExceptionSink* xsink);
 
@@ -832,11 +939,12 @@ public:
     //! Sets the memory limit of the sandbox in bytes
     /** @param bytes the limit in bytes; 0 (or a negative value) = unlimited
 
-        The limit applies to the memory held by %Qore values (strings, lists, hashes, objects, binary data, and buffers
-        that modules allocate with q_sb_malloc()) that code governed by the sandbox created and that are still alive,
-        wherever they are now: data passed out of the sandbox stays charged to it until it is freed.  It does not
-        count allocations made inside third-party libraries or by the interpreter itself.  With nested sandboxes, the
-        memory is charged to every enclosing sandbox call with a memory limit as well.
+        The limit applies to the memory held by %Qore values (strings, lists, hashes, objects, binary data, buffers,
+        numbers, the entries of queues, channels and tree maps, and memory that modules allocate with q_sb_malloc())
+        that code governed by the sandbox created and that are still alive, wherever they are now: data passed out of
+        the sandbox stays charged to it until it is freed.  It does not count allocations made inside third-party
+        libraries or by the interpreter itself.  With nested sandboxes, the memory is charged to every enclosing
+        sandbox call with a memory limit as well.
 
         A call into the sandbox (see setWallTimeLimit()) charges the memory of the storage it creates if the sandbox
         has a memory limit when the call starts; a change of a non-zero limit takes effect at once.
@@ -872,6 +980,14 @@ public:
         @since Qore 3.0
     */
     DLLEXPORT int64 getMemoryRefusals() const;
+
+    //! Returns how many accesses of a kind were refused to code that the sandbox governs
+    /** The number counts each refusal made with qore_raise_access_refusal() while the sandbox governed the code, alone
+        or with others: also a refusal of another sandbox, such as one that the code made itself.  It never decreases
+
+        @since Qore 3.0
+    */
+    DLLEXPORT int64 getAccessRefusals(QoreAccessKind kind) const;
 
     //! Sets whether code that the sandbox governs may use uncontrolled APIs
     /** @param allow true if the host trusts the code that the sandbox governs to use uncontrolled APIs (functions,
@@ -1111,6 +1227,23 @@ public:
         @return true if access is allowed, false if denied (exception raised)
     */
     DLLEXPORT bool checkFilesystemAccess(const char* path, int mode, ExceptionSink* xsink);
+
+    //! Checks if filesystem access is allowed for the path and if nothing below it is denied
+    /** For an operation that gives everything below the path another path, such as a rename of a directory or a new
+        link.  A link at the path is followed, as with checkFilesystemAccess(); for an operation with the entry itself,
+        use qore_pin_path() with @ref QORE_PIN_ENTRY and @ref QORE_PIN_TREE, which needs the directory of the entry.
+
+        @param path The path to check; it need not exist
+        @param mode The access mode (QSEC_READ, QSEC_WRITE, etc.)
+        @param xsink Exception sink for error reporting
+
+        @return true if access is allowed, false if denied (exception raised)
+
+        @note \c QORE_PIN_TREE is defined if this method is available
+
+        @since %Qore 3.0
+    */
+    DLLEXPORT bool checkFilesystemTreeAccess(const char* path, int mode, ExceptionSink* xsink);
 
     //! Checks if network access is allowed
     /** @param addr The address to check
@@ -1454,8 +1587,10 @@ DLLEXPORT bool qore_sandbox_allows_raw_datasources(QoreSandboxManagerHelper::Pur
     Keep the numbers with what was counted, and give it back for exactly these; do not call the function again for that:
     a destructor can run on another thread or in host code, for which the list is another one or empty.
 
-    The sandboxes are those that QoreSandboxManagerHelper gives for QoreSandboxManagerHelper::All.  There is no list for
-    a check of a policy, as library code can add a sandbox to the policy for one call.
+    The sandboxes are those that QoreSandboxManagerHelper gives for QoreSandboxManagerHelper::All, and those of the
+    calls that the code is in: a sandbox that calls a Program with a sandbox of its own is in the list as well, as it is
+    for the limit on threads.  There is no list for a check of a policy, as library code can add a sandbox to the policy
+    for one call.
 
     A copy of a SandboxManager object is another sandbox, with a number of its own.  A Program that sandboxed code has
     created keeps the sandbox of that code, so its code has the same numbers wherever it runs.  Whether code is
@@ -2977,6 +3112,28 @@ DLLEXPORT void* q_sb_realloc(void* ptr, size_t size, ExceptionSink* xsink);
 */
 DLLEXPORT void q_sb_free(void* ptr);
 
+//! Checks a request for memory against the memory limit of the sandbox the calling code runs in, before it is allocated
+/** For a size that a caller gives, or that follows from one, when the memory is not allocated with q_sb_malloc():
+    \c SANDBOX-MEMORY-LIMIT is raised if the request does not fit.  Nothing is charged.  Outside a sandbox call with a
+    memory limit every request fits.
+
+    @param size the number of bytes; a product that does not fit in a size_t must be given as \c SIZE_MAX
+    @param xsink the exception is raised here; must not be null
+    @param operation what needs the memory, for the text of the exception
+
+    @return 0 if the request fits, -1 if not (an exception was raised)
+
+    @since Qore 3.0
+*/
+DLLEXPORT int q_sb_check_alloc(size_t size, ExceptionSink* xsink, const char* operation);
+
+//! Returns true if a memory limit applies to the code that runs in the calling thread
+/** For a size that takes time to determine: if false is returned, q_sb_check_alloc() allows every size.
+
+    @since %Qore 3.0
+*/
+DLLEXPORT bool q_sb_has_memory_limit();
+
 //! defined if qore_pin_path() and the qore_pinned_path_*() functions are available (qore#8548)
 #define _QORE_HAS_PINNED_PATH 1
 
@@ -2991,6 +3148,57 @@ struct stat;
 */
 #define QORE_PIN_RESOLVE_LEAF_LINK (1 << 0)
 
+//! a flag of qore_pin_path(): the policy must not deny anything below the path either
+/** An operation that gives everything below a directory another path needs it: a rename of a directory, or a new link,
+    which makes everything below its target available below the link.  Rules are compared with paths, so without the
+    flag only the path itself is checked.  The symbolic links and the files below the path are not looked at.
+
+    The flag applies to the path that is pinned: to the end of the links and to the path of the link itself with
+    @ref QORE_PIN_RESOLVE_LEAF_LINK, otherwise to the entry itself.  For a link at the path, these are the rules for
+    paths below the name of the link.  On Windows, where a path is not pinned, the question is asked for the path by
+    its name, so a link at the path is followed and the rules for paths below its name are not looked at.
+
+    The flag is defined together with @ref QORE_PIN_ENTRY and QoreSandboxManager::checkFilesystemTreeAccess(); a module
+    can test with <tt>\#ifdef QORE_PIN_TREE</tt> if they are available.
+
+    @since %Qore 3.0
+*/
+#define QORE_PIN_TREE (1 << 1)
+
+//! a flag of qore_pin_path(): the operations are made with the entry itself, so a link at the path is not followed
+/** Without it, the policy is asked for the path by its name first, which follows a link at the path, so that a link to
+    a place that the policy does not allow cannot be replaced or removed through the pinned path.  With it, only the
+    canonical path of the entry in the directory pinned is checked, with the access given, as needed by a module that
+    creates, replaces, renames or removes a link.  No operation with the pinned path follows the link, with or without
+    the flag, except for a path used by its name (see qore_pin_path()).
+
+    A path pinned with the flag is only for operations with the entry: qore_pinned_path_open(), and
+    qore_pinned_path_access() for more than \c F_OK, refuse the entry (\c FILESYSTEM-ACCESS-DENIED), whatever it is,
+    also if it is given by its name; other files of the directory can be opened as usual.  On a volume that ignores
+    the case of names, another spelling of its name counts as another file, which is checked with the policy.
+
+    Where a new link leads is not checked: the module checks the target with
+    QoreSandboxManager::checkFilesystemAccess(), for a hard link with the access to the content that the new name
+    gives.
+
+    If the directory of the entry cannot be resolved or opened, the error of the operating system is set in \c errno
+    (ex: \c ELOOP for a loop of links) only if the policy allows the access at the place where the error was met, with
+    the names after it; otherwise the access is denied, so that the error does not tell what is in a place that the
+    policy does not allow.  It is also denied if that place cannot be found out (ex: the process has no descriptor
+    left).
+
+    The access given is asked for the entry itself, also if it is a directory; if the operation gives what is below the
+    directory another path, @ref QORE_PIN_TREE is needed as well, which asks in addition if the policy denies anything
+    below it.
+
+    The flag cannot be combined with @ref QORE_PIN_RESOLVE_LEAF_LINK.  On Windows, where a path is not pinned, the
+    policy is asked for the path by its name also with the flag, so a link at the path is followed by this question, as
+    without the flag.
+
+    @since %Qore 3.0
+*/
+#define QORE_PIN_ENTRY (1 << 2)
+
 //! checks a path with the filesystem policy of the calling code and pins the directory that holds the file
 /** A binary module that creates, writes, renames or removes files at a path given to it uses the pinned path for
     each of these operations instead of the name, so that a change of the filesystem after the check (a directory of
@@ -3001,7 +3209,8 @@ struct stat;
 
     The path is checked with the policy of the code that calls the function (as
     <tt>QoreSandboxManagerHelper(QoreSandboxManagerHelper::Policy)</tt> gives it, so that a policy barrier is
-    honored and governed code with no policy is denied), first by its name and then by the canonical path pinned.
+    honored and governed code with no policy is denied), first by its name (except with @ref QORE_PIN_ENTRY on
+    systems where paths are pinned) and then by the canonical path pinned.
     The path is pinned also when no policy governs the code, so that the operations behave the same way with and
     without a sandbox.  The exception is a path that reaches a descriptor whose file has no path (a pipe or a socket,
     as \c /proc/self/fd/1 does when the output of the process is a pipe), which a directory cannot hold: with no
@@ -3027,10 +3236,11 @@ struct stat;
     \c QSEC_CREATE and \c QSEC_DELETE; 0 fails with \c EINVAL); an operation on the file of the path is refused if it
     needs an access not given here (the other files of the directory are checked with the policy for each
     operation)
-    @param flags 0 or @ref QORE_PIN_RESOLVE_LEAF_LINK; without it, an existing link at the path is not followed by
-    any operation (an open of it fails with \c ELOOP)
+    @param flags 0 or a combination of @ref QORE_PIN_RESOLVE_LEAF_LINK (without it, an existing link at the path is
+    not followed by any operation; an open of it fails with \c ELOOP), @ref QORE_PIN_TREE and @ref QORE_PIN_ENTRY
     @param xsink a denial of the policy is raised here (\c FILESYSTEM-ACCESS-DENIED), as is an error resolving the
-    path that the policy checks (\c SANDBOX-PATH-ERROR, ex: a loop of links), as every check of the policy raises it;
+    path that the policy checks (\c SANDBOX-PATH-ERROR, ex: a loop of links; not with @ref QORE_PIN_ENTRY, which sets
+    \c errno for it on systems where paths are pinned), as every check of the policy raises it;
     any other error of the operating system raises nothing and sets \c errno, so that the module raises its own
     error
 
@@ -3103,7 +3313,8 @@ DLLEXPORT int qore_pinned_path_unlink(const QorePinnedPath* pin, const char* nam
     \c QSEC_CREATE, and \c QSEC_DELETE too if a file has it, which the rename replaces (a link with the name is
     replaced itself, not the file that it reaches).  When no file had the new name at the check, the rename does not
     replace a file that got it since (with the call of the system that refuses to replace a file, where the system
-    and the file system have one) unless the policy allows its deletion too.  For an atomic write, a module writes a
+    and the file system have one) unless the policy allows its deletion too.  The policy must deny no path below either
+    of them (the file renamed can be a directory).  For an atomic write, a module writes a
     new file under a temporary name and renames it to the file of the path.
 
     @return 0 for OK, -1 for an error (an exception is raised, or \c errno is set; see qore_pinned_path_open())
@@ -3121,7 +3332,7 @@ DLLEXPORT int qore_pinned_path_rename(const QorePinnedPath* pin, const char* fro
     \c O_NONBLOCK instead, where \c W_OK fails with \c ENXIO for such a FIFO.
 
     @param amode \c F_OK, or a combination of \c R_OK (which needs \c QSEC_READ) and \c W_OK (which needs
-    \c QSEC_WRITE), as for access(2)
+    \c QSEC_WRITE), as for access(2); only \c F_OK for the entry of a path pinned with @ref QORE_PIN_ENTRY
 
     @return 0 for access, -1 otherwise (an exception is raised, or \c errno is set; see qore_pinned_path_open())
 

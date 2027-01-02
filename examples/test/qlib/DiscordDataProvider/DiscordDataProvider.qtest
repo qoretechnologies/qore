@@ -37,6 +37,7 @@ public class Main inherits QUnit::Test {
 
     constructor() : Test("DiscordDataProviderTest", "1.0", \ARGV, MyOpts) {
         addTestCase("discord sanity tests", \discordSanityTests());
+        addTestCase("limit of the asynchronous client", \asyncClientLimitTest());
         addTestCase("discord tests", \discordTests());
         addTestCase("action data dependent options", \testActionDataDependentOptions());
         addTestCase("rest command error formatting", \testRestCommandErrorFormatting());
@@ -59,6 +60,14 @@ public class Main inherits QUnit::Test {
     }
 
     checkModule() {
+    }
+
+    #! The asynchronous client that is made from a synchronous one has its limit (qore#10305)
+    asyncClientLimitTest() {
+        DiscordRestClient rest({"token": "invented", "token_type": "Bot"}, True);
+        assertEq(0, DiscordDataProviderBase::getAsyncClient(rest).getMaxResponseBodySizeLimit());
+        rest.limitMaxResponseBodySize(1000);
+        assertEq(1000, DiscordDataProviderBase::getAsyncClient(rest).getMaxResponseBodySizeLimit());
     }
 
     discordSanityTests() {

@@ -44,7 +44,7 @@
 %modern
 
 module McpServerHandler {
-    version = "1.12";
+    version = "1.13";
     desc = "McpServerHandler module for use with the Qore HttpServer module";
     author = "David Nichols <david@qore.org>";
     url = "http://qore.org";
@@ -297,6 +297,9 @@ class TenantMcpServer inherits McpServerHandler {
     @ref McpServerHandler::McpServerHandler::removeCallCancelHandler() "removeCallCancelHandler()".
 
     @code{.py}
+%requires McpServerHandler
+%requires QoreLlmUtils
+
 hash<auto> sub myTool(*hash<auto> args) {
     QoreLlmUtils::LlmCancellation token();
     *int id = McpServerHandler::addCallCancelHandler(sub (string reason) { token.cancel(reason); });
@@ -423,6 +426,11 @@ hash<auto> sub myTool(*hash<auto> args) {
     - a message body under a key that is not one of the body keys above is masked only by keyword
 
     @section McpServerHandler_relnotes McpServerHandler Release Notes
+
+    @subsection McpServerHandler_1_13 McpServerHandler v1.13
+    - modern and legacy background tasks record their terminal \c failed (or \c input_required) state and notify
+      subscribed streams with thread cancellation deferred, so a cancelled task thread does not leave the task
+      stuck in \c working (<a href="https://github.com/qoretechnologies/qore/issues/10170">issue 10170</a>)
 
     @subsection McpServerHandler_1_12 McpServerHandler v1.12
     - the instructions of the server (see

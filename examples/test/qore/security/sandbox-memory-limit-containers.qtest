@@ -1,0 +1,314 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+%modern
+%no-child-restrictions
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+
+%exec-class SandboxMemoryLimitContainersTest
+
+#! the memory of queues, channels, tree maps and numbers counts for the memory limit of a sandbox
+/** No case uses more than a few times the limit, whether the memory is counted or not.  The values are integers and
+    strings of at most six characters, so that nothing else that is counted hides what is not
+*/
+class SandboxMemoryLimitContainersTest inherits QUnit::Test {
+    public {
+        const Limit = 8 * 1024 * 1024;
+
+        const Source = "
+our list<auto> kept = ();
+our Queue q();
+public sub push(Queue queue, int count) {
+    for (int i = 0; i < count; ++i) {
+        queue.push(i);
+    }
+}
+public sub insert(Queue queue, int count) {
+    for (int i = 0; i < count; ++i) {
+        queue.insert(i);
+    }
+}
+public sub take(Queue queue, int count) {
+    for (int i = 0; i < count; ++i) {
+        queue.get();
+    }
+}
+public Queue sub makeQueue() {
+    q = new Queue();
+    return q;
+}
+public sub readFile(ReadOnlyFile f, int count) {
+    for (int i = 0; i < count; ++i) {
+        f.setPos(0);
+        f.readBinary(1);
+    }
+}
+public Queue sub getQueue() {
+    return q;
+}
+public Queue sub copyQueue(Queue queue) {
+    return queue.copy();
+}
+public sub send(Channel<int> ch, int count) {
+    for (int i = 0; i < count; ++i) {
+        ch.send(i);
+    }
+}
+public sub put(TreeMap<int> tm, int count) {
+    for (int i = 0; i < count; ++i) {
+        tm.put(sprintf('/%05d', i), i);
+    }
+}
+public sub numbers(int count, string value) {
+    for (int i = 0; i < count; ++i) {
+        kept += number(value);
+    }
+}
+public sub makeContainers(string kind, int count) {
+    for (int i = 0; i < count; ++i) {
+        switch (kind) {
+            case 'queue': kept += new Queue(); break;
+            case 'channel': kept += new Channel<int>(1); break;
+            case 'promise': kept += new Promise<int>(); break;
+        }
+    }
+}
+public sub drop() {
+    kept = ();
+    q.clear();
+}
+";
+    }
+
+    private {
+        SandboxManager sm;
+        *Program p;
+        #! the use of the empty Program
+        int start;
+    }
+
+    constructor() : QUnit::Test("sandbox memory limit of containers", "1.0") {
+        addTestCase("an inner sandbox", \innerTest());
+        addTestCase("a queue", \queueTest());
+        addTestCase("who pays for the entries of a queue", \queueOwnerTest());
+        addTestCase("entries that native code adds", \nativeEntryTest());
+        addTestCase("a copy of a queue", \queueCopyTest());
+        addTestCase("a channel", \channelTest());
+        map addTestCase("the memory of a " + $1 + " itself", \emptyContainerTest(), $1),
+            ("queue", "channel", "promise");
+        addTestCase("a tree map", \treeMapTest());
+        addTestCase("numbers", \numberTest());
+        addTestCase("no limit", \noLimitTest());
+        set_return_value(main());
+    }
+
+    setUp() {
+        sm = new SandboxManager();
+        p = makeProgram(sm);
+        sm.setMemoryLimit(Limit);
+        start = sm.getMemoryUsage();
+    }
+
+    tearDown() {
+        delete p;
+        delete sm;
+    }
+
+    private static Program makeProgram(SandboxManager sm) {
+        Program rv(PO_NEW_STYLE | PO_NO_CHILD_PO_RESTRICTIONS);
+        rv.setSandboxManager(sm);
+        rv.parse(Source, "sandboxed");
+        rv.run();
+        return rv;
+    }
+
+    #! releases what the Program holds and checks that all of it is given back
+    private checkReleased(string label) {
+        p.callFunction("drop");
+        assertEq(start, sm.getMemoryUsage(), label + ": all memory is given back");
+    }
+
+    innerTest() {
+        # the sandbox of the call that a sandboxed call makes: both pay
+        SandboxManager outer();
+        outer.setMemoryLimit(Limit * 4);
+        int outer_start = outer.getMemoryUsage();
+        Program op(PO_NEW_STYLE | PO_NO_CHILD_PO_RESTRICTIONS);
+        op.setSandboxManager(outer);
+        op.parse("public sub call(Program inner, Queue q) { inner.callFunction('push', q, 1000); }", "outer");
+        op.callFunction("call", p, p.callFunction("getQueue"));
+        assertGe(16000, sm.getMemoryUsage() - start, "inner sandbox");
+        assertGe(16000, outer.getMemoryUsage() - outer_start, "outer sandbox");
+        checkReleased("an inner sandbox");
+        assertLt(10000, outer.getMemoryUsage() - outer_start, "outer sandbox: the entries are given back");
+    }
+
+    queueTest() {
+        foreach string func in ("push", "insert") {
+            Queue q = p.callFunction("getQueue");
+            assertThrows("SANDBOX-MEMORY-LIMIT", \p.callFunction(), (func, q, 1000000));
+            assertLt(1000000, q.size(), func);
+            checkReleased(func);
+            p.callFunction(func, q, 1000);
+            int used = sm.getMemoryUsage() - start;
+            assertGe(16000, used, func);
+            # taken by the sandbox and by the host
+            p.callFunction("take", q, 500);
+            assertLt(used, sm.getMemoryUsage() - start, func);
+            while (q.size()) {
+                q.get();
+            }
+            assertEq(start, sm.getMemoryUsage(), func + ": all entries are given back");
+        }
+    }
+
+    queueOwnerTest() {
+        # the queue of the sandbox: what the host adds is charged to the sandbox
+        Queue q = p.callFunction("getQueue");
+        map q.push($1), xrange(0, 1000);
+        assertGe(16000, sm.getMemoryUsage() - start, "the host fills the queue of the sandbox");
+        checkReleased("the queue of the sandbox");
+
+        # the queue of the host: the sandbox pays for its own entries only
+        Queue hq();
+        map hq.push($1), xrange(0, 100000);
+        p.callFunction("push", hq, 1000);
+        int used = sm.getMemoryUsage() - start;
+        assertGe(16000, used);
+        assertLt(100000, used, "the entries of the host are not charged to the sandbox");
+        map hq.push($1), xrange(0, 100000);
+        assertEq(used, sm.getMemoryUsage() - start, "nor those that it adds later");
+
+        # another sandbox pays for its own
+        SandboxManager sm2();
+        Program p2 = makeProgram(sm2);
+        sm2.setMemoryLimit(Limit);
+        int start2 = sm2.getMemoryUsage();
+        p2.callFunction("push", hq, 2000);
+        assertEq(used, sm.getMemoryUsage() - start);
+        assertEq(used * 2, sm2.getMemoryUsage() - start2);
+
+        hq.clear();
+        assertEq(start, sm.getMemoryUsage());
+        assertEq(start2, sm2.getMemoryUsage());
+
+        # the entries and the queue can outlive the sandbox and its Program
+        p2.callFunction("push", hq, 10);
+        Queue q2 = p2.callFunction("getQueue");
+        delete p2;
+        delete sm2;
+        q2.push(1);
+        assertEq(1, q2.get());
+        assertEq(0, hq.get());
+        hq.clear();
+        assertEq(0, hq.size());
+    }
+
+    nativeEntryTest() {
+        # a queue made in a call with a limit gets the events of a file of the host
+        Queue q = p.callFunction("makeQueue");
+        ReadOnlyFile f(get_script_path());
+        f.setEventQueue(q);
+        q.clear();
+        int before = sm.getMemoryUsage();
+        map f.readBinary(1), xrange(0, 1000);
+        int size = q.size();
+        assertGe(1000, size);
+        # no sandbox calls: the sandbox that the queue belongs to pays for the entries
+        assertGe(16 * size, sm.getMemoryUsage() - before, "events that the host causes");
+        q.clear();
+        assertEq(before, sm.getMemoryUsage());
+
+        # another sandbox causes the events: it pays for them
+        SandboxManager sm2();
+        Program p2 = makeProgram(sm2);
+        sm2.setMemoryLimit(Limit);
+        int start2 = sm2.getMemoryUsage();
+        p2.callFunction("readFile", f, 1000);
+        assertGe(1000, q.size());
+        assertEq(before, sm.getMemoryUsage(), "events that another sandbox causes");
+        assertGe(16000, sm2.getMemoryUsage() - start2);
+        q.clear();
+        assertEq(start2, sm2.getMemoryUsage());
+        f.setEventQueue();
+    }
+
+    queueCopyTest() {
+        Queue hq();
+        map hq.push($1), xrange(0, 10000);
+        *Queue copy = p.callFunction("copyQueue", hq);
+        assertEq(10000, copy.size());
+        assertGe(160000, sm.getMemoryUsage() - start, "the copy is charged to the code that makes it");
+        copy.clear();
+        assertEq(10000, hq.size());
+        int empty = sm.getMemoryUsage() - start;
+        assertGt(0, empty, "the copy itself counts");
+        assertLt(10000, empty, "its entries are given back");
+        delete copy;
+        assertEq(start, sm.getMemoryUsage());
+    }
+
+    channelTest() {
+        Channel<int> ch(-1);
+        p.callFunction("send", ch, 100000);
+        assertGe(800000, sm.getMemoryUsage() - start);
+        for (int i = 0; i < 100000; ++i) {
+            ch.recv();
+        }
+        assertEq(start, sm.getMemoryUsage(), "all places are given back");
+        assertThrows("SANDBOX-MEMORY-LIMIT", \p.callFunction(), ("send", ch, 2000000));
+        # deleted with values in it
+        delete ch;
+        assertEq(start, sm.getMemoryUsage(), "a deleted channel gives its places back");
+    }
+
+    emptyContainerTest(string kind) {
+        # one of each first: what the first one makes for the process is not measured
+        p.callFunction("makeContainers", kind, 1);
+        p.callFunction("drop");
+        start = sm.getMemoryUsage();
+        p.callFunction("makeContainers", kind, 1000);
+        # each has a lock, two conditions and its state: more than 200 bytes on every platform, besides its place in
+        # the list, which has 8 or 16 bytes
+        assertGe(200 * 1000, sm.getMemoryUsage() - start, kind);
+        checkReleased(kind);
+    }
+
+    treeMapTest() {
+        *TreeMap<int> tm = new TreeMap<int>();
+        p.callFunction("put", tm, 10000);
+        int used = sm.getMemoryUsage() - start;
+        assertGe(400000, used);
+        # the same keys again
+        p.callFunction("put", tm, 10000);
+        assertEq(used, sm.getMemoryUsage() - start, "a value that is replaced needs no new entry");
+        assertEq(5, tm.take("/00005"));
+        assertLt(used, sm.getMemoryUsage() - start);
+        assertThrows("SANDBOX-MEMORY-LIMIT", \p.callFunction(), ("put", tm, 400000));
+        delete tm;
+        assertEq(start, sm.getMemoryUsage());
+    }
+
+    numberTest() {
+        # a number of this size has the highest precision: about 1 KB for each number
+        assertThrows("SANDBOX-MEMORY-LIMIT", \p.callFunction(), ("numbers", 30000, "1e2000"));
+        checkReleased("numbers with a high precision");
+        p.callFunction("numbers", 1000, "1e2000");
+        assertGe(1000 * 1024, sm.getMemoryUsage() - start);
+        checkReleased("some numbers");
+    }
+
+    noLimitTest() {
+        sm.setMemoryLimit(0);
+        p.callFunction("push", p.callFunction("getQueue"), 1000);
+        p.callFunction("numbers", 100, "1e2000");
+        assertEq(start, sm.getMemoryUsage(), "nothing is counted without a limit");
+        # what was made without a limit is not given back to one that is set later
+        sm.setMemoryLimit(Limit);
+        p.callFunction("drop");
+        assertEq(start, sm.getMemoryUsage());
+    }
+}

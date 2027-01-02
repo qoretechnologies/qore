@@ -34,12 +34,18 @@ public class FirecrawlBatchScrapeResponseDataType inherits HashDataType {
                 "display_name": "Success",
                 "short_desc": "Whether the request succeeded",
                 "desc": "Whether the batch scrape request completed successfully",
-                "type": SoftBoolType,
+                "type": SoftBoolOrNothingType,
             },
             "status": {
                 "display_name": "Status",
                 "short_desc": "Batch scrape job status",
                 "desc": "The current status of the batch scrape job (e.g., `scraping`, `completed`, `failed`)",
+                "type": StringOrNothingType,
+            },
+            "error": {
+                "display_name": "Error",
+                "short_desc": "Job failure message",
+                "desc": "Error reported by Firecrawl for a failed job",
                 "type": StringOrNothingType,
             },
             "total": {
@@ -59,6 +65,24 @@ public class FirecrawlBatchScrapeResponseDataType inherits HashDataType {
                 "short_desc": "API credits consumed",
                 "desc": "Number of API credits consumed by this batch scrape operation",
                 "type": SoftIntOrNothingType,
+            },
+            "createdAt": {
+                "display_name": "Created at",
+                "short_desc": "Job start time",
+                "desc": "ISO 8601 timestamp when the job started",
+                "type": SoftDateOrNothingType,
+            },
+            "completedAt": {
+                "display_name": "Completed at",
+                "short_desc": "Job end time",
+                "desc": "ISO 8601 timestamp when the job finished, failed, or was cancelled",
+                "type": SoftDateOrNothingType,
+            },
+            "duration": {
+                "display_name": "Duration",
+                "short_desc": "Elapsed time in seconds",
+                "desc": "Elapsed time in seconds since the job started",
+                "type": SoftFloatOrNothingType,
             },
             "expiresAt": {
                 "display_name": "Expires at",

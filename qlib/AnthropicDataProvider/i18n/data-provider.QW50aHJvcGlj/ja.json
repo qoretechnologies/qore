@@ -3232,8 +3232,8 @@
           "message": "既存のスキルを更新します (Beta)"
         },
         "app.QW50aHJvcGlj.action.dXBkYXRlLXNraWxs.desc": {
-          "source": "Update an existing custom skill. Requires the Skills API beta.",
-          "message": "既存のカスタムスキルを更新します。Skills API beta が必要です。"
+          "source": "Publish a new version of a custom skill and return that version. The display title is used in the generated SKILL.md and does not rename the skill. Requires the Skills API beta.",
+          "message": "カスタムスキルの新しいバージョンを公開し、そのバージョンを返します。表示タイトルは生成される SKILL.md に使用され、スキル名は変更されません。Skills API ベータ版が必要です。"
         },
         "app.QW50aHJvcGlj.action.dXBkYXRlLXNraWxs.option.c2tpbGxfaWQ.display_name": {
           "source": "Skill ID",

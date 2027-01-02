@@ -189,7 +189,6 @@ class SapRestClient {
         if (opt.verbose)
             printf("SAP URL: %y\n", rc.getURL());
 
-        hash<auto> hdr;
         hash<auto> info;
 
         try {
@@ -199,7 +198,7 @@ class SapRestClient {
                 showRestResponse(info, h.body, opt);
             }
 
-            h = rc.doRequest(meth, "", body, \info, NOTHING, hdr);
+            h = rc.doRequest(meth, "", body, \info, NOTHING, NOTHING);
             if (!opt.lit)
                 printf("%Y\n", h.body);
         } catch (hash<ExceptionInfo> ex) {

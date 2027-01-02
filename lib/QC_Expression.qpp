@@ -39,6 +39,13 @@
     @ref Qore::Expression::eval() "Expression::eval()", which runs the expression for the code that created it, as a
     call reference does, are refused to code restricted with @ref Qore::PO_NO_EMBEDDED_LOGIC "PO_NO_EMBEDDED_LOGIC"
 
+    Evaluate a fixed arithmetic expression in a program.
+    @code{.py}
+Program pgm();
+Expression total(pgm, "6 * 7", "total");
+printf("%d\n", total.eval());  # 42
+    @endcode
+
     @since Qore 0.9.5
 */
 qclass Expression [arg=QoreExpression* e; method_dom=EMBEDDED_LOGIC; delete_dom=EMBEDDED_LOGIC; values_visitor=qore_expression_check_values];
@@ -68,9 +75,10 @@ qclass Expression [arg=QoreExpression* e; method_dom=EMBEDDED_LOGIC; delete_dom=
     and run its expressions while the expression is parsed (since %Qore 3.0)
 
     @note the Program keeps the label and the source locations of its expressions until it is deleted; expressions
-    with the same label share the label and the locations of equal positions (since %Qore 3.0), except that each parse
-    of code in the Program starts anew, so use the same label for expressions that are created again and again in a
-    Program that lives long, and not one that is different each time
+    with the same label share the label and the locations of equal positions (since %Qore 3.0).  The sharing starts anew
+    after each parse of code in the Program, and when expressions have added more than 8192 locations or labels since it
+    started.  Use the same label for expressions that are created again and again in a Program that lives long, and not
+    one that is different each time
  */
 Expression::constructor(Program[QoreProgram] program, string source, string label) [flags=NAMED_ARGS] {
     ReferenceHolder<QoreExpression> exp(new QoreExpression(**program, *source, *label, xsink), xsink);
@@ -81,6 +89,15 @@ Expression::constructor(Program[QoreProgram] program, string source, string labe
 
 //! Evaluates the expression and returns any return value
 /** @return The return value of the expression after evaluation
+
+    Reuse a parsed expression each time a fresh value is needed.
+    @code{.py}
+Program pgm();
+Expression pair(pgm, "(3, 5)", "pair");
+list<auto> first = pair.eval();
+first[0] = 9;
+printf("%d\n", pair.eval()[0]);  # 3
+    @endcode
 
     @throw SANDBOX-ACCESS-ERROR the calling code is restricted from external information and the value holds code of
     a %Program that is not (a closure, a call reference or an object, also in a hash or a list), which would answer

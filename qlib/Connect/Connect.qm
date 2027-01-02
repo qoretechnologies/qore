@@ -118,7 +118,6 @@ module Connect {
     @section connectquickstart_unary Unary RPC
 
     @code{.py}
-%modern
 %requires Connect
 
 # --- Server ---
@@ -247,7 +246,6 @@ hash<ConnectCallResult> result = stream.finish();
 
     @code{.py}
 %requires HttpServerUtil
-%modern
 %requires Connect
 
 class DualConnectGrpcHandler inherits Connect::ConnectHandler {

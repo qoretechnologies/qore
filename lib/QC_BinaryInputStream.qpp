@@ -38,10 +38,10 @@
     BinaryInputStream bis(src);
     *binary b;
     while (b = bis.read(2)) {
-        printf("read %d\n", make_hex_string(b));
+        printf("read %s\n", make_hex_string(b));
     }
 
-    read 2AFF
+    read 2aff
     read 04
     @endcode
 
@@ -111,8 +111,8 @@ BinaryInputStream::constructor(data source) [flags=NAMED_ARGS] {
     *binary b = is.read(3);
     printf("peek: %d\n", is.peek());
 
-    peek 42
-    peek -1
+    peek: 42
+    peek: -1
     @endcode
 
     @throw STREAM-THREAD-ERROR this exception is thrown if this method is called from any thread other than the thread that created the object

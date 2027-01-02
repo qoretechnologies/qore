@@ -284,7 +284,7 @@ public class DataProviderGraphQLSchema {
         @par Example:
         @code{.py}
 DataProviderGraphQLSchema schema(provider);
-map log(LoggerLevel::WARN, "table %y is not in the GraphQL schema: %s", $1.name, $1.desc),
+map printf("table %y is not in the GraphQL schema: %s\n", $1.name, $1.desc),
     schema.getSkippedChildren(), !$1.field;
         @endcode
 

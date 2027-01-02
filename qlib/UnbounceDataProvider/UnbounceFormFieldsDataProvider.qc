@@ -96,9 +96,9 @@ public class UnbounceFormFieldsDataProvider inherits UnbounceDataProviderBase {
             throw "UNBOUNCE-ERROR", "page_id is required for listing form fields";
         }
 
-        list<hash<auto>> all_records = fetchAllPages(
-            "pages/" + search_options.page_id + "/form_fields",
-            "form_fields", NOTHING, AbstractDataProvider::getFetchLimit(where_cond, search_options), where_cond, search_options);
+        # Form fields are returned as one collection without offset or limit parameters.
+        list<hash<auto>> all_records = doGet("pages/" + pathId(search_options.page_id)
+            + "/form_fields").form_fields ?? ();
         return new DefaultRecordIterator<hash<auto>>(new ListHashIterator(all_records), where_cond,
             search_options);
     }

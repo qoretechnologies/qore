@@ -225,7 +225,9 @@ class BoundedTransactionTest inherits QUnit::Test {
         on_exit cleanup(f);
         hash<string, int> original = readSettings(f.ds);
         f.ds.commit();
-        hash<string, int> limits = f.table.beginBoundedOfflineMaintenanceTransaction(100, 10000, 900000);
+        # the longest statement limit that the method takes: the limit of a statement is not the subject here, and a
+        # server that is not scheduled for a while does not cancel one of the short statements below
+        hash<string, int> limits = f.table.beginBoundedOfflineMaintenanceTransaction(100, 60000, 900000);
         assertTrue(limits.transaction_timeout_ms > 60000 && limits.transaction_timeout_ms <= 900000);
         assertEq(limits, readSettings(f.ds));
         f.table.update({"value": 19}, {"id": 1});
@@ -484,7 +486,7 @@ class BoundedTransactionTest inherits QUnit::Test {
             }
         }
         assertEq(0, done.waitForZero(5s));
-        hash<auto> result = results.get(1s);
+        hash<auto> result = results.get(60s);
         assertNothing(result.error);
         assertEq(original_pid, result.pid, "the next thread borrows the same physical PostgreSQL connection");
         assertEq(original, result.modes, "the same connection restores its session defaults in another thread");

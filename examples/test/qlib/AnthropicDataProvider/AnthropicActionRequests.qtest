@@ -1,0 +1,590 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# test-platform: macos - connections to a loopback test server
+# Copyright 2026 Qore Technologies, s.r.o.
+
+%modern
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires ../../TestConnectionCount.qm
+%requires QUnit
+%requires DataProvider
+%requires Logger
+%requires HttpServerUtil
+%requires HttpServer
+%requires json
+%requires Mime
+%requires AnthropicDataProvider
+%exec-class AnthropicActionRequests
+
+#! Answer only requests sent to this test's listener.
+class AnthropicRecorder inherits AbstractHttpRequestHandler {
+    public {
+        list<hash<auto>> calls = ();
+        list<auto> replies = ();
+        bool reject;
+    }
+
+    hash<HttpResponseInfo> handleRequest(hash<auto> cx, hash<auto> hdr, *data body) {
+        if (TestConnectionCount::foreignTcpRequest(cx)) {
+            return <HttpResponseInfo>{"code": 404};
+        }
+        hash<auto> uri = parse_uri_query(hdr.path);
+        int index = calls.size();
+        auto payload;
+        if (body && hdr."content-type" =~ /^multipart/) {
+            payload = map ("name": $1.name, "filename": $1.filename, "body": $1.body.toString()),
+                Mime::MultiPartFormDataMessage::parseMessageParts(hdr."content-type", binary(body));
+        } else if (body) {
+            payload = parse_json(body.toString());
+        }
+        push calls, {"method": hdr.method, "path": uri.method, "query": uri.params ?? {},
+            "body": payload, "beta": hdr."anthropic-beta"};
+        if (!reject && uri.method =~ /content$/) {
+            return <HttpResponseInfo>{"code": 200, "body": <616263>, "hdr": {"Content-Type": MimeTypeOctetStream}};
+        }
+        return <HttpResponseInfo>{
+            "code": reject ? 400 : 200,
+            "hdr": {"Content-Type": MimeTypeJson},
+            "body": make_json(reject ? {"type": "error", "error": {"message": "invalid sample", "type": "invalid_request_error"}} : replies[index] ?? {}),
+        };
+    }
+}
+
+public class AnthropicActionRequests inherits QUnit::Test {
+    constructor() : Test("AnthropicActionRequests", "1.0", \ARGV) {
+        HttpServer server(<HttpServerOptionInfo>{"logger": new Logger("server", LoggerLevel::getLevelError())});
+        on_exit server.stop();
+        int port = server.addListener(<HttpListenerOptionInfo>{"node": "127.0.0.1", "service": 0}).port;
+        AnthropicRecorder handler();
+        server.setDefaultHandler("anthropic", handler);
+        AnthropicDataProvider::AnthropicDataProvider root({"apikey": "test-key", "restclient_options": {
+            "url": "http://127.0.0.1:" + port + "", "data": "json",
+        }});
+        addTestCase("provider-specific non-event actions have request cases", sub () {
+            list<hash<DataProviderActionInfo>> actions = DataProviderActionCatalog::getActions(
+                AnthropicDataProvider::AppName);
+            assertEq(sort(map $1.action, actions, $1.action_code != DPAT_EVENT
+                && $1.action != AbstractDataProvider::GenericApiCallActionName), sort(map $1.name, cases()));
+        });
+        foreach hash<auto> item in (cases()) {
+            hash<auto> row = item;
+            addTestCase(row.name, sub () { checkAction(root, handler, row); });
+        }
+        set_return_value(main());
+    }
+
+    # https://platform.claude.com/docs/en/api/
+    private list<hash<auto>> cases() {
+        return (
+            {
+                "name": "create-message",
+                "input": {
+                    "model": "claude-sonnet-4-6",
+                    "messages": ({"role": "user", "content": "Hello"},),
+                    "max_tokens": 20,
+                },
+                "method": "POST",
+                "path": "messages",
+                "body": {
+                    "model": "claude-sonnet-4-6",
+                    "messages": ({"role": "user", "content": "Hello"},),
+                    "max_tokens": 20,
+                },
+                "reply": {
+                    "id": "msg_1",
+                    "model": "claude-sonnet-4-6",
+                    "type": "message",
+                    "role": "assistant",
+                    "content": ({"type": "text", "text": "Hi"},),
+                    "stop_reason": "end_turn",
+                    "stop_sequence": NOTHING,
+                    "usage": {"input_tokens": 2, "output_tokens": 1},
+                },
+                "expected": {
+                    "id": "msg_1",
+                    "model": "claude-sonnet-4-6",
+                    "type": "message",
+                    "role": "assistant",
+                    "content": ({"type": "text", "text": "Hi"},),
+                    "stop_reason": "end_turn",
+                    "stop_sequence": NOTHING,
+                    "usage": {"input_tokens": 2, "output_tokens": 1},
+                    "output_text": "Hi",
+                    "tool_calls": NOTHING,
+                },
+            },
+            {
+                "name": "count-tokens",
+                "input": {"model": "claude-sonnet-4-6", "messages": ({"role": "user", "content": "Hello"},)},
+                "method": "POST",
+                "path": "messages/count_tokens",
+                "body": {"model": "claude-sonnet-4-6", "messages": ({"role": "user", "content": "Hello"},)},
+                "reply": {"input_tokens": 2},
+            },
+            {
+                "name": "create-batch",
+                "input": {
+                    "requests": (
+                        {
+                            "custom_id": "a",
+                            "params": {
+                                "model": "claude-sonnet-4-6",
+                                "messages": ({"role": "user", "content": "Hello"},),
+                                "max_tokens": 20,
+                            },
+                        },
+                    ),
+                },
+                "method": "POST",
+                "path": "messages/batches",
+                "body": {
+                    "requests": (
+                        {
+                            "custom_id": "a",
+                            "params": {
+                                "model": "claude-sonnet-4-6",
+                                "messages": ({"role": "user", "content": "Hello"},),
+                                "max_tokens": 20,
+                            },
+                        },
+                    ),
+                },
+                "reply": {
+                    "archived_at": NOTHING,
+                    "id": "msgbatch_1",
+                    "type": "message_batch",
+                    "processing_status": "in_progress",
+                    "request_counts": {"processing": 1, "succeeded": 0, "errored": 0, "canceled": 0, "expired": 0},
+                    "created_at": "2026-01-02T03:04:05Z",
+                    "expires_at": "2026-01-03T03:04:05Z",
+                    "ended_at": NOTHING,
+                    "cancel_initiated_at": NOTHING,
+                    "results_url": NOTHING,
+                },
+            },
+            {
+                "name": "cancel-batch",
+                "input": {"batch_id": "msgbatch_1"},
+                "method": "POST",
+                "path": "messages/batches/msgbatch_1/cancel",
+                "reply": {
+                    "archived_at": NOTHING,
+                    "id": "msgbatch_1",
+                    "type": "message_batch",
+                    "processing_status": "canceling",
+                    "request_counts": {"processing": 1, "succeeded": 0, "errored": 0, "canceled": 0, "expired": 0},
+                    "created_at": "2026-01-02T03:04:05Z",
+                    "expires_at": "2026-01-03T03:04:05Z",
+                    "ended_at": NOTHING,
+                    "cancel_initiated_at": "2026-01-02T03:04:05Z",
+                    "results_url": NOTHING,
+                },
+                "key": "batch_id",
+            },
+            {
+                "name": "get-model",
+                "input": {"model_id": "claude-sonnet-4-6"},
+                "method": "GET",
+                "path": "models/claude-sonnet-4-6",
+                "reply": {
+                    "line": "sonnet",
+                    "lifecycle": "active",
+                    "capabilities": {"vision": {"supported": True}},
+                    "deprecated_at": NOTHING,
+                    "retires_at": NOTHING,
+                    "id": "claude-sonnet-4-6",
+                    "display_name": "Sonnet",
+                    "type": "model",
+                    "created_at": "2026-01-02T03:04:05Z",
+                },
+                "key": "model_id",
+            },
+            {
+                "name": "list-models",
+                "input": {"limit": 2, "after_id": "a+b"},
+                "method": "GET",
+                "path": "models",
+                "query": {"limit": "2", "after_id": "a+b"},
+                "reply": {
+                    "data": (
+                        {
+                            "line": "sonnet",
+                            "lifecycle": "active",
+                            "capabilities": {"vision": {"supported": True}},
+                            "deprecated_at": NOTHING,
+                            "retires_at": NOTHING,
+                            "id": "claude-sonnet-4-6",
+                            "display_name": "Sonnet",
+                            "type": "model",
+                            "created_at": "2026-01-02T03:04:05Z",
+                        },
+                    ),
+                    "has_more": False,
+                    "first_id": "claude-sonnet-4-6",
+                    "last_id": "claude-sonnet-4-6",
+                },
+                "expected": (
+                    {
+                        "line": "sonnet",
+                        "lifecycle": "active",
+                        "capabilities": {"vision": {"supported": True}},
+                        "deprecated_at": NOTHING,
+                        "retires_at": NOTHING,
+                        "id": "claude-sonnet-4-6",
+                        "display_name": "Sonnet",
+                        "type": "model",
+                        "created_at": "2026-01-02T03:04:05Z",
+                    },
+                ),
+            },
+            {
+                "name": "get-batch",
+                "input": {"batch_id": "msgbatch_1"},
+                "method": "GET",
+                "path": "messages/batches/msgbatch_1",
+                "reply": {
+                    "archived_at": NOTHING,
+                    "id": "msgbatch_1",
+                    "type": "message_batch",
+                    "processing_status": "in_progress",
+                    "request_counts": {"processing": 1, "succeeded": 0, "errored": 0, "canceled": 0, "expired": 0},
+                    "created_at": "2026-01-02T03:04:05Z",
+                    "expires_at": "2026-01-03T03:04:05Z",
+                    "ended_at": NOTHING,
+                    "cancel_initiated_at": NOTHING,
+                    "results_url": NOTHING,
+                },
+                "key": "batch_id",
+            },
+            {
+                "name": "list-batches",
+                "input": {"limit": 2, "after_id": "a+b"},
+                "method": "GET",
+                "path": "messages/batches",
+                "query": {"limit": "2", "after_id": "a+b"},
+                "reply": {
+                    "data": (
+                        {
+                            "archived_at": NOTHING,
+                            "id": "msgbatch_1",
+                            "type": "message_batch",
+                            "processing_status": "in_progress",
+                            "request_counts": {
+                                "processing": 1,
+                                "succeeded": 0,
+                                "errored": 0,
+                                "canceled": 0,
+                                "expired": 0,
+                            },
+                            "created_at": "2026-01-02T03:04:05Z",
+                            "expires_at": "2026-01-03T03:04:05Z",
+                            "ended_at": NOTHING,
+                            "cancel_initiated_at": NOTHING,
+                            "results_url": NOTHING,
+                        },
+                    ),
+                    "has_more": False,
+                    "first_id": "msgbatch_1",
+                    "last_id": "msgbatch_1",
+                },
+                "expected": (
+                    {
+                        "archived_at": NOTHING,
+                        "id": "msgbatch_1",
+                        "type": "message_batch",
+                        "processing_status": "in_progress",
+                        "request_counts": {
+                                "processing": 1,
+                                "succeeded": 0,
+                                "errored": 0,
+                                "canceled": 0,
+                                "expired": 0,
+                            },
+                        "created_at": "2026-01-02T03:04:05Z",
+                        "expires_at": "2026-01-03T03:04:05Z",
+                        "ended_at": NOTHING,
+                        "cancel_initiated_at": NOTHING,
+                        "results_url": NOTHING,
+                    },
+                ),
+            },
+            {
+                "name": "get-file",
+                "input": {"file_id": "file_1"},
+                "method": "GET",
+                "path": "files/file_1",
+                "reply": {
+                    "id": "file_1",
+                    "type": "file",
+                    "filename": "a.txt",
+                    "mime_type": "text/plain",
+                    "created_at": "2026-01-02T03:04:05Z",
+                    "size_bytes": 3,
+                    "downloadable": True,
+                },
+                "key": "file_id",
+            },
+            {
+                "name": "list-files",
+                "input": {"limit": 2, "after_id": "a+b"},
+                "method": "GET",
+                "path": "files",
+                "query": {"limit": "2", "after_id": "a+b"},
+                "reply": {
+                    "data": (
+                        {
+                            "id": "file_1",
+                            "type": "file",
+                            "filename": "a.txt",
+                            "mime_type": "text/plain",
+                            "created_at": "2026-01-02T03:04:05Z",
+                            "size_bytes": 3,
+                            "downloadable": True,
+                        },
+                    ),
+                    "has_more": False,
+                    "first_id": "file_1",
+                    "last_id": "file_1",
+                },
+                "expected": (
+                    {
+                        "id": "file_1",
+                        "type": "file",
+                        "filename": "a.txt",
+                        "mime_type": "text/plain",
+                        "created_at": "2026-01-02T03:04:05Z",
+                        "size_bytes": 3,
+                        "downloadable": True,
+                    },
+                ),
+            },
+            {
+                "name": "delete-file",
+                "input": {"file_id": "file_1"},
+                "method": "DELETE",
+                "path": "files/file_1",
+                "reply": {"id": "file_1", "type": "file_deleted"},
+                "key": "file_id",
+            },
+            {
+                "name": "get-skill",
+                "input": {"skill_id": "skill_1"},
+                "method": "GET",
+                "path": "skills/skill_1",
+                "reply": {
+                    "id": "skill_1",
+                    "type": "skill",
+                    "display_title": "Example",
+                    "created_at": "2026-01-02T03:04:05Z",
+                    "updated_at": "2026-01-02T03:04:05Z",
+                    "latest_version": "1",
+                    "source": "custom",
+                },
+                "key": "skill_id",
+            },
+            {
+                "name": "list-skills",
+                "input": {"limit": 2, "page": "a+b", "source": "custom"},
+                "method": "GET",
+                "path": "skills",
+                "query": {"limit": "2", "page": "a+b", "source": "custom"},
+                "reply": {
+                    "data": (
+                        {
+                            "id": "skill_1",
+                            "type": "skill",
+                            "display_title": "Example",
+                            "created_at": "2026-01-02T03:04:05Z",
+                            "updated_at": "2026-01-02T03:04:05Z",
+                            "latest_version": "1",
+                            "source": "custom",
+                        },
+                    ),
+                    "has_more": False,
+                    "next_page": NOTHING,
+                },
+                "expected": (
+                    {
+                        "id": "skill_1",
+                        "type": "skill",
+                        "display_title": "Example",
+                        "created_at": "2026-01-02T03:04:05Z",
+                        "updated_at": "2026-01-02T03:04:05Z",
+                        "latest_version": "1",
+                        "source": "custom",
+                    },
+                ),
+            },
+            {
+                "name": "delete-skill",
+                "input": {"skill_id": "skill_1"},
+                "method": "DELETE",
+                "path": "skills/skill_1",
+                "reply": {"id": "skill_1", "type": "skill_deleted"},
+                "key": "skill_id",
+            },
+            {
+                "name": "upload-file",
+                "input": {"file": {"name": "a.txt", "content": "YWJj", "mime_type": "text/plain"}},
+                "method": "POST",
+                "path": "files",
+                "body": ({"name": "file", "filename": "a.txt", "body": "abc"},),
+                "reply": {
+                    "id": "file_1",
+                    "type": "file",
+                    "filename": "a.txt",
+                    "mime_type": "text/plain",
+                    "created_at": "2026-01-02T03:04:05Z",
+                    "size_bytes": 3,
+                    "downloadable": True,
+                },
+                "multipart": True,
+            },
+            {
+                "name": "get-file-content",
+                "input": {"file_id": "file_1"},
+                "method": "GET",
+                "path": "files/file_1/content",
+                "reply": {},
+                "expected": {"file": {"name": "a.txt", "content": "YWJj", "mime_type": "text/plain"}},
+                "meta": {
+                    "id": "file_1",
+                    "type": "file",
+                    "filename": "a.txt",
+                    "mime_type": "text/plain",
+                    "created_at": "2026-01-02T03:04:05Z",
+                    "size_bytes": 3,
+                    "downloadable": True,
+                },
+                "key": "file_id",
+            },
+            {
+                "name": "create-skill",
+                "input": {
+                    "name": "example",
+                    "display_title": "Example",
+                    "description": "An example",
+                    "instructions": "Do this",
+                },
+                "method": "POST",
+                "path": "skills",
+                "body": (
+                    {"name": "display_title", "filename": NOTHING, "body": "Example"},
+                    {
+                        "name": "files[]",
+                        "filename": "example/SKILL.md",
+                        "body": "---\nname: example\ndescription: An example\n---\n\n# Example\n\nDo this\n",
+                    },
+                ),
+                "reply": {
+                    "id": "skill_1",
+                    "type": "skill",
+                    "display_title": "Example",
+                    "created_at": "2026-01-02T03:04:05Z",
+                    "updated_at": "2026-01-02T03:04:05Z",
+                    "latest_version": "1",
+                    "source": "custom",
+                },
+                "multipart": True,
+            },
+            {
+                "name": "update-skill",
+                "input": {
+                    "name": "example",
+                    "display_title": "Example",
+                    "description": "An example",
+                    "instructions": "Do this",
+                    "skill_id": "skill_1",
+                },
+                "method": "POST",
+                "path": "skills/skill_1/versions",
+                "body": (
+                    {
+                        "name": "files[]",
+                        "filename": "example/SKILL.md",
+                        "body": "---\nname: example\ndescription: An example\n---\n\n# Example\n\nDo this\n",
+                    },
+                ),
+                "reply": {
+                    "directory": "example",
+                    "id": "sv_1",
+                    "skill_id": "skill_1",
+                    "type": "skill_version",
+                    "version": "2",
+                    "created_at": "2026-01-02T03:04:05Z",
+                    "name": "example",
+                    "description": "An example",
+                },
+                "multipart": True,
+                "key": "skill_id",
+            },
+        );
+    }
+
+    private auto invoke(AbstractDataProvider op, hash<auto> row) {
+        return op.doRequest(row.input);
+    }
+
+    private checkAction(AbstractDataProvider root, AnthropicRecorder handler, hash<auto> row) {
+        hash<DataProviderActionInfo> action = DataProviderActionCatalog::getAppActionEx(
+            AnthropicDataProvider::AppName, row.name);
+        AbstractDataProvider op = root.getChildProviderPath(action.path);
+        handler.calls = ();
+        handler.reject = False;
+        handler.replies = row.meta ? (row.meta, NOTHING) : (row.reply,);
+        auto result = invoke(op, row);
+        assertEq(handler.replies.size(), handler.calls.size(), row.name);
+        if (row.meta) {
+            assertEq("GET", handler.calls[0].method);
+            assertEq("v1/files/file_1", handler.calls[0].path);
+            assertEq({}, handler.calls[0].query);
+            assertNothing(handler.calls[0].body);
+        }
+        hash<auto> call = handler.calls.last();
+        if (row.path =~ /^(skills|files)/) {
+            foreach hash<auto> request in (handler.calls) {
+                assertEq(row.path =~ /^skills/ ? "skills-2025-10-02" : "files-api-2025-04-14", request.beta);
+            }
+        }
+        assertEq(row.method, call.method, row.name);
+        assertEq("v1/" + row.path, call.path, row.name);
+        assertEq(row.query ?? {}, call.query, row.name);
+        assertEq(row.body, call.body, row.name);
+        assertEq(row.expected ?? row.reply, result, row.name);
+        if (action.action_code == DPAT_API) {
+            op.getResponseType().acceptsValue(result);
+            if (row.name == "update-skill") {
+                hash<auto> minimal = result{"id", "type", "skill_id"};
+                op.getResponseType().acceptsValue(minimal);
+                assertThrows("TYPE-VALUE-ERROR", sub () {
+                    op.getResponseType().acceptsValue(minimal + {"version": 2});
+                });
+            }
+        }
+        assertThrows("REQUEST-OPTION-ERROR", sub () {
+            op.doRequest(row.input, {"unknown_option": True});
+        });
+        if (row.key) {
+            foreach string bad in ("", " ", ".", "..", "a/b", "x?y", "a#b", "x%2Fy") {
+                assertThrows("INVALID-REQUEST", sub () { op.doRequest(row.input + {row.key: bad}); });
+            }
+        }
+        assertEq(handler.replies.size(), handler.calls.size());
+        handler.calls = ();
+        handler.reject = True;
+        try {
+            invoke(op, row);
+            fail(row.name);
+        } catch (hash<ExceptionInfo> ex) {
+            if (row.multipart) {
+                assertEq(row.name == "upload-file" ? "ANTHROPIC-FILE-ERROR" : "ANTHROPIC-SKILL-ERROR", ex.err);
+                assertTrue(ex.desc =~ /400/);
+            } else {
+                assertEq("REST-RESPONSE-ERROR", ex.err, row.name);
+                assertEq(400, ex.arg.status_code, row.name);
+                assertEq("invalid sample", ex.arg.body.error.message, row.name);
+            }
+        }
+        assertEq(1, handler.calls.size(), row.name);
+    }
+}

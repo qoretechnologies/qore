@@ -170,7 +170,8 @@ AstParser::setConditionalParsing(bool enabled) {
 }
 
 //! Clear predefined symbols used for conditional parsing.
-/**/
+/** It removes the symbols that addDefine() and setDefines() set
+ */
 AstParser::clearDefines() {
     aph->clearDefines();
 }

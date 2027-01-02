@@ -1,0 +1,499 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+%modern
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+%requires FsUtil
+
+%exec-class PollOperationGettersTest
+
+#! Two connected sockets
+class Pair {
+    public {
+        Socket client();
+        Socket server;
+    }
+
+    constructor() {
+        Socket listener();
+        on_exit listener.close();
+        listener.bind("127.0.0.1:0", True);
+        listener.listen();
+        client.connect("127.0.0.1:" + listener.getPort());
+        server = listener.accept(30s);
+    }
+
+    destructor() {
+        client.close();
+        server.close();
+    }
+}
+
+#! Threads that call the getters of a poll operation until they are stopped
+class Getters {
+    public {
+        const Threads = 2;
+    }
+
+    private {
+        AbstractPollOperation op;
+        #! what getOutput() returned, without NOTHING
+        Queue outputs();
+        Queue errors();
+        Counter started(Threads);
+        Counter done(Threads);
+        bool stop = False;
+    }
+
+    constructor(AbstractPollOperation op) {
+        self.op = op;
+        for (int i = 0; i < Threads; ++i) {
+            background run();
+        }
+        started.waitForZero(30s);
+    }
+
+    private run() {
+        on_exit done.dec();
+        bool first = True;
+        try {
+            while (!stop) {
+                string state = op.getState();
+                if (!state) {
+                    throw "GETTER-ERROR", "no state";
+                }
+                op.goalReached();
+                auto v = op.getOutput();
+                if (exists v && outputs.size() < 1000) {
+                    outputs.push(v);
+                }
+                if (first) {
+                    first = False;
+                    started.dec();
+                }
+            }
+        } catch (hash<ExceptionInfo> ex) {
+            errors.push(ex);
+            if (first) {
+                started.dec();
+            }
+        }
+    }
+
+    #! Stops the threads and returns what they got
+    list<auto> end() {
+        stop = True;
+        if (done.waitForZero(30s)) {
+            throw "GETTER-ERROR", "the threads did not end";
+        }
+        if (!errors.empty()) {
+            hash<ExceptionInfo> ex = errors.get();
+            throw ex.err, ex.desc;
+        }
+        list<auto> rv = ();
+        while (!outputs.empty()) {
+            push rv, outputs.get();
+        }
+        return rv;
+    }
+}
+
+#! An operation that is implemented in Qore
+class QoreOperation inherits AbstractPollOperation {
+    string getGoal() {
+        return "test";
+    }
+
+    #! a state of its own for each thread
+    string getState() {
+        return strmul(sprintf("%d,", gettid()), 200);
+    }
+
+    bool goalReached() {
+        return False;
+    }
+
+    *hash<SocketPollInfo> continuePoll() {
+        return NOTHING;
+    }
+
+    abort() {
+    }
+}
+
+#! Tests that the methods of poll operations that only read can be called while another thread makes a step or an abort
+class PollOperationGettersTest inherits QUnit::Test {
+    private {
+        const Rounds = 25;
+
+        const Header = "GET /path HTTP/1.1\r\nHost: localhost\r\nX-Long: " + strmul("x", 500) + "\r\n\r\n";
+    }
+
+    constructor() : QUnit::Test("PollOperationGettersTest", "1.0", \ARGV) {
+        addTestCase("receive operations", \receiveTest());
+        addTestCase("the header of an HTTP message", \headerTest());
+        addTestCase("a header that is not valid", \invalidHeaderTest());
+        addTestCase("the body of an HTTP message", \bodyTest());
+        addTestCase("a body that is not complete", \incompleteBodyTest());
+        addTestCase("datagrams", \datagramTest());
+        addTestCase("a response with a stream, and the next header", \streamAndHeaderTest());
+        addTestCase("an abort", \abortTest());
+        addTestCase("an abort after the header was read", \abortWithHeaderTest());
+        addTestCase("the data of an FTP transfer", \ftpDataTest());
+        addTestCase("the replies of an FTP server", \ftpControlTest());
+        addTestCase("a kept connection", \keepAliveTest());
+        addTestCase("a file", \fileTest());
+        addTestCase("the state of an operation implemented in Qore", \delegatingTest());
+        set_return_value(main());
+    }
+
+    #! Makes the steps of the operation until it has ended; the sockets are always ready or get data from a thread
+    private static drive(AbstractPollOperation op) {
+        while (*hash<SocketPollInfo> info = op.continuePoll()) {
+            # 0: the next step can be made at once
+            if (info.poll_timeout_ms !== 0 && !Socket::poll((info,), 60s)) {
+                throw "TEST-POLL-TIMEOUT", op.getState();
+            }
+        }
+    }
+
+    #! Makes the steps while other threads call the getters; returns what they got and then the output
+    private static list<auto> driveWithGetters(AbstractPollOperation op) {
+        Getters getters(op);
+        try {
+            drive(op);
+        } catch (hash<ExceptionInfo> ex) {
+            getters.end();
+            rethrow;
+        }
+        list<auto> rv = getters.end();
+        push rv, op.getOutput();
+        return rv;
+    }
+
+    #! Checks that each value is the whole output, and that there is one
+    private checkWhole(auto expected, list<auto> got, string name) {
+        assertEq(expected, got.last(), name);
+        assertEq((), (select got, $1 != expected), name + ": other threads get the whole output or nothing");
+    }
+
+    receiveTest() {
+        string text = strmul("abcdefgh", 2000);
+        for (int i = 0; i < Rounds; ++i) {
+            Pair p();
+            p.client.send(text);
+            checkWhole(text, driveWithGetters(p.server.startPollRecvString(text.size())), "a string");
+            p.client.send(binary(text));
+            checkWhole(binary(text), driveWithGetters(p.server.startPollRecvBinary(text.size())), "a binary value");
+            p.client.send(text + "\n");
+            checkWhole(text + "\n", driveWithGetters(p.server.startPollRecvUntilBytesString("\n")), "a line");
+        }
+    }
+
+    headerTest() {
+        for (int i = 0; i < Rounds; ++i) {
+            Pair p();
+            p.client.send(Header);
+            AbstractPollOperation op = p.server.startPollReadHttpHeader();
+            assertFalse(op.goalReached(), "nothing is read yet");
+            # the output is given once: to one of the threads
+            list<auto> got = select driveWithGetters(op), exists $1;
+            assertEq(1, got.size(), "one thread gets the header");
+            assertEq("/path", got[0].hdr.path);
+            assertTrue(got[0].hasKey("info"), "the header comes with its information");
+            assertTrue(op.goalReached());
+            assertNothing(op.getOutput());
+        }
+    }
+
+    invalidHeaderTest() {
+        Pair p();
+        p.client.send("no header\r\n\r\n");
+        AbstractPollOperation op = p.server.startPollReadHttpHeader();
+        Getters getters(op);
+        *hash<ExceptionInfo> err;
+        try {
+            drive(op);
+        } catch (hash<ExceptionInfo> ex) {
+            err = ex;
+        }
+        assertEq((), getters.end(), "no thread gets an output");
+        assertEq("SOCKET-HTTP-ERROR", err.err);
+        assertFalse(op.goalReached(), "the goal is not reached without a header");
+    }
+
+    bodyTest() {
+        binary body = binary(strmul("0123456789", 3000));
+        list<string> chunks = (strmul("a", 5000), strmul("b", 7000));
+        string chunked = foldl $1 + $2, (map sprintf("%x\r\n%s\r\n", $1.size(), $1), chunks);
+        for (int i = 0; i < Rounds; ++i) {
+            Pair p();
+            p.client.send(body);
+            checkWhole(body, driveWithGetters(p.server.startPollReadHttpBody(body.size(), False, False)), "a length");
+            p.client.send(chunked + "0\r\n\r\n");
+            checkWhole(binary(chunks[0] + chunks[1]),
+                driveWithGetters(p.server.startPollReadHttpBody(-1, True, False)), "chunks");
+        }
+    }
+
+    incompleteBodyTest() {
+        for (int i = 0; i < Rounds; ++i) {
+            Pair p();
+            # a chunk that is followed by other data than a line end
+            p.client.send("5\r\naaaaa\r\n5\r\nbbbbbccc");
+            AbstractPollOperation op = p.server.startPollReadHttpBody(-1, True, False);
+            Getters getters(op);
+            *hash<ExceptionInfo> err;
+            try {
+                drive(op);
+            } catch (hash<ExceptionInfo> ex) {
+                err = ex;
+            }
+            assertEq((), getters.end(), "no thread gets a part of the body");
+            assertEq("READ-HTTP-CHUNK-ERROR", err.err);
+            assertFalse(op.goalReached());
+            assertEq("error", op.getState());
+            assertNothing(op.getOutput());
+        }
+    }
+
+    datagramTest() {
+        Socket receiver();
+        on_exit receiver.close();
+        receiver.bindINET("127.0.0.1", "0", False, AF_INET, SOCK_DGRAM);
+        Socket sender();
+        on_exit sender.close();
+        sender.bindINET("127.0.0.1", "0", False, AF_INET, SOCK_DGRAM);
+        for (int i = 0; i < Rounds; ++i) {
+            AbstractPollOperation op = receiver.startPollRecvFrom();
+            Getters getters(op);
+            drive(sender.startPollSendTo("127.0.0.1", receiver.getPort(), binary("data" + i)));
+            drive(op);
+            list<auto> got = getters.end();
+            push got, op.getOutput();
+            assertEq(binary("data" + i), got.last().data);
+            assertEq((), (select got, $1 != got.last()), "each thread gets the same hash");
+        }
+    }
+
+    streamAndHeaderTest() {
+        for (int i = 0; i < Rounds; ++i) {
+            Pair p();
+            # the next request is there before the response is sent
+            p.client.send(Header);
+            AbstractPollOperation op = p.server.startPollSendHttpResponseWithStreamAndReadHeader(200, "OK", "1.1",
+                {"Content-Length": "4"}, new StringInputStream("body"), 4, 30s);
+            list<auto> got = select driveWithGetters(op), exists $1;
+            assertEq(1, got.size(), "one thread gets the header");
+            assertEq("/path", got[0].hdr.path);
+            assertTrue(got[0].hasKey("info"));
+        }
+    }
+
+    abortTest() {
+        for (int i = 0; i < Rounds; ++i) {
+            foreach string kind in ("recv", "line", "header", "body", "datagram") {
+                Pair p();
+                # a part of what the operation waits for
+                p.client.send("5\r\nab");
+                AbstractPollOperation op;
+                switch (kind) {
+                    case "recv": op = p.server.startPollRecvString(1000); break;
+                    case "line": op = p.server.startPollRecvUntilBytesString("\n\n"); break;
+                    case "header": op = p.server.startPollReadHttpHeader(); break;
+                    case "body": op = p.server.startPollReadHttpBody(-1, True, False); break;
+                    case "datagram": {
+                        p.server.close();
+                        p.server = new Socket();
+                        p.server.bindINET("127.0.0.1", "0", False, AF_INET, SOCK_DGRAM);
+                        op = p.server.startPollRecvFrom();
+                        break;
+                    }
+                }
+                assertEq(Type::Hash, op.continuePoll().type(), kind + " waits for data");
+                Getters getters(op);
+                op.abort();
+                assertEq((), getters.end(), kind + ": no thread gets an output");
+                assertNothing(op.getOutput(), kind);
+            }
+        }
+        # an output that the operation has is given back by its abort
+        Pair p();
+        p.client.send("abcd");
+        AbstractPollOperation op = p.server.startPollRecvString(4);
+        drive(op);
+        string before = op.getOutput();
+        Getters getters(op);
+        op.abort();
+        assertEq((), (select getters.end(), $1 != "abcd"));
+        assertEq("abcd", before, "the value that was given stays");
+        assertNothing(op.getOutput());
+    }
+
+    abortWithHeaderTest() {
+        # the abort releases the header while other threads take it: one of them gets the whole header, or none does
+        for (int i = 0; i < Rounds * 8; ++i) {
+            Pair p();
+            p.client.send(Header);
+            AbstractPollOperation op = p.server.startPollReadHttpHeader();
+            drive(op);
+            Counter ready(2);
+            Counter go(1);
+            Queue outputs();
+            for (int j = 0; j < 2; ++j) {
+                background sub () {
+                    ready.dec();
+                    go.waitForZero();
+                    outputs.push(op.getOutput());
+                }();
+            }
+            ready.waitForZero(30s);
+            go.dec();
+            op.abort();
+            list<auto> got = select (outputs.get(30s), outputs.get(30s)), exists $1;
+            assertLe(1, got.size(), "the header is given once at most");
+            assertEq((), (select got, $1.hdr.path != "/path" || !$1.hasKey("info")), "the header is complete");
+            assertNothing(op.getOutput());
+        }
+    }
+
+    ftpDataTest() {
+        binary data = binary(strmul("0123456789", 60000));
+        for (int i = 0; i < 5; ++i) {
+            Socket listener();
+            on_exit listener.close();
+            listener.bind("127.0.0.1:0", True);
+            listener.listen();
+            Queue go();
+            Queue sent();
+            background sub () {
+                try {
+                    Socket peer = listener.accept(30s);
+                    on_exit peer.close();
+                    peer.send(data.substr(0, 1000));
+                    sent.push(True);
+                    go.get(30s);
+                    peer.send(data.substr(1000));
+                } catch (hash<ExceptionInfo> ex) {
+                    sent.push(ex);
+                }
+            }();
+            FtpDataPollOperation op("127.0.0.1", listener.getPort());
+            # the data are given when the transfer has ended, not while the operation adds to them
+            while (op.getState() != "data-receiving") {
+                assertEq(Type::Hash, op.continuePoll().type());
+            }
+            assertEq(True, sent.get(30s));
+            op.continuePoll();
+            assertNothing(op.getOutput(), "a part of the data is not an output");
+            go.push(True);
+            checkWhole(data, driveWithGetters(op), "the data");
+            assertTrue(op.goalReached());
+            assertEq(data, op.getOutput(), "the output can be read again");
+        }
+    }
+
+    ftpControlTest() {
+        for (int i = 0; i < 5; ++i) {
+            Socket listener();
+            on_exit listener.close();
+            listener.bind("127.0.0.1:0", True);
+            listener.listen();
+            Queue errors();
+            Counter done(1);
+            background sub () {
+                on_exit done.dec();
+                try {
+                    Socket peer = listener.accept(30s);
+                    on_exit peer.close();
+                    peer.send("220 " + strmul("greeting ", 50) + "\r\n");
+                    foreach string reply in ("331 password", "230 logged in", "200 " + strmul("first ", 50),
+                            "250 second") {
+                        string command = "";
+                        while (!command.endsWith("\r\n")) {
+                            command += peer.recv(1, 30s);
+                        }
+                        peer.send(reply + "\r\n");
+                    }
+                } catch (hash<ExceptionInfo> ex) {
+                    errors.push(ex);
+                }
+            }();
+            FtpControlPollOperation op("127.0.0.1", listener.getPort(), False, False, "user", "password");
+            Getters getters(op);
+            drive(op);
+            hash<auto> login = op.getOutput();
+            assertEq("230 logged in", login.message);
+            assertTrue(op.goalReached());
+            op.submitCommand("NOOP");
+            assertFalse(op.goalReached(), "a command waits");
+            drive(op);
+            hash<auto> first = op.getOutput();
+            op.submitCommand("CWD", "/");
+            drive(op);
+            assertEq("250 second", op.getOutput().message);
+            assertEq("200 " + trim(strmul("first ", 50)), trim(first.message), "a reply that was given stays");
+            # the code and the text of a reply belong together
+            list<auto> wrong = select getters.end(), !$1.message.startsWith($1.code + " ");
+            assertEq((), wrong);
+            done.waitForZero(30s);
+            assertTrue(errors.empty());
+        }
+    }
+
+    keepAliveTest() {
+        Pair p();
+        HttpKeepAlivePollOperationBase op(p.server, 30000);
+        for (int i = 0; i < Rounds; ++i) {
+            p.client.send(Header);
+            Getters getters(op);
+            drive(op);
+            assertEq("/path", op.getOutput().hdr.path);
+            # the header is released while the other threads ask for it
+            op.resetForIdle();
+            list<auto> wrong = select getters.end(), $1.hdr.path != "/path" && $1.state.type() != Type::String;
+            assertEq((), wrong, "the header or the state");
+            assertEq("idle", op.getOutput().state);
+        }
+    }
+
+    fileTest() {
+        TmpDir tmp("qore-poll-getters-");
+        string path = tmp.path + DirSep + "data.txt";
+        string text = strmul("line\n", 2000);
+        File f();
+        f.open2(path, O_CREAT | O_TRUNC | O_WRONLY);
+        f.write(text);
+        f.close();
+        for (int i = 0; i < Rounds; ++i) {
+            checkWhole(text, driveWithGetters(new ReadOnlyFile(path).startPollRead(path)), "the text of a file");
+        }
+    }
+
+    delegatingTest() {
+        DelegatingPollOperation op(new QoreOperation());
+        Queue results();
+        Counter ready(1);
+        for (int i = 0; i < 4; ++i) {
+            background sub () {
+                ready.waitForZero(30s);
+                string expected = strmul(sprintf("%d,", gettid()), 200);
+                int wrong = 0;
+                for (int j = 0; j < 500; ++j) {
+                    if (op.getState() != expected) {
+                        ++wrong;
+                    }
+                }
+                results.push(wrong);
+            }();
+        }
+        ready.dec();
+        for (int i = 0; i < 4; ++i) {
+            assertEq(0, results.get(60s), "each thread gets the state that its call returned");
+        }
+    }
+}

@@ -1,5 +1,10 @@
 #!/usr/bin/env qore
 # -*- mode: qore; indent-tabs-mode: nil -*-
+
+# Run a GraphQL HTTP endpoint and try the queries below.
+# Run   qore examples/graphqlserver.qr 8088
+# Needs GraphQLHandler, HttpServer and a free local port.
+
 #! @file graphqlserver.qr example GraphQL server using the GraphQLHandler module
 
 /*  graphqlserver.qr Copyright (C) 2026 Qore Technologies, s.r.o.

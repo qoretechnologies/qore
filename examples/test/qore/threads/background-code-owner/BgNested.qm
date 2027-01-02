@@ -1,0 +1,64 @@
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# BgNested.qm - test module: an initializer imports the module into another Program, in which a later initializer starts
+# a thread that outlives that Program (see background-code-owner.qtest)
+
+# Copyright 2026 Qore Technologies, s.r.o.
+
+%modern
+
+module BgNested {
+    version = "1.0";
+    desc = "test module that imports itself while it is initialized";
+    author = "Qore Technologies, s.r.o.";
+    license = "MIT";
+}
+
+#! The public definitions of the test module
+public namespace BgNested {
+#! the threads that have started and wait
+public const Started = new Queue();
+#! each element lets a thread go on
+public const Hold = new Queue();
+#! what the threads report
+public const Results = new Queue();
+
+#! called in the new thread: says that it runs its code, and waits until the script lets it go on
+public int sub gate(int v) {
+    Started.push(v);
+    return Hold.get(60000) + v;
+}
+
+#! reports the arguments evaluated in the new thread
+public nothing sub report(int a, string b, auto c) {
+    Results.push(sprintf("%d %s %y", a, b, c));
+}
+
+#! imports this module into a Program that is deleted on return; returns 0 in the import made here
+/** The compiler runs the initializers too: nothing is imported there
+*/
+public int sub nest() {
+    if (!ENV.QORE_TEST_BACKGROUND_HOLD || getenv("QORE_TEST_BACKGROUND_NESTED")) {
+        return 0;
+    }
+    setenv("QORE_TEST_BACKGROUND_NESTED", "1");
+    Program p(PO_NEW_STYLE);
+    p.loadModule("BgNested");
+    delete p;
+    return 1;
+}
+
+#! starts a thread whose arguments are evaluated in it
+public int sub start(code c) {
+    return ENV.QORE_TEST_BACKGROUND_HOLD ? c() : 0;
+}
+
+#! initialized before the constant that starts the thread, which has no value yet in the import made here
+public const Nested = nest();
+
+#! a constant whose initializer starts a thread with local variables
+public const Tid = start(int sub () {
+    int i = 40;
+    string s = "nested";
+    return background report(gate(i), s, {"i": i});
+});
+}

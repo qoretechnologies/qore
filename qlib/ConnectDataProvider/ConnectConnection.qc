@@ -182,6 +182,7 @@ public class ConnectConnection inherits ConnectionProvider::AbstractConnectionWi
         # the provider's client is created from the connection's members: for restricted code that was lent the
         # connection, from a private copy with its creator's target (qore#7327)
         ConnectConnection src = cast<ConnectConnection>(getLentDataProviderSource());
+        *EnvReferenceGrant env_grant = has_env_permission ? grantEnvReferences() : NOTHING;
         return new ConnectDataProvider(src.getProviderOptions());
     }
 
@@ -208,6 +209,7 @@ public class ConnectConnection inherits ConnectionProvider::AbstractConnectionWi
         # for restricted code that was lent the connection, the client is created from a private copy with its
         # creator's target (qore#7327)
         ConnectConnection src = cast<ConnectConnection>(getLentTargetSource());
+        *EnvReferenceGrant env_grant = has_env_permission ? grantEnvReferences() : NOTHING;
         # the ping verifies the server as the connection's client does, with the same CA certificates, pinned
         # certificate and client certificate: accept_all_certs (default False, qore#9131) or ssl_verify_cert False
         # turns verification off; without a TLS option, the process-wide TLS verification mode applies (qore#8721)
@@ -244,7 +246,7 @@ public class ConnectConnection inherits ConnectionProvider::AbstractConnectionWi
             "protocol": opts.protocol,
             "use_discovery": opts.use_discovery,
         };
-        if (*hash<auto> ssl = opts{TlsOptions}) {
+        if (*hash<auto> ssl = bindEnvReferences(opts){TlsOptions}) {
             rv.ssl = ssl;
         }
         return rv;
@@ -253,6 +255,11 @@ public class ConnectConnection inherits ConnectionProvider::AbstractConnectionWi
     #! Returns the connection scheme info
     private hash<ConnectionSchemeInfo> getConnectionSchemeInfoImpl() {
         return ConnectionScheme;
+    }
+
+    #! Returns @ref True "True": the clients replace the environment variable references in the file locations
+    private bool keepsEnvReferences() {
+        return True;
     }
 
     #! Converts connect:// to http:// and connects:// to https://

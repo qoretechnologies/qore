@@ -37,6 +37,7 @@ parser.parse(yaml, sub (hash<YamlSaxEvent> e) {
         case YamlSaxEventType::MappingStart:
             printf("Starting mapping at depth %d\n", e.depth);
             break;
+        default: break;
     }
 });
     @endcode
@@ -129,6 +130,7 @@ parser.parse(yaml, sub (hash<YamlSaxEvent> e) {
             printf("Mapping started at depth %d\n", e.depth);
             if (e.anchor) printf("  with anchor: %s\n", e.anchor);
             break;
+        default: break;
     }
 });
     @endcode
@@ -272,6 +274,7 @@ parser.parseStream(new FileInputStream("/large/file.yaml"), sub (hash<YamlSaxEve
     switch (e.type) {
         case YamlSaxEventType::MappingStart: mapping_count++; break;
         case YamlSaxEventType::Scalar: scalar_count++; break;
+        default: break;
     }
 });
     @endcode

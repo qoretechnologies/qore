@@ -613,7 +613,13 @@ public class PerplexityChoiceDataType inherits HashDataType {
                     "natural stop point or a provided stop sequence, `length` if the maximum number of tokens "
                     "specified in the request was reached, or `content_filter` if content was omitted due to a "
                     "content filter",
-                "type": AbstractDataProviderTypeMap."string",
+                "type": AbstractDataProviderTypeMap."*string",
+            },
+            "delta": {
+                "display_name": "Delta",
+                "short_desc": "Incremental message for this choice",
+                "desc": "Incremental message for this choice",
+                "type": PerplexityCompletionMessageDataType.getOrNothingType(),
             },
         };
     }
@@ -649,6 +655,36 @@ public class PerplexityUsageDataType inherits HashDataType {
                 "short_desc": "Total number of tokens used in the request",
                 "desc": "Total number of tokens used in the request (prompt + completion)",
                 "type": AbstractDataProviderTypeMap."int",
+            },
+            "search_context_size": {
+                "display_name": "Search context size",
+                "short_desc": "Size of the search context used for the completion",
+                "desc": "Size of the search context used for the completion",
+                "type": AbstractDataProviderTypeMap."*string",
+            },
+            "citation_tokens": {
+                "display_name": "Citation tokens",
+                "short_desc": "Number of tokens used for citations",
+                "desc": "Number of tokens used for citations",
+                "type": AbstractDataProviderTypeMap."*int",
+            },
+            "num_search_queries": {
+                "display_name": "Search queries",
+                "short_desc": "Number of search queries performed",
+                "desc": "Number of search queries performed",
+                "type": AbstractDataProviderTypeMap."*int",
+            },
+            "reasoning_tokens": {
+                "display_name": "Reasoning tokens",
+                "short_desc": "Number of tokens used for reasoning",
+                "desc": "Number of tokens used for reasoning",
+                "type": AbstractDataProviderTypeMap."*int",
+            },
+            "cost": {
+                "display_name": "Cost",
+                "short_desc": "Cost breakdown for the completion in US dollars",
+                "desc": "Cost breakdown for the completion in US dollars",
+                "type": AbstractDataProviderTypeMap."*hash",
             },
         };
     }
@@ -716,6 +752,12 @@ public class PerplexityChatSearchResultDataType inherits HashDataType {
                         "value": "attachment",
                     },
                 ),
+            },
+            "place_metadata": {
+                "display_name": "Place metadata",
+                "short_desc": "Additional information about a place in the search result",
+                "desc": "Additional information about a place in the search result",
+                "type": AbstractDataProviderTypeMap."*hash",
             },
         };
     }

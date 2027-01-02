@@ -338,6 +338,7 @@ class RestHandlerLateBodyWithheldTest inherits QUnit::Test {
             addTestCase(way.key + ": same answer for a changed field", \sameFieldTest(), (way.value,));
             addTestCase(way.key + ": same answer for a changed address", \sameAddressTest(), (way.value,));
             addTestCase(way.key + ": address without its query parameter", \addressTest(), (way.value,));
+            addTestCase(way.key + ": the schema gets the Referer as received", \refererTest(), (way.value,));
             addTestCase(way.key + ": address that another class changed", \otherAddressTest(), (way.value,));
             addTestCase(way.key + ": refused before the body is sent", \answerFirstTest(), (way.value,));
             addTestCase(way.key + ": field in another letter case", \letterCaseTest(), (way.value,));
@@ -489,6 +490,16 @@ class RestHandlerLateBodyWithheldTest inherits QUnit::Test {
         assertEq(400, wrong.status_code, "status of a wrong body");
         assertEq(-1, wrong.body.find("SECRET"), "credential");
         assertEq(True, wrong.body.find(NeutralText) >= 0, "text");
+    }
+
+    #! The schema of this path accepts only a Referer with the query parameter that the class does not get
+    refererTest(list<auto> way) {
+        hash<auto> response = send(url, way, "/referer", {"Referer": "https://a.example/d?token=SECRET"});
+        assertEq(200, response.status_code, "status");
+        assertEq({"credential": False, "body": {"b": 2}, "number": NOTHING}, parse_json(response.body), "answer");
+        # the schema refuses the field without the parameter
+        hash<auto> refused = send(url, way, "/referer", {"Referer": "https://a.example/d"});
+        assertEq(400, refused.status_code, "status without the parameter");
     }
 
     #! An address that another class changed is parsed as the class has it, whatever that class made of it
@@ -769,6 +780,7 @@ class RestHandlerLateBodyWithheldTest inherits QUnit::Test {
             });
         }));
         rest.addClass(new EchoRestClass("unchanged"));
+        rest.addClass(new EchoRestClass("referer"));
         rest.addClass(new ChangeRestClass("top", hash<auto> sub (hash<auto> cx) {
             return cx + {"hdr": cx.hdr + {"cookie": "other=1"}};
         }));
@@ -837,6 +849,9 @@ class RestHandlerLateBodyWithheldTest inherits QUnit::Test {
             "name": "Destination", "in": "header", "required": True,
             "content": {"application/json": {"schema": {"type": "string"}}},
         };
+        hash<auto> referer = {
+            "name": "Referer", "in": "header", "required": True, "schema": {"type": "string", "pattern": "token="},
+        };
         return {
             "openapi": "3.0.3",
             "info": {"title": "withheld parameters", "version": "1"},
@@ -861,6 +876,7 @@ class RestHandlerLateBodyWithheldTest inherits QUnit::Test {
                 "/value": {"post": operation + {"parameters": (number,)}},
                 "/address": {"post": operation + {"parameters": (address,)}},
                 "/unchanged": {"post": operation + {"parameters": (address,)}},
+                "/referer": {"post": operation + {"parameters": (referer,)}},
                 "/addresses/below": {"post": operation + {"parameters": (address,)}},
                 "/top": {"post": operation + {"parameters": (cookie,)}},
                 "/outer": {"post": operation + {"parameters": (cookie,)}},

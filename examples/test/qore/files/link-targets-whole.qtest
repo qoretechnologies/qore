@@ -524,8 +524,9 @@ list<hash<DirStatInfo>> sub list_info(string path) {
         string out = trim(backquote(sprintf("ulimit -n 64; cd '%s' && exec 7<>removed && rm removed && "
             ": > 'removed (deleted)' && exec '%s' -b '%s' '%s' 2>&1", child_dir, TestInterpreter::qore_interpreter(),
             script, child_dir)));
-        # an object that cannot be looked at is not taken for the file that has the name
-        assertEq("denied allowed SANDBOX-PATH-ERROR SANDBOX-PATH-ERROR", out);
+        # an object that cannot be looked at is not taken for the file that has the name: its path is in the directory
+        # that is allowed, so the error is given; a path whose place cannot be found out is refused
+        assertEq("denied allowed SANDBOX-PATH-ERROR denied", out);
     }
 
     currentDirTest() {

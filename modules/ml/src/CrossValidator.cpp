@@ -34,6 +34,15 @@
 
 extern const TypedHashDecl* hashdeclCrossValidationFold;
 
+//! adds the index of a sample to a list of a fold
+/** @return 0 if the index was added, -1 if the list cannot grow or a limit was reached (an exception was raised) */
+static int pushIndex(QoreListNode& l, int index, int pos, ExceptionSink* xsink) {
+    if ((pos & 0xffff) == 0xffff && qore_check_cancel(xsink, "CrossValidator split")) {
+        return -1;
+    }
+    return l.push(static_cast<int64>(index), xsink);
+}
+
 QoreListNode* QoreCrossValidator::split(int n_samples, ExceptionSink* xsink) {
     if (n_samples < n_folds) {
         xsink->raiseException("ML-CROSS-VALIDATOR-ERROR",
@@ -43,6 +52,11 @@ QoreListNode* QoreCrossValidator::split(int n_samples, ExceptionSink* xsink) {
 
     // each fold lists every sample: the folds take memory in proportion to n_samples * n_folds (qore#7852)
     try {
+        // the indices, and a value for each sample in each fold
+        if (mlCheckMemory(mlAddBytes(mlBytes(n_samples, sizeof(int)),
+                mlBytes(mlBytes(n_samples, n_folds), sizeof(QoreValue))), "CrossValidator split", xsink)) {
+            return nullptr;
+        }
         // Create index array
         std::vector<int> indices(n_samples);
         std::iota(indices.begin(), indices.end(), 0);
@@ -96,14 +110,18 @@ QoreListNode* QoreCrossValidator::split(int n_samples, ExceptionSink* xsink) {
             // Test indices for this fold
             ReferenceHolder<QoreListNode> test_list(new QoreListNode(bigIntTypeInfo), xsink);
             for (int j = offset; j < offset + fold_size; ++j) {
-                test_list->push(static_cast<int64>(indices[j]), xsink);
+                if (pushIndex(**test_list, indices[j], j, xsink)) {
+                    return nullptr;
+                }
             }
 
             // Train indices = everything except this fold
             ReferenceHolder<QoreListNode> train_list(new QoreListNode(bigIntTypeInfo), xsink);
             for (int j = 0; j < n_samples; ++j) {
                 if (j < offset || j >= offset + fold_size) {
-                    train_list->push(static_cast<int64>(indices[j]), xsink);
+                    if (pushIndex(**train_list, indices[j], j, xsink)) {
+                        return nullptr;
+                    }
                 }
             }
 

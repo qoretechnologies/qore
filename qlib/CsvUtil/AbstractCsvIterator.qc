@@ -591,7 +591,7 @@ public namespace CsvUtil {
 
             @return the value of the given header for the current record
 
-            @throw INVALID-ITERATOR this error is thrown if the iterator is invalid; make sure that the next() method returns True before calling this method
+            @throw ITERATOR-ERROR this error is thrown if the iterator is invalid; make sure that the next() method returns True before calling this method
             @throw ABSTRACTCSVITERATOR-FIELD-ERROR invalid or unknown field name given
          */
         auto memberGate(string name) {
@@ -614,7 +614,7 @@ hash h = i.getValue();
             - \c "type": the record type
             - \c "record": a hash of the current record
 
-            @throw INVALID-ITERATOR this error is thrown if the iterator is invalid; make sure that the next() method returns True before calling this method
+            @throw ITERATOR-ERROR this error is thrown if the iterator is invalid; make sure that the next() method returns True before calling this method
          */
         hash<auto> getValue() {
             return getRecord();
@@ -632,7 +632,7 @@ hash h = i.getRecord();
             - \c "type": the record type
             - \c "record": a hash of the current record
 
-            @throw INVALID-ITERATOR this error is thrown if the iterator is invalid; make sure that the next() method returns @ref True before calling this method
+            @throw ITERATOR-ERROR this error is thrown if the iterator is invalid; make sure that the next() method returns @ref True before calling this method
          */
         hash<auto> getRecord(bool extended) {
             hash<auto> h = parseLine();
@@ -653,7 +653,7 @@ hash h = i.getRecord();
             - \c "type": the record type
             - \c "record": a hash of the current record
 
-            @throw INVALID-ITERATOR this error is thrown if the iterator is invalid; make sure that the next() method returns @ref True before calling this method
+            @throw ITERATOR-ERROR this error is thrown if the iterator is invalid; make sure that the next() method returns @ref True before calling this method
          */
         hash<auto> getRecord() {
             return getRecord(extendedRecord);
@@ -670,7 +670,7 @@ list l = i.getRecordList();
             - \c "type": the record type
             - \c "record": a list of field values for the current record
 
-            @throw INVALID-ITERATOR this error is thrown if the iterator is invalid; make sure that the next() method returns True before calling this method
+            @throw ITERATOR-ERROR this error is thrown if the iterator is invalid; make sure that the next() method returns True before calling this method
          */
         auto getRecordList() {
             hash<auto> h = parseLine();

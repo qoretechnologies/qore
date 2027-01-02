@@ -1198,6 +1198,7 @@ class OptionalContainerOverloadTest inherits QUnit::Test {
             });
         }
 
+%disable-warning unassigned-variable
         # Multi-parameter uninitialized container vars defer when another variant beats chosen on remaining params
         hash<SubFoo> uninit_sf;
         assertEq("V2", uninit_multi(uninit_sf, uninit_sf, sf));
@@ -1320,6 +1321,7 @@ class OptionalContainerOverloadTest inherits QUnit::Test {
         assertEq("V2-auto-nodef", (\uninit_def())(uninit_hf));
 
         # Generic class receiver inference with 2x *hash<Foo> matches non-generic ranking
+%enable-warning unassigned-variable
         assertEq("num-foo", (new GenericInferTwoHd(iv, h, h, li)).which);
 
         # Named calls with non-container sibling params and max_pscore != max_score deferral

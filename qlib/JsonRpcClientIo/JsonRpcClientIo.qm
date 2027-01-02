@@ -27,13 +27,13 @@
 %requires json
 %requires Util >= 3.13
 %requires Logger
-%requires HttpClientIo >= 1.8
-%requires(reexport) ConnectionProvider >= 3.2
+%requires HttpClientIo >= 1.57
+%requires(reexport) ConnectionProvider >= 3.42
 
 %modern
 
 module JsonRpcClientIo {
-    version = "1.6";
+    version = "1.8";
     desc = "Pure-Qore JSON-RPC client module with async I/O via HttpClientIo";
     author = "David Nichols <david@qore.org>";
     url = "http://qore.org";
@@ -100,16 +100,28 @@ module JsonRpcClientIo {
     @subsection jsonrpcclientio_usage Usage Example
 
     @code{.py}
-%modern
 %requires JsonRpcClientIo
 
 JsonRpcClientIo client("http://localhost:8080/JSON");
 hash<auto> result = client.call("system.listMethods");
-printf("methods: %N\n", result);
+printf("methods: %Y\n", result);
 client.close();
     @endcode
 
     @section jsonrpcclientio_relnotes Release History
+
+    @subsection jsonrpcclientio_v1_8 JsonRpcClientIo v1.8
+    - added @ref JsonRpcClientIo::JsonRpcClientIo::limitMaxResponseBodySize() "limitMaxResponseBodySize()" and
+      @ref JsonRpcClientIo::JsonRpcClientIo::getMaxResponseBodySizeLimit() "getMaxResponseBodySizeLimit()"
+      (<a href="https://github.com/qoretechnologies/qore/issues/10305">issue 10305</a>)
+
+    @subsection jsonrpcclientio_v1_7 JsonRpcClientIo v1.7
+    - removed the redundant refused-copy check from the destructor now that a failed \c copy() no longer invokes the
+      destructor (<a href="https://github.com/qoretechnologies/qore/issues/10009">issue 10009</a>)
+    - a connection keeps the references to environment variables in the locations of its certificate and CA files and
+      replaces them when a file is read, not when the connection is created; sandboxed code that the connection is lent
+      to can use such a location only with the host's permission (see
+      @ref util_env_subst_grants "the permission")
 
     @subsection jsonrpcclientio_v1_6 JsonRpcClientIo v1.6
     - copying a client is refused with \c COPY-ERROR; previously the deletion of the copy closed the connections of the

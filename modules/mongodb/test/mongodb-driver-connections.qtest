@@ -365,9 +365,12 @@ class MongoDbDriverConnectionsTest inherits QUnit::Test {
         # a client made by code that no sandbox governs, used by sandboxed code
         MongoClient client(sprintf("mongodb://127.0.0.1:%d/?authMechanism=MONGODB-AWS&%s", server.getPort(),
             Timeouts));
+        hash<SandboxAccessRefusalInfo> before = SandboxManager::getThreadAccessRefusals();
         *hash<ExceptionInfo> ex = tenant(server.getPort()).callFunction("ping_client", client);
         assertTrue(exists ex);
         assertRegex("NETWORK-ACCESS-DENIED", ex.desc, sprintf("%y", ex));
+        # the driver reports the refusal as its own error, and can try to connect more than once
+        assertGt(before.network, SandboxManager::getThreadAccessRefusals().network, "the refusal is counted");
         assertEq(0, server.getConnections());
     }
 

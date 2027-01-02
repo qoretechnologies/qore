@@ -174,6 +174,8 @@ public namespace Hl7v2Util {
         }
 
         #! Unescapes a scalar HL7 field value
+        /** @throw HL7V2-ESCAPE-ERROR an HL7 escape sequence is unterminated
+        */
         string unescape(string str) {
             # the pieces between escape characters are text and escape codes in turn: text, code, text, ...; an
             # even number of pieces is an escape sequence without its closing escape character

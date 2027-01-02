@@ -736,8 +736,8 @@
           "message": "Domain"
         },
         "app.QXBvbGxv.action.c2VhcmNoLWFjY291bnRz.option.ZG9tYWlu.short_desc": {
-          "source": "Filter by domain",
-          "message": "Nach Domäne filtern"
+          "source": "Ignored because Apollo account search has no domain filter",
+          "message": "Wird ignoriert, da die Kontosuche von Apollo keinen Domainfilter hat"
         },
         "app.QXBvbGxv.action.c2VhcmNoLWFjY291bnRz.option.bGltaXQ.display_name": {
           "source": "Limit",
@@ -1092,12 +1092,24 @@
           "message": "Domänen"
         },
         "app.QXBvbGxv.action.YnVsay1lbnJpY2gtb3JnYW5pemF0aW9ucw.option.ZG9tYWlucw.short_desc": {
-          "source": "List of domains to enrich",
-          "message": "Liste der anzureichernden Domains"
+          "source": "List of organization domains",
+          "message": "Liste der Organisationsdomains"
         },
         "app.QXBvbGxv.action.YnVsay1lbnJpY2gtb3JnYW5pemF0aW9ucw.option.ZG9tYWlucw.desc": {
-          "source": "List of organization domains to enrich",
-          "message": "Liste der anzureichernden Organisationsdomains"
+          "source": "One to ten domains to enrich. Supply domains or details.",
+          "message": "Eine bis zehn anzureichernde Domains. Geben Sie domains oder details an."
+        },
+        "app.QXBvbGxv.action.YnVsay1lbnJpY2gtb3JnYW5pemF0aW9ucw.option.ZGV0YWlscw.display_name": {
+          "source": "Organization details",
+          "message": "Organisationsdetails"
+        },
+        "app.QXBvbGxv.action.YnVsay1lbnJpY2gtb3JnYW5pemF0aW9ucw.option.ZGV0YWlscw.short_desc": {
+          "source": "One to ten organizations to enrich",
+          "message": "Eine bis zehn anzureichernde Organisationen"
+        },
+        "app.QXBvbGxv.action.YnVsay1lbnJpY2gtb3JnYW5pemF0aW9ucw.option.ZGV0YWlscw.desc": {
+          "source": "Use domain, linkedin_url, name, or website. Details take precedence over domains.",
+          "message": "Verwenden Sie domain, linkedin_url, name oder website. Die Angaben in details haben Vorrang vor domains."
         },
         "app.QXBvbGxv.action.c2VhcmNoLXBlb3BsZQ.display_name": {
           "source": "Search people",

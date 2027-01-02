@@ -14,6 +14,7 @@ class CharTypeTest inherits QUnit::Test {
         addTestCase("Char literals and pseudo-methods", \testCharLiterals());
         addTestCase("Char case mapping", \testCharCase());
         addTestCase("Char conversions and operators", \testCharConversions());
+        addTestCase("Char and string + NOTHING warnings", \testCharPlusNothingWarnings());
         addTestCase("String index char behavior", \testStringIndex());
         addTestCase("String char iteration", \testStringIteration());
         addTestCase("Char parse options", \testParseOptions());
@@ -168,6 +169,53 @@ class CharTypeTest inherits QUnit::Test {
             "softchar sub u(softchar a) { a += \"\"; return a; }", "char-plus-string");
         assertEq("ab", p4.callFunction("t", c'a', c'b'));
         assertEq(c'a', p4.callFunction("u", c'a'));
+    }
+
+    testCharPlusNothingWarnings() {
+        # Both orders for char and string with NOTHING must evaluate to "a" with no INVALID-OPERATION warning
+        # (test both literal expressions and typed parameters so parse-time type checking runs without folding)
+        assertEq("a", c'a' + NOTHING, "c'a' + NOTHING runtime value");
+        assertEq("a", NOTHING + c'a', "NOTHING + c'a' runtime value");
+        assertEq("a", "a" + NOTHING, "\"a\" + NOTHING runtime value");
+        assertEq("a", NOTHING + "a", "NOTHING + \"a\" runtime value");
+
+        foreach hash<auto> row in ((
+            {"name": "char literal + NOTHING", "sig": "", "expr": "c'a' + NOTHING", "args": (), "expected": "a"},
+            {"name": "NOTHING + char literal", "sig": "", "expr": "NOTHING + c'a'", "args": (), "expected": "a"},
+            {"name": "char param + NOTHING", "sig": "char c", "expr": "c + NOTHING", "args": (c'a',), "expected": "a"},
+            {"name": "NOTHING + char param", "sig": "char c", "expr": "NOTHING + c", "args": (c'a',), "expected": "a"},
+            {"name": "string literal + NOTHING", "sig": "", "expr": "\"a\" + NOTHING", "args": (), "expected": "a"},
+            {"name": "NOTHING + string literal", "sig": "", "expr": "NOTHING + \"a\"", "args": (), "expected": "a"},
+            {"name": "string param + NOTHING", "sig": "string s", "expr": "s + NOTHING", "args": ("a",), "expected": "a"},
+            {"name": "NOTHING + string param", "sig": "string s", "expr": "NOTHING + s", "args": ("a",), "expected": "a"},
+            {"name": "char arithmetic and bitwise", "sig": "char a, char b, char d",
+                "expr": "sprintf(\"%d,%d,%d,%d,%d,%d,%d,%d,%d,%d\", b - a, a * 2, d / 50, -a, +a, a | 1, a & 0xff, a ^ 1, a << 1, a >> 1)",
+                "args": (c'a', c'b', c'd'),
+                "expected": "1,194,2,-97,97,97,97,96,194,48"},
+        )) {
+            Program p(PO_MODERN);
+            *hash<ExceptionInfo> w = p.parse("string sub f(" + row.sig + ") { return " + row.expr + "; }",
+                row.name, WARN_ALL);
+            assertNothing(w, row.name + " produces no warning: " + sprintf("%y", w));
+            assertEq(row.expected, p.callFunctionArgs("f", row.args), row.name + " result");
+        }
+
+        # Mixing char or string with non-scalar non-NOTHING types (hash, NULL) still warns INVALID-OPERATION
+        foreach hash<auto> row in ((
+            {"name": "char + hash", "sig": "char c, hash<auto> h", "expr": "c + h"},
+            {"name": "hash + char", "sig": "char c, hash<auto> h", "expr": "h + c"},
+            {"name": "string + hash", "sig": "string s, hash<auto> h", "expr": "s + h"},
+            {"name": "hash + string", "sig": "string s, hash<auto> h", "expr": "h + s"},
+            {"name": "char + NULL", "sig": "char c", "expr": "c + NULL"},
+            {"name": "NULL + char", "sig": "char c", "expr": "NULL + c"},
+            {"name": "string + NULL", "sig": "string s", "expr": "s + NULL"},
+            {"name": "NULL + string", "sig": "string s", "expr": "NULL + s"},
+        )) {
+            Program p(PO_MODERN);
+            *hash<ExceptionInfo> w = p.parse("string sub f(" + row.sig + ") { return " + row.expr + "; }",
+                row.name, WARN_ALL);
+            assertEq("INVALID-OPERATION", w.err, row.name + " warns INVALID-OPERATION");
+        }
     }
 
     testStringIndex() {

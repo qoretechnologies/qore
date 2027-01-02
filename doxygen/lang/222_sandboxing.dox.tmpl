@@ -1966,7 +1966,8 @@ code read_sheet = SandboxManager::createSystemPolicyCall(\read_sheet(), DOM_UNCO
     tenant.  The caches of a schema are read by every caller of the schema, also of one that the tenant owns, so
     they never keep a type of a tenant: the tenant's build undoes its cache writes when it ends, also when it
     succeeds, the schema methods that
-    read the caches outside of a build hold the schema's type build lock (the type caches of the schema objects are
+    read the caches outside of a build return a value only if no build was in progress meanwhile, or hold the schema's
+    type build lock (the type caches of the schema objects are
     private to their class hierarchy), and the types that the tenant asks for are kept in the per-%Program cache
     under a key that holds its isolation domain (see
     @ref Qore::SandboxManager::setProgramCacheValue() "SandboxManager::setProgramCacheValue()"), so that trusted code
@@ -3117,8 +3118,8 @@ SandboxManager::checkPublishedObjects({"entry": h});
       @endcode
     - The \c DataProvider action catalog registers entries through
       @ref Qore::SandboxManager::checkProcessWideRegistrationOf() "checkProcessWideRegistrationOf()", resolves
-      deferred \c get_output_type and \c get_dynamic_options callbacks eagerly for governed callers, and runs
-      non-governed deferred callbacks for routed readers on its worker.  The \c DataProvider factory and type
+      deferred \c get_output_type, \c get_options and \c get_dynamic_options callbacks eagerly for governed callers,
+      and runs non-governed deferred callbacks for routed readers on its worker.  The \c DataProvider factory and type
       registries and the setters of the process-wide async I/O loggers publish what they store (see above);
       migration of the other \c qlib registries to
       @ref Qore::SandboxManager::freezePublishedObjects() "freezePublishedObjects()" is tracked in
@@ -4102,6 +4103,35 @@ SandboxManager::checkPublishedObjects({"entry": h});
       \c /etc/krb5.keytab) is protected only as far as the file system policy of its sandboxes (and a restriction from
       the file system) is, as such code could read the file itself
 
+    The references to environment variables in a text that the caller gives (a file location, a path or the location of
+    a file in a connection option) follow one rule (see
+    @ref util_env_subst_callers "substitute_env_vars()"): for code that a restricting sandbox governs (see
+    @ref Qore::SandboxManager::isRestricted() "SandboxManager::isRestricted()"), a reference raises an
+    \c ENV-SUBSTITUTION-ERROR exception, unless the host grants the values; for other code restricted from external
+    information, it is replaced with an empty string; trusted code gets the value, also when a sandbox that allows
+    uncontrolled APIs governs it.  An object that keeps such a text and reads the file later keeps it as it was given,
+    and refuses the reference with \c ENV-SUBSTITUTION-ERROR also to code that is only restricted from external
+    information, as an empty value would name another file (see
+    @ref Util::EnvReferenceProof::readLocation() "EnvReferenceProof::readLocation()").
+    The references are then replaced for the code that uses the object, so an object that the host made with a
+    reference and lends to sandboxed code is refused there, unless the host permitted the replacement for the texts
+    that it gave (see @ref util_env_subst_grants "EnvReferenceProof" and
+    @ref ConnectionProvider::AbstractConnection::allowEnvReferences() "AbstractConnection::allowEnvReferences()").  The
+    permission gives values of environment variables only, not access to files.  A copy of a connection or of a
+    client that the borrower makes does not have it; the copy() of a data provider keeps it, for the same text only.
+    It holds for library code written in Qore that reads the location itself; code in other languages that opens
+    files, and code that is called with the location, does not get it.  A module that is found only through the module
+    path of a script (\c %%prepend-module-path) is the application's own code and not library code: it does not get the
+    permission in a governed call, so a host whose objects are lent like this has the directory of its modules in the
+    process-wide module path (such as with \c QORE_MODULE_DIR).  A host lends the connection rather than a
+    client that it created from it: such a client works with the values, and its options show them.
+
+    An object that a library class makes for its owner at the first request, whoever makes it (see
+    @ref HttpClientIo::AbstractOwnedObjects "AbstractOwnedObjects"), reads its files as the owner: a borrower uses the
+    object, but gets no value.  Code that must give a result for a text with a reference, such as the name of a log
+    file, replaces it with an empty string.  The variables whose names a module chooses itself, such as those of a
+    proxy, do not follow this rule, but that of the module.
+
     Each module has a function or method that answers for its credentials
     (@ref AwsRestClient::AwsRestClientBase::hostCredentialsAllowed() "AwsRestClientBase::hostCredentialsAllowed()",
     @ref GcpAuth::hostCredentialsAllowed() "GcpAuth::hostCredentialsAllowed()",
@@ -4151,7 +4181,8 @@ SandboxManager::checkPublishedObjects({"entry": h});
 
     For code that may not read external information, the host's environment is empty, as it is in that code itself:
     - environment variables expand to empty strings: @ref Util::substitute_env_vars() "substitute_env_vars()" (also for
-      the connection options, file locations and paths that library code expands with it), the \c $VAR references of
+      the file locations and paths that library code expands with it for its caller; an object that keeps the text of
+      a location refuses the reference instead, as described above), the \c $VAR references of
       a \c file:// URL of @ref Util::get_file_from_url() "get_file_from_url()" (the external references in OpenApi3
       and Swagger documents are used as written for all code); the \c %%E{VAR} field of the
       file names of the Logger file appenders is empty for an appender that such code created (it is decided when the
@@ -4224,8 +4255,8 @@ SandboxManager::checkPublishedObjects({"entry": h});
       and OpenSearch logger appenders is left out for an appender that such code created
     - the host directories of the file data providers and connections that the host lends: a
       @ref FileDataProvider::FileDataProvider "FileDataProvider" locked to its root directory (also the data provider
-      of a file connection) gives the paths of its responses and of its errors (their texts, their arguments and the
-      exceptions chained to them) relative to its root directory, and names the root directory in none of them, and a
+      of a file connection) gives the paths of its responses relative to its root directory, and its errors (their
+      texts, their arguments and the exceptions chained to them) name only the paths of the request, and a
       @ref ConnectionProvider::FilesystemConnection "FilesystemConnection" shows its directory as the root directory
       in its URL methods, its information and its ping results and does not name it in its errors (see
       @ref filedataprovider_root_lock)
@@ -4979,9 +5010,12 @@ sm.setFilesystemSandboxRoot("/home/sandbox/userdata");
       by its deepest existing directory; each access through the link is checked as before
 
     A path that cannot be resolved for any other reason - for example because a directory in the
-    path cannot be searched - raises \c SANDBOX-PATH-ERROR.  This is a resolution failure, not a
-    policy decision, and is deliberately distinct from the \c FILESYSTEM-ACCESS-DENIED raised
-    when the sandbox rules deny an access.
+    path cannot be searched - raises \c SANDBOX-PATH-ERROR if the policy allows the place where
+    the error is met.  This is a resolution failure, not a policy decision, and is deliberately
+    distinct from the \c FILESYSTEM-ACCESS-DENIED raised when the sandbox rules deny an access.
+    In a place that the policy does not allow, \c FILESYSTEM-ACCESS-DENIED is raised as for any
+    other path there, and so it is if the place cannot be determined.  With several policies, a
+    denial of any of them is raised before the error.
 
     The sandbox root is a directory of the host that the host configured, so the denial of a path outside it names
     the root only to unrestricted code.  Sandboxed code (whose access the policy decides) and code restricted from
@@ -5276,6 +5310,20 @@ sm.addFilesystemDeniedPath("/data/uploads/secrets");
     @endcode
 
     @note Denied paths always take precedence over allowed paths.
+
+    Rules are compared with paths, and a rename gives everything below a directory another path.  A directory that
+    contains a denied path can therefore not be renamed, and nothing can be renamed to a path that is above a denied
+    one (\c FILESYSTEM-ACCESS-DENIED).  For the same reason, no symbolic link can be made there.  A symbolic link that
+    leads to such a directory can be renamed, as this moves the link only.
+    @ref Qore::SandboxManager::isFilesystemTreeAccessAllowed() "SandboxManager::isFilesystemTreeAccessAllowed()" tells
+    code whether an access is allowed for a directory with everything below it.
+
+    Code with delete access to a place can move the files there to a place where it has create, delete and read access,
+    and read them there.  In a directory that does not distinguish the case of names, name the allowed paths, not the
+    denied ones, as a denied path may not match in another case.  On macOS, an operation on an entry of a directory,
+    such as a rename or a removal, is refused if the stored name of the entry cannot be found out, for example for a
+    file with several hard links in the same directory that is named with another case of a letter outside ASCII, or
+    for a file with several hard links in a directory that cannot be read.
 
     @subsection sandbox_fs_modes Access Mode Constants
 
@@ -6093,7 +6141,24 @@ sm.setMaxStackSize(1024 * 1024);
     \c THREAD-CREATION-FAILURE also when the operating system threads not joined yet fill the limit, as it would wait
     for the join of the thread that makes it.  Code that runs under a composition of sandboxes
     (@ref Qore::SandboxManager::callGovernedComposed() "SandboxManager::callGovernedComposed()") counts its threads
-    against the limit of each of them.  This applies also to a %Program with @ref Qore::PO_NO_THREAD_CONTROL "PO_NO_THREAD_CONTROL", whose code cannot
+    against the limit of each of them.
+
+    With nested sandboxes, a thread counts against the limit of the sandbox of the code that starts it and of the
+    sandbox of every enclosing call, also if a host gave the inner %Program a sandbox of its own before: against all of
+    them or, if one is full, against none, and once against a sandbox that is there twice.  A thread, a task and a timer
+    callback continue the calls of the code that started or submitted them, so what they start counts in the same way.
+    - the limits are read when a thread is started: a limit that is set, raised or lowered holds from the next start on
+    - the error of a refused start names the limit only if it is one of the sandbox that governs the code, not one of an
+      enclosing call
+    - a thread or a @ref Qore::Thread::ThreadPool "ThreadPool" that a lent object keeps for itself counts against the
+      sandbox in whose call it starts, as the memory of the object does; host code that uses an account of its own runs
+      in a trusted build (see
+      @ref Qore::SandboxManager::createTrustedBuildCall() "SandboxManager::createTrustedBuildCall()"), whose threads do
+      not count against the sandbox of its caller
+    - threads of inner sandboxes that run before an enclosing sandbox gets its first limit are not counted against it:
+      set the limit of an outer sandbox before the first call into it
+
+    The thread limit applies also to a %Program with @ref Qore::PO_NO_THREAD_CONTROL "PO_NO_THREAD_CONTROL", whose code cannot
     start threads itself but can cause threads through module code (see @ref sandbox_po_threads).
 
     The threads of a @ref Qore::Thread::ThreadPool "ThreadPool" (its own thread, which assigns tasks to workers, and
@@ -6118,7 +6183,10 @@ sm.setMaxStackSize(1024 * 1024);
     creates while a sandbox governs the calling code, counts its own thread (and the idle workers that it keeps) against
     the sandbox that governs the calling code, for its whole life.  A worker that it starts for a task counts against
     the sandbox of the code that submitted the task, so a shared pool that sandboxed code happened to create first
-    does not refuse, or charge, the code of the host or of another sandbox that uses it later.  The threads of a pool
+    does not refuse, or charge, the code of the host or of another sandbox that uses it later.  With nested sandboxes,
+    the threads that count against the sandbox of the creator count against those of the calls that enclose the
+    creation as well, and a worker started for a task also against those that enclose the submission; a worker that
+    takes a task of another submitter keeps counting where it was counted at its start.  The threads of a pool
     that a %Program without a sandbox manager creates while no sandbox governs the calling code are not counted for the
     creator, as they serve every caller; each task runs under the sandbox of the code that submitted it.
 
@@ -6239,11 +6307,12 @@ try {
     @endparblock
 
     @note
-    - Native code that does not reach a check point, such as a long regular expression match, a password hash
-      derivation (see @ref password_hash_limits), or a blocking call into a library that is not interruptible, is
-      stopped when it returns, as with
+    - Native code that does not reach a check point, such as a password hash derivation (see
+      @ref password_hash_limits), or a blocking call into a library that is not interruptible, is stopped when it
+      returns, as with
       @ref Qore::SandboxManager::requestInterrupt() "requestInterrupt()".  A database query that a driver can cancel
       when the sandbox is interrupted is not cancelled by a timeout; the timeout is raised when the query returns.
+      A long regular expression match is stopped while it runs; see @ref qore_regex_limits.
     - @ref Qore::defer_thread_cancel() "defer_thread_cancel()" in trusted code defers a timeout like any other
       cancellation, so that cleanup code can finish; sandboxed code is never deferred, also when it has the
       \c THREAD_CONTROL functional domain or when trusted code calls it in a cleanup section (see
@@ -6413,15 +6482,40 @@ foreach hash<SandboxCallCpuInfo> call in (sm.getCallCPUTimes()) {
 
     @ref Qore::SandboxManager::setMemoryLimit() "SandboxManager::setMemoryLimit()" limits the memory held by the
     %Qore values that code governed by the sandbox created and that are still alive: the buffers of strings, lists
-    and binary data, the members of hashes and objects, and buffers that binary modules allocate for the code with
-    \c q_sb_malloc().  Unlike the other limits, it is not per call: it applies to the sandbox's data as a whole, across
-    all calls and threads, and
+    and binary data, the elements of @ref buffer "buffers", the members of hashes and objects, numbers, the
+    entries of @ref Qore::Thread::Queue "queues", @ref Qore::Thread::Channel "channels" and
+    @ref Qore::TreeMap "tree maps",
+    and memory that binary modules allocate for the code with \c q_sb_malloc() or charge to it.  Unlike the other
+    limits, it is not per call: it applies to the sandbox's data as a whole, across all calls and threads, and
     @ref Qore::SandboxManager::getMemoryUsage() "SandboxManager::getMemoryUsage()" returns the memory charged to it.
 
     - <b>Data passed out stays charged.</b>  A value that sandboxed code returns or hands to other code is charged to
       the sandbox until it is freed, wherever it is freed, so the sandbox cannot get around its limit by handing data
       to the host.  If other code grows such a value, the growth is charged to the sandbox as well; data that other
       code created and passes to the sandbox is not charged unless the sandbox grows it.
+    - <b>Large results are refused in advance.</b>  Where the size of a result is known or can be estimated before it is
+      made, \c SANDBOX-MEMORY-LIMIT is raised before the memory is allocated.  Formatting, \c join() and similar
+      operations do this only for a large result, such as one of more than 64 KiB, so that code that goes on after the
+      limit can finish its cleanup; a small result counts when it is there.  For \c join() of a
+      <tt>list<int></tt> with a format, compiled code uses an estimate and interpreted code the real size, so only
+      compiled code can refuse a result that just fits.
+    - <b>Received data.</b>  Data read from a socket counts toward the sandbox's memory limit when the sandboxed code
+      takes it, and data written to a @ref Qore::BinaryOutputStream "BinaryOutputStream" or a
+      @ref Qore::StringOutputStream "StringOutputStream" when the receiving method returns.  A size to receive that is
+      larger than what is left of the limit is refused in advance; a call that receives without a size is not stopped
+      by the limit while it runs, so set a maximum size for the socket or the client as well.
+    - <b>Data that arrives in the background.</b>  Data that an asynchronous operation puts in a
+      @ref Qore::Thread::Queue "Queue", a @ref Qore::Thread::Promise "Promise" or a
+      @ref Qore::Thread::Channel "Channel", such as server-sent events, event-stream messages, WebSocket
+      messages, the data of HTTP/2 and HTTP/3 streams that have a queue, QUIC datagrams, and results of asynchronous
+      operations, counts from the time it is put there, for the sandbox whose code created the queue, promise or
+      channel.  It is not counted in one that the host created, also if sandboxed code starts the operation.  A call
+      that waits finds that the limit was exceeded when its wait ends; the operation goes on meanwhile.  Use a queue
+      with a maximum size, where the operation allows one, to bound what it delivers until then.
+    - <b>Queues.</b>  Threads of different sandboxes and of the host can use one @ref Qore::Thread::Queue "Queue", so
+      each entry is charged on its own: to the sandbox of the code that adds it, or, if this code has no memory limit
+      (such as the host's code, or a thread of the library that reports events), to the sandbox that created the queue.
+      The entry is released when it is taken from the queue.
     - <b>Nested sandboxes.</b>  The memory is charged to the sandbox of the call that created it and to every
       enclosing sandbox call with a memory limit, so an inner sandbox cannot use more memory than its caller has.
       @ref Qore::SandboxManager::getThreadMemoryLimit() "SandboxManager::getThreadMemoryLimit()" returns the smallest
@@ -6442,7 +6536,9 @@ foreach hash<SandboxCallCpuInfo> call in (sm.getCallCPUTimes()) {
     memory.  Unlike a timeout, it can therefore be handled: code that catches the exception and frees memory (or
     lets the data that the failed operation created go) can go on.  An allocation itself never fails because of the
     limit; operations that know a large size in advance, such as @ref Qore::strmul() "strmul()" and
-    @ref Qore::range() "range()", check it first and raise the exception instead of allocating.  Decompression, such
+    @ref Qore::range() "range()", check it first and raise the exception instead of allocating.  The same is true of
+    widths and precisions in formats, of @ref Qore::replace() "replace()" and @ref Qore::join() "join()", of a list
+    that grows, and of the sizes of buffers that are given to functions and methods that read data.  Decompression, such
     as with @ref Qore::gunzip_to_binary() "gunzip_to_binary()", checks each growth of its result in the same way.
 
     @code{.py}
@@ -6926,6 +7022,61 @@ sm.setMaxThreads(4);
     |\c SHARED-OBJECT-ERROR|SandboxManager|Code that is sandboxed or acts for sandboxed code tried to change or delete a @ref sandbox_shared_objects "shared object"
     |\c THREAD-CREATION-FAILURE|SandboxManager|Thread limit exceeded
     |Parse error|Parse Options|Code uses disabled functionality
+
+    @subsection sandbox_access_refusals Counting Refused Accesses
+
+    The code of a sandbox can handle the exception of a refused access and return a result without the data, or raise an
+    exception of its own with the same code.  To know what the sandbox refused, the host reads numbers that the code
+    cannot change: @ref Qore::SandboxManager::getAccessRefusals() "SandboxManager::getAccessRefusals()" for a sandbox, and
+    @ref Qore::SandboxManager::getThreadAccessRefusals() "SandboxManager::getThreadAccessRefusals()" for the calling
+    thread.  They give one number for each kind of access (@ref Qore::SandboxAccessRefusalInfo "SandboxAccessRefusalInfo")
+    and only grow, so the host compares the numbers before and after a call:
+    @code{.py}
+hash<SandboxAccessRefusalInfo> before = SandboxManager::getThreadAccessRefusals();
+auto result = p.callFunction("report");
+hash<SandboxAccessRefusalInfo> after = SandboxManager::getThreadAccessRefusals();
+if (after.filesystem > before.filesystem || after.network > before.network) {
+    printf("the report can be incomplete: the sandbox refused an access\n");
+}
+    @endcode
+
+    A refusal is counted once when it is decided, whether or not its exception is handled, and whatever later becomes
+    of the call; the numbers do not say how many calls failed:
+    - at every sandbox that governs the code, also those of the calls that enclose it and each member of a composite of
+      sandboxes; and at the sandbox whose policy was asked if that is another one, such as the sandbox of the code that
+      created the object in use
+    - at the thread that runs the code.  Other threads that the code starts count at themselves, so the host finds their
+      refusals only at the sandbox
+
+    The refusal of a step or a callback of an asynchronous operation, on whatever thread it runs, is counted at the
+    thread that submitted the operation, also if nobody fetches its result:
+    - it is counted when it is decided, so a refusal of an operation that has not ended yet is not counted yet
+    - work that the operation starts itself, such as another connection, counts at the same thread; an access that is
+      tried again and refused again is counted again
+    - if no sandbox governs the operation, a step or a callback of it that is %Qore code counts at the thread that runs
+      it, as other code of the host does
+    - the sandboxes of the code that submitted the operation also count a refusal of code of a trusted build that a step
+      calls
+    - sandboxed code that the host calls runs in the thread of the host, and host code can submit an operation for
+      sandboxed code: the host's thread submitted it then.  An operation that the code left behind can be refused later,
+      when the same thread already runs other code: the number of the thread does not say whose access was refused, but
+      the number of the sandbox does
+
+    Not counted are:
+    - exceptions that a program raises or passes on, whatever their code, and the same refusal when it is raised again
+      in another thread or with another text
+    - questions, such as @ref Qore::SandboxManager::isFilesystemAccessAllowed()
+      "SandboxManager::isFilesystemAccessAllowed()", and entries that are left out of a result because they cannot be
+      read, as in a directory listing or in the result of @ref Qore::glob() "glob()"
+    - refusals of parse options and functional domains, and those with other codes, such as \c SANDBOX-ACCESS-DENIED
+    - refusals that %Qore code raises: some modules (@ref fsutilintro "FsUtil", @ref webutilintro "WebUtil",
+      @ref dbdataproviderintro "DbDataProvider", @ref sqlutilintro "SqlUtil" and @ref dataproviderintro "DataProvider")
+      ask the policy first and raise the exception themselves
+    - refusals of binary modules that raise the exception themselves instead of calling qore_raise_access_refusal(),
+      which includes every module built for an earlier version of %Qore
+
+    The numbers are therefore "at least": more than before means that an access was refused, but no change does not
+    prove that none was.
 
     @section sandbox_best_practices Best Practices
 

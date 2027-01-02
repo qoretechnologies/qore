@@ -59,6 +59,9 @@ private:
     };
 
     DLLLOCAL void generateTerms();
+
+    //! Checks the memory for the terms against the limit of the sandbox
+    DLLLOCAL int checkTerms(uint64_t n_terms, int64_t features, ExceptionSink* xsink) const;
     DLLLOCAL double evaluateTerm(const MatrixXd& X, int64_t row, const Term& term) const;
 
     //! fits with the lock held; the previous terms are moved to @p prev_terms; on failure the previous fit is kept

@@ -54,6 +54,7 @@ class TokenizerTest inherits QUnit::Test {
         addTestCase("added tokens are looked up before the model vocabulary", \addedTokenPrecedenceTest());
         addTestCase("the input is converted to UTF-8", \inputEncodingTest());
         addTestCase("a Split match error is raised", \splitMatchErrorTest());
+        addTestCase("a search for a regular expression can be cancelled", \regexCancelTest());
 
         addTestCase("Unicode pre-tokenizers", \unicodePreTokens());
         addTestCase("Unicode Replace patterns", \unicodeReplace());
@@ -1307,6 +1308,62 @@ class TokenizerTest inherits QUnit::Test {
         assertThrows("PRETOKENIZER-MATCH-ERROR", \limited.encode(), "ac");
         assertThrows("PRETOKENIZER-MATCH-ERROR", \limited.encodeBatch(), (("ac",),));
         assertThrows("PRETOKENIZER-MATCH-ERROR", \limited.encodeForModel(), "ac");
+    }
+
+    #! returns the code and the description of the exception with a cancelled scope around the call
+    private *string cancelledCall(code f) {
+        CancellationScope s();
+        on_exit s.release();
+        s.cancel("stop");
+        try {
+            f();
+        } catch (hash<ExceptionInfo> ex) {
+            return ex.err + ": " + ex.desc;
+        }
+    }
+
+    regexCancelTest() {
+        # the decoder uses the code of the normalizer, and decoding has no other cancellation point
+        string text = strmul("a", 5000);
+        hash<auto> config = {
+            "model": {"type": "WordPiece", "vocab": {"[UNK]": 0, text: 1, "ab": 2}, "unk_token": "[UNK]"},
+            "decoder": {"type": "Replace", "pattern": {"Regex": "a(?=a*[bc])"}, "content": "x"},
+        };
+        Tokenizer::HFTokenizer tok(config);
+        assertRegex("^THREAD-CANCELLED: .*regular expression", cancelledCall(sub () { tok.decode((1,)); }));
+        # a short search completes, also after a cancelled one
+        assertNothing(cancelledCall(sub () { assertEq("xb", tok.decode((2,))); }));
+        assertEq(text, tok.decode((1,)));
+
+        # a request during the search in a text for which it would take hours; the same text with a match is split
+        config = {
+            "model": {"type": "WordPiece", "vocab": {"[UNK]": 0, "a": 1, "b": 2}, "unk_token": "[UNK]"},
+            "pre_tokenizer": {"type": "Split", "pattern": {"Regex": "a(?=a*c)"}, "behavior": "Isolated"},
+        };
+        Tokenizer::HFTokenizer split(config);
+        text = strmul("a", 1000000);
+        *string err;
+        # encoding checks for a request once before the search: try again if the request came that early
+        do {
+            Queue scopes();
+            Queue result();
+            background sub () {
+                CancellationScope s();
+                on_exit s.release();
+                scopes.push(s);
+                try {
+                    split.encode(text);
+                    result.push("no exception");
+                } catch (hash<ExceptionInfo> ex) {
+                    result.push(ex.err + ": " + ex.desc);
+                }
+            }();
+            scopes.get(60s).cancel("stop");
+            err = result.get(60s);
+        } while (err =~ /encoding text/);
+        assertRegex("^THREAD-CANCELLED: .*regular expression", err);
+        config.pre_tokenizer.pattern.Regex = "b";
+        assertEq(("a", "b", "a"), new Tokenizer::HFTokenizer(config).encode("aba").tokens);
     }
 
     # Reference outputs from Hugging Face tokenizers 0.23.3. Its Python API reports character offsets,

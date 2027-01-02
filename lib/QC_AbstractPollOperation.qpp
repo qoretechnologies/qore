@@ -99,6 +99,10 @@ abstract bool AbstractPollOperation::goalReached();
     reached), otherwise this method must return a new socket poll hash to continue the polling operation with another
     operation, after which this method will be called again if a matching event is received for the socket.  If a
     socket poll hash is returned, then the internal state is also updated.
+
+    @note An implementation that makes a step of another operation gets \c SOCKET-POLL-OPERATION-ERROR if another
+    thread is making a step of that operation, and \c SOCKET-POLL-OPERATION-ENDED if that operation was aborted.  An
+    exception that the implementation does not catch ends its own operation with this error.
 */
 abstract *hash<SocketPollInfo> AbstractPollOperation::continuePoll();
 

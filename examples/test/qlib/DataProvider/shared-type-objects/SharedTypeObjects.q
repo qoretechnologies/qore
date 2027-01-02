@@ -60,14 +60,32 @@ object sub get_action_set() {
 string sub change_stripe() {
     object set = StripeSchema::getActionSet();
     string action = set.getActionNames()[0];
-    AbstractDataField f = set.getOperationEx(action).getRequestFields().firstValue();
+    object op = set.getOperationEx(action);
+    bool pending = op.isRequestTypePending();
+    AbstractDataField f = op.getRequestFields().firstValue();
     list<string> l = ();
-    l += try_change(sub () { f.setDefaultValue(\"injected\"); });
+    string field_res = try_change(sub () { f.setAttributes({\"tenant_change\": True}); });
+    if (field_res == \"changed\") {
+        bool seen_in_own = f.getAttributes().tenant_change ?? False;
+        bool still_pending = op.isRequestTypePending();
+        bool seen_by_same = op.getRequestFields().firstValue().getAttributes().tenant_change ?? False;
+        l += sprintf(\"changed (pending: %y -> %y, own: %y, same tenant: %y)\",
+            pending, still_pending, seen_in_own, seen_by_same);
+    } else {
+        l += field_res;
+    }
     l += try_change(sub () {
         object schema = StripeSchema::getSchema();
         schema.replaceTypeForReference(\"customer\", AbstractDataProviderType::anyDataType);
     });
     return join(\" \", l);
+}
+
+# returns True if the tenant sees the attribute added on the first Stripe action's request field
+bool sub stripe_sees_change() {
+    object set = StripeSchema::getActionSet();
+    string action = set.getActionNames()[0];
+    return set.getOperationEx(action).getRequestFields().firstValue().getAttributes().tenant_change ?? False;
 }
 
 # gets a type of the Google Calendar API, whose types the module caches for every caller
@@ -129,6 +147,17 @@ printf("a module's lazily built schema, first used by a tenant: %s\n", (string s
 })());
 StripeSchema::getActionSet();
 printf("a module's lazily built schema: %s\n", b.callFunction("change_stripe"));
+# no later reader sees tenant B's change, and trusted code makes the action keep the request type
+{
+    object set = StripeSchema::getActionSet();
+    object op = set.getOperationEx(set.getActionNames()[0]);
+    bool seen_by_other = a.callFunction("stripe_sees_change");
+    bool still_pending_before_trusted = op.isRequestTypePending();
+    bool seen_by_trusted = op.getRequestFields().firstValue().getAttributes().tenant_change ?? False;
+    printf("later readers of Stripe request field: other tenant: %y (still pending: %y), trusted: %y (still pending: %y)\n",
+        seen_by_other, still_pending_before_trusted, seen_by_trusted, op.isRequestTypePending());
+    printf("a module's lazily built schema after kept: %s\n", b.callFunction("change_stripe"));
+}
 # the Google types are built in tenant A's call, then tenant B changes them
 a.callFunction("get_google_type");
 printf("a module's cached types built in a tenant's call: %s\n", b.callFunction("change_google"));

@@ -31,7 +31,7 @@
 %requires Logger >= 1.12
 %requires Mime >= 1.3
 %requires(reexport) DataProvider >= 3.76
-%requires(reexport) RestSchemaActions >= 1.12
+%requires(reexport) RestSchemaActions >= 1.21
 %requires PaddleRestClient
 %requires RestClientIo >= 1.43
 
@@ -40,7 +40,7 @@
 module PaddleDataProvider {
     # the module registers process-wide functionality (data provider factories, types, apps or callbacks)
     domains = "PROCESS_CONTROL";
-    version = "1.11";
+    version = "1.12";
     desc = "user module providing a data provider API for Paddle";
     author = "Qore Technologies <info@qoretechnologies.com>";
     url = "https://qore.org";
@@ -172,6 +172,9 @@ module PaddleDataProvider {
 */
 /** @page paddledataproviderrelnotes Release Notes
 
+
+    @section paddledataproviderv1_12 PaddleDataProvider v1.12
+    - options and response types of actions are built when they are first used
 
     @section paddledataproviderv1_11 PaddleDataProvider v1.11
     - fixed @ref PaddleDataProvider::PaddleBaseEventDataProvider::getEventTypesImpl() "PaddleBaseEventDataProvider::getEventTypesImpl()"
@@ -451,7 +454,7 @@ class PaymentObserver inherits DataProvider::Observer {
 
 AbstractDataProvider event = paddle.getChildProviderEx("events")
     .getChildProviderEx("transaction-completed");
-event.registerObserver(new PaymentObserver());
+cast<DataProvider::Observable>(event).registerObserver(new PaymentObserver());
 cast<DelayedObservable>(event).observersReady();
     @endcode
 

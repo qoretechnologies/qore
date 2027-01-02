@@ -2668,8 +2668,8 @@
           "message": "주문 목록 조회 및 검색"
         },
         "app.U2hpcHBv.action.bGlzdC1vcmRlcnM.desc": {
-          "source": "Retrieve a list of orders from Shippo with optional filtering by creation date, shop app, or order status.",
-          "message": "생성 날짜, 쇼핑몰 앱 또는 주문 상태별 선택적 필터링을 사용하여 Shippo에서 주문 목록을 검색합니다."
+          "source": "Retrieve a list of orders from Shippo with optional filtering by shop app, or order status.",
+          "message": "상점 앱 또는 주문 상태로 선택적으로 필터링하여 Shippo에서 주문 목록을 가져옵니다."
         },
         "app.U2hpcHBv.action.bGlzdC1vcmRlcnM.option.b3JkZXJfc3RhdHVz.display_name": {
           "source": "Order status",

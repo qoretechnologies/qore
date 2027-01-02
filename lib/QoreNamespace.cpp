@@ -247,6 +247,8 @@ DLLLOCAL QoreClass* initHttp1ClientPollOperationBaseClass(QoreNamespace& ns);
 DLLLOCAL QoreClass* initHttp3ClientPollOperationBaseClass(QoreNamespace& ns);
 DLLLOCAL QoreClass* initHttp3ServerPollOperationClass(QoreNamespace& ns);
 extern QoreClass* QC_HTTP3SERVERPOLLOPERATION;
+DLLLOCAL QoreClass* initHttpConnectionSlotClass(QoreNamespace& ns);
+DLLLOCAL QoreClass* initHttpConnectionLimitClass(QoreNamespace& ns);
 DLLLOCAL QoreClass* initHttp2ClientPollOperationBaseClass(QoreNamespace& ns);
 DLLLOCAL QoreClass* initHttpClientPingPollOperationBaseClass(QoreNamespace& ns);
 DLLLOCAL QoreClass* initHttpClientConnectionBaseClass(QoreNamespace& ns);
@@ -288,6 +290,7 @@ const TypedHashDecl* hashdeclSandboxTimeZonePathInfo = nullptr;
 const TypedHashDecl* hashdeclSandboxCpuPeriodInfo = nullptr;
 const TypedHashDecl* hashdeclSandboxCallCpuInfo = nullptr;
 const TypedHashDecl* hashdeclSandboxAsyncQueueInfo = nullptr;
+const TypedHashDecl* hashdeclSandboxAccessRefusalInfo = nullptr;
 // the hashdecls of the data breakpoints of the debugger (qore#5565)
 const TypedHashDecl* hashdeclDataBreakpointTarget = nullptr;
 const TypedHashDecl* hashdeclDataBreakpointHit = nullptr;
@@ -3005,6 +3008,7 @@ StaticSystemNamespace::StaticSystemNamespace() : RootQoreNamespace(new qore_root
     hashdeclSandboxCpuPeriodInfo = init_hashdecl_SandboxCpuPeriodInfo(qns);
     hashdeclSandboxCallCpuInfo = init_hashdecl_SandboxCallCpuInfo(qns);
     hashdeclSandboxAsyncQueueInfo = init_hashdecl_SandboxAsyncQueueInfo(qns);
+    hashdeclSandboxAccessRefusalInfo = init_hashdecl_SandboxAccessRefusalInfo(qns);
 
     enumHTTP2Mode = init_enum_HTTP2Mode(qns);
     enumHTTP3Mode = init_enum_HTTP3Mode(qns);
@@ -3127,6 +3131,9 @@ StaticSystemNamespace::StaticSystemNamespace() : RootQoreNamespace(new qore_root
     qns.addSystemClass(initHttp3ClientPollOperationBaseClass(qns));
     // the class constant DefaultDrainTimeout is declared in its qpp file (qore#1789)
     qns.addSystemClass(initHttp3ServerPollOperationClass(qns));
+    // Internal connection limit classes (not in public docs; not creatable by a program)
+    qns.addSystemClass(initHttpConnectionSlotClass(qns));
+    qns.addSystemClass(initHttpConnectionLimitClass(qns));
     qns.addSystemClass(initHttp2ClientPollOperationBaseClass(qns));
     // HttpClientPingPollOperationBase must be after SocketPollOperationBase
     qns.addSystemClass(initHttpClientPingPollOperationBaseClass(qns));
@@ -4886,7 +4893,6 @@ void qore_root_ns_private::parseCheckGlobalVarShadowedByQore(const QoreProgramLo
 
 AbstractCallReferenceNode* qore_root_ns_private::parseResolveCallReferenceIntern(
         UnresolvedProgramCallReferenceNode* fr) {
-    std::unique_ptr<UnresolvedProgramCallReferenceNode> fr_holder(fr);
     char* fname = fr->str;
 
     FunctionEntry* fe = parseFindFunctionEntryIntern(fname);
@@ -4909,6 +4915,8 @@ AbstractCallReferenceNode* qore_root_ns_private::parseResolveCallReferenceIntern
                     }
                 }
             }
+            // the caller replaces the unresolved reference with the one returned
+            fr->deref();
             return ref;
         }
         parse_error(*fr->loc, "parse options do not allow access to function '%s'; functional domain: %s%s", fname,
@@ -4918,7 +4926,7 @@ AbstractCallReferenceNode* qore_root_ns_private::parseResolveCallReferenceIntern
         parse_error(*fr->loc, "reference to function '%s()' cannot be resolved", fname);
     }
 
-    return fr_holder.release();
+    return fr;
 }
 
 static void get_params(const QoreListNode* params, QoreString& desc) {

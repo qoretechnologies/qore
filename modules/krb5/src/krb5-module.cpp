@@ -35,8 +35,10 @@
 #include "QC_Krb5Keytab.h"
 #include "QC_Krb5Principal.h"
 
+#include <qore/QoreForkHandler.h>
 #include <qore/QoreSandboxManager.h>
 
+#include <cassert>
 #include <cctype>
 #include <climits>
 #include <cstdint>
@@ -1265,9 +1267,10 @@ static int krb5_check_rcache(const std::string& dir, const std::string& path, Ex
         for (const char* p : {tmp.c_str(), dir.c_str(), path.c_str()}) {
             for (int mode : {QSEC_WRITE, QSEC_CREATE, QSEC_DELETE}) {
                 // a query of the policy: a denial is the expected answer
-                ExceptionSink probe;
-                bool allowed = smh->checkFilesystemAccess(p, mode, &probe);
-                probe.clear();
+                ExceptionSink probe_xsink;
+                QoreAccessProbe probe(probe_xsink);
+                bool allowed = smh->checkFilesystemAccess(p, mode, &probe_xsink);
+                probe_xsink.clear();
                 if (allowed) {
                     xsink->raiseException("KRB5-SANDBOX-ERROR", "%s: the filesystem policy of the sandbox allows "
                         "changes to '%s' on the path of the replay cache of its GSSAPI acceptors, with which it could "
@@ -1289,19 +1292,31 @@ struct Krb5ProcessToken {
     std::string token;
 };
 
+//! the token of the process, if one was made
+static std::atomic<Krb5ProcessToken*> krb5_current_process_token(nullptr);
+
+//! the fork handler of the token (see qore/QoreForkHandler.h)
+static QoreForkHandlerRegistration* krb5_process_token_fork_reg = nullptr;
+
+//! gives up the token of the parent in a child process created with fork()
+static void krb5_process_token_fork_child(void*) {
+    krb5_current_process_token.store(nullptr, std::memory_order_release);
+}
+
 //! Gives a token of the process, which makes names of the module that are unique only in the process unique on the
 //! host; a new one after a fork
 /** Lock-free, so that a fork while another thread makes a token cannot leave a lock held in the child: a token is an
-    immutable object that an atomic pointer publishes; a caller that finds none, or one of another process (the
-    parent, after a fork), makes one and publishes it unless another thread was faster.  The object that a token of
-    the process replaces after a fork is not freed (once per fork; the parent may still use it).
+    immutable object that an atomic pointer publishes; a caller that finds none, or one of another process, makes one
+    and publishes it unless another thread was faster.  The child fork handler of the module gives up the token of the
+    parent, as a child in a PID namespace of its own can have the process ID of its parent; the process ID is compared
+    for a child that was made without the fork handlers.  The object that a token of the process replaces after a fork
+    is not freed (once per fork; a handler frees no memory).
 
     @return 0 for OK, -1 if an exception was raised
 */
 static int krb5_process_token(std::string& out, ExceptionSink* xsink) {
-    static std::atomic<Krb5ProcessToken*> current(nullptr);
     pid_t pid = getpid();
-    Krb5ProcessToken* t = current.load(std::memory_order_acquire);
+    Krb5ProcessToken* t = krb5_current_process_token.load(std::memory_order_acquire);
     while (!t || t->pid != pid) {
         Krb5ProcessToken* nt;
         try {
@@ -1314,7 +1329,8 @@ static int krb5_process_token(std::string& out, ExceptionSink* xsink) {
                 "is available for the name of the replay cache of a GSSAPI acceptor of code that a sandbox governs");
             return -1;
         }
-        if (current.compare_exchange_strong(t, nt, std::memory_order_acq_rel, std::memory_order_acquire)) {
+        if (krb5_current_process_token.compare_exchange_strong(t, nt, std::memory_order_acq_rel,
+                std::memory_order_acquire)) {
             t = nt;
         } else {
             // another thread published one first: t is it
@@ -4104,6 +4120,7 @@ int QoreKrb5Keytab::removeEntry(const QoreKrb5Principal& principal, krb5_kvno kv
 }
 
 static void krb5_module_init(QoreModuleInitContext& ctx, ExceptionSink& xsink) {
+    assert(!krb5_process_token_fork_reg);
     krb5ns.addConstant("GSS_MUTUAL_FLAG", (int64)GSS_C_MUTUAL_FLAG);
     krb5ns.addConstant("GSS_SEQUENCE_FLAG", (int64)GSS_C_SEQUENCE_FLAG);
     krb5ns.addConstant("GSS_INTEG_FLAG", (int64)GSS_C_INTEG_FLAG);
@@ -4149,6 +4166,14 @@ static void krb5_module_init(QoreModuleInitContext& ctx, ExceptionSink& xsink) {
     krb5ns.addSystemClass(initGssCredentialClass(krb5ns));
     krb5ns.addSystemClass(initGssClientContextClass(krb5ns));
     krb5ns.addSystemClass(initGssAcceptorContextClass(krb5ns));
+
+    // the last step: the delete function, which removes the registration, is not called if the initialization fails;
+    // no lock belongs to the handler: the pointer is only set again in the child
+    krb5_process_token_fork_reg = qore_register_fork_handler(QFR_MODULE_LEAF, "krb5_process_token", nullptr, nullptr,
+        krb5_process_token_fork_child, nullptr);
+    if (!krb5_process_token_fork_reg) {
+        xsink.outOfMemory();
+    }
 }
 
 static void krb5_module_ns_init(QoreNamespace* rns, QoreNamespace* qns, ExceptionSink& xsink) {
@@ -4156,5 +4181,7 @@ static void krb5_module_ns_init(QoreNamespace* rns, QoreNamespace* qns, Exceptio
 }
 
 static void krb5_module_delete() {
+    qore_unregister_fork_handler(krb5_process_token_fork_reg);
+    krb5_process_token_fork_reg = nullptr;
     // krb5ns is purged by the module manager after this function returns (see QoreModuleInfo::ns)
 }

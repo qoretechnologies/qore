@@ -60,7 +60,7 @@ public hashdecl AgentResult {
 }
 
 #! An event emitted during strategy execution for observability
-/** Consumers (e.g., Qorus) can register a callback to receive these events
+/** Applications can register a callback to receive these events
     for audit logging, UI updates, or debugging.
 */
 public hashdecl AgentEvent {

@@ -76,6 +76,10 @@ module.exports = grammar({
     $._define_value,
     // an empty token that requires a directive's argument on the same line
     $._same_line,
+    // binary literal <hex-pairs> when not followed by '{' (so <D2>{} parses as a typed hashdecl)
+    $.binary,
+    // immediate '<' starting balanced generic type arguments (not 'a < b > (c)', 'i<10', or 'i<l2.size()-2')
+    $._generic_open,
   ],
 
   extras: $ => [
@@ -91,9 +95,14 @@ module.exports = grammar({
     [$.hash_literal, $.block],
     [$.hash_literal, $._statement],
     [$.list_literal, $.paren_hash_literal],
+    [$.list_assignment_expression, $.list_literal],
+    [$.list_assignment_expression, $.parenthesized_expression],
+    [$.list_assignment, $.list_assignment_expression],
     // a function name followed by '<': the type parameters of the declaration, or an expression
     [$.function_declaration, $.primary_expression],
     [$.argument_list, $.parameter_list],
+    [$.parameter, $.primary_expression],
+    [$.parameter, $.conditional_declaration],
     // a modified declaration and a closure share the same prefix before their names or parameter lists
     [$.closure_expression, $.modifier],
     [$._statement, $._top_level_item],
@@ -102,6 +111,7 @@ module.exports = grammar({
     [$._type_keyword, $.complex_type],
     [$._type_keyword, $.simple_type],
     [$.simple_type, $.complex_type],
+    [$.type_parameter, $.simple_type],
     // case < identifier could be comparison value or start of <Type> cast
     [$.primary_expression, $.simple_type],
     [$.generic_scoped_identifier, $.scoped_identifier],
@@ -111,18 +121,23 @@ module.exports = grammar({
     // map/select optional filter comma vs enclosing comma (hash/list trailing comma)
     [$.map_expression],
     [$.select_expression],
+    [$.extract_expression],
     [$.simple_type, $.streaming_terminal_expression],
     [$._type_keyword, $.streaming_terminal_expression],
+    [$._type_keyword, $.streaming_terminal_expression, $.simple_type],
     // a declared name vs an expression: local declarations, parameters and lists of declarations, such as
     // (int a, b) = ..., vs expressions starting with a name or "("
     [$.primary_expression, $._declared_name],
-    [$.conditional_declaration, $._declared_name],
+    [$.variable_declarator, $.conditional_declaration],
+    [$._declared_name, $.parenthesized_expression],
     // @debug(type var) vs @debug (expression) and a list of declarations
-    [$.debug_statement, $._declared_name],
     [$.debug_statement, $.primary_expression, $._declared_name],
+    [$.debug_statement, $._declared_name, $.parenthesized_expression],
+    [$.debug_statement, $.parenthesized_expression],
     // a type name as an expression, the name of an untyped declaration or the start of a type
     [$._type_keyword, $._declared_name],
     [$._declared_name, $.complex_type],
+    [$._declared_name, $.generic_type],
   ],
 
   rules: {
@@ -409,7 +424,7 @@ module.exports = grammar({
     ),
 
     type_parameter_list: $ => seq(
-      '<',
+      choice('<', alias($._generic_open, '<')),
       commaSep1($.type_parameter),
       '>',
     ),
@@ -448,10 +463,11 @@ module.exports = grammar({
       '}',
     ),
 
+    // member_declaration: supports both modern (name) and old-style ($.name)
     member_declaration: $ => seq(
       optional($.modifiers),
       field('type', optional($.type)),
-      field('name', $._declared_name),
+      field('name', choice($._declared_name, $.member_variable)),
       optional(choice(
         seq('=', field('default', $._expression)),
         $.argument_list,  // constructor arguments: static Mutex m();
@@ -600,7 +616,7 @@ module.exports = grammar({
       optional($.modifiers),
       optional('const'),
       optional(field('type', $.type)),
-      field('name', $._declared_name),
+      field('name', choice($._declared_name, $.variable_name)),
       // as conditional_declaration: "int a = 1" must not count for more in the constructor arguments of a member than
       // in the parameters of a method, as in abstract int f(int a = 1, hash<auto> b); (qore#10448)
       optional(prec.dynamic(1, seq('=', field('default', $._expression)))),
@@ -619,13 +635,14 @@ module.exports = grammar({
       ';',
     )),
 
-    // 'our' / 'my' / 'thread_local' declarations (old-style and global scope)
-    global_variable_declaration: $ => seq(
+    // 'our' / 'my' / 'thread_local' declarations (old-style and global scope), optionally with visibility modifiers
+    global_variable_declaration: $ => prec.dynamic(2, seq(
+      optional($.modifiers),
       choice('our', 'my', 'thread_local'),
       optional(field('type', $.type)),
       commaSep1(choice($.variable_declarator, alias($._scoped_variable_declarator, $.variable_declarator))),
       ';',
-    ),
+    )),
 
     // A global variable in a namespace path; lib/parser.ypp gvardecl accepts
     // SCOPED_REF names for our and thread_local
@@ -713,6 +730,7 @@ module.exports = grammar({
       $.debug_statement,
       $.assert_statement,
       $.context_statement,
+      $.subcontext_statement,
       $.summarize_statement,
       $.local_variable_declaration,
       $.global_variable_declaration,  // my/our declarations inside functions
@@ -771,12 +789,22 @@ module.exports = grammar({
     ),
 
     // Variable declaration inside if/while condition: if (*string val = expr) { ... }
-    conditional_declaration: $ => prec.dynamic(1, seq(
-      field('type', $.type),
-      field('name', $.identifier),
-      '=',
-      field('value', $._expression),
-    )),
+    // Also supports constructor form: while (AutoLock l(m)) and optional my/our/thread_local.
+    conditional_declaration: $ => choice(
+      prec.dynamic(1, seq(
+        optional(choice('my', 'our', 'thread_local')),
+        field('type', $.type),
+        field('name', $._declared_name),
+        '=',
+        field('value', $._expression),
+      )),
+      seq(
+        optional(choice('my', 'our', 'thread_local')),
+        field('type', $.type),
+        field('name', $._declared_name),
+        $.argument_list,
+      ),
+    ),
 
     do_while_statement: $ => seq(
       'do',
@@ -788,13 +816,19 @@ module.exports = grammar({
       ';',
     ),
 
+    _for_init_item: $ => choice(
+      $._expression,
+      seq(field('type', $.type), field('name', $._declared_name)),
+      seq('my', field('name', $.variable_name), optional(seq('=', field('value', $._expression)))),
+    ),
+
     // Each slot in for(;;) is a general expression; commas create list expressions
-    // Variable declarations use conditional_declaration (already in primary_expression)
-    // e.g. for (int i = 0, int e = n; i < e; ++i)
+    // Variable declarations use conditional_declaration or uninitialized typed declarations
+    // e.g. for (int i = 0, int x; i < e; ++i)
     for_statement: $ => seq(
       'for',
       '(',
-      field('init', optional(commaSep1($._expression))),
+      field('init', optional(commaSep1($._for_init_item))),
       ';',
       field('condition', optional(commaSep1($._expression))),
       ';',
@@ -810,7 +844,7 @@ module.exports = grammar({
       'foreach',
       optional('my'),
       optional(field('type', $.type)),
-      field('variable', $._declared_name),
+      field('variable', choice($._declared_name, $.variable_name)),
       'in',
       '(',
       commaSep1($._expression),
@@ -825,8 +859,7 @@ module.exports = grammar({
       field('value', $._expression),
       ')',
       '{',
-      repeat($.switch_case),
-      optional($.default_case),
+      repeat(choice($.switch_case, $.default_case)),
       '}',
     ),
 
@@ -878,11 +911,7 @@ module.exports = grammar({
 
     return_statement: $ => seq(
       'return',
-      optional(choice(
-        // return Type name(args); — inline object construction and return
-        seq($.type, $.identifier, $.argument_list),
-        $._expression,
-      )),
+      optional($._expression),
       ';',
     ),
 
@@ -890,7 +919,8 @@ module.exports = grammar({
       'throw',
       field('error', $._expression),
       optional(seq(',', field('description', $._expression),
-        optional(seq(',', field('arg', $._expression))))),
+        optional(seq(',', field('arg', $._expression),
+          repeat(seq(',', $._expression)))))),
       ';',
     ),
 
@@ -899,7 +929,8 @@ module.exports = grammar({
       optional(seq(
         field('error', $._expression),
         optional(seq(',', field('description', $._expression),
-          optional(seq(',', field('arg', $._expression))))),
+          optional(seq(',', field('arg', $._expression),
+            repeat(seq(',', $._expression)))))),
       )),
       ';',
     ),
@@ -947,6 +978,12 @@ module.exports = grammar({
     where_clause: $ => seq('where', '(', $._expression, ')'),
     sortby_clause: $ => seq(choice('sortBy', 'sortDescendingBy'), '(', $._expression, ')'),
 
+    subcontext_statement: $ => seq(
+      'subcontext',
+      optional($.context_modifiers),
+      field('body', $._statement),
+    ),
+
     summarize_statement: $ => seq(
       'summarize',
       '(',
@@ -956,6 +993,7 @@ module.exports = grammar({
       '(',
       commaSep1($._expression),
       ')',
+      optional($.context_modifiers),
       field('body', $._statement),
     ),
 
@@ -981,7 +1019,7 @@ module.exports = grammar({
           ')',
           optional(seq('=', $._expression)),
         ),
-        seq('(', commaSep1(seq(optional(prec.dynamic(2, $.type)), $._declared_name)), ')', '=', $._expression),
+        seq('(', commaSep1(seq(optional(prec.dynamic(3, $.type)), $._declared_name)), ')', '=', $._expression),
       ),
       ';',
     ),
@@ -989,12 +1027,27 @@ module.exports = grammar({
     // ==================== Expressions ====================
     _expression: $ => choice(
       $.assignment_expression,
+      $.list_assignment_expression,
       $.ternary_expression,
       $.binary_expression,
       $.unary_expression,
       $.postfix_expression,
       $.primary_expression,
     ),
+
+    // Parenthesized list of declarations/lvalues as assignment target in expression context:
+    // if ((*string name, *string member) = expr) { ... }
+    // (r.x, auto y) = (o, 1);
+    list_assignment_expression: $ => prec.dynamic(-1, seq(
+      '(',
+      commaSep1(choice(
+        seq(prec.dynamic(2, $.type), $._declared_name),
+        $._expression,
+      )),
+      ')',
+      '=',
+      $._expression,
+    )),
 
     assignment_expression: $ => prec.right(PREC.ASSIGN, seq(
       field('left', $._expression),
@@ -1074,10 +1127,12 @@ module.exports = grammar({
       $.identifier,
       alias($._soft_identifier, $.identifier),
       $.variable_name,
+      $.member_variable,
       $.generic_scoped_identifier,
       $.scoped_identifier,
       // type keywords used as variable names (data, hash, etc.); an alias makes the name visible
       alias($._type_keyword, $.identifier),
+      alias('cast', $.identifier),
       $.literal,
       $.string,
       $.string_concatenation,
@@ -1139,8 +1194,10 @@ module.exports = grammar({
         $.parenthesized_expression,  // (closure)()
         $.closure_expression,   // sub() { ... }() — immediate closure invocation
         $.variable_name,        // $func()
+        $.member_variable,      // $.method()
         $.implicit_argument,    // $1() — calling implicit arg as closure
         alias($._type_keyword, $.identifier),  // string(), int(), etc.
+        alias('cast', $.identifier),
       )),
       $.argument_list,
     )),
@@ -1152,6 +1209,7 @@ module.exports = grammar({
     _declared_name: $ => choice(
       $.identifier,
       alias(choice(...TYPE_NAMES), $.identifier),
+      alias('cast', $.identifier),
       alias($._soft_identifier, $.identifier),
     ),
 
@@ -1184,16 +1242,27 @@ module.exports = grammar({
     member_expression: $ => prec.left(PREC.MEMBER, seq(
       field('object', $._expression),
       '.',
-      field('member', choice($.identifier, $.streaming_keyword_identifier, $.string, $.implicit_argument,
-        $.variable_name)),
+      field('member', choice(
+        $.identifier,
+        prec.dynamic(1, $.generic_type),
+        $.streaming_keyword_identifier,
+        $.string,
+        $.string_concatenation,
+        $.integer,
+        $.implicit_argument,
+        $.variable_name,
+        $.context_reference,
+      )),
     )),
 
     index_expression: $ => prec.left(PREC.MEMBER, seq(
       field('object', $._expression),
       choice(
-        seq('[', field('index', $._expression), ']'),
-        // Range subscript: list[start..end], list[start..], list[..end]
-        seq('[', optional(field('range_start', $._expression)), '..', optional(field('range_end', $._expression)), ']'),
+        seq('[', commaSep1(choice(
+          field('index', $._expression),
+          // Range subscript: list[start..end], list[start..], list[..end]
+          seq(optional(field('range_start', $._expression)), '..', optional(field('range_end', $._expression))),
+        )), optional(','), ']'),
         seq('{', commaSep1(field('key', $._expression)), optional(','), '}'),  // multi-key hash access
       ),
     )),
@@ -1211,11 +1280,11 @@ module.exports = grammar({
 
     // Qore cast: cast<Type>(expr) or typed hash creation: <Type>expr
     cast_expression: $ => choice(
-      seq('cast', '<', field('type', $.type), '>', '(', field('value', $._expression), ')'),
+      seq('cast', choice(token.immediate('<'), alias($._generic_open, '<')), field('type', $.type), '>', '(', field('value', $._expression), ')'),
       seq('<', field('type', $.type), '>', field('value', $._expression)),
       // lib/scanner.lpp: hash<Name>{ starts a typed hash of hashdecl Name (HASHDECL_IDENTIFIER_OPENCURLY), not the
       // comparison chain hash < Name > {...}; the '<' is the one of complex_type, which hash<Name> declarations use
-      prec.dynamic(1, seq('hash', '<', field('type', $.type), '>', field('value', $.hash_literal))),
+      prec.dynamic(1, seq('hash', choice('<', alias($._generic_open, '<')), field('type', $.type), '>', field('value', $.hash_literal))),
     ),
 
     // Multi-argument operators: push list, value; unshift list, value; splice list, offset, ...
@@ -1248,15 +1317,20 @@ module.exports = grammar({
       $.argument_list,
     )),
 
-    // extract var, offset, length — returns extracted portion, modifies var
-    extract_expression: $ => prec.right(seq(
+    // extract var, offset[, length[, replacement]] — returns extracted portion, modifies var
+    extract_expression: $ => seq(
       'extract',
       field('list', $._expression),
       optional(seq(',', field('offset', $._expression),
-        optional(seq(',', field('length', $._expression))))),
-    )),
+        optional(seq(',', field('length', $._expression),
+          optional(prec.dynamic(1, seq(',', field('replacement', $._expression)))))))),
+    ),
 
-    parenthesized_expression: $ => seq('(', $._expression, ')'),
+    parenthesized_expression: $ => choice(
+      seq('(', $._expression, ')'),
+      // Uninitialized typed variable declaration in parentheses: exists (int y), while (!(int i))
+      prec.dynamic(-2, seq('(', field('type', $.type), field('name', $.identifier), ')')),
+    ),
 
     closure_expression: $ => seq(
       optional(alias($._closure_modifiers, $.modifiers)),
@@ -1369,7 +1443,7 @@ module.exports = grammar({
       optional(prec.dynamic(-2, ',')),
     )),
 
-    implicit_argument: $ => /\$\d+/,
+    implicit_argument: $ => choice(/\$\d+/, '$$'),
 
     // $# — last element index (e.g., list[$#])
     // Needs to be a single token so the # isn't consumed as a comment start
@@ -1383,7 +1457,7 @@ module.exports = grammar({
     )),
 
     context_reference: $ => choice(
-      seq('%', $.identifier),
+      seq('%', $.identifier, optional(seq(token.immediate(':'), $.identifier))),
       '%%',  // current row reference in context/summarize
     ),
 
@@ -1419,15 +1493,20 @@ module.exports = grammar({
       /[0-9]+(\.[0-9]+)?n/,
       /[0-9]+[eE][+-]?[0-9]+n/,
       /[0-9]+\.[0-9]+[eE][+-]?[0-9]+n/,
+      /@[Nn][Aa][Nn]@n/,
+      /@[Ii][Nn][Ff]@n/,
     )),
 
-    // Relative date literals: 30s, 5m, 1h, 500ms, 100us, P1DT2H3M
+    // Relative date literals: 30s, 5m, 1h, 500ms, 100us, P1DT2H3M, P2M3DT10H14u
     relative_date: $ => token(prec(1, choice(
       // Integer/float with time suffix
       seq(/[0-9]+(\.[0-9]+)?/, choice('ms', 'us', 's', 'm', 'h', 'D', 'M', 'Y')),
-      // ISO 8601 duration: P[nY][nM][nD][T[nH][nM][nS]]
-      // Requires at least one digit to avoid matching identifiers like PS_ABORTED
-      /PT?[0-9][0-9YMWDTHS.]*/,
+      // ISO 8601 duration (lib/scanner.lpp: RDATE, RDATETIME, RTIME, and calendar/clock forms)
+      // Every form requires a unit letter or separator so identifiers like P1 or P23 are not matched.
+      /P(-?[0-9]+(\.[0-9]+)?[YMWDHSu])+(T(-?[0-9]+(\.[0-9]+)?[YMWDHSu])*)?/,
+      /PT(-?[0-9]+(\.[0-9]+)?[YMWDHSu])+/,
+      /P[0-9]{4}-[0-9]{2}-[0-9]{2}(T[0-9]{2}:[0-9]{2}(:[0-9]{2}(\.[0-9]{1,6})?)?)?/,
+      /PT?[0-9]{2}:[0-9]{2}(:[0-9]{2}(\.[0-9]{1,6})?)?/,
     ))),
 
     boolean: $ => choice('True', 'False'),
@@ -1438,7 +1517,7 @@ module.exports = grammar({
     date: $ => token(seq(
       /[0-9]{4}-[0-9]{2}-[0-9]{2}/,
       optional(seq(
-        /[T ]/,
+        /[T -]/,
         /[0-9]{2}:[0-9]{2}(:[0-9]{2}(\.[0-9]+)?)?/,
       )),
       // Timezone applies to both date-only and date+time forms
@@ -1449,10 +1528,10 @@ module.exports = grammar({
       )),
     )),
 
-    // Standalone time literal: HH:MM:SS with optional fractional seconds and timezone
-    // e.g., 10:20:30, 10:20:30Z, 10:20:30.123+01:00
+    // Standalone time literal: HH:MM or HH:MM:SS with optional fractional seconds and timezone
+    // e.g., 12:45, 10:20:30, 10:20:30Z, 10:20:30.123+01:00
     time: $ => token(seq(
-      /[0-9]{1,2}:[0-9]{2}:[0-9]{2}/,
+      /[0-9]{1,2}:[0-9]{2}(:[0-9]{2})?/,
       optional(/\.[0-9]+/),
       optional(choice(
         /[+-][0-9]{2}(:?[0-9]{2})?/,
@@ -1461,9 +1540,7 @@ module.exports = grammar({
     )),
 
     // IEEE 754 special float constants
-    special_float: $ => token(choice('@inf@', '@nan@')),
-
-    binary: $ => token(/<[0-9a-fA-F]*>/),
+    special_float: $ => token(choice(/@[Ii][Nn][Ff]@/, /@[Nn][Aa][Nn]@/) ),
 
     char_literal: $ => token(seq(
       'c',
@@ -1491,7 +1568,7 @@ module.exports = grammar({
         token.immediate(/\\[^'\\]/),  // \ + non-quote, non-backslash: literal
         token.immediate(/\\/),        // lone \ (before closing '): literal
       )),
-      "'",
+      token.immediate("'"),
     ),
 
     double_quoted_string: $ => seq(
@@ -1502,13 +1579,14 @@ module.exports = grammar({
         token.immediate(prec(1, /[^"\\$]+/)),
         token.immediate(prec(1, '$')),  // bare $ not followed by identifier/{/(
       )),
-      '"',
+      token.immediate('"'),
     ),
 
     // Escape sequences for double-quoted strings (full set)
     escape_sequence: $ => token.immediate(seq(
       '\\',
       choice(
+        /x\{[0-9a-fA-F]{1,6}\}/,
         /x[0-9a-fA-F]{1,2}/,
         /u\{[0-9a-fA-F]{1,6}\}/,
         /u[0-9a-fA-F]{4}/,
@@ -1608,6 +1686,7 @@ module.exports = grammar({
 
     // lib/scanner.lpp reads line breaks in slash-delimited expressions as part of the expression
     regex_literal: $ => choice(token(prec(-1, seq(
+      optional('m'),
       '/',
       /([^\/\\]|\\.)*/,
       '/',
@@ -1697,7 +1776,7 @@ module.exports = grammar({
       // hash<type> or hash<key_type, value_type>
       seq(
         'hash',
-        '<',
+        choice('<', alias($._generic_open, '<')),
         $.type,
         optional(seq(',', $.type)),
         '>',
@@ -1705,35 +1784,35 @@ module.exports = grammar({
       // list<type>, softlist<type>, enum<type>, reference<type>
       seq(
         choice('list', 'softlist', 'enum', 'reference'),
-        '<',
+        choice('<', alias($._generic_open, '<')),
         $.type,
         '>',
       ),
       // object<ClassType>
       seq(
         'object',
-        '<',
+        choice('<', alias($._generic_open, '<')),
         $.type,
         '>',
       ),
       // date<absolute> or date<relative>
       seq(
         'date',
-        '<',
+        choice('<', alias($._generic_open, '<')),
         choice('absolute', 'relative'),
         '>',
       ),
       // union<type1, type2, ...>
       seq(
         'union',
-        '<',
+        choice('<', alias($._generic_open, '<')),
         commaSep1($.type),
         '>',
       ),
       // code<return_type(param_types...)> or code<return_type()>
       seq(
         'code',
-        '<',
+        choice('<', alias($._generic_open, '<')),
         $.type,  // return type
         '(',
         optional($.code_param_types),
@@ -1745,12 +1824,13 @@ module.exports = grammar({
     // the '<' follows the name without whitespace, as lib/scanner.lpp reads {WORD}{TYPE_ARGS}: `a < b > (c)` is a
     // comparison chain, and the immediate '<' is the only '<' that can start the type arguments, so the lexer has no
     // choice between it and the comparison operator in a state that allows both (qore#6024)
+    // Generic type arguments: Box<int>, Result<>, Map<string, list<int>>
     generic_type: $ => seq(
       field('base', choice($.identifier, $.scoped_identifier)),
       choice(
-        seq(token.immediate('<'), commaSep1($.type), '>'),
+        seq(alias($._generic_open, '<'), commaSep1($.type), '>'),
         // lib/scanner.lpp: TYPE_ARGS may be empty, which uses the defaults of all type parameters
-        seq(token.immediate('<'), '>'),
+        seq(alias($._generic_open, '<'), '>'),
         token.immediate('<>'),
       ),
     ),
@@ -1822,6 +1902,9 @@ module.exports = grammar({
     // lib/scanner.lpp matches a variable reference as one VAR_REF token: \${WORD}
     variable_name: $ => seq('$', token.immediate(/[a-zA-Z_][a-zA-Z0-9_]*/)),
 
+    // lib/scanner.lpp matches an old-style member reference as SELF_REF: \$\.{WORD}
+    member_variable: $ => token(seq('$.', /[a-zA-Z_][a-zA-Z0-9_]*/)),
+
     // lib/scanner.lpp matches a scoped name as one SCOPED_REF token:
     // ({WORD}::)+{WORD} or (::{WORD})+. A separator after a name is therefore
     // immediate, while a leading separator may follow whitespace, so `A ::b`
@@ -1864,14 +1947,20 @@ function variableDeclarator($, name) {
   return choice(
     seq(
       field('name', $.variable_name),
-      optional(seq(choice('=', '+=', ':=', '@='), field('value', $._expression))),
+      optional(choice(
+        seq(choice('=', '+=', ':=', '@='), field('value', $._expression)),
+        $.argument_list,
+      )),
     ),
     // Object construction: identifier(args) or just identifier
     // Also: hash member init: hash sd.type = 'event'
     seq(
       field('name', name),
       optional(choice(
-        seq(choice('=', '+=', ':=', '@='), field('value', $._expression)),
+        seq(choice('=', '+=', ':=', '@='), field('value', choice(
+          $._expression,
+          prec.dynamic(-2, seq(alias($._type_keyword, $.simple_type), $.identifier)),
+        ))),
         $.argument_list,  // Constructor arguments
         // Hash member init via dot notation: hash sd.member = value
         // Also supports dynamic member: hash rv.(expr) = value
@@ -1882,7 +1971,7 @@ function variableDeclarator($, name) {
             seq('.', choice($.identifier, $.string, seq('(', $._expression, ')'))),
             seq('{', $._expression, '}'),
             seq('[', $._expression, ']'),
-          )), '=',
+          )), choice('=', '+=', ':=', '@='),
           field('value', $._expression)),
       )),
     ),

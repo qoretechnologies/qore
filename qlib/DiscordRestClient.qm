@@ -76,8 +76,6 @@ module DiscordRestClient {
     @code{.py}
 #!/usr/bin/env qore
 
-%modern
-
 %requires DiscordRestClient
 %requires ConnectionProvider
 

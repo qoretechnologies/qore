@@ -150,7 +150,7 @@ public class UnstructuredPlatformSchema {
                 UnstructuredPlatformSchema::getSchemaIntern(),
                 UnstructuredPlatformManifest::Manifest,
                 UnstructuredPlatformManifest::ReferenceData,
-                NOTHING, NOTHING, RestSchemaActions::RestSchemaActionSet::LazyResponseTypes);
+                NOTHING, NOTHING, RestSchemaActions::RestSchemaActionSet::LazyTypes);
         }
         return action_set;
     }
@@ -166,7 +166,13 @@ public class UnstructuredPlatformSchema {
             string path = UnstructuredPlatformSchema::getSchemaPath();
             on_error rethrow $1.err, sprintf("%s (while loading the vendored Unstructured Platform API "
                 "schema %y)", $1.desc, path);
-            schema = OpenApi3::OpenApi3Loader::fromFile(path);
+            # The 3.1 schema describes octet streams using contentMediaType. Mark them as binary
+            # for the OpenApi3 file codec and repeat the field name exactly as the Platform expects.
+            hash<auto> spec = parse_json(ReadOnlyFile::readTextFile(path));
+            spec.components.schemas.Body_run_workflow.properties.input_files.anyOf[0].items.format = "binary";
+            spec.paths{"/api/v1/workflows/{workflow_id}/run"}.post.requestBody.content{"multipart/form-data"}.encoding
+                = {"input_files": {"x-qore-repeat-file-name": True}};
+            schema = OpenApi3::OpenApi3Loader::fromString(make_json(spec), True);
         }
         return schema;
     }

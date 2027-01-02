@@ -1204,8 +1204,8 @@
           "message": "開始日フィルター"
         },
         "app.VW5ib3VuY2U.action.Y3JlYXRlLWxlYWQtZGVsZXRpb24tcmVxdWVzdA.option.ZnJvbQ.desc": {
-          "source": "Delete leads created on or after this date",
-          "message": "この日付以降に作成されたリードを削除"
+          "source": "Delete leads created on or after this date. Requires `to`",
+          "message": "この日付以降に作成されたリードを削除します。`to` が必要です"
         },
         "app.VW5ib3VuY2U.action.Y3JlYXRlLWxlYWQtZGVsZXRpb24tcmVxdWVzdA.option.dG8.display_name": {
           "source": "To",
@@ -1216,8 +1216,8 @@
           "message": "終了日フィルター"
         },
         "app.VW5ib3VuY2U.action.Y3JlYXRlLWxlYWQtZGVsZXRpb24tcmVxdWVzdA.option.dG8.desc": {
-          "source": "Delete leads created on or before this date",
-          "message": "この日付以前に作成されたリードを削除"
+          "source": "Delete leads created on or before this date. Requires `from`",
+          "message": "この日付以前に作成されたリードを削除します。`from` が必要です"
         },
         "app.VW5ib3VuY2U.action.Z2V0LXVzZXI.display_name": {
           "source": "Get user",

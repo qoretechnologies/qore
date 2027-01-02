@@ -237,6 +237,36 @@ string sub lent_conn(AbstractConnection conn, string child, hash<auto> req) {
         assertEq("ok", req(fdp, "copy", {"source": "tree", "target": "tree-links"}));
         assertEq("inside", ReadOnlyFile::readTextFile(root + "/tree-links/a.txt"));
         assertFalse(exists_or_link(root + "/tree-links/link"));
+        # a link to a directory under the root is copied as a link, or as the directory if links are followed
+        assertEq("ok", req(fdp, "copy", {"source": "dir-in", "target": "dir-link"}));
+        assertEq(readlink(root + "/dir-in"), readlink(root + "/dir-link"));
+        assertEq("ok", req(fdp, "copy", {"source": "dir-in", "target": "dir-copy", "follow_symlinks": True}));
+        assertFalse(is_link(root + "/dir-copy"));
+        assertTrue(is_dir(root + "/dir-copy"));
+        # a relative link that would lead out of the root from its new place is refused, or followed
+        mkdir(root + "/deep");
+        mkdir(root + "/deep/er");
+        symlink("../../dir-copy", root + "/deep/er/up");
+        assertEq("FILESYSTEM-ACCESS-DENIED", req(fdp, "copy", {"source": "deep/er", "target": "moved-up"}));
+        # the directory made before the refusal stays
+        assertTrue(is_dir(root + "/moved-up"));
+        assertFalse(exists_or_link(root + "/moved-up/up"));
+        # a file at the target stays if the link that would replace it is refused, and nothing else is left
+        {
+            File f();
+            f.open2(root + "/keep", O_CREAT | O_TRUNC | O_WRONLY);
+            f.write("kept");
+        }
+        Dir root_dir();
+        root_dir.chdir(root);
+        list<string> before = sort(root_dir.list());
+        assertEq("FILESYSTEM-ACCESS-DENIED",
+            req(fdp, "copy", {"source": "deep/er/up", "target": "keep", "overwrite": True}));
+        assertEq("kept", ReadOnlyFile::readTextFile(root + "/keep"));
+        assertEq(before, sort(root_dir.list()));
+        assertEq("ok", req(fdp, "copy", {"source": "deep/er", "target": "moved-up2", "follow_symlinks": True}));
+        assertFalse(is_link(root + "/moved-up2/up"));
+        assertTrue(is_dir(root + "/moved-up2/up"));
         # following them, the file outside is not read: the link is left out too
         assertEq("ok", req(fdp, "copy", {"source": "tree", "target": "tree-copy", "follow_symlinks": True}));
         assertEq("inside", ReadOnlyFile::readTextFile(root + "/tree-copy/a.txt"));

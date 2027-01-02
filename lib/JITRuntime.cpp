@@ -38,6 +38,7 @@
 #include "qore/intern/QoreHandlerRun.h"
 #include "qore/intern/QorePseudoMethods.h"
 #include "qore/intern/JITRuntime.h"
+#include "qore/intern/QoreSandboxMemory.h"
 #include "qore/intern/QoreStatementTemps.h"
 #include "qore/intern/QoreIRPointerSlot.h"
 #include "qore/intern/QoreValueEncoding.h"
@@ -15747,6 +15748,10 @@ extern "C" DLLEXPORT uint64_t qore_rt_list_int_sprintf_join(
             reserve_size += separator_count * separator->size();
         }
     }
+    // see join_intern()
+    if (xsink && qore_sb_check_large_alloc(reserve_ok ? reserve_size : SIZE_MAX, xsink, "join()")) {
+        return toBits(QoreValue());
+    }
     if (reserve_ok) {
         result->reserve(reserve_size);
     }
@@ -26158,6 +26163,9 @@ static QoreValue executeLVListRangeSliceRemoveImpl(LValueHelper& lvh, qore_type_
                 qore_throw_bad_alloc();
             }
             pad = extra_diff + 1;
+        }
+        if (qore_sb_check_large_alloc(qore_sb_mul(pad, sizeof(QoreValue)), xsink, "list range")) {
+            return QoreValue();
         }
         // reserve the actual result storage before mutating the list and reverse in place (qore#9538)
         ReferenceHolder<QoreListNode> nl(

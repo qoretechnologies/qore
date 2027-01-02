@@ -135,7 +135,19 @@ class qore_binary_node_private {
 public:
     //! ensures that the buffer of \a b can hold \a new_len bytes; 0 if OK, -1 if out of memory (the node unchanged)
     DLLLOCAL static int reserve(BinaryNode& b, size_t new_len);
+
+    //! charges the buffer to the memory limit of the current thread's call, if it is not charged yet (qore#10368)
+    DLLLOCAL static void adoptSandboxCharge(const BinaryNode& b, QoreSandboxCharge* charge) {
+        if (b.ptr) {
+            // a buffer that is charged keeps its charge, which is its capacity already
+            qore_sb_binary_resize(&b, 0, b.capacity(), charge);
+        }
+    }
 };
+
+void qore_sb_adopt_binary(const BinaryNode& b, QoreSandboxCharge* charge) {
+    qore_binary_node_private::adoptSandboxCharge(b, charge);
+}
 
 int qore_binary_node_private::reserve(BinaryNode& b, size_t new_len) {
     size_t old_cap = b.capacity();

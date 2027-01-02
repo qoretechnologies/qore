@@ -33,7 +33,7 @@
 qclass Krb5Principal [arg=QoreKrb5Principal* principal; ns=Qore::Krb5; flags=final,noQoreValues];
 
 //! Parses a Kerberos principal string
-/** @param principal_string a principal such as \c "HTTP/qorus.example.com@EXAMPLE.COM"
+/** @param principal_string a principal such as \c "HTTP/web.example.com@EXAMPLE.COM"
     @throw KRB5-PRINCIPAL-ERROR if the principal cannot be parsed
 */
 Krb5Principal::constructor(string principal_string) {

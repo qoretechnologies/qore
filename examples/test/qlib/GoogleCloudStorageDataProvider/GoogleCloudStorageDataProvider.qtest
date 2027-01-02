@@ -157,6 +157,17 @@ class FakeGcsRestClientIo inherits GoogleCloudStorageRestClient::GoogleCloudStor
     }
 }
 
+#! A provider that gives the token of its requests itself
+class OwnTokenProvider inherits GoogleCloudStorageDataProvider::GoogleCloudStorageDataProvider {
+    constructor(FakeGcsRestClientIo rest, hash<GoogleCloudStorageDataProvider::GcsAuthContext> auth)
+        : GoogleCloudStorageDataProvider(rest, auth) {
+    }
+
+    request(hash<auto> hdr) {
+        doGcsRequest("GET", "/own", NOTHING, NOTHING, hdr);
+    }
+}
+
 public class GoogleCloudStorageDataProviderTest inherits QUnit::Test {
     public {
         const MyOpts = Opts + {
@@ -536,6 +547,16 @@ public class GoogleCloudStorageDataProviderTest inherits QUnit::Test {
         rest2.push_response({"body": {}});
         prov2.getChildProvider("get-bucket").doRequest({"bucket": TestBucket});
         assertEq("billing-project", rest2.last().headers."x-goog-user-project");
+
+        # a provider that gives its own token has the quota project too, and its own headers have precedence
+        OwnTokenProvider own(rest2, getAuth({"access_token": NOTHING, "quota_project_id": "billing-project"}));
+        own.request({"Authorization": "Bearer own"});
+        assertEq({"Authorization": "Bearer own", "x-goog-user-project": "billing-project"}, rest2.last().headers);
+        own.request({"Authorization": "Bearer own", "x-goog-user-project": "other"});
+        assertEq({"Authorization": "Bearer own", "x-goog-user-project": "other"}, rest2.last().headers);
+        OwnTokenProvider plain(rest2, getAuth({"access_token": NOTHING}));
+        plain.request({"Authorization": "Bearer own"});
+        assertEq({"Authorization": "Bearer own"}, rest2.last().headers, "no quota project is configured");
     }
 
     bucketNormalizationTest() {

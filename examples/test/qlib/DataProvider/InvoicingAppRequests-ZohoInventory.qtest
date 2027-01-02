@@ -29,6 +29,6 @@
 
 #! runs the cases of ZohoInventory
 class InvoicingAppRequestsTest inherits InvoicingAppRequestsBase {
-    constructor() : InvoicingAppRequestsBase("ZohoInventory") {
+    constructor() : InvoicingAppRequestsBase("ZohoInventory", new FsUtil::TmpDir("zoho-")) {
     }
 }

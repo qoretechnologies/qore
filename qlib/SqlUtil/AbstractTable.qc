@@ -468,7 +468,10 @@ public class AbstractTable inherits AbstractSqlUtilBase {
         #! default upsert option keys
         /** The following keys can be set for this option:
             - \c commit_block: the number of changes made before an automatic commit is made for upsert methods that
-              perform commits
+              perform commits; a commit ends the results of all statements of the same datasource, so an iterator
+              given to the method must not read from it, and upsertFromSelectCommit() holds all rows of a source table
+              with the same datasource in memory: select only the columns to be written, or give the source table a
+              datasource of its own, not the same one or a wrapper of it, to read the rows one by one
             - \c delete_others: if this option is @ref True "True", then the primary key values of the input data
               are kept as the input data is iterated; afterwards, every row of the table is read, and the rows whose
               primary key values are not those of an input row are deleted, so an empty input deletes every row.  The
@@ -510,7 +513,9 @@ public class AbstractTable inherits AbstractSqlUtilBase {
         #! default insert option keys
         /** In addition to any @ref SqlDataCallbackOptions, the following keys can be set for this option:
             - \c info_callback: see @ref insert_info_callback
-            - \c commit_block: the number of changes made before an automatic commit is made for insert methods that perform commits
+            - \c commit_block: the number of changes made before an automatic commit is made for insert methods that perform commits;
+              a commit ends the results of all statements of the same datasource, so an iterator given to the method
+              must not read from it
         */
         const InsertFromIteratorOptions = SqlDataCallbackOptions + {
             "info_callback": "code",
@@ -7424,6 +7429,13 @@ hash h = table.upsertFromIterator(i, AbstractTable::UpsertUpdateFirst);
         #! the operator that a list given for a column in the set clause of an update is described with
         const ListAssignmentOp = "=";
 
+        #! Maps each binary comparison operator to its SQL spelling
+        /** @since %SqlUtil 3.46
+        */
+        const ComparisonSql = {
+            OP_LT: "<", OP_LE: "<=", OP_GT: ">", OP_GE: ">=", OP_EQ: "=", OP_NE: "!=",
+        };
+
         #! the operators whose argument is a list of single values
         const SeveralValueOps = {
             OP_BETWEEN: True,
@@ -7717,6 +7729,10 @@ hash<auto> h = table.upsertFromSelectCommit(table2, ("where": ("account_type": "
         on_success { ds.commit(); t.commit(); }
         on_error { ds.rollback(); t.rollback(); }
 
+        # a commit ends the result of every statement of its connection
+        if (opt.commit_block && t.getTable().ds == ds) {
+            return upsertFromIteratorIntern(t.selectRows(sh).iterator(), upsert_strategy, opt);
+        }
         return upsertFromIteratorIntern(t.getStatement(sh), upsert_strategy, opt);
     }
 
@@ -10134,6 +10150,51 @@ string sql = table.getSelectSql(sh, \args);
         return has_count ? (text, position, count) : (text, position);
     }
 
+    #! Returns whether a comparison result can be an operand of another comparison
+    /** @return @ref True by default. Drivers whose SQL dialect forbids such operands override this method
+        to return @ref False so the renderer rejects the expression before binding either operand.
+
+        @since %SqlUtil 3.46
+    */
+    private bool supportsNestedComparisonsImpl() {
+        return True;
+    }
+
+    private:internal static bool isComparisonArg(auto arg) {
+        if (!(arg instanceof hash<DataProviderExpression>) || !arg.exp
+                || AbstractDataProvider::isEncodingInvalid(arg.exp)) {
+            return False;
+        }
+        return exists ComparisonSql{OperatorAliasMap{arg.exp} ?? arg.exp};
+    }
+
+    #! Renders a binary comparison, checking both operands before binding either one
+    /** @throw EXPRESSION-ERROR the database cannot compare a comparison result
+        @since %SqlUtil 3.46
+    */
+    string getComparisonExpression(reference<hash<QueryInfo>> info, int role, string op, list<auto> args) {
+        bool left = isComparisonArg(args[0]);
+        bool right = isComparisonArg(args[1]);
+        if ((left || right) && !supportsNestedComparisonsImpl()) {
+            throw "EXPRESSION-ERROR", sprintf("%s does not support a nested comparison as a comparison operand",
+                self.className());
+        }
+        if (op == OP_EQ || op == OP_NE) {
+            bool null0 = (args[0] === NULL || !exists args[0]);
+            bool null1 = (args[1] === NULL || !exists args[1]);
+            if (null0 && null1) {
+                return op == OP_EQ ? "1 = 1" : "1 = 0";
+            }
+            if (null0 || null1) {
+                string value = getExpressionArg(\info, role, args[null0 ? 1 : 0], AbstractDataProviderTypeMap."any");
+                return (left || right ? "(" + value + ")" : value) + (op == OP_EQ ? " is null" : " is not null");
+            }
+        }
+        string a = getExpressionArg(\info, role, args[0], AbstractDataProviderTypeMap."any");
+        string b = getExpressionArg(\info, role, args[1], AbstractDataProviderTypeMap."any");
+        return sprintf("%s %s %s", left ? "(" + a + ")" : a, ComparisonSql{op}, right ? "(" + b + ")" : b);
+    }
+
     string getExpressionArg(reference<hash<QueryInfo>> info, int role, auto arg,
             AbstractDataProviderType expected_type) {
         if (arg instanceof hash<DataProviderFieldReference>) {
@@ -11330,7 +11391,10 @@ hash<SqlResultInfo> info = table.delWithInfo({"name": name});
     }
 
     #! Parses a DPQL search expression string for this table
-    /** @param dpql the DPQL search expression to parse; field references must match table columns
+    /** A comparison used as an operand of another comparison is parenthesized on PostgreSQL, MySQL, SQLite and
+        Firebird and raises \c EXPRESSION-ERROR on Oracle and SQL Server.
+
+        @param dpql the DPQL search expression to parse; field references must match table columns
 
         @return the parsed expression
 

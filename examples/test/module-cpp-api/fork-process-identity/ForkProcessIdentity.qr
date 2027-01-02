@@ -1,0 +1,158 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+# Run by fork-process-identity.qtest: ForkProcessIdentity.qr <lease|callbacks|lazy|krb5>
+#
+# Must be the first process of a PID namespace.  Creates a child process that has the process ID of this process, and
+# prints "child <exit status of the child>, parent <0|1>": the child ends with 0, or with the number of the check that
+# failed, and the parent prints 1 if its own state is unchanged.
+
+%no-child-restrictions
+
+%requires cppapiuser
+
+%exec-class ForkProcessIdentity
+
+class ForkProcessIdentity {
+    private {
+        #! the code governed by the sandbox manager
+        const Source = "
+string sub check_connect(string host, int port) {
+    try {
+        SandboxManager::checkNetworkConnect(host, port);
+        return \"allowed\";
+    } catch (hash<ExceptionInfo> ex) {
+        return ex.err;
+    }
+}
+";
+
+        #! no connection is made, the checks only
+        const Address = "127.0.0.1";
+        const Port = 8443;
+
+        const Denied = "NETWORK-ACCESS-DENIED";
+
+        #! the most that the child waits for a value that it must build itself
+        const BuildTimeout = 30s;
+    }
+
+    constructor() {
+        switch (ARGV[0]) {
+            case "lease": lease(); break;
+            case "callbacks": callbacks(); break;
+            case "lazy": lazy(); break;
+            case "krb5": krb5(); break;
+            default: throw "USAGE-ERROR", sprintf("unknown case %y", ARGV[0]);
+        }
+    }
+
+    #! a child does not honor a network lease that its parent granted
+    private lease() {
+        SandboxManager sm();
+        sm.setNetworkDefaultPolicy(True);
+        sm.blockLocalhost();
+        Program p(PO_NEW_STYLE | PO_NO_CHILD_PO_RESTRICTIONS);
+        p.parse(Source, "governed");
+        p.setSandboxManager(sm);
+        SandboxNetworkLease lease = sm.leaseNetworkFixture(<SandboxNetworkFixture>{
+            "address": Address,
+            "port": Port,
+            "proto": QSEC_NET_TCP,
+        }, 1h);
+        string before = p.callFunction("check_connect", Address, Port);
+        int child = cpp_api_fork_same_pid(int sub () {
+            if (lease.isActive()) {
+                return 1;
+            }
+            return p.callFunction("check_connect", Address, Port) == Denied ? 0 : 2;
+        });
+        report(child, before == "allowed" && lease.isActive()
+            && p.callFunction("check_connect", Address, Port) == "allowed");
+    }
+
+    #! a child runs its own process-end callbacks only; they append their lines to the file PE_FILE
+    private callbacks() {
+%ifdef HAVE_LIBRARY_DEBUGGING
+        dbg_register_process_end_probe(ENV.PE_FILE, "parent", 0);
+        int child = cpp_api_fork_same_pid(int sub () {
+            if (dbg_register_process_end_probe(ENV.PE_FILE, "child", 0) <= 0) {
+                return 1;
+            }
+            exit(0);
+        });
+        report(child, True);
+%else
+        throw "USAGE-ERROR", "this case needs a library with debugging support";
+%endif
+    }
+
+    #! a child builds a value that a thread of its parent was building at the fork()
+    private lazy() {
+        Counter started(1);
+        Counter hold(1);
+        Queue result();
+        LazySharedValue value(string sub () {
+            if (get_fork_generation()) {
+                return "child";
+            }
+            started.dec();
+            hold.waitForZero();
+            return "parent";
+        });
+        background sub () {
+            result.push(value.get());
+        }();
+        started.waitForZero();
+        int child = cpp_api_fork_same_pid(int sub () {
+            return value.get(BuildTimeout) == "child" ? 0 : 1;
+        });
+        hold.dec();
+        report(child, result.get() == "parent");
+    }
+
+    #! the krb5 module gives the replay cache of a sandbox without an isolation domain a name of its own in the child
+    /** The name has the ID of the Program, which is the same in both processes, and a token of the process.  TMPDIR is
+        an empty directory.
+    */
+    private krb5() {
+        Program p(PO_NEW_STYLE);
+        p.loadModule("krb5");
+        p.parse("
+nothing sub acquire() {
+    Qore::Krb5::Krb5Context ctx();
+    Qore::Krb5::Krb5Keytab kt = ctx.openKeytab(\"MEMORY:fork-process-identity\");
+    if (!kt.hasContent()) {
+        kt.addEntry(new Qore::Krb5::Krb5Principal(\"HTTP/a.example.com@EXAMPLE.COM\"),
+            \"00112233445566778899aabbccddeeff00112233445566778899aabbccddeeff\",
+            Qore::Krb5::ENCTYPE_AES256_CTS_HMAC_SHA1_96, 1);
+    }
+    Qore::Krb5::GssCredential::fromKeytab(kt);
+}
+", "krb5");
+        SandboxManager sm();
+        p.setSandboxManager(sm);
+        p.callFunction("acquire");
+        list<string> before = replayCaches();
+        int child = cpp_api_fork_same_pid(int sub () {
+            p.callFunction("acquire");
+            list<string> after = replayCaches();
+            return after.size() == 2 && after.contains(before[0]) ? 0 : 1;
+        });
+        # the name in the parent is the same as before
+        p.callFunction("acquire");
+        report(child, before.size() == 1 && replayCaches().size() == 2);
+    }
+
+    #! the names of the replay caches that the krb5 module has made for sandboxes without an isolation domain
+    private static list<string> replayCaches() {
+        Dir d();
+        d.chdir(sprintf("%s/qore-krb5-rcache-%d", getenv("TMPDIR"), geteuid()));
+        return d.listFiles("^qore-sandbox-p.*-krb5-rcache$") ?? ();
+    }
+
+    private static report(int child, bool parent) {
+        printf("child %d, parent %d\n", child, parent);
+    }
+}

@@ -1,0 +1,276 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+# The headers of a message are checked together, as one object, with the headers schema of the message
+
+%modern
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+
+%requires QUnit
+%requires AsyncApi
+
+%exec-class AsyncApiMessageHeadersTest
+
+class AsyncApiMessageHeadersTest inherits QUnit::Test {
+    public {
+        const Err = "SCHEMA-VALIDATION-ERROR";
+
+        const Headers = {
+            "type": "object",
+            "properties": {
+                "X-Request-ID": {"type": "string", "minLength": 3},
+                "X-Count": {"type": "integer", "maximum": 10},
+                "X-Ratio": {"type": "number"},
+                "X-Last": {"type": "boolean"},
+                "X-Sizes": {"type": "array", "items": {"type": "integer"}},
+                "X-Sent": {"type": "string", "format": "date-time"},
+            },
+            "required": ("X-Request-ID",),
+        };
+    }
+
+    constructor() : Test("AsyncApiMessageHeaders", "1.0", \ARGV) {
+        addTestCase("the headers are one object", \objectTest());
+        addTestCase("the names of headers", \nameTest());
+        addTestCase("the protocol decides if names depend on case", \protocolTest());
+        addTestCase("the schemas true and false for the headers", \booleanTest());
+        addTestCase("values given as text", \textTest());
+        addTestCase("text for the format binary", \binaryTest());
+        addTestCase("values that are sent", \outgoingTest());
+        addTestCase("parts and references", \compositionTest());
+        addTestCase("no headers and other schemas", \otherTest());
+        set_return_value(main());
+    }
+
+    objectTest() {
+        AsyncApi3Schema s = schema(Headers);
+        check(s, {"X-Request-ID": "abc"});
+        check(s, {"X-Request-ID": "abc", "X-Count": 5, "X-Other": "any"});
+        refuse(s, {"X-Count": 5}, "X-Request-ID");
+        refuse(s, {"X-Request-ID": "ab"}, "X-Request-ID");
+        refuse(s, {"X-Request-ID": "abc", "X-Count": 11}, "X-Count");
+        refuse(s, {"X-Request-ID": "abc", "X-Count": "many"}, "X-Count");
+        s = schema(Headers + {"additionalProperties": False});
+        check(s, {"X-Request-ID": "abc"});
+        refuse(s, {"X-Request-ID": "abc", "X-Other": "any"}, "X-Other");
+    }
+
+    nameTest() {
+        AsyncApi3Schema s = schema(Headers + {"additionalProperties": False});
+        check(s, {"x-request-id": "abc", "x-count": 5});
+        # the error names the header as the schema does
+        refuse(s, {"x-request-id": "ab"}, "X-Request-ID");
+        refuse(s, {"x-request-id": "abc", "x-count": 11}, "X-Count");
+        # the exact name comes first; the other one is another header
+        refuse(s, {"x-count": 5, "X-Count": 6, "x-request-id": "abc"}, "x-count");
+        refuse(schema(Headers), {"x-count": 5, "X-Count": 11, "x-request-id": "abc"}, "X-Count");
+        # only one of two other spellings is the header of the schema
+        check(schema(Headers), {"X-Request-ID": "abc", "x-count": "5", "X-COUNT": "many"});
+        # a name that is only required, and a schema with two names that differ by case only
+        s = schema({"type": "object", "required": ("X-Trace",)});
+        check(s, {"x-trace": "1"});
+        refuse(s, {"x-other": "1"}, "X-Trace");
+        s = schema({"type": "object", "properties": {"a": {"type": "integer"}, "A": {"type": "boolean"}}});
+        check(s, {"a": "1", "A": "true"});
+        refuse(s, {"a": "true"}, "\"a\"");
+        refuse(s, {"A": "x"}, "\"A\"");
+    }
+
+    protocolTest() {
+        hash<auto> given = {"x-request-id": "abc"};
+        foreach string protocol in ("ws", "wss", "http", "https", "unknown") {
+            check(schema(Headers, protocol), given, protocol);
+        }
+        foreach string protocol in ("kafka", "kafka-secure", "amqp", "nats", "mqtt", "KAFKA") {
+            refuse(schema(Headers, protocol), given, "X-Request-ID", protocol);
+            check(schema(Headers, protocol), {"X-Request-ID": "abc"}, protocol);
+        }
+        # the bindings of the message come first
+        check(schema(Headers, "kafka", {"http": {}}), given);
+        refuse(schema(Headers, "ws", {"kafka": {}}), given, "X-Request-ID");
+        check(schema(Headers, "ws", {"kafka": {}, "ws": {}}), given);
+        # empty bindings name no protocol
+        refuse(schema(Headers, "kafka", {}), given, "X-Request-ID");
+        check(schema(Headers, "ws", {}), given);
+    }
+
+    booleanTest() {
+        check(schema(True), {"x-any": "1"});
+        check(schema(True), {});
+        refuse(schema(False), {"x-any": "1"});
+        # a caller without headers
+        check(schema(False), {});
+    }
+
+    textTest() {
+        AsyncApi3Schema s = schema(Headers);
+        hash<auto> h = {"X-Request-ID": "abc"};
+        check(s, h + {"X-Count": "5", "X-Ratio": "1.5", "X-Last": "true", "X-Sizes": "1,2",
+            "X-Sent": "2026-12-30T10:00:00Z"});
+        refuse(s, h + {"X-Count": "11"}, "X-Count");
+        refuse(s, h + {"X-Count": "5 "}, "X-Count");
+        refuse(s, h + {"X-Count": ""}, "X-Count");
+        refuse(s, h + {"X-Ratio": "x"}, "X-Ratio");
+        refuse(s, h + {"X-Last": "maybe"}, "X-Last");
+        refuse(s, h + {"X-Sizes": "1,x"}, "X-Sizes");
+        # digits are the text of a string
+        check(s, {"X-Request-ID": "123"});
+        # the limits are those of the text that is given, not of the text of the date or of the data
+        s = schema({"type": "object", "properties": {
+            "X-Min": {"type": "string", "format": "date-time", "minLength": 15},
+            "X-Max": {"type": "string", "format": "date-time", "maxLength": 20},
+            "X-Data": {"type": "string", "format": "byte", "maxLength": 4},
+            "X-List": {"type": "array", "items": {"type": "string", "format": "byte", "maxLength": 4}},
+        }});
+        check(s, {"X-Min": "2026-12-30T10:00:00Z", "X-Max": "2026-12-30T10:00:00Z", "X-Data": "YWJj",
+            "X-List": "YWJj,ZGVm"});
+        refuse(s, {"X-Min": "2026-12-30"}, "X-Min");
+        refuse(s, {"X-Max": "2026-12-30T10:00:00.000Z"}, "X-Max");
+        refuse(s, {"X-Data": "YWJjYWJj"}, "X-Data");
+        refuse(s, {"X-Data": "a!!"}, "X-Data");
+        refuse(s, {"X-List": "YWJj,YWJjYWJj"}, "X-List");
+    }
+
+    #! The text stays a text for a "not" and for the alternatives, as in a payload
+    binaryTest() {
+        hash<auto> text = {"type": "string", "format": "binary"};
+        hash<auto> not_a = {"not": {"const": "a"}};
+        AsyncApi3Schema s = schema({"type": "object", "properties": {
+            "X-Plain": text,
+            "X-Not": text + not_a,
+            "X-One": text + not_a + {"oneOf": ({"type": "string"}, {"type": "integer"})},
+            "X-Any": text + not_a + {"anyOf": ({"type": "array"}, {"type": "string"})},
+            "X-List": {"type": "array", "items": text + not_a},
+            "X-Short": text + {"anyOf": ({"type": "string", "maxLength": 1},)},
+        }});
+        foreach string name in ("X-Plain", "X-Not", "X-One", "X-Any", "X-Short") {
+            check(s, {name: "b"}, name);
+        }
+        check(s, {"X-Plain": "a", "X-List": "b,c"});
+        foreach hash<auto> headers in ({"X-Not": "a"}, {"X-One": "a"}, {"X-Any": "a"}, {"X-List": "b,a"},
+            {"X-Short": "ab"}) {
+            string name = headers.firstKey();
+            refuse(s, headers, name);
+            # and as a header that is sent
+            assertThrows(Err, name, sub () {
+                auto msg = {};
+                hash<auto> h = headers;
+                s.validateOutgoingMessage("events", \msg, \h);
+            }, NOTHING, name);
+        }
+        # a header that is sent as text stays as it is
+        auto msg = {};
+        hash<auto> h = {"X-Not": "b", "X-List": "b,c"};
+        s.validateOutgoingMessage("events", \msg, \h);
+        assertEq({"X-Not": "b", "X-List": "b,c"}, h);
+    }
+
+    outgoingTest() {
+        AsyncApi3Schema s = schema(Headers);
+        auto msg = {};
+        hash<auto> h = {"x-request-id": "abc", "X-Count": "5", "x-sent": 2026-12-30T10:00:00Z, "X-Last": True,
+            "other": 1};
+        s.validateOutgoingMessage("events", \msg, \h);
+        # the names and the text given are kept; a date is sent as its text
+        assertEq({"x-request-id": "abc", "X-Count": "5", "x-sent": "2026-12-30T10:00:00+00:00", "X-Last": True,
+            "other": 1}, h);
+        h = {"x-count": 5};
+        assertThrows(Err, "X-Request-ID", sub () { s.validateOutgoingMessage("events", \msg, \h); });
+    }
+
+    compositionTest() {
+        AsyncApi3Schema s = schema({"allOf": (
+            {"type": "object", "properties": {"X-A": {"type": "integer"}}, "required": ("X-A",)},
+            {"$ref": "#/components/schemas/Common"},
+        )});
+        check(s, {"x-a": "1", "x-b": "true"});
+        refuse(s, {"x-a": "1"}, "X-B");
+        refuse(s, {"x-a": "1", "x-b": "x"}, "X-B");
+        s = schema({"$ref": "#/components/schemas/Alias"});
+        check(s, {"x-b": "true"});
+        refuse(s, {"x-a": "1"}, "X-B");
+        # each alternative wants another type of the header: its text cannot be converted
+        s = schema({"oneOf": (
+            {"type": "object", "properties": {"X-A": {"type": "integer"}}, "required": ("X-A",)},
+            {"type": "object", "properties": {"X-A": {"type": "boolean"}}, "required": ("X-A",)},
+        )});
+        check(s, {"x-a": 1});
+        check(s, {"x-a": True});
+        refuse(s, {"x-a": "x"});
+        # the text fits the second alternative, and could not be converted for the first one
+        s = schema({"oneOf": (
+            {"type": "object", "properties": {"X-A": {"type": "integer"}}, "required": ("X-A",)},
+            {"type": "object", "properties": {"X-A": {"type": "string"}}, "required": ("X-A",)},
+        )});
+        check(s, {"x-a": "abc"});
+        # the same with two formats of one type: the text is not base64
+        s = schema({"anyOf": (
+            {"type": "object", "properties": {"X-A": {"type": "string", "format": "byte"}}, "required": ("X-A",)},
+            {"type": "object", "properties": {"X-A": {"type": "string"}}, "required": ("X-A",)},
+        )});
+        check(s, {"x-a": "abc"});
+        s = schema({"anyOf": (
+            {"type": "object", "properties": {"X-A": {"type": "integer"}}, "required": ("X-A",)},
+            {"type": "object", "properties": {"X-B": {"type": "boolean"}}, "required": ("X-B",)},
+        )});
+        check(s, {"x-a": "1"});
+        check(s, {"x-b": "true"});
+        refuse(s, {"x-a": "x"});
+        # a schema without a type that names headers
+        s = schema({"properties": {"X-A": {"type": "integer"}}, "required": ("X-A",)});
+        check(s, {"x-a": "1"});
+        refuse(s, {"x-b": "1"}, "X-A");
+    }
+
+    otherTest() {
+        # a caller without headers, as the WebSocket classes
+        check(schema(Headers), {});
+        # a type that the specification does not allow is the type of each value
+        AsyncApi3Schema s = schema({"type": "integer"});
+        check(s, {"a": 1, "b": 2});
+        refuse(s, {"a": 1, "b": True});
+        check(schema(NOTHING), {"a": 1});
+    }
+
+    private static check(AsyncApi3Schema s, hash<auto> headers, *string label) {
+        auto msg = {};
+        hash<auto> h = headers;
+        s.validateIncomingMessage("events", \msg, h);
+        s.validateOutgoingMessage("events", \msg, \h);
+    }
+
+    private refuse(AsyncApi3Schema s, hash<auto> headers, string text = "", *string label) {
+        auto msg = {};
+        assertThrows(Err, text, sub () { s.validateIncomingMessage("events", \msg, headers); }, NOTHING,
+            label ?? sprintf("%y", headers));
+    }
+
+    private static AsyncApi3Schema schema(auto headers, *string protocol, *hash<auto> bindings) {
+        hash<auto!> message = {"payload": {"type": "object"}};
+        if (exists headers) {
+            message.headers = headers;
+        }
+        if (exists bindings) {
+            message.bindings = bindings;
+        }
+        hash<auto!> doc = {
+            "asyncapi": "3.0.0",
+            "info": {"title": "headers", "version": "1.0.0"},
+            "channels": {"events": {"address": "/events", "messages": {"event": message}}},
+            "operations": {
+                "sendEvent": {"action": "send", "channel": {"$ref": "#/channels/events"}},
+                "receiveEvent": {"action": "receive", "channel": {"$ref": "#/channels/events"}},
+            },
+            "components": {"schemas": {
+                "Common": {"type": "object", "properties": {"X-B": {"type": "boolean"}}, "required": ("X-B",)},
+                "Alias": {"$ref": "#/components/schemas/Common"},
+            }},
+        };
+        if (protocol) {
+            doc.servers = {"main": {"host": "example.com", "protocol": protocol}};
+        }
+        return new AsyncApi3Schema("", doc);
+    }
+}

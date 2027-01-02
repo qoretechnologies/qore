@@ -1,0 +1,188 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+# Exceptions of destructors that run when a statement releases its temporaries, caught in the statement's own try block:
+# run by the AST interpreter and compiled with qcc by ReleaseOwnedTempDestructorException.qtest (qore#10084)
+
+class Bomb {
+    public {
+        string tag;
+    }
+
+    constructor(string t = "d1") {
+        tag = t;
+    }
+
+    destructor() {
+        throw "BOOM", tag;
+    }
+}
+
+class ThrowingIter inherits AbstractIterator {
+    private {
+        int i = 0;
+        string prefix;
+    }
+
+    constructor(string p = "d") {
+        prefix = p;
+    }
+
+    destructor() {
+        throw "ITER", "end";
+    }
+
+    bool next() {
+        if (i < 3) {
+            ++i;
+            return True;
+        }
+        i = 0;
+        return False;
+    }
+
+    auto getValue() {
+        return new Bomb(prefix + i);
+    }
+
+    bool valid() {
+        return i > 0;
+    }
+}
+
+Bomb sub mk() {
+    return new Bomb();
+}
+
+#! the exception and those chained to it
+string sub exc(hash<ExceptionInfo> ex) {
+    string rv = ex.err + ":" + ex.desc;
+    while (ex.next) {
+        ex = ex.next;
+        rv += "+" + ex.err + ":" + ex.desc;
+    }
+    return rv;
+}
+
+string sub try_map() {
+    try {
+        if ((map 1, (mk(), 2))) {
+            return "no";
+        }
+    } catch (hash<ExceptionInfo> ex) {
+        return exc(ex);
+    }
+    return "none";
+}
+
+string sub try_fold() {
+    try {
+        auto v = (foldl $1 + $2, (map 1, (mk(), 2)));
+        return sprintf("no %y", v);
+    } catch (hash<ExceptionInfo> ex) {
+        return exc(ex);
+    }
+}
+
+string sub try_boolean() {
+    try {
+        bool v = boolean(map 1, (mk(), 2));
+        return sprintf("no %y", v);
+    } catch (hash<ExceptionInfo> ex) {
+        return exc(ex);
+    }
+}
+
+string sub try_foreach() {
+    try {
+        foreach auto x in ((mk(), 2)) {
+            if (x) {
+                break;
+            }
+        }
+    } catch (hash<ExceptionInfo> ex) {
+        return exc(ex);
+    }
+    return "none";
+}
+
+string sub try_take() {
+    try {
+        auto v = take 1, (2, mk(), 3);
+        return sprintf("no %d", v.size());
+    } catch (hash<ExceptionInfo> ex) {
+        return exc(ex);
+    }
+}
+
+string sub try_local() {
+    try {
+        auto l = (mk(), 2);
+        int n = (map 1, remove l).size();
+        return sprintf("no %d", n);
+    } catch (hash<ExceptionInfo> ex) {
+        return exc(ex);
+    }
+}
+
+string sub try_iterator() {
+    try {
+        auto v = any ($1.typeCode() == NT_OBJECT), new ThrowingIter();
+        return sprintf("no %y", v);
+    } catch (hash<ExceptionInfo> ex) {
+        return exc(ex);
+    }
+}
+
+string sub try_pipeline() {
+    try {
+        auto v = take 1, (select (map new Bomb("s" + $1.tag), new ThrowingIter("e")), $1.tag == "se1");
+        return sprintf("no %d", v.size());
+    } catch (hash<ExceptionInfo> ex) {
+        return exc(ex);
+    }
+}
+
+#! the destructor runs while another exception is active, and is chained to it
+string sub try_active() {
+    try {
+        foreach auto x in ((mk(), 2)) {
+            throw "OUTER", "body";
+        }
+    } catch (hash<ExceptionInfo> ex) {
+        return exc(ex);
+    }
+    return "none";
+}
+
+string sub try_handlers() {
+    string trace = "";
+    try {
+        on_exit {
+            trace += "X;";
+        }
+        on_error {
+            trace += "E;";
+        }
+        if ((map 1, (mk(), 2))) {
+            trace += "no;";
+        }
+    } catch (hash<ExceptionInfo> ex) {
+        trace += exc(ex);
+    }
+    return trace;
+}
+
+for (int i = 0; i < 3; ++i) {
+    printf("map %s\n", try_map());
+    printf("fold %s\n", try_fold());
+    printf("boolean %s\n", try_boolean());
+    printf("foreach %s\n", try_foreach());
+    printf("take %s\n", try_take());
+    printf("local %s\n", try_local());
+    printf("iterator %s\n", try_iterator());
+    printf("pipeline %s\n", try_pipeline());
+    printf("active %s\n", try_active());
+    printf("handlers %s\n", try_handlers());
+}

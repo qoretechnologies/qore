@@ -115,7 +115,7 @@ public class AbstractDbRecordIterator inherits AbstractDataProviderRecordIterato
     }
 
     #! Returns a single record if the iterator is valid
-    /** @throw INVALID-ITERATOR the iterator is not pointing at a valid element
+    /** @throw INVALID-ITERATOR the search has ended or a bulk iterator has taken over the statement
     */
     hash<auto> getValue() {
         if (!stmt) {

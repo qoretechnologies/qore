@@ -57,7 +57,7 @@
     For detailed information on %Qore character encoding handling, please see @ref character_encoding .\n\n
     It is legal to specify a string literal with newline characters like the following:\n
     @code{.py}
-str = "this string is
+string str = "this string is
 on more than 1 line";
     @endcode \n
     See @ref string_escape_chars "string escape characters" for a description of escape characters in double-quoted strings.\n\n
@@ -122,7 +122,6 @@ on more than 1 line";
     @par String slicing:
     As an alternative way of acquiring substrings, strings can be "sliced" by dereferencing them using the @ref list_element_operator "[] operator" with a range or a list, as in the following examples:\n
     @code{.py}
-%modern
 string str = "hello";
 
 # Retrieves one character as a char value
@@ -171,9 +170,9 @@ string 3: "olleh"
     <i>interior</i> empty field, but by default they drop the empty field that a subject ending with
     the separator produces:\n
     @code{.py}
-split("/", "a//b");    # ("a", "", "b")  -- the interior empty field is kept
-split("/", "a/b/");    # ("a", "b")      -- the trailing empty field is dropped
-split("/", "");        # ()              -- no fields at all
+printf("%y\n", split("/", "a//b"));  # ["a", "", "b"]  -- the interior empty field is kept
+printf("%y\n", split("/", "a/b/"));  # ["a", "b"]      -- the trailing empty field is dropped
+printf("%y\n", split("/", ""));  # []  -- no fields at all
     @endcode \n
     That default is convenient for line- and record-oriented text, where a trailing separator is a
     terminator rather than the start of another field.  It is wrong whenever the fields carry
@@ -181,9 +180,10 @@ split("/", "");        # ()              -- no fields at all
     same list and a subsequent @ref Qore::join() "join()" therefore cannot reproduce the original.\n\n
     Pass \c keep_trailing_empty as @ref True to keep it, which makes the split exactly reversible:\n
     @code{.py}
-split("/", "a/b/", False, True);       # ("a", "b", "")
-split("/", "", False, True);           # ("")
-join("/", split("/", str, False, True)) == str;   # True for any str
+printf("%y\n", split("/", "a/b/", False, True));  # ["a", "b", ""]
+printf("%y\n", split("/", "", False, True));  # [""]
+string str = "a//b/";
+printf("%y\n", join("/", split("/", str, False, True)) == str);  # True for any str
     @endcode \n
     The parameter defaults to @ref False on every overload, so existing code is unaffected.  Note
     that the lazy counterpart @ref <string>::splitString() "<string>::splitString()" has always
@@ -519,17 +519,17 @@ YYYY-MM-DD[-HH:mm:SS[.n*]][Z|[+-]HH[:mm[:SS]]]@endverbatim
     or, for just the time, without a date component (note that in this case the date component will be set to Jan 1, 1970, in order for time arithmetic to function properly and will also be tagged with the local time zone):
     - <tt>20:05:10.458342</tt>
 
-    Some further examples (note that the date/time values without a time zone specification here are tagged with the local time zone):
+    The following examples use Europe/Prague as the local time zone for values without an explicit zone.
 
     @code{.sh}
 prompt% qore -X '2005-03-29-18:12:25'
-2005-03-29 18:12:25 Tue +02:00 (CEST)
+2005-03-29 18:12:25.000000 Tue +02:00 (CEST)
 prompt% qore -X '0512-01-01T01:49:59.002213Z'
-0512-01-01 01:49:59.002213 Fri Z (UTC)
+0512-01-01 01:49:59.002213 Fri +00:00 (UTC)
 prompt% qore -X '2005-03-29'
-2005-03-29 00:00:00 Tue +02:00 (CEST)
+2005-03-29 00:00:00.000000 Tue +02:00 (CEST)
 prompt% qore -X '18:35:26+08:00'
-1970-01-01 18:35:26 Thu +08:00 (+08)
+1970-01-01 18:35:26.000000 Thu +08:00
     @endcode
 
     The year of a date literal has exactly four digits and no sign (\c 0000 - \c 9999); a longer or signed year can
@@ -722,7 +722,6 @@ b += <abde77>;
     @par Binary slicing:
     Binary objects can be "sliced" by dereferencing them using the @ref list_element_operator "[] operator" with a range or a list, as in the following examples:\n
     @code{.py}
-%modern
 binary bin = <beadface>;
 
 # Creates a binary slice with the first two bytes of the original binary object

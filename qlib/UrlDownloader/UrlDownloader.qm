@@ -95,6 +95,9 @@ module UrlDownloader {
     of the options that it is given instead of raises \c DOWNLOAD-ERROR.  The client certificate and key are read
     when the downloader is created.
 
+    The file locations in the options are used as they are given: a reference to an environment variable in one, such
+    as in \c "$HOME/ca.pem", is not replaced but taken as plain text.
+
     Code restricted from the @ref Qore::DOM_FILESYSTEM "FILESYSTEM" functional domain that creates a downloader with
     a file location (\c ca_file, \c ca_path, \c ssl_ca_file, \c ssl_ca_path, \c client_cert, \c client_key,
     \c ssl_cert_path or \c ssl_key_path) is refused with \c PERMISSION-DENIED when the downloader is created, before

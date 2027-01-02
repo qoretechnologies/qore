@@ -1399,10 +1399,6 @@
           "source": "Update an existing QR code",
           "message": "기존 QR 코드 업데이트"
         },
-        "app.Qml0bHk.action.dXBkYXRlLXFyLWNvZGU.desc": {
-          "source": "Update the title, destination, appearance, or archive status of a QR code",
-          "message": "QR 코드의 제목, 대상, 모양 또는 보관 상태 업데이트"
-        },
         "app.Qml0bHk.action.dXBkYXRlLXFyLWNvZGU.option.cXJjb2RlX2lk.display_name": {
           "source": "QR code ID",
           "message": "QR 코드 ID"
@@ -1442,14 +1438,6 @@
         "app.Qml0bHk.action.dXBkYXRlLXFyLWNvZGU.option.ZGVzdGluYXRpb24.display_name": {
           "source": "Destination",
           "message": "대상"
-        },
-        "app.Qml0bHk.action.dXBkYXRlLXFyLWNvZGU.option.ZGVzdGluYXRpb24.short_desc": {
-          "source": "New target URL or bitlink",
-          "message": "새 대상 URL 또는 Bitlink"
-        },
-        "app.Qml0bHk.action.dXBkYXRlLXFyLWNvZGU.option.ZGVzdGluYXRpb24.desc": {
-          "source": "The new destination for the QR code. Provide either `long_url` or `bitlink_id`",
-          "message": "QR 코드의 새 대상입니다. `long_url` 또는 `bitlink_id` 중 하나를 입력하세요"
         },
         "app.Qml0bHk.action.dXBkYXRlLXFyLWNvZGU.option.ZGVzdGluYXRpb24.field.Yml0bGlua19pZA.display_name": {
           "source": "Bitlink ID",
@@ -1686,6 +1674,26 @@
         "app.Qml0bHk.action.Yml0bGluay1jbGljaw.option.Z3JvdXBfZ3VpZA.desc": {
           "source": "The group GUID to watch for bitlink click events. If not provided, uses the default group",
           "message": "bitlink 클릭을 감시할 그룹의 GUID입니다. 지정하지 않으면 기본 그룹을 사용합니다"
+        },
+        "app.Qml0bHk.action.bGlzdC1xci1jb2Rlcw.option.bGltaXQ.display_name": {
+          "source": "Limit",
+          "message": "제한"
+        },
+        "app.Qml0bHk.action.bGlzdC1xci1jb2Rlcw.option.bGltaXQ.short_desc": {
+          "source": "Maximum results",
+          "message": "최대 결과 수"
+        },
+        "app.Qml0bHk.action.dXBkYXRlLXFyLWNvZGU.desc": {
+          "source": "Update the title, appearance, tags, expiration, or archive status of a QR code",
+          "message": "QR 코드의 제목, 모양, 태그, 만료일 또는 보관 상태를 업데이트합니다"
+        },
+        "app.Qml0bHk.action.dXBkYXRlLXFyLWNvZGU.option.ZGVzdGluYXRpb24.short_desc": {
+          "source": "Deprecated; ignored by Bitly QR code update",
+          "message": "사용 중단됨; Bitly QR 코드 업데이트에서 무시됩니다"
+        },
+        "app.Qml0bHk.action.dXBkYXRlLXFyLWNvZGU.option.ZGVzdGluYXRpb24.desc": {
+          "source": "Bitly's `PATCH /v4/qr-codes/{qrcode_id}` endpoint does not accept `destination`; this option has no effect and is not sent (retained for compatibility with saved actions)",
+          "message": "Bitly의 `PATCH /v4/qr-codes/{qrcode_id}` 엔드포인트는 `destination`을 허용하지 않습니다. 이 옵션은 효과가 없으며 전송되지 않습니다(저장된 작업과의 호환성을 위해 유지됨)"
         }
       }
     }

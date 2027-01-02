@@ -1,0 +1,405 @@
+{
+  "schema_version": 1,
+  "locales": {
+    "fr": {
+      "messages": {
+        "app.UmVkZGl0.display_name": {
+          "source": "Reddit",
+          "message": "Reddit"
+        },
+        "app.UmVkZGl0.short_desc": {
+          "source": "Read and publish Reddit discussions",
+          "message": "Lire et publier des discussions sur Reddit"
+        },
+        "app.UmVkZGl0.desc": {
+          "source": "Search [Reddit](https://www.reddit.com) communities and posts, read comments and inbox messages, list post flair, publish text posts and replies, or approve individual contributions.",
+          "message": "Rechercher des communautés et des publications sur [Reddit](https://www.reddit.com), lire les commentaires et les messages reçus, lister les flairs de publication, publier des textes et des réponses ou approuver des contributions individuelles."
+        },
+        "app.UmVkZGl0.action.bGlzdC1uZXctcG9zdHM.display_name": {
+          "source": "List new posts",
+          "message": "Lister les nouvelles publications"
+        },
+        "app.UmVkZGl0.action.bGlzdC1uZXctcG9zdHM.short_desc": {
+          "source": "List new posts",
+          "message": "Lister les nouvelles publications"
+        },
+        "app.UmVkZGl0.action.bGlzdC1uZXctcG9zdHM.desc": {
+          "source": "Get one page of the newest posts in a subreddit.",
+          "message": "Récupérer une page des publications les plus récentes d’un subreddit."
+        },
+        "app.UmVkZGl0.action.bGlzdC1uZXctcG9zdHM.option.c3VicmVkZGl0.display_name": {
+          "source": "Subreddit",
+          "message": "Subreddit"
+        },
+        "app.UmVkZGl0.action.bGlzdC1uZXctcG9zdHM.option.c3VicmVkZGl0.short_desc": {
+          "source": "Community name without r/",
+          "message": "Nom de la communauté sans r/"
+        },
+        "app.UmVkZGl0.action.bGlzdC1uZXctcG9zdHM.option.c3VicmVkZGl0.desc": {
+          "source": "Community name without r/",
+          "message": "Nom de la communauté sans r/"
+        },
+        "app.UmVkZGl0.action.bGlzdC1uZXctcG9zdHM.option.bGltaXQ.display_name": {
+          "source": "Limit",
+          "message": "Limite"
+        },
+        "app.UmVkZGl0.action.bGlzdC1uZXctcG9zdHM.option.bGltaXQ.short_desc": {
+          "source": "Maximum items to request, from 1 to 100",
+          "message": "Nombre maximal d’éléments à demander, de 1 à 100"
+        },
+        "app.UmVkZGl0.action.bGlzdC1uZXctcG9zdHM.option.bGltaXQ.desc": {
+          "source": "Maximum items to request, from 1 to 100",
+          "message": "Nombre maximal d’éléments à demander, de 1 à 100"
+        },
+        "app.UmVkZGl0.action.bGlzdC1uZXctcG9zdHM.option.YWZ0ZXI.display_name": {
+          "source": "After",
+          "message": "Après"
+        },
+        "app.UmVkZGl0.action.bGlzdC1uZXctcG9zdHM.option.YWZ0ZXI.short_desc": {
+          "source": "Cursor from the preceding page",
+          "message": "Curseur de la page précédente"
+        },
+        "app.UmVkZGl0.action.bGlzdC1uZXctcG9zdHM.option.YWZ0ZXI.desc": {
+          "source": "Cursor from the preceding page",
+          "message": "Curseur de la page précédente"
+        },
+        "app.UmVkZGl0.action.c2VhcmNoLXBvc3Rz.display_name": {
+          "source": "Search posts",
+          "message": "Rechercher des publications"
+        },
+        "app.UmVkZGl0.action.c2VhcmNoLXBvc3Rz.short_desc": {
+          "source": "Search posts",
+          "message": "Rechercher des publications"
+        },
+        "app.UmVkZGl0.action.c2VhcmNoLXBvc3Rz.desc": {
+          "source": "Search Reddit posts by query and return one page.",
+          "message": "Rechercher des publications Reddit à partir d’une requête et renvoyer une page de résultats."
+        },
+        "app.UmVkZGl0.action.c2VhcmNoLXBvc3Rz.option.cQ.display_name": {
+          "source": "Query",
+          "message": "Requête"
+        },
+        "app.UmVkZGl0.action.c2VhcmNoLXBvc3Rz.option.cQ.short_desc": {
+          "source": "Search terms",
+          "message": "Termes de recherche"
+        },
+        "app.UmVkZGl0.action.c2VhcmNoLXBvc3Rz.option.cQ.desc": {
+          "source": "Search terms",
+          "message": "Termes de recherche"
+        },
+        "app.UmVkZGl0.action.c2VhcmNoLXBvc3Rz.option.bGltaXQ.display_name": {
+          "source": "Limit",
+          "message": "Limite"
+        },
+        "app.UmVkZGl0.action.c2VhcmNoLXBvc3Rz.option.bGltaXQ.short_desc": {
+          "source": "Maximum items to request, from 1 to 100",
+          "message": "Nombre maximal d’éléments à demander, de 1 à 100"
+        },
+        "app.UmVkZGl0.action.c2VhcmNoLXBvc3Rz.option.bGltaXQ.desc": {
+          "source": "Maximum items to request, from 1 to 100",
+          "message": "Nombre maximal d’éléments à demander, de 1 à 100"
+        },
+        "app.UmVkZGl0.action.c2VhcmNoLXBvc3Rz.option.YWZ0ZXI.display_name": {
+          "source": "After",
+          "message": "Après"
+        },
+        "app.UmVkZGl0.action.c2VhcmNoLXBvc3Rz.option.YWZ0ZXI.short_desc": {
+          "source": "Cursor from the preceding page",
+          "message": "Curseur de la page précédente"
+        },
+        "app.UmVkZGl0.action.c2VhcmNoLXBvc3Rz.option.YWZ0ZXI.desc": {
+          "source": "Cursor from the preceding page",
+          "message": "Curseur de la page précédente"
+        },
+        "app.UmVkZGl0.action.Z2V0LXBvc3Q.display_name": {
+          "source": "Get a post",
+          "message": "Récupérer une publication"
+        },
+        "app.UmVkZGl0.action.Z2V0LXBvc3Q.short_desc": {
+          "source": "Get a post",
+          "message": "Récupérer une publication"
+        },
+        "app.UmVkZGl0.action.Z2V0LXBvc3Q.desc": {
+          "source": "Look up a post by fullname. Missing or deleted posts return found=false.",
+          "message": "Rechercher une publication par son nom complet (fullname). Si la publication est introuvable ou supprimée, la recherche renvoie found=false."
+        },
+        "app.UmVkZGl0.action.Z2V0LXBvc3Q.option.aWQ.display_name": {
+          "source": "Post fullname",
+          "message": "Nom complet de la publication"
+        },
+        "app.UmVkZGl0.action.Z2V0LXBvc3Q.option.aWQ.short_desc": {
+          "source": "One post fullname starting with t3_",
+          "message": "Nom complet d’une publication commençant par t3_"
+        },
+        "app.UmVkZGl0.action.Z2V0LXBvc3Q.option.aWQ.desc": {
+          "source": "One post fullname starting with t3_",
+          "message": "Nom complet d’une publication commençant par t3_"
+        },
+        "app.UmVkZGl0.action.c3VibWl0LXRleHQtcG9zdA.display_name": {
+          "source": "Submit a text post",
+          "message": "Publier un texte"
+        },
+        "app.UmVkZGl0.action.c3VibWl0LXRleHQtcG9zdA.short_desc": {
+          "source": "Submit a text post",
+          "message": "Publier un texte"
+        },
+        "app.UmVkZGl0.action.c3VibWl0LXRleHQtcG9zdA.desc": {
+          "source": "Each call publishes immediately in the named subreddit. Requires submit scope.",
+          "message": "Chaque appel publie immédiatement un texte dans le subreddit indiqué. L’autorisation submit est requise."
+        },
+        "app.UmVkZGl0.action.c3VibWl0LXRleHQtcG9zdA.option.c3VicmVkZGl0.display_name": {
+          "source": "Subreddit",
+          "message": "Subreddit"
+        },
+        "app.UmVkZGl0.action.c3VibWl0LXRleHQtcG9zdA.option.c3VicmVkZGl0.short_desc": {
+          "source": "Community name without r/",
+          "message": "Nom de la communauté sans r/"
+        },
+        "app.UmVkZGl0.action.c3VibWl0LXRleHQtcG9zdA.option.c3VicmVkZGl0.desc": {
+          "source": "Community name without r/",
+          "message": "Nom de la communauté sans r/"
+        },
+        "app.UmVkZGl0.action.c3VibWl0LXRleHQtcG9zdA.option.dGV4dA.display_name": {
+          "source": "Text",
+          "message": "Texte"
+        },
+        "app.UmVkZGl0.action.c3VibWl0LXRleHQtcG9zdA.option.dGV4dA.short_desc": {
+          "source": "Markdown body to publish",
+          "message": "Corps du texte à publier au format Markdown"
+        },
+        "app.UmVkZGl0.action.c3VibWl0LXRleHQtcG9zdA.option.dGV4dA.desc": {
+          "source": "Markdown body to publish",
+          "message": "Corps du texte à publier au format Markdown"
+        },
+        "app.UmVkZGl0.action.c3VibWl0LXRleHQtcG9zdA.option.dGl0bGU.display_name": {
+          "source": "Title",
+          "message": "Titre"
+        },
+        "app.UmVkZGl0.action.c3VibWl0LXRleHQtcG9zdA.option.dGl0bGU.short_desc": {
+          "source": "Post title",
+          "message": "Titre de la publication"
+        },
+        "app.UmVkZGl0.action.c3VibWl0LXRleHQtcG9zdA.option.dGl0bGU.desc": {
+          "source": "Post title",
+          "message": "Titre de la publication"
+        },
+        "app.UmVkZGl0.action.Z2V0LWNvbW1lbnQ.display_name": {
+          "source": "Get a comment",
+          "message": "Récupérer un commentaire"
+        },
+        "app.UmVkZGl0.action.Z2V0LWNvbW1lbnQ.short_desc": {
+          "source": "Get a comment",
+          "message": "Récupérer un commentaire"
+        },
+        "app.UmVkZGl0.action.Z2V0LWNvbW1lbnQ.desc": {
+          "source": "Look up a comment by fullname. Missing or deleted comments return found=false.",
+          "message": "Rechercher un commentaire par son nom complet (fullname). Si le commentaire est introuvable ou supprimé, la recherche renvoie found=false."
+        },
+        "app.UmVkZGl0.action.Z2V0LWNvbW1lbnQ.option.aWQ.display_name": {
+          "source": "Comment fullname",
+          "message": "Nom complet du commentaire"
+        },
+        "app.UmVkZGl0.action.Z2V0LWNvbW1lbnQ.option.aWQ.short_desc": {
+          "source": "One comment fullname starting with t1_",
+          "message": "Nom complet d’un commentaire commençant par t1_"
+        },
+        "app.UmVkZGl0.action.Z2V0LWNvbW1lbnQ.option.aWQ.desc": {
+          "source": "One comment fullname starting with t1_",
+          "message": "Nom complet d’un commentaire commençant par t1_"
+        },
+        "app.UmVkZGl0.action.cmVwbHk.display_name": {
+          "source": "Reply to a post or comment",
+          "message": "Répondre à une publication ou à un commentaire"
+        },
+        "app.UmVkZGl0.action.cmVwbHk.short_desc": {
+          "source": "Reply to a post or comment",
+          "message": "Répondre à une publication ou à un commentaire"
+        },
+        "app.UmVkZGl0.action.cmVwbHk.desc": {
+          "source": "Each call publishes a comment immediately under the named post or comment. Requires submit scope.",
+          "message": "Chaque appel publie immédiatement un commentaire sous la publication ou le commentaire indiqué. L’autorisation submit est requise."
+        },
+        "app.UmVkZGl0.action.cmVwbHk.option.aWQ.display_name": {
+          "source": "Fullname",
+          "message": "Nom complet"
+        },
+        "app.UmVkZGl0.action.cmVwbHk.option.aWQ.short_desc": {
+          "source": "One post (t3_) or comment (t1_) fullname",
+          "message": "Nom complet d’une publication (t3_) ou d’un commentaire (t1_)"
+        },
+        "app.UmVkZGl0.action.cmVwbHk.option.aWQ.desc": {
+          "source": "One post (t3_) or comment (t1_) fullname",
+          "message": "Nom complet d’une publication (t3_) ou d’un commentaire (t1_)"
+        },
+        "app.UmVkZGl0.action.cmVwbHk.option.dGV4dA.display_name": {
+          "source": "Text",
+          "message": "Texte"
+        },
+        "app.UmVkZGl0.action.cmVwbHk.option.dGV4dA.short_desc": {
+          "source": "Markdown body to publish",
+          "message": "Corps du texte à publier au format Markdown"
+        },
+        "app.UmVkZGl0.action.cmVwbHk.option.dGV4dA.desc": {
+          "source": "Markdown body to publish",
+          "message": "Corps du texte à publier au format Markdown"
+        },
+        "app.UmVkZGl0.action.Z2V0LXN1YnJlZGRpdA.display_name": {
+          "source": "Get a subreddit",
+          "message": "Récupérer un subreddit"
+        },
+        "app.UmVkZGl0.action.Z2V0LXN1YnJlZGRpdA.short_desc": {
+          "source": "Get a subreddit",
+          "message": "Récupérer un subreddit"
+        },
+        "app.UmVkZGl0.action.Z2V0LXN1YnJlZGRpdA.desc": {
+          "source": "Read community details by subreddit name.",
+          "message": "Lire les informations de la communauté à partir du nom du subreddit."
+        },
+        "app.UmVkZGl0.action.Z2V0LXN1YnJlZGRpdA.option.c3VicmVkZGl0.display_name": {
+          "source": "Subreddit",
+          "message": "Subreddit"
+        },
+        "app.UmVkZGl0.action.Z2V0LXN1YnJlZGRpdA.option.c3VicmVkZGl0.short_desc": {
+          "source": "Community name without r/",
+          "message": "Nom de la communauté sans r/"
+        },
+        "app.UmVkZGl0.action.Z2V0LXN1YnJlZGRpdA.option.c3VicmVkZGl0.desc": {
+          "source": "Community name without r/",
+          "message": "Nom de la communauté sans r/"
+        },
+        "app.UmVkZGl0.action.c2VhcmNoLXN1YnJlZGRpdHM.display_name": {
+          "source": "Search subreddits",
+          "message": "Rechercher des subreddits"
+        },
+        "app.UmVkZGl0.action.c2VhcmNoLXN1YnJlZGRpdHM.short_desc": {
+          "source": "Search subreddits",
+          "message": "Rechercher des subreddits"
+        },
+        "app.UmVkZGl0.action.c2VhcmNoLXN1YnJlZGRpdHM.desc": {
+          "source": "Find communities matching search terms.",
+          "message": "Trouver les communautés correspondant aux termes de recherche."
+        },
+        "app.UmVkZGl0.action.c2VhcmNoLXN1YnJlZGRpdHM.option.cQ.display_name": {
+          "source": "Query",
+          "message": "Requête"
+        },
+        "app.UmVkZGl0.action.c2VhcmNoLXN1YnJlZGRpdHM.option.cQ.short_desc": {
+          "source": "Search terms",
+          "message": "Termes de recherche"
+        },
+        "app.UmVkZGl0.action.c2VhcmNoLXN1YnJlZGRpdHM.option.cQ.desc": {
+          "source": "Search terms",
+          "message": "Termes de recherche"
+        },
+        "app.UmVkZGl0.action.c2VhcmNoLXN1YnJlZGRpdHM.option.bGltaXQ.display_name": {
+          "source": "Limit",
+          "message": "Limite"
+        },
+        "app.UmVkZGl0.action.c2VhcmNoLXN1YnJlZGRpdHM.option.bGltaXQ.short_desc": {
+          "source": "Maximum items to request, from 1 to 100",
+          "message": "Nombre maximal d’éléments à demander, de 1 à 100"
+        },
+        "app.UmVkZGl0.action.c2VhcmNoLXN1YnJlZGRpdHM.option.bGltaXQ.desc": {
+          "source": "Maximum items to request, from 1 to 100",
+          "message": "Nombre maximal d’éléments à demander, de 1 à 100"
+        },
+        "app.UmVkZGl0.action.c2VhcmNoLXN1YnJlZGRpdHM.option.YWZ0ZXI.display_name": {
+          "source": "After",
+          "message": "Après"
+        },
+        "app.UmVkZGl0.action.c2VhcmNoLXN1YnJlZGRpdHM.option.YWZ0ZXI.short_desc": {
+          "source": "Cursor from the preceding page",
+          "message": "Curseur de la page précédente"
+        },
+        "app.UmVkZGl0.action.c2VhcmNoLXN1YnJlZGRpdHM.option.YWZ0ZXI.desc": {
+          "source": "Cursor from the preceding page",
+          "message": "Curseur de la page précédente"
+        },
+        "app.UmVkZGl0.action.bGlzdC1pbmJveA.display_name": {
+          "source": "List inbox items",
+          "message": "Lister les éléments de la boîte de réception"
+        },
+        "app.UmVkZGl0.action.bGlzdC1pbmJveA.short_desc": {
+          "source": "List inbox items",
+          "message": "Lister les éléments de la boîte de réception"
+        },
+        "app.UmVkZGl0.action.bGlzdC1pbmJveA.desc": {
+          "source": "Read one inbox page with privatemessages scope.",
+          "message": "Lire une page de la boîte de réception avec l’autorisation privatemessages."
+        },
+        "app.UmVkZGl0.action.bGlzdC1pbmJveA.option.bGltaXQ.display_name": {
+          "source": "Limit",
+          "message": "Limite"
+        },
+        "app.UmVkZGl0.action.bGlzdC1pbmJveA.option.bGltaXQ.short_desc": {
+          "source": "Maximum items to request, from 1 to 100",
+          "message": "Nombre maximal d’éléments à demander, de 1 à 100"
+        },
+        "app.UmVkZGl0.action.bGlzdC1pbmJveA.option.bGltaXQ.desc": {
+          "source": "Maximum items to request, from 1 to 100",
+          "message": "Nombre maximal d’éléments à demander, de 1 à 100"
+        },
+        "app.UmVkZGl0.action.bGlzdC1pbmJveA.option.YWZ0ZXI.display_name": {
+          "source": "After",
+          "message": "Après"
+        },
+        "app.UmVkZGl0.action.bGlzdC1pbmJveA.option.YWZ0ZXI.short_desc": {
+          "source": "Cursor from the preceding page",
+          "message": "Curseur de la page précédente"
+        },
+        "app.UmVkZGl0.action.bGlzdC1pbmJveA.option.YWZ0ZXI.desc": {
+          "source": "Cursor from the preceding page",
+          "message": "Curseur de la page précédente"
+        },
+        "app.UmVkZGl0.action.bGlzdC1wb3N0LWZsYWly.display_name": {
+          "source": "List post flair templates",
+          "message": "Lister les modèles de flair de publication"
+        },
+        "app.UmVkZGl0.action.bGlzdC1wb3N0LWZsYWly.short_desc": {
+          "source": "List post flair templates",
+          "message": "Lister les modèles de flair de publication"
+        },
+        "app.UmVkZGl0.action.bGlzdC1wb3N0LWZsYWly.desc": {
+          "source": "List post flair available to the account in the named subreddit. Requires flair scope.",
+          "message": "Lister les flairs de publication disponibles pour le compte dans le subreddit indiqué. L’autorisation flair est requise."
+        },
+        "app.UmVkZGl0.action.bGlzdC1wb3N0LWZsYWly.option.c3VicmVkZGl0.display_name": {
+          "source": "Subreddit",
+          "message": "Subreddit"
+        },
+        "app.UmVkZGl0.action.bGlzdC1wb3N0LWZsYWly.option.c3VicmVkZGl0.short_desc": {
+          "source": "Community name without r/",
+          "message": "Nom de la communauté sans r/"
+        },
+        "app.UmVkZGl0.action.bGlzdC1wb3N0LWZsYWly.option.c3VicmVkZGl0.desc": {
+          "source": "Community name without r/",
+          "message": "Nom de la communauté sans r/"
+        },
+        "app.UmVkZGl0.action.YXBwcm92ZQ.display_name": {
+          "source": "Approve a post or comment",
+          "message": "Approuver une publication ou un commentaire"
+        },
+        "app.UmVkZGl0.action.YXBwcm92ZQ.short_desc": {
+          "source": "Approve a post or comment",
+          "message": "Approuver une publication ou un commentaire"
+        },
+        "app.UmVkZGl0.action.YXBwcm92ZQ.desc": {
+          "source": "Approve one contribution, clearing its reports and restoring it if removed. Requires modposts scope and moderator rights.",
+          "message": "Approuver une contribution, effacer ses signalements et la rétablir si elle a été retirée. L’autorisation modposts et les droits de modération sont requis."
+        },
+        "app.UmVkZGl0.action.YXBwcm92ZQ.option.aWQ.display_name": {
+          "source": "Fullname",
+          "message": "Nom complet"
+        },
+        "app.UmVkZGl0.action.YXBwcm92ZQ.option.aWQ.short_desc": {
+          "source": "One post (t3_) or comment (t1_) fullname",
+          "message": "Nom complet d’une publication (t3_) ou d’un commentaire (t1_)"
+        },
+        "app.UmVkZGl0.action.YXBwcm92ZQ.option.aWQ.desc": {
+          "source": "One post (t3_) or comment (t1_) fullname",
+          "message": "Nom complet d’une publication (t3_) ou d’un commentaire (t1_)"
+        }
+      }
+    }
+  }
+}

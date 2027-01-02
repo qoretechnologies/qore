@@ -29,6 +29,7 @@
 */
 
 #include <qore/Qore.h>
+#include "qore/intern/QoreSandboxMemory.h"
 #include "qore/intern/StreamPipe.h"
 
 //! This class is not intended to be instantiated directly, please see @ref StreamPipe
@@ -59,6 +60,16 @@ private PipeInputStream::constructor() {
 //! Reads bytes (up to a specified limit) from the input stream; returns \ref NOTHING if there are no more bytes in the stream
 /**
     @throw INPUT-STREAM-ERROR \a limit is not positive
+
+    @code{.py}
+    StreamPipe pipe(False);
+    PipeInputStream input = pipe.getInputStream();
+    PipeOutputStream output = pipe.getOutputStream();
+    output.write(<4142>);
+    output.close();
+    *binary chunk = input.read(2);  # <4142>
+    *binary end = input.read(2);    # NOTHING
+    @endcode
  */
 *binary PipeInputStream::read(int limit) [flags=NAMED_ARGS] {
     if (limit <= 0) {
@@ -66,6 +77,9 @@ private PipeInputStream::constructor() {
         return 0;
     }
     SimpleRefHolder<BinaryNode> result(new BinaryNode);
+    if (qore_sb_check_large_alloc(static_cast<size_t>(limit), xsink, "PipeInputStream::read()")) {
+        return QoreValue();
+    }
     if (result->preallocate(limit, xsink)) {
         return QoreValue();
     }
@@ -79,6 +93,14 @@ private PipeInputStream::constructor() {
 
 //! Peeks the next byte available from the input stream; returns -1 if no more data available
 /** @return the next byte available from the input stream or -1 if no more data is available
+
+    @code{.py}
+    StreamPipe pipe(False);
+    PipeInputStream input = pipe.getInputStream();
+    pipe.getOutputStream().write(<41>);
+    int next = input.peek();       # 65
+    *binary data = input.read(1);  # <41>, still in the pipe
+    @endcode
  */
 int PipeInputStream::peek() {
     return is->peek(xsink);
@@ -86,6 +108,24 @@ int PipeInputStream::peek() {
 
 //! Call when the background operation is finished to wakeup PipeOutputStream::close().
 /**
+
+    @code{.py}
+    StreamPipe pipe(True, 1000);
+    PipeInputStream input = pipe.getInputStream();
+    PipeOutputStream output = pipe.getOutputStream();
+    background sub() {
+        try {
+            while (input.read(64)) {
+                # Drain the remaining bytes.
+            }
+            input.finishClose();
+        } catch (hash ex) {
+            input.reportError(ex);
+        }
+    }();
+    output.write(<41>);
+    output.close();  # waits for the reader to call finishClose()
+    @endcode
  */
 nothing PipeInputStream::finishClose() {
     is->finishClose();
@@ -94,6 +134,18 @@ nothing PipeInputStream::finishClose() {
 //! Causes all operations on both pipe streams to wake up and throw an exception.
 /** Normally used from the background thread to report an error to the main thread.
     @param exception_info the exception, must contain strings 'err' and 'desc'; its other values are not kept
+
+    @code{.py}
+    StreamPipe pipe(False);
+    PipeInputStream input = pipe.getInputStream();
+    input.reportError({"err": "RECORD-ERROR", "desc": "Missing header"});
+    string error;
+    try {
+        pipe.getOutputStream().write(<41>);
+    } catch (hash ex) {
+        error = ex.err;  # "RECORD-ERROR"
+    }
+    @endcode
  */
 nothing PipeInputStream::reportError(hash exception_info) [flags=NAMED_ARGS] {
     is->reportError(exception_info);

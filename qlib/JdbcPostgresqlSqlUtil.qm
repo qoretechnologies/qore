@@ -69,6 +69,18 @@ module JdbcPostgresqlSqlUtil {
 
     @see @ref pgsqlsqlutilbaseintro for implementation information about this module
 
+    @par Example:
+    @code{.py}
+%requires JdbcPostgresqlSqlUtil
+
+# Parse-only example: supply an open JDBC PostgreSQL AbstractDatasource
+sub inspect_table(AbstractDatasource ds) {
+    JdbcPostgresqlSqlUtil::JdbcPgsqlTable table = JdbcPostgresqlSqlUtil::get_table(ds, "orders");
+    JdbcPostgresqlSqlUtil::JdbcPgsqlDatabase db = JdbcPostgresqlSqlUtil::get_database(ds);
+    printf("table: %s, tables: %d\n", table.getName(), db.listTables().size());
+}
+    @endcode
+
     @section jdbcpostgresqlsqlutil_relnotes Release Notes
 
     @subsection jdbcpostgresqlsqlutilv11 JdbcPostgresqlSqlUtil v1.1

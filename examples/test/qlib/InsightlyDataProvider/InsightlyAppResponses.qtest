@@ -1,0 +1,462 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# test-platform: macos - connections to a loopback test server
+
+/*  InsightlyAppResponses.qtest Copyright (C) 2026 Qore Technologies, s.r.o.
+
+    Permission is hereby granted, free of charge, to any person obtaining a
+    copy of this software and associated documentation files (the "Software"),
+    to deal in the Software without restriction, including without limitation
+    the rights to use, copy, modify, merge, publish, distribute, sublicense,
+    and/or sell copies of the Software, and to permit persons to whom the
+    Software is furnished to do so, subject to the following conditions:
+
+    The above copyright notice and this permission notice shall be included in
+    all copies or substantial portions of the Software.
+
+    THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+    IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+    FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+    AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+    LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING
+    FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
+    DEALINGS IN THE SOFTWARE.
+*/
+
+%modern
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+%requires HttpServer
+%requires Logger
+%requires json
+%requires DataProvider
+%requires RestClientIo
+%requires InsightlyRestClient
+%requires InsightlyDataProvider
+
+%exec-class InsightlyAppResponsesTest
+
+class MockInsightlyHandler inherits AbstractHttpRequestHandler {
+    public {
+        list<hash<auto>> requests = ();
+        hash<string, auto> routes = {};
+        *code custom_handler;
+    }
+
+    hash<HttpResponseInfo> handleRequest(hash<auto> cx, hash<auto> hdr, *data body) {
+        string raw = cx.raw_path ?? hdr.path;
+        string path = raw;
+        hash<string, string> query = {};
+        int qpos = index(raw, "?");
+        if (qpos >= 0) {
+            path = substr(raw, 0, qpos);
+            string qs = substr(raw, qpos + 1);
+            foreach string pair in (qs.split("&")) {
+                if (!pair.val()) {
+                    continue;
+                }
+                int eq = index(pair, "=");
+                if (eq >= 0) {
+                    query{decode_url(substr(pair, 0, eq))} = decode_url(substr(pair, eq + 1));
+                } else {
+                    query{decode_url(pair)} = "";
+                }
+            }
+        }
+
+        auto parsed_body;
+        if (body.val()) {
+            string bstr = body.typeCode() == NT_BINARY ? body.toString("utf-8") : string(body);
+            try {
+                parsed_body = parse_json(bstr);
+            } catch () {
+                parsed_body = bstr;
+            }
+        }
+
+        hash<auto> req_info = {
+            "method": hdr.method,
+            "path": path,
+            "raw_path": raw,
+            "query": query,
+            "body": parsed_body,
+            "headers": hdr,
+        };
+        push requests, req_info;
+
+        if (custom_handler) {
+            *hash<HttpResponseInfo> resp = custom_handler(req_info);
+            if (resp) {
+                return resp;
+            }
+        }
+
+        string key = hdr.method + " " + path;
+        if (routes.hasKey(key)) {
+            auto r = routes{key};
+            if (r.typeCode() == NT_HASH && r.hasKey("_code")) {
+                return <HttpResponseInfo>{
+                    "code": r._code,
+                    "hdr": r._hdr ?? {"Content-Type": "application/json"},
+                    "body": r._raw_body ?? (exists r._body ? make_json(r._body) : ""),
+                };
+            }
+            return <HttpResponseInfo>{
+                "code": 200,
+                "hdr": {"Content-Type": "application/json"},
+                "body": make_json(r),
+            };
+        }
+
+        return <HttpResponseInfo>{
+            "code": 404,
+            "hdr": {"Content-Type": "application/json"},
+            "body": make_json({"Message": "not found: " + key}),
+        };
+    }
+
+    reset() {
+        requests = ();
+        routes = {};
+        remove custom_handler;
+    }
+}
+
+public class InsightlyAppResponsesTest inherits QUnit::Test {
+    private {
+        HttpServer server;
+        MockInsightlyHandler handler;
+        string base_url;
+        InsightlyRestClient::InsightlyRestClientIo rest;
+        InsightlyDataProvider::InsightlyDataProvider root;
+    }
+
+    constructor() : Test("InsightlyAppResponses", "1.0") {
+        addTestCase("list, search, pagination, and single-record lookups", \listAndSearchTests());
+        addTestCase("create, update, and delete request forms", \crudRequestFormTests());
+        addTestCase("nested note creation and validation", \noteCreateTests());
+        addTestCase("reference data lookups", \referenceDataTests());
+        addTestCase("API error body enrichment", \errorEnrichmentTests());
+        set_return_value(main());
+    }
+
+    globalSetUp() {
+        Logger logger("test", LoggerLevel::getLevelError());
+        handler = new MockInsightlyHandler();
+        server = new HttpServer(<HttpServerOptionInfo>{
+            "logger": logger,
+            "debug": False,
+        });
+        server.setHandler("api", "", MimeTypeJson, handler);
+        server.setDefaultHandler("api", handler);
+        hash<auto> listener = server.addListener(<HttpListenerOptionInfo>{
+            "service": 0,
+            "node": "127.0.0.1",
+        });
+        base_url = sprintf("http://127.0.0.1:%d", listener.port);
+        rest = new InsightlyRestClient::InsightlyRestClientIo({
+            "url": base_url,
+            "apikey": "test-insightly-key",
+        });
+        root = new InsightlyDataProvider::InsightlyDataProvider(rest);
+    }
+
+    globalTearDown() {
+        if (server) {
+            server.stop();
+        }
+    }
+
+    listAndSearchTests() {
+        handler.reset();
+        AbstractDataProvider contacts = root.getChildProvider("contacts");
+
+        # 1. top <= 0 and fetchAllPages(limit <= 0) must short-circuit with 0 HTTP requests
+        foreach hash<auto> opts in (({"top": 0}, {"top": -1})) {
+            AbstractDataProviderRecordIterator it = contacts.searchRecords(NOTHING, opts);
+            assertFalse(it.next(), sprintf("empty iterator for %y", opts));
+        }
+        assertEq(0, handler.requests.size(), "zero HTTP requests for top <= 0");
+        assertEq((), root.fetchAllPages("Contacts", NOTHING, 0), "fetchAllPages limit 0 returns empty");
+        assertEq((), root.fetchAllPages("Contacts", NOTHING, -5), "fetchAllPages negative limit returns empty");
+        assertEq(0, handler.requests.size(), "zero HTTP requests for fetchAllPages limit <= 0");
+
+        # 2. Multi-page list preserves explicit brief=false & count_total=false
+        handler.custom_handler = *hash<HttpResponseInfo> sub (hash<auto> req) {
+            if (req.method == "GET" && req.path == "/v3.1/Contacts") {
+                int skip = (req.query.skip ?? "0").toInt();
+                list<hash<auto>> page = ();
+                if (skip == 0) {
+                    for (int i = 1; i <= 100; ++i) {
+                        push page, {"CONTACT_ID": i, "FIRST_NAME": "User" + i,
+                            "DATE_CREATED_UTC": "2026-07-01 08:30:00"};
+                    }
+                } else if (skip == 100) {
+                    push page, {"CONTACT_ID": 101, "FIRST_NAME": "TargetUser",
+                        "DATE_CREATED_UTC": "2026-07-01 09:00:00"};
+                }
+                return <HttpResponseInfo>{
+                    "code": 200,
+                    "hdr": {"Content-Type": "application/json"},
+                    "body": make_json(page),
+                };
+            }
+        };
+
+        list<hash<auto>> all_recs = map $1, contacts.searchRecords(NOTHING,
+            {"brief": False, "count_total": False});
+        assertEq(101, all_recs.size(), "all pages fetched across 2 pages");
+        assertEq("2026-07-01T08:30:00Z", all_recs[0].DATE_CREATED_UTC, "UTC date marked with Z");
+        assertEq(2, handler.requests.size(), "2 page requests made");
+        assertEq("false", handler.requests[0].query.brief, "brief=false forwarded on page 1");
+        assertEq("false", handler.requests[0].query.count_total, "count_total=false forwarded on page 1");
+        assertEq("false", handler.requests[1].query.brief, "brief=false forwarded on page 2");
+
+        # 3. Local where_cond fetches across pages so match on page 2 is found
+        handler.requests = ();
+        list<hash<auto>> filtered = map $1, contacts.searchRecords({"FIRST_NAME": "TargetUser"});
+        assertEq(1, filtered.size(), "local where_cond found match on page 2");
+        assertEq(101, filtered[0].CONTACT_ID);
+        assertEq(2, handler.requests.size(), "fetched page 2 for local where_cond");
+
+        # 4. fetchAllPages with explicit limit caps to 1 request with top=3
+        handler.requests = ();
+        list<hash<auto>> capped = root.fetchAllPages("Contacts", NOTHING, 3);
+        assertEq(3, capped.size(), "fetchAllPages limit capped results");
+        assertEq(1, handler.requests.size(), "single page request when limit < DefaultPageSize");
+        assertEq("3", handler.requests[0].query.top, "top=3 sent to API");
+
+        # 5. Explicit top/skip OData single-page request
+        handler.requests = ();
+        list<hash<auto>> paged = map $1, contacts.searchRecords(NOTHING,
+            {"skip": 100, "top": 10, "brief": True});
+        assertEq(1, paged.size(), "explicit skip/top returned page 2");
+        assertEq(1, handler.requests.size());
+        assertEq("100", handler.requests[0].query.skip);
+        assertEq("10", handler.requests[0].query.top);
+        assertEq("true", handler.requests[0].query.brief);
+
+        # 6. /Search endpoint with field_value: "0" and updated_after_utc (non-UTC tz -> UTC ISO 8601)
+        handler.reset();
+        handler.routes{"GET /v3.1/Leads/Search"} = (
+            {"LEAD_ID": 55, "LAST_NAME": "ZeroRating", "LEAD_RATING": 0},
+        );
+        AbstractDataProvider leads = root.getChildProvider("leads");
+        list<hash<auto>> found_leads = map $1, leads.searchRecords(NOTHING, {
+            "field_name": "LEAD_RATING",
+            "field_value": "0",
+            "updated_after_utc": 2026-07-01T12:30:00+02:00,
+        });
+        assertEq(1, found_leads.size(), "/Search returned matching lead");
+        assertEq(55, found_leads[0].LEAD_ID);
+        assertEq("/v3.1/Leads/Search", handler.requests[0].path);
+        assertEq("LEAD_RATING", handler.requests[0].query.field_name);
+        assertEq("0", handler.requests[0].query.field_value, "field_value '0' preserved");
+        assertEq("2026-07-01T10:30:00Z", handler.requests[0].query.updated_after_utc,
+            "updated_after_utc converted to UTC");
+
+        # 7. Single-record lookup by ID: normal record and empty-hash response
+        handler.reset();
+        handler.routes{"GET /v3.1/Contacts/42"} = {
+            "CONTACT_ID": 42,
+            "FIRST_NAME": "Ada",
+            "DATE_CREATED_UTC": "2026-07-01 10:00:00",
+        };
+        handler.routes{"GET /v3.1/Contacts/999"} = {"_code": 204, "_raw_body": ""};
+
+        list<hash<auto>> single = map $1, contacts.searchRecords(NOTHING, {"id": 42});
+        assertEq(1, single.size());
+        assertEq("Ada", single[0].FIRST_NAME);
+        assertEq("2026-07-01T10:00:00Z", single[0].DATE_CREATED_UTC);
+
+        list<hash<auto>> empty_single = map $1, contacts.searchRecords(NOTHING, {"id": 999});
+        assertEq(0, empty_single.size(), "empty single-record GET yields 0 rows, not ({},)");
+    }
+
+    crudRequestFormTests() {
+        handler.reset();
+
+        # POST create + UTC date serialization on calendar-events and tasks
+        handler.routes{"POST /v3.1/Events"} = {
+            "EVENT_ID": 701,
+            "TITLE": "Demo",
+            "START_DATE_UTC": "2026-07-01 08:30:00",
+            "END_DATE_UTC": "2026-07-01 09:30:00",
+        };
+        handler.routes{"PUT /v3.1/Events"} = {
+            "EVENT_ID": 701,
+            "TITLE": "Demo Updated",
+            "REMINDER_DATE_UTC": "2026-07-01 08:00:00",
+        };
+        handler.routes{"DELETE /v3.1/Events/701"} = {"_code": 202, "_raw_body": ""};
+
+        AbstractDataProvider cal = root.getChildProvider("calendar-events");
+        hash<auto> created_ev = cal.getChildProvider("create").doRequest({
+            "TITLE": "Demo",
+            "START_DATE_UTC": 2026-07-01T10:30:00+02:00,
+            "END_DATE_UTC": 2026-07-01T11:30:00+02:00,
+        });
+        assertEq(701, created_ev.EVENT_ID);
+        assertEq("2026-07-01T08:30:00Z", created_ev.START_DATE_UTC);
+        assertEq("2026-07-01 08:30:00", handler.requests[0].body.START_DATE_UTC,
+            "POST /Events serialized START_DATE_UTC in Insightly UTC form");
+        assertEq("2026-07-01 09:30:00", handler.requests[0].body.END_DATE_UTC,
+            "POST /Events serialized END_DATE_UTC in Insightly UTC form");
+
+        hash<auto> updated_ev = cal.getChildProvider("update").doRequest({
+            "EVENT_ID": 701,
+            "TITLE": "Demo Updated",
+            "REMINDER_DATE_UTC": 2026-07-01T10:00:00+02:00,
+        });
+        assertEq("Demo Updated", updated_ev.TITLE);
+        assertEq("2026-07-01 08:00:00", handler.requests[1].body.REMINDER_DATE_UTC,
+            "PUT /Events serialized REMINDER_DATE_UTC in Insightly UTC form");
+
+        auto del_ev = cal.getChildProvider("delete").doRequest({"EVENT_ID": 701});
+        assertNothing(del_ev, "delete returns NOTHING");
+        assertEq("DELETE", handler.requests[2].method);
+        assertEq("/v3.1/Events/701", handler.requests[2].path);
+
+        # Standard CRUD resources: organisations, tasks, emails/delete
+        handler.reset();
+        handler.routes{"POST /v3.1/Organisations"} = {"ORGANISATION_ID": 10, "ORGANISATION_NAME": "Acme"};
+        handler.routes{"PUT /v3.1/Organisations"} = {"ORGANISATION_ID": 10, "ORGANISATION_NAME": "Acme Corp"};
+        handler.routes{"DELETE /v3.1/Organisations/10"} = {"_code": 202, "_raw_body": ""};
+        handler.routes{"POST /v3.1/Tasks"} = {"TASK_ID": 20, "TITLE": "Ship"};
+        handler.routes{"DELETE /v3.1/Emails/30"} = {"_code": 202, "_raw_body": ""};
+
+        AbstractDataProvider orgs = root.getChildProvider("organisations");
+        assertEq(10, orgs.getChildProvider("create").doRequest({"ORGANISATION_NAME": "Acme"}).ORGANISATION_ID);
+        assertEq("Acme Corp", orgs.getChildProvider("update").doRequest({
+            "ORGANISATION_ID": 10, "ORGANISATION_NAME": "Acme Corp",
+        }).ORGANISATION_NAME);
+        assertNothing(orgs.getChildProvider("delete").doRequest({"ORGANISATION_ID": 10}));
+
+        AbstractDataProvider tasks = root.getChildProvider("tasks");
+        assertEq(20, tasks.getChildProvider("create").doRequest({
+            "TITLE": "Ship",
+            "REMINDER_DATE_UTC": 2026-07-02T05:00:00-04:00,
+        }).TASK_ID);
+        assertEq("2026-07-02 09:00:00", handler.requests[3].body.REMINDER_DATE_UTC,
+            "POST /Tasks serialized REMINDER_DATE_UTC");
+
+        AbstractDataProvider emails = root.getChildProvider("emails");
+        assertNothing(emails.getChildProvider("delete").doRequest({"EMAIL_ID": 30}));
+        assertEq("/v3.1/Emails/30", handler.requests[4].path);
+    }
+
+    noteCreateTests() {
+        handler.reset();
+        handler.routes{"POST /v3.1/Contacts/42/Notes"} = {
+            "NOTE_ID": 501,
+            "TITLE": "Call summary",
+            "BODY": "Discussed timeline",
+        };
+        handler.routes{"PUT /v3.1/Notes"} = {"NOTE_ID": 501, "TITLE": "Updated summary"};
+        handler.routes{"DELETE /v3.1/Notes/501"} = {"_code": 202, "_raw_body": ""};
+
+        AbstractDataProvider notes = root.getChildProvider("notes");
+        hash<auto> created = notes.getChildProvider("create").doRequest({
+            "PARENT_TYPE": "Contact",
+            "PARENT_ID": 42,
+            "TITLE": "Call summary",
+            "BODY": "Discussed timeline",
+        });
+        assertEq(501, created.NOTE_ID);
+        assertEq("POST", handler.requests[0].method);
+        assertEq("/v3.1/Contacts/42/Notes", handler.requests[0].path);
+        assertFalse(handler.requests[0].body.hasKey("PARENT_TYPE"), "PARENT_TYPE stripped from body");
+        assertFalse(handler.requests[0].body.hasKey("PARENT_ID"), "PARENT_ID stripped from body");
+        assertEq("Call summary", handler.requests[0].body.TITLE);
+
+        assertThrows("TYPE-VALUE-ERROR", "PARENT_TYPE", sub () {
+            notes.getChildProvider("create").doRequest({
+                "PARENT_TYPE": "InvalidType",
+                "PARENT_ID": 42,
+                "TITLE": "Bad",
+            });
+        });
+
+        assertEq("Updated summary", notes.getChildProvider("update").doRequest({
+            "NOTE_ID": 501, "TITLE": "Updated summary",
+        }).TITLE);
+        assertNothing(notes.getChildProvider("delete").doRequest({"NOTE_ID": 501}));
+    }
+
+    referenceDataTests() {
+        handler.reset();
+        handler.routes{"GET /v3.1/Users"} = (
+            {"USER_ID": 1, "FIRST_NAME": "Grace", "LAST_NAME": "Hopper", "EMAIL_ADDRESS": "grace@example.com"},
+        );
+        handler.routes{"GET /v3.1/Contacts"} = (
+            {"CONTACT_ID": 7, "FIRST_NAME": "Alan", "LAST_NAME": "Turing", "EMAIL_ADDRESS": "alan@example.com"},
+        );
+        handler.routes{"GET /v3.1/Pipelines"} = (
+            {"PIPELINE_ID": 3, "PIPELINE_NAME": "Enterprise"},
+        );
+
+        *list<hash<AllowedValueInfo>> users = root.getReferenceData("users");
+        assertEq(1, users.size());
+        assertEq("Grace Hopper", users[0].display_name);
+        assertEq(1, users[0].value);
+
+        *list<hash<AllowedValueInfo>> note_parents = root.getReferenceData("note_parent",
+            {"PARENT_TYPE": "Contact"});
+        assertEq(1, note_parents.size());
+        assertEq("Alan Turing", note_parents[0].display_name);
+        assertEq(7, note_parents[0].value);
+
+        assertEq((), root.getReferenceData("note_parent", {}), "note_parent without PARENT_TYPE is empty");
+
+        *list<hash<AllowedValueInfo>> pipelines = root.getReferenceData("pipelines");
+        assertEq(1, pipelines.size());
+        assertEq("Enterprise", pipelines[0].display_name);
+        assertEq(3, pipelines[0].value);
+    }
+
+    errorEnrichmentTests() {
+        AbstractDataProvider contacts = root.getChildProvider("contacts");
+
+        # 1. Uppercase validation list
+        handler.reset();
+        handler.routes{"POST /v3.1/Contacts"} = {
+            "_code": 400,
+            "_body": (
+                {"FIELD_NAME": "FIRST_NAME", "MESSAGE": "is required"},
+                {"FIELD_NAME": "EMAIL_ADDRESS", "MESSAGE": "invalid format"},
+            ),
+        };
+        assertThrows("REST-RESPONSE-ERROR", "FIRST_NAME: is required; EMAIL_ADDRESS: invalid format", sub () {
+            contacts.getChildProvider("create").doRequest({"FIRST_NAME": "X"});
+        });
+
+        # 2. TitleCase error list
+        handler.routes{"POST /v3.1/Contacts"} = {
+            "_code": 400,
+            "_body": ({"Name": "Body", "Message": "malformed JSON"},),
+        };
+        assertThrows("REST-RESPONSE-ERROR", "Body: malformed JSON", sub () {
+            contacts.getChildProvider("create").doRequest({"FIRST_NAME": "X"});
+        });
+
+        # 3. Plain text error string
+        handler.routes{"POST /v3.1/Contacts"} = {
+            "_code": 400,
+            "_hdr": {"Content-Type": "text/plain"},
+            "_raw_body": "Field 'ownerUserId' must contain a valid id",
+        };
+        assertThrows("REST-RESPONSE-ERROR", "Field 'ownerUserId' must contain a valid id", sub () {
+            contacts.getChildProvider("create").doRequest({"FIRST_NAME": "X"});
+        });
+
+        # 4. JSON hash error body
+        handler.routes{"POST /v3.1/Contacts"} = {
+            "_code": 422,
+            "_body": {"Message": "Unprocessable contact payload"},
+        };
+        assertThrows("REST-RESPONSE-ERROR", "Unprocessable contact payload", sub () {
+            contacts.getChildProvider("create").doRequest({"FIRST_NAME": "X"});
+        });
+    }
+}

@@ -1,0 +1,56 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# test-exec-mode: children - every check runs in child processes that set their own --exec-mode
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+%modern
+%no-child-restrictions
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+%requires FsUtil
+%requires Util
+%requires json
+%requires ../../ServiceTlsTestPki.qm
+%requires ../../TestInterpreter.qm
+
+%exec-class EnvReferenceOptionsTest
+
+#! Environment variable references in the options and the directories of connections and file data providers
+/** The text is kept as it was given, and the values are used only where a file or directory is used
+*/
+class EnvReferenceOptionsTest inherits QUnit::Test {
+    constructor() : Test("EnvReferenceOptions", "1.0", \ARGV) {
+        foreach string mode in ("ast", "ir", "jit", "tiered") {
+            addTestCase(mode + ": references in options", \optionTest(), (mode,));
+        }
+        set_return_value(main());
+    }
+
+    optionTest(string mode) {
+        if (*string reason = ServiceTlsPki::unavailable()) {
+            testSkip(reason);
+        }
+        TmpDir tmp("env-reference-options-");
+        ServiceTlsPki pki(tmp.path);
+        string script_dir = normalize_dir(get_script_dir());
+        string child = script_dir + "/ambient-host/EnvReferenceOptionsChild.q";
+        # "QGOV_REL" has no leading slash
+        string out = backquote(sprintf("cd '%s' && QORE_IR_THRESHOLD=1 QGOV_DIR='%s' QGOV_REL='%s' QGOV_CA='%s' "
+            "QORE_MODULE_DIR='%s' '%s' --exec-mode=%s '%s' 2>'%s/err'", tmp.path, tmp.path, tmp.path.substr(1),
+            pki.ca_file,
+            (normalize_dir(script_dir + "/../../../../qlib"), ENV.QORE_MODULE_DIR).join(PathSep),
+            TestInterpreter::qore_interpreter(), mode, child, tmp.path));
+        if (!out.val()) {
+            throw "CHILD-ERROR", ReadOnlyFile::readTextFile(tmp.path + "/err");
+        }
+        list<auto> results = parse_json(out);
+        assertGt(700, results.size(), "rows");
+        # all rows that differ are given, as the first failed assertion ends the test case
+        *hash<auto> differ = map {$1.name: sprintf("%y, not %y", $1.got, $1.want)}, results, $1.got != $1.want;
+        assertEq({}, differ ?? {}, "rows that differ");
+        foreach hash<auto> row in (results) {
+            assertEq(row.want, row.got, row.name);
+        }
+    }
+}

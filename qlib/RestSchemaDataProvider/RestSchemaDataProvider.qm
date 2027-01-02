@@ -104,6 +104,43 @@ module RestSchemaDataProvider {
     - @ref RestSchemaDataProvider::RestSchemaDataProviderFactory "RestSchemaDataProviderFactory"
     - @ref RestSchemaDataProvider::RestSchemaRequestDataProvider "RestSchemaRequestDataProvider"
 
+    @par Example:
+    @code{.py}
+%requires RestSchemaDataProvider
+
+string schema = '{
+    "openapi": "3.0.3",
+    "info": {"title": "Items API", "version": "1.0.0"},
+    "paths": {
+        "/items/{id}": {
+            "get": {
+                "summary": "Get an item",
+                "parameters": [
+                    {
+                        "name": "id",
+                        "in": "path",
+                        "required": true,
+                        "schema": {"type": "integer"}
+                    }
+                ],
+                "responses": {
+                    "200": {"description": "OK"}
+                }
+            }
+        }
+    }
+}';
+
+RestSchemaDataProvider::RestSchemaDataProvider provider({"schema": schema});
+AbstractDataProvider op = provider.getChildProviderPath("items/{id}/GET");
+printf("children: %y\n", provider.getChildProviderNames());
+printf("op: %s\n", op.getName());
+printf("request fields: %y\n", keys op.getRequestType().getFields());
+# children: ["items"]
+# op: GET
+# request fields: ["path"]
+    @endcode
+
     @section restschemamdataprovider_relnotes Release Notes
 
     @subsection restschemamdataprovider_v2_17 RestSchemaDataProvider v2.17

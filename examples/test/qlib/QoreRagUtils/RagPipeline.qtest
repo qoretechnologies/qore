@@ -170,6 +170,8 @@ list<hash<VectorSearchResult>> sub emptyHits() {
 
 public class RagPipelineTest inherits QUnit::Test {
     constructor() : Test("RagPipelineTest", "1.0") {
+        addTestCase("Chunk IDs are stable version 5 UUIDs", \chunkIdTest());
+        addTestCase("Pipeline components expose the configured behavior", \componentTest());
         # Backwards-compat and smoke tests
         addTestCase("RagPipeline - legacy positional constructor",
             \legacyConstructorTest());
@@ -229,6 +231,34 @@ public class RagPipelineTest inherits QUnit::Test {
             \allHooksCombinedTest());
 
         set_return_value(main());
+    }
+
+    chunkIdTest() {
+        foreach string doc in ("", "東京:é", strmul("abc", 2048)) {
+            string id = RagPipeline::deriveChunkId(doc, 0);
+            assertTrue(id =~ /^[0-9a-f]{8}-[0-9a-f]{4}-5[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/);
+            assertEq(id, RagPipeline::deriveChunkId(doc, 0));
+            assertTrue(id != RagPipeline::deriveChunkId(doc, 1));
+            assertTrue(id != RagPipeline::deriveChunkId(doc + "x", 0));
+        }
+    }
+
+    componentTest() {
+        TestEmbedder embedder();
+        TestVectorStore store("primary", makeHits("p", 1));
+        RagPipeline basic(embedder, store, NOTHING, makeChunker(), 10, 50);
+        assertEq(NOTHING, basic.getEmbeddingCache());
+        assertEq(NOTHING, basic.getReranker());
+        TestReranker ranker();
+        RagPipeline configured(embedder, store, ranker, makeChunker(), 10, 50, <RagPipelineOptions>{
+            "embedding_cache": new LruEmbeddingCache(7),
+        });
+        assertEq(7, configured.getEmbeddingCache().getCapacity());
+        assertEq("café", configured.getChunker().chunk("café", NOTHING)[0].content);
+        configured.getEmbedder().encode("東京", NOTHING);
+        assertEq("東京", embedder.encoded_inputs[0]);
+        configured.getReranker().rerank("query", ("doc",), 1, NOTHING);
+        assertEq("query", ranker.last_query);
     }
 
     embedderTelemetryTest() {

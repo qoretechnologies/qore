@@ -30,7 +30,7 @@
 
 %requires Mime >= 1.3
 %requires(reexport) DataProvider >= 3.76
-%requires(reexport) RestSchemaActions >= 1.12
+%requires(reexport) RestSchemaActions >= 1.21
 %requires IntercomRestClient
 %requires RestClientIo >= 1.43
 
@@ -39,7 +39,7 @@
 module IntercomDataProvider {
     # the module registers process-wide functionality (data provider factories, types, apps or callbacks)
     domains = "PROCESS_CONTROL";
-    version = "1.6";
+    version = "1.7";
     desc = "user module providing a data provider API for Intercom";
     author = "Qore Technologies <info@qoretechnologies.com>";
     url = "https://qore.org";
@@ -165,6 +165,9 @@ module IntercomDataProvider {
 */
 /** @page intercomdataproviderrelnotes Release Notes
 
+
+    @section intercomdataproviderv1_7 IntercomDataProvider v1.7
+    - options and response types of actions are built when they are first used
 
     @section intercomdataproviderv1_6 IntercomDataProvider v1.6
     - a running event source takes over a changed connection with
@@ -402,7 +405,7 @@ class ContactObserver inherits DataProvider::Observer {
 }
 
 AbstractDataProvider event = intercom.getChildProviderEx("events").getChildProviderEx("new-contact");
-event.registerObserver(new ContactObserver());
+cast<DataProvider::Observable>(event).registerObserver(new ContactObserver());
 cast<DelayedObservable>(event).observersReady();
     @endcode
 

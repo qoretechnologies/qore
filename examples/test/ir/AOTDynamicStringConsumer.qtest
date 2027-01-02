@@ -104,13 +104,13 @@ string consumer_path = root + "/consumer.qr";
 string combined_path = root + "/combined.qr";
 File file();
 file.open2(provider_path, O_WRONLY | O_CREAT | O_TRUNC);
-file.write("%modern\n\n" + provider_code);
+file.write("%modern\n%disable-warning unassigned-variable\n\n" + provider_code);
 file.close();
 file.open2(consumer_path, O_WRONLY | O_CREAT | O_TRUNC);
-file.write("%modern\n\n" + consumer_code);
+file.write("%modern\n%disable-warning unassigned-variable\n\n" + consumer_code);
 file.close();
 file.open2(combined_path, O_WRONLY | O_CREAT | O_TRUNC);
-file.write("%modern\n\n" + provider_code + consumer_code + "\nmain();\n");
+file.write("%modern\n%disable-warning unassigned-variable\n\n" + provider_code + consumer_code + "\nmain();\n");
 file.close();
 
 string ast = ExecModeHarness::run_command(sprintf(

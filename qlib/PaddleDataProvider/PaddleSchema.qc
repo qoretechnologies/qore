@@ -140,7 +140,7 @@ public class PaddleSchema {
         if (!action_set) {
             action_set = new RestSchemaActionSet(PaddleSchema::getSchemaIntern(), PaddleManifest::Manifest,
                 PaddleManifest::ReferenceData,
-                NOTHING, NOTHING, RestSchemaActionSet::LazyResponseTypes);
+                NOTHING, NOTHING, RestSchemaActionSet::LazyTypes);
         }
         return action_set;
     }

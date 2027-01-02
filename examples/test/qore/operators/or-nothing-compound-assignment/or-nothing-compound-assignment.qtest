@@ -273,7 +273,8 @@ class OrNothingCompoundAssignmentTest inherits QUnit::Test {
 
     #! returns the parse error of the code given
     private *hash<ExceptionInfo> parse(string code) {
-        Program p(PO_NEW_STYLE | PO_REQUIRE_TYPES | PO_STRICT_ARGS);
+        # Each snippet declares all its own symbols. Avoid copying the system API for each parse.
+        Program p(PO_NO_SYSTEM_API | PO_NEW_STYLE | PO_REQUIRE_TYPES | PO_STRICT_ARGS);
         try {
             p.parse(Prelude + code, "or-nothing-compound");
         } catch (hash<ExceptionInfo> ex) {

@@ -1,0 +1,285 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+#! Tests the check of the format of a version or artifact, which is the extension of a file name
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires Util
+%requires FsUtil
+%requires json
+%requires QUnit
+%requires RestClient
+%requires QoreModelRegistry
+%try-module sqlite3
+%define NoSqlite3
+%endtry
+
+%exec-class ModelRegistryFormatsTest
+
+#! A REST client that records the requests
+class RecordingRestClient inherits RestClient {
+    public {
+        list<string> requests();
+    }
+
+    constructor() : RestClient({"url": "http://127.0.0.1:1"}, True) {
+    }
+
+    hash<auto> doRequest(string m, string path, auto args, *reference<hash<auto>> info, softbool decode_errors = True,
+            *hash<auto> hdr) {
+        push requests, m + " " + path;
+        return {"body": {}};
+    }
+}
+
+class ModelRegistryFormatsTest inherits QUnit::Test {
+    private {
+        const Valid = ("qml", "onnx", "json", "ort", "safetensors", "pytorch-pickle", "torch-export",
+            "onnx-external-data", "my_Format+1", "a", "_", strmul("x", 50));
+        const Invalid = ("", ".", "..", ".qml", "a.b", "a/b", "a\\b", "/a", "../a", "a b", "a\n", "a\0", "a\0b", "ä",
+            strmul("x", 51));
+    }
+
+    constructor() : Test("ModelRegistryFormats", "1.0") {
+        addTestCase("the rule", \ruleTest());
+        addTestCase("all backends", \backendsTest());
+        addTestCase("files of any format", \filesTest());
+        addTestCase("stored formats", \storedTest());
+        addTestCase("stored version IDs", \storedIdTest());
+        addTestCase("the file of the metadata", \metadataFileTest());
+        addTestCase("the name of the directory", \directoryNameTest());
+        addTestCase("null characters", \nullTest());
+        set_return_value(main());
+    }
+
+    private static hash<ModelVersionInfo> version(string id, *string format, *list<hash<ModelArtifactInfo>> artifacts) {
+        hash<ModelVersionInfo> rv({"version_id": id, "name": "m", "algorithm": "KMeans"});
+        if (exists format) {
+            rv.format = format;
+        }
+        if (artifacts) {
+            rv.artifacts = artifacts;
+        }
+        return rv;
+    }
+
+    #! All files and directories below a directory
+    private static list<string> tree(string dir, string prefix = "") {
+        list<string> rv();
+        Dir d();
+        d.chdir(dir);
+        foreach string name in (sort(d.list())) {
+            push rv, prefix + name;
+            if (is_dir(dir + "/" + name)) {
+                rv += tree(dir + "/" + name, prefix + name + "/");
+            }
+        }
+        return rv;
+    }
+
+    #! Changes the stored index of a model
+    private static changeIndex(string dir, code<hash<auto>(hash<auto>)> change) {
+        string file = dir + "/m/registry.json";
+        hash<auto> index = change(parse_json(ReadOnlyFile::readTextFile(file)));
+        File f();
+        f.open2(file, O_CREAT | O_WRONLY | O_TRUNC);
+        f.write(make_json(index));
+    }
+
+    ruleTest() {
+        foreach string format in (Valid) {
+            assertTrue(AbstractModelRegistryBackend::isValidFormat(format), format);
+            AbstractModelRegistryBackend::validateFormat(format);
+        }
+        foreach string format in (Invalid) {
+            assertFalse(AbstractModelRegistryBackend::isValidFormat(format), sprintf("%y", format));
+            assertThrows("ML-REGISTRY-ERROR", "invalid format", \AbstractModelRegistryBackend::validateFormat(), format);
+        }
+        # the limit is that of characters and is the size of the column
+        assertEq(50, AbstractModelRegistryBackend::MaxFormatLength);
+    }
+
+    backendsTest() {
+        TmpDir tmp();
+        TmpDir db();
+        RecordingRestClient client();
+        hash<string, AbstractModelRegistryBackend> backends = {
+            "files": new FilesystemBackend(tmp.path),
+            "rest": new RestBackend(client, "/models"),
+        };
+%ifndef NoSqlite3
+        # no table is needed: the formats are checked before the database is used
+        Datasource ds("sqlite3:@" + db.path + "/models.db");
+        on_exit ds.close();
+        backends.database = new DatabaseBackend(ds);
+%endif
+        list<string> before = tree(tmp.path);
+        hash<ModelArtifactInfo> good({"name": "model", "format": "qml"});
+        foreach hash<auto> i in (backends.pairIterator()) {
+            AbstractModelRegistryBackend backend = i.value;
+            foreach string format in (Invalid) {
+                string label = sprintf("%s: %y", i.key, format);
+                hash<ModelArtifactInfo> bad({"name": "other", "format": format});
+                assertThrows("ML-REGISTRY-ERROR", "invalid format", \backend.registerVersion(),
+                    ("m", <00>, version("v1", format)), label);
+                # also with a valid one of the version, and behind a valid one
+                assertThrows("ML-REGISTRY-ERROR", "invalid format", \backend.registerVersion(),
+                    ("m", <00>, version("v1", "qml", (good, bad))), label);
+                assertThrows("ML-REGISTRY-ERROR", "invalid format", \backend.registerNamedArtifact(),
+                    ("m", "v1", "other", <00>, bad), label);
+            }
+        }
+        assertEq(before, tree(tmp.path), "nothing is written");
+        assertEq((), client.requests, "nothing is sent");
+
+        # without a format
+        foreach string key in ("files", "rest") {
+            assertEq("v1", backends{key}.registerVersion("m", <00>, version("v1")), key);
+            backends{key}.registerNamedArtifact("m", "v1", "other", <01>, <ModelArtifactInfo>{"name": "other"});
+        }
+        assertEq(<00>, backends.files.loadArtifact("m", "v1"));
+        assertEq(<01>, backends.files.loadNamedArtifact("m", "v1", "other"));
+        assertEq(("POST /models/m/versions", "POST /models/m/versions/v1/artifacts/other"), client.requests);
+    }
+
+    filesTest() {
+        TmpDir tmp();
+        FilesystemBackend backend(tmp.path);
+        foreach string format in (Valid) {
+            string id = "v" + $#;
+            binary data = binary(format);
+            backend.registerVersion("m", data, version(id, format,
+                (<ModelArtifactInfo>{"name": "first", "format": format},)));
+            assertTrue(is_file(tmp.path + "/m/v_" + id + "." + format), format);
+            assertEq(data, backend.loadArtifact("m", id), format);
+            assertEq(data, backend.loadNamedArtifact("m", id, "model"), format);
+            assertEq(data, backend.loadNamedArtifact("m", id, "first"), format);
+        }
+        assertEq(Valid.size(), backend.listVersions("m").size());
+        assertThrows("ML-REGISTRY-ERROR", "not found", \backend.loadArtifact(), ("m", "v99"));
+
+        # all files of the versions are removed
+        assertEq(Valid.size(), backend.prune("m", <PruneOptions>{"keep_latest": 0}));
+        assertEq(("registry.json",), tree(tmp.path + "/m"));
+    }
+
+    storedTest() {
+        TmpDir tmp();
+        string dir = tmp.path + "/models";
+        mkdir(dir);
+        FilesystemBackend backend(dir);
+        string outside = tmp.path + "/outside.txt";
+        {
+            File f();
+            f.open2(outside, O_CREAT | O_WRONLY);
+            f.write("outside");
+        }
+        foreach string format in (Invalid) {
+            string label = sprintf("%y", format);
+            backend.registerVersion("m", <00>, version("v1", "onnx",
+                (<ModelArtifactInfo>{"name": "first", "format": "onnx"},)));
+            unlink(dir + "/m/v_v1.onnx");
+            changeIndex(dir, hash<auto> sub (hash<auto> index) {
+                index.versions[0].format = format;
+                index.versions[0].artifacts[0].format = format;
+                return index;
+            });
+            # listed as it is
+            assertEq(("m",), backend.listModels(), label);
+            assertEq((format,), (map $1.format, backend.listVersions("m")), label);
+            assertEq(format, backend.getVersionMetadata("m", "v1").format, label);
+            # not used for a file name
+            assertThrows("ML-REGISTRY-ERROR", "invalid format", \backend.loadArtifact(), ("m", "v1"), label);
+            assertThrows("ML-REGISTRY-ERROR", "invalid format", \backend.loadNamedArtifact(), ("m", "v1", "first"), label);
+            # deleted in both ways
+            if ($# % 2) {
+                backend.deleteModel("m");
+            } else {
+                assertEq(1, backend.prune("m", <PruneOptions>{"keep_latest": 0}), label);
+                assertEq(("registry.json",), tree(dir + "/m"), label);
+                backend.deleteModel("m");
+            }
+            assertEq((), tree(dir), label);
+        }
+        assertEq("outside", ReadOnlyFile::readTextFile(outside));
+    }
+
+    storedIdTest() {
+        TmpDir tmp();
+        FilesystemBackend backend(tmp.path);
+        map backend.registerVersion("m", <00>, version($1)), ("v1", "v2", "v3");
+        changeIndex(tmp.path, hash<auto> sub (hash<auto> index) {
+            index.versions[1].version_id = "a/b";
+            return index;
+        });
+        list<string> before = tree(tmp.path);
+        assertThrows("ML-REGISTRY-ERROR", "invalid version_id", \backend.prune(), ("m", <PruneOptions>{"keep_latest": 0}));
+        assertEq(before, tree(tmp.path), "checked before the first version is deleted");
+        assertEq(3, backend.listVersions("m").size());
+        backend.deleteModel("m");
+        assertEq((), tree(tmp.path));
+    }
+
+    metadataFileTest() {
+        TmpDir tmp();
+        FilesystemBackend backend(tmp.path);
+        backend.registerVersion("m", <00>, version("a", "json"));
+        string file = tmp.path + "/m/v_a.meta.json";
+        string meta = ReadOnlyFile::readTextFile(file);
+        assertThrows("ML-REGISTRY-ERROR", "metadata", \backend.registerVersion(), ("m", <01>, version("a.meta", "json")));
+        assertEq(meta, ReadOnlyFile::readTextFile(file));
+        assertEq(("a",), (map $1.version_id, backend.listVersions("m")));
+        # the ID is valid with another format
+        backend.registerVersion("m", <01>, version("a.meta", "onnx"));
+        assertEq(<01>, backend.loadArtifact("m", "a.meta"));
+        assertEq(<00>, backend.loadArtifact("m", "a"));
+        assertEq(meta, ReadOnlyFile::readTextFile(file));
+
+        # the file of the metadata is not taken for an artifact, and prune() leaves it
+        backend.registerVersion("m", <02>, version("a.meta", "ort",
+            (<ModelArtifactInfo>{"name": "config", "format": "json"},)));
+        unlink(tmp.path + "/m/v_a.meta.onnx");
+        backend.tag("m", "a", "keep");
+        changeIndex(tmp.path, hash<auto> sub (hash<auto> index) {
+            # only the second registration of the ID
+            index.versions = (index.versions[0], index.versions[2]);
+            return index;
+        });
+        assertEq(<02>, backend.loadArtifact("m", "a.meta"));
+        assertThrows("ML-REGISTRY-ERROR", "not found", \backend.loadNamedArtifact(), ("m", "a.meta", "config"));
+        assertThrows("ML-REGISTRY-ERROR", "not found", \backend.loadArtifact(), ("m", "b.meta"));
+        assertEq(1, backend.prune("m", <PruneOptions>{"keep_latest": 0}));
+        assertEq(meta, ReadOnlyFile::readTextFile(file));
+        assertEq(<00>, backend.loadArtifact("m", "a"));
+        assertEq(("registry.json", "v_a", "v_a/manifest.json", "v_a.json", "v_a.meta.json"), tree(tmp.path + "/m"));
+        # such a version is not registered any more, but its ID has the name of that file
+        assertThrows("ML-REGISTRY-ERROR", "not found", \backend.loadArtifact(), ("m", "a.meta"));
+    }
+
+    directoryNameTest() {
+        TmpDir tmp();
+        FilesystemBackend backend(tmp.path);
+        backend.registerVersion("m", <00>, version("1", "onnx"));
+        list<string> before = tree(tmp.path);
+        assertThrows("ML-REGISTRY-ERROR", "name of the directory", \backend.registerVersion(),
+            ("m", <01>, version("1.onnx", "qml")));
+        assertEq(before, tree(tmp.path), "nothing is written");
+        assertEq(<00>, backend.loadArtifact("m", "1"));
+        assertEq(("1",), (map $1.version_id, backend.listVersions("m")));
+    }
+
+    nullTest() {
+        TmpDir tmp();
+        FilesystemBackend backend(tmp.path);
+        backend.registerVersion("m", <00>, version("v1"));
+        backend.registerNamedArtifact("m", "v1", "x", <01>, <ModelArtifactInfo>{"name": "x"});
+        assertThrows("ML-REGISTRY-ERROR", "invalid artifact name", \backend.registerNamedArtifact(),
+            ("m", "v1", "x\0y", <02>, <ModelArtifactInfo>{"name": "x"}));
+        assertThrows("ML-REGISTRY-ERROR", "invalid artifact name", \backend.loadNamedArtifact(), ("m", "v1", "x\0"));
+        assertEq(<01>, backend.loadNamedArtifact("m", "v1", "x"));
+        assertThrows("ML-REGISTRY-ERROR", "invalid model name", \backend.listVersions(), "m\0");
+        assertThrows("ML-REGISTRY-ERROR", "invalid version_id", \backend.loadArtifact(), ("m", "v1\0"));
+        assertThrows("ML-REGISTRY-ERROR", "invalid tenant_id", \backend.deleteTenantStorage(), "t\0");
+    }
+}

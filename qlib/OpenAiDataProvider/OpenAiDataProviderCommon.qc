@@ -317,6 +317,15 @@ public class OpenAiDataProviderCommon inherits DataProvider::AbstractDataProvide
         return rv;
     }
 
+    #! Encode one nonempty path segment for a conversation, item or response
+    private static string encodeActionId(string id) {
+        string value = trim(id);
+        if (!value || value == "." || value == "..") {
+            throw "INVALID-REQUEST", "Expected a nonempty ID other than a dot segment";
+        }
+        return encode_url(id, True);
+    }
+
     #! Returns the REST path for the given conversation
     /** @param conversation_id the ID of the conversation
 
@@ -325,7 +334,7 @@ public class OpenAiDataProviderCommon inherits DataProvider::AbstractDataProvide
         @since OpenAiDataProvider 1.6
     */
     static string conversationPath(string conversation_id) {
-        return "conversations/" + encode_url(conversation_id, True);
+        return "conversations/" + OpenAiDataProviderCommon::encodeActionId(conversation_id);
     }
 
     #! Returns the REST path for the given conversation item
@@ -337,7 +346,7 @@ public class OpenAiDataProviderCommon inherits DataProvider::AbstractDataProvide
         @since OpenAiDataProvider 1.6
     */
     static string conversationItemPath(string conversation_id, string item_id) {
-        return OpenAiDataProviderCommon::conversationPath(conversation_id) + "/items/" + encode_url(item_id, True);
+        return OpenAiDataProviderCommon::conversationPath(conversation_id) + "/items/" + OpenAiDataProviderCommon::encodeActionId(item_id);
     }
 
     #! Returns the REST path for the given response
@@ -348,7 +357,7 @@ public class OpenAiDataProviderCommon inherits DataProvider::AbstractDataProvide
         @since OpenAiDataProvider 1.6
     */
     static string responsePath(string id) {
-        return "responses/" + encode_url(id, True);
+        return "responses/" + OpenAiDataProviderCommon::encodeActionId(id);
     }
 
     #! Returns a URI query string for the given parameters

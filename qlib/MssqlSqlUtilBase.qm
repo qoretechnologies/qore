@@ -42,7 +42,7 @@
 # enable all warnings
 
 module MssqlSqlUtilBase {
-    version = "1.13";
+    version = "1.14";
     desc = "user module for working with MS SQL databases";
     author = "David Nichols <david@qore.org>";
     url = "http://qore.org";
@@ -110,6 +110,8 @@ module MssqlSqlUtilBase {
     @par Example:
     @code{.py}
 %requires SqlUtil
+
+AbstractDatasource ds;
 Table t(ds, "Order Lines");
 # insert into dbo.[Order Lines] ([Order Date],[order]) values (%v,%v)
 t.insert({"Order Date": now_us(), "order": 1});
@@ -190,6 +192,9 @@ hash<auto> desc = {
     columns of either; one that references a unique index is described with its referenced columns, and a unique
     index that a foreign constraint references is dropped or recreated after the foreign constraint is dropped in a
     schema alignment.
+
+    @subsection MssqlSqlUtilBasev114 MssqlSqlUtilBase v1.14
+    - comparisons of comparison results now raise \c EXPRESSION-ERROR before binding the operands
 
     @subsection MssqlSqlUtilBasev113 MssqlSqlUtilBase v1.13
     - added support for the \c statement_time database clock expression
@@ -2297,6 +2302,10 @@ public class MssqlDatabase inherits SqlUtil::AbstractDatabase {
 
 #! provides the Mssql-specific implementation of the SqlUtil::AbstractTable interface
 public class MssqlTable inherits SqlUtil::AbstractTable {
+    private bool supportsNestedComparisonsImpl() {
+        return False;
+    }
+
     #! the largest recursion limit that the \c MAXRECURSION hint of SQL Server can give
     /** @since MssqlSqlUtilBase 1.1
     */
@@ -3852,16 +3861,10 @@ order by
     }
 
     private Constraints getConstraintsMssqlImpl() {
-        # get check constraints
-        *hash qh;
-        hash rv;
-        #foreach hash<auto> row in (qh.contextIterator())
-        #    rv.(row.constraint_name) = new MssqlCheckConstraint(row.constraint_name, row.consrc);
-
-        Constraints c = new Constraints(rv);
+        Constraints c = new Constraints();
 
         # get unique constraints
-        qh = ds.select("select
+        *hash qh = ds.select("select
 tc.constraint_name, c1.column_name
 from
 information_schema.table_constraints tc,
@@ -3872,7 +3875,7 @@ and tc.constraint_catalog = c1.constraint_catalog and tc.constraint_schema = c1.
     tc.constraint_name = c1.constraint_name
 order by
 tc.constraint_name, c1.ordinal_position", schema, name);
-        delete rv;
+        hash rv;
         foreach hash<auto> row in (qh.contextIterator()) {
             reference<MssqlUniqueConstraint> ch = \rv.(row.constraint_name.lwr());
             if (!ch)

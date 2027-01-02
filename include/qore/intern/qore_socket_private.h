@@ -3367,6 +3367,7 @@ public:
         }
         // a thread waiting for the peer's SETTINGS on the dropped session (Socket::waitForQuicSettings()) is woken
         if (session) {
+            session->releaseConnectionSlot();
             session->releaseSettingsWaiters();
         }
     }
@@ -4155,6 +4156,7 @@ public:
                     session->shutdownStreamReads();
                 }
                 session->markClosed();
+                session->releaseConnectionSlot();
                 session->cleanupStreamInputStreams();
                 session->releaseSettingsWaiters();
             }

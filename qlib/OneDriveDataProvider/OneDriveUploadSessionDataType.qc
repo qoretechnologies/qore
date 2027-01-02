@@ -40,7 +40,7 @@ public class OneDriveUploadSessionDataType inherits HashDataType {
                 "short_desc": "When the upload session expires",
                 "desc": "The date and time in UTC that the upload session will expire. The complete file "
                     "must be uploaded before this time",
-                "type": DateOrNothingType,
+                "type": SoftDateOrNothingType,
             },
             "nextExpectedRanges": {
                 "display_name": "Next expected ranges",

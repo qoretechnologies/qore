@@ -30,6 +30,7 @@
 
 #include <qore/Qore.h>
 #include "qore/intern/QoreSharedCopies.h"
+#include "qore/intern/QoreSandboxMemory.h"
 #include "qore/intern/QoreNeverDestroyed.h"
 #include "qore/intern/LexicalSemanticPolicy.h"
 #include "qore/intern/QoreLibIntern.h"
@@ -41,6 +42,7 @@
 #include "qore/intern/QoreHashKeyHelper.h"
 #include "qore/intern/QoreTypeDeclPin.h"
 #include "qore/intern/QoreParseHashNode.h"
+#include "qore/intern/QorePlainElementCopies.h"
 #include "qore/intern/QoreParseListNode.h"
 #include "qore/intern/QoreNamespaceIntern.h"
 #include "qore/intern/ParserSupport.h"
@@ -52,6 +54,7 @@
 #include "qore/intern/qore_siphash.h"
 #include "qore/intern/qore_keyed_hash.h"
 #include "qore/intern/QoreForkHandlers.h"
+#include "qore/intern/QoreTextWork.h"
 
 #include <cassert>
 #include <cerrno>
@@ -960,12 +963,45 @@ QoreHashNode* qore_hash_private::getSlice(const QoreListNode* value_list, Except
     return rv.release();
 }
 
-//! Returns the value of a member for a merge with \a target, with a reference for the caller
-/** A hash without a type takes values without complex types.  They are made here with one table for all members, which
-    can share their values; the assignment finds nothing left to do
-*/
-static QoreValue get_merge_value(const qore_hash_private& target, const QoreValue& val, QoreSharedCopies& shared) {
-    return target.hashdecl || target.complexTypeInfo ? val.refSelf() : copy_strip_complex_types(val, shared);
+int qore_hash_private::swapMergedValue(const char* key, const QoreValue& val, QoreSharedCopies& shared,
+        QoreValue& old, ExceptionSink* xsink) {
+    assert(storesPlainValues());
+    // without an exception sink the merge cannot say that it ended early
+    if (xsink && val.isPointer() && has_complex_type(val.getPtr())
+            && qore_check_walk_limits(xsink, "hash merge", 1)) {
+        return -1;
+    }
+    // made before the member: a std::bad_alloc here leaves the hash as it was
+    QoreValue v = copy_strip_complex_types(val, shared);
+    bool created;
+    HashMember* om = findCreateMemberFor(key, v, xsink, created);
+    hash_assignment_priv ha(*this, om, created);
+    old = ha.swap(v);
+    return 0;
+}
+
+int qore_hash_private::mergeMember(const char* key, const QoreValue& val, QoreSharedCopies& shared,
+        SafeDerefHelper& sdh, ExceptionSink* xsink) {
+    if (!storesPlainValues()) {
+        setKeyValue(key, val.refSelf(), sdh, xsink);
+        return 0;
+    }
+    QoreValue old;
+    if (swapMergedValue(key, val, shared, old, xsink)) {
+        return -1;
+    }
+    sdh.deref(old);
+    return 0;
+}
+
+int qore_hash_private::mergeMember(const char* key, const QoreValue& val, QoreSharedCopies& shared,
+        SafeDerefHelper& sdh, ExceptionSink* xsink, LexicalSemanticPolicy policy) {
+    // the policy is about conversions to the type of the hash
+    if (storesPlainValues()) {
+        return mergeMember(key, val, shared, sdh, xsink);
+    }
+    setKeyValue(key, val.refSelf(), sdh, xsink, policy);
+    return 0;
 }
 
 void qore_hash_private::merge(const qore_hash_private& h, ExceptionSink* xsink) {
@@ -982,7 +1018,15 @@ void qore_hash_private::merge(const qore_hash_private& h, ExceptionSink* xsink) 
         if (++count % 100 == 0 && qore_check_cancel(xsink, "hash merge")) {
             return;
         }
-        setKeyValue(i->key, get_merge_value(*this, i->val, shared), xsink);
+        if (!storesPlainValues()) {
+            setKeyValue(i->key, i->val.refSelf(), xsink);
+            continue;
+        }
+        QoreValue old;
+        if (swapMergedValue(i->key.c_str(), i->val, shared, old, xsink)) {
+            return;
+        }
+        old.discard(xsink);
     }
 }
 
@@ -997,7 +1041,12 @@ void qore_hash_private::mergeNative(const qore_hash_private& h, ExceptionSink* x
     QoreSharedCopies shared;
     for (auto& i : src->member_list) {
         hash_assignment_priv ha(*this, i->key.c_str());
-        ha.assignNative(get_merge_value(*this, i->val, shared), xsink);
+        // no limits are checked: the operators that copy values without their complex types use merge()
+        if (storesPlainValues()) {
+            ha.swap(copy_strip_complex_types(i->val, shared)).discard(xsink);
+        } else {
+            ha.assignNative(i->val.refSelf(), xsink);
+        }
     }
 }
 
@@ -1020,7 +1069,9 @@ void qore_hash_private::merge(const qore_hash_private& h, SafeDerefHelper& sdh, 
         if (++count % 100 == 0 && qore_check_cancel(xsink, "hash merge")) {
             return;
         }
-        setKeyValue(i->key, get_merge_value(*this, i->val, shared), sdh, xsink);
+        if (mergeMember(i->key.c_str(), i->val, shared, sdh, xsink)) {
+            return;
+        }
     }
 }
 
@@ -1044,7 +1095,9 @@ void qore_hash_private::merge(const qore_hash_private& h, SafeDerefHelper& sdh, 
         if (++count % 100 == 0 && qore_check_cancel(xsink, "hash merge")) {
             return;
         }
-        setKeyValue(i->key.c_str(), get_merge_value(*this, i->val, shared), sdh, xsink, policy);
+        if (mergeMember(i->key.c_str(), i->val, shared, sdh, xsink, policy)) {
+            return;
+        }
     }
 }
 
@@ -1350,10 +1403,15 @@ QORE_INTERN_ALWAYS_INLINE QoreHashNode* qore_hash_private::newComplexHashFromHas
     // metadata is preserved instead of being collapsed to the base NT_HASH.
     const QoreTypeInfo* vti = coerce_values ? QoreTypeInfo::getReturnComplexHashOrNothing(typeInfo) : nullptr;
     if (QoreTypeInfo::hasType(vti)) {
+        QorePlainElementCopies copies(vti);
         HashIterator i(*init);
         while (i.next()) {
             HashAssignmentHelper hah(i);
             QoreValue qv(hash_assignment_priv::get(hah)->swap(QoreValue()));
+            if (copies.convert(qv, xsink)) {
+                hash_assignment_priv::get(hah)->swap(qv);
+                return nullptr;
+            }
             bool accepted;
             if constexpr (Lexical) {
                 accepted = QoreTypeInfo::retypeValue(qv, vti, xsink, policy);
@@ -2173,12 +2231,17 @@ bool QoreHashNode::existsKeyValue(const char* key) const {
 static QORE_INTERN_ALWAYS_INLINE int format_hash(const QoreHashNode* h, QoreString& str, int foff,
         QoreFormatBoundsHelper& fbh, ExceptionSink* xsink) {
     const size_t elements = h->size();
+    // the bytes that the elements add to the text
+    QoreTextWork work(str);
 
     if (foff == FMT_YAML_SHORT) {
         str.concat('{');
         ConstHashIterator hi(h);
         size_t count = 0;
         while (hi.next()) {
+            if (work.check(xsink)) {
+                return -1;
+            }
             if (fbh.elideElements(str, count, elements) || fbh.elideKey(str, hi.getKey(), true)) {
                 break;
             }
@@ -2206,6 +2269,9 @@ static QORE_INTERN_ALWAYS_INLINE int format_hash(const QoreHashNode* h, QoreStri
         ConstHashIterator hi(h);
         size_t count = 0;
         while (hi.next()) {
+            if (work.check(xsink)) {
+                return -1;
+            }
             if (fbh.elideElements(str, count, elements) || fbh.elideKey(str, hi.getKey(), true)) {
                 break;
             }
@@ -2236,12 +2302,19 @@ static QORE_INTERN_ALWAYS_INLINE int format_hash(const QoreHashNode* h, QoreStri
     ConstHashIterator hi(h);
     size_t count = 0;
     while (hi.next()) {
+        if (work.check(xsink)) {
+            return -1;
+        }
         if (fbh.elideElements(str, count, elements) || fbh.elideKey(str, hi.getKey(), false)) {
             break;
         }
         ++count;
-        if (foff != FMT_NONE)
+        if (foff != FMT_NONE) {
+            if (xsink && qore_sb_check_indent(foff, xsink)) {
+                return -1;
+            }
             str.addch(' ', foff + 2);
+        }
 
         str.sprintf("%s : ", hi.getKey());
 

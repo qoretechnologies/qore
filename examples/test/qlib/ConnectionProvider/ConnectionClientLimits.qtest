@@ -1,0 +1,639 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+# The limits that the code that creates a connection gives for the size options of its clients (qore#10305)
+
+%modern
+%no-child-restrictions
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+%requires ConnectionProvider
+%requires DataStreamClientIo
+%requires HttpClientDataProvider
+%requires HttpClientIo
+%requires HttpServer
+%requires HttpServerUtil
+%requires ImapClient
+%requires MllpUtil
+%requires RestClient
+%requires RestClientIo
+%requires json
+
+%exec-class ConnectionClientLimitsTest
+
+const BorrowerCode = "%modern
+%requires ConnectionProvider
+string sub result(code c) {
+    try { c(); } catch (hash<ExceptionInfo> ex) { return ex.err; }
+    return 'done';
+}
+string sub change(object conn, string mem, auto value) {
+    return result(sub () { conn{mem} += {'max_response_body_size': value}; });
+}
+string sub setAsync(object conn, int size) {
+    return result(sub () {
+        object client = conn.getAsync();
+        client.setMaxResponseBodySize(size);
+    });
+}
+string sub requestWithCopy(object conn, string path) {
+    return result(sub () { conn.copy().getAsync().restDoRequest('GET', path); });
+}
+string sub makeClient(object conn, *hash<auto> rtopts) {
+    return result(sub () { conn.get(False, rtopts); });
+}
+string sub changeOption(object conn, string opt, auto value) {
+    return result(sub () { conn.opts += {opt: value}; });
+}
+string sub request(object conn, string path, *hash<auto> opts) {
+    return result(sub () { conn.getAsync().restDoRequestWithOptions('GET', path, NOTHING, NOTHING, opts); });
+}
+";
+
+#! Returns a JSON string of the size given by the last path element
+class SizedHandler inherits AbstractHttpRequestHandler {
+    hash<HttpResponseInfo> handleRequest(hash<auto> cx, hash<auto> hdr, *data body) {
+        # the quotes belong to the body
+        return makeResponse(200, make_json(strmul("x", hdr.path.split("/").last().toInt() - 2)),
+            {"Content-Type": MimeTypeJson});
+    }
+}
+
+#! The options that the last client of a connection was created with
+class SeenOptions {
+    public {
+        static *hash<auto> opts;
+    }
+}
+
+#! An MLLP connection that notes the options of its clients
+class SeenMllpConnection inherits MllpConnection {
+    constructor(hash<auto> config) : MllpConnection(config) {
+    }
+
+    private MllpClient getImpl(bool connect = True, *hash<auto> rtopts) {
+        SeenOptions::opts = opts + rtopts;
+        return MllpConnection::getImpl(connect, rtopts);
+    }
+}
+
+#! An IMAP connection that notes the options of its clients
+class SeenImapConnection inherits ImapConnection {
+    constructor(hash<auto> config) : ImapConnection(config) {
+    }
+
+    private ImapClient getImpl(bool connect = True, *hash<auto> rtopts) {
+        SeenOptions::opts = opts + rtopts;
+        return ImapConnection::getImpl(connect, rtopts);
+    }
+}
+
+#! A connection that returns a client that no method of its base class has made
+class OwnClientConnection inherits HttpConnection {
+    constructor(hash<auto> config) : HttpConnection(config) {
+    }
+
+    HTTPClient ownClient() {
+        HTTPClient rv({"url": url});
+        limitClient(rv);
+        return rv;
+    }
+}
+
+#! A connection that returns the options for data providers of a subtype
+class SubtypeConnection inherits HttpConnection {
+    constructor(hash<auto> config) : HttpConnection(config) {
+    }
+
+    private HttpClientConnectionManager getAsyncImpl(bool connect = True, *hash<auto> rtopts) {
+        SeenOptions::opts = rtopts;
+        return HttpConnection::getAsyncImpl(connect, rtopts);
+    }
+
+    private AbstractDataProvider getDataProviderImpl(string subtype, *hash<auto> constructor_options) {
+        SeenOptions::opts = constructor_options;
+        return new HttpClientDataProvider({"url": url});
+    }
+
+    *hash<auto> subtypeOptions(hash<string, hash<DataProviderOptionInfo>> info, *hash<auto> given) {
+        return getSubtypeOptions(info, given);
+    }
+}
+
+#! A connection that makes its data provider from its options, as connection classes in other modules do
+class SourceConnection inherits HttpConnection {
+    constructor(hash<auto> config) : HttpConnection(config) {
+    }
+
+    AbstractDataProvider getDataProvider(*hash<auto> constructor_options) {
+        SourceConnection src = cast<SourceConnection>(getLentDataProviderSource(constructor_options));
+        SeenOptions::opts = src.opts;
+        return new HttpClientDataProvider({"url": url});
+    }
+}
+
+#! A base class that runs code when an object is copied, before the connection class does
+class CopyBase {
+    public {
+        *code on_copy;
+    }
+
+    copy() {
+        if (on_copy) {
+            on_copy();
+        }
+    }
+}
+
+#! A connection class whose first base class copies the connection
+class SelfCopyConnection inherits CopyBase, HttpConnection {
+    constructor(hash<auto> config) : HttpConnection(config) {
+    }
+}
+
+public class ConnectionClientLimitsTest inherits QUnit::Test {
+    private {
+        const Limit = 1000;
+        const Large = 100000;
+        const TooLarge = "HTTP-CLIENT-RESPONSE-BODY-TOO-LARGE";
+        const Opt = "max_response_body_size";
+
+        HttpServer server;
+        #! the server's address without a scheme
+        string address;
+        Program borrower(PO_NEW_STYLE | PO_NO_FILESYSTEM | PO_NO_EXTERNAL_INFO);
+
+        #! The clients with the code that makes a request with each
+        const Clients = {
+            "HTTP sync": sub (AbstractConnection conn, string path, *hash<auto> rtopts, *int size) {
+                HTTPClient client = conn.get(False, rtopts);
+                if (exists size) {
+                    client.setMaxResponseBodySize(size);
+                }
+                client.get(path);
+            },
+            "HTTP async": sub (AbstractConnection conn, string path, *hash<auto> rtopts, *int size) {
+                HttpClientConnectionManager client = conn.getAsync(False, rtopts);
+                on_exit client.closeAll();
+                client.request(conn.url, "GET", path, NOTHING, NOTHING, 30s, True,
+                    exists size ? <HttpClientRequestOptions>{"max_response_body_size": size} : NOTHING);
+            },
+            "REST sync": sub (AbstractConnection conn, string path, *hash<auto> rtopts, *int size) {
+                RestClient::RestClient client = conn.get(False, rtopts);
+                if (exists size) {
+                    client.setMaxResponseBodySize(size);
+                }
+                client.get(path);
+            },
+            "REST async": sub (AbstractConnection conn, string path, *hash<auto> rtopts, *int size) {
+                RestClientIo::RestClientIo client = conn.getAsync(False, rtopts);
+                client.restDoRequestWithOptions("GET", path, NOTHING, NOTHING,
+                    exists size ? {"max_response_body_size": size} : NOTHING);
+            },
+        };
+    }
+
+    constructor() : Test("ConnectionClientLimitsTest", "1.0", \ARGV) {
+        server = new HttpServer(<HttpServerOptionInfo>{});
+        server.setDefaultHandler("sized", new SizedHandler());
+        address = "127.0.0.1:" + server.addListener(<HttpListenerOptionInfo>{"service": 0, "node": "127.0.0.1"}).port;
+        on_exit delete server;
+        SandboxManager sm();
+        sm.addNetworkAllowedIPRange("127.0.0.1/32");
+        borrower.setSandboxManager(sm);
+        borrower.parse(BorrowerCode, "borrower");
+
+        addTestCase("invalid limits", \invalidTest());
+        addTestCase("what a connection shows", \shownTest());
+        foreach string name in (keys Clients) {
+            addTestCase(name + ": the given option", \givenTest(), name);
+            addTestCase(name + ": options changed later", \changedTest(), name);
+            addTestCase(name + ": runtime options", \runtimeTest(), name);
+            addTestCase(name + ": the holder of the client", \holderTest(), name);
+            addTestCase(name + ": copies and serialized connections", \copyTest(), name);
+        }
+        addTestCase("clients of getPollImpl()", \pollClientTest());
+        addTestCase("poll operations", \pollTest());
+        addTestCase("message size", \messageSizeTest());
+        addTestCase("defaults of the clients", \defaultTest());
+        addTestCase("options of data provider subtypes", \subtypeTest());
+        addTestCase("data provider", \dataProviderTest());
+        addTestCase("data provider made from the options", \dataProviderSourceTest());
+        addTestCase("data provider of a synchronous client", \syncDataProviderTest());
+        addTestCase("borrower", \borrowerTest());
+        addTestCase("borrower: clients of other protocols", \borrowerOtherTest());
+        addTestCase("borrower: options changed while the client is made", \borrowerRaceTest());
+        addTestCase("a copy method that copies the connection", \selfCopyTest());
+        set_return_value(main());
+    }
+
+    private AbstractConnection make(string client, *hash<auto> opts, *hash<auto> limits = {Opt: Limit}) {
+        hash<auto!> config = {
+            "name": "limited",
+            "url": (client =~ /^REST/ ? "rest://" : "http://") + address,
+        };
+        # not narrowed to the type of the values
+        config.opts = {} + opts;
+        config += limits ? {"limits": limits} : {};
+        return client =~ /^REST/ ? new RestConnection(config) : new HttpConnection(config);
+    }
+
+    #! Checks that the clients of the connection take a body of the given size, and not a larger one
+    private check(string client, AbstractConnection conn, int limit, string label, *hash<auto> rtopts, *int size) {
+        Clients{client}(conn, "/" + limit, rtopts, size);
+        assertThrows(TooLarge, Clients{client}, (conn, "/" + (limit + 1), rtopts, size), label);
+    }
+
+    invalidTest() {
+        foreach auto limits in (("x", (1,), {Opt: 0}, {Opt: -1}, {Opt: "1000"}, {Opt: 1000.0}, {Opt: NOTHING},
+                {"proxy": 1000}, {"timeout": 1000}, {"max_message_size": 1000}, {"no_such_option": 1000},
+                {Opt: 1000, "url": 1000})) {
+            assertThrows("CONNECTION-OPTION-ERROR", "limit", sub () {
+                new HttpConnection({"name": "x", "url": "http://127.0.0.1:1", "limits": limits});
+            }, NOTHING, sprintf("%y", limits));
+        }
+        try {
+            new HttpConnection({"name": "x", "url": "http://127.0.0.1:1", "limits": {"max_message_size": 1000}});
+            fail("an option that the connection does not have was accepted");
+        } catch (hash<ExceptionInfo> ex) {
+            assertRegex("max_message_size.*options.*max_response_body_size", ex.desc, "the error names the key");
+        }
+        assertNothing(new HttpConnection({"name": "x", "url": "http://127.0.0.1:1"}).getClientLimits());
+        assertNothing(new HttpConnection({"name": "x", "url": "http://127.0.0.1:1", "limits": {}})
+            .getClientLimits(), "no limit");
+    }
+
+    shownTest() {
+        foreach string client in (("HTTP async", "REST async")) {
+            foreach *int given in ((NOTHING, 0, Limit - 1, Large)) {
+                AbstractConnection conn = make(client, exists given ? {Opt: given} : NOTHING);
+                string label = sprintf("%s, given %y", client, given);
+                assertEq({Opt: Limit}, conn.getClientLimits(), label);
+                assertEq(given, conn.getRealOptions(){Opt}, label);
+                assertEq(given, conn.getInfo().opts{Opt}, label);
+                assertEq(given, conn.opts{Opt}, label);
+                assertEq(given == Limit - 1 ? given : Limit, conn.getConnectionOptions(){Opt}, label);
+                assertFalse(conn.getInfo().hasKey("creator_limits"), label);
+                # creating a client does not change them
+                conn.getAsync(False);
+                assertEq(given, conn.opts{Opt}, label);
+            }
+        }
+    }
+
+    givenTest(string client) {
+        check(client, make(client), Limit, "not given");
+        check(client, make(client, {Opt: 0}), Limit, "no maximum");
+        check(client, make(client, {Opt: Limit}), Limit, "the same");
+        check(client, make(client, {Opt: Limit - 1}), Limit - 1, "lower");
+        check(client, make(client, {Opt: Large * 2}), Limit, "higher");
+        # without a limit, the option is used as before
+        Clients{client}(make(client, {Opt: 0}, {}), "/" + Large);
+        assertThrows(TooLarge, Clients{client}, (make(client, {Opt: Limit}, {}), "/" + Large),
+            "the option alone");
+    }
+
+    changedTest(string client) {
+        foreach auto value in ((Large * 2, 0, (Large * 2).toString(), NOTHING)) {
+            AbstractConnection conn = make(client, {Opt: Limit - 1});
+            foreach string m in (("opts", "real_opts", "orig_opts")) {
+                if (m != "real_opts" || client =~ /^REST/) {
+                    conn{m} += {Opt: value};
+                }
+            }
+            check(client, conn, Limit, sprintf("changed to %y", value));
+        }
+    }
+
+    runtimeTest(string client) {
+        AbstractConnection conn = make(client);
+        check(client, conn, Limit, "higher", {Opt: Large * 2});
+        check(client, conn, Limit, "no maximum", {Opt: 0});
+        check(client, conn, Limit, "no value", {Opt: NOTHING});
+        check(client, conn, Limit, "not a number", {Opt: @nan@});
+    }
+
+    holderTest(string client) {
+        AbstractConnection conn = make(client);
+        check(client, conn, Limit, "higher", NOTHING, Large * 2);
+        check(client, conn, Limit, "no maximum", NOTHING, 0);
+        check(client, conn, Limit - 1, "lower", NOTHING, Limit - 1);
+    }
+
+    copyTest(string client) {
+        AbstractConnection conn = make(client, {Opt: Large * 2});
+        AbstractConnection copy = conn.copy();
+        assertEq({Opt: Limit}, copy.getClientLimits());
+        check(client, copy, Limit, "copy");
+        # also if the options were changed before
+        conn.opts{Opt} = 0;
+        AbstractConnection other = Serializable::deserialize(conn.serialize());
+        assertEq({Opt: Limit}, other.getClientLimits());
+        assertEq(Large * 2, other.getRealOptions(){Opt});
+        check(client, other, Limit, "serialized");
+    }
+
+    #! Returns the size of the body of a response
+    private static int received(HTTPClient c, int size) {
+        auto rv = c.get("/" + size);
+        # a REST client decodes the JSON string, which is shorter by the quotes
+        return c instanceof RestClient ? rv.body.size() + 2 : rv.size();
+    }
+
+    pollClientTest() {
+        foreach string client in (("HTTP sync", "REST sync")) {
+            # the size that the holder of the client sets, and the one that counts
+            foreach list<auto> i in (((NOTHING, Limit), (Large * 2, Limit), (0, Limit), (Limit - 1, Limit - 1))) {
+                string label = sprintf("%s: %y", client, i[0]);
+                HTTPClient c = make(client).getPollImpl();
+                assertEq(Limit, c.getMaxResponseBodySizeLimit(), label);
+                if (exists i[0]) {
+                    c.setMaxResponseBodySize(i[0]);
+                }
+                assertEq(i[1], ConnectionClientLimitsTest::received(c, i[1]), label);
+                assertThrows(TooLarge, \c.get(), "/" + (i[1] + 1), label);
+            }
+            # without limits, the holder's value counts
+            HTTPClient c = make(client, NOTHING, {}).getPollImpl();
+            assertEq(0, c.getMaxResponseBodySizeLimit(), client);
+            c.setMaxResponseBodySize(Limit);
+            assertThrows(TooLarge, \c.get(), "/" + (Limit + 1), client);
+            c.setMaxResponseBodySize(0);
+            assertEq(Limit + 1, ConnectionClientLimitsTest::received(c, Limit + 1), client);
+        }
+
+        # a connection class that makes a client in its own way
+        HTTPClient own = new OwnClientConnection({
+            "name": "own",
+            "url": "http://" + address,
+            "limits": {Opt: Limit},
+        }).ownClient();
+        own.setMaxResponseBodySize(Large * 2);
+        assertEq(Limit, ConnectionClientLimitsTest::received(own, Limit));
+        assertThrows(TooLarge, \own.get(), "/" + (Limit + 1));
+    }
+
+    #! Runs a poll operation to its end
+    private static run(AbstractPollOperation op) {
+        while (!op.goalReached()) {
+            if (*hash<SocketPollInfo> info = op.continuePoll()) {
+                Socket::poll((info,), 30s);
+            }
+        }
+    }
+
+    pollTest() {
+        foreach *hash<auto> given in ((NOTHING, {Opt: 0}, {Opt: Large * 2})) {
+            string label = sprintf("%y", given);
+            foreach string client in (("HTTP async", "REST async")) {
+                AbstractConnection conn = make(client, given);
+                code request = sub (int size) {
+                    ConnectionClientLimitsTest::run(conn.startPollRequest("GET", "/" + size));
+                };
+                request(Limit);
+                assertThrows(TooLarge, request, Limit + 1, client + ": " + label);
+
+                code ping = sub (int size) {
+                    AbstractConnection c = make(client, given + {"ping_method": "GET", "ping_path": "/" + size});
+                    ConnectionClientLimitsTest::run(c.startPollConnect());
+                };
+                ping(Limit);
+                assertThrows(TooLarge, ping, Limit + 1, client + " ping: " + label);
+            }
+        }
+    }
+
+    messageSizeTest() {
+        const string MsgOpt = "max_message_size";
+        code get = int sub (*hash<auto> opts, int limit) {
+            hash<auto!> config = {"name": "limited", "url": "datastreams://127.0.0.1:1"};
+            config += {"opts": {} + opts, "limits": {MsgOpt: limit}};
+            DataStreamConnectionIo conn(config);
+            DataStreamClientIo client = conn.get(False);
+            assertEq(limit, client.getMaxMessageSizeLimit());
+            int rv = client.getMaxMessageSize();
+            client.setMaxMessageSize(0);
+            assertEq(limit, client.getMaxMessageSize(), "the holder of the client");
+            return rv;
+        };
+        int default_size = DataStreamConnectionIo::ConnectionScheme.options{MsgOpt}.default_value;
+        assertEq(Limit, get(NOTHING, Limit));
+        assertEq(default_size, get(NOTHING, default_size * 2), "a limit does not raise the default");
+        assertEq(Limit, get({MsgOpt: 0}, Limit));
+        assertEq(Limit - 1, get({MsgOpt: Limit - 1}, Limit));
+        assertEq(Limit, get({MsgOpt: Large}, Limit));
+    }
+
+    defaultTest() {
+        foreach hash<auto> h in ((
+            {"cls": "SeenMllpConnection", "url": "mllp://127.0.0.1:1", "opt": "max_frame_size", "opts": {},
+                "err": "MLLP-OPTION-ERROR", "info": MllpConnection::ConnectionScheme},
+            {"cls": "SeenImapConnection", "url": "imap://127.0.0.1:1", "opt": "max_response_size",
+                "opts": {"username": "user", "password": "invented"},
+                "err": "IMAP-CONFIG-ERROR", "info": ImapConnection::ConnectionScheme},
+        )) {
+            code get = auto sub (*hash<auto> opts, int limit, *hash<auto> rtopts) {
+                hash<auto!> config = {"name": "limited", "url": h.url};
+                config += {"opts": h.opts + opts, "limits": {h.opt: limit}};
+                create_object(h.cls, config).get(False, rtopts);
+                return SeenOptions::opts{h.opt};
+            };
+            int default_size = h.info.options{h.opt}.default_value;
+            assertGt(0, default_size, h.cls);
+            assertEq(Limit, get(NOTHING, Limit), h.cls);
+            assertEq(default_size, get(NOTHING, default_size * 2), h.cls + ": a limit does not raise the default");
+            assertEq(Limit, get({h.opt: Large}, Limit), h.cls);
+            assertEq(Limit - 1, get({h.opt: Limit - 1}, Limit), h.cls);
+            assertEq(Limit, get(NOTHING, Limit, {h.opt: Large}), h.cls + ": runtime options");
+            assertEq(Limit, get(NOTHING, Limit, {h.opt: NOTHING}), h.cls + ": no value");
+            assertEq(default_size, get(NOTHING, default_size * 2, {h.opt: NOTHING}), h.cls + ": no value, default");
+            # the options for a client that other code creates
+            hash<auto!> config = {"name": "limited", "url": h.url};
+            config += {"opts": h.opts, "limits": {h.opt: Limit}};
+            assertEq(Limit, create_object(h.cls, config).getConnectionOptions(){h.opt}, h.cls);
+            assertEq(Limit, create_object(h.cls, config).getConnectionOptions({h.opt: Large}){h.opt}, h.cls);
+            # a value that no comparison finds higher or lower
+            foreach auto value in ((@nan@, @nan@n)) {
+                string label = sprintf("%s: %s %y", h.cls, value.type(), value);
+                assertEq(Limit, get(NOTHING, Limit, {h.opt: value}), label);
+                assertEq(Limit, create_object(h.cls, config).getConnectionOptions({h.opt: value}){h.opt}, label);
+            }
+            # a negative number is left for the client, which refuses it
+            assertEq(-1, create_object(h.cls, config).getConnectionOptions({h.opt: -1}){h.opt}, h.cls);
+            assertThrows(h.err, get, (NOTHING, Limit, {h.opt: -1}), h.cls + ": negative runtime option");
+            # the client refuses these values with a limit too
+            assertThrows(h.err, get, ({h.opt: 0}, Limit), h.cls + ": 0");
+            assertThrows(h.err, get, ({h.opt: -1}, Limit), h.cls + ": negative");
+        }
+    }
+
+    subtypeTest() {
+        code info = hash<string, hash<DataProviderOptionInfo>> sub (*int default_size) {
+            hash<DataProviderOptionInfo> size = <DataProviderOptionInfo>{
+                "type": AbstractDataProviderTypeMap."int",
+                "desc": "the maximum size",
+            };
+            if (exists default_size) {
+                size.default_value = default_size;
+            }
+            return {
+                Opt: size,
+                "max_redirects": <DataProviderOptionInfo>{
+                    "type": AbstractDataProviderTypeMap."int",
+                    "desc": "the maximum number of redirects",
+                },
+            };
+        };
+        hash<auto!> config = {"name": "limited", "url": "http://127.0.0.1:1"};
+        config += {"opts": {"max_redirects": 3}, "limits": {Opt: Limit}};
+        SubtypeConnection conn(config);
+        assertEq({"max_redirects": 3}, conn.subtypeOptions(info()), "no value and no default: left out");
+        assertEq(Limit, conn.subtypeOptions(info(Large)){Opt}, "a higher default");
+        assertEq(Limit - 1, conn.subtypeOptions(info(Limit - 1)){Opt}, "a lower default");
+        assertEq(Limit, conn.subtypeOptions(info(), {Opt: Large}){Opt}, "a higher value of the caller");
+        assertEq(Limit - 1, conn.subtypeOptions(info(), {Opt: Limit - 1}){Opt}, "a lower value of the caller");
+        assertEq(-1, conn.subtypeOptions(info(), {Opt: -1}){Opt}, "a negative value: the client refuses it");
+        config += {"opts": {"max_redirects": 3, Opt: Large}};
+        assertEq(Limit, new SubtypeConnection(config).subtypeOptions(info()){Opt}, "a higher value of the connection");
+        # runtime options of an asynchronous client
+        foreach bool connect in ((False, True)) {
+            conn.getAsync(connect, {Opt: Large});
+            assertEq(Limit, SeenOptions::opts{Opt}, "runtime option of an asynchronous client");
+        }
+        # options that are given to the data provider directly
+        foreach auto value in ((Large, 0, NOTHING, @nan@, "NaN", "x")) {
+            conn.getDataProvider("sub", {Opt: value});
+            assertEq(Limit, SeenOptions::opts{Opt}, sprintf("given %y", value));
+            assertEq(Limit, conn.subtypeOptions(info(Large), {Opt: value}){Opt}, sprintf("subtype option %y", value));
+        }
+        conn.getDataProvider("sub", {"max_redirects": 1});
+        assertEq({"max_redirects": 1}, SeenOptions::opts, "only given options are lowered here");
+        # not all options are asked for
+        assertEq({"max_redirects": 3}, conn.subtypeOptions(info() - Opt));
+        remove config.limits;
+        assertEq(Large, new SubtypeConnection(config).subtypeOptions(info()){Opt}, "without a limit");
+    }
+
+    dataProviderTest() {
+        foreach *hash<auto> given in ((NOTHING, {Opt: 0}, {Opt: Large * 2})) {
+            string label = sprintf("%y", given);
+            AbstractDataProvider dp = make("HTTP async", given).getDataProvider().getChildProviderEx("get");
+            code request = auto sub (int size) {
+                return dp.doRequest({"path": "/" + size});
+            };
+            assertEq(200, request(Limit)."status-code", label);
+            assertThrows(TooLarge, request, Limit + 1, label);
+        }
+    }
+
+    #! the options that a connection class makes a data provider from are lower also in a call of the connection's owner
+    dataProviderSourceTest() {
+        foreach auto value in ((NOTHING, 0, Large, Limit, Limit - 1)) {
+            hash<auto!> config = {"name": "limited", "url": "http://127.0.0.1:1", "limits": {Opt: Limit}};
+            config.opts = {"max_redirects": 3} + (exists value ? {Opt: value} : {});
+            SourceConnection conn(config);
+            conn.getDataProvider();
+            assertEq(value === Limit - 1 ? value : Limit, SeenOptions::opts{Opt}, sprintf("given %y", value));
+            assertEq(value, conn.getRealOptions(){Opt}, "the connection's own options are not changed");
+        }
+    }
+
+    borrowerTest() {
+        foreach string client in (("HTTP async", "REST async")) {
+            foreach int value in ((0, Large * 2)) {
+                AbstractConnection conn = make(client);
+                assertEq("done", borrower.callFunction("change", conn, "opts", value));
+                if (client =~ /^REST/) {
+                    assertEq("done", borrower.callFunction("change", conn, "real_opts", value));
+                    assertEq("done", borrower.callFunction("request", conn, "/" + Limit));
+                    assertEq(TooLarge, borrower.callFunction("request", conn, "/" + (Limit + 1)));
+                    assertEq(TooLarge, borrower.callFunction("request", conn, "/" + (Limit + 1), {Opt: value}));
+                    assertEq("done", borrower.callFunction("requestWithCopy", conn, "/" + Limit));
+                    assertEq(TooLarge, borrower.callFunction("requestWithCopy", conn, "/" + (Limit + 1)));
+                }
+                # the next client of the connection's owner
+                check(client, conn, Limit, sprintf("changed to %d by the borrower", value));
+            }
+        }
+    }
+
+    #! A data provider that is made from a synchronous client with a limit has it as well
+    syncDataProviderTest() {
+        foreach *hash<auto> given in ((NOTHING, {Opt: 0}, {Opt: Large * 2})) {
+            string label = sprintf("%y", given);
+            HTTPClient client = make("HTTP sync", given).get(False);
+            AbstractDataProvider dp = new HttpClientDataProvider(client).getChildProviderEx("get");
+            assertEq(200, dp.doRequest({"path": "/" + Limit})."status-code", label);
+            assertThrows(TooLarge, \dp.doRequest(), {"path": "/" + (Limit + 1)}, label);
+        }
+        AbstractDataProvider dp = new HttpClientDataProvider(cast<HTTPClient>(make("HTTP sync", NOTHING, {})
+            .get(False))).getChildProviderEx("get");
+        assertEq(200, dp.doRequest({"path": "/" + Large})."status-code", "without a limit");
+    }
+
+    borrowerOtherTest() {
+        foreach hash<auto> h in ((
+            {"cls": "SeenMllpConnection", "url": "mllp://127.0.0.1:1", "opt": "max_frame_size", "opts": {}},
+            {"cls": "SeenImapConnection", "url": "imap://127.0.0.1:1", "opt": "max_response_size",
+                "opts": {"username": "user", "password": "invented"}},
+        )) {
+            hash<auto!> config = {"name": "limited", "url": h.url};
+            config += {"opts": h.opts, "limits": {h.opt: Limit}};
+            AbstractConnection conn = create_object(h.cls, config);
+            assertEq("done", borrower.callFunction("makeClient", conn), h.cls);
+            assertEq(Limit, SeenOptions::opts{h.opt}, h.cls);
+            assertEq("done", borrower.callFunction("changeOption", conn, h.opt, Large), h.cls);
+            SeenOptions::opts = NOTHING;
+            assertEq("PERMISSION-DENIED", borrower.callFunction("makeClient", conn),
+                h.cls + ": option changed by the borrower");
+            assertNothing(SeenOptions::opts, h.cls);
+            # the next client of the connection's owner
+            conn.get(False);
+            assertEq(Limit, SeenOptions::opts{h.opt}, h.cls);
+        }
+    }
+
+    #! The options are changed after the check of the lent connection and before its private copy is made
+    borrowerRaceTest() {
+        if (!Option::HAVE_LIBRARY_DEBUGGING) {
+            testSkip("the hook is only in a debug build of the library");
+        }
+        int calls = 0;
+        call_static_method("ConnectionProvider::AbstractConnection", "dbgSetLentTargetHook",
+            sub (AbstractConnection c) {
+                ++calls;
+                c.opts{Opt} = Large * 2;
+                cast<RestConnection>(c).real_opts{Opt} = Large * 2;
+            });
+        on_exit call_static_method("ConnectionProvider::AbstractConnection", "dbgSetLentTargetHook");
+        assertEq("done", borrower.callFunction("request", make("REST async"), "/" + Limit));
+        assertEq(TooLarge, borrower.callFunction("request", make("REST async"), "/" + (Limit + 1)));
+        assertEq(TooLarge, borrower.callFunction("requestWithCopy", make("REST async"), "/" + (Limit + 1)));
+        assertGe(3, calls, "the options were changed");
+    }
+
+    selfCopyTest() {
+        code make = SelfCopyConnection sub (*hash<auto> opts, *hash<auto> limits) {
+            hash<auto!> config = {"name": "limited", "url": "http://" + address};
+            config += {"opts": {} + opts} + (limits ? {"limits": limits} : {});
+            SelfCopyConnection conn(config);
+            bool first = True;
+            conn.on_copy = sub () {
+                if (first) {
+                    first = False;
+                    on_exit first = True;
+                    conn.copy();
+                }
+            };
+            return conn;
+        };
+        make().getAsync(False);
+        assertThrows("CONNECTION-COPY-ERROR", sub () {
+            make(NOTHING, {Opt: Limit}).getAsync(False);
+        });
+        # no private copy is needed if no option is higher
+        assertEq(Limit, make({Opt: Limit}, {Opt: Limit}).getAsync(False).getMaxResponseBodySizeLimit());
+    }
+}

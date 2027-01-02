@@ -14,6 +14,7 @@ class AsyncApiAlternatives inherits QUnit::Test {
     constructor() : Test("Converted values of alternatives", "1.0", \ARGV) {
         addTestCase("object properties", \objectTest());
         addTestCase("single and array values", \scalarTest());
+        addTestCase("a list beside an alternative that accepts the single value", \neighbourTest());
         addTestCase("ambiguous and ordered alternatives", \orderTest());
         set_return_value(main());
     }
@@ -65,6 +66,21 @@ class AsyncApiAlternatives inherits QUnit::Test {
             roundTrip({"type": "array", "items": schema}, (2026-01-02,), ("2026-01-02",), (2026-01-02,));
             roundTrip({key: ({"type": "string", "format": "byte"},)}, "abc", "YWJj", <616263>);
         }
+    }
+
+    #! The first alternative accepts q as it is, so that no other one is asked for a list for r, but not the list for q
+    neighbourTest() {
+        hash<auto> list_of_q = {"required": ("q",), "properties": {"q": {"type": "array"}}};
+        AsyncApi3Schema doc = load({"v": {"type": "object", "properties": {"q": {"type": "array"}},
+            "oneOf": ({"not": list_of_q}, {"properties": {"r": {"type": "array"}}})}},
+            {"$ref": "#/components/schemas/v"});
+        auto value = parse_json(make_json({"q": "b", "r": "c"}));
+        assertThrows("SCHEMA-VALIDATION-ERROR", sub () {
+            doc.validateIncomingMessage("c", \value, {});
+        });
+        value = parse_json(make_json({"q": ("b",), "r": ("c",)}));
+        doc.validateIncomingMessage("c", \value, {});
+        assertEq({"q": ("b",), "r": ("c",)}, value);
     }
 
     orderTest() {

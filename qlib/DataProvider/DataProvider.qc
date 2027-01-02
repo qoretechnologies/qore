@@ -527,6 +527,7 @@ public class DataProvider {
             "powerpointread": "PowerPointDataProvider",
             "powerpointwrite": "PowerPointDataProvider",
             "qdrant": "QdrantDataProvider",
+            "reddit": "RedditDataProvider",
             "redis": "RedisDataProvider",
             "restclient": "RestClientDataProvider",
             "restschema": "RestSchemaDataProvider",
@@ -1287,7 +1288,8 @@ AbstractDataProvider db = DataProvider::getFactoryObjectFromStringUseEnv("db{dat
             } catch (hash<ExceptionInfo> ex) {
                 # the description of a LITERAL-VALUE-ERROR holds only fixed text; any other error of the parser can
                 # quote the option string, so it is not shown
-                throw "PROVIDER-ERROR", sprintf("the option string of %s cannot be parsed%s", shown_name,
+                throw dp_is_ended_error(ex.err) ? ex.err : "PROVIDER-ERROR", sprintf(
+                    "the option string of %s cannot be parsed%s", shown_name,
                     ex.err == "LITERAL-VALUE-ERROR" ? ": " + ex.desc : "");
             }
             if (exists options && options.typeCode() != NT_HASH) {
@@ -3247,6 +3249,125 @@ if (errors) {
             }
         }
         return diags;
+    }
+
+    #! Parses a single-provider DPQL query string into a typed @ref DataProviderQuery
+    /** @param text the DPQL query string to parse
+        @param expressions optional map of expression names to their info for validation
+
+        @return the parsed @ref DataProviderQuery
+
+        @throw DPQL-PARSE-ERROR if the query has syntax or structural errors
+
+        @since %DataProvider 3.80
+    */
+    static hash<DataProviderQuery> parseDpqlQuery(string text,
+            *hash<string, hash<DataProviderExpressionInfo>> expressions) {
+        DpqlParser parser(expressions ?? DataProviderGenericExpressions);
+        return parser.parseQuery(text);
+    }
+
+    #! Parses a single-provider DPQL query string with full diagnostic and token information
+    /** @param text the DPQL query string to parse
+        @param expressions optional map of expression names to their info for validation
+        @param fields optional map of field names to field definitions for type-hint context
+
+        @return a @ref DpqlQueryParseResult containing the query, positioned diagnostics, and tokens
+
+        @since %DataProvider 3.80
+    */
+    static hash<DpqlQueryParseResult> parseDpqlQueryWithInfo(string text,
+            *hash<string, hash<DataProviderExpressionInfo>> expressions,
+            *hash<string, AbstractDataField> fields) {
+        DpqlParser parser(expressions ?? DataProviderGenericExpressions, fields);
+        return parser.parseQueryWithInfo(text);
+    }
+
+    #! Serializes a @ref DataProviderQuery to canonical DPQL query text
+    /** @param query the typed query to serialize
+        @param expressions optional map of expression names to their info
+
+        @return the canonical DPQL query text
+
+        @throw DPQL-SERIALIZE-ERROR if the query has an invalid shape or unsupported joins
+
+        @since %DataProvider 3.80
+    */
+    static string serializeDpqlQuery(hash<DataProviderQuery> query,
+            *hash<string, hash<DataProviderExpressionInfo>> expressions) {
+        DpqlSerializer serializer(expressions ?? DataProviderGenericExpressions);
+        return serializer.serializeQuery(query);
+    }
+
+    #! Validates a DPQL query string against optional source record fields and server expressions
+    /** @param text the DPQL query string to validate
+        @param fields optional map of available source fields for path and type validation
+        @param expressions optional map of expression names to their info
+        @param server_expressions optional map of server-side expression names for \c where validation
+
+        @return a list of positioned diagnostic messages for any syntax, structural, or field validation errors
+
+        @since %DataProvider 3.80
+    */
+    static list<hash<DpqlDiagnostic>> validateDpqlQuery(string text,
+            *hash<string, AbstractDataField> fields,
+            *hash<string, hash<DataProviderExpressionInfo>> expressions,
+            *hash<string, hash<DataProviderExpressionInfo>> server_expressions) {
+        DpqlParser parser(expressions ?? DataProviderGenericExpressions, fields);
+        hash<DpqlQueryParseResult> result = parser.parseQueryWithInfo(text);
+        list<hash<DpqlDiagnostic>> diags = result.diagnostics;
+        if (result.success && exists result.query) {
+            diags += parser.validateQuery(result.query, fields, server_expressions);
+        }
+        return diags;
+    }
+
+    #! Gets all tokens from a DPQL query for syntax highlighting
+    /** @param text the DPQL query text
+        @param expressions optional map of expression names to their info
+
+        @return a list of tokens with type and position information
+
+        @since %DataProvider 3.80
+    */
+    static list<hash<DpqlTokenInfo>> getDpqlQueryTokens(string text,
+            *hash<string, hash<DataProviderExpressionInfo>> expressions) {
+        DpqlParser parser(expressions ?? DataProviderGenericExpressions);
+        return parser.parseQueryWithInfo(text).tokens;
+    }
+
+    #! Gets DPQL query completions at the given cursor position
+    /** @param text the DPQL query text
+        @param position cursor position (0-based character offset)
+        @param fields available source fields for completion
+        @param expressions optional map of expression names to their info
+        @param template_context optional context hash forwarded to template completion callbacks
+
+        @return a list of completion items sorted by priority
+
+        @since %DataProvider 3.80
+    */
+    static list<hash<DpqlCompletionItem>> getDpqlQueryCompletions(string text, int position,
+            hash<string, AbstractDataField> fields,
+            *hash<string, hash<DataProviderExpressionInfo>> expressions,
+            *hash<auto> template_context) {
+        DpqlCompletionProvider provider(expressions ?? DataProviderGenericExpressions);
+        return provider.getQueryCompletions(text, position, fields, template_context);
+    }
+
+    #! Gets signature help for a DPQL query at the given cursor position
+    /** @param text the DPQL query text
+        @param position cursor position (0-based character offset)
+        @param expressions optional map of expression names to their info
+
+        @return signature help information, or @ref nothing if the cursor is not inside a function or aggregate call
+
+        @since %DataProvider 3.80
+    */
+    static *hash<DpqlSignatureHelp> getDpqlQuerySignatureHelp(string text, int position,
+            *hash<string, hash<DataProviderExpressionInfo>> expressions) {
+        DpqlCompletionProvider provider(expressions ?? DataProviderGenericExpressions);
+        return provider.getQuerySignatureHelp(text, position);
     }
 
     #! Loads data providers from the environment

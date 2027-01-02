@@ -119,7 +119,7 @@ public class DiagJsonCliTest inherits QUnit::Test {
     testJsonLanguageTrapWarning() {
         string out = runTrapDiag("nothing sub f() { int x; int y = x; }");
         assertRegex("\"severity\":\"warning\"", out);
-        assertRegex("\"code\":\"LANGUAGE-TRAP\"", out);
+        assertRegex("\"code\":\"UNASSIGNED-VARIABLE\"", out);
         assertRegex("\"id\":\"UNINITIALIZED-LOCAL-READ\"", out);
         assertRegex("\"variable\":\"x\"", out);
         assertRegex("initialize 'x' before this read", out);

@@ -138,6 +138,13 @@ Breakpoint::destructor() {
 
 //! Set enabled state to breakpoint.
 /**
+    @code{.py}
+%allow-debugger
+sub pauseBreakpoint(Breakpoint bp) {
+    bp.setEnabled(False);
+}
+    @endcode
+
  * @param enabled the enabled state to set
  * @throw SANDBOX-ACCESS-ERROR code that a sandbox governs or that may not read external information cannot
  *     change a Program that no sandbox governs through the debugging API (since %Qore 3.0; see
@@ -162,6 +169,14 @@ nothing Breakpoint::setEnabled(bool enabled) [flags=NAMED_ARGS] {
 //! Get enabled state of breakpoint.
 /**
  *
+    @code{.py}
+%allow-debugger
+sub showStatus(Breakpoint bp) {
+    if (bp.getEnabled()) {
+        printf("Breakpoint %d is enabled\n", bp.getBreakpointId());
+    }
+}
+    @endcode
  */
 bool Breakpoint::getEnabled() {
     // the Program of another tenant that the breakpoint is assigned to is not used in a trusted build that a tenant
@@ -207,6 +222,14 @@ nothing Breakpoint::setPolicy(softint policy) [flags=NAMED_ARGS] {
 
 //! Get policy how thread list is evaluated. See @ref breakpoint_policy_options
 /**
+    @code{.py}
+%allow-debugger
+sub showPolicy(Breakpoint bp) {
+    if (bp.getPolicy() == BreakpointPolicyAccept) {
+        print("Only listed threads can stop here\n");
+    }
+}
+    @endcode
  */
 int Breakpoint::getPolicy() {
     // the Program of another tenant that the breakpoint is assigned to is not used in a trusted build that a tenant
@@ -220,6 +243,14 @@ int Breakpoint::getPolicy() {
 //! Assign @ref Qore::Program "Program" to breakpoint.
 /**
  *
+    @code{.py}
+%allow-debugger
+Program child();
+Breakpoint bp();
+bp.assignProgram(child.getProgram());
+printf("%d breakpoint assigned\n", child.getProgram().getBreakpoints().size());
+    @endcode
+
  *  @param program the program to assign to the breakpoint
  *
  *  @throw PROGRAM-ERROR called in a call of a Program for code restricted from external information, or for
@@ -277,6 +308,14 @@ nothing Breakpoint::unassignProgram() {
 
 //! Get @ref Qore::ProgramControl "ProgramControl" assigned to the breakpoint
 /**
+    @code{.py}
+%allow-debugger
+Program child();
+Breakpoint bp();
+bp.assignProgram(child.getProgram());
+printf("Program %d\n", bp.getProgram().getProgramId());
+    @endcode
+
    @throw BREAKPOINT-ERROR if a program is not assigned to @ref Breakpoint instance
 
  */
@@ -299,6 +338,16 @@ ProgramControl Breakpoint::getProgram() [flags=RET_VALUE_ONLY; dom=DEBUGGER] {
 
 //! Assign breakpoint to a statement.
 /**
+    @code{.py}
+%allow-debugger
+Program child();
+child.parse("int total = 0;", "orders.q");
+ProgramControl pc = child.getProgram();
+Breakpoint bp();
+bp.assignProgram(pc);
+bp.assignStatement(pc.findStatementId("orders.q", 1));
+    @endcode
+
  * @param statement_id the statement ID to assign to the breakpoint
  * @throw SANDBOX-ACCESS-ERROR code that a sandbox governs or that may not read external information cannot
  *     change a Program that no sandbox governs through the debugging API (since %Qore 3.0; see
@@ -348,6 +397,15 @@ nothing Breakpoint::unassignStatement(int statement_id) [flags=NAMED_ARGS] {
 
 //! Get list of statements
 /**
+    @code{.py}
+%allow-debugger
+sub showLocations(Breakpoint bp) {
+    foreach int id in (bp.getStatementIds()) {
+        printf("Statement %d\n", id);
+    }
+}
+    @endcode
+
  *  @see @ref Qore::Program::resolveStatementId() "Program::resolveStatementId()"
  */
 list<int> Breakpoint::getStatementIds() {
@@ -362,6 +420,14 @@ list<int> Breakpoint::getStatementIds() {
 //! Get list of the thread IDs
 /**
  *
+    @code{.py}
+%allow-debugger
+sub showThreadList(Breakpoint bp) {
+    foreach int tid in (bp.getThreadIds()) {
+        printf("Thread %d\n", tid);
+    }
+}
+    @endcode
  */
 list<int> Breakpoint::getThreadIds() {
     // the Program of another tenant that the breakpoint is assigned to is not used in a trusted build that a tenant
@@ -413,6 +479,14 @@ nothing Breakpoint::setThreadIds(softlist<softint> thread_ids) [flags=NAMED_ARGS
 
 //! Add thread ID to the list
 /**
+    @code{.py}
+%allow-debugger
+sub watchWorker(Breakpoint bp, int workerId) {
+    bp.addThreadId(workerId);
+    bp.setPolicy(BreakpointPolicyAccept);
+}
+    @endcode
+
  * @param thread_id the thread ID to add
  * @throw SANDBOX-ACCESS-ERROR code that a sandbox governs or that may not read external information cannot
  *     change a Program that no sandbox governs through the debugging API (since %Qore 3.0; see
@@ -459,6 +533,15 @@ nothing Breakpoint::removeThreadId(int thread_id) [flags=NAMED_ARGS] {
 
 //! Check if thread is ID in list
 /**
+    @code{.py}
+%allow-debugger
+sub addWorker(Breakpoint bp, int workerId) {
+    if (!bp.isThreadId(workerId)) {
+        bp.addThreadId(workerId);
+    }
+}
+    @endcode
+
  * @param thread_id the thread ID to check
  */
 bool Breakpoint::isThreadId(softint thread_id) [flags=NAMED_ARGS] {
@@ -495,6 +578,11 @@ nothing Breakpoint::clearThreadIds() {
 
 //! Get breakpoint id
 /**
+    @code{.py}
+%allow-debugger
+Breakpoint bp();
+printf("New breakpoint ID: %d\n", bp.getBreakpointId());
+    @endcode
  */
 int Breakpoint::getBreakpointId() [flags=RET_VALUE_ONLY;] {
    return bkpt->getBreakpointId();

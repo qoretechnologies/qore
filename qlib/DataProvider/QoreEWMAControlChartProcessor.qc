@@ -100,6 +100,8 @@ public class QoreEWMAControlChartProcessor inherits AbstractAnalyticsProcessor {
     }
 
     #! Creates the object with the given options
+    /** @throw CONSTRUCTOR-ERROR the smoothing factor is outside (0, 1] or the sigma multiplier is not positive
+    */
     constructor(hash<auto> options) {
         if (exists options.lambda) {
             float l = options.lambda.toFloat();

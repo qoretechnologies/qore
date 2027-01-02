@@ -125,6 +125,11 @@ public class ConnectStreamEventDataProvider inherits AbstractDataProvider, Delay
         Condition cond();
     }
 
+    private:internal {
+        #! The permission to replace the environment variable references in the locations of the TLS files
+        transient *EnvReferenceProof env_proof;
+    }
+
     #! Creates the stream event data provider
     /** @param service the service name
         @param method the method name
@@ -132,15 +137,21 @@ public class ConnectStreamEventDataProvider inherits AbstractDataProvider, Delay
         @param opts provider options
         @param request_type optional request type
         @param response_type optional response type
+        @param env_proof the permission to replace the environment variable references in the locations of the TLS
+        files, given by the provider that creates this one; without it, the permission is taken as described for
+        @ref Util::EnvReferenceProof::takeForHolder() "EnvReferenceProof::takeForHolder()" (since
+        %ConnectDataProvider 1.9)
     */
     constructor(string service, string method, int rpc_type,
             hash<ConnectDataProviderOptions> opts,
             *AbstractDataProviderType request_type,
-            *AbstractDataProviderType response_type) {
+            *AbstractDataProviderType response_type,
+            *EnvReferenceProof env_proof) {
         m_service = service;
         m_method = method;
         m_rpc_type = rpc_type;
         m_opts = opts;
+        self.env_proof = env_proof ?? EnvReferenceProof::takeForHolder(ConnectDataProvider::getTlsLocations(opts));
         m_request_type = request_type;
         m_response_type = response_type;
     }
@@ -324,8 +335,9 @@ public class ConnectStreamEventDataProvider inherits AbstractDataProvider, Delay
         try {
             Connect::AbstractConnectCodec codec = ConnectMethodDataProvider::createCodecStatic(
                 m_opts);
+            *EnvReferenceGrant env_grant = env_proof ? env_proof.grant() : NOTHING;
             Connect::ConnectClient client(m_opts.url, codec,
-                ConnectDataProvider::getClientOptions(m_opts));
+                ConnectDataProvider::getClientOptionsWithFiles(m_opts));
             on_exit {
                 client.shutdown();
             }
@@ -413,11 +425,14 @@ public class ConnectStreamEventDataProvider inherits AbstractDataProvider, Delay
                 notifyObservers(EVENT_CONNECT_STREAM_COMPLETE, {});
             }
         } catch (hash<ExceptionInfo> ex) {
-            {
+            defer_thread_cancel(sub () {
                 AutoLock al(mx);
                 active = False;
                 m_stream = NOTHING;
                 cond.broadcast();
+            });
+            if (ex.err == "THREAD-CANCELLED") {
+                rethrow;
             }
             notifyObservers(EVENT_CONNECT_STREAM_ERROR, {
                 "err": ex.err,

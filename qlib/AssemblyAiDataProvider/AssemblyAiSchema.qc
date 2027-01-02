@@ -169,7 +169,7 @@ public class AssemblyAiSchema {
                     Priv::AssemblyAiModuleDir + "/assemblyai-" + name + "-openapi.json");
                 parsed{name} = new RestSchemaActionSet(schema, Manifests{name}, refs{name},
                     (map $1, parsed.iterator()),
-                    NOTHING, RestSchemaActionSet::LazyResponseTypes);
+                    NOTHING, RestSchemaActionSet::LazyTypes);
             }
         }
         return parsed;

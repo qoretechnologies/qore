@@ -848,6 +848,12 @@ public class SandboxCallLimitsBase inherits QUnit::Test {
         const WallMs = 50;
         #! code of the sandbox that reports a limit that is exceeded: a loop is a check, a call alone is not
         const Next = "sub next() { for (int i = 0; i < 2; ++i) { } }";
+        #! the handler of code that fills up its memory: the row needs a use above the limit, not a refused allocation
+        /** Code that fills up its memory keeps its values in short lists, as the growth of a long list is refused before
+            it is made
+        */
+        const OverLimit = " catch (hash<ExceptionInfo> ex) { if (ex.desc !~ /was exceeded/) {"
+            " throw 'NOT-OVER-LIMIT', ex.desc; } }";
         const Modes = {"ast": ExecMode::EM_AST, "ir": ExecMode::EM_IR, "jit": ExecMode::EM_JIT,
             "tiered": ExecMode::EM_TIERED};
 
@@ -1374,10 +1380,10 @@ public class SandboxCallLimitsBase inherits QUnit::Test {
             # a wait looks for limits as well
             usleep(1us);
         });
-        # small values: a large one is refused before it is made, and the use stays below the limit.  No loop after the
-        # limit, as its check would end the code
+        # small values in short lists: a large value, and the growth of a long list, are refused before they are made,
+        # which leaves the use below the limit.  No loop after the limit, as its check would end the code
         Program p = tenant(mode, "our int n = 0; our list<auto> l = ();"
-            " sub t(code build) { int k = 0; try { while (True) { l += ('x' + ++k); } } catch () { }"
+            " sub t(code build) { int k = 0; try { while (True) { l[k / 500] += ('x' + ++k,); } }" + OverLimit
             + strmul(" try { build(); } catch () { } try { r(900); } catch () { }", 20) + " }"
             " sub r(int i) { ++n; if (i) { int half = (i - 1) / 2; r(half); if (i - 1 - half) { r(i - 2 - half); } } }"
             " int sub get() { return n; }", sm);
@@ -1395,7 +1401,7 @@ public class SandboxCallLimitsBase inherits QUnit::Test {
         SandboxManager sm1();
         sm1.setMemoryLimit(16 * 1024 * 1024);
         Program p1 = tenant(mode, "our list<auto> l = (); sub t(object h, code build) { int k = 0;"
-            " try { while (True) { l += ('x' + ++k); } } catch () { } h.builds(build); }", sm1);
+            " try { while (True) { l[k / 500] += ('x' + ++k,); } }" + OverLimit + " h.builds(build); }", sm1);
         HostLock h();
         list<hash<ExceptionInfo>> l = run(auto sub () { return exceptions(p1, "t", (h, build)); });
         sm1.setMemoryLimit(0);
@@ -1748,8 +1754,8 @@ public class SandboxCallLimitsBase inherits QUnit::Test {
                 " sub time() { try { child.callFunction('f'); } catch (hash<ExceptionInfo> ex) {"
                 " n += ex.err == 'SANDBOX-TIMEOUT' ? 1 : 0; } }"
                 " sub memory() { usleep(100ms); try { string str = strmul('x', 3670016); list<auto> l = (); int i = 0;"
-                " while (True) { l += ('x' + ++i); } } catch (hash<ExceptionInfo> ex) {"
-                " n += ex.err == 'SANDBOX-MEMORY-LIMIT' ? 1 : 0; } }"
+                " while (True) { l[i / 500] += ('x' + ++i,); } } catch (hash<ExceptionInfo> ex) {"
+                " n += ex.err == 'SANDBOX-MEMORY-LIMIT' && ex.desc =~ /was exceeded/ ? 1 : 0; } }"
                 " sub t(object h, code c) { try { while (True) { } } catch () { } h.countRounds(c, 20); }"
                 " int sub get() { return n; }", sm);
             p.callFunction("init", mode);
@@ -2006,9 +2012,9 @@ public class SandboxCallLimitsBase inherits QUnit::Test {
             " else { h.spentStart(stop, q, use, \\now()); } }"
             # after the memory limit, whose memory stays in use while code of the host runs
             " sub memory(object h, code stop, Queue q) { list<auto> l = (); int i = 0;"
-            " try { while (True) { l += ('x' + ++i); } } catch () { } h.host(stop, q); }"
+            " try { while (True) { l[i / 500] += ('x' + ++i,); } }" + OverLimit + " h.host(stop, q); }"
             " sub manyMemory(object h, Queue q) { list<auto> l = (); int i = 0;"
-            " try { while (True) { l += ('x' + ++i); } } catch () { } "
+            " try { while (True) { l[i / 500] += ('x' + ++i,); } }" + OverLimit + " "
             + strmul("try { h.one(q); } catch () { } ", 3000) + "}"
             " sub many(object h, code stop) { stop(); " + strmul("try { h.one(); } catch () { } ", 3000) + "}"
             " sub chain(object h, code stop, Queue q, string kind) { h.chain(stop, q, kind); }"
@@ -2361,7 +2367,7 @@ public class SandboxCallLimitsBase inherits QUnit::Test {
             " sub t(string s) { l = (s + 'a', s + 'b', s + 'c'); try { f(1); } catch () { }"
             " try { f(400); } catch () { } l = (); } int sub get() { return n; }", own);
         Program p = tenant(mode, "our list<auto> l = (); sub t(code c) { int i = 0;"
-            " try { while (True) { l += ('x' + ++i); } } catch () { }"
+            " try { while (True) { l[i / 500] += ('x' + ++i,); } }" + OverLimit
             + strmul(" try { c(); } catch () { }", 20) + " l = (); }", sm);
         string s = strmul("x", 400000);
         exceptions(p, "t", sub () { child.callFunction("t", s); });
@@ -2604,7 +2610,8 @@ public class SandboxCallLimitsBase inherits QUnit::Test {
             sm.setMemoryLimit(256 * 1024 * 1024);
             string rv = strmul("x", size);
             sm.setMemoryLimit(16 * 1024 * 1024);
-            list<int> l = (map $1, xrange(1, 100000));
+            # short lists: the growth of a long one is refused before it is made
+            list<auto> l = (map (map $1, xrange(1, 1000)), xrange(1, 100));
             return rv;
         };
     }
@@ -3232,8 +3239,8 @@ public class SandboxCallLimitsBase inherits QUnit::Test {
         Program p = tenant(mode, "our list<auto> l = (); our int n = 0; our *Counter done;"
             " sub f(int d) { ++n; if (d) { f(d - 1); f(d - 1); } }"
             " sub g() { on_exit done.dec(); try { f(13); } catch () { } }"
-            " sub t(Counter c) { done = c; int i = 0; try { while (True) { l += ('x' + ++i); } } catch () { }"
-            " background g(); }"
+            " sub t(Counter c) { done = c; int i = 0; try { while (True) { l[i / 500] += ('x' + ++i,); } }" + OverLimit
+            + " background g(); }"
             " int sub get() { return n; }", sm);
         # an object of the host: a wait for an object of the sandbox is a call in it, which has its limits
         Counter done(1);
@@ -3290,8 +3297,8 @@ public class SandboxCallLimitsBase inherits QUnit::Test {
                 " if (i) { try { f(i - 1, c); } catch () { } try { f(i - 1, c); } catch () { } } }"
                 " sub t(Counter c) { try { while (True) { } } catch () { } f(13, c); }', 'child'); }"
                 " sub t(Counter c, code pass) { pass();"
-                + (limit == "SANDBOX-MEMORY-LIMIT" ? " int i = 0; try { while (True) { l += ('x' + ++i); } }"
-                    " catch () { }" : "")
+                + (limit == "SANDBOX-MEMORY-LIMIT" ? " int i = 0; try { while (True) { l[i / 500] += ('x' + ++i,); } }"
+                    + OverLimit : "")
                 + strmul(" try { child.callFunction('t', c); } catch () { }", 20) + " l = (); }", sm);
             p.callFunction("init", mode);
             Counter c();
@@ -3311,8 +3318,8 @@ public class SandboxCallLimitsBase inherits QUnit::Test {
             sm.setMemoryLimit(16 * 1024 * 1024);
             Program p = tenant(mode, "our list<auto> l = (); our CallContext ctx; sub g() { }"
                 " sub capture() { ctx = get_call_context(); }"
-                " sub step(object h) { try { int i = 0; while (True) { l += ('x' + ++i); } } catch () { }"
-                " try { h.countCalls(1100); } catch () { } l = (); }"
+                " sub step(object h) { try { int i = 0; while (True) { l[i / 500] += ('x' + ++i,); } }" + OverLimit
+                + " try { h.countCalls(1100); } catch () { } l = (); }"
                 " sub run(object h) { with_call_context(ctx, sub () { step(h); }); }"
                 " sub own(object h) { step(h); with_call_context(ctx, \\g()); usleep(1100ms); step(h); }", sm);
             HostLock h();
@@ -3470,8 +3477,9 @@ public class SandboxCallLimitsBase inherits QUnit::Test {
             Program p = tenant(mode, "our int n = 0; our int d = 0; our list<auto> l = (); our code b;"
                 " sub f() { ++n; try { b(); } catch () { } if (d < 13) { ++d; try { f(); } catch () { }"
                 " try { f(); } catch () { } --d; } }"
-                " sub t(code build) { b = build; int i = 0; try { while (True) { l += ('x' + ++i); } } catch () { }"
-                " f(); } int sub get() { return n; }", sm);
+                " sub t(code build) { b = build; int i = 0; try { while (True) { l[i / 500] += ('x' + ++i,); } }"
+                + OverLimit
+                + " f(); } int sub get() { return n; }", sm);
             try {
                 p.callFunction("t", build);
             } catch (hash<ExceptionInfo> ex) {
@@ -3524,7 +3532,8 @@ public class SandboxCallLimitsBase inherits QUnit::Test {
         sm.setMemoryLimit(16 * 1024 * 1024);
         Program p = tenant(mode, "our list<auto> l = (); our CallContext ctx;"
             " sub capture() { ctx = get_call_context(); }"
-            " sub fill(object h) { try { int i = 0; while (True) { l += ('x' + ++i); } } catch () { } count(h); }"
+            " sub fill(object h) { try { int i = 0; while (True) { l[i / 500] += ('x' + ++i,); } }" + OverLimit
+            + " count(h); }"
             " sub count(object h) { try { h.countCalls(1100); } catch () { } }"
             " sub run(object h) { with_call_context(ctx, sub () { fill(h); }); }"
             " sub again(object h) { with_call_context(ctx, sub () { count(h); }); }", sm);
@@ -3548,15 +3557,16 @@ public class SandboxCallLimitsBase inherits QUnit::Test {
         sm.setMemoryLimit(16 * 1024 * 1024);
         # the memory is released when the callback ends: the limit is not exceeded any more when its Program is left
         Program p = tenant(mode, "our list<auto> l = (); sub unlock(object h) { h.release(); }"
-            " sub fill() { list<auto> x = (); int i = 0; while (True) { x += ('x' + ++i); } }"
-            " sub t(object h) { try { h.call(sub () { fill(); }); } catch () { }"
+            " sub fill() { list<auto> x = (); int i = 0; while (True) { x[i / 500] += ('x' + ++i,); } }"
+            " sub t(object h) { try { h.call(sub () { fill(); }); }" + OverLimit
             # longer than the time of the cleanup
-            " usleep(1100ms); h.hold(); on_exit { unlock(h); h.countCalls(1100); }"
-            " int i = 0; while (True) { l += ('x' + ++i); } }", sm);
+            + " usleep(1100ms); h.hold(); on_exit { unlock(h); h.countCalls(1100); }"
+            " int i = 0; while (True) { l[i / 500] += ('x' + ++i,); } }", sm);
         HostLock h();
         list<hash<ExceptionInfo>> l = exceptions(p, "t", (h,));
         sm.setMemoryLimit(0);
         assertEq("SANDBOX-MEMORY-LIMIT", l[0].err);
+        assertRegex("was exceeded", l[0].desc, "not a refused allocation");
         assertTrue(exists l[0].callstack[0], "the first report of the second time");
         assertEq(0, h.held());
         assertHostCalls((1100,), h, "the cleanup after the second time", 1100);

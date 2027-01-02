@@ -65,12 +65,12 @@ module DebugMcpServer {
     conditions, run until a thread pauses or a time passes, and read the call stack, the variables and the values of
     expressions.  The \c qdbg-mcp tool runs it; see @ref debugging_mcp.
 
-    A debugged program runs in the server's process, like with \c qdbg, or in a debug server, such as \c qdbg-server or
-    Qorus, that the server attaches to.  Each tool answers with a JSON object that tells what happened: the stops and
-    other events of the debugger with their text, such as <tt>Paused at breakpoint 1 at main.q:3 (thread 2)</tt>, the
-    output of the program, the end of the program, and the state of the debugger.  A command that resumes a thread
-    returns when a thread pauses, when the program ends, or when its time passes; then the program is paused.  An
-    exception that matches a common pitfall of %Qore is given with a hint (see @ref common_pitfalls).
+    A debugged program runs in the server's process, like with \c qdbg, or in a debug server, such as \c qdbg-server,
+    that the server attaches to.  Each tool answers with a JSON object that tells what happened: the stops and other
+    events of the debugger with their text, such as <tt>Paused at breakpoint 1 at main.q:3 (thread 2)</tt>, the output
+    of the program, the end of the program, and the state of the debugger.  A command that resumes a thread returns
+    when a thread pauses, when the program ends, or when its time passes; then the program is paused.  An exception
+    that matches a common pitfall of %Qore is given with a hint (see @ref common_pitfalls).
 
     A stop is given with its \c reason: \c start, \c "thread start", \c breakpoint, \c step, \c pause (a pause that was requested,
     as when the time of a command passed),
@@ -94,7 +94,7 @@ module DebugMcpServer {
 
     |!Tool|!Description
     |\c qore_debug_launch|launches a %Qore script in the debugger; it pauses at its start
-    |\c qore_debug_attach|attaches to a debug server, such as \c qdbg-server or Qorus
+    |\c qore_debug_attach|attaches to a debug server, such as \c qdbg-server
     |\c qore_debug_set_breakpoint|sets a breakpoint on a line, a statement of a line or a function, with an optional condition, hit condition or log message
     |\c qore_debug_delete_breakpoint|deletes a breakpoint or a data breakpoint
     |\c qore_debug_set_data_breakpoint|sets a data breakpoint, which pauses the thread that changes a variable, or an element or key of its value (see @ref debugging_data_breakpoints)

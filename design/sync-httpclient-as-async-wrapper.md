@@ -238,7 +238,7 @@ delegates to raise their own codes:
 So the conn-mgr's error is correct where it is raised and wrong where it emerges. `QoreHttpClientObject`
 translates it at its own boundary with `q_future_rename_timeout()` (`lib/QC_FutureImpl.qpp`), which renames
 only a pending `FUTURE-TIMEOUT` and leaves anything else untouched. The two places that need it are the
-`mgr.request()` return in the non-streaming path and the `q_future_get_blocking()` return in the
+`requestOnce()`/`request()` return in the non-streaming path and the `q_future_get_http_response()` return in the
 streaming-send / non-streaming-receive path.
 
 Leaking `FUTURE-TIMEOUT` is not a cosmetic issue: `QUnit::Test::isConnectionError()` — the shared predicate
@@ -251,6 +251,41 @@ documented code with a peer that accepts and never answers.
 **Rule for any further conversion:** when a sync method starts delegating to a future-backed layer, check the
 `@throw` documentation of the method being converted and translate at the boundary. A converted method that
 raises a new error code has changed its API, whatever the docs still say.
+
+## 4b. The meaning of `timeout`
+
+`HTTPClient`'s `timeout` limits the time in which no data of the request is sent or received, as it did when each
+socket operation had it. A future or a channel has no socket operations, so the time of the data is recorded
+(`include/qore/intern/HttpClientProgress.h`):
+
+- `HttpClientProgress` holds the time of the last data of one request. The completion action creates it; the HTTP/1.x
+  poll operation, the HTTP/2 or HTTP/3 stream, and the future's state or the channel share it. Only the data of the
+  request's own stream is noted: header fields and body data that arrive, and request data that is written. A header
+  list is noted only up to its size limit.
+- `HttpClientProgressWait` is the caller's wait. It ends when the limit has passed since the later of the start of this
+  wait and the last data. The I/O thread wakes nobody for progress: the caller sleeps until the limit could have passed
+  and then looks at the record.
+- When it has passed, data can still be in the socket's buffer because the I/O thread is late. The caller asks the
+  I/O thread for one more read pass (`HttpClientIdleCheck::requestPass()`) and waits for its end, no longer than
+  `qore_http_read_pass_wait_us()`: the limit itself and at most 1 s with a limit below 5 s, 5 s from there on. A
+  connection that is busy with other streams gives no answer. So a silent request fails at the limit at the earliest,
+  and that time later at the latest; a request whose data arrived in time does not fail unless the I/O thread is later
+  than that. A read of the next part of a streamed
+  response has no connection to ask: it fails at the limit, and data that comes later stays in the channel for the next
+  read.
+
+Lock order: the lock of `HttpClientReadPassWaiter`, then the lock of the future or the channel. The I/O thread tells
+the waiters after a read pass, without a lock of the poll operation or its session.
+
+Data counts when it arrives, not when the caller reads it. A slow receive callback is not charged for its own time, as
+each wait starts a whole limit, and data that is already in the channel is delivered at once.
+
+These waits keep a deadline: getting a connection or a stream, the wait of a persistent client for its connection,
+the rest of a redirect response that is not used, and a WebSocket upgrade. `HttpClientConnectionManagerBase::request()`
+also keeps its deadline for its own callers (`HttpClientIo`, `RestClientIo`); `qore_http_manager_ops::request()` takes
+the meaning as an argument.
+
+`examples/test/qore/classes/HTTPClient/HttpClientProgressTimeout.qtest` tests this for each protocol.
 
 ## 5. Phases
 

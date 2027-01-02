@@ -61,7 +61,8 @@ std::unique_ptr<AbstractDecoder> AbstractDecoder::fromConfig(
         // Older Qore configs used BPEDecoder as an alias for an optional Replace followed by byte fallback.
         std::vector<std::unique_ptr<AbstractDecoder>> steps;
         if (config->existsKey("pattern")) {
-            steps.push_back(std::make_unique<ReplaceDecoder>(config, xsink));
+            steps.push_back(std::make_unique<ReplaceDecoder>(config, xsink,
+                SequenceScope::getPath(parent, "decoder", "decoders")));
             if (*xsink) {
                 return nullptr;
             }
@@ -79,7 +80,8 @@ std::unique_ptr<AbstractDecoder> AbstractDecoder::fromConfig(
     } else if (type == "Strip") {
         return std::make_unique<StripDecoder>(config, xsink);
     } else if (type == "Replace") {
-        return std::make_unique<ReplaceDecoder>(config, xsink);
+        return std::make_unique<ReplaceDecoder>(config, xsink,
+            SequenceScope::getPath(parent, "decoder", "decoders"));
     } else if (type == "Sequence") {
         return std::make_unique<SequenceDecoder>(config, xsink, parent);
     } else {

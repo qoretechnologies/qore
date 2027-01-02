@@ -30,7 +30,7 @@
 # strict argument handling
 # enable all warnings
 
-%requires RestClientIo >= 1.43
+%requires RestClientIo >= 1.48
 %requires(reexport) DataProvider >= 3.76
 %requires(reexport) GeminiRestClient
 %requires GeminiBodyShape
@@ -42,7 +42,7 @@ module GeminiDataProvider {
     # the module registers process-wide functionality (data provider factories, types, apps or callbacks)
     # the module's own code starts the background thread that produces a streamed response
     domains = "PROCESS_CONTROL,THREAD_CONTROL";
-    version = "1.6";
+    version = "1.8";
     desc = "user module providing a data provider API for Google Gemini services";
     author = "Qore Technologies, s.r.o.";
     url = "https://qore.org";
@@ -452,6 +452,16 @@ sub set_masked_chain(*hash<auto> next) {
     All the public symbols in the module are defined in the GeminiDataProvider namespace.
 
     @section geminidataproviderRelnotes Release Notes
+
+    @subsection geminidataproviderv1_8 GeminiDataProvider v1.8
+    - the limit of a connection or a client for the size of response bodies also applies to requests that upload
+      files
+      (<a href="https://github.com/qoretechnologies/qore/issues/10305">issue 10305</a>)
+
+    @subsection geminidataproviderv1_7 GeminiDataProvider v1.7
+    - Model, file, store and cache actions accept bare IDs and qualified names and reject invalid path segments.
+    - Batch embedding expands text inputs and supplies the selected model for each request.
+    - Cache updates accept updateMask and file search store deletion accepts force as optional query parameters.
 
     @subsection geminidataproviderv1_6 GeminiDataProvider v1.6
     - @ref DataProvider::AbstractDataProvider::updateConnectionObjects() "updateConnectionObjects()" raises

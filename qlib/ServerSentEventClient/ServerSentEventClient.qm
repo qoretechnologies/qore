@@ -36,13 +36,13 @@
 # strong refs drop
 %allow-weak-references
 
-%requires Util >= 3.13
+%requires Util >= 3.19
 %requires(reexport) ConnectionProvider >= 3.41
 %requires(reexport) DataProvider >= 3.67
 %requires(reexport) Logger >= 1.12
 %requires Mime
 %requires HttpUtil
-%requires HttpClientIo >= 1.14
+%requires HttpClientIo >= 1.57
 %requires HttpServerUtil >= 1.16
 %requires RestClient >= 2.12
 %requires RestClientIo >= 1.6
@@ -55,7 +55,7 @@
 module ServerSentEventClient {
     # the module registers process-wide functionality (data provider factories, types, apps or callbacks)
     domains = "PROCESS_CONTROL,THREAD_CONTROL";
-    version = "1.18";
+    version = "1.19";
     desc = "User module for handling SSE events on the client side";
     author = "David Nichols <david@qore.org>";
     url = "http://qore.org";
@@ -174,6 +174,15 @@ sse.observersReady();
     its owner releases it.
 
     @section serversenteventclient_relnotes ServerSentEventClient Release History
+
+    @subsection serversenteventclient_v1_19 Version 1.19
+    - a reference to an environment variable in the \c asyncapi option raises \c ENV-SUBSTITUTION-ERROR for code that a
+      restricting sandbox governs (see @ref util_env_subst_callers "the rules"), except in a connection for which the
+      host permitted it (see @ref util_env_subst_grants "the permission")
+    - a reference to an environment variable in a certificate or key location option stays in the option, and its value
+      is used only when the file is read (see @ref util_env_subst_grants "the permission")
+    - a connection for which the host permitted references to environment variables keeps the permission in the
+      polling operations and pings that sandboxed code starts (see @ref util_env_subst_grants "the permission")
 
     @subsection serversenteventclient_v1_18 Version 1.18
     - the connection class checks a sandboxed caller with

@@ -1,0 +1,52 @@
+#!/usr/bin/env qore
+# Copyright 2026 Qore Technologies, s.r.o.
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires Pop3Client
+%requires QUnit
+%exec-class Pop3Offline
+
+class Pop3Offline inherits QUnit::Test {
+    constructor() : QUnit::Test("Pop3Offline", "1.0") {
+        addTestCase("dot transparency across queue chunks", \testDotStuffing());
+        addTestCase("empty body versus blank line", \testEmptyBody());
+        addTestCase("pending command has no reply or body", \testPendingCommand());
+        addTestCase("decode split UTF-8 after joining bytes", \testSplitCharacter());
+        set_return_value(main());
+    }
+
+    testDotStuffing() {
+        PollPipeline p("fixture");
+        int id = p.addQueue();
+        # RFC 1939 section 3. Split both the stuffed dot and the terminator.
+        p.pushQueueItem(id, binary("."));
+        p.pushQueueItem(id, binary(".first\r\nmiddle.\r\n\r\n...last\r\n.\r"));
+        p.pushQueueItem(id, binary("\n"));
+        assertEq(".first\r\nmiddle.\r\n\r\n..last\r\n", Pop3Client::Pop3Client::getMultiLineData(p, id, "UTF-8"));
+        assertNothing(p.getQueueItem(id));
+    }
+
+    testEmptyBody() {
+        PollPipeline p("fixture");
+        int id = p.addQueue();
+        p.pushQueueItem(id, binary(".\r\n"));
+        assertNothing(Pop3Client::Pop3Client::getMultiLineData(p, id, "UTF-8"));
+        p.pushQueueItem(id, binary("\r\n.\r\n"));
+        assertEq("\r\n", Pop3Client::Pop3Client::getMultiLineData(p, id, "UTF-8"));
+    }
+
+    testPendingCommand() {
+        Socket sock();
+        Pop3Client::Pop3ConnectedCommandPollOperation op(sock, "LIST", True);
+        assertEq("", op.getResponseLine());
+        assertEq("", op.getDataString());
+    }
+
+    testSplitCharacter() {
+        PollPipeline p("fixture");
+        int id = p.addQueue();
+        p.pushQueueItem(id, <636166c3>);
+        p.pushQueueItem(id, <a90d0a2e0d0a>);
+        assertEq("café\r\n", Pop3Client::Pop3Client::getMultiLineData(p, id, "UTF-8"));
+    }
+}

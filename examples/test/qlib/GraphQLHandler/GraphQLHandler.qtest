@@ -96,6 +96,7 @@ class GraphQLHandlerTest inherits QUnit::Test {
         addTestCase("websocket subscriptions", \subscriptionTest());
         addTestCase("websocket subscription robustness", \subscriptionRobustnessTest());
         addTestCase("websocket subscription failed thread start", \subscriptionFailedThreadStartTest());
+        addTestCase("websocket subscription thread cancel cleanup", \subscriptionThreadCancelTest());
         addTestCase("http sse subscriptions", \sseTest());
         addTestCase("a result over sse is queued before the server has the stream", \sseResultTest());
 
@@ -879,5 +880,101 @@ class GraphQLHandlerTest inherits QUnit::Test {
         hash<auto> done_msg = parse_json(mq.get(RecvTimeout));
         assertEq("complete", done_msg.type);
         assertEq("sub1", done_msg.id);
+    }
+
+    subscriptionThreadCancelTest() {
+        Queue started();
+        Counter wait_forever(1);
+        on_exit if (wait_forever.getCount()) {
+            wait_forever.dec();
+        }
+        Queue created();
+        int call_num = 0;
+        GraphQLExecutor ex(new GraphQLSchema("type Query { x: Int } type Subscription { feed: Int }"), {
+            "Query": {"x": int sub (auto p, hash<auto> a, auto c) { return 0; }},
+            "Subscription": {
+                "feed": auto sub (auto p, hash<auto> a, auto c) {
+                    if (++call_num == 1) {
+                        started.push(gettid());
+                        wait_forever.waitForZero();
+                    }
+                    GraphQLEventQueue evq();
+                    created.push(evq);
+                    return evq;
+                },
+            },
+        });
+        Queue stream_exited();
+        Logger l("ws-cancel", LoggerLevel::getLevelInfo());
+        HttpServer srv(<HttpServerOptionInfo>{"logger": l, "debug": True});
+        on_exit srv.stop();
+        CancelTrackingGraphQLWsHandler wsh(ex, l, stream_exited);
+        srv.setHandler("gqlws", "", NOTHING, wsh);
+        srv.setDefaultHandler("gqlws", wsh);
+        int p = srv.addListener(<HttpListenerOptionInfo>{"node": "localhost", "service": 0}).port;
+
+        Queue mq();
+        WebSocketClient wsc(sub (*data msg) { if (exists msg) { mq.push(msg); } },
+            {"url": sprintf("ws://localhost:%d/graphql", p), "headers": {"Sec-WebSocket-Protocol": "graphql-transport-ws"}});
+        on_exit wsc.disconnect();
+        wsc.connect();
+        wsc.send(make_json({"type": "connection_init"}));
+        assertEq("connection_ack", parse_json(mq.get(RecvTimeout)).type);
+
+        wsc.send(make_json({"type": "subscribe", "id": "sub-cancel",
+            "payload": {"query": "subscription { feed }"}}));
+        int tid = started.get(RecvTimeout);
+        cancel_thread(tid);
+        assertEq("sub-cancel", stream_exited.get(RecvTimeout));
+
+        # Re-subscribing with the same ID must succeed (active{id} was cleaned up on thread cancel)
+        wsc.send(make_json({"type": "subscribe", "id": "sub-cancel",
+            "payload": {"query": "subscription { feed }"}}));
+        GraphQLEventQueue evq = created.get(RecvTimeout);
+        evq.post(99);
+        evq.complete();
+        hash<auto> msg;
+        do {
+            msg = parse_json(mq.get(RecvTimeout));
+        } while (msg.type == "error");
+        assertEq("next", msg.type);
+        assertEq("sub-cancel", msg.id);
+        assertEq(99, msg.payload.data.feed);
+        hash<auto> done_msg = parse_json(mq.get(RecvTimeout));
+        assertEq("complete", done_msg.type);
+        assertEq("sub-cancel", done_msg.id);
+    }
+}
+
+class CancelTrackingGraphQLWsConnection inherits GraphQLWsConnection {
+    private {
+        Queue stream_exited;
+    }
+
+    constructor(GraphQLWsHandler handler, GraphQLExecutor n_executor, auto n_ctx, int n_max_subscriptions, Queue exited)
+            : GraphQLWsConnection(handler, n_executor, n_ctx, n_max_subscriptions) {
+        stream_exited = exited;
+    }
+
+    private streamLoop(string id, hash<auto> subscription) {
+        on_exit defer_thread_cancel(sub () {
+            stream_exited.push(id);
+        });
+        GraphQLWsConnection::streamLoop(id, subscription);
+    }
+}
+
+class CancelTrackingGraphQLWsHandler inherits GraphQLWsHandler {
+    private {
+        Queue stream_exited;
+    }
+
+    constructor(GraphQLExecutor executor, *LoggerInterface logger, Queue exited)
+            : GraphQLWsHandler(executor, NOTHING, logger ? {"logger": logger} : NOTHING) {
+        stream_exited = exited;
+    }
+
+    WebSocketConnection getConnectionImpl(hash<auto> cx, hash<auto> hdr, string cid) {
+        return new CancelTrackingGraphQLWsConnection(self, executor, NOTHING, DefaultMaxSubscriptions, stream_exited);
     }
 }

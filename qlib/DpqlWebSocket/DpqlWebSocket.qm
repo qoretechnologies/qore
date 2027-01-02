@@ -34,7 +34,7 @@
 %requires HttpServerUtil
 
 module DpqlWebSocket {
-    version = "1.3";
+    version = "1.4";
     desc = "DPQL WebSocket language services for DataProvider";
     author = "Qore Technologies, s.r.o.";
     url = "https://qoretechnologies.com";
@@ -68,6 +68,15 @@ server.addListener(<HttpListenerOptionInfo>{"service": 8080});
 
     Clients connect to \c ws://localhost:8080/ws/dpql. The full message schema
     is defined in @c DpqlWebSocket/DpqlApi.asyncapi.yaml.
+
+    Check for \c query in the \c features list of the initial \c session message before sending a query.
+    Set \c kind to \c query on each such request. The default is \c condition. A \c plan request takes
+    query text and optional \c queryOptions and provider \c options after a provider context has been set.
+
+    @subsection dpqlws_v1_4 v1.4
+    - added the \c query kind to the requests and the \c plan request; the \c session message lists the features
+      of the server
+      (<a href="https://github.com/qoretechnologies/qore/issues/10458">issue 10458</a>)
 
     @subsection dpqlws_v1_3 v1.3
     - a request over a WebSocket that has a value of a wrong type is answered with an error, and the connection stays

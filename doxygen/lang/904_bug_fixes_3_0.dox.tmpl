@@ -7,13 +7,20 @@
 
     @section bug_fixes_3_0_language Language and Parsing
 
+    - @ref rethrow "rethrow" on an exception raised by a builtin function or method now keeps the original call site's
+      location (\c file, \c line, \c endline, \c source, \c offset) instead of replacing it with the location of the
+      \c rethrow statement.
+    - The parse-only diagnostic modes (<tt>\--diag-format=json</tt> and <tt>\--code-frames</tt>) now check <tt>.qm</tt>
+      files containing a <tt>module</tt> block as user modules (including sibling <tt>.qc</tt>/<tt>.ql</tt> files of a
+      separated module) without running module \c init code or emitting spurious \c MODULE-ONLY warnings (see
+      @ref cli_parse_diagnostics "Parse Diagnostics").
     - The parser accepts line breaks and comments inside the angle brackets of
       @ref data_type_declarations "built-in complex types" without including them in the type name.
     - Expressions of @ref parse_if "%if" and @ref elif "%elif" that are nested too deeply raise a parse exception
       (\c PARSE-STACK-LIMIT-EXCEEDED); their nesting had no limit.
     - Code with a refused variable declaration always gives its parse error.
-    - after a user module fails to initialize, @ref Qore::load_module() "load_module()" reports the original
-      error code and description on later unrestricted loads
+    - after a user module fails to initialize, later unrestricted calls to @ref Qore::load_module() "load_module()"
+      raise \c LOAD-MODULE-ERROR with the original error code and message in the exception description
       (<a href="https://github.com/qoretechnologies/qore/issues/9876">issue 9876</a>)
     - @ref include "%include" in a @ref try-module "%try-module" block no longer ends the block, which refused the
       block's own @ref endtry "%endtry" when the module was not available
@@ -244,10 +251,10 @@
       a class with only the same name and declarations as another class had the other class's private and
       \c private:internal access to its objects (see @ref private_access_class_identity;
       <a href="https://github.com/qoretechnologies/qore/issues/7036">issue 7036</a>)
-    - the \c reflection module enumerates the methods of a class (@ref Qore::Reflection::Class::getNormalMethods()
-      "Class::getNormalMethods()", @ref Qore::Reflection::Class::getStaticMethods() "Class::getStaticMethods()",
-      @ref Qore::Reflection::AbstractClass::getMethods() "AbstractClass::getMethods()") in declaration order, also in a
-      program compiled with \c qcc (<a href="https://github.com/qoretechnologies/qore/issues/7169">issue 7169</a>)
+    - @ref Qore::Reflection::Class::getNormalMethods() "Class::getNormalMethods()" and
+      @ref Qore::Reflection::Class::getStaticMethods() "Class::getStaticMethods()" use declaration order even with
+      \c qcc, and @ref Qore::Reflection::AbstractClass::getMethods() "AbstractClass::getMethods()" lists normal
+      methods before static methods in that order (<a href="https://github.com/qoretechnologies/qore/issues/7169">issue 7169</a>)
     - the \c reflection module enumerates the namespaces, functions and enums of a namespace
       (@ref Qore::Reflection::Namespace::getNamespaces() "Namespace::getNamespaces()", \c getFunctions(),
       @ref Qore::Reflection::Namespace::getEnums() "getEnums()") in declaration order, also in a program compiled with
@@ -305,10 +312,10 @@
       object of a subclass declared there has one value of a member inherited through
       @ref private_inheritance "private:internal" in every class context, and such classes combine as in one Program
       (issues #6671, #6668)
-    - code that the AST interpreter runs (in any execution mode) returns the value of a return in an
-      @ref on_exit "on_exit", @ref on_success "on_success" or @ref on_error "on_error" handler when a handler of the
-      same block that runs after it completes normally, as compiled code does, instead of going on with the function
-      (see @ref on_exit_return "Return Statements in Handlers"; issue #6677)
+    - the AST interpreter now keeps the return value of an @ref on_exit "on_exit" or @ref on_success "on_success"
+      handler when a later handler of the same block completes normally, as compiled code does, while a return in
+      an @ref on_error "on_error" handler still lets the exception propagate
+      (see @ref on_exit_return "Return Statements in Handlers", issue #6677)
     - \c UNREFERENCED-VARIABLE warnings ignored the code's own warning directives when the code was committed, and
       qcc and qore could disagree; a @ref disable-warning "%disable-warning" or @ref enable-warning "%enable-warning"
       directive now applies to the variables declared after it (issue #6589)
@@ -355,10 +362,10 @@
     - the parse error of a statement that assigns a list without parentheses (<tt>l = 1, 2, 3;</tt>) says that only
       the first element is assigned and that the list needs parentheses, instead of only "statement has no effect
       (list)" (see @ref list_assignment_parentheses "lists"; issue #1946)
-    - \c chomp, \c trim and \c splice with white space before the opening parenthesis and an argument that cannot
-      be an lvalue (<tt>trim ("x ")</tt>) call the function, as without the white space, instead of raising
-      "expecting lvalue"; with an argument that can be an lvalue, they are the operator, which changes it, as before
-      (see @ref keyword_operator_or_function "the operator or the function"; issue #1867)
+    - with white space before the opening parenthesis, \c chomp, \c trim and \c splice modify an lvalue in place
+      but call the function for a non-lvalue as in <tt>trim ("x ")</tt>. A following operator matters too.
+      <tt>splice ("abcd", 1) + "x"</tt> raises \c PARSE-EXCEPTION. Write <tt>splice("abcd", 1) + "x"</tt> for <tt>"ax"</tt>
+      (see @ref keyword_operator_or_function "the operator or the function", issue #1867)
     - parsing or loading a long chain of classes, each inheriting the previous one (see @ref inheritance), took time
       that grew with the fourth power of its length, as each class walked the whole hierarchy again for each of its
       ancestors; it now grows about with the square of the length (issue #6106)
@@ -476,6 +483,8 @@
       by \c %%requires or \c %%try-module are now parse warnings at the directive, returned by Program::parse(),
       instead of being written to stderr; a broken child is still always reported (see
       @ref aot_module_source_fallback)
+    - \c BINARY-MODULE-SOURCE-FALLBACK now names a refused optional-module variant and why it was not loaded (for
+      example, out of date or compiled without different optional modules; see @ref aot_module_source_fallback)
     - a call passing no value to an overloaded function with three or more variants accepting no value equally well
       could select a different variant at parse time than at run time (see @ref overloading_no_value)
     - an @ref Qore::Expression "Expression" could instantiate a class with unimplemented abstract methods instead of
@@ -523,8 +532,8 @@
         stale captured object
       - fixed false-positive and missing @ref instanceof "instanceof" \c always-returns-False parse warnings
       - fixed regular expression matching never completing on subjects larger than 5,000,000 bytes and reporting "no
-        match" when PCRE2 gives up; global matching, substitution and splitting are interrupt points; see
-        @ref qore_regex_limits and
+        match" when PCRE2 gives up; long matches, global matching, substitution and splitting are interrupt points;
+        see @ref qore_regex_limits and
         @ref qore_3_0_0_regex_errors "Regular Expression Resource Limits Now Raise an Exception"
     - fixed a bug handling nested conditional parsing directives
       (<a href="https://github.com/qoretechnologies/qore/issues/4999">issue 4999</a>)
@@ -633,9 +642,9 @@
     - the @ref push "push" and @ref unshift "unshift" operators whose operand is the lvalue's own list (\c push l, l)
       add the value that the list had, as \c += does; they added the changed list to itself, and \c unshift failed an
       assertion of a debug build (<a href="https://github.com/qoretechnologies/qore/issues/7622">issue 7622</a>)
-    - an access to a member or an element of a reference held in a container (<tt>h.a.n</tt>, <tt>l[0][1]</tt>) reads
-      the referenced value, as does a typed assignment of it (<tt>int i = l[0]</tt>); they gave no value or raised a
-      \c RUNTIME-TYPE-ERROR exception (see @ref reference_elements,
+    - a member or element access through a reference in a container (<tt>h.a.n</tt>, <tt>l[0][1]</tt>) reads the
+      referenced value, as does <tt>int i = l[0]</tt> when \c l has type <tt>list<reference<int>></tt>, while the
+      assignment from an untyped list still raises \c RUNTIME-TYPE-ERROR (see @ref reference_elements,
       <a href="https://github.com/qoretechnologies/qore/issues/6662">issue 6662</a>)
     - an operation on a container that raises an exception after changing it, such as a hash merge that stores a
       key before it refuses another one, keeps the object counts of the containers above it and is seen by the
@@ -816,6 +825,10 @@
     - @ref plus_equals_operator "+=" and @ref minus_equals_operator "-=" on a member declared as a
       @ref lvalue_references "reference" to \c auto, an or-nothing type or a union, or without a target type, go by the
       value that the reference names, instead of converting a float, number, string or list to an integer
+    - @ref Qore::HashListIterator::set() "HashListIterator::set()" (and
+      @ref Qore::HashListReverseIterator "HashListReverseIterator") now returns @ref True "True" for a valid position
+      and @ref False "False" for an invalid one, matching @ref Qore::ListIterator::set() "ListIterator::set()" and
+      @ref Qore::ListHashIterator::set() "ListHashIterator::set()"
 
     @section bug_fixes_3_0_strings Strings, Encodings and Formatting
 
@@ -923,6 +936,9 @@
       and related functions (see @ref known_encodings)
     - @ref Qore::encode_uri_request() "encode_uri_request()" encodes the characters of a string in UTF-8, not its
       bytes, and @ref Qore::strmul() "strmul()" keeps the encoding of its string
+    - the query ends at the first \c "#" in @ref Qore::encode_uri_request() "encode_uri_request()" and
+      @ref Qore::decode_uri_request() "decode_uri_request()": in the fragment, a space is \c "%20", and \c "+" and
+      \c "?" have no special meaning, as documented
     - @ref Qore::gzip() "gzip()" and @ref Qore::bzip2() "bzip2()" raise their documented errors for invalid negative
       levels
     - malformed UTF-8, UTF-16 and UTF-32 input raises \c ENCODING-CONVERSION-ERROR on every platform, also through
@@ -1204,6 +1220,9 @@
     - a child process of @ref Qore::fork() "fork()" could wait for ever for a lock or a
       @ref Qore::Thread::Queue "Queue" that another thread of its parent was just using; such a lock is free, and such a
       queue raises \c QUEUE-ERROR until it is cleared (see @ref Qore::fork() "fork()")
+    - a child process of @ref Qore::fork() "fork()" could wait for ever for a @ref Qore::Thread::Channel "Channel" or a
+      streamed HTTP response that another thread of its parent was just using; such a channel is closed there, and
+      raises \c CHANNEL-ERROR (see @ref Qore::fork() "fork()")
     - waits on named pipes on macOS did not see the end of the pipe, and waited for their whole timeout
     - the ends of a pipe from @ref Qore::File::getPipe() "File::getPipe()" were never closed
     - reads and writes of a @ref Qore::File "File" or the standard output on a nonblocking descriptor failed, returned
@@ -1221,6 +1240,9 @@
       @ref Qore::AbstractPollableIoObjectBase::getPollableDescriptor() "getPollableDescriptor()", and
       \c QoreFile::detachFd() left the object able to close the detached descriptor
     - a thread faulting with \c SIGBUS, \c SIGILL, \c SIGFPE or \c SIGTRAP hung instead of terminating the process
+    - @ref Qore::geteuid() "geteuid()" returns the effective user ID and @ref Qore::getegid() "getegid()" the effective
+      group ID of the process
+    - @ref Qore::getgroups() "getgroups()" returns all groups of its list, whatever their number
     - @ref Qore::system() "system()" starts commands with \c posix_spawn() where available and raises
       \c SYSTEM-ERROR when it cannot start one
     - fixed hangs and crashes of @ref signal_handling "signal handling" when the signal thread's wakeup was denied,
@@ -1238,6 +1260,10 @@
       with each cipher that processes data in parts
     - a cancellation, a program interrupt or a sandbox limit ends the wait of the \c history_save() and \c history_load()
       functions of the \c linenoise module for the other end of a named pipe (see @ref cancel_open "Cancellation Points")
+    - @ref Qore::File::getLockInfo() "File::getLockInfo()" initializes the <tt>struct flock</tt> passed to
+      <tt>fcntl(F_GETLK)</tt> to query a write lock over the whole file (\c F_WRLCK, \c start 0, \c len 0,
+      \c whence \c SEEK_SET, all other fields 0) instead of passing uninitialized memory, which failed with
+      \c FILE-LOCK-ERROR (\c EINVAL)
 
     @section bug_fixes_3_0_threads Threads, Programs and Runtime
 
@@ -1250,6 +1276,9 @@
       that holds the member is released first (#9672).
     - Storing an iterator where a list is expected no longer waits for ever if the iterator uses the target from another
       thread, or if two iterators read each other's targets (#9672).
+    - Iterating an object calls only iterator methods that the iterating code can call: a public method of a parent
+      class that the object's class inherits privately is not one of them for code of an unrelated class.  If no
+      method is left, \c RUNTIME-OVERLOAD-ERROR is raised, as for a call.
     - the destructor of an object that only a module option (see @ref set_module_option() "set_module_option()") holds
       when the script ends now runs instead of raising \c PROGRAM-ERROR and ending the process with exit code 3 (<a
       href="https://github.com/qoretechnologies/qore/issues/9830">issue 9830</a>)
@@ -1589,7 +1618,8 @@
       thread or read the call stacks of all threads
     - fixed @ref background "background" expressions: @ref implicit_arguments "implicit arguments" and the arguments
       of calls in @ref map "map", @ref select "select", @ref foldl "foldl" and @ref foldr "foldr" expressions had no
-      value in the new thread, and modifying a member of the object is a parse error
+      value in the new thread. Direct assignment to a member of the object that starts the thread, such as
+      <tt>background (x = 1)</tt> in a method of a class with member \c x, is a parse error.
     - fixed crashes, leaks and unhandled destructor exceptions of @ref background "background" when preparing its
       expression failed, its thread could not be created, or it released the last reference to an object
     - fixed @ref background "background" expressions that use a local variable in the arguments of a @ref new "new"
@@ -1600,9 +1630,9 @@
       AST interpreter and modified a copy in the other execution modes; it is now a parse error, as elsewhere in the
       expression
     - modifying an element or member of a local variable or member in a @ref background "background" expression crashed
-      the AST interpreter, and \c /=, \c -- of the AST interpreter's background copies were \c *= and \c ++; a value
-      that the thread copies is now refused at parse time, a member of an object is modified in the object in every
-      execution mode, and a value of unknown type is refused
+      the AST interpreter, and the AST interpreter used \c *= and \c ++ for \c /= and \c -- on background copies. The parser
+      refuses changes to a copied container or through a value of unknown type. With a local variable <tt>C o</tt>,
+      <tt>background (o.x = 1)</tt> changes the shared object's member in every execution mode.
     - fixed data races when a Program parsed classes that other threads used, such as the classes of a binary module
       loaded with @ref Qore::load_module() "load_module()" or of a module that other threads ran
     - deeply nested values and code no longer exhaust the stack: they raise \c STACK-LIMIT-EXCEEDED, and parsing them
@@ -2543,9 +2573,10 @@
       the end of a line, so that such a line is no longer refused; a line with a separator too many, or without the last
       separator of its header line, is refused now (see @ref csvutil_v1_18 "CsvUtil 1.18";
       <a href="https://github.com/qoretechnologies/qore/issues/10409">issue 10409</a>)
-    - a @ref csvutilintro "CsvUtil" numeric field with no value raises \c FIELD-VALUE-ERROR, which names the field and
-      the line, instead of \c RUNTIME-OVERLOAD-ERROR (see @ref csvutil_v1_13 "CsvUtil 1.13")
-      (<a href="https://github.com/qoretechnologies/qore/issues/7935">issue 7935</a>)
+    - an empty @ref csvutilintro "CsvUtil" field of type \c int, \c float or \c number raises \c FIELD-VALUE-ERROR,
+      which names the field and the line, instead of \c RUNTIME-OVERLOAD-ERROR; for \c *int, \c *float or \c *number
+      it gives \c NOTHING (see @ref csvutil_v1_13 "CsvUtil 1.13";
+      <a href="https://github.com/qoretechnologies/qore/issues/7935">issue 7935</a>)
     - @ref Qore::Logger::LoggerEvent::getMessage() "LoggerEvent::getMessage()" and log calls that render the
       message now raise \c ENCODING-CONVERSION-ERROR when a string cannot be converted, where the process
       previously crashed (issue #9232)
@@ -2876,6 +2907,7 @@
       declaration without one instead of dropping it or copying it unprocessed, takes <tt>-vv</tt> and
       <tt>-v</tt><i>n</i> (not <tt>-v</tt> <i>n</i>), and gives generated code its source lines; see the \c qpp(1)
       manual page
+    - \c qpp keeps the method that follows an empty doc comment (<tt>/</tt><tt>**</tt><tt>/</tt>)
     - \c qpp reads a hashdecl member comment of several <tt>//!</tt> lines as one comment, and reports a hashdecl
       member type that is not a type with the line of its declaration, instead of generating C++ code that does not
       compile (<a href="https://github.com/qoretechnologies/qore/issues/7956">issue 7956</a>)

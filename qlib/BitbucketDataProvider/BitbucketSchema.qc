@@ -149,7 +149,7 @@ public class BitbucketSchema {
             BitbucketCodecs::register();
             action_set = new RestSchemaActionSet(BitbucketSchema::getSchemaIntern(),
                 BitbucketManifest::Manifest, BitbucketManifest::ReferenceData,
-                NOTHING, NOTHING, RestSchemaActionSet::LazyResponseTypes);
+                NOTHING, NOTHING, RestSchemaActionSet::LazyTypes);
         }
         return action_set;
     }

@@ -33,13 +33,13 @@
 %modern
 
 %requires(reexport) WebSocketUtil >= 1.6
-%requires Util >= 1.0
-%requires(reexport) ConnectionProvider >= 3.41
+%requires Util >= 3.19
+%requires(reexport) ConnectionProvider >= 3.43
 %requires(reexport) DataProvider >= 3.76
 %requires(reexport) Logger >= 1.12
 %requires AsyncSocketIo >= 3.11
 %requires ProducerClose >= 1.3
-%requires HttpClientIo >= 1.50
+%requires HttpClientIo >= 1.57
 %requires HttpUtil
 %requires AsyncApi >= 1.9
 
@@ -50,7 +50,7 @@
 module WebSocketClient {
     # the module registers process-wide functionality (data provider factories, types, apps or callbacks)
     domains = "PROCESS_CONTROL,THREAD_CONTROL";
-    version = "2.31";
+    version = "2.32";
     desc = "user module for providing client support for the WebSocket protocol";
     author = "David Nichols <david@qore.org>";
     url = "http://qore.org";
@@ -511,7 +511,7 @@ BufferedDebugInfoCollector collector();
 provider.setDebugCollector(collector);
 
 # Connect and send messages
-provider.connect();
+provider.observersReady();
 provider.sendMessage(MESSAGE_WS_DATA, {"message": "Hello"});
 
 # Analyze debug info
@@ -534,6 +534,13 @@ foreach hash<DataProviderDebugInfo> debug in (info) {
 */
 /** @page websocketclient_relnotes WebSocketClient Module Release History
 
+
+    @section wsc_v2_32 v2.32
+    - the environment variables in a CA certificate location that the host permitted are also used for the clients of
+      polling operations and pings that sandboxed code starts (see @ref util_env_subst_grants "the permission")
+    - the size that the client uses for the value 0 of the \c max_message_size option is not raised by a higher limit
+      of a connection's creator (see @ref ConnectionProvider::AbstractConnection::getClientLimits())
+      (<a href="https://github.com/qoretechnologies/qore/issues/10305">issue 10305</a>)
 
     @section wsc_v2_31 v2.31
     - the connection class checks a sandboxed caller with
@@ -3282,7 +3289,8 @@ WebSocketClient ws(\event(), {
           \c Cookie header with the initial HTTP WebSocket upgrade request
         - \c max_message_size: maximum incoming message size in bytes on HTTP/1.1, HTTP/2 and HTTP/3, also
           applied to the decompressed payload with permessage-deflate; 0 (default) uses the 16 MiB frame limit
-          and the extension's decompression limit
+          and the extension's decompression limit; it does not limit the body of a response that refuses the
+          connection
         - \c extensions: a list of @ref WebSocketUtil::AbstractWebSocketExtension "AbstractWebSocketExtension" instances
           to offer to the server (e.g., @ref WebSocketUtil::PerMessageDeflateExtension for compression); an exception
           of an extension's @ref WebSocketUtil::AbstractWebSocketExtension::transformIncoming() "transformIncoming()"
@@ -3628,7 +3636,7 @@ WebSocketClient ws(\event(), {
     }
 
     #! Validates an incoming message against the AsyncAPI schema
-    /** @param msg the message to validate (reference, may be modified)
+    /** @param msg the message to validate (reference); it is not changed
         @param headers optional headers hash for validation
 
         @throws SCHEMA-VALIDATION-ERROR if the message fails validation
@@ -5456,6 +5464,10 @@ ws.setEventQueue();
     /** @throw WEBSOCKET-CLOSING-ERROR a data message is sent after the close handshake of the connection started
 
         @since WebSocketClient 2.4
+
+        @throw WEBSOCKET-ERROR no socket is available for the send
+
+        @throw WEBSOCKET-NOT-CONNECTED-ERROR no active or closing connection can send the data frame
     */
     private WebSocketSendPollOperation startPollSendIntern(data msg, int op, bool fin) {
         # no data frame may follow a close frame (RFC 6455 section 5.5.1)
@@ -5536,7 +5548,7 @@ ws.setEventQueue();
         http_opts += opts;
         # the CA certificate data (and a CA file location that no client reads) is given to the manager as a trust
         # store (qore#8969)
-        http_opts = HttpClientIo::http_client_ca_trust_options(http_opts, "WEBSOCKET-ERROR");
+        http_opts = HttpClientIo::http_client_ca_trust_options(http_opts, "WEBSOCKET-ERROR", True);
         url = getString(opts, "url", True);
 
         # the client certificate and key are read now, by the code that creates the client, as HTTPClient reads them
@@ -6431,6 +6443,7 @@ ws.setEventQueue();
 
         @param to the longest time to wait for an action in progress to end
 
+        @throw WEBSOCKET-ERROR the client is being destroyed
         @throw WEBSOCKET-ACTION-TIMEOUT the action in progress did not end within \a to
 
         @since WebSocketClient 2.5
@@ -10079,7 +10092,7 @@ WebSocketClientWithSerialization ws({
     "url": "ws://example.com:8080/path",
 });
 MyObserver observer();
-prov.registerObserver(observer);
+ws.registerObserver(observer);
 ws.observersReady();
 
 class MyObserver inherits Observer {
@@ -10809,6 +10822,13 @@ public class WebSocketConnectionObject inherits ConnectionProvider::AbstractConn
         return "ws";
     }
 
+    #! Returns the size of the built-in limit of 16 MiB, which the client uses for the value 0
+    /** See AbstractConnection::getClientLimits() (qoretechnologies/qore#10305)
+    */
+    private *int getZeroSizeMeaningImpl(string option) {
+        return 16 * 1024 * 1024;
+    }
+
     #! returns runtime options
     /** @return a hash with the following keys reflecting support for the corresponding runtime options in getImpl():
         - \c "logger": a @ref Qore::Logger::LoggerInterface "LoggerInterface" object for internal logging
@@ -10857,7 +10877,8 @@ public class WebSocketConnectionObject inherits ConnectionProvider::AbstractConn
         # the ping is made from the connection's members, which restricted code that was lent the connection can
         # change: for such code, from a private copy with its creator's target (qore#7327)
         WebSocketConnectionObject src = cast<WebSocketConnectionObject>(getLentTargetSource());
-        hash<auto> http_opts = src.opts{keys HttpConnection::ConnectionScheme.options};
+        *EnvReferenceGrant env_grant = has_env_permission ? grantEnvReferences() : NOTHING;
+        hash<auto> http_opts = bindEnvReferences(src.opts){keys HttpConnection::ConnectionScheme.options};
         string url = getPollConnectUrl(src);
         http_opts.url = url;
         hash<auto> headers;
@@ -10975,7 +10996,7 @@ public class WebSocketConnectionObject inherits ConnectionProvider::AbstractConn
             rtopts = {} + rtopts;
         }
         hash<auto> opts = {"url": url} + rtopts{"logger", "reconnect", "yield", "start_thread", "connect_timeout",
-            "async_io"} + self.opts;
+            "async_io"} + bindEnvReferences(self.opts);
         if (!opts.logger && logger) {
             opts.logger = logger;
         }
@@ -11030,6 +11051,7 @@ public class WebSocketConnectionObject inherits ConnectionProvider::AbstractConn
         AbstractConnection src = getLentDataProviderSource(constructor_options);
         # the provider's client is the connection's client, with every option of the connection, also its TLS client
         # options, which a selection of its options dropped (qore#9124)
+        *EnvReferenceGrant env_grant = has_env_permission ? grantEnvReferences() : NOTHING;
         # tls-options: none - the provider takes the connection's client, which has every option of the connection
         return new WebSocketClientDelayedDataProvider({
             "wsclient": cast<WebSocketClientWithSerialization>(cast<WebSocketConnectionObject>(src).getImpl(False)),
@@ -11054,6 +11076,11 @@ public class WebSocketConnectionObject inherits ConnectionProvider::AbstractConn
     #! Returns the ConnectionSchemeInfo hash for this object
     private hash<ConnectionSchemeInfo> getConnectionSchemeInfoImpl() {
         return ConnectionScheme;
+    }
+
+    #! Returns @ref True "True": the clients replace the environment variable references in the file locations
+    private bool keepsEnvReferences() {
+        return True;
     }
 }
 
@@ -11658,6 +11685,7 @@ public class WebSocketClientDataProviderBase inherits DataProvider::AbstractData
         deleted; the trusted code disconnects it.  The same applies to a provider that other trusted code created when
         sandboxed code called it.
 
+        @throw UPDATE-CONNECTION-ERROR the provider requires a WebSocketClientWithSerialization object
         @throw SANDBOX-OBJECT-ACCESS-ERROR the caller is sandboxed and its sandbox did not create the provider, its
         client and the new client, or the class of the provider is a class of sandboxed code, or its creator was
         restricted as above, and the sandbox of the provider did not create both clients; nothing was changed

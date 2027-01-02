@@ -317,6 +317,8 @@ if (accepted) {
     DLLEXPORT int sendi2LSB(short b, int timeout_ms, ExceptionSink* xsink);
     DLLEXPORT int sendi4LSB(int b, int timeout_ms, ExceptionSink* xsink);
     DLLEXPORT int sendi8LSB(int64 b, int timeout_ms, ExceptionSink* xsink);
+    // the received data that the following methods return counts toward the memory limit of the sandbox call that the
+    // calling thread runs, if there is one (qore#10368)
     // receive a message
     DLLEXPORT QoreStringNode* recv(int timeout, ExceptionSink* xsink);
     // receive a certain number of bytes as a string

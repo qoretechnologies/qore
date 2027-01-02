@@ -1,16 +1,9 @@
 #!/usr/bin/env qore
 
-#
-# test server. listens on any port and prints out command
-#
-# consists of 2 classes: the srv (server) and the cli (client)
-#
-# the script starts a server and binds to the port clisrv::port
-# after this the client starts and transmits a message via
-#   the connection.
-# the server receives the message and prints it out.
-# the client sends a 'close' for the server to terminate.
-#
+# Send a message from a client to a server and ask the server to close.
+# Run   qore examples/clisrv.qr
+# Needs localhost and a free TCP port 9988.
+
 # by Wolfgang Ritzinger <aargon@rat.at>
 
 namespace clisrv {

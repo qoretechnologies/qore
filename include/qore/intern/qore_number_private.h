@@ -35,6 +35,7 @@
 
 #ifdef _QORE_LIB_INTERN
 #include "qore/intern/config.h"
+#include "qore/intern/QoreSandboxMemory.h"
 #endif
 
 #include <cmath>
@@ -128,20 +129,37 @@ typedef int (*q_mpfr_unary_nr_func_t)(mpfr_t, const mpfr_t);
 
 struct qore_number_private_intern {
     mpfr_t num;
+    //! what the number is charged to in the sandbox memory accounting
+    QoreSandboxChargeRecord sb;
 
     DLLLOCAL qore_number_private_intern() {
         mpfr_init2(num, QORE_DEFAULT_PREC);
+        syncCharge();
+    }
+
+    //! Accounts the memory of the number, which depends on its precision
+    /** Called whenever the precision is set: the significand of a number with the highest precision is a hundred times
+        the size of its place in a list
+    */
+    DLLLOCAL void syncCharge() {
+        sb.sync(sizeof(QoreNumberNode) + sizeof(qore_number_private_intern)
+            + mpfr_custom_get_size(mpfr_get_prec(num)));
     }
 
     DLLLOCAL qore_number_private_intern(mpfr_prec_t prec) {
         if (prec > QORE_MAX_PREC)
             prec = QORE_MAX_PREC;
         mpfr_init2(num, prec);
+        syncCharge();
     }
 
     DLLLOCAL ~qore_number_private_intern() {
+        sb.release();
         mpfr_clear(num);
     }
+
+    DLLLOCAL qore_number_private_intern(const qore_number_private_intern&) = delete;
+    DLLLOCAL qore_number_private_intern& operator=(const qore_number_private_intern&) = delete;
 
     DLLLOCAL void checkPrec(q_mpfr_binary_func_t func, const mpfr_t r) {
         mpfr_prec_t prec;
@@ -156,6 +174,7 @@ struct qore_number_private_intern {
         }
         if (prec > mpfr_get_prec(num)) {
             mpfr_prec_round(num, prec, QORE_MPFR_RND);
+            syncCharge();
         }
     }
 
@@ -163,6 +182,7 @@ struct qore_number_private_intern {
         if (prec > QORE_MAX_PREC)
             prec = QORE_MAX_PREC;
         mpfr_prec_round(num, prec, QORE_MPFR_RND);
+        syncCharge();
     }
 
     DLLLOCAL static void do_divide_by_zero(ExceptionSink* xsink) {
@@ -472,6 +492,14 @@ struct qore_number_private : public qore_number_private_intern {
     DLLLOCAL void getAsString(QoreString& str, bool round = true, int base = 10,
             qore_number_rounding_info_t* rounding = nullptr) const;
 
+    //! returns an upper bound of the size of the string that getAsString() gives, which follows from the exponent
+    DLLLOCAL size_t getStringSize(int base) const;
+
+    //! checks the size of the string that getAsString() gives against the sandbox memory limit
+    /** @return 0 if it fits, -1 if not (exception raised)
+    */
+    DLLLOCAL int checkStringSize(int base, ExceptionSink* xsink) const;
+
     //! appends the decimal string to convert the number to a fixed-scale decimal value
     /** See QoreNumberNode::getDecimalString()
     */
@@ -490,11 +518,17 @@ struct qore_number_private : public qore_number_private_intern {
     }
 
     DLLLOCAL int format(QoreString& str, const QoreString& fmt, ExceptionSink* xsink) {
+        if (checkStringSize(10, xsink)) {
+            return -1;
+        }
         getAsString(str);
         return formatNumberString(str, fmt, xsink);
     }
 
     DLLLOCAL int format(QoreString& str, int prec, const QoreString& dsep_str, const QoreString& tsep_str, ExceptionSink* xsink) {
+        if (checkStringSize(10, xsink)) {
+            return -1;
+        }
         getAsString(str);
         return formatNumberString(str, prec, dsep_str, tsep_str, xsink);
     }
@@ -923,6 +957,10 @@ public:
         if (base < 2 || base > 36) {
             xsink -> raiseException("INVALID-BASE", "base %d is invalid; base must be 2 - 36 inclusive", base);
             return 0;
+        }
+
+        if (n->checkStringSize(base, xsink)) {
+            return nullptr;
         }
 
         QoreString qs;

@@ -1892,13 +1892,20 @@ The resolution rules are:
   then trust.
 
 `SANDBOX-PATH-ERROR` is deliberately distinct from `FILESYSTEM-ACCESS-DENIED`: the first means the
-path could not be resolved, the second means the sandbox rules denied the access. `checkAccess()`
-must never report one as the other - a caller that treats a denial as "this path is off limits"
-would otherwise be told that by a path it simply could not resolve.
+path could not be resolved, the second means the sandbox rules denied the access. In a place that the
+policy allows, `checkAccess()` must never report one as the other - a caller that treats a denial as
+"this path is off limits" would otherwise be told that by a path it simply could not resolve.
+
+The error of a path tells what is there, so the policy is asked first for the place where the error is
+met (`QoreCanonFailure::place`): if it denies that place, the answer is the denial that any other path
+there gets. If the place cannot be found out (ex: no descriptor is left), the access is denied, too. With
+several policies, a denial by any of them comes before the error
+(`QoreSandboxComposition::checkAccess()`).
 
 Note that a path-based check-then-use interface is inherently racy: an attacker who can replace a
 component between the check and the syscall defeats any canonicalization. Closing that requires
-`openat()`/`O_NOFOLLOW`-style handle-based enforcement and is out of scope for the path checks.
+`openat()`/`O_NOFOLLOW`-style handle-based enforcement and is out of scope for the path checks.  The same holds for a
+directory inside the destination of a merge in FsUtil: the check that it is no symbolic link and its use are two calls.
 
 ### 1.3 Audit Checklist - Filesystem Operations
 

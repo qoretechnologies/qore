@@ -34,6 +34,8 @@
 
 #include "qore/common.h"
 #include "qore/intern/HttpClientEventSink.h"
+#include "qore/intern/HttpClientProgress.h"
+#include "qore/intern/HttpConnectionLimit.h"
 #include "qore/intern/QuicCommon.h"
 #include "qore/intern/QoreHttpHeaderPairs.h"
 #include "qore/intern/QorePollOperationValues.h"
@@ -130,6 +132,8 @@ struct QuicStreamInfo {
     uint64_t opened_ts = 0;
     //! Client: bytes of the request written into QUIC packets; reported when an unanswered request is cancelled
     uint64_t tx_bytes = 0;
+    //! Client: the record of the data of the request, if a thread can wait for its response
+    std::shared_ptr<HttpClientProgress> http_progress;
     //! Client: bytes of the request acknowledged by the peer
     uint64_t acked_bytes = 0;
     //! Client: true once the request's FIN was handed to ngtcp2
@@ -1101,6 +1105,9 @@ public:
     */
     DLLLOCAL void setStreamStreaming(int64_t stream_id);
 
+    //! Sets the record of the data of a client's request, if its stream is still open
+    DLLLOCAL void setStreamHttpProgress(int64_t stream_id, std::shared_ptr<HttpClientProgress> progress);
+
     //! Sets the maximum request body size in bytes (0 = unlimited)
     /** Consistent with Http2Session::setMaxRequestBodySize().
         Bodies exceeding this limit are rejected with a stream reset.
@@ -1728,6 +1735,34 @@ public:
         Thread-safe: uses atomic store + signals all CVs.
     */
     DLLLOCAL void markClosed();
+
+    //! Gives this server session its connection limit slot when its handshake is complete
+    /** Other threads know the session then.  A session that is closed already takes no slot, as nothing would release
+        it before the session is destroyed: the slot is released
+    */
+    DLLLOCAL void setConnectionSlot(HttpConnectionSlot&& slot) noexcept {
+        std::lock_guard<std::mutex> lock(connection_slot_mtx_);
+        if (closed_.load(std::memory_order_acquire)) {
+            slot.reset();
+            return;
+        }
+        connection_slot_ = std::move(slot);
+    }
+
+    //! Returns true if the session has its connection limit slot
+    DLLLOCAL bool hasConnectionSlot() const noexcept {
+        std::lock_guard<std::mutex> lock(connection_slot_mtx_);
+        return static_cast<bool>(connection_slot_);
+    }
+
+    //! Releases the connection limit slot immediately (idempotent and thread-safe)
+    DLLLOCAL void releaseConnectionSlot() noexcept {
+        std::lock_guard<std::mutex> lock(connection_slot_mtx_);
+        connection_slot_.release();
+    }
+
+    //! The next writeConnectionClose() tells the client that the server takes no more connections (CONNECTION_REFUSED)
+    DLLLOCAL void setConnectionRefused();
 
 #ifdef DEBUG
     //! Debug-only: records that the session is removed because it is closed and no handler uses it (qore#9740)
@@ -3340,6 +3375,11 @@ private:
     bool drain_notice_sent_ = false;
     std::atomic<bool> goaway_sent_{false};           //!< true when final GOAWAY (submitShutdown) has been queued; false during notice-only phase
     std::atomic<bool> closed_{false};                //!< true when session is being torn down (abort); wakes blocked handlers
+    HttpConnectionSlot connection_slot_;             //!< RAII connection limit slot for server sessions
+    //! Makes the test of closed_ and the store in setConnectionSlot() one step for a thread that closes the session
+    /** A leaf lock: only the counters of the limit are changed under it
+    */
+    mutable std::mutex connection_slot_mtx_;
     //! True when ngtcp2 reported NGTCP2_ERR_IDLE_CLOSE from handleExpiryLocked.
     /** ngtcp2_conn_handle_expiry() returns NGTCP2_ERR_IDLE_CLOSE without transitioning
         conn->state to CLOSING/DRAINING (see ngtcp2_conn.c:11221) — so
@@ -4182,6 +4222,10 @@ DLLLOCAL void qore_quic_test_hold_client_settings(bool hold);
 //! Debug-only: server connections closed from now on send nothing to their peer: no HTTP/3 GOAWAY and no
 //! CONNECTION_CLOSE, as for a server process that is killed (qore#6930)
 DLLLOCAL void qore_quic_test_silent_server_close(bool silent);
+//! Debug-only: the limit of the sessions of a QUIC server socket, instead of the one of a normal build (0: not set)
+/** So that a test reaches the limit with two sessions (qore#10346)
+*/
+DLLLOCAL void qore_quic_test_max_server_sessions(size_t max);
 
 //! Debug builds: SocketQuicServerPollOperation::processTimersAndSendAll() does nothing while this is set, so that a
 //! test can close the connections before what waits is sent (see QuicSession::writeQueuedFrames())

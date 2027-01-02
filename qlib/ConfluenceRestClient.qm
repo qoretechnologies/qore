@@ -32,10 +32,10 @@
 %requires(reexport) Mime >= 1.3
 %requires(reexport) RestClient >= 2.12
 %requires(reexport) RestClientIo
-%requires(reexport) ConnectionProvider >= 3.1
+%requires(reexport) ConnectionProvider >= 3.43
 
 module ConfluenceRestClient {
-    version = "1.3";
+    version = "1.4";
     desc = "User module for calling Confluence Cloud REST API services";
     author = "Qore Technologies <info@qoretechnologies.com>";
     url = "https://qore.org";
@@ -120,6 +120,13 @@ printf("Spaces: %Y\n", result.body);
     the next page carrying an opaque cursor.  Page on the presence of \c _links.next; there is no total.
 
     @section confluencerestclientrelnotes Release Notes
+
+    @subsection confluencerestclientv1_4 ConfluenceRestClient v1.4
+    - the discovery after an OAuth2 login with a connection uses CA certificates whose location has a reference to an
+      environment variable as the clients of the connection do (see @ref util_env_subst_grants "the permission")
+    - the discovery of the site after an OAuth2 login uses the \c max_response_body_size option of the client or
+      connection
+      (<a href="https://github.com/qoretechnologies/qore/issues/10305">issue 10305</a>)
 
     @subsection confluencerestclientv1_3 ConfluenceRestClient v1.3
     - site URLs in log messages are masked with @ref Util::mask_diagnostic_url() "mask_diagnostic_url()"
@@ -430,7 +437,8 @@ public class ConfluenceRestClientBase {
             "data": DefaultData,
             "token": token,
             "token_type": DefaultTokenType,
-        } + RestClient::rest_service_tls_options({}, tls_opts, True) + tls_opts{("proxy",)});
+        } + RestClient::rest_service_tls_options({}, tls_opts, True)
+            + tls_opts{("proxy", "max_response_body_size")});
         on_exit rest.close();
 
         hash<RestClient::RestResponseInfo> resp = rest.restDoRequest("GET", AccessibleResourcesPath,
@@ -719,7 +727,9 @@ public class ConfluenceRestConnection inherits RestClient::RestConnection {
     */
     private *hash<auto> discoverSite(string token) {
         # the gateway is verified with the trust options of the connection (qore#9124)
-        return ConfluenceRestClientBase::discoverSiteOptions(token, getLogger(), real_opts, getDiscoveryUrl());
+        return ConfluenceRestClientBase::discoverSiteOptions(token, getLogger(),
+            limitClientOptions(getCaTrustClientOptions(bindEnvReferences(real_opts), True),
+                True), getDiscoveryUrl());
     }
 
     #! Returns the URL of the gateway for the discovery, or @ref nothing for @ref ConfluenceRestClientBase::GatewayUrl

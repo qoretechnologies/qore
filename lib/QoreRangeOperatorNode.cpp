@@ -29,6 +29,7 @@
 */
 
 #include <qore/Qore.h>
+#include "qore/intern/QoreSandboxMemory.h"
 #include "qore/intern/QoreNeverDestroyed.h"
 #include "qore/intern/qore_program_private.h"
 
@@ -109,7 +110,20 @@ QoreValue QoreRangeOperatorNode::evalImpl(RuntimeConfig& rc, bool& needs_deref, 
 
     ReferenceHolder<QoreListNode> rv(new QoreListNode(fit->getValueType()), xsink);
 
+    // a large range is checked against the sandbox memory limit before it is built, as range() does
+    if (qore_sb_check_large_alloc(qore_sb_mul(static_cast<QoreFunctionalRangeOperator*>(fit.get())->getElementCount(),
+            sizeof(QoreValue)), xsink, "range operator")) {
+        return QoreValue();
+    }
+
+    unsigned until_check = 1000;
     while (true) {
+        if (!--until_check) {
+            if (qore_check_cancel(xsink, "range operator")) {
+                return QoreValue();
+            }
+            until_check = 1000;
+        }
         ValueOptionalRefHolder val(xsink);
         if (fit->getNext(val, xsink)) {
             break;

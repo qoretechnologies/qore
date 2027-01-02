@@ -68,7 +68,6 @@ public hashdecl ExtractionPipelineOptions {
 
     @par Example: NER extraction from text
     @code{.py}
-%modern
 %requires QoreStructuredExtraction
 
 LlmBackend llm(<LlmBackendConfig>{"mode": "http", "url": "http://localhost:8080",
@@ -276,7 +275,7 @@ public class ExtractionPipeline {
         error of a batch is raised once the batch's other extractions have ended, and no other batch is started
         @throw EXTRACTION-PIPELINE-CLOSED the pipeline was closed (close()) or the host asked it to close
         @throw THREAD-ERROR the starter released the code of an extraction worker without running it
-        @throw LOCK-ERROR (with Qorus; any exception of the host's registration) the host is closing and refuses the
+        @throw LOCK-ERROR (for example; any exception of the host's registration) the host is closing and refuses the
         batch
     */
     list<hash<ExtractionResult>> extractBatch(list<string> texts,

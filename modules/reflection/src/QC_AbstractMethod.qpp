@@ -122,6 +122,8 @@ void QoreReflectionMethod::setType(const QoreClass* cls, const char* name, metho
         xsink->raiseException("UNKNOWN-METHOD", "cannot resolve %smethod '%s' in class '%s'", typestr, name, cls->getName());
     } else {
         f = m->getFunction();
+        // the class that holds the method (a parent class for an inherited one)
+        cls_ref.set(f->getClass());
         setType();
     }
 }
@@ -219,11 +221,12 @@ string AbstractMethod::getMethodTypeName() [flags=RET_VALUE_ONLY] {
 AbstractMethodVariant v = n.getVariant(IntType, StringType);
     @endcode
 
-    @param ... type arguments for the variant; types must be compatible for the search to be successful
+    @param ... one @ref Qore::Reflection::Type "Type" object per argument supplied for variant matching
 
     @return given method variant or throws an exception if the method variant is not defined in this method
 
     @throw PROGRAM-ERROR thrown if the @ref Qore::Program "Program" object holding the class and the method has been destroyed
+    @throw GETVARIANT-ERROR a type argument is not a Type object
     @throw VARIANT-MATCH-ERROR thrown if the variant cannot be matched to the given arguments
     @throw ENCODING-CONVERSION-ERROR this exception could be thrown if the string argument is not in the @ref default_encoding "default character encoding" and an error occurs during encoding conversion
 

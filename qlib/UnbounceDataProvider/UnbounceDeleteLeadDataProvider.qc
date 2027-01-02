@@ -66,7 +66,7 @@ public class UnbounceDeleteLeadDataProvider inherits UnbounceDataProviderBase {
     }
 
     private auto doRequestImpl(auto req, *hash<auto> request_options) {
-        doDelete("pages/" + req.page_id + "/leads/" + req.lead_id);
+        doDelete("pages/" + pathId(req.page_id) + "/leads/" + pathId(req.lead_id));
         return {
             "status": "accepted",
             "message": "Lead deletion has been accepted and will be processed asynchronously",

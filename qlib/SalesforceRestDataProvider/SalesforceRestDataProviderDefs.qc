@@ -510,7 +510,8 @@ public hash<SoqlColumnOperatorInfo> sub soql_make_cop(string cop, auto column, a
 #! returns a @ref SoqlColumnOperatorInfo hash for the \c "min" operator; returns minimum column values
 /** @par Example:
     @code{.py}
-AbstractDataProviderRecordIterator i = provider.searchRecords({"columns": (soql_cop_min("Id")), "where": {"Type": "user"}});
+AbstractDataProviderRecordIterator i = provider.searchRecords({"IsClosed": False},
+    {"columns": (soql_cop_min("Amount"),)});
     @endcode
 
     @param column the column specification for the column
@@ -525,7 +526,8 @@ public hash<SoqlColumnOperatorInfo> sub soql_cop_min(auto column) {
 #! returns a @ref SoqlColumnOperatorInfo hash for the \c "max" operator; returns maximum column values
 /** @par Example:
     @code{.py}
-AbstractDataProviderRecordIterator i = provider.searchRecords({"columns": (soql_cop_max("id")), "where": {"Type": "user"}});
+AbstractDataProviderRecordIterator i = provider.searchRecords({"IsClosed": False},
+    {"columns": (soql_cop_max("Amount"),)});
     @endcode
 
     @param column the column specification for the column
@@ -540,7 +542,8 @@ public hash<SoqlColumnOperatorInfo> sub soql_cop_max(auto column) {
 #! returns a @ref SoqlColumnOperatorInfo hash for the \c "avg" operator; returns average column values
 /** @par Example:
     @code{.py}
-AbstractDataProviderRecordIterator i = provider.searchRecords({"columns": (soql_cop_avg("quantity")), "where": {"OrderType": "wholesale"}});
+AbstractDataProviderRecordIterator i = provider.searchRecords({"IsClosed": False},
+    {"columns": (soql_cop_avg("Amount"),)});
     @endcode
 
     @param column the column specification for the column
@@ -555,7 +558,8 @@ public hash<SoqlColumnOperatorInfo> sub soql_cop_avg(auto column) {
 #! returns a @ref SoqlColumnOperatorInfo hash for the \c "sum" operator; returns the total sum of a numeric column.
 /** @par Example:
     @code{.py}
-AbstractDataProviderRecordIterator i = provider.searchRecords({"columns": (soql_cop_sum("quantity")), "where": {"OrderType": "wholesale"}});
+AbstractDataProviderRecordIterator i = provider.searchRecords({"IsClosed": False},
+    {"columns": (soql_cop_sum("Amount"),)});
     @endcode
 
     @param column the column specification for the column
@@ -570,7 +574,8 @@ public hash<SoqlColumnOperatorInfo> sub soql_cop_sum(auto column) {
 #! returns a @ref SoqlColumnOperatorInfo hash for the \c "count" aggregate function; returns row counts
 /** @par Example:
     @code{.py}
-AbstractDataProviderRecordIterator i = provider.searchRecords({"columns": ("AccountType", soql_cop_count()), "where": {"Type": "user"}, "groupby": "AccountType"});
+AbstractDataProviderRecordIterator i = provider.searchRecords({"IsClosed": False},
+    {"columns": ("StageName", soql_cop_count("Id")), "groupby": ("StageName",)});
     @endcode
 
     @return a @ref SoqlColumnOperatorInfo hash corresponding to the arguments for use in the \c "columns" argument of
@@ -583,7 +588,8 @@ public hash<SoqlColumnOperatorInfo> sub soql_cop_count(auto column = "") {
 #! returns a @ref SoqlColumnOperatorInfo hash for the \c "count_distinct" aggregate function; returns row counts
 /** @par Example:
     @code{.py}
-AbstractDataProviderRecordIterator i = provider.searchRecords({"columns": ("AccountType", soql_cop_count_distinct()), "where": {"Type": "user"}, "groupby": "AccountType"});
+AbstractDataProviderRecordIterator i = provider.searchRecords({"IsClosed": False},
+    {"columns": ("StageName", soql_cop_count_distinct("Id")), "groupby": ("StageName",)});
     @endcode
 
     @return a @ref SoqlColumnOperatorInfo hash corresponding to the arguments for use in the \c "columns" argument of
@@ -596,7 +602,8 @@ public hash<SoqlColumnOperatorInfo> sub soql_cop_count_distinct(auto column = ""
 #! returns a @ref SoqlColumnOperatorInfo hash for the \c "format" operator; returns the given column value in the default locale for number, date, time, and currency fields
 /** @par Example:
     @code{.py}
-AbstractDataProviderRecordIterator i = provider.searchRecords({"columns": (soql_cop_format("Quantity"),), "where": {"OrderType": "wholesale"}});
+AbstractDataProviderRecordIterator i = provider.searchRecords({"IsClosed": False},
+    {"columns": (soql_cop_format("Amount"),)});
     @endcode
 
     @param column the column specification for the column
@@ -614,7 +621,8 @@ public hash<SoqlColumnOperatorInfo> sub soql_cop_format(auto column) {
 #! returns a @ref SoqlColumnOperatorInfo hash for the \c "convertCurrency" operator; returns the given column value in the default currency for the current user
 /** @par Example:
     @code{.py}
-AbstractDataProviderRecordIterator i = provider.searchRecords({"columns": (soql_cop_convert_currency("AnnualRevenue"),), "where": {"OrderType": "wholesale"}});
+AbstractDataProviderRecordIterator i = provider.searchRecords({"IsClosed": False},
+    {"columns": (soql_cop_convert_currency("Amount"),)});
     @endcode
 
     @param column the column specification for the column
@@ -629,7 +637,8 @@ public hash<SoqlColumnOperatorInfo> sub soql_cop_convert_currency(auto column) {
 #! returns a @ref SoqlColumnOperatorInfo hash for the \c "calendar_month" function; returns the calendar month for a date or date/time value
 /** @par Example:
     @code{.py}
-AbstractDataProviderRecordIterator i = provider.searchRecords({"columns": ("AccountType", soql_cop_calendar_month("OrderDate")), "where": {"Type": "user"}, "groupby": "AccountType"});
+AbstractDataProviderRecordIterator i = provider.searchRecords({"IsClosed": False},
+    {"columns": (soql_cop_calendar_month("CreatedDate"),)});
     @endcode
 
     @return a @ref SoqlColumnOperatorInfo hash corresponding to the arguments for use in the \c "columns" argument of
@@ -642,7 +651,8 @@ public hash<SoqlColumnOperatorInfo> sub soql_cop_calendar_month(auto column) {
 #! returns a @ref SoqlColumnOperatorInfo hash for the \c "calendar_quarter" function; returns the calendar quarter for a date or date/time value
 /** @par Example:
     @code{.py}
-AbstractDataProviderRecordIterator i = provider.searchRecords({"columns": ("AccountType", soql_cop_calendar_quarter("OrderDate")), "where": {"Type": "user"}, "groupby": "AccountType"});
+AbstractDataProviderRecordIterator i = provider.searchRecords({"IsClosed": False},
+    {"columns": (soql_cop_calendar_quarter("CreatedDate"),)});
     @endcode
 
     @return a @ref SoqlColumnOperatorInfo hash corresponding to the arguments for use in the \c "columns" argument of
@@ -655,7 +665,8 @@ public hash<SoqlColumnOperatorInfo> sub soql_cop_calendar_quarter(auto column) {
 #! returns a @ref SoqlColumnOperatorInfo hash for the \c "calendar_year" function; returns the calendar year for a date or date/time value
 /** @par Example:
     @code{.py}
-AbstractDataProviderRecordIterator i = provider.searchRecords({"columns": ("AccountType", soql_cop_calendar_year("OrderDate")), "where": {"Type": "user"}, "groupby": "AccountType"});
+AbstractDataProviderRecordIterator i = provider.searchRecords({"IsClosed": False},
+    {"columns": (soql_cop_calendar_year("CreatedDate"),)});
     @endcode
 
     @return a @ref SoqlColumnOperatorInfo hash corresponding to the arguments for use in the \c "columns" argument of
@@ -668,7 +679,8 @@ public hash<SoqlColumnOperatorInfo> sub soql_cop_calendar_year(auto column) {
 #! returns a @ref SoqlColumnOperatorInfo hash for the \c "day_in_month" function; returns the day in the month for a date or date/time value
 /** @par Example:
     @code{.py}
-AbstractDataProviderRecordIterator i = provider.searchRecords({"columns": ("AccountType", soql_cop_day_in_month("OrderDate")), "where": {"Type": "user"}, "groupby": "AccountType"});
+AbstractDataProviderRecordIterator i = provider.searchRecords({"IsClosed": False},
+    {"columns": (soql_cop_day_in_month("CreatedDate"),)});
     @endcode
 
     @return a @ref SoqlColumnOperatorInfo hash corresponding to the arguments for use in the \c "columns" argument of
@@ -681,7 +693,8 @@ public hash<SoqlColumnOperatorInfo> sub soql_cop_day_in_month(auto column) {
 #! returns a @ref SoqlColumnOperatorInfo hash for the \c "day_in_week" function; returns the day in the week for a date or date/time value (1 = Sunday, 7 = Saturday)
 /** @par Example:
     @code{.py}
-AbstractDataProviderRecordIterator i = provider.searchRecords({"columns": ("AccountType", soql_cop_day_in_week("OrderDate")), "where": {"Type": "user"}, "groupby": "AccountType"});
+AbstractDataProviderRecordIterator i = provider.searchRecords({"IsClosed": False},
+    {"columns": (soql_cop_day_in_week("CreatedDate"),)});
     @endcode
 
     @return a @ref SoqlColumnOperatorInfo hash corresponding to the arguments for use in the \c "columns" argument of
@@ -694,7 +707,8 @@ public hash<SoqlColumnOperatorInfo> sub soql_cop_day_in_week(auto column) {
 #! returns a @ref SoqlColumnOperatorInfo hash for the \c "day_in_year" function; returns the day in the year for a date or date/time value
 /** @par Example:
     @code{.py}
-AbstractDataProviderRecordIterator i = provider.searchRecords({"columns": ("AccountType", soql_cop_day_in_year("OrderDate")), "where": {"Type": "user"}, "groupby": "AccountType"});
+AbstractDataProviderRecordIterator i = provider.searchRecords({"IsClosed": False},
+    {"columns": (soql_cop_day_in_year("CreatedDate"),)});
     @endcode
 
     @return a @ref SoqlColumnOperatorInfo hash corresponding to the arguments for use in the \c "columns" argument of
@@ -707,7 +721,8 @@ public hash<SoqlColumnOperatorInfo> sub soql_cop_day_in_year(auto column) {
 #! returns a @ref SoqlColumnOperatorInfo hash for the \c "day_only" function; returns the date from a date/time value
 /** @par Example:
     @code{.py}
-AbstractDataProviderRecordIterator i = provider.searchRecords({"columns": ("AccountType", soql_cop_day_only("OrderDate")), "where": {"Type": "user"}, "groupby": "AccountType"});
+AbstractDataProviderRecordIterator i = provider.searchRecords({"IsClosed": False},
+    {"columns": (soql_cop_day_only("CreatedDate"),)});
     @endcode
 
     @return a @ref SoqlColumnOperatorInfo hash corresponding to the arguments for use in the \c "columns" argument of
@@ -720,7 +735,8 @@ public hash<SoqlColumnOperatorInfo> sub soql_cop_day_only(auto column) {
 #! returns a @ref SoqlColumnOperatorInfo hash for the \c "fiscal_month" function; returns the fiscal month for a date or date/time value
 /** @par Example:
     @code{.py}
-AbstractDataProviderRecordIterator i = provider.searchRecords({"columns": ("AccountType", soql_cop_fiscal_month("OrderDate")), "where": {"Type": "user"}, "groupby": "AccountType"});
+AbstractDataProviderRecordIterator i = provider.searchRecords({"IsClosed": False},
+    {"columns": (soql_cop_fiscal_month("CreatedDate"),)});
     @endcode
 
     @return a @ref SoqlColumnOperatorInfo hash corresponding to the arguments for use in the \c "columns" argument of
@@ -733,7 +749,8 @@ public hash<SoqlColumnOperatorInfo> sub soql_cop_fiscal_month(auto column) {
 #! returns a @ref SoqlColumnOperatorInfo hash for the \c "fiscal_quarter" function; returns the fiscal quarter for a date or date/time value
 /** @par Example:
     @code{.py}
-AbstractDataProviderRecordIterator i = provider.searchRecords({"columns": ("AccountType", soql_cop_fiscal_quarter("OrderDate")), "where": {"Type": "user"}, "groupby": "AccountType"});
+AbstractDataProviderRecordIterator i = provider.searchRecords({"IsClosed": False},
+    {"columns": (soql_cop_fiscal_quarter("CreatedDate"),)});
     @endcode
 
     @return a @ref SoqlColumnOperatorInfo hash corresponding to the arguments for use in the \c "columns" argument of
@@ -746,7 +763,8 @@ public hash<SoqlColumnOperatorInfo> sub soql_cop_fiscal_quarter(auto column) {
 #! returns a @ref SoqlColumnOperatorInfo hash for the \c "fiscal_year" function; returns the fiscal year for a date or date/time value
 /** @par Example:
     @code{.py}
-AbstractDataProviderRecordIterator i = provider.searchRecords({"columns": ("AccountType", soql_cop_fiscal_year("OrderDate")), "where": {"Type": "user"}, "groupby": "AccountType"});
+AbstractDataProviderRecordIterator i = provider.searchRecords({"IsClosed": False},
+    {"columns": (soql_cop_fiscal_year("CreatedDate"),)});
     @endcode
 
     @return a @ref SoqlColumnOperatorInfo hash corresponding to the arguments for use in the \c "columns" argument of
@@ -759,7 +777,8 @@ public hash<SoqlColumnOperatorInfo> sub soql_cop_fiscal_year(auto column) {
 #! returns a @ref SoqlColumnOperatorInfo hash for the \c "hour_in_day" function; returns the hour in the day for a date/time value
 /** @par Example:
     @code{.py}
-AbstractDataProviderRecordIterator i = provider.searchRecords({"columns": ("AccountType", soql_cop_hour_in_day("OrderDate")), "where": {"Type": "user"}, "groupby": "AccountType"});
+AbstractDataProviderRecordIterator i = provider.searchRecords({"IsClosed": False},
+    {"columns": (soql_cop_hour_in_day("CreatedDate"),)});
     @endcode
 
     @return a @ref SoqlColumnOperatorInfo hash corresponding to the arguments for use in the \c "columns" argument of
@@ -772,7 +791,8 @@ public hash<SoqlColumnOperatorInfo> sub soql_cop_hour_in_day(auto column) {
 #! returns a @ref SoqlColumnOperatorInfo hash for the \c "week_in_month" function; returns the week in the month for a date or date/time value
 /** @par Example:
     @code{.py}
-AbstractDataProviderRecordIterator i = provider.searchRecords({"columns": ("AccountType", soql_cop_week_in_month("OrderDate")), "where": {"Type": "user"}, "groupby": "AccountType"});
+AbstractDataProviderRecordIterator i = provider.searchRecords({"IsClosed": False},
+    {"columns": (soql_cop_week_in_month("CreatedDate"),)});
     @endcode
 
     @return a @ref SoqlColumnOperatorInfo hash corresponding to the arguments for use in the \c "columns" argument of
@@ -785,7 +805,8 @@ public hash<SoqlColumnOperatorInfo> sub soql_cop_week_in_month(auto column) {
 #! returns a @ref SoqlColumnOperatorInfo hash for the \c "week_in_m=year" function; returns the week in the year for a date or date/time value
 /** @par Example:
     @code{.py}
-AbstractDataProviderRecordIterator i = provider.searchRecords({"columns": ("AccountType", soql_cop_week_in_year("OrderDate")), "where": {"Type": "user"}, "groupby": "AccountType"});
+AbstractDataProviderRecordIterator i = provider.searchRecords({"IsClosed": False},
+    {"columns": (soql_cop_week_in_year("CreatedDate"),)});
     @endcode
 
     @return a @ref SoqlColumnOperatorInfo hash corresponding to the arguments for use in the \c "columns" argument of
@@ -1171,7 +1192,7 @@ public hash<SoqlOperatorInfo> sub soql_op_excludes(list<auto> args) {
 # Find records created today
 AbstractDataProviderRecordIterator i = provider.searchRecords({"CreatedDate": soql_op_date(SOQL_DATE_TODAY)});
 # Find records created in the last 90 days
-AbstractDataProviderRecordIterator recent = provider.searchRecords({"CreatedDate": soql_op_date(SOQL_DATE_LAST_90_DAYS, ">")});
+AbstractDataProviderRecordIterator recent = provider.searchRecords({"CreatedDate": soql_op_date(SOQL_DATE_LAST_90_DAYS)});
     @endcode
 
     @param date_literal a SOQL date literal constant (e.g., SOQL_DATE_TODAY, SOQL_DATE_LAST_WEEK)

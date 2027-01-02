@@ -43,6 +43,11 @@ class SandboxPinnedPathApiTest inherits QUnit::Test {
         Program plain;
     }
 
+    #! QORE_PIN_TREE: the policy must not deny anything below the path
+    const PinTree = 2;
+    #! QORE_PIN_ENTRY: the entry itself is used
+    const PinEntry = 4;
+
     #! the code of the sandboxes: the debug hooks called from the code of the sandbox, so that its policy applies
     const PinCode = '
 hash<auto> sub pin(string path, list<string> mode, bool resolve = False, int raw_flags = 0) {
@@ -141,6 +146,9 @@ hash<auto> sub pool_check(string path) {
         addTestCase("the other files are checked with the policy", \siblingPolicyTest());
         addTestCase("a policy that allows a single file", \exactFileTest());
         addTestCase("a rename and a removal need delete access", \renameTest());
+        addTestCase("a rename of a directory above a denied path", \renameTreeTest());
+        addTestCase("a pin that asks for everything below the path", \pinTreeTest());
+        addTestCase("a pin of an entry itself", \pinEntryTest());
         addTestCase("the other files are checked on the thread that pinned the path", \threadTest());
         addTestCase("the other files are checked in the work that pinned the path", \poolThreadTest());
         addTestCase("a path is pinned without a sandbox", \noSandboxTest());
@@ -151,6 +159,7 @@ hash<auto> sub pool_check(string path) {
         addTestCase("a FIFO at the path", \fifoTest());
         addTestCase("a file that gets the new name of a rename after the check", \renameRaceTest());
         addTestCase("no descriptor takes a closed standard descriptor number", \stdDescriptorTest());
+        addTestCase("a path that cannot be resolved as no descriptor is left", \descriptorLimitTest());
         set_return_value(main());
     }
 
@@ -367,7 +376,12 @@ hash<auto> sub pool_check(string path) {
         string path = allowed + DirSep + "out.csv";
         # the internal QSEC_PIN_QUERY and other bits are refused
         assertEq({"errno": EINVAL}, pin(sandbox, path, ("read", "pin-query")), "QSEC_PIN_QUERY is refused");
-        assertEq({"errno": EINVAL}, pin(sandbox, path, ("read",), False, 2), "an unknown flag is refused");
+        assertEq({"errno": EINVAL}, pin(sandbox, path, ("read",), False, 8), "an unknown flag is refused");
+        foreach Program p in (sandbox, plain) {
+            assertEq({"errno": EINVAL}, pin(p, path, ("read",), True, PinEntry),
+                "an entry that is used itself is not resolved");
+            assertEq({"errno": EINVAL}, pin(p, path, ("read",), True, PinEntry | PinTree), "all flags");
+        }
         assertEq({"errno": EINVAL}, pin(sandbox, path, ("read",), False, 1 << 30), "an unknown flag is refused");
         # an access is needed, with and without a sandbox
         assertEq({"errno": EINVAL}, pin(sandbox, path, ()), "no access is refused");
@@ -502,6 +516,245 @@ hash<auto> sub pool_check(string path) {
         assertEq(("moved.csv",), getEntries(allowed));
         assertEq(0, op(sandbox, did, "unlink", {"name": "moved.csv"}).rc);
         assertEq((), getEntries(allowed));
+    }
+
+    renameTreeTest() {
+        # the policy denies a path below one directory, and a path below a name that does not exist
+        string base = allowed + DirSep + "tree";
+        mkdir(base);
+        on_exit remove_tree(base);
+        foreach string name in ("top", "other") {
+            mkdir(base + DirSep + name);
+            writeFile(base + DirSep + name + DirSep + "secret", name);
+        }
+        SandboxManager manager();
+        manager.setFilesystemDefaultPolicy(False);
+        manager.addFilesystemAllowedPath(base, QSEC_READ | QSEC_WRITE | QSEC_CREATE | QSEC_DELETE);
+        manager.addFilesystemDeniedPath(base + DirSep + "top" + DirSep + "secret");
+        manager.addFilesystemDeniedPath(base + DirSep + "new" + DirSep + "secret");
+        Program p = makeSandbox(manager);
+        # other files of the directory pinned, as the source and as the target
+        int id = pinOk(p, base + DirSep + "file", ("write", "create", "delete"));
+        on_exit freePin(p, id);
+        foreach hash<auto> args in (({"name": "top", "to": "moved"}, {"name": "top"}, {"name": "other", "to": "top"},
+                {"name": "other", "to": "new"})) {
+            assertThrows("FILESYSTEM-ACCESS-DENIED", \op(), (p, id, "rename", args), sprintf("%y", args));
+        }
+        # the directory pinned itself, as the source and as the target
+        int refused = manager.getAccessRefusals().filesystem;
+        int id2 = pinOk(p, base + DirSep + "top", ("write", "create", "delete"));
+        on_exit freePin(p, id2);
+        # to pin the directory only asks if it can be renamed; the refused rename counts
+        assertEq(refused, manager.getAccessRefusals().filesystem);
+        assertThrows("FILESYSTEM-ACCESS-DENIED", "does not permit renaming", \op(), (p, id2, "rename",
+            {"to": "moved"}));
+        assertEq(refused + 1, manager.getAccessRefusals().filesystem);
+        assertThrows("FILESYSTEM-ACCESS-DENIED", "does not permit renaming", \op(), (p, id2, "rename",
+            {"name": "other"}));
+        # without an exception sink
+        assertEq({"rc": -1, "errno": EACCES}, op(p, id, "rename", {"name": "top", "to": "moved", "sink": False}));
+        assertEq({"rc": -1, "errno": EACCES}, op(p, id2, "rename", {"to": "moved", "sink": False}));
+        # the directory pinned through a link
+        symlink(base + DirSep + "top", base + DirSep + "link");
+        int id3 = pinOk(p, base + DirSep + "link", ("write", "create", "delete"), True);
+        on_exit freePin(p, id3);
+        assertThrows("FILESYSTEM-ACCESS-DENIED", "does not permit renaming", \op(), (p, id3, "rename",
+            {"to": "moved"}));
+        unlink(base + DirSep + "link");
+        # a name in another case, where the file system finds it
+        if (is_dir(base + DirSep + "TOP")) {
+            assertThrows("FILESYSTEM-ACCESS-DENIED", \op(), (p, id, "rename", {"name": "TOP", "to": "moved"}));
+        }
+        assertEq(("other", "top"), sort(getEntries(base)), "nothing is renamed");
+        # a directory without a denied path
+        assertEq(0, op(p, id, "rename", {"name": "other", "to": "moved"}).rc);
+        assertEq("other", ReadOnlyFile::readTextFile(base + DirSep + "moved" + DirSep + "secret"));
+    }
+
+    pinTreeTest() {
+        string base = allowed + DirSep + "tree";
+        mkdir(base);
+        on_exit remove_tree(base);
+        map mkdir(base + DirSep + $1), ("top", "other");
+        SandboxManager manager();
+        manager.setFilesystemDefaultPolicy(False);
+        manager.addFilesystemAllowedPath(base, QSEC_READ | QSEC_WRITE | QSEC_CREATE | QSEC_DELETE);
+        manager.addFilesystemDeniedPath(base + DirSep + "top" + DirSep + "secret");
+        manager.addFilesystemDeniedPath(base + DirSep + "new" + DirSep + "secret");
+        Program p = makeSandbox(manager);
+        list<string> mode = ("write", "create");
+        foreach string name in ("top", "new") {
+            string path = base + DirSep + name;
+            freePin(p, pinOk(p, path, mode));
+            foreach int flags in (PinTree, PinTree | PinEntry) {
+                assertThrows("FILESYSTEM-ACCESS-DENIED", \pin(), (p, path, mode, False, flags),
+                    sprintf("%s with flags %d", name, flags));
+            }
+        }
+        # nothing is denied below these, whether they exist or not
+        foreach string name in ("other", "absent") {
+            foreach int flags in (PinTree, PinTree | PinEntry) {
+                hash<auto> h = pin(p, base + DirSep + name, mode, False, flags);
+                assertEq(NOTHING, h.errno, sprintf("%s with flags %d", name, flags));
+                freePin(p, h.id);
+            }
+        }
+        # a link has nothing below it; the directory at its end has, when the link is resolved
+        string link = base + DirSep + "link";
+        symlink(base + DirSep + "top", link);
+        hash<auto> h = pin(p, link, mode, False, PinTree);
+        assertEq(NOTHING, h.errno, "the link itself");
+        freePin(p, h.id);
+        freePin(p, pinOk(p, link, mode, True));
+        assertThrows("FILESYSTEM-ACCESS-DENIED", \pin(), (p, link, mode, True, PinTree), "the end of the link");
+        # without a policy, the flag changes nothing
+        h = pin(plain, base + DirSep + "top", mode, False, PinTree);
+        assertEq(NOTHING, h.errno, "no policy");
+        freePin(plain, h.id);
+    }
+
+    pinEntryTest() {
+        list<string> mode = ("read", "write", "create", "delete");
+        string link = allowed + DirSep + "link";
+        symlink(secret, link);
+        # the check by name follows the link
+        assertThrows("FILESYSTEM-ACCESS-DENIED", \pin(), (sandbox, link, mode));
+        hash<auto> h = pin(sandbox, link, mode, False, PinEntry);
+        assertEq(NOTHING, h.errno, "the link itself is pinned");
+        on_exit freePin(sandbox, h.id);
+        assertEq("link", op(sandbox, h.id, "stat").type);
+        # the entry is not opened
+        foreach string flag in ("O_RDONLY", "O_WRONLY", "O_TRUNC") {
+            assertThrows("FILESYSTEM-ACCESS-DENIED", "entry itself", \op(),
+                (sandbox, h.id, "open", {"flags": (flag,)}), flag);
+            assertEq({"rc": -1, "errno": EACCES}, op(sandbox, h.id, "open", {"flags": (flag,), "sink": False}), flag);
+            # also not by its name
+            assertThrows("FILESYSTEM-ACCESS-DENIED", "entry itself", \op(),
+                (sandbox, h.id, "open", {"name": "link", "flags": (flag,)}), flag + " by name");
+        }
+        # the link is replaced by a file, which the directory pinned gets under another name first
+        assertEq(0, op(sandbox, h.id, "open", {"name": "tmp", "flags": ("O_WRONLY", "O_CREAT", "O_EXCL"),
+            "data": "new"}).rc, "another file of the directory");
+        assertEq(0, op(sandbox, h.id, "rename", {"name": "tmp"}).rc, "the link is replaced");
+        assertEq(("link",), getEntries(allowed));
+        assertEq("REGULAR", hlstat(link).type);
+        assertEq("new", ReadOnlyFile::readTextFile(link));
+        assertEq("secret", ReadOnlyFile::readTextFile(secret), "the file outside is unchanged");
+        foreach hash<auto> name in ({}, {"name": "link"}) {
+            assertThrows("FILESYSTEM-ACCESS-DENIED", "entry itself", \op(),
+                (sandbox, h.id, "open", name + {"flags": ("O_RDONLY",)}), "a regular file");
+            foreach string amode in ("R_OK", "W_OK") {
+                assertThrows("FILESYSTEM-ACCESS-DENIED", "entry itself", \op(),
+                    (sandbox, h.id, "access", name + {"amode": (amode,)}), amode);
+            }
+            assertEq(0, op(sandbox, h.id, "access", name).rc, "the entry exists");
+        }
+        # the link is removed
+        unlink(link);
+        symlink(secret, link);
+        assertEq(0, op(sandbox, h.id, "unlink").rc, "the link is removed");
+        assertEq((), getEntries(allowed));
+        assertEq("secret", ReadOnlyFile::readTextFile(secret), "the file outside is unchanged");
+        # the path of the entry is checked, also through a link in the directory part, and with the access given
+        assertThrows("FILESYSTEM-ACCESS-DENIED", \pin(), (sandbox, secret, mode, False, PinEntry));
+        symlink(outside, allowed + DirSep + "sub");
+        assertThrows("FILESYSTEM-ACCESS-DENIED", \pin(),
+            (sandbox, allowed + DirSep + "sub" + DirSep + "new", mode, False, PinEntry));
+        unlink(allowed + DirSep + "sub");
+        # a link in a directory that is not allowed, also if it leads to one that is
+        string other = outside + DirSep + "link";
+        symlink(allowed, other);
+        on_exit unlink(other);
+        foreach int flags in (PinEntry, PinEntry | PinTree) {
+            assertThrows("FILESYSTEM-ACCESS-DENIED", \pin(), (sandbox, other, mode, False, flags));
+        }
+        assertEq("SYMBOLIC-LINK", hlstat(other).type);
+        # the policy's own refusal comes first where the stored name of a file with several links is not clear (macOS)
+        if (get_default_encoding() == "UTF-8") {
+            string several = outside + DirSep + "ä";
+            File f();
+            f.open2(several, O_CREAT | O_WRONLY);
+            f.close();
+            on_exit unlink(several);
+            string second = outside + DirSep + "second";
+            assertEq(0, system(sprintf("ln '%s' '%s'", several, second)));
+            on_exit unlink(second);
+            try {
+                pin(sandbox, outside + DirSep + "Ä", mode, False, PinEntry);
+                fail("a file in another directory was pinned");
+            } catch (hash<ExceptionInfo> ex) {
+                assertEq("FILESYSTEM-ACCESS-DENIED", ex.err);
+                assertNRegex("stored", ex.desc);
+            }
+        }
+        # names that are no entry
+        foreach string name in ("/", ".", "..") {
+            assertEq({"errno": EISDIR}, pin(sandbox, allowed + DirSep + name, mode, False, PinEntry), name);
+        }
+        assertEq({"errno": ENOENT}, pin(sandbox, "", mode, False, PinEntry), "an empty path");
+        assertThrows("FILESYSTEM-ACCESS-DENIED", \pin(),
+            (denying, allowed + DirSep + "denied.tmp", ("create",), False, PinEntry));
+        assertThrows("FILESYSTEM-ACCESS-DENIED", \pin(),
+            (exact, allowed + DirSep + "exact.csv", ("read",), False, PinEntry));
+        # the error for a place that is not allowed does not tell what is there
+        foreach string name in (basename(secret), basename(secret) + DirSep + "x", "none", "none" + DirSep + "x") {
+            assertThrows("FILESYSTEM-ACCESS-DENIED", \pin(),
+                (sandbox, outside + DirSep + name + DirSep + "new", mode, False, PinEntry), name);
+        }
+        # also if the directory cannot be resolved: a loop of links, a directory that cannot be searched, and ".." after
+        # a file
+        bool is_root = !geteuid();
+        code make_places = sub (string place) {
+            symlink("loop", place + DirSep + "loop");
+            mkdir(place + DirSep + "shut");
+            chmod(place + DirSep + "shut", 0);
+        };
+        code remove_places = sub (string place) {
+            unlink(place + DirSep + "loop");
+            rmdir(place + DirSep + "shut");
+        };
+        make_places(outside);
+        on_exit remove_places(outside);
+        symlink(outside, allowed + DirSep + "to_outside");
+        on_exit unlink(allowed + DirSep + "to_outside");
+        foreach string name in ("loop", "loop/x", "shut", "shut/x", "shut/x/y", basename(secret) + "/..", "none/..",
+            "loop/../../allowed", "shut/x/../../../allowed/none") {
+            # root can search every directory, so this path leads back to the place that is allowed
+            if (is_root && name =~ /^shut.*allowed/) {
+                continue;
+            }
+            foreach string base in (outside, allowed + DirSep + "to_outside") {
+                assertThrows("FILESYSTEM-ACCESS-DENIED", \pin(),
+                    (sandbox, base + DirSep + name + DirSep + "new", mode, False, PinEntry), base + ": " + name);
+            }
+        }
+        # in a place that is allowed, it is the error of the system
+        make_places(allowed);
+        on_exit remove_places(allowed);
+        foreach string name in ("loop", "loop/x", "loop/../x", "none/../loop") {
+            assertEq({"errno": ELOOP},
+                pin(sandbox, allowed + DirSep + name + DirSep + "new", mode, False, PinEntry), name);
+        }
+        if (!is_root) {
+            foreach string name in ("shut/x", "none/../shut/x") {
+                assertEq({"errno": EACCES},
+                    pin(sandbox, allowed + DirSep + name + DirSep + "new", mode, False, PinEntry), name);
+            }
+        }
+        string regular = allowed + DirSep + "regular";
+        File r();
+        r.open2(regular, O_CREAT | O_WRONLY);
+        r.close();
+        on_exit unlink(regular);
+        assertEq({"errno": ENOTDIR}, pin(sandbox, regular + DirSep + "new", mode, False, PinEntry), "a file");
+        assertEq({"errno": ENOENT},
+            pin(sandbox, allowed + DirSep + "none" + DirSep + "new", mode, False, PinEntry), "nothing");
+        # a link is pinned in the same way without a policy
+        symlink(secret, link);
+        hash<auto> h1 = pin(plain, link, mode, False, PinEntry);
+        assertEq(NOTHING, h1.errno, "no policy");
+        on_exit freePin(plain, h1.id);
+        assertEq("link", op(plain, h1.id, "stat").type);
     }
 
     threadTest() {
@@ -710,6 +963,48 @@ hash<auto> sub pool_check(string path) {
             assertEq("FILESYSTEM-ACCESS-DENIED", res{pfx + "-" + o}, sprintf("%s: %s: the link is not followed", pfx,
                 o));
         }
+    }
+
+    #! without a descriptor, the path cannot be followed to the place where it ends: the answer does not tell what is
+    #! there (sandbox-pinned-path-api-limit-child.q)
+    descriptorLimitTest() {
+        if (PlatformOS == "Windows") {
+            testSkip("paths are pinned on POSIX only");
+        }
+        string allowed = dir + DirSep + "limit-allowed";
+        string outside = dir + DirSep + "limit-outside";
+        map mkdir($1), (allowed, outside, outside + DirSep + "dir");
+        symlink(outside, allowed + DirSep + "to_outside");
+        symlink("loop", outside + DirSep + "loop");
+        string err = dir + DirSep + "limit-child.err";
+        on_exit {
+            map unlink($1), (allowed + DirSep + "to_outside", outside + DirSep + "loop", err);
+            map rmdir($1), (outside + DirSep + "dir", outside, allowed);
+        }
+        # the interpreter, never the running executable (see runStdoutChild())
+        int rc;
+        string output = backquote(sprintf("ulimit -n 128 && exec %s %s %s 2>%s",
+            shellQuote(TestInterpreter::qore_interpreter()),
+            shellQuote(get_script_dir() + "sandbox-pinned-path-api-limit-child.q"), shellQuote(allowed),
+            shellQuote(err)), \rc);
+        string stderr = ReadOnlyFile::readTextFile(err);
+        assertEq(0, rc, "the child process ends normally: " + stderr);
+        assertEq("", stderr, "the child process writes no error");
+        hash<string, string> res = map {$1[0]: $1[1]},
+            (map ($1 =~ x/^RESULT ([^ ]+) (.*)$/), output.split("\n"), $1 != "");
+        assertEq("READONLYFILE-OPEN-ERROR", res.full, "no descriptor is left");
+        foreach string name in ("to_outside/none", "to_outside/dir", "to_outside/loop", "none") {
+            string denial = sprintf("FILESYSTEM-ACCESS-DENIED: Access to '%s/<name>/new' denied: the policy cannot be "
+                "applied, as the path cannot be resolved", allowed);
+            assertEq(denial, res{name}, name);
+            assertEq(denial, res{"two:" + name}, name + " with two policies");
+            # the refusal raised with this text instead of the policy's own counts once
+            assertEq("1", res{"count:" + name}, name + ": refusals");
+            assertEq("1", res{"count:two:" + name}, name + " with two policies: refusals");
+        }
+        # a directory that is there and allowed has the error of the system
+        assertEq("errno " + EMFILE, res{"."}, "the directory that is allowed");
+        assertEq("0", res."count:.", "an error of the system is no refusal");
     }
 
     #! runs the child that pins /dev/stdout; its output is a pipe, or the file given; returns its results and data

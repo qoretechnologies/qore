@@ -1,0 +1,336 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+#
+# A request for whose path the regular expression of a handler gives no result is served by the other handlers, and the
+# server tells about each such handler once.  The expression has a limit of its own that is very small, so that the
+# regular expression engine gives up after a few steps.
+
+%modern
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires Util
+%requires QUnit
+%requires Logger
+%requires Mime
+%requires HttpServerUtil
+%requires HttpServer
+
+%exec-class HttpServerPathLimitTest
+
+#! a hang guard only, never a timing assertion
+const HangGuard = 20s;
+
+#! matches "lim/ok"; the engine gives up on FailingPath
+/** versions of PCRE2 count differently: the limit has room for the short paths, and the long one is far above it
+*/
+const LimitedPath = "(*LIMIT_MATCH=50)^lim/(?:ok$|(a|b|c)+c$)";
+
+#! a path on which the engine gives up
+const FailingPath = "lim/" + strmul("ab", 100);
+
+#! accepts the password of one handler only
+class OneAuthenticator inherits AbstractAuthenticator {
+    private {
+        string password;
+    }
+
+    constructor(string password) {
+        self.password = password;
+    }
+
+    bool requiresAuthentication() {
+        return True;
+    }
+
+    authenticate(reference<hash<auto>> cx, string user, string pass = "") {
+        if (pass != password) {
+            throw "AUTHENTICATION-ERROR", "invalid credentials";
+        }
+        cx.user = user;
+    }
+
+    authenticateByIP(reference<hash<auto>> cx, string ip, reference<bool> authenticated) {
+        authenticated = False;
+    }
+}
+
+#! answers with its tag, the root path and the user of the request
+class TagHandler inherits AbstractHttpRequestHandler {
+    public {
+        bool inline_ok = False;
+    }
+
+    private {
+        string tag;
+    }
+
+    constructor(string tag, *AbstractAuthenticator a) : AbstractHttpRequestHandler(a) {
+        self.tag = tag;
+    }
+
+    bool canHandleInline(hash<auto> cx, hash<auto> hdr) {
+        return inline_ok;
+    }
+
+    hash<HttpResponseInfo> handleInlineRequest(hash<auto> cx, hash<auto> hdr, *data body) {
+        return makeResponse(200, tag + ":inline", {"Content-Type": MimeTypeText});
+    }
+
+    hash<HttpResponseInfo> handleRequest(hash<auto> cx, hash<auto> hdr, *data body) {
+        return makeResponse(200, sprintf("%s:%s:%s", tag, cx.root_path ?? "-", cx.user ?? "-"),
+            {"Content-Type": MimeTypeText});
+    }
+}
+
+#! keeps the lines of the log
+class LineAppender inherits LoggerAppenderWithLayout {
+    private {
+        Mutex m();
+        list<string> lines = ();
+    }
+
+    constructor() : LoggerAppenderWithLayout("lines", new LoggerLayoutPattern("%p: %m")) {
+        open();
+    }
+
+    processEventImpl(int type, auto params) {
+        if (type == EVENT_LOG) {
+            AutoLock al(m);
+            push lines, params;
+        }
+    }
+
+    list<string> get(string text) {
+        AutoLock al(m);
+        return select lines, $1.find(text) >= 0;
+    }
+}
+
+#! keeps the names of the handlers that it is told about
+class ReportServer inherits HttpServer {
+    public {
+        bool fail = False;
+    }
+
+    private {
+        Mutex rm();
+        list<string> reported = ();
+    }
+
+    constructor(hash<HttpServerOptionInfo> opts) : HttpServer(opts) {
+    }
+
+    handlerPathFailed(string name, AbstractHttpRequestHandler handler) {
+        {
+            AutoLock al(rm);
+            push reported, name + ":" + get_class_name(handler);
+        }
+        if (fail) {
+            throw "REPORT-ERROR", "the report failed";
+        }
+        HttpServer::handlerPathFailed(name, handler);
+    }
+
+    list<string> getReported() {
+        AutoLock al(rm);
+        return reported;
+    }
+}
+
+class HttpServerPathLimitTest inherits QUnit::Test {
+    private {
+        ReportServer server;
+        LineAppender lines;
+        int port;
+    }
+
+    constructor() : Test("HTTP server: a handler path without a result", "1.0", \ARGV) {
+        addTestCase("the expression", \expressionTest());
+        addTestCase("the next handler gets the request", \nextHandlerTest());
+        addTestCase("more than one handler without a result", \severalTest());
+        addTestCase("the default handler gets the request", \defaultHandlerTest());
+        addTestCase("a dynamic handler gets the request", \dynamicHandlerTest());
+        addTestCase("the handlers of a listener", \listenerTest());
+        addTestCase("the inline path and the full path", \inlineTest());
+        addTestCase("one report for many requests", \oneReportTest());
+        addTestCase("a report that fails", \failedReportTest());
+        set_return_value(main());
+    }
+
+    setUp() {
+        lines = new LineAppender();
+        Logger logger("server", LoggerLevel::getLevelInfo());
+        logger.addAppender(lines);
+        server = new ReportServer(<HttpServerOptionInfo>{"logger": logger});
+        port = server.addListener(<HttpListenerOptionInfo>{"node": "127.0.0.1", "service": 0}).port;
+        server.waitForAsyncIo();
+    }
+
+    tearDown() {
+        server.stop();
+        delete server;
+    }
+
+    #! returns the status code and the body of a response
+    private list<auto> get(string path, *string password, *hash<auto> hdr, *int other_port) {
+        HTTPClient hc({
+            "url": sprintf("http://127.0.0.1:%d", other_port ?? port),
+            "timeout": HangGuard,
+            "connect_timeout": HangGuard,
+            "error_passthru": True,
+        });
+        if (password) {
+            hdr.Authorization = "Basic " + make_base64_string("user:" + password);
+        }
+        hash<auto> info;
+        hash<auto> h = hc.send(NOTHING, "GET", "/" + path, hdr, False, \info);
+        return (h.status_code, h.body);
+    }
+
+    #! the tests need an expression for which the engine gives up
+    expressionTest() {
+        Regex re(LimitedPath);
+        assertThrows("REGEX-ERROR", \re.match(), FailingPath);
+        assertTrue(re.match("lim/ok"));
+        assertFalse(re.match("other"));
+    }
+
+    nextHandlerTest() {
+        # the first handler would get the request for its header and its content type too
+        server.setHandler("limited", LimitedPath, "text/x-pick", new TagHandler("limited",
+            new OneAuthenticator("limited-pass")), "x-pick");
+        server.setHandler("next", "^lim/", NOTHING, new TagHandler("next", new OneAuthenticator("next-pass")));
+        server.setDefaultHandler("default", new TagHandler("default"));
+
+        # the sign-in is that of the handler that gets the request
+        assertEq((200, "next:-:user"), get(FailingPath, "next-pass"));
+        assertEq(401, get(FailingPath, "limited-pass")[0]);
+        assertEq(401, get(FailingPath)[0]);
+        assertEq((200, "next:-:user"), get(FailingPath, "next-pass",
+            {"X-Pick": "1", "Content-Type": "text/x-pick"}));
+        # the handler gets the requests for which its expression has a result: for the header and the content type
+        assertEq((200, "limited:-:user"), get("other", "limited-pass", {"X-Pick": "1"}));
+        assertEq((200, "limited:-:user"), get("other", "limited-pass", {"Content-Type": "text/x-pick"}));
+        assertEq((200, "default:-:-"), get("other"));
+
+        assertEq(("limited:TagHandler",), server.getReported());
+        # the line has the name of the handler, and not the path, the expression or the text of the error
+        list<string> log = lines.get("the regular expression of its path gave no result");
+        assertEq(1, log.size());
+        assertRegex("ERROR: .*handler \"limited\": ", log[0]);
+        assertNRegex("ababab|LIMIT_MATCH|PCRE|REGEX-ERROR", log[0]);
+        assertEq((), lines.get("REGEX-ERROR"));
+    }
+
+    #! the search goes on after each of them, and what an earlier handler matched still counts
+    severalTest() {
+        server.setHandler("header", "^other/", NOTHING, new TagHandler("header"), "x-pick");
+        server.setHandler("limited1", LimitedPath, NOTHING, new TagHandler("limited1"));
+        server.setHandler("between", "^none/", NOTHING, new TagHandler("between"));
+        server.setHandler("limited2", LimitedPath, NOTHING, new TagHandler("limited2"));
+        server.setDefaultHandler("default", new TagHandler("default"));
+        # only the header matches, before the two
+        assertEq((200, "header:-:-"), get(FailingPath, NOTHING, {"x-pick": "1"}));
+        assertEq((200, "default:-:-"), get(FailingPath));
+        assertEq(("limited1:TagHandler", "limited2:TagHandler"), server.getReported());
+        # the last handler of the list matches the path
+        server.setHandler("last", "^lim/", NOTHING, new TagHandler("last"));
+        assertEq((200, "last:-:-"), get(FailingPath, NOTHING, {"x-pick": "1"}));
+        # a path that the expression matches still goes to the first of the two
+        assertEq((200, "limited1:-:-"), get("lim/ok"));
+        assertEq(2, server.getReported().size());
+    }
+
+    defaultHandlerTest() {
+        server.setHandler("limited", LimitedPath, "text/x-pick", new TagHandler("limited",
+            new OneAuthenticator("limited-pass")), "x-pick");
+        # without a default handler no handler serves the request
+        assertEq(get("other")[0], get(FailingPath, "limited-pass", {"X-Pick": "1"})[0]);
+        server.setDefaultHandler("default", new TagHandler("default", new OneAuthenticator("default-pass")));
+        assertEq(401, get(FailingPath, "limited-pass", {"X-Pick": "1"})[0]);
+        assertEq((200, "default:-:user"), get(FailingPath, "default-pass", {"X-Pick": "1"}));
+        assertEq(("limited:TagHandler",), server.getReported());
+    }
+
+    dynamicHandlerTest() {
+        server.setHandler("limited", LimitedPath, NOTHING, new TagHandler("limited"));
+        server.setDefaultHandler("default", new TagHandler("default"));
+        server.setDynamicHandler("dynamic-limited", LimitedPath, NOTHING, new TagHandler("dynamic-limited"));
+        assertEq((200, "default:-:-"), get(FailingPath));
+        assertEq(("limited:TagHandler", "dynamic-limited:TagHandler"), server.getReported());
+
+        # a handler with a literal path: the root path is its own
+        server.setDynamicHandler("literal", "lim", NOTHING, new TagHandler("literal"), NOTHING, False);
+        assertEq((200, "literal:lim:-"), get(FailingPath));
+        server.removeDynamicHandler("literal");
+
+        # a handler that is set again is reported again, and a handler can be removed after the report
+        server.removeDynamicHandler("dynamic-limited");
+        server.setDynamicHandler("dynamic-limited", LimitedPath, NOTHING, new TagHandler("dynamic-limited"));
+        assertEq((200, "default:-:-"), get(FailingPath));
+        assertEq(("limited:TagHandler", "dynamic-limited:TagHandler", "dynamic-limited:TagHandler"),
+            server.getReported());
+    }
+
+    listenerTest() {
+        hash<auto> listener = server.addListener(<HttpListenerOptionInfo>{"node": "127.0.0.1", "service": 0});
+        # the first handler of a listener is its default handler
+        server.addHandlerToListenerID(listener.id, "first", "^first$", NOTHING, new TagHandler("first"));
+        server.addHandlerToListenerID(listener.id, "limited", LimitedPath, NOTHING, new TagHandler("limited"));
+        server.addHandlerToListenerID(listener.id, "next", "^lim/", NOTHING, new TagHandler("next"));
+        assertEq((200, "next:-:-"), get(FailingPath, NOTHING, NOTHING, listener.port));
+        server.removeHandlerFromListenerID(listener.id, "next");
+        assertEq((200, "first:-:-"), get(FailingPath, NOTHING, NOTHING, listener.port));
+        assertEq(("limited:TagHandler",), server.getReported());
+    }
+
+    inlineTest() {
+        TagHandler limited("limited");
+        TagHandler next("next");
+        limited.inline_ok = next.inline_ok = True;
+        server.setHandler("limited", LimitedPath, NOTHING, limited);
+        server.setHandler("next", "^lim/", NOTHING, next);
+        assertEq((200, "next:inline"), get(FailingPath));
+        assertEq(("limited:TagHandler",), server.getReported());
+        next.inline_ok = False;
+        assertEq((200, "next:-:-"), get(FailingPath));
+        assertEq(("limited:TagHandler",), server.getReported());
+    }
+
+    oneReportTest() {
+        server.setHandler("limited", LimitedPath, NOTHING, new TagHandler("limited"));
+        server.setHandler("limited-2", LimitedPath, NOTHING, new TagHandler("limited-2"));
+        server.setHandler("next", "^lim/", NOTHING, new TagHandler("next"));
+        const int Threads = 8;
+        Counter ready(Threads);
+        Queue results();
+        for (int i = 0; i < Threads; ++i) {
+            background sub () {
+                ready.dec();
+                ready.waitForZero();
+                try {
+                    results.push(get(FailingPath)[1]);
+                } catch (hash<ExceptionInfo> ex) {
+                    results.push(ex.err);
+                }
+            }();
+        }
+        for (int i = 0; i < Threads; ++i) {
+            assertEq("next:-:-", results.get(HangGuard));
+        }
+        assertEq(("limited-2:TagHandler", "limited:TagHandler"), sort(server.getReported()));
+    }
+
+    failedReportTest() {
+        server.fail = True;
+        server.setHandler("limited", LimitedPath, NOTHING, new TagHandler("limited"));
+        server.setHandler("next", "^lim/", NOTHING, new TagHandler("next"));
+        assertEq((200, "next:-:-"), get(FailingPath));
+        assertEq((200, "next:-:-"), get(FailingPath));
+        assertEq(("limited:TagHandler",), server.getReported());
+        list<string> log = lines.get("the report about its path failed");
+        assertEq(1, log.size());
+        assertRegex("handler \"limited\": .*REPORT-ERROR", log[0]);
+    }
+}

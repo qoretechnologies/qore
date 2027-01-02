@@ -40,7 +40,6 @@ public namespace QoreAgentStrategies {
 
     @par Example: Agent with tool calling
     @code{.py}
-%modern
 %requires QoreAgentStrategies
 
 LlmBackend llm(<LlmBackendConfig>{"mode": "http", "url": "http://localhost:8080",

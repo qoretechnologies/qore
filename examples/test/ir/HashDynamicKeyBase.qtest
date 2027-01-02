@@ -37,6 +37,8 @@ class HashDynamicKeyBaseTest inherits ExecModeOutputTest {
     public {
         #! the script run in every execution mode
         const Script = '%modern
+# a variable without a value is read on purpose
+%disable-warning unassigned-variable
 # a hash or object access with a key that is not a constant (h{k}): the base is evaluated once, before the key
 int calls;
 hash<auto> sub mk() { ++calls; return {"a": 1, "b": 2}; }

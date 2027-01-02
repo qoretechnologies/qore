@@ -29,17 +29,17 @@
 %requires Util >= 3.13
 %requires Logger >= 1.12
 %requires DataProvider >= 3.3
-%requires HttpClientIo >= 1.29
+%requires HttpClientIo >= 1.57
 %requires HttpClientStreamingIo >= 1.14
 %requires AsyncSocketIo >= 3.10
 # masks the request and response data in the log
 %requires HttpServerUtil >= 1.6
-%requires(reexport) ConnectionProvider >= 3.2
+%requires(reexport) ConnectionProvider >= 3.42
 
 %modern
 
 module McpClient {
-    version = "1.13";
+    version = "1.15";
     desc = "McpClient module for connecting to MCP servers as a client";
     author = "David Nichols <david@qore.org>";
     url = "http://qore.org";
@@ -196,6 +196,19 @@ module McpClient {
     @endcode
 
     @section McpClient_relnotes McpClient Release Notes
+
+    @subsection McpClient_1_15 McpClient v1.15
+    - added @ref McpClient::McpClient::limitMaxResponseBodySize() "McpClient::limitMaxResponseBodySize()" and
+      @ref McpClient::McpClient::getMaxResponseBodySizeLimit() "McpClient::getMaxResponseBodySizeLimit()"
+      (<a href="https://github.com/qoretechnologies/qore/issues/10305">issue 10305</a>)
+
+    @subsection McpClient_1_14 McpClient v1.14
+    - removed the redundant refused-copy check from the destructor now that a failed \c copy() no longer invokes the
+      destructor (<a href="https://github.com/qoretechnologies/qore/issues/10009">issue 10009</a>)
+    - a connection keeps the references to environment variables in the locations of its certificate and CA files and
+      replaces them when a file is read, not when the connection is created; sandboxed code that the connection is lent
+      to can use such a location only with the host's permission (see
+      @ref util_env_subst_grants "the permission")
 
     @subsection McpClient_1_13 McpClient v1.13
     - the notifications of the server belong to the code that created the client: if sandboxed code that the client is

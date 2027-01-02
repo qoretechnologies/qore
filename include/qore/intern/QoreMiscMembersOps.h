@@ -955,10 +955,12 @@ public:
         resizeImpl(b, n_size, clear);
     }
 
-    //! exchanges the storage with that of another buffer
-    DLLLOCAL void swap(QoreBufferNode::AlignedByteBuffer& other) {
-        std::swap(b->ptr, other.ptr);
-        std::swap(b->len, other.len);
+    //! puts the storage of another buffer in the place of this one's, which the other buffer gets; does not fail
+    /** the new storage is charged to the sandbox call that the old one was charged to, if any
+    */
+    DLLLOCAL static void replaceImpl(QoreBufferNode::AlignedByteBuffer* b, QoreBufferNode::AlignedByteBuffer& other);
+    DLLLOCAL void replace(QoreBufferNode::AlignedByteBuffer& other) {
+        replaceImpl(b, other);
     }
 
     //! frees the storage

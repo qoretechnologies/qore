@@ -178,7 +178,7 @@ CPP_REGISTRATION_CHECKS = ("qore_check_process_wide_registration", "qore_check_p
 CPP_CHECKS = CPP_REGISTRATION_CHECKS + (
     "qore_caller_is_restricted", "qore_caller_is_sandboxed", "qore_caller_is_untrusted",
     "qore_caller_is_restricted_or_untrusted", "qore_caller_has_restricted_code",
-    "qore_caller_is_untrusted_module_loader",
+    "qore_caller_is_untrusted_module_loader", "qore_method_caller_is_untrusted",
     "qore_calling_code_is_sandboxed", "qore_calling_code_is_restricted", "qore_calling_code_is_untrusted",
     "qore_calling_class_is_restricted", "qore_builtin_caller_is_sandboxed", "qore_receiver_caller_is_restricted",
     "qore_receiver_caller_is_sandboxed", "qore_granted_caller_is_sandboxed", "qore_check_process_control",

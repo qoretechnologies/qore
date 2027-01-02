@@ -120,6 +120,7 @@ public class AsyncApiDataProviderTest inherits QUnit::Test {
         addTestCase("inherited operation message types and validation", \inheritedOperationMessagesTest());
         addTestCase("message send transport test", \messageSendTransportTest());
         addTestCase("receive operation observable transport test", \receiveObservableTransportTest());
+        addTestCase("a transport without headers", \missingHeadersTest());
         addTestCase("api management endpoint test", \apiManagementEndpointTest());
         set_return_value(main());
     }
@@ -505,5 +506,43 @@ public class AsyncApiDataProviderTest inherits QUnit::Test {
 
         cast<DataProvider::DelayedObservable>(opProvider).stopEvents();
         assertTrue(transport.isUnsubscribed());
+    }
+
+    missingHeadersTest() {
+        CapturingAsyncApiTransport transport();
+        AsyncApiDataProvider::AsyncApiDataProvider provider({
+            "schema": make_json({
+                "asyncapi": "3.0.0",
+                "info": {"title": "Orders", "version": "1"},
+                "channels": {"orders": {"address": "/orders", "messages": {"Order": {
+                    "headers": {
+                        "type": "object",
+                        "required": ("region",),
+                        "properties": {"region": {"type": "string"}},
+                    },
+                    "payload": {"type": "object", "properties": {"id": {"type": "string"}}},
+                }}}},
+                "operations": {"receiveOrder": {
+                    "action": "receive",
+                    "channel": {"$ref": "#/channels/orders"},
+                }},
+            }),
+            "transport": transport,
+        });
+        AbstractDataProvider op_provider = provider.getChildProviderPath("orders/receiveOrder");
+        QueueObserver observer();
+        cast<DataProvider::Observable>(op_provider).registerObserver(observer);
+        cast<DataProvider::DelayedObservable>(op_provider).observersReady();
+        on_exit cast<DataProvider::DelayedObservable>(op_provider).stopEvents();
+
+        # the transport has no headers
+        transport.emit({"id": "a1"});
+        assertEq("a1", observer.get(5s).data.id);
+        # the transport has headers, and the message came without the required one
+        assertThrows("SCHEMA-VALIDATION-ERROR", "region", \transport.emit(), ({"id": "a2"}, {}));
+        transport.emit({"id": "a3"}, {"region": "EU"});
+        hash<auto> event = observer.get(5s);
+        assertEq("a3", event.data.id);
+        assertEq("EU", event.data.headers.region);
     }
 }

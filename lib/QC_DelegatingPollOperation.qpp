@@ -41,6 +41,7 @@
 #include "qore/intern/QorePollOperationValues.h"
 #include "qore/intern/QoreSandboxProvenance.h"
 #include "qore/intern/QoreLibIntern.h"
+#include "qore/intern/QoreSandboxMemory.h"
 
 #include <atomic>
 #include <limits>
@@ -352,13 +353,14 @@ public:
         }
     }
 
-    //! Returns true when the inner op is a Qore object (not a C++ SocketPollOperationBase).
+    //! Returns true when the inner op is a Qore object (not a C++ SocketPollOperationBase), or needs it itself.
     /** Causes the async I/O controller to dispatch continuePoll() to a worker thread
         instead of running it on the I/O thread, preventing Qore evalMethod calls,
         blocking waits, and synchronous I/O on the I/O thread.
     */
     DLLLOCAL bool needsWorkerDispatch() const override {
-        return inner_base == nullptr;
+        // the inner operation can be a wrapper of an operation that is implemented in Qore
+        return !inner_base || inner_base->needsWorkerDispatch();
     }
 
     // the controller asks the operation that it was given: the renewal of the timeout is the inner operation's
@@ -414,9 +416,6 @@ public:
     }
 
 protected:
-    // cached state string for getStateImpl() lifetime
-    mutable std::string cached_state;
-
     DLLLOCAL const char* getStateImpl() const override {
         // the state of an inner C++ operation without a getState() in Qore is read without a Qore method call, so
         // it can be read on the async I/O thread, which drives such an operation
@@ -429,6 +428,9 @@ protected:
             ValueHolder rv(inner_obj->evalMethod("getState", nullptr, &xsink), &xsink);
             if (!xsink && rv->getType() == NT_STRING) {
                 QoreStringValueHelper state(*rv);
+                // the text is valid until the thread asks any delegating operation for its state again; other threads
+                // can ask at the same time
+                static thread_local std::string cached_state;
                 cached_state.assign(state->c_str(), state->size());
                 return cached_state.c_str();
             }
@@ -588,6 +590,15 @@ static void init_delegating_poll_operation(QoreObject* self, const QoreObject* o
     Use this for C++ operations we don't control (SSL upgrade, send/recv, connect)
     that need completion handling.
 
+    Attach a completion callback without changing the wrapped operation.
+    @code{.py}
+DelegatingPollOperation sub reportCompletion(AbstractPollOperation op) {
+    return new DelegatingPollOperation(op, sub (hash<auto> result) {
+        printf("Completion: %y\n", result);
+    }, NOTHING);
+}
+    @endcode
+
     @since %Qore 3.0
 */
 qclass DelegatingPollOperation [
@@ -602,6 +613,13 @@ qclass DelegatingPollOperation [
     @param on_complete optional code reference called when the operation completes;
         signature: \c code<nothing(hash<SocketPollResultInfo>)>
     @param done_counter optional Counter to decrement when the operation completes
+
+    Pass a counter that already counts this operation. Completion decrements it.
+    @code{.py}
+DelegatingPollOperation sub track(AbstractPollOperation op, Counter pending) {
+    return new DelegatingPollOperation(op, NOTHING, pending);
+}
+    @endcode
 */
 DelegatingPollOperation::constructor(AbstractPollOperation<?> operation, *code on_complete, *Counter done_counter)
         [flags=NAMED_ARGS] {
@@ -648,6 +666,13 @@ string DelegatingPollOperation::getGoal() {
 
 //! Returns the current state
 /** @return the current state string from the inner operation
+
+    Log the current state alongside the goal.
+    @code{.py}
+sub showProgress(DelegatingPollOperation op) {
+    printf("%s: %s\n", op.getGoal(), op.getState());
+}
+    @endcode
 */
 string DelegatingPollOperation::getState() {
     return poll->getState();
@@ -662,13 +687,33 @@ bool DelegatingPollOperation::goalReached() {
 
 //! Continues the poll operation
 /** @return socket poll info for the next poll cycle, or @ref nothing if polling is complete
+
+    Show which events the loop should wait for next.
+    @code{.py}
+*hash<SocketPollInfo> sub nextRequest(DelegatingPollOperation op) {
+    *hash<SocketPollInfo> request = op.continuePoll();
+    if (exists request) {
+        printf("Next event mask: %d\n", request.events);
+    }
+    return request;
+}
+    @endcode
 */
 *hash<SocketPollInfo> DelegatingPollOperation::continuePoll() {
-    return poll->continuePoll(xsink);
+    return qore_socket_poll_op_continue_from_code(poll, xsink);
 }
 
 //! Aborts the operation
 /** Aborts the inner poll operation.
+
+    Cancel a pending operation when the caller no longer needs its result.
+    @code{.py}
+sub cancelPending(DelegatingPollOperation op) {
+    if (!op.goalReached()) {
+        op.abort();
+    }
+}
+    @endcode
 */
 nothing DelegatingPollOperation::abort() {
     poll->abort(xsink);
@@ -676,6 +721,15 @@ nothing DelegatingPollOperation::abort() {
 
 //! Returns any output from the inner operation
 /** @return any output data from the inner operation
+
+    Read the inner result once the operation reaches its goal.
+    @code{.py}
+sub reportResult(DelegatingPollOperation op) {
+    if (op.goalReached()) {
+        printf("Result: %y\n", op.getOutput());
+    }
+}
+    @endcode
 */
 auto DelegatingPollOperation::getOutput() [flags=RET_VALUE_ONLY] {
     // the Socket of a native accept operation, directly inside this one or inside a chain of native delegating
@@ -686,7 +740,7 @@ auto DelegatingPollOperation::getOutput() [flags=RET_VALUE_ONLY] {
         QoreReceiverCallerCreationScope creation_scope(self);
         return creator->getOutput();
     }
-    return poll->getOutput();
+    return qore_sb_adopted(poll->getOutput());
 }
 
 //! Called when the operation completes

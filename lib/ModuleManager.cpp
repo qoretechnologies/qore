@@ -969,41 +969,52 @@ static void qore_report_missing_module_fallbacks(QoreModuleLoadWarningFrame& fra
 //! Reports that a binary module failed to load and that its source module was loaded instead
 /** See qore_report_module_load_warning(); the warning is not reported with a warning mask of 0.
 
-    A binary module that failed to load because a module that it was compiled against is missing is reported with
-    the others of the same module load, in one warning when that load ends (qore#7004)
+    A binary module that failed to load because a module that it was compiled against is missing (with no refused
+    optional-module variant chained after its exception) is reported with the others of the same module load, in one
+    warning when that load ends (qore#7004).  When a variant beside the module was refused, its exception follows in
+    \a binary_xsink and both reasons are included in the warning.
 */
 static void qore_warn_binary_module_source_fallback(ExceptionSink& xsink, ExceptionSink& wsink, int warning_mask,
         const char* name, const char* binary_path, const char* source_path, ExceptionSink& binary_xsink) {
     ExceptionSink* caller_wsink = &xsink == &wsink ? nullptr : &wsink;
-    std::string missing = qore_binary_load_error_missing_module(binary_xsink, name);
-    if (!missing.empty()) {
-        bool issue;
-        QoreModuleLoadWarningFrame* frame = qore_module_load_warning_report_frame(caller_wsink, warning_mask, issue);
-        if (!issue) {
-            return;
-        }
-        if (frame) {
-            frame->missing_fallbacks[missing].insert(name);
-            return;
+    const QoreException* head = qore_es_private::get(binary_xsink)->head;
+    if (!head || !head->next) {
+        std::string missing = qore_binary_load_error_missing_module(binary_xsink, name);
+        if (!missing.empty()) {
+            bool issue;
+            QoreModuleLoadWarningFrame* frame = qore_module_load_warning_report_frame(caller_wsink, warning_mask,
+                issue);
+            if (!issue) {
+                return;
+            }
+            if (frame) {
+                frame->missing_fallbacks[missing].insert(name);
+                return;
+            }
         }
     }
-
-    QoreStringValueHelper err(binary_xsink.getExceptionErr());
-    QoreStringValueHelper desc(binary_xsink.getExceptionDesc());
 
     SimpleRefHolder<QoreStringNode> warn_desc(new QoreStringNodeMaker("binary module '%s' for feature '%s' failed "
         "to load; loading source module '%s' instead", qore_msg_path(binary_path).c_str(), name,
         qore_msg_path(source_path).c_str()));
 
-    const char* err_str = err->c_str();
-    const char* desc_str = desc->c_str();
-    if (err_str && *err_str) {
-        warn_desc->sprintf(": %s", err_str);
-        if (desc_str && *desc_str) {
-            warn_desc->sprintf(": %s", desc_str);
+    bool first = true;
+    for (const QoreException* e = head; e; e = e->next) {
+        QoreStringValueHelper err(e->err);
+        QoreStringValueHelper desc(e->desc);
+        const char* err_str = err->c_str();
+        const char* desc_str = desc->c_str();
+        const char* sep = first ? ": " : "; ";
+        if (err_str && *err_str) {
+            warn_desc->sprintf("%s%s", sep, err_str);
+            if (desc_str && *desc_str) {
+                warn_desc->sprintf(": %s", desc_str);
+            }
+            first = false;
+        } else if (desc_str && *desc_str) {
+            warn_desc->sprintf("%s%s", sep, desc_str);
+            first = false;
         }
-    } else if (desc_str && *desc_str) {
-        warn_desc->sprintf(": %s", desc_str);
     }
 
     qore_report_module_load_warning(xsink, caller_wsink, warning_mask, false, "BINARY-MODULE-SOURCE-FALLBACK", name,
@@ -1803,6 +1814,7 @@ static bool qore_build_aot_module_is_stale(const char* qmod_path, const std::str
             return true;
         }
         ExceptionSink sandbox_xsink;
+        QoreAccessProbe probe(sandbox_xsink);
         if (smh->checkFilesystemAccess(path.c_str(), QSEC_READ, &sandbox_xsink)) {
             return true;
         }
@@ -2072,6 +2084,7 @@ bool QoreModuleManager::checkAOTModuleDependencyFiles(ExceptionSink& xsink, cons
             return true;
         }
         ExceptionSink sandbox_xsink;
+        QoreAccessProbe probe(sandbox_xsink);
         if (smh->checkFilesystemAccess(file.c_str(), QSEC_READ, &sandbox_xsink)) {
             return true;
         }
@@ -9500,16 +9513,18 @@ QoreAbstractModule* QoreModuleManager::loadBinaryModuleFromPath(ExceptionSink& x
             return vm;
         }
         // the variant also requires a module that cannot be loaded: the variant without both is tried; any other
-        // error of the variant leaves the error of the module, and the module's source is loaded instead, if any
+        // error of the variant is kept after the error of the module so that the fallback warning or load error
+        // names the variant and why it was refused, and the module's source is loaded instead, if any
         if (failed_dep.empty()) {
             failed_dep = qore_binary_load_error_missing_module(variant_xsink, feature, true);
         }
         printd(1, "QoreModuleManager::loadBinaryModuleFromPath() '%s': variant '%s' not loaded\n", path,
             variant_path.c_str());
-        QoreModuleLoadDroppedExceptions::drop(variant_xsink);
-        if (failed_dep.empty()) {
+        if (failed_dep.empty() || missing.count(failed_dep)) {
+            xsink.assimilate(variant_xsink);
             break;
         }
+        QoreModuleLoadDroppedExceptions::drop(variant_xsink);
     }
     return nullptr;
 }

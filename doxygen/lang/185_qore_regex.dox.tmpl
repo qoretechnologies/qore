@@ -111,6 +111,18 @@
     @ref Qore::cancel_thread() "cancel_thread()" and @ref Qore::SandboxManager "SandboxManager" interrupt points;
     a long-running match over a large subject can be stopped without waiting for it to finish.
 
+    A single match that takes long is stopped as well:
+    - in sandboxed code and in the code that it calls, a limit or an interrupt of the
+      @ref Qore::SandboxManager "SandboxManager" ends it at the next step of the match;
+    - a request of @ref Qore::cancel_thread() "cancel_thread()" or of a @ref cancel_scopes "cancellation scope" ends it
+      with \c THREAD-CANCELLED only after the match has gone on for long after the request (about the work of trying
+      every start offset of a text of 10,000 bytes), so that cleanup code on a cancelled thread can use regular
+      expressions of an ordinary size; a deferred request does not end it (see @ref cancel_cleanup).
+      A search in a text of more than about 40,000 bytes, or fewer if the pattern takes many steps at each start offset
+      or PCRE2 runs it without its JIT compiler, can end with \c THREAD-CANCELLED also with a simple pattern, so
+      cleanup code makes such a search in @ref Qore::defer_thread_cancel() "defer_thread_cancel()", or in parts of the
+      text if it may not call it.  Depending on the pattern, a match can go on for some seconds after the request.
+
     @since %Qore 3.0 raises \c REGEX-ERROR for indeterminate matches; earlier versions reported "no match"
 
     @section qore_regex_operators Qore Regular Expression Operators
@@ -321,6 +333,7 @@ l = ("aaa" =~ x/(a)a/g);                       # ("a",)
     @code{.py}
     str =~ s/(\w+)/\U$1/g;            # uppercase all words
     str =~ s/(\w+)/\L\u$1/g;          # Title Case (lowercase then capitalize first)
+    str = "test";
     str =~ s/test/\Ufoo\E bar/;       # "FOO bar" — \E stops uppercase
     @endcode
 

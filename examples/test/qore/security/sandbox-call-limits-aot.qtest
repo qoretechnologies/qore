@@ -108,10 +108,11 @@ public namespace CallLimitsAotProbe {
 
     #! makes its calls while the memory limit is exceeded, if there is one
     public int sub memory(int n) {
-        list<string> l();
+        # not a list: a large one is refused before it grows, and the call is then still below its limit
+        hash<string, string> h();
         try {
             for (int i = 0; i < 1000000; ++i) {
-                l += \"x\" + i;
+                h{\"x\" + i} = \"x\" + i;
             }
         } catch () {
         }

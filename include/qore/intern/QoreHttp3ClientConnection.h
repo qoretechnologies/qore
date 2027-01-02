@@ -41,6 +41,8 @@
 #include <string>
 #include <vector>
 
+class HttpClientReadPassWaiter;
+
 class QoreSocketObject;
 class Http3ClientPollOperationPriv;
 class QoreSSLCertificate;
@@ -121,6 +123,9 @@ public:
     DLLLOCAL bool isOperationClosed() const;
 
     DLLEXPORT int getActiveStreamCount() const override;
+
+    //! Asks the I/O thread for a read pass, whose end \a waiter is told; false if the connection has closed
+    DLLLOCAL bool requestReadPass(const std::shared_ptr<HttpClientReadPassWaiter>& waiter);
 
     //! Pushes the maximum size of a response body received into memory down to the socket of the QUIC session
     /** The socket's limit applies to the connection whatever attempt of its address family race wins.

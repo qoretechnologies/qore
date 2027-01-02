@@ -48,6 +48,8 @@ qclass SelectKBest [arg=QoreSelectKBest* skb; ns=Qore::ML; vparent=AbstractMLTra
     - \c k (int): number of features to select (default 10); 1 or more, and a value greater than the number of
       features (including any value above 2147483647) selects all features
     - \c score_func (string): scoring function — "f_classif" or "mutual_info" (default "f_classif")
+
+    @throw ML-SELECT-K-BEST-ERROR k is less than one
 */
 SelectKBest::constructor(*hash<auto> options) {
     int64 k = 10;

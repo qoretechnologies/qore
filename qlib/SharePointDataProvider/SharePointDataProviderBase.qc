@@ -279,12 +279,57 @@ string trailing = SharePointDataProviderBase::getSitePathSegment("contoso.sharep
         return "sites/" + SharePointDataProviderBase::getSitePathSegment(site, followed);
     }
 
+    #! Returns a list ID or title as it is written in a request path
+    /** @param list_id the list ID or title
+
+        @return the percent-encoded list path segment
+
+        @throw SHAREPOINT-LIST-ERROR the list ID is empty or is a dot segment (\c "." or \c "..")
+        @throw VALUE-ERROR the value's encoding is invalid, or it has a NUL character
+
+        @since SharePointDataProvider 1.10
+    */
+    static string getListPathSegment(string list_id) {
+        if (!list_id.val()) {
+            throw "SHAREPOINT-LIST-ERROR", "no list named; set the 'list_id' option to the ID of "
+                "the list to use (the 'list-lists' action lists the lists in a site)";
+        }
+        SharePointDataProviderBase::checkPathValue(list_id, "list ID");
+        if (list_id == "." || list_id == "..") {
+            throw "SHAREPOINT-LIST-ERROR", sprintf("%y is not a valid list ID", list_id);
+        }
+        return encode_url(list_id, True);
+    }
+
+    #! Returns a list item ID as it is written in a request path
+    /** @param item_id the list item ID
+
+        @return the percent-encoded item path segment
+
+        @throw SHAREPOINT-ITEM-ERROR the item ID is empty or is a dot segment (\c "." or \c "..")
+        @throw VALUE-ERROR the value's encoding is invalid, or it has a NUL character
+
+        @since SharePointDataProvider 1.10
+    */
+    static string getListItemPathSegment(string item_id) {
+        if (!item_id.val()) {
+            throw "SHAREPOINT-ITEM-ERROR", "no list item named; set the 'item_id' option to the ID of "
+                "the list item to use";
+        }
+        SharePointDataProviderBase::checkPathValue(item_id, "item ID");
+        if (item_id == "." || item_id == "..") {
+            throw "SHAREPOINT-ITEM-ERROR", sprintf("%y is not a valid list item ID", item_id);
+        }
+        return encode_url(item_id, True);
+    }
+
     #! Returns the Graph path prefix for the list the given request addresses
     /** @param req the request or search options for the call being built
 
         @return the Graph path prefix for the list, with no trailing slash
 
-        @throw SHAREPOINT-LIST-ERROR no list was named
+        @throw SHAREPOINT-LIST-ERROR no list was named, or the list ID is invalid
+        @throw VALUE-ERROR the list ID's encoding is invalid, or it has a NUL character
     */
     private string getListBasePath(*hash<auto> req) {
         *string list_id = req.list_id;
@@ -293,7 +338,16 @@ string trailing = SharePointDataProviderBase::getSitePathSegment("contoso.sharep
                 "the list to use (the 'list-lists' action lists the lists in a site)");
         }
         # a list is named by its ID or its title, which is one segment of the path
-        return getSiteBasePath(req) + "/lists/" + encode_url(list_id, True);
+        return getSiteBasePath(req) + "/lists/" + SharePointDataProviderBase::getListPathSegment(list_id);
+    }
+
+    #! Returns the number of matching records needed to satisfy \c limit and \c offset, or @ref nothing if unbounded
+    private static *int getMatchTarget(*hash<auto> search_options) {
+        if (exists search_options.limit && search_options.limit > 0) {
+            int offset = (search_options.offset.typeCode() == NT_INT && search_options.offset > 0)
+                ? search_options.offset : 0;
+            return search_options.limit + offset;
+        }
     }
 
     private {

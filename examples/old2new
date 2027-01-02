@@ -1,10 +1,11 @@
 #!/usr/bin/env qore
 # -*- mode: qore; indent-tabs-mode: nil -*-
 
-%new-style
-%enable-all-warnings
-%require-types
-%strict-args
+# Convert variable references in a Qore source file and write the converted text.
+# Run   qore examples/old2new input.q output.q
+# Use a separate output file. Omitting it replaces the input file.
+
+%modern
 
 main();
 
@@ -45,7 +46,7 @@ sub error(string fmt) {
 
 sub main() {
     GetOpt g(Opts);
-    hash o = g.parse3(\ARGV);
+    hash<auto> o = g.parse3(\ARGV);
 
     if (o.help || !ARGV[0])
         usage();
@@ -63,10 +64,10 @@ sub main() {
     if (ifn == "-")
         ifn = "/dev/stdin";
 
-    on_success if (ofn)
+    on_success if (ofn != "-")
         rename(ofn + ".tmp", ofn);
 
-    on_error if (ofn)
+    on_error if (ofn != "-")
         unlink(ofn + ".tmp");
 
     FileLineIterator li(ifn);

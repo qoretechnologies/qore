@@ -93,7 +93,7 @@ public class FileDataProvider inherits FileDataProviderBase {
             return;
         }
         # a child is confined to the root that the parent's creator chose, as the parent is (qore#7806)
-        return createChildProvider(cls);
+        return createChildProvider(cls, new FileProviderKey());
     }
 
     #! Returns data provider static info

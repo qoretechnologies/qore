@@ -30,14 +30,14 @@
 %requires Logger >= 1.12
 %requires DataProvider
 %requires ServerSentEventClient
-%requires HttpClientIo >= 1.29
+%requires HttpClientIo >= 1.57
 %requires HttpClientStreamingIo >= 1.6
-%requires(reexport) ConnectionProvider >= 3.2
+%requires(reexport) ConnectionProvider >= 3.42
 
 %modern
 
 module A2aClient {
-    version = "1.11";
+    version = "1.13";
     desc = "A2aClient module for connecting to A2A agents";
     author = "David Nichols <david@qore.org>";
     url = "http://qore.org";
@@ -131,6 +131,23 @@ module A2aClient {
     @endcode
 
     @section A2aClient_relnotes A2aClient Release Notes
+
+    @subsection A2aClient_1_13 A2aClient v1.13
+    - added @ref A2aClient::A2aClient::limitMaxResponseBodySize() "A2aClient::limitMaxResponseBodySize()" and
+      @ref A2aClient::A2aClient::getMaxResponseBodySizeLimit() "A2aClient::getMaxResponseBodySizeLimit()"
+      (<a href="https://github.com/qoretechnologies/qore/issues/10305">issue 10305</a>)
+
+    @subsection A2aClient_1_12 A2aClient v1.12
+    - @ref A2aClient::a2aVerifyAgentCard() "a2aVerifyAgentCard()" has the option \c algorithms with the signature
+      algorithms that are accepted, refuses an unknown option, and returns an error for a card with a key ID or an
+      algorithm that is not a string
+    - a key or a certificate in PEM format never signs or verifies an agent card with an \c HS* algorithm
+      and a key that is not an RSA key never does with an \c RS* algorithm
+      (<a href="https://github.com/qoretechnologies/qore/issues/10489">issue 10489</a>)
+    - a connection keeps the references to environment variables in the locations of its certificate and CA files and
+      replaces them when a file is read, not when the connection is created; sandboxed code that the connection is lent
+      to can use such a location only with the host's permission (see
+      @ref util_env_subst_grants "the permission")
 
     @subsection A2aClient_1_11 A2aClient v1.11
     - if an agent does not know the method of a call or answers it with the HTTP status 404, 405, or 501, and its agent

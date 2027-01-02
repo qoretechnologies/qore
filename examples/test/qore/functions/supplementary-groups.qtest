@@ -1,0 +1,85 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# test-platform: macos - the supplementary groups of the process, which the system lets only a privileged process set
+# test-exec-mode: children - its checks run in child processes started without an execution mode
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+%requires ../../TestInterpreter.qm
+
+%exec-class SupplementaryGroupsTest
+
+#! getgroups() returns all supplementary groups of the process, setgroups() sets them, also to none
+/** Setting them needs a right that an ordinary user does not have: those cases run SupplementaryGroups.qr as it is if
+    the test has the user ID 0, otherwise in a user namespace with more than one ID (unshare --map-auto, which needs
+    newuidmap and subordinate IDs of the user)
+*/
+class SupplementaryGroupsTest inherits QUnit::Test {
+    constructor() : QUnit::Test("SupplementaryGroupsTest", "1.0", \ARGV) {
+        addTestCase("a process without the right to set its groups", \refusedTest());
+        addTestCase("many groups, a few and none", \setTest());
+        addTestCase("no groups: the effective group stays", \noneTest());
+        addTestCase("the number of groups changes while they are read", \concurrentTest());
+        set_return_value(main());
+    }
+
+    private refusedTest() {
+        if (!Option::HAVE_UNIX_USERMGT) {
+            testSkip("no support for UNIX user management");
+        }
+        assertEq("0: SETGROUPS-ERROR\n1: SETGROUPS-ERROR\nunchanged: True\n", run("", "refused"));
+    }
+
+    private setTest() {
+        needLinux();
+        assertEq("300 groups from 1 to 300\n2 groups from 1 to 2\nno groups\n", run(getPrefix(), "set"));
+    }
+
+    #! also on macOS as root, where the first entry of the list is the effective group
+    private noneTest() {
+        string groups = PlatformOS == "Darwin" ? "" : ", no groups";
+        assertEq(sprintf("effective group kept: True%s\neffective group 2: True%s\nas another user: 2 2\n", groups,
+            groups), run(getPrefix(), "none"));
+    }
+
+    private concurrentTest() {
+        needLinux();
+        assertEq("other sizes: []\n", run(getPrefix(), "concurrent"));
+    }
+
+    #! other systems limit the number of groups to 16 or add groups of the user to the list
+    private needLinux() {
+        if (PlatformOS != "Linux") {
+            testSkip("the lists of this case are those of Linux");
+        }
+    }
+
+    #! returns the start of a command that has the right to set the groups; skips the test case if there is none
+    private string getPrefix() {
+        if (!getuid()) {
+            return "";
+        }
+        string prefix = "unshare --map-root-user --map-auto ";
+        int rc;
+        if (trim(backquote(prefix + "id -u 2>/dev/null", \rc)) != "0" || rc) {
+            testSkip("not root, and this system gives the user no user namespace with several IDs");
+        }
+        return prefix;
+    }
+
+    private string run(string prefix, string name) {
+        int rc;
+        string output = backquote(sprintf("%s%s %s %s 2>&1", prefix, quote(TestInterpreter::qore_interpreter()),
+            quote(get_script_dir() + "/SupplementaryGroups.qr"), name), \rc);
+        if (rc == 2) {
+            testSkip("this system does not let the process set its groups: " + trim(output));
+        }
+        assertEq(0, rc, name + ": the exit code; output: " + output);
+        return output;
+    }
+
+    private static string quote(string arg) {
+        return "'" + replace(arg, "'", "'\\''") + "'";
+    }
+}

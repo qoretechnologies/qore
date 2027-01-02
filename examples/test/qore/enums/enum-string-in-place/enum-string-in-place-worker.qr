@@ -3952,6 +3952,7 @@ hash<string, string> sub esl_params() {
 hash<string, string> sub eslnv_local_in() {
     hash<string, string> rv;
     {
+%disable-warning unassigned-variable
         ESL v;
         try { v =~ s/a/X/; rv.rs = ok(v); }
         catch (hash<ExceptionInfo> ex) { rv.rs = err(ex, v); }
@@ -3960,6 +3961,7 @@ hash<string, string> sub eslnv_local_in() {
         ESL v;
         try { v =~ s/ /_/g; rv.rsg = ok(v); }
         catch (hash<ExceptionInfo> ex) { rv.rsg = err(ex, v); }
+%enable-warning unassigned-variable
     }
     {
         ESL v;
@@ -4002,9 +4004,11 @@ hash<string, string> sub eslnv_local_in() {
         catch (hash<ExceptionInfo> ex) { rv."ex-rep" = err(ex, v); }
     }
     {
+%disable-warning unassigned-variable
         ESL v;
         try { trim v; rv.tr = ok(v); }
         catch (hash<ExceptionInfo> ex) { rv.tr = err(ex, v); }
+%enable-warning unassigned-variable
     }
     {
         ESL v;
@@ -4043,9 +4047,11 @@ hash<string, string> sub eslnv_local_in() {
     }
     {
         ESL v;
+%disable-warning unassigned-variable
         auto r;
         try { r = (v =~ s/a/X/); rv."rs-rv" = ok(v) + "|" + q(r); }
         catch (hash<ExceptionInfo> ex) { rv."rs-rv" = err(ex, v) + "|" + q(r); }
+%enable-warning unassigned-variable
     }
     {
         ESL v;
@@ -4067,9 +4073,11 @@ hash<string, string> sub eslnv_local_in() {
     }
     {
         ESL v;
+%disable-warning unassigned-variable
         auto r;
         try { r = (trim v); rv."tr-rv" = ok(v) + "|" + q(r); }
         catch (hash<ExceptionInfo> ex) { rv."tr-rv" = err(ex, v) + "|" + q(r); }
+%enable-warning unassigned-variable
     }
     {
         ESL v;

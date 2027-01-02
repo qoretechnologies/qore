@@ -53,12 +53,29 @@ class FilesystemConnectionDeserializeTest inherits QUnit::Test {
         assertEq(-1, expected.find("$"), "the variable is replaced");
         assertNeq("/child", expected, "the variable has a value");
         FilesystemConnection fc("e1", "test", "file:///$HOME/child");
-        assertEq(expected, fc.getInfo().url_hash.path);
+        assertEq("/$HOME/child", fc.getInfo().url_hash.path, "the text of the path is kept");
+        assertEq(expected, fc.get(False).path());
 
         FilesystemConnection fc2 = Serializable::deserialize(fc.serialize());
-        assertEq(expected, fc2.getInfo().url_hash.path,
-            "deserialized file:///$HOME/child must expand env var");
+        assertEq("/$HOME/child", fc2.getInfo().url_hash.path, "the text of the path is kept");
+        assertEq(expected, fc2.get(False).path(), "the variable is replaced when the directory is used");
         assertNothing(fc2.getInfo().url_hash.host);
+
+        # the reference is parsed as the host of the URL
+        FilesystemConnection fc3("e3", "test", "file://$HOME/child");
+        string path = fc3.getInfo().url_hash.path;
+        assertEq("$HOME/child", path[-11..]);
+        FilesystemConnection fc4 = Serializable::deserialize(fc3.serialize());
+        assertEq(path, fc4.getInfo().url_hash.path);
+        assertEq(fc3.get(False).path(), fc4.get(False).path());
+        assertNothing(fc4.getInfo().url_hash.host);
+
+        # a URL with a reference that is written into the connection later is not used after deserialization, either
+        FilesystemConnection fc5("e5", "test", "file://srv/subdir");
+        fc5.url = "file:///$HOME/other";
+        FilesystemConnection fc6 = Serializable::deserialize(fc5.serialize());
+        assertEq("/$HOME/other", fc6.getInfo().url_hash.path);
+        assertThrows("CONNECTION-ERROR", "reference to an environment variable", \fc6.get(), False);
     }
 
     private testDeserializedDirAndDataProvider() {

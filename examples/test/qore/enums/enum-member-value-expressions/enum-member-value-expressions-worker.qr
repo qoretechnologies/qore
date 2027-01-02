@@ -122,6 +122,18 @@ foreach string arg in (QORE_ARGV) {
     }
 }
 
+# the number of times that the initializer of WorkerCodeInit has run
+our int worker_init_runs = 0;
+int sub worker_init() {
+    return ++worker_init_runs;
+}
+hashdecl WorkerCodeInit {
+    int x = worker_init();
+}
+hashdecl WorkerValueInit {
+    int x = 3;
+}
+
 # parses \a src in a new Program and prints all the parse exceptions, or the value of function get(); the names in
 # \a normalize are printed as "<name>", for the checks whose results would otherwise depend on the order in which the
 # enums of a namespace are initialized
@@ -228,6 +240,38 @@ parse_check("hashdecl-code-init-cast", "int sub f() { return 7; } hashdecl H { i
     "enum E { A = cast<hash<H>>({}).x } int sub get() { return E::A; }");
 parse_check("hashdecl-code-init-parent", "int sub f() { return 7; } hashdecl P { int x = f(); } "
     "hashdecl H inherits P { int y = 1; } enum E { A = hash<H>{}.y } int sub get() { return E::A; }");
+# ... also in the elements of a list or hash, which are converted to the hashdecl: of the type itself or of a member
+parse_check("hashdecl-code-init-member-type", "int sub f() { return 7; } hashdecl H { int x = f(); } "
+    "hashdecl G { *list<hash<H>> l; } enum E { A = (new hash<G>(get_thread_data(\"x\"))).l[0].x } "
+    "int sub get() { return E::A; }");
+parse_check("hashdecl-code-init-member-type-cast", "int sub f() { return 7; } hashdecl H { int x = f(); } "
+    "hashdecl G { *list<hash<H>> l; } enum E { A = cast<hash<G>>(get_thread_data(\"x\")).l[0].x } "
+    "int sub get() { return E::A; }");
+parse_check("hashdecl-code-init-list-cast", "int sub f() { return 7; } hashdecl H { int x = f(); } "
+    "enum E { A = cast<list<hash<H>>>(get_thread_data(\"x\"))[0].x } "
+    "int sub get() { return E::A; }");
+parse_check("hashdecl-code-init-softlist-cast", "int sub f() { return 7; } hashdecl H { int x = f(); } "
+    "enum E { A = cast<softlist<hash<H>>>(get_thread_data(\"x\"))[0].x } "
+    "int sub get() { return E::A; }");
+parse_check("hashdecl-code-init-hash-cast", "int sub f() { return 7; } hashdecl H { int x = f(); } "
+    "enum E { A = cast<hash<string, hash<H>>>(get_thread_data(\"x\")).a.x } "
+    "int sub get() { return E::A; }");
+parse_check("hashdecl-code-init-new-list", "int sub f() { return 7; } hashdecl H { int x = f(); } "
+    "enum E { A = (new list<hash<H>>(get_thread_data(\"x\")))[0].x } "
+    "int sub get() { return E::A; }");
+parse_check("hashdecl-code-init-new-hash", "int sub f() { return 7; } hashdecl H { int x = f(); } "
+    "enum E { A = (new hash<string, hash<H>>(get_thread_data(\"x\"))).a.x } "
+    "int sub get() { return E::A; }");
+parse_check("hashdecl-code-init-union-cast", "int sub f() { return 7; } hashdecl H { int x = f(); } "
+    "enum E { A = cast<union<int, list<hash<H>>>>(get_thread_data(\"x\")) ? 5 : 1 } "
+    "int sub get() { return E::A; }");
+# ... also in the arguments of a call of a builtin class, which are converted to a type argument of the class
+parse_check("hashdecl-code-init-class", "int sub f() { return 7; } hashdecl H { int x = f(); } "
+    "enum E { A = (new ListIterator<list<hash<H>>>(get_thread_data(\"x\"))).max() } "
+    "int sub get() { return E::A; }");
+parse_check("hashdecl-code-init-class-method", "int sub f() { return 7; } hashdecl H { int x = f(); } "
+    "enum E { A = cast<Queue<list<hash<H>>>>(get_thread_data(\"x\")).size() } "
+    "int sub get() { return E::A; }");
 # a constant whose initialization expression uses user code that has not run yet, also through another constant
 parse_check("constant-user-function", "int sub f() { return 7; } const I = f(); enum E { A = I } "
     "int sub get() { return E::A; }");
@@ -267,6 +311,10 @@ parse_check("builtin-static-method", "enum E { A = Program::hasParseOption(\"no-
 parse_check("pseudo-method", "enum E { A = \"abcd\".size() } int sub get() { return E::A; }");
 parse_check("hashdecl-value-init", "hashdecl H { int x = 2; } enum E { A = hash<H>{}.x + cast<hash<H>>({}).x } "
     "int sub get() { return E::A; }");
+parse_check("hashdecl-value-init-union-cast", "hashdecl H { int x = 3; } "
+    "enum E { A = cast<union<int, list<hash<H>>>>(5) ? 5 : 1 } int sub get() { return E::A; }");
+parse_check("hashdecl-value-init-nested", "hashdecl H { int x = 3; } hashdecl G { int n = 6; *list<hash<H>> l; } "
+    "enum E { A = (new hash<G>()).n } int sub get() { return E::A; }");
 parse_check("constant-builtin", "const K = strlen(\"abc\") + 0; enum E { A = K } int sub get() { return E::A; }");
 # the base type of an enum taken from an expression is set before the constants are initialized
 parse_check("inferred-type-in-constant", "const S = \"s\"; const X = cast<enum<N::E>>(\"sx\"); "
@@ -327,6 +375,17 @@ class WorkerClass {
 save_thread_data("worker-user-object", new WorkerClass());
 save_thread_data("worker-system-object", new Mutex());
 save_thread_data("worker-nested", {"a": (1, {"b": \committed_function()})});
+# an object of a builtin generic class whose type arguments the type of the expression does not have: the initializer of
+# the hashdecl would run when the argument is converted
+save_thread_data("worker-code-queue", new Queue<list<hash<WorkerCodeInit>>>());
+save_thread_data("worker-value-queue", new Queue<list<hash<WorkerValueInit>>>());
+parse_check("thread-data-hashdecl-code-init", "enum E { A = (cast<Queue>(get_thread_data(\"worker-code-queue\"))"
+    ".push(({},)) ?? 1) ? 5 : 1 } int sub get() { return E::A; }");
+printf("thread-data-hashdecl-code-init-runs=%y\n", worker_init_runs);
+parse_check("thread-data-hashdecl-value-init", "enum E { A = (cast<Queue>(get_thread_data(\"worker-value-queue\"))"
+    ".push(({},)) ?? 1) ? 5 : 1 } int sub get() { return E::A; }");
+delete_thread_data("worker-code-queue");
+delete_thread_data("worker-value-queue");
 parse_check("thread-data-user-object", "enum E { A = get_thread_data(\"worker-user-object\") ? 1 : 0 } "
     "int sub get() { return E::A; }");
 parse_check("thread-data-system-object", "enum E { A = get_thread_data(\"worker-system-object\") ? 1 : 0 } "

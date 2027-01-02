@@ -1,0 +1,177 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright 2026 Qore Technologies, s.r.o.
+
+%modern
+%prepend-module-path "${SCRIPT_DIR}/../.."
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires DataProvider
+%requires QUnit
+%requires RestActionTestServer
+%requires StripeDataProvider
+%requires StripeRestClient
+
+%exec-class StripeActionRequests
+
+#! Check the serialized requests independently of the generated action definitions.
+class StripeActionRequests inherits QUnit::Test {
+    private {
+        RestActionServer server();
+        StripeDataProvider stripe;
+    }
+
+    constructor() : Test("StripeActionRequests", "1.0", \ARGV) {
+        stripe = new StripeDataProvider(new StripeRestClientIo({"api_key": "made-up", "url": server.url}));
+        # stripe/openapi 2b75040c793d, including the legacy balance/history and customer-scoped routes.
+        hash<auto> acct = {"account": "acct_1"};
+        hash<auto> cus = {"customer": "cus_1"};
+        hash<auto> inv = {"invoice": "in_1"};
+        hash<auto> charge = {"charge": "ch_1"};
+        hash<auto> desc = {"description": "A+B & C"};
+        hash<auto> account = {"id": "acct_1", "object": "account", "country": "US"};
+        hash<auto> dated = {"created": 1700000000};
+        hash<auto> sample = dated + {"livemode": False};
+        hash<auto> txn = dated + {"id": "txn_1", "object": "balance_transaction", "amount": 100, "currency": "usd",
+            "available_on": 1700100000, "balance_type": "payments", "fee": 0, "fee_details": (), "net": 100,
+            "reporting_category": "charge", "status": "available", "type": "charge"};
+        hash<auto> bank = {"id": "ba_1", "object": "bank_account", "last4": "0000", "country": "US",
+            "currency": "usd", "status": "new"};
+        hash<auto> person = dated + acct + {"id": "person_1", "object": "person", "first_name": "Kit"};
+        hash<auto> payment = sample + {"id": "ch_1", "object": "charge", "amount": 100, "currency": "usd",
+            "amount_captured": 100, "amount_refunded": 0, "billing_details": {}, "captured": True,
+            "disputed": False, "metadata": {}, "paid": True, "refunded": False, "status": "succeeded"};
+        hash<auto> customer = sample + {"id": "cus_1", "object": "customer", "name": "Kit"};
+        hash<auto> adjustment = sample + cus + {"id": "cbtxn_1", "object": "customer_balance_transaction",
+            "amount": -50, "currency": "usd", "ending_balance": -50, "type": "adjustment"};
+        hash<auto> card = {"id": "card_1", "object": "card", "last4": "0000", "brand": "Visa",
+            "exp_month": 6, "exp_year": 2035, "funding": "credit"};
+        hash<auto> page = {"object": "list", "data": (), "has_more": False};
+        hash<auto> billing = sample + cus + {"automatic_tax": {"enabled": False}, "currency": "usd",
+            "collection_method": "charge_automatically", "discounts": ()};
+        hash<auto> subscription = billing + {"id": "sub_1", "object": "subscription", "status": "active",
+            "billing_cycle_anchor": 1700000000, "billing_mode": {"type": "classic"}, "billing_schedules": (),
+            "cancel_at_period_end": False, "invoice_settings": {"issuer": {"type": "self"}},
+            "items": page + {"url": "/v1/subscription_items"}, "metadata": {}, "start_date": 1700000000};
+        hash<auto> invoice = billing + {"id": "in_1", "object": "invoice", "status": "draft",
+            "amount_due": 0, "amount_overpaid": 0, "amount_paid": 0, "amount_paid_off_stripe": 0,
+            "amount_remaining": 0, "amount_shipping": 0, "attempt_count": 0, "attempted": False,
+            "auto_advance": False, "default_tax_rates": (), "issuer": {"type": "self"},
+            "lines": page + {"url": "/v1/invoices/in_1/lines"}, "payment_settings": {},
+            "period_end": 1700000000, "period_start": 1699900000, "post_payment_credit_notes_amount": 0,
+            "pre_payment_credit_notes_amount": 0, "starting_balance": 0, "status_transitions": {},
+            "subtotal": 0, "total": 0};
+        hash<auto> intent = sample + {"id": "pi_1", "object": "payment_intent", "status": "succeeded"};
+        hash<auto> refund = dated + {"id": "re_1", "object": "refund", "amount": 50, "currency": "usd"};
+        # Each row gives the action, the resolved path, the path parameters and a sample response.
+        list<list<auto>> lists = (
+            ("list-balance-transactions", "/v1/balance/history", {}, txn),
+            ("list-connected-accounts", "/v1/accounts", {}, account),
+            ("list-external-accounts", "/v1/accounts/acct_1/external_accounts", acct, bank),
+            ("list-account-people", "/v1/accounts/acct_1/persons", acct, person),
+            ("list-charges", "/v1/charges", {}, payment),
+            ("list-customers", "/v1/customers", {}, customer),
+            ("list-customer-balance-transactions", "/v1/customers/cus_1/balance_transactions", cus, adjustment),
+            ("list-customer-sources", "/v1/customers/cus_1/sources", cus, card),
+            ("list-customer-subscriptions", "/v1/customers/cus_1/subscriptions", cus, subscription),
+            ("list-invoices", "/v1/invoices", {}, invoice),
+            ("list-payment-intents", "/v1/payment_intents", {}, intent),
+            ("list-refunds", "/v1/refunds", {}, refund)
+        );
+        foreach list<auto> row in (lists) {
+            # The legacy balance endpoint returns the canonical URL in its page.
+            string url = row[0] == "list-balance-transactions" ? "/v1/balance_transactions" : row[1];
+            hash<auto> envelope = {"object": "list", "url": url, "data": (row[3],), "has_more": True};
+            addTestCase(row[0], \exercise(), (row[0], "GET", row[1], row[2] + {"limit": 1}, envelope, {"limit": "1"}));
+        }
+        list<list<auto>> reads = (
+            ("get-account", "/v1/account", {}, account),
+            ("get-balance", "/v1/balance", {}, {"object": "balance", "livemode": False,
+                "available": ({"currency": "usd", "amount": 0},), "pending": ()}),
+            ("get-balance-transaction", "/v1/balance/history/txn_1", {"id": "txn_1"}, txn),
+            ("get-connected-account", "/v1/accounts/acct_1", acct, account),
+            ("get-charge", "/v1/charges/ch_1", charge, payment),
+            ("get-invoice", "/v1/invoices/in_1", inv, invoice)
+        );
+        foreach list<auto> row in (reads) {
+            addTestCase(row[0], \exercise(), (row[0], "GET", row[1], row[2], row[3], {}));
+        }
+        list<list<auto>> deletes = (
+            ("delete-connected-account", "/v1/accounts/acct_1", acct, "account", "acct_1"),
+            ("delete-customer", "/v1/customers/cus_1", cus, "customer", "cus_1"),
+            ("delete-invoice", "/v1/invoices/in_1", inv, "invoice", "in_1")
+        );
+        foreach list<auto> row in (deletes) {
+            addTestCase(row[0], \exercise(), (row[0], "DELETE", row[1], row[2],
+                {"object": row[3], "id": row[4], "deleted": True}, {}));
+        }
+        # The final column is the expected form after URL decoding.
+        list<list<auto>> posts = (
+            ("update-connected-account", "/v1/accounts/acct_1", acct + {"email": "kit@example.invalid"},
+                account, {"email": "kit@example.invalid"}),
+            ("create-external-account", "/v1/accounts/acct_1/external_accounts",
+                acct + {"external_account": "btok_1"}, bank, {"external_account": "btok_1"}),
+            ("create-account-person", "/v1/accounts/acct_1/persons",
+                acct + {"first_name": "Kit"}, person, {"first_name": "Kit"}),
+            ("create-charge", "/v1/charges", {"amount": 100, "currency": "usd", "source": "tok_1"},
+                payment, {"amount": "100", "currency": "usd", "source": "tok_1"}),
+            ("update-charge", "/v1/charges/ch_1", charge + desc, payment, desc),
+            ("create-customer", "/v1/customers", {"name": "Kit"}, customer, {"name": "Kit"}),
+            ("update-customer", "/v1/customers/cus_1", cus + desc, customer, desc),
+            ("create-customer-balance-transaction", "/v1/customers/cus_1/balance_transactions",
+                cus + {"amount": -50, "currency": "usd"}, adjustment, {"amount": "-50", "currency": "usd"}),
+            ("create-customer-source", "/v1/customers/cus_1/sources", cus + {"source": "tok_1"},
+                card, {"source": "tok_1"}),
+            ("create-customer-subscription", "/v1/customers/cus_1/subscriptions",
+                cus + {"items": ({"price": "price_1"},)}, subscription, {"items[0][price]": "price_1"}),
+            ("create-invoice", "/v1/invoices", cus, invoice, cus),
+            ("update-invoice", "/v1/invoices/in_1", inv + desc, invoice, desc),
+            ("create-refund", "/v1/refunds", charge + {"amount": 50}, refund, charge + {"amount": "50"})
+        );
+        foreach list<auto> row in (posts) {
+            addTestCase(row[0], \exercise(), (row[0], "POST", row[1], row[2], row[3], row[4]));
+        }
+        set_return_value(main());
+    }
+
+    private exercise(string name, string method, string path, hash<auto> input, hash<auto> reply, hash<auto> fields) {
+        AbstractDataProvider dp = stripe.getChildProviderEx(name);
+        string route = method + " " + path;
+        server.handler.setAnswer(route, reply);
+        auto result = dp.doRequest(input);
+        checkWire(method, path, fields);
+        assertEq(reply, result);
+        assertEq(result, dp.getResponseType().acceptsValue(result));
+        if (reply.object == "list") {
+            hash<auto> empty = reply + {"data": (), "has_more": False};
+            server.handler.setAnswer(route, empty);
+            assertEq(empty, dp.getResponseType().acceptsValue(dp.doRequest(input)));
+            checkWire(method, path, fields);
+        }
+        assertThrows("REQUEST-OPTION-ERROR", \dp.doRequest(), (input, {"unknown_option": 1}));
+        assertEq((), server.handler.takeRequests());
+
+        hash<auto> error = {"type": "invalid_request_error", "message": "Invalid input"};
+        server.handler.setAnswer(route, {"error": error}, 400);
+        try {
+            dp.doRequest(input);
+            fail("expected HTTP 400");
+        } catch (hash<ExceptionInfo> ex) {
+            assertEq("REST-RESPONSE-ERROR", ex.err);
+            assertEq(400, ex.arg.status_code);
+            assertEq(error, ex.arg.body.error);
+        }
+        checkWire(method, path, fields);
+    }
+
+    private checkWire(string method, string path, hash<auto> fields) {
+        hash<ReceivedRequest> req = server.takeRequest();
+        assertEq(method, req.method);
+        assertEq(path, req.path);
+        assertEq(method == "GET" ? fields : {}, req.query ?? {});
+        if (method == "POST") {
+            assertEq(fields, parse_uri_query("x?" + req.body).params);
+        } else {
+            assertFalse(req.body.val());
+        }
+    }
+}

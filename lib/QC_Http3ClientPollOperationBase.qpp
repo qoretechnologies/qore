@@ -49,6 +49,7 @@
 #include "qore/intern/ql_debug.h"
 #include "qore/intern/QoreSocketObjectPrivate.h"
 #include "qore/intern/QoreValueExceptionOps.h"
+#include "qore/intern/QoreSandboxMemory.h"
 
 // Forward declarations for QPP type references
 extern QoreClass* QC_ABSTRACTHTTPPOLLCONNECTION;
@@ -1673,6 +1674,10 @@ int64_t Http3ClientPollOperationPriv::submitRequest(const char* method, const ch
     }
 
     int64_t submit_done_us = q_get_monotonic_us();
+    // data that was sent or received before this is not missed: a wait for the response starts later
+    if (std::shared_ptr<HttpClientProgress> progress = qore_async_action_http_progress(action)) {
+        qore_socket_object_private(sock_obj).setQuicClientStreamHttpProgress(stream_id, std::move(progress));
+    }
     std::string sid = std::to_string(stream_id);
     {
         AutoLocker al(stream_lock);
@@ -2947,7 +2952,7 @@ void Http3ClientPollOperationPriv::installFrameState(int64_t stream_id, Queue* m
 
 void Http3ClientPollOperationPriv::installSseState(int64_t stream_id, Queue* queue,
         QoreEventNotifier* notifier, QoreObject* notifier_obj, QoreValue initial,
-        ExceptionSink* xsink, bool aws_event_stream) {
+        ExceptionSink* xsink, bool aws_event_stream, int64 max_event_size) {
     // the parser installed: server-sent events, or the AWS binary event stream (qore#7247)
     const char* kind = aws_event_stream ? "AWS event-stream" : "SSE";
     ChannelAction* ch_action = nullptr;
@@ -2988,7 +2993,7 @@ void Http3ClientPollOperationPriv::installSseState(int64_t stream_id, Queue* que
     }
 
     ch_action->installSseState(queue, notifier, notifier_obj, initial_holder.release(), xsink,
-        aws_event_stream);
+        aws_event_stream, max_event_size);
     ch_action->deref(xsink);
     if (completed_action) {
         ch_action->deref(xsink);
@@ -3508,7 +3513,7 @@ nothing Http3ClientPollOperationBase::abort() {
 /** @return any output data from the inner operation
 */
 auto Http3ClientPollOperationBase::getOutput() [flags=RET_VALUE_ONLY] {
-    return priv->getOutput();
+    return qore_sb_adopted(priv->getOutput());
 }
 
 //! Returns True if the connection is closed
@@ -3941,13 +3946,15 @@ nothing Http3ClientPollOperationBase::setStreamStreaming(int stream_id) [flags=N
     @param stream_id the QUIC stream ID
     @param queue the Queue for parsed SSE event delivery
     @param notifier optional EventNotifier signaled after queue updates
+    @param max_event_size the maximum size of an event in bytes; a larger event ends the stream with an
+        \c SSE-EVENT-TOO-LARGE error item; \c 0 or a negative value means 128 MiB (qore#10305)
 
     @return hash with: "need_cancel" (bool)
 
     @since %Qore 3.0
 */
 *hash<auto> Http3ClientPollOperationBase::registerStreamWithQueue(int stream_id, Queue[Queue] queue,
-        *EventNotifier[QoreEventNotifier] notifier) [flags=NAMED_ARGS] {
+        *EventNotifier[QoreEventNotifier] notifier, int max_event_size = 0) [flags=NAMED_ARGS] {
     bool need_cancel = false;
     QoreEventNotifier* notifier_ptr = nullptr;
     QoreObject* notifier_obj_ptr = nullptr;
@@ -3957,7 +3964,7 @@ nothing Http3ClientPollOperationBase::setStreamStreaming(int stream_id) [flags=N
     }
 
     Queue* queue_ptr = queue.release();
-    ReferenceHolder<SseAction> action(new SseAction(queue_ptr, notifier_ptr, notifier_obj_ptr), xsink);
+    ReferenceHolder<SseAction> action(new SseAction(queue_ptr, notifier_ptr, notifier_obj_ptr, max_event_size), xsink);
     queue_ptr->deref(xsink);  // SseAction refs the queue itself
     if (notifier_ptr) {
         notifier_ptr->deref(xsink);  // SseAction refs the notifier itself
@@ -4148,12 +4155,14 @@ nothing Http3ClientPollOperationBase::installFrameState(int stream_id,
     @param notifier optional EventNotifier signaled after queue updates
     @param initial_body optional body bytes already received before installing
         the SSE parser
+    @param max_event_size the maximum size of an event in bytes; a larger event ends the stream with an
+        \c SSE-EVENT-TOO-LARGE error item; \c 0 or a negative value means 128 MiB (qore#10305)
 
     @since %Qore 3.0
 */
 nothing Http3ClientPollOperationBase::installSseState(int stream_id,
         Queue[Queue] queue, *EventNotifier[QoreEventNotifier] notifier,
-        *data initial_body) [flags=NAMED_ARGS] {
+        *data initial_body, int max_event_size = 0) [flags=NAMED_ARGS] {
     QoreEventNotifier* notifier_ptr = nullptr;
     QoreObject* notifier_obj_ptr = nullptr;
     if (notifier) {
@@ -4175,7 +4184,7 @@ nothing Http3ClientPollOperationBase::installSseState(int stream_id,
         initial = h.release();
     }
     priv->installSseState(static_cast<int64_t>(stream_id), queue_ptr,
-        notifier_ptr, notifier_obj_ptr, initial, xsink);
+        notifier_ptr, notifier_obj_ptr, initial, xsink, false, max_event_size);
     queue_ptr->deref(xsink);
     if (notifier_ptr) {
         notifier_ptr->deref(xsink);

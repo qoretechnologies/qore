@@ -1,0 +1,82 @@
+# Copyright 2026 Qore Technologies, s.r.o. SPDX-License-Identifier: MIT
+
+%modern
+%requires(reexport) DataProvider >= 3.12
+%requires(reexport) RestClient
+%requires RestClientIo
+%requires ConnectionProvider >= 3.1
+%requires Logger >= 1.12
+%requires Mime
+
+module RedditDataProvider {
+    domains = "PROCESS_CONTROL";
+    version = "1.0";
+    desc = "Reddit Data API actions for posts, comments, communities, inbox, flair and moderation";
+    author = "Qore Technologies <info@qoretechnologies.com>";
+    url = "https://qore.org";
+    license = "MIT";
+    init = sub () {
+        ConnectionSchemeCache::registerScheme("redditrest", RedditRestConnection::ConnectionScheme);
+        DataProvider::registerFactory(new RedditDataProviderFactory());
+        DataProviderActionCatalog::registerApp(<DataProviderAppInfo>{
+            "name": "Reddit",
+            "presentation_source_locale": "en",
+            "display_name": "Reddit",
+            "short_desc": "Read and publish Reddit discussions",
+            "desc": "Search [Reddit](https://www.reddit.com) communities and posts, read comments and inbox "
+                "messages, list post flair, publish text posts and replies, or approve individual contributions.",
+            "scheme": "redditrest",
+            "disable_generic_api_call": True,
+            "processing": <DataProviderProcessingInfo>{
+                "locality": "external",
+                "external_recipient": "reddit.com",
+            },
+            "logo": RedditLogo,
+            "logo_file_name": "reddit-logo.svg",
+            "logo_mime_type": MimeTypeSvg,
+            "groups": (DataProvider::AppGroup::SocialMedia,),
+        });
+        list<hash<DataProviderActionInfo>> actions = ();
+        foreach hash<auto> i in (RedditActions.pairIterator()) {
+            push actions, <DataProviderActionInfo>{
+                "app": "Reddit",
+                "action": i.key,
+                "action_val": i.key,
+                "path": "/" + i.key,
+                "display_name": i.value.title,
+                "short_desc": i.value.title,
+                "desc": i.value.desc,
+                "groups": (i.value.group,),
+                "action_code": DPAT_API,
+                "mutates_state": i.value.write,
+                "options": DataProviderActionCatalog::getActionOptionFromFields(i.value.fields),
+                "output_type": i.value.output,
+            };
+        }
+        DataProviderActionCatalog::registerActions(actions);
+    };
+}
+
+/** @mainpage RedditDataProvider Module
+
+    @section redditdataproviderintro RedditDataProvider Module Introduction
+
+    Use \c "%requires RedditDataProvider" to register the Reddit application and the \c redditrest scheme.
+    Eleven actions list, search, read and submit posts, read comments and reply to them, read and search subreddits,
+    list inbox items and post flair templates, and approve contributions.
+    Register a web application with Reddit and configure the OAuth2 client ID, secret and matching callback URL.
+    The connection uses the authorization code grant with permanent duration and HTTP Basic client authentication
+    at the token endpoint. Set \c user_agent to identify your application. See
+    <a href="https://github.com/reddit-archive/reddit/wiki/OAuth2">Reddit OAuth2</a> and the
+    <a href="https://www.reddit.com/dev/api/">Data API</a>.
+
+    The default scope is \c read. Add \c submit for publishing, \c privatemessages for the inbox,
+    \c flair for post flair templates and \c modposts for approval. The account needs moderator rights to
+    approve a contribution. Each submission or reply publishes immediately. A lookup returns \c found=False
+    without a record for an empty listing or a deleted contribution. Listing actions return a single page.
+    Pass its \c after value to the same action for the next page, until the cursor is absent.
+
+    @section redditdataproviderreleasenotes Release Notes
+    @subsection redditdataprovider_1_0 RedditDataProvider 1.0
+    - initial release
+*/

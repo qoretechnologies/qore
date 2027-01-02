@@ -168,6 +168,11 @@ public class ApolloDataProviderBase inherits DataProvider::AbstractDataProvider 
         return doRestRequest("POST", path, body);
     }
 
+    #! Sends Apollo POST parameters in the query without a JSON body
+    hash<auto> doPostQuery(string path, hash<auto> params) {
+        return doRestRequest("POST", path, NOTHING, params);
+    }
+
     #! Makes a PUT request to the Apollo API
     /** @param path the API path
         @param body the request body
@@ -339,6 +344,7 @@ public class ApolloDataProviderBase inherits DataProvider::AbstractDataProvider 
     /** @param method the HTTP method
         @param path the API path
         @param body optional request body
+        @param params optional query parameters
         @return the response body hash
 
         Apollo API error responses contain an "error" field at the top level:
@@ -348,7 +354,11 @@ public class ApolloDataProviderBase inherits DataProvider::AbstractDataProvider 
 
         @throw APOLLO-API-ERROR if the response indicates an error
     */
-    private hash<auto> doRestRequest(string method, string path, auto body = NOTHING) {
+    private hash<auto> doRestRequest(string method, string path, auto body = NOTHING,
+            *hash<auto> params = NOTHING) {
+        # Keep the endpoint separate for retry classification.
+        string query = params ? buildQueryString(params) : "";
+        string url = query ? path + "?" + query : path;
         int retries = 0;
         while (True) {
             try {
@@ -356,7 +366,7 @@ public class ApolloDataProviderBase inherits DataProvider::AbstractDataProvider 
                 if (!exists send_body) {
                     throw "APOLLO-ERROR", sprintf("unsupported HTTP method: %s", method);
                 }
-                hash<auto> response = getActiveRestClient().restDoRequest(method, path, send_body ? body : NOTHING);
+                hash<auto> response = getActiveRestClient().restDoRequest(method, url, send_body ? body : NOTHING);
 
                 checkResponse(response);
                 return response.body ?? {};
@@ -412,7 +422,11 @@ public class ApolloDataProviderBase inherits DataProvider::AbstractDataProvider 
         list<string> parts;
         foreach string key in (keys params) {
             auto val = params{key};
-            if (exists val) {
+            if (val.typeCode() == NT_LIST) {
+                foreach auto item in (val) {
+                    parts += encode_url(key + "[]", True) + "=" + encode_url(string(item), True);
+                }
+            } else if (exists val) {
                 parts += sprintf("%s=%s", key, encode_url(string(val), True));
             }
         }

@@ -364,10 +364,11 @@ public class JotformDataProviderTest inherits QUnit::Test {
         # an ID that does not exist
         assertThrows("REST-RESPONSE-ERROR", \submissions.searchSingleRecordWithOptions(),
             ({"submissionID": "missing"},));
-        # the ID is one part of the address, whatever is in it
+        # an ID that is not one part of the address is refused before a request is sent
         handler.requests = ();
-        assertThrows("REST-RESPONSE-ERROR", \submissions.searchSingleRecordWithOptions(), ({"submissionID": "a/b?c"},));
-        assertEq(("/submission/a%2Fb%3Fc",), (map $1.target, handler.requests));
+        assertThrows("JOTFORM-ERROR", "submissionID", \submissions.searchSingleRecordWithOptions(),
+            ({"submissionID": "a/b?c"},));
+        assertEq((), handler.requests);
         # the submissions of a form
         handler.requests = ();
         assertEq(("S1", "S2"), (map $1.id, submissions.searchRecordsWithOptions({"formID": "F1"})));

@@ -134,7 +134,11 @@ bool FtpControlPollOperationPriv::goalReached() const {
             return true;
         }
         // Login goal: reached when logged in and no pending command
-        return login_complete && pending_cmd.empty();
+        if (!login_complete) {
+            return false;
+        }
+        QorePollOutputLocker ol(this);
+        return pending_cmd.empty();
     }
     return false;
 }
@@ -167,19 +171,28 @@ const char* FtpControlPollOperationPriv::getStateImpl() const {
 }
 
 QoreValue FtpControlPollOperationPriv::getOutput() const {
-    if (!*last_response && last_code == 0) {
+    int code;
+    SimpleRefHolder<QoreStringNode> response;
+    {
+        QorePollOutputLocker ol(this);
+        code = last_code;
+        if (*last_response) {
+            response = (*last_response)->stringRefSelf();
+        }
+    }
+    if (!response && !code) {
         return QoreValue();
     }
     ReferenceHolder<QoreHashNode> h(new QoreHashNode(autoTypeInfo), nullptr);
     ExceptionSink dummy;
-    h->setKeyValue("code", last_code, &dummy);
-    if (*last_response) {
+    h->setKeyValue("code", code, &dummy);
+    if (response) {
         // Return a copy rather than a shared ref: callers (e.g.
         // QoreFtpClient::sendControlMessage) splice the response in place to
         // strip the leading "NNN " code prefix.  Sharing last_response means
         // those mutations would corrupt the priv's own copy and trip the
         // QoreString CoW assertion (ref>1 mutation).
-        h->setKeyValue("message", (*last_response)->copy(), &dummy);
+        h->setKeyValue("message", response->copy(), &dummy);
     }
     h->setKeyValue("login_complete", login_complete, &dummy);
     return h.release();
@@ -199,6 +212,10 @@ void FtpControlPollOperationPriv::abort(ExceptionSink* xsink) {
 }
 
 int FtpControlPollOperationPriv::submitCommand(const char* cmd, const char* arg, ExceptionSink* xsink) {
+    Change change(*this, *this, xsink);
+    if (!change) {
+        return -1;
+    }
     if (ctrl_state != FtpCtrlState::READY || !login_complete) {
         xsink->raiseException("FTP-COMMAND-ERROR",
             "cannot submit command in state '%s' (login_complete: %s)",
@@ -206,17 +223,25 @@ int FtpControlPollOperationPriv::submitCommand(const char* cmd, const char* arg,
         return -1;
     }
     // Build the command string
-    pending_cmd = cmd;
+    std::string command = cmd;
     if (arg && *arg) {
-        pending_cmd += ' ';
-        pending_cmd += arg;
+        command += ' ';
+        command += arg;
     }
-    pending_cmd += "\r\n";
+    command += "\r\n";
     command_complete = false;
+    {
+        QorePollOutputLocker ol(this);
+        pending_cmd.swap(command);
+    }
     return 0;
 }
 
 int FtpControlPollOperationPriv::submitRecvResponse(ExceptionSink* xsink) {
+    Change change(*this, *this, xsink);
+    if (!change) {
+        return -1;
+    }
     if (ctrl_state != FtpCtrlState::READY || !login_complete) {
         xsink->raiseException("FTP-COMMAND-ERROR",
             "cannot submit recv in state '%s' (login_complete: %s)",
@@ -319,8 +344,11 @@ QoreHashNode* FtpControlPollOperationPriv::continuePoll(ExceptionSink* xsink) {
         case FtpCtrlState::READY:
             // Check for pending command
             if (!pending_cmd.empty()) {
-                std::string cmd = std::move(pending_cmd);
-                pending_cmd.clear();
+                std::string cmd;
+                {
+                    QorePollOutputLocker ol(this);
+                    pending_cmd.swap(cmd);
+                }
                 response_accum.clear();
                 phase = FtpCtrlPhase::COMMAND;
                 if (startSendData(cmd.c_str(), cmd.size(), xsink)) {
@@ -437,9 +465,13 @@ QoreHashNode* FtpControlPollOperationPriv::handleRecvLine(ExceptionSink* xsink) 
     if (llen >= 4 && qore_isdigit(lstr[0]) && qore_isdigit(lstr[1]) && qore_isdigit(lstr[2])
             && lstr[3] == ' ') {
         // Final line — extract response code
-        last_code = (lstr[0] - '0') * 100 + (lstr[1] - '0') * 10 + (lstr[2] - '0');
         response_accum.chomp();
-        last_response = new QoreStringNode(response_accum);
+        SimpleRefHolder<QoreStringNode> response(new QoreStringNode(response_accum));
+        {
+            QorePollOutputLocker ol(this);
+            last_code = (lstr[0] - '0') * 100 + (lstr[1] - '0') * 10 + (lstr[2] - '0');
+            response = last_response.swap(response.release());
+        }
         response_accum.clear();
         return dispatchResponse(xsink);
     }
@@ -883,6 +915,8 @@ bool FtpControlPollOperation::goalReached() {
 
     @throw FTP-COMMAND-ERROR if the operation is not in the ready state, or the command or its argument contains a NUL,
     CR or LF character
+    @throw SOCKET-POLL-OPERATION-ERROR another thread is making a step of the operation
+    @throw SOCKET-POLL-OPERATION-ENDED the operation is being aborted
 */
 nothing FtpControlPollOperation::submitCommand(string command, *string argument) [flags=NAMED_ARGS] {
     // the command is sent to the server as a C string, which would be cut at a NUL character, and a CR or LF would end
@@ -905,6 +939,8 @@ nothing FtpControlPollOperation::submitCommand(string command, *string argument)
     Must be called when the operation is in the ready state.
 
     @throw FTP-COMMAND-ERROR if the operation is not in the ready state
+    @throw SOCKET-POLL-OPERATION-ERROR another thread is making a step of the operation
+    @throw SOCKET-POLL-OPERATION-ENDED the operation is being aborted
 */
 nothing FtpControlPollOperation::submitRecvResponse() {
     priv->submitRecvResponse(xsink);
@@ -950,9 +986,12 @@ bool FtpControlPollOperation::isSecureData() [flags=CONSTANT] {
 
 //! Continues the poll operation
 /** @return a SocketPollInfo hash if more I/O is needed, or NOTHING if the goal is reached
+
+    @throw SOCKET-POLL-OPERATION-ERROR another thread is making a step of the operation
+    @throw SOCKET-POLL-OPERATION-ENDED the operation was aborted while the step ran
 */
 *hash<SocketPollInfo> FtpControlPollOperation::continuePoll() {
-    return priv->continuePoll(xsink);
+    return qore_socket_poll_op_continue_from_code(priv, xsink);
 }
 
 // ============================================================
@@ -986,7 +1025,8 @@ void FtpPortAcceptPollOperationPriv::deref(ExceptionSink* xsink) {
             // already past goalReached() that released their state in
             // handleAcceptComplete's releaseCurrentOp, and for the
             // SocketAcceptPollOperation family it does not close sockets.
-            current_op->abort(xsink);
+            // The accept operation can be the caller's: the shared abort entry.
+            qore_socket_poll_op_abort(current_op, xsink);
             releaseCurrentOp(xsink);
         }
         if (client_sock) {
@@ -1033,7 +1073,8 @@ void FtpPortAcceptPollOperationPriv::releaseCurrentOp(ExceptionSink* xsink) {
 
 void FtpPortAcceptPollOperationPriv::abort(ExceptionSink* xsink) {
     if (current_op) {
-        current_op->abort(xsink);
+        // an accept operation can be the caller's: the shared abort entry
+        qore_socket_poll_op_abort(current_op, xsink);
         releaseCurrentOp(xsink);
     }
     if (client_sock) {
@@ -1043,6 +1084,7 @@ void FtpPortAcceptPollOperationPriv::abort(ExceptionSink* xsink) {
 }
 
 QoreValue FtpPortAcceptPollOperationPriv::getOutput() const {
+    QorePollOutputLocker ol(this);
     if (*client_sock_obj) {
         (*client_sock_obj)->ref();
         return *client_sock_obj;
@@ -1055,7 +1097,19 @@ QoreHashNode* FtpPortAcceptPollOperationPriv::continuePoll(ExceptionSink* xsink)
         case AcceptState::ACCEPTING: {
             assert(current_op);
             ExceptionSink poll_xsink;
-            QoreHashNode* pi = current_op->continuePoll(&poll_xsink);
+            // the accept operation can be the caller's, which can step it itself: its step is made at the shared step
+            // boundary, whose refusal is this step's
+            bool rejected = false;
+            bool terminal = false;
+            QoreHashNode* pi = qore_socket_poll_op_continue(current_op, &poll_xsink, &rejected, &terminal);
+            if (rejected) {
+                qore_socket_poll_step_report_rejected(terminal);
+                if (!terminal) {
+                    // another thread makes a step of it: this operation goes on with the step that follows
+                    xsink->assimilate(poll_xsink);
+                    return nullptr;
+                }
+            }
             if (poll_xsink) {
                 xsink->assimilate(poll_xsink);
                 state = AcceptState::COMPLETE;
@@ -1109,7 +1163,7 @@ QoreHashNode* FtpPortAcceptPollOperationPriv::handleAcceptComplete(ExceptionSink
     }
 
     // Extract QoreSocketObject from the QoreObject
-    client_sock_obj = output.releaseAs<QoreObject>();
+    qore_poll_output_set(this, client_sock_obj, output.releaseAs<QoreObject>(), xsink);
     client_sock = static_cast<QoreSocketObject*>(
         (*client_sock_obj)->getReferencedPrivateData(CID_SOCKET, xsink));
     if (*xsink || !client_sock) {
@@ -1301,7 +1355,10 @@ bool FtpPortAcceptPollOperation::goalReached() {
 
 //! Continues the poll operation
 /** @return a SocketPollInfo hash if more I/O is needed, or NOTHING if done
+
+    @throw SOCKET-POLL-OPERATION-ERROR another thread is making a step of the operation
+    @throw SOCKET-POLL-OPERATION-ENDED the operation was aborted while the step ran
 */
 *hash<SocketPollInfo> FtpPortAcceptPollOperation::continuePoll() {
-    return priv->continuePoll(xsink);
+    return qore_socket_poll_op_continue_from_code(priv, xsink);
 }

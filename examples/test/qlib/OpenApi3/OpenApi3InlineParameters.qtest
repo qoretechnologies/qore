@@ -1,0 +1,233 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+%requires OpenApi3
+
+%exec-class InlineParametersTest
+
+class InlineParametersTest inherits QUnit::Test {
+    constructor() : Test("Inline OpenAPI parameters and component schemas", "1.0", \ARGV) {
+        addTestCase("local references stay in their component section", \referencesTest());
+        addTestCase("query objects split before decoding and retain scalar types", \queryTest());
+        addTestCase("exploded query names cannot shadow other parameters", \namesTest());
+        addTestCase("path segments and header fields follow their declared styles", \wireTest());
+        addTestCase("content parameters use their media type", \contentTest());
+        addTestCase("operation extensions belong to the declaring operation", \extensionsTest());
+        addTestCase("scalar alternatives use the first matching type", \alternativesTest());
+        addTestCase("forward composition and positional schemas in OpenAPI 3.1", \compositionTest());
+        set_return_value(main());
+    }
+
+    private OpenApi3Schema document(hash<auto> components = {}, string version = "3.0.3") {
+        hash<auto> responses = {"200": {"description": "OK"}};
+        return new OpenApi3Schema("", {
+            "openapi": version,
+            "info": {"title": "Orders", "version": "1"},
+            "paths": {"/orders": {
+                "get": {
+                    "responses": responses,
+                    "x-summary": "Čísla",
+                    "x-tags": ("open", "paid"),
+                    "x-swagger-router-controller": "orders",
+                    "parameters": (
+                        {"name": "page", "in": "query", "schema": {"type": "integer"}},
+                        {"name": "filter", "in": "query", "schema": {"type": "object"}},
+                        {"name": "sort", "in": "query", "schema": {"type": "object"}},
+                    ),
+                },
+                "post": {"responses": responses},
+            }},
+            "components": components,
+        });
+    }
+
+    private referencesTest() {
+        OpenApi3Schema doc = document({
+            "parameters": {"Size": {"name": "size", "in": "query", "schema": {"type": "integer"}}},
+            "responses": {"Size": {"description": "Page size"}},
+            "headers": {"Size": {"description": "Rows", "schema": {"type": "integer"}}},
+            "requestBodies": {"Size": {"required": True, "content": {
+                "application/json": {"schema": {"type": "integer"}},
+            }}},
+        });
+        assertEq(3, doc.getVersionMajor());
+        assertEq(0, doc.getVersionMinor());
+        ParameterObject param = doc.resolveParameter("p", "#/components/parameters/Size", {});
+        assertEq("size", param.name);
+        ResponseObject response = doc.resolveResponse("200", "#/components/responses/Size", {});
+        assertEq("Page size", response.desc);
+        HeaderObject header = doc.resolveHeader("X-Size", "#/components/headers/Size", {});
+        assertEq("Rows", header.desc);
+        ResponseObject inline_response = ResponseObject::newResponse("201", {"description": "Created"}, doc);
+        assertEq("Created", inline_response.desc);
+        HeaderObject inline_header = HeaderObject::newHeader("X-Total", {
+            "description": "Total", "schema": {"type": "integer"},
+        }, doc);
+        assertEq("Total", inline_header.desc);
+        assertThrows("INVALID-REFERENCE", sub () {
+            HeaderObject::newHeader("X-Size", {"$ref": "#/components/headers/Missing"}, doc);
+        });
+        assertThrows("INVALID-RESPONSE", sub () {
+            ResponseObject::newResponse("404", {"$ref": "#/components/responses/Missing"}, doc);
+        });
+        hash<auto> body = doc.resolveRequestBody("#/components/requestBodies/Size");
+        assertEq("integer", body.content."application/json".schema.type);
+        assertThrows("INVALID-REFERENCE", \doc.resolveParameter(), ("p", "#/components/parameters/Missing", {}));
+        assertThrows("INVALID-RESPONSE", \doc.resolveResponse(), ("200", "#/components/responses/Missing", {}));
+        assertThrows("INVALID-REFERENCE", \doc.resolveHeader(), ("X-Size", "#/components/headers/Missing", {}));
+        assertThrows("INVALID-REQUEST-BODY", \doc.resolveRequestBody(), "#/components/requestBodies/Missing");
+        assertThrows("INVALID-REFERENCE", \doc.resolveParameter(), ("p", "#/components/headers/Size", {}));
+        assertThrows("INVALID-RESPONSE", \doc.resolveResponse(), ("200", "#/components/parameters/Size", {}));
+        assertThrows("INVALID-REFERENCE", \doc.resolveHeader(), ("X-Size", "#/components/responses/Size", {}));
+        assertThrows("INVALID-REQUEST-BODY", \doc.resolveRequestBody(), "#/components/headers/Size");
+    }
+
+    private queryTest() {
+        OpenApi3Schema doc = document();
+        ParameterObject filter({"name": "filter", "in": "query", "style": "form", "explode": False,
+            "schema": {"type": "object", "properties": {
+                "name": {"type": "string"}, "count": {"type": "integer"}, "paid": {"type": "boolean"},
+            }}}, doc);
+        hash<auto> result = filter.readQueryPairs("/orders", "get", "name,%C4%8C%2C%26,count,-2,paid,false");
+        assertEq({"name": "Č,&", "count": -2, "paid": False}, result);
+        assertTrue(result.count === -2);
+        assertTrue(result.paid === False);
+        assertEq({}, filter.readQueryPairs("/orders", "get", ""));
+        assertEq(0, filter.readQueryProperty("/orders", "get", "count", "0"));
+        foreach string raw in (("count", "count,1,count,2", "count,abc")) {
+            assertThrows("SCHEMA-VALIDATION-ERROR", \filter.readQueryPairs(), ("/orders", "get", raw));
+        }
+        filter.checkQueryList(());
+        filter.checkQueryList(("a", (0, False)));
+        assertThrows("INVALID-REQUEST", sub () { filter.checkQueryList(({},)); });
+        assertThrows("INVALID-REQUEST", sub () { filter.checkQueryList((1, (2, ({"n": 3},)))); });
+    }
+
+    private namesTest() {
+        OpenApi3Schema doc = document();
+        PathItemObject item = doc.paths.match("/orders");
+        OperationObject op = item.getOperation("get", "/orders");
+        op.checkQueryNames(doc, item, {"filter": {"city": "Praha"}, "page": 2},
+            {"filter": "city=Praha", "page": "page=2"});
+        # A declared query parameter still owns its name when absent from the request.
+        assertThrows("INVALID-REQUEST", sub () {
+            op.checkQueryNames(doc, item, {"filter": {"page": 2}}, {"filter": "page=2"});
+        });
+        assertThrows("INVALID-REQUEST", sub () {
+            op.checkQueryNames(doc, item, {"filter": {"city": "A"}, "sort": {"city": "desc"}},
+                {"filter": "city=A", "sort": "%63ity=desc"});
+        });
+    }
+
+    private wireTest() {
+        assertEq(("", "a", "", "Č", ""), PathComponent::splitPath("/a//Č/"));
+        assertEq(("", "a"), PathComponent::splitPath("/a"));
+        Regex pattern(PathComponent::getTemplatePattern("/v1.0/{id}"));
+        assertTrue(pattern.match("/v1.0/42"));
+        foreach string path in (("/v1x0/42", "/v1.0/", "/v1.0/a/b", "prefix/v1.0/a")) {
+            assertFalse(pattern.match(path));
+        }
+        foreach string path in (("/{}", "/{id")) {
+            assertThrows("INVALID-PATH-COMPONENT", sub () { PathComponent::getTemplatePattern(path); });
+        }
+        OpenApi3Schema doc = document();
+        ParameterObject label({"name": "id", "in": "path", "required": True, "style": "label",
+            "schema": {"type": "integer"}}, doc);
+        assertEq(-7, label.convertPathArg("/orders", "get", ".-7"));
+        assertEq(".42", label.serializePathValue(42, 42));
+        assertThrows("SCHEMA-VALIDATION-ERROR", \label.convertPathArg(), ("/orders", "get", "42"));
+        ParameterObject simple({"name": "id", "in": "path", "required": True,
+            "schema": {"type": "string"}}, doc);
+        assertThrows("INVALID-REQUEST", \simple.serializePathValue(), ("", ""));
+        ParameterObject sizes({"name": "X-Sizes", "in": "header",
+            "schema": {"type": "array", "items": {"type": "integer"}}}, doc);
+        assertEq((1, -2, 0), sizes.convertHeaderArg("/orders", "get", "1, -2, 0"));
+        assertEq((), sizes.convertHeaderArg("/orders", "get", "  "));
+        assertThrows("SCHEMA-VALIDATION-ERROR", \sizes.convertHeaderArg(), ("/orders", "get", "1,b"));
+        ParameterObject accept({"name": "aCcEpT", "in": "header", "schema": {"type": "string"}}, doc);
+        assertTrue(accept.isIgnored());
+        assertFalse(sizes.isIgnored());
+        assertEq("false", OperationObject::formScalar(False));
+        assertEq("true", OperationObject::formScalar(True));
+        assertEq("-42", OperationObject::formScalar(-42));
+        assertEq("2025-12-31T23:30:00Z", OperationObject::formScalar(2026-01-01T01:30:00+02:00));
+    }
+
+    private contentTest() {
+        OpenApi3Schema doc = document();
+        ParameterObject data({"name": "data", "in": "query", "content": {
+            "application/json": {"schema": {"type": "array", "items": {"type": "integer"}}},
+        }}, doc);
+        assertEq("[]", data.serializeContent(()));
+        assertEq((0, -3), data.deserializeContent("[0, -3]"));
+        assertThrows("DESERIALIZATION-ERROR", \data.deserializeContent(), "[1,");
+        ParameterObject other({"name": "other", "in": "query",
+            "content": {"application/x-unknown-orders": {"schema": {"type": "string"}}}}, doc);
+        assertThrows("SERIALIZATION-ERROR", \other.serializeContent(), "text");
+        assertThrows("DESERIALIZATION-ERROR", \other.deserializeContent(), "text");
+    }
+
+    private extensionsTest() {
+        OpenApi3Schema doc = document();
+        PathItemObject item = doc.paths.match("/orders");
+        OperationObject read = item.getOperation("get", "/orders");
+        OperationObject write = item.getOperation("post", "/orders");
+        assertEq(("open", "paid"), read.getXTags());
+        assertEq("Čísla", read.getXSummary());
+        assertEq("orders", read.getRouterController());
+        assertEq(NOTHING, write.getXTags());
+        assertEq(NOTHING, write.getXSummary());
+        assertEq(NOTHING, write.getRouterController());
+    }
+
+    private alternativesTest() {
+        OpenApi3Schema doc = document({"schemas": {
+            "Flag": {"anyOf": ({"type": "integer"}, {"type": "boolean"})},
+            "Wrapped": {"allOf": ({"$ref": "#/components/schemas/Flag"},)},
+            "Text": {"type": "string"},
+        }}, "3.1.0");
+        SchemaObject wrapped = doc.getSchemaObjectAt("#/components/schemas/Wrapped");
+        SchemaObject scalar = ParameterObject::listedSchema(wrapped);
+        assertEq("integer", scalar.anyOf[0].type);
+        assertEq("boolean", scalar.anyOf[1].type);
+        assertEq(NOTHING, ParameterObject::listedSchema(doc.getSchemaObjectAt("#/components/schemas/Text")));
+        assertTrue(ParameterObject::convertListed(wrapped, "/orders", "get", "flag", "-8") === -8);
+        assertTrue(ParameterObject::convertListed(wrapped, "/orders", "get", "flag", "false") === False);
+        assertThrows("SCHEMA-VALIDATION-ERROR", sub () {
+            ParameterObject::convertListed(wrapped, "/orders", "get", "flag", "seven");
+        });
+    }
+
+    private compositionTest() {
+        OpenApi3Schema doc = document({"schemas": {
+            "Order": {"allOf": (
+                {"$ref": "#/components/schemas/Record"},
+                {"type": "object", "required": ("name",), "properties": {"name": {"type": "string"}}},
+            )},
+            "Record": {"type": "object", "required": ("id",), "properties": {"id": {"type": "integer"}}},
+            "Pair": {"type": "array", "prefixItems": ({"type": "integer"}, {"type": "string", "format": "date"})},
+        }}, "3.1.0");
+        assertEq(1, doc.getVersionMinor());
+        SchemaObject order = doc.getSchemaObjectAt("#/components/schemas/Order");
+        assertTrue(order.hasSchemaCompositionFeatures());
+        assertFalse(doc.getSchemaObjectAt("#/components/schemas/Record").hasSchemaCompositionFeatures());
+        hash<auto> valid = {"id": 0, "name": "Č"};
+        order.check(False, True, "/orders", "post", "order", \valid);
+        foreach hash<auto> incomplete in (({"id": 1}, {"name": "Č"})) {
+            assertThrows("SCHEMA-VALIDATION-ERROR", sub () {
+                order.check(False, True, "/orders", "post", "order", \incomplete);
+            });
+        }
+        assertEq(NOTHING, order.getPrefixItems());
+        list<SchemaObject> positions = doc.getSchemaObjectAt("#/components/schemas/Pair").getPrefixItems();
+        assertEq(2, positions.size());
+        assertEq("integer", positions[0].type);
+        assertEq(NOTHING, ParameterObject::getSchemaFormat(positions[0]));
+        assertEq("date", ParameterObject::getSchemaFormat(positions[1]));
+        assertEq(NOTHING, ParameterObject::getSchemaFormat(NOTHING));
+        assertEq("#/components/schemas/A~0B", SchemaObject::getDiscriminatorReference("A~B"));
+    }
+}

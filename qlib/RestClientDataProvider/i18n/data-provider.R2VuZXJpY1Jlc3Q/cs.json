@@ -403,6 +403,18 @@
           "source": "use no content encoding",
           "message": "nepoužívat žádné kódování obsahu"
         },
+        "app.R2VuZXJpY1Jlc3Q.action.Y2FsbA.option.c2VuZF9vbmNl.display_name": {
+          "source": "Send only once",
+          "message": "Odeslat pouze jednou"
+        },
+        "app.R2VuZXJpY1Jlc3Q.action.Y2FsbA.option.c2VuZF9vbmNl.short_desc": {
+          "source": "Send the request at most once",
+          "message": "Odeslat požadavek nejvýše jednou"
+        },
+        "app.R2VuZXJpY1Jlc3Q.action.Y2FsbA.option.c2VuZF9vbmNl.desc": {
+          "source": "If `true`, the request is sent to the server at most once: no redirect is followed, a refused login is not renewed, and nothing is sent again after an error. If the request may have reached the server and there is no complete response, the call fails with `REST-SEND-OUTCOME-UNKNOWN`. Cannot be used with `error_passthru` or `redirect_passthru`",
+          "message": "Pokud je `true`, požadavek se na server odešle nejvýše jednou: přesměrování se nenásledují, odmítnuté přihlášení se neobnovuje a po chybě se nic neodesílá znovu. Pokud požadavek mohl dorazit na server a chybí úplná odpověď, volání selže s chybou `REST-SEND-OUTCOME-UNKNOWN`. Nelze použít spolu s `error_passthru` nebo `redirect_passthru`"
+        },
         "app.R2VuZXJpY1Jlc3Q.action.Y2FsbA.option.b3BlbmFwaTM.display_name": {
           "source": "OpenApi 3 schema",
           "message": "Schéma OpenAPI 3"

@@ -47,11 +47,11 @@ string service = Krb5Util::getHostBasedServicePrincipal(
 %modern
 %requires krb5
 
-Qore::Krb5::Krb5Principal p("HTTP/qorus.example.com@EXAMPLE.COM");
-printf("%s\n", p.toString());               # HTTP/qorus.example.com@EXAMPLE.COM
+Qore::Krb5::Krb5Principal p("HTTP/web.example.com@EXAMPLE.COM");
+printf("%s\n", p.toString());               # HTTP/web.example.com@EXAMPLE.COM
 printf("realm:       %s\n", p.getRealm());  # EXAMPLE.COM
 printf("component 0: %s\n", p.getComponent(0));  # HTTP
-printf("component 1: %s\n", p.getComponent(1));  # qorus.example.com
+printf("component 1: %s\n", p.getComponent(1));  # web.example.com
 
 Qore::Krb5::Krb5Principal upn = Qore::Krb5::Krb5Principal::parseEnterprise(
     "alice@example.com@EXAMPLE.COM");
@@ -82,7 +82,7 @@ opts.enctypes = (Qore::Krb5::ENCTYPE_AES256_CTS_HMAC_SHA1_96,);
 Qore::Krb5::Krb5Credentials creds = ctx.acquireCredentialsWithPassword(
     user, ENV.KRB5_TEST_PASSWORD, opts);
 
-auto cc = ctx.createMemoryCredentialCache(user, "qorus-ad-session");
+auto cc = ctx.createMemoryCredentialCache(user, "ad-session");
 cc.storeCredentials(creds);
     @endcode
 
@@ -104,7 +104,7 @@ Qore::Krb5::Krb5Principal user = Qore::Krb5::Krb5Principal::parseEnterprise(
 hash<Qore::Krb5::Krb5InitialCredentialsOptions> opts();
 opts.canonicalize = True;
 opts.pac_request = True;
-opts.fast_ccache_name = "FILE:/run/qorus/krb5cc_armor";
+opts.fast_ccache_name = "FILE:/run/myapp/krb5cc_armor";
 opts.fast_required = True;
 
 Qore::Krb5::Krb5Credentials creds = ctx.acquireCredentialsWithPassword(
@@ -123,8 +123,8 @@ Qore::Krb5::Krb5Credentials creds = ctx.acquireCredentialsWithPassword(
 %requires krb5
 
 Qore::Krb5::Krb5Context ctx();
-Qore::Krb5::Krb5Principal service("HTTP/qorus.example.com@EXAMPLE.COM");
-Qore::Krb5::Krb5Keytab kt = ctx.openKeytab("FILE:/etc/qorus/qorus.keytab");
+Qore::Krb5::Krb5Principal service("HTTP/web.example.com@EXAMPLE.COM");
+Qore::Krb5::Krb5Keytab kt = ctx.openKeytab("FILE:/etc/myapp/http.keytab");
 
 hash<Qore::Krb5::Krb5InitialCredentialsOptions> opts();
 opts.canonicalize = True;
@@ -171,8 +171,8 @@ for (hash<Qore::Krb5::Krb5CredentialsInfo> info in cc.listCredentials()) {
 Qore::Krb5::Krb5Context ctx();
 Qore::Krb5::Krb5Principal client("alice@EXAMPLE.COM");
 
-auto cc = ctx.createMemoryCredentialCache(client, "qorus-test-cache");
-printf("%s\n", cc.getFullName());  # MEMORY:qorus-test-cache
+auto cc = ctx.createMemoryCredentialCache(client, "test-cache");
+printf("%s\n", cc.getFullName());  # MEMORY:test-cache
 printf("%y\n", cc.hasPrimaryPrincipal());  # True
     @endcode
 
@@ -187,8 +187,8 @@ printf("%y\n", cc.hasPrimaryPrincipal());  # True
 %requires krb5
 
 Qore::Krb5::Krb5Context ctx();
-Qore::Krb5::Krb5Principal principal("HTTP/qorus.example.com@EXAMPLE.COM");
-auto kt = ctx.openKeytab("MEMORY:qorus-test-keytab");
+Qore::Krb5::Krb5Principal principal("HTTP/web.example.com@EXAMPLE.COM");
+auto kt = ctx.openKeytab("MEMORY:test-keytab");
 
 kt.addEntry(principal,
     "00112233445566778899aabbccddeeff00112233445566778899aabbccddeeff",
@@ -217,7 +217,7 @@ opts.flags = Qore::Krb5::GSS_DEFAULT_FLAGS | Qore::Krb5::GSS_CONF_FLAG;
 opts.mechanism = "kerberos";
 opts.name_type = "krb5-principal";
 
-Qore::Krb5::GssClientContext ctx("HTTP/qorus.example.com@EXAMPLE.COM", opts);
+Qore::Krb5::GssClientContext ctx("HTTP/web.example.com@EXAMPLE.COM", opts);
 
 *string acceptor_token;
 while (!ctx.isComplete()) {
@@ -235,7 +235,7 @@ while (!ctx.isComplete()) {
 
     Binding a @ref Qore::Krb5::GssClientContext to an explicit
     @ref Qore::Krb5::GssCredential avoids reliance on the process-default
-    credential and is the recommended pattern in multi-tenant Qorus
+    credential and is the recommended pattern in multi-tenant
     services that hold several service identities concurrently.
 
     @code{.py}
@@ -243,8 +243,8 @@ while (!ctx.isComplete()) {
 %requires krb5
 
 Qore::Krb5::Krb5Context ctx();
-Qore::Krb5::Krb5Principal service("HTTP/qorus.example.com@EXAMPLE.COM");
-Qore::Krb5::Krb5Keytab kt = ctx.openKeytab("FILE:/etc/qorus/qorus.keytab");
+Qore::Krb5::Krb5Principal service("HTTP/web.example.com@EXAMPLE.COM");
+Qore::Krb5::Krb5Keytab kt = ctx.openKeytab("FILE:/etc/myapp/http.keytab");
 Qore::Krb5::GssCredential cred = Qore::Krb5::GssCredential::fromKeytab(kt, service);
 
 hash<Qore::Krb5::GssClientContextOptions> opts();
@@ -268,8 +268,8 @@ Qore::Krb5::GssClientContext gss(
 %requires krb5
 
 Qore::Krb5::Krb5Context ctx();
-Qore::Krb5::Krb5Principal service("HTTP/qorus.example.com@EXAMPLE.COM");
-Qore::Krb5::Krb5Keytab kt = ctx.openKeytab("FILE:/etc/qorus/qorus.keytab");
+Qore::Krb5::Krb5Principal service("HTTP/web.example.com@EXAMPLE.COM");
+Qore::Krb5::Krb5Keytab kt = ctx.openKeytab("FILE:/etc/myapp/http.keytab");
 Qore::Krb5::GssCredential cred = Qore::Krb5::GssCredential::fromKeytab(kt, service);
 
 hash<Qore::Krb5::GssAcceptorContextOptions> opts();
@@ -306,7 +306,7 @@ printf("authenticated initiator: %s\n", acceptor.getInitiatorName());
 %requires krb5
 
 Qore::Krb5::Krb5Context ctx();
-Qore::Krb5::Krb5Keytab kt = ctx.openKeytab("FILE:/etc/qorus/qorus.keytab");
+Qore::Krb5::Krb5Keytab kt = ctx.openKeytab("FILE:/etc/myapp/http.keytab");
 Qore::Krb5::GssCredential cred = Qore::Krb5::GssCredential::fromKeytab(kt);
 
 hash<Qore::Krb5::GssClientContextOptions> opts();
@@ -363,7 +363,7 @@ p.loadModule("krb5");
 p.parse("
     string sub init_cache() {
         Qore::Krb5::Krb5Context ctx();
-        Qore::Krb5::Krb5Principal principal(\"service/qorus.example.com@EXAMPLE.COM\");
+        Qore::Krb5::Krb5Principal principal(\"service/web.example.com@EXAMPLE.COM\");
         auto cc = ctx.openCredentialCache(\"FILE:/tmp/module-krb5-example.ccache\");
         cc.initialize(principal);
         return cc.getPrimaryPrincipal().toString();
@@ -391,7 +391,7 @@ p.loadModule("krb5");
 p.parse("
     string sub init_keytab() {
         Qore::Krb5::Krb5Context ctx();
-        Qore::Krb5::Krb5Principal principal(\"HTTP/qorus.example.com@EXAMPLE.COM\");
+        Qore::Krb5::Krb5Principal principal(\"HTTP/web.example.com@EXAMPLE.COM\");
         auto kt = ctx.openKeytab(\"FILE:/tmp/module-krb5-example.keytab\");
         kt.addEntry(principal,
             \"00112233445566778899aabbccddeeff00112233445566778899aabbccddeeff\",
@@ -430,7 +430,7 @@ opts.forwardable = True;
 Qore::Krb5::Krb5Credentials creds = ctx.acquireCredentialsWithPassword(
     client, ENV.KRB5_TEST_PASSWORD, opts);
 
-auto cc = ctx.createMemoryCredentialCache(client, "qorus-renew-session");
+auto cc = ctx.createMemoryCredentialCache(client, "renew-session");
 cc.storeCredentials(creds);
 
 # Later, before the ticket expires, renew it
@@ -474,8 +474,8 @@ Qore::Krb5::Krb5Credentials http_ticket = ctx.acquireServiceCredentials(
 %requires krb5
 
 Qore::Krb5::Krb5Context ctx();
-Qore::Krb5::Krb5Principal service("HTTP/qorus.example.com@EXAMPLE.COM");
-auto kt = ctx.openKeytab("FILE:/etc/qorus/qorus.keytab");
+Qore::Krb5::Krb5Principal service("HTTP/web.example.com@EXAMPLE.COM");
+auto kt = ctx.openKeytab("FILE:/etc/myapp/http.keytab");
 
 # Step 1: Add the new key (kvno 3)
 kt.addEntry(service,
@@ -553,12 +553,12 @@ init_opts.mechanism = "kerberos";
 init_opts.name_type = "krb5-principal";
 
 Qore::Krb5::GssClientContext initiator(
-    "HTTP/qorus.example.com@EXAMPLE.COM", init_opts);
+    "HTTP/web.example.com@EXAMPLE.COM", init_opts);
 
 # --- Acceptor side ---
 Qore::Krb5::Krb5Context ctx();
-Qore::Krb5::Krb5Principal service("HTTP/qorus.example.com@EXAMPLE.COM");
-Qore::Krb5::Krb5Keytab kt = ctx.openKeytab("FILE:/etc/qorus/qorus.keytab");
+Qore::Krb5::Krb5Principal service("HTTP/web.example.com@EXAMPLE.COM");
+Qore::Krb5::Krb5Keytab kt = ctx.openKeytab("FILE:/etc/myapp/http.keytab");
 Qore::Krb5::GssCredential svc_cred = Qore::Krb5::GssCredential::fromKeytab(kt, service);
 
 Qore::Krb5::GssAcceptorContext acceptor(svc_cred);
@@ -586,7 +586,7 @@ Qore::Krb5::GssCredential delegated = acceptor.getDelegatedCredential();
 Qore::Krb5::Krb5Context ctx();
 Qore::Krb5::Krb5Principal service("HTTP/frontend.example.com@EXAMPLE.COM");
 Qore::Krb5::Krb5Principal user("alice@EXAMPLE.COM");
-Qore::Krb5::Krb5Keytab kt = ctx.openKeytab("FILE:/etc/qorus/frontend.keytab");
+Qore::Krb5::Krb5Keytab kt = ctx.openKeytab("FILE:/etc/myapp/frontend.keytab");
 
 Qore::Krb5::Krb5Credentials service_tgt =
     ctx.acquireCredentialsWithKeytab(service, kt);
@@ -646,14 +646,14 @@ if (!result.healthy) {
 %requires krb5
 
 Qore::Krb5::Krb5Principal client("alice@EXAMPLE.COM");
-Qore::Krb5::Krb5Principal server("HTTP/qorus.example.com@EXAMPLE.COM");
+Qore::Krb5::Krb5Principal server("HTTP/web.example.com@EXAMPLE.COM");
 
 Qore::Krb5::Krb5Credentials creds(client, server,
     "00112233445566778899aabbccddeeff00112233445566778899aabbccddeeff",
     Qore::Krb5::ENCTYPE_AES256_CTS_HMAC_SHA1_96, 1000, 2000, 3000, 0, "abcd");
 
 Qore::Krb5::Krb5Context ctx();
-auto cc = ctx.createMemoryCredentialCache(client, "qorus-test-cache");
+auto cc = ctx.createMemoryCredentialCache(client, "test-cache");
 cc.storeCredentials(creds);
 
 for (hash<Qore::Krb5::Krb5CredentialsInfo> info in cc.listCredentials()) {

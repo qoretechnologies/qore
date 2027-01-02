@@ -1,0 +1,496 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+%modern
+%no-child-restrictions
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../../qlib"
+%requires QUnit
+%requires FsUtil
+%requires ../../../TestInterpreter.qm
+
+%exec-class SizeMemoryLimitTest
+
+#! Tests that operations whose result has a size that is known in advance ask the sandbox's memory limit first
+/** The size follows from a number in the arguments, or from a product of two inputs, so a small call can ask for a
+    large result; a limit that is only noticed afterwards does not hold (qore#10368).
+*/
+class SizeMemoryLimitTest inherits QUnit::Test {
+    public {
+        #! the memory limit of the refused calls
+        const Limit = 1024 * 1024;
+
+        #! a size far above the limit, which the process has room for if the check is missing
+        const Large = 12 * 1024 * 1024;
+
+        const Refused = "would exceed the sandbox memory limit";
+    }
+
+    private {
+        SandboxManager sm;
+        Program p;
+        #! the files of the test, which its sandboxes can read
+        TmpDir tmp();
+    }
+
+    constructor() : QUnit::Test("SizeMemoryLimitTest", "1.0", \ARGV) {
+        sm = new SandboxManager();
+        p = getProgram(sm);
+
+        addTestCase("field widths and precisions", \formatTest());
+        addTestCase("indentation", \indentTest());
+        addTestCase("formatted numbers", \numberFormatTest());
+        addTestCase("numbers with a large exponent", \exponentTest());
+        addTestCase("replace", \replaceTest());
+        addTestCase("join", \joinTest());
+        addTestCase("random bytes, derived keys and hex text", \binaryTest());
+        addTestCase("list elements past the end", \listTest());
+        addTestCase("ranges", \rangeTest());
+        addTestCase("ranges outside of a list with %broken-list-range", \brokenRangeTest());
+        addTestCase("reads allocate the size asked for", \readTest());
+        addTestCase("chunks of a stream that is sent", \chunkTest());
+        addTestCase("sizes that the asynchronous I/O thread allocates", \asyncSizeTest());
+        addTestCase("small results in trusted code over the limit", \overLimitTest());
+        addTestCase("the memory of the process does not grow beyond the limit", \peakTest());
+        set_return_value(main());
+    }
+
+    #! Runs the code in a call of the sandbox with the given memory limit; 0 for none
+    #! Returns a Program with trusted code that runs in a call of the sandbox
+    private Program getProgram(SandboxManager sm) {
+        sm.setNetworkDefaultPolicy(True);
+        sm.addFilesystemAllowedPath(tmp.path, QSEC_READ);
+        Program p(PO_NO_CHILD_PO_RESTRICTIONS);
+        p.setSandboxManager(sm);
+        # trusted code that the sandboxed code calls runs in its call
+        p.parse("%modern\nauto sub call(code c) { return c(); }", "sandboxed");
+        return p;
+    }
+
+    private auto call(int limit, code c) {
+        sm.setMemoryLimit(limit);
+        return p.callFunction("call", c);
+    }
+
+    #! The code is refused before it allocates, and what it had is given back
+    private assertRefused(string label, code c, int limit = Limit) {
+        # a type that code uses for the first time is made for the whole process, and its name stays charged to the
+        # sandbox that it was made in: another one here
+        SandboxManager first();
+        first.setMemoryLimit(limit);
+        assertThrows("SANDBOX-MEMORY-LIMIT", Refused, \getProgram(first).callFunction(), ("call", c), label);
+
+        sm.setMemoryLimit(limit);
+        assertThrows("SANDBOX-MEMORY-LIMIT", Refused, \p.callFunction(), ("call", c), label);
+        assertEq(0, sm.getMemoryUsage(), label + ": the memory is given back");
+    }
+
+    #! The code gives the same result without a sandbox, without a limit and within a limit
+    private assertSame(string label, code c, int limit = Limit) {
+        auto expected = c();
+        assertEq(expected, call(0, c), label + ": without a limit");
+        assertEq(expected, call(limit, c), label + ": within the limit");
+    }
+
+    formatTest() {
+        int w = Large;
+        foreach string fmt in ("%" + w + "s", "%-" + w + "s", "%" + w + "w", "%" + w + "d", "%0" + w + "d",
+            "%" + w + "x", "%" + w + "o", "%" + w + "f", "%." + w + "f", "%." + w + "e", "%." + w + "g",
+            "%" + w + "a") {
+            assertRefused("sprintf " + fmt, string sub () { return sprintf(fmt, 1); });
+            assertRefused("vsprintf " + fmt, string sub () { return vsprintf(fmt, (1,)); });
+        }
+        string fmt = "%" + w + "s";
+        assertRefused("f_sprintf", string sub () { return f_sprintf(fmt, "a"); });
+        assertRefused("number", string sub () { return sprintf("%." + w + "f", 1n); });
+
+        # each field alone fits, both together do not
+        string two = "%400000s%400000s";
+        assertRefused("two fields", string sub () { return sprintf(two, "a", "b"); });
+
+        assertSame("width", string sub () { return sprintf("%10s|%-10s|%010d|%.12f", "a", "b", 3, 1.5); });
+        assertSame("a large width that fits", string sub () { return sprintf("%200000d", 1); });
+        # a precision has no meaning for a string, so nothing of the size is allocated
+        string unused = "%." + w + "s";
+        assertSame("unused precision", string sub () { return sprintf(unused, "abc"); });
+        assertSame("literal", string sub () { return sprintf("%%|%s", "x"); });
+    }
+
+    indentTest() {
+        string fmt = "%" + Large + "N";
+        assertRefused("list", string sub () { return sprintf(fmt, (1, 2)); });
+        assertRefused("hash", string sub () { return sprintf(fmt, {"a": 1}); });
+        list<auto> l = (1, {"a": (1, 2), "b": {}});
+        assertSame("small indentation", string sub () { return sprintf("%4N", l); });
+        assertSame("no indentation", string sub () { return sprintf("%n", l); });
+    }
+
+    numberFormatTest() {
+        assertRefused("format_number", string sub () { return format_number(".," + Large, 1.5); });
+        assertRefused("int", string sub () { return (1).format(Large, ".", ","); });
+        assertRefused("float", string sub () { return (1.5).format(Large, ".", ","); });
+        assertRefused("number", string sub () { return (1.5n).format(Large, ".", ","); });
+        # the separator is inserted once for three digits
+        string sep = strmul("x", Limit / 2);
+        assertRefused("separator", string sub () { return (1234567890).format(2, ".", sep); });
+
+        assertSame("format", string sub () { return (-1234567.891).format(2, ",", "."); });
+        assertSame("format string", string sub () { return format_number(".,3", 1234567.89); });
+    }
+
+    exponentTest() {
+        # as many digits as the exponent says, before or after the decimal point
+        number large = number("1e" + Large);
+        number small = number("1e-" + Large);
+        foreach number n in (large, small, -large) {
+            assertRefused("toString", string sub () { return n.toString(); });
+            assertRefused("toString raw", string sub () { return n.toString(NF_Raw); });
+            assertRefused("format", string sub () { return n.format(2, ".", ","); });
+            assertRefused("sprintf", string sub () { return sprintf("%y", n); });
+            assertRefused("join", string sub () { return ("a", n).join(","); });
+        }
+        assertRefused("toBase", string sub () { return large.toBase(16); });
+
+        # the text has another form where no exception can be raised, but the same value
+        foreach number n in (large, small, -large) {
+            string str = call(Limit, string sub () { return string(n); });
+            assertLt(1000, str.size(), "conversion");
+            assertEq(n, number(str), "the same value");
+        }
+        # scientific notation does not need the digits
+        assertSame("scientific", string sub () { return large.toString(NF_Scientific); });
+        foreach number n in (0n, 1.25n, -1234567890123456789012345678901234567890n, 1e300n, 1e-300n) {
+            assertSame("toString", string sub () { return n.toString(); });
+            assertSame("conversion", string sub () { return string(n); });
+            assertSame("toBase", string sub () { return n.toBase(16); });
+        }
+        assertSame("not a number", string sub () { return string(@nan@n) + (@inf@n).toString(); });
+    }
+
+    replaceTest() {
+        string str = strmul("a", 4096);
+        string target = strmul("b", Large / 4096);
+        assertRefused("function", string sub () { return replace(str, "a", target); });
+
+        # the pattern could be everywhere, but is there only once: the matches are counted
+        string once = strmul("x", 4096) + "a";
+        assertSame("few matches", string sub () { return replace(once, "a", target); });
+        assertSame("no match", string sub () { return replace(once, "q", target); });
+        assertSame("shorter target", string sub () { return replace(str, "aa", "b"); });
+        assertSame("empty target", string sub () { return replace(str, "a", ""); });
+        assertSame("start and end", string sub () { return replace("abcabcabc", "b", "long text", 2, 6); });
+        assertSame("many matches that fit", string sub () { return replace(str, "a", "0123456789"); });
+        string utf16 = convert_encoding("aXbXc", "UTF-16");
+        assertSame("other encoding", string sub () { return replace(utf16, "X", "12345"); });
+        # the size of the result is known, so it is built in a buffer of that size
+        int fits = 4096 * target.size();
+        assertEq(fits, call(fits + 64 * 1024, string sub () { return replace(str, "a", target); }).size(),
+            "just within the limit");
+        # the pattern everywhere fits as well, but not with the memory that a growing string gets in addition
+        foreach int extra in ((64, 512, 4096)) {
+            assertEq(fits, call(fits + extra * 1024, string sub () { return replace(str, "a", target); }).size(),
+                sprintf("%d KiB more than the text", extra));
+        }
+    }
+
+    joinTest() {
+        string sep = strmul("-", Large / 1024);
+        list<string> l = map "a", xrange(1024);
+        assertRefused("separator: method", string sub () { return l.join(sep); });
+        assertRefused("separator: function", string sub () { return join(sep, l); });
+        # one string many times: the list holds references
+        list<string> same = map sep, xrange(1024);
+        assertRefused("elements", string sub () { return same.join(","); });
+        list<int> ints = (0..1023);
+        assertRefused("formatted integers", string sub () {
+            return (map sprintf("%d", $1), ints).join(sep);
+        });
+
+        assertSame("join", string sub () { return ("a", 1, NOTHING, 1.5, "bcdefghijkl").join(", "); });
+        assertSame("one element", string sub () { return ("a",).join(sep); });
+        int fits = 1024 + 1023 * sep.size();
+        assertEq(fits, call(fits + 64 * 1024, string sub () { return l.join(sep); }).size(), "just within the limit");
+        assertSame("empty list", string sub () { return ().join(sep); });
+        assertSame("formatted integers", string sub () { return (map sprintf("%d", $1), ints).join(","); });
+    }
+
+    binaryTest() {
+        assertRefused("get_random_bytes", binary sub () { return get_random_bytes(Large); });
+        assertRefused("pbkdf2", binary sub () { return pbkdf2("SHA256", "pw", "saltsalt", 1, Large); });
+        binary b = binary(strmul("x", 2048));
+        string text = strmul("y", Large / 2048);
+        assertRefused("toHexArray prefix", string sub () { return b.toHexArray(text); });
+        assertRefused("toHexArray suffix", string sub () { return b.toHexArray(NOTHING, text); });
+        assertRefused("toHexArray separator", string sub () { return b.toHexArray(NOTHING, NOTHING, 1, text); });
+
+        assertEq(1000, call(Limit, binary sub () { return get_random_bytes(1000); }).size());
+        assertEq(0, call(Limit, binary sub () { return get_random_bytes(0); }).size());
+        assertSame("pbkdf2", binary sub () { return pbkdf2("SHA256", "pw", "saltsalt", 1, 32); });
+        assertSame("toHexArray", string sub () { return b.toHexArray("0x", ",", 16, "\n"); });
+    }
+
+    listTest() {
+        int i = Large / 8;
+        assertRefused("variable", auto sub () { list l = (1,); l[i] = 1; return l; });
+        assertRefused("new list", auto sub () { auto l; l[i] = 1; return l; });
+        assertRefused("in a hash", auto sub () { hash h = {"l": ()}; h.l[i] = 1; return h; });
+        assertRefused("nested", auto sub () { list l = ((),); l[0][i] = 1; return l; });
+        assertRefused("typed", auto sub () { list<*int> l = (1,); l[i] = 1; return l; });
+
+        # the list is as it was after a refusal
+        list<*int> kept = (1, 2);
+        string err;
+        call(Limit, nothing sub () {
+            try {
+                kept[i] = 3;
+            } catch (hash<ExceptionInfo> ex) {
+                err = ex.err;
+            }
+        });
+        assertEq("SANDBOX-MEMORY-LIMIT", err);
+        assertEq((1, 2), kept);
+
+        assertSame("small gap", auto sub () { list l = (1,); l[2000] = 1; return l; });
+        assertSame("push", auto sub () { list<int> l(); foreach int e in (xrange(5000)) { push l, e; } return l; });
+    }
+
+    rangeTest() {
+        int n = Large / 8;
+        assertRefused("up", auto sub () { return 0..n; });
+        assertRefused("down", auto sub () { return n..0; });
+        int min = -9223372036854775807;
+        int max = 9223372036854775807;
+        assertRefused("the largest range", auto sub () { return min..max; });
+
+        assertSame("small", auto sub () { return 3..n - n + 7; });
+        assertSame("one element", auto sub () { return n..n; });
+        # no list is made when the elements are used one by one
+        assertSame("iterated", auto sub () { return foldl $1 + $2, 0..99999; });
+    }
+
+    brokenRangeTest() {
+        int n = Large / 8;
+        # a manager of its own: a function that returns a list literal keeps the storage of one list charged after its
+        # first call
+        SandboxManager bsm();
+        Program bp(PO_NO_CHILD_PO_RESTRICTIONS);
+        bp.setSandboxManager(bsm);
+        bp.parse("%new-style\n%broken-list-range\n"
+            "auto sub slice(int n) { list l = (1, 2); return l[1..n]; }\n"
+            "auto sub down(int n) { list l = (1, 2); return l[n..1]; }\n"
+            "auto sub rem(int n) { list l = (1, 2, 3); auto r = remove l[1..n]; return (l, r); }\n",
+            "broken-range");
+        bsm.setMemoryLimit(Limit);
+        foreach string f in ("slice", "down", "rem") {
+            assertThrows("SANDBOX-MEMORY-LIMIT", Refused, \bp.callFunction(), (f, n), f);
+            assertEq(0, bsm.getMemoryUsage(), f + ": the memory is given back");
+        }
+        assertEq((2, NOTHING, NOTHING), bp.callFunction("slice", 3));
+        assertEq((NOTHING, NOTHING, 2), bp.callFunction("down", 3));
+        assertEq(((1,), (2, 3, NOTHING)), bp.callFunction("rem", 3));
+    }
+
+    readTest() {
+        TmpDir dir();
+        string path = dir.path + "/data";
+        {
+            File f();
+            f.open2(path, O_CREAT | O_TRUNC | O_WRONLY);
+            f.write("some data");
+            f.close();
+        }
+        # the file is opened by the server
+        File f();
+        f.open2(path);
+        assertRefused("readShortBinary", auto sub () { return f.readShortBinary(Large); });
+        assertRefused("PipeInputStream", auto sub () {
+            StreamPipe pipe();
+            return pipe.getInputStream().read(Large);
+        });
+
+        # each way to read from a stream names itself
+        foreach hash<auto> i in ({
+            "read": auto sub (InputStream is, int size) { return is.read(size); },
+            "readWithTimeout": auto sub (InputStream is, int size) { return is.readWithTimeout(size, 0); },
+            "readNonBlock": auto sub (InputStream is, int size) { return is.readNonBlock(size); },
+        }.pairIterator()) {
+            code op = i.value;
+            string label = "InputStream::" + i.key + "()";
+            sm.setMemoryLimit(Limit);
+            assertThrows("SANDBOX-MEMORY-LIMIT", "InputStream::" + i.key + "\\(\\).*" + Refused, \p.callFunction(),
+                ("call", auto sub () { return op(new StringInputStream("abc"), Large); }), label);
+            assertEq(0, sm.getMemoryUsage(), label + ": the memory is given back");
+            assertSame(label, auto sub () { return op(new StringInputStream("abc"), 2); });
+        }
+
+        assertRefused("StreamPipe", auto sub () { return (new StreamPipe(True, -1, Large)).getInputStream(); });
+        assertRefused("BufferedStreamReader", auto sub () {
+            return new BufferedStreamReader(new StringInputStream("abc"), "UTF-8", Large);
+        });
+
+        assertEq(binary("some data"), call(Limit, auto sub () { return f.readShortBinary(1000); }));
+        assertSame("PipeInputStream", auto sub () {
+            StreamPipe pipe();
+            PipeOutputStream os = pipe.getOutputStream();
+            os.write(<abcd>);
+            return pipe.getInputStream().read(2);
+        });
+        assertSame("BufferedStreamReader", auto sub () {
+            return (new BufferedStreamReader(new StringInputStream("abc\ndef"), "UTF-8", 100)).readLine();
+        });
+        assertThrows("STREAM-BUFFER-ERROR", sub () {
+            new BufferedStreamReader(new StringInputStream("abc"), "UTF-8", 0);
+        });
+    }
+
+    chunkTest() {
+        # a stream with a descriptor is read without blocking in chunks of the size asked for
+        TmpDir dir();
+        string path = dir.path + "/data";
+        string data = strmul("data", 1000);
+        {
+            File f();
+            f.open2(path, O_CREAT | O_TRUNC | O_WRONLY);
+            f.write(data);
+            f.close();
+        }
+        Socket server();
+        server.bindINET("127.0.0.1", "0", True);
+        server.listen();
+        # the connection is made by the server
+        code send = string sub (int limit, int chunk) {
+            Socket client();
+            client.connect("127.0.0.1:" + server.getSocketInfo().port, 5s);
+            on_exit client.close();
+            Socket peer = server.accept(5s);
+            FileInputStream stream(path);
+            call(limit, sub () { client.sendHTTPChunkedBodyFromInputStream(stream, chunk, 5s); });
+            client.shutdown();
+            return peer.readHTTPChunkedBody(5s).body;
+        };
+        assertThrows("SANDBOX-MEMORY-LIMIT", Refused, send, (Limit, Large));
+        assertEq(0, sm.getMemoryUsage());
+        assertEq(data, send(Limit, 1000), "small chunks");
+        assertEq(data, send(0, Large), "without a limit");
+    }
+
+    #! The buffer is allocated in a thread that belongs to no sandbox: the method that takes the size refuses it
+    asyncSizeTest() {
+        # nothing is connected: the size is checked first, and one that fits gets as far as the connection
+        Socket sock();
+        HTTPClient client({"url": "http://127.0.0.1:1"});
+        hash<string, code> ops = {
+            "HTTPClient::sendChunked()": sub (int size) {
+                client.sendChunked(new StringOutputStream(), new StringInputStream("abc"), "POST", size);
+            },
+            "Socket::sendHTTPResponse()": sub (int size) {
+                sock.sendHTTPResponse(200, "OK", "1.1", {}, new StringInputStream("abc"), size);
+            },
+            "Socket::startPollSendHttp2StreamingResponse()": sub (int size) {
+                sock.startPollSendHttp2StreamingResponse(1, 200, {}, new StringInputStream("abc"), size);
+            },
+            "Socket::startPollQuicSendStreamingResponse()": sub (int size) {
+                sock.startPollQuicSendStreamingResponse(1, 0, 200, {}, new StringInputStream("abc"), size);
+            },
+        };
+        foreach hash<auto> i in (ops.pairIterator()) {
+            code op = i.value;
+            assertRefused(i.key, sub () { op(Large); });
+        }
+
+        Socket udp();
+        udp.bindINET("127.0.0.1", "0", True, AF_INET, SOCK_DGRAM);
+        Http3ServerPollOperation h3(udp, 1s);
+        assertRefused("Http3ServerPollOperation", sub () {
+            h3.startSendStreamingResponse(200, {}, new StringInputStream("abc"), Large);
+        });
+
+        string path = tmp.path + "/data";
+        {
+            File f();
+            f.open2(path, O_CREAT | O_TRUNC | O_WRONLY);
+            f.write("some data");
+            f.close();
+        }
+        ReadOnlyFile f(path);
+        assertRefused("ReadOnlyFile::startPollRead()", auto sub () { return f.startPollRead(path, False, Large); });
+        assertEq(0, sm.getMemoryUsage());
+
+        # after the checks of the memory in use: the I/O thread can still have what a request used when it has ended
+        foreach hash<auto> i in (ops.pairIterator()) {
+            code op = i.value;
+            foreach hash<auto> fits in (({"size": Large, "limit": 0}, {"size": 1000, "limit": Limit})) {
+                string err = "";
+                try {
+                    call(fits.limit, sub () { op(fits.size); });
+                } catch (hash<ExceptionInfo> ex) {
+                    err = ex.err;
+                }
+                assertNeq("", err, i.key + ": not connected");
+                assertNeq("SANDBOX-MEMORY-LIMIT", err, i.key);
+            }
+        }
+    }
+
+    #! Trusted code that goes on in a call over its limit gets small results as usual, such as the text of an error
+    overLimitTest() {
+        hash<string, code> ops = {
+            "number": string sub () { return 5n.toString() + " " + (12345.67n).toString(); },
+            "number in a format": string sub () { return sprintf("%y %s", 5n, 1234.5n); },
+            "number in a list": string sub () { return (5n, 1234.5n).join(" "); },
+            "formatted number": string sub () { return (12345.67n).format(2, ",", "."); },
+            "nested value": string sub () { return sprintf("%N", {"a": (1, {"b": (2, 3)})}); },
+            "join": string sub () { return ("a", "b").join(", "); },
+            "replace": string sub () { return replace("a-b", "-", " and "); },
+        };
+        foreach hash<auto> i in (ops.pairIterator()) {
+            code op = i.value;
+            string expected = op();
+            SandboxManager osm();
+            osm.setMemoryLimit(Limit);
+            *string rv;
+            *string err;
+            try {
+                getProgram(osm).callFunction("call", sub () {
+                    # charged to the call, which is over its limit from here on
+                    string held = strmul("x", 10000);
+                    osm.setMemoryLimit(1);
+                    try {
+                        rv = op();
+                    } catch (hash<ExceptionInfo> ex) {
+                        err = ex.err + ": " + ex.desc;
+                    }
+                    # it is in use until here
+                    if (!held) {
+                        err = "nothing is held";
+                    }
+                });
+            } catch (hash<ExceptionInfo> ex) {
+                # the end of the call can find the limit
+                assertEq("SANDBOX-MEMORY-LIMIT", ex.err, i.key);
+            }
+            osm.setMemoryLimit(0);
+            assertNothing(err, i.key);
+            assertEq(expected, rv, i.key);
+        }
+    }
+
+    peakTest() {
+        if (!is_file("/proc/self/status")) {
+            testSkip("needs /proc/self/status");
+        }
+        foreach string op in ("sprintf", "precision", "format", "number", "replace", "join", "random", "list",
+            "range", "nested", "indent") {
+            # the peak is that of the whole process: a compilation in the background would add its own memory and the
+            # pages of the compiler's code (more than 10 MB), so the program is interpreted; with jemalloc (musl), the
+            # blocks that a growing text has left are given back at once
+            string out = backquote(sprintf("MALLOC_CONF=dirty_decay_ms:0,muzzy_decay_ms:0 %s --exec-mode=ir "
+                "%s/peak.q %s 2>&1", TestInterpreter::qore_interpreter(), get_script_dir(), op));
+            assertRegex("^SANDBOX-MEMORY-LIMIT\n", out, op);
+            *list<*string> m = (out =~ x/grown: ([0-9]+)/);
+            # the result has 48 MB, the limit is 4 MB
+            assertLt(12 * 1024, int(m[0] ?? "999999"), op + ": growth of the peak in kB");
+        }
+    }
+}

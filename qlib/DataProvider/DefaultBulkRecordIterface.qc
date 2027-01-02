@@ -59,7 +59,7 @@ public class DefaultBulkRecordInterface inherits AbstractDataProviderBulkRecordI
 
         @return a hash-of-lists block, a list of empty hashes, or @ref nothing if there are no more records
 
-        @throw INVALID-ITERATOR the iterator is not pointing at a valid element
+        A block read advances the underlying record stream and needs no current record.
 
         @note This call moves the internal record pointer forward, therefore multiple calls of this methods will
         return different results as long as data is available
@@ -110,7 +110,7 @@ public class DefaultBulkRecordInterface inherits AbstractDataProviderBulkRecordI
 
         @return a hash-of-lists block or @ref nothing if there are no more records with fields
 
-        @throw INVALID-ITERATOR the iterator is not pointing at a valid element
+        A block read advances the underlying record stream and needs no current record.
 
         @note This call moves the internal record pointer forward, therefore multiple calls of this methods will
         return different results as long as data is available

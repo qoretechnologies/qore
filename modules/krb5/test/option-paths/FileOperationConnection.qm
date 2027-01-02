@@ -49,13 +49,13 @@ public namespace FileOperationConnection {
         }
     }
 
-    #! a connection class of the host that returns such an operation
+    #! a connection class of the host that returns such an operation, with the path that the host permitted
     public class OperationConnection inherits RestConnection {
         constructor(hash<auto> config) : RestConnection(config) {
         }
 
         object getOperation() {
-            return givePathErrors(new FileOperation(opts.negotiate_keytab));
+            return givePathErrors(new FileOperation(getOptionsWithEnvValues().negotiate_keytab));
         }
     }
 
@@ -66,7 +66,7 @@ public namespace FileOperationConnection {
         }
 
         constructor(hash<auto> config) : RestConnection(config) {
-            op = new FileOperation(opts.negotiate_keytab);
+            op = new FileOperation(substitute_env_vars(opts.negotiate_keytab));
         }
 
         object getOperation() {

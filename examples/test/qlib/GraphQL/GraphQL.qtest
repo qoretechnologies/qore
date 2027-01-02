@@ -28,6 +28,9 @@ class GraphQLTest inherits QUnit::Test {
     }
 
     constructor() : Test("GraphQLTest", "1.0") {
+        addTestCase("lexer and parser instances", \instanceTest());
+        addTestCase("block string indentation", \blockStringTest());
+        addTestCase("schema parsing and root selection", \schemaRootsTest());
         addTestCase("lexer/parser/schema", \parseTest());
         addTestCase("execution", \executionTest());
         addTestCase("introspection", \introspectionTest());
@@ -35,6 +38,70 @@ class GraphQLTest inherits QUnit::Test {
         addTestCase("field merging", \fieldMergingTest());
         addTestCase("event queue source", \eventQueueTest());
         set_return_value(main());
+    }
+
+    private instanceTest() {
+        GraphQLLexer lexer("# α\n{ name }");
+        list<hash<GraphQLToken>> tokens = lexer.run();
+        assertEq(NT_LIST, tokens.typeCode());
+        assertEq(4, tokens.size());
+        assertEq("name", tokens[1].value);
+        assertEq(GraphQLLexer::TK_EOF, tokens[3].kind);
+        GraphQLLexer empty("");
+        assertEq((GraphQLLexer::TK_EOF,), (map $1.kind, empty.run()));
+        GraphQLLexer invalid("?");
+        assertThrows("GRAPHQL-SYNTAX-ERROR", \invalid.run());
+
+        GraphQLParser parser("query Q { name } query R { id }");
+        hash<GraphQLDocument> doc = parser.parseDocument();
+        assertEq(NT_HASH, doc.typeCode());
+        assertEq(2, doc.definitions.size());
+        assertEq("R", cast<hash<GraphQLOperationDefinition>>(doc.definitions[1]).name);
+        GraphQLParser missing("# no definitions");
+        assertThrows("GRAPHQL-SYNTAX-ERROR", \missing.parseDocument());
+        assertThrows("GRAPHQL-SYNTAX-ERROR", sub () { new GraphQLParser("?"); });
+    }
+
+    private blockStringTest() {
+        string tail = strmul("λ", 4096);
+        string block = GraphQLLexer::dedentBlockString("  first\r\n    α\r      " + tail + "\n\n    end\n");
+        assertEq(NT_STRING, block.typeCode());
+        assertEq("  first\nα\n  " + tail + "\n\nend", block);
+        assertEq("", GraphQLLexer::dedentBlockString(""));
+        assertEq("", GraphQLLexer::dedentBlockString(" \t\r\n  "));
+        assertEq("a\n b", GraphQLLexer::dedentBlockString("\n\ta\n\t b\n"));
+    }
+
+    private schemaRootsTest() {
+        string sdl = "schema { query: Read mutation: Write subscription: Watch } "
+            "type Read { items: [[String!]!]! } type Write { save: Boolean } type Watch { changed: ID }";
+        GraphQLSchemaParser parser(sdl);
+        hash<auto> parsed = parser.parseSchema();
+        assertEq(NT_LIST, parsed.types.typeCode());
+        assertEq(3, parsed.types.size());
+        assertEq("Read", parsed.roots.query);
+        assertEq("Write", parsed.roots.mutation);
+        assertEq("Watch", parsed.roots.subscription);
+        GraphQLSchemaParser broken("type Read { items: }");
+        assertThrows("GRAPHQL-SYNTAX-ERROR", \broken.parseSchema());
+        assertThrows("GRAPHQL-SYNTAX-ERROR", sub () { new GraphQLSchemaParser("?"); });
+
+        GraphQLSchema schema(sdl);
+        assertEq(NT_HASH, schema.getRootType("query").typeCode());
+        assertEq("Read", schema.getRootType("query").name);
+        assertEq("Write", schema.getRootType("mutation").name);
+        assertEq("Watch", schema.getRootType("subscription").name);
+        assertThrows("GRAPHQL-SCHEMA-ERROR", \schema.getRootType(), ("",));
+        assertThrows("GRAPHQL-SCHEMA-ERROR", \schema.getRootType(), ("Query",));
+        GraphQLSchema read_only("type Query { item: ID }");
+        assertNothing(read_only.getRootType("mutation"));
+        assertNothing(read_only.getRootType("subscription"));
+        string name = GraphQLSchema::getNamedTypeName(schema.getType("Read").fields.items.type);
+        assertEq(NT_STRING, name.typeCode());
+        assertEq("String", name);
+        assertEq("ID", GraphQLSchema::getNamedTypeName(read_only.getType("Query").fields.item.type));
+        hash<GraphQLDocument> doc = GraphQLParser::parse("{ item }");
+        assertThrows("GRAPHQL-SCHEMA-ERROR", \GraphQLSchema::getNamedTypeName(), (doc.definitions[0],));
     }
 
     fieldMergingTest() {

@@ -175,6 +175,7 @@ auto v = m.call(obj, arg1, arg2);
     @return the return value of the method call
 
     @throw PROGRAM-ERROR thrown if the @ref Qore::Program "Program" object holding the class and method has been destroyed
+    @throw ABSTRACT-VARIANT-ERROR the selected variant is abstract and cannot be called directly
     @throw METHOD-ERROR the object was not instantiated from the class implementing this method
     @throw RUNTIME-TYPE-ERROR invalid argument types passed to the variant
     @throw INVALID-FUNCTION-ACCESS the calling code's or the method's Program's sandboxing restrictions do not allow the method's class or the variant called (see @ref reflection_caller_privilege)
@@ -198,6 +199,7 @@ auto v = m.callArgs(obj, (arg1, arg2));
     @return the return value of the method call
 
     @throw PROGRAM-ERROR thrown if the @ref Qore::Program "Program" object holding the class and method has been destroyed
+    @throw ABSTRACT-VARIANT-ERROR the selected variant is abstract and cannot be called directly
     @throw METHOD-ERROR the object was not instantiated from the class implementing this method
     @throw RUNTIME-TYPE-ERROR invalid argument types passed to the variant
     @throw INVALID-FUNCTION-ACCESS the calling code's or the method's Program's sandboxing restrictions do not allow the method's class or the variant called (see @ref reflection_caller_privilege)

@@ -33,6 +33,7 @@
 #include <qore/QoreSandboxManager.h>
 #include "qore/intern/QC_Future.h"
 #include "qore/intern/QC_FutureImpl.h"
+#include "qore/intern/HttpClientProgress.h"
 #include "qore/intern/QoreTypeInfo.h"
 #include "qore/intern/QoreObjectIntern.h"
 #include "qore/intern/qore_thread_intern.h"
@@ -89,6 +90,28 @@ QoreValue q_future_get_blocking(QoreObject* future_obj, int64 timeout_ms,
         return QoreValue();
     }
     return future_obj->evalMethod("get", *args, xsink);
+}
+
+QoreValue q_future_get_http_response(QoreObject* future_obj, int64 limit_ms, HttpClientConnectionBase* conn,
+        ExceptionSink* xsink) {
+    assert(future_obj);
+    assert(xsink);
+    {
+        ReferenceHolder<QoreFuture> f(
+            reinterpret_cast<QoreFuture*>(
+                future_obj->tryGetReferencedPrivateData(CID_FUTUREIMPL, xsink)),
+            xsink);
+        if (*xsink) {
+            return QoreValue();
+        }
+        if (f) {
+            qore_future_private* p = qore_future_private::getFromFuture(*f);
+            HttpClientProgressWait pw(limit_ms, p->getHttpProgress(), conn);
+            return p->get(pw, limit_ms, xsink);
+        }
+    }
+    // a custom Future has no record of the data of the request
+    return q_future_get_blocking(future_obj, limit_ms, xsink);
 }
 
 void q_future_rename_timeout(ExceptionSink* xsink, const char* err, const char* desc_prefix) {
@@ -174,6 +197,13 @@ FutureImpl::copy() {
 //! Blocks the calling thread until the result is available or an error occurs
 /** @param timeout_ms timeout; 0 means wait indefinitely
     @return the value set by the associated Promise
+
+    @code{.py}
+    Promise<string> producer();
+    Future<string> result = producer.getFuture();  # backed by FutureImpl
+    producer.set("ready");
+    string state = result.get(100);  # "ready"
+    @endcode
  */
 T FutureImpl::get(timeout timeout_ms = 0) [flags=NAMED_ARGS] {
     return f->get(timeout_ms, xsink);
@@ -181,6 +211,13 @@ T FutureImpl::get(timeout timeout_ms = 0) [flags=NAMED_ARGS] {
 
 //! Returns True if the Future has been resolved or rejected
 /** @return True if the result is available or an error has been set
+
+    @code{.py}
+    Promise<string> producer();
+    Future<string> result = producer.getFuture();  # backed by FutureImpl
+    producer.setError("LOOKUP-ERROR", "Unknown name", NOTHING);
+    bool done = result.isDone();  # rejection also ends the wait
+    @endcode
  */
 bool FutureImpl::isDone() [flags=CONSTANT] {
     return f->isDone();
@@ -188,6 +225,13 @@ bool FutureImpl::isDone() [flags=CONSTANT] {
 
 //! Returns True if the Future has been rejected with an error
 /** @return True if an error has been set
+
+    @code{.py}
+    Promise<string> producer();
+    Future<string> result = producer.getFuture();  # backed by FutureImpl
+    producer.set("found");
+    bool failed = result.isError();  # False after a successful lookup
+    @endcode
  */
 bool FutureImpl::isError() [flags=CONSTANT] {
     return f->isError();
@@ -200,6 +244,13 @@ bool FutureImpl::isError() [flags=CONSTANT] {
     @return True if cancelled, False if already resolved or rejected
 
     @since %Qore 3.0
+
+    @code{.py}
+    Promise<string> producer();
+    Future<string> result = producer.getFuture();  # backed by FutureImpl
+    producer.set("finished");
+    bool cancelled = result.cancel();  # False, the value is still available
+    @endcode
  */
 bool FutureImpl::cancel() {
     // a Future that a process-wide registration accepted is rejected for every user of the registry (qore#6948)

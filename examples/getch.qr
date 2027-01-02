@@ -1,16 +1,11 @@
 #!/usr/bin/env qore
 
-# this gives an example of how to set the terminal mode for
-# reading a single character from stdin at a time without
-# echoing it
+# Read one character without waiting for Enter or echoing the key.
+# Run   qore examples/getch.qr
+# Run in a terminal and press a key when prompted.
 
-# require all variables to be declared
 %require-our
-
-# require current version of qore
 %requires qore >= 0.8.3
-
-# enable all warnings
 
 sub main() {
     TermIOS t();

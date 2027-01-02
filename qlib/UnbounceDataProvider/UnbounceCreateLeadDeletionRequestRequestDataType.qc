@@ -57,14 +57,14 @@ public class UnbounceCreateLeadDeletionRequestRequestDataType inherits HashDataT
             "from": {
                 "display_name": "From",
                 "short_desc": "Start date filter",
-                "desc": "Delete leads created on or after this date",
+                "desc": "Delete leads created on or after this date. Requires `to`",
                 "type": SoftDateOrNothingType,
                 "example_value": "2026-01-01T00:00:00Z",
             },
             "to": {
                 "display_name": "To",
                 "short_desc": "End date filter",
-                "desc": "Delete leads created on or before this date",
+                "desc": "Delete leads created on or before this date. Requires `from`",
                 "type": SoftDateOrNothingType,
                 "example_value": "2026-12-31T23:59:59Z",
             },

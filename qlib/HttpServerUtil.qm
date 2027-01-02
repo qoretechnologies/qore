@@ -42,7 +42,7 @@
 %allow-weak-references
 
 module HttpServerUtil {
-    version = "1.37";
+    version = "1.38";
     desc = "HttpServerUtil class definition";
     author = "David Nichols <david@qore.org>";
     url = "http://qore.org";
@@ -155,7 +155,13 @@ module HttpServerUtil {
     @ref httputil_message_fields):
 
     @code{.py}
+%requires HttpServerUtil
+%requires HttpUtil
+
+hash<auto> hdr = {"headers": {"content-type": "application/json"}};
 *string ct = http_get_field(hdr, "content-type");
+printf("content-type: %s\n", ct);
+# content-type: application/json
     @endcode
 
     A field that a request has more than once is given as a list of its values, one for each field line.  The lines
@@ -520,6 +526,11 @@ class MyHandler inherits AbstractHttpRequestHandler {
     See @subpage httpserverutil_relnotes "HttpServerUtil Module Release Notes" for the changes in each version.
 */
 /** @page httpserverutil_relnotes HttpServerUtil Module Release Notes
+
+    @section httputil1_38 HttpServerUtil 1.38
+    - added @ref HttpServer::HttpListenerOptionInfo::max_connections "HttpListenerOptionInfo::max_connections" to set
+      the maximum number of open connections of a listener across HTTP/1.x, HTTP/2, and HTTP/3
+      (<a href="https://github.com/qoretechnologies/qore/issues/10346">issue 10346</a>)
 
     @section httputil1_37 HttpServerUtil 1.37
     - added the \c log-context key of the @ref httpserverutil_request_context "request context"
@@ -2196,6 +2207,30 @@ public hashdecl HttpListenerOptionInfo {
         @since HttpServerUtil 1.24
     */
     *int max_connection_handler_threads;
+
+    #! Maximum number of open connections allowed on this listener across all protocols
+    /** Overrides @ref HttpServer::HttpServerOptionInfo::max_connections "HttpServerOptionInfo::max_connections" for
+        this listener.  When not set (@ref nothing), the server-wide default applies.
+
+        - \c 0 (the default when the server default is also unset or \c 0): no limit for HTTP/1.x and HTTP/2
+          connections, while HTTP/3 (QUIC) keeps its own maximum of 10,000 concurrent sessions independent of TCP
+          connections
+        - \c > \c 0: one combined limit governing all protocols served by the listener (HTTP/1.x, HTTP/2, WebSocket,
+          SSE, and a paired HTTP/3 QUIC listener created with \c enable_h3), raising or lowering the HTTP/3 session
+          limit accordingly
+        - \c < \c 0: raises \c HTTPSERVER-ADDLISTENER-ERROR when adding the listener
+
+        When the limit is reached:
+        - TCP connections (plain HTTP/1.x, TLS, HTTP/2, WebSocket) are closed immediately with no HTTP 503 response
+        - HTTP/3 (QUIC) connections are closed with \c CONNECTION_REFUSED when their handshake is complete, from which
+          on they count for the limit
+
+        At most one warning is logged per listener per 60-second interval, reporting the count of refusals suppressed
+        since the previous warning.
+
+        @since HttpServerUtil 1.38
+    */
+    *int max_connections;
 
     #! If True, skip bind/listen (for QUIC listeners that use a separate UDP socket)
     /** @since HttpServer 1.6
@@ -4931,6 +4966,7 @@ public class Http1BodyReader {
         @return the next part of the body, of at most @ref HttpServer::BodyStreamPartSize "BodyStreamPartSize" bytes,
         or @ref nothing when the whole body has been given
 
+        @throw HTTP-BODY-INCOMPLETE the HTTP/1.x request body ended before the declared length
         @throw HTTP-BODY-TOO-LARGE the body exceeds the maximum request body size
         @throw SOCKET-TIMEOUT, SOCKET-CLOSED or another socket error: the part could not be read
     */
@@ -7847,6 +7883,7 @@ public class CallbackInputStream inherits InputStream {
 
         @return the data read, or @ref nothing if the end of the stream has been reached
 
+        @throw CALLBACK-INPUT-STREAM-ERROR the callback returned an unsupported type
         @throw DATASTREAM-SEND-ERROR the callback returned trailers with a \c DataStream-Error field, which reports that
         its data is not complete (see @ref http_check_stream_trailers())
     */
@@ -13121,6 +13158,7 @@ hs.setHandler("health", "/health", NOTHING, new HealthHandler());
 
         @return the request body
 
+        @throw SOCKET-RECV-ERROR memory for the message body could not be allocated
         @throw HTTP-UNSUPPORTED-CONTENT-ENCODING the content encoding is not supported; the server answers this
         request-only error with HTTP 415 (Unsupported Media Type) and an \c Accept-Encoding header listing
         @ref SupportedRequestContentEncodings

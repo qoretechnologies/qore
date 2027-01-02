@@ -509,8 +509,8 @@ list<auto> sortStable(list<auto> l, string func) [flags=RET_VALUE_ONLY,DEPRECATE
 
     @par Example:
     @code{.py}
-code sort_func = int sub (hash l, hash r) { return l.id <=> r.id; };
-list<auto> nl = sortStable(l, sort_func);
+code sort_func = int sub (hash<auto> l, hash<auto> r) { return l.id <=> r.id; };
+list<auto> nl = sort_stable(l, sort_func);
     @endcode
 
     @param l the list to sort
@@ -670,7 +670,7 @@ auto sortDescendingStable(auto arg) [flags=NOOP,DEPRECATED] {
 
     @par Example:
     @code{.py}
-list<auto> nl = sortDescendingStable(l);
+list<auto> nl = sort_descending_stable(l);
     @endcode
 
     @param l the list to sort
@@ -693,7 +693,7 @@ list<auto> sortDescendingStable(list<auto> l) [flags=CONSTANT,DEPRECATED] {
 
     @par Example:
     @code{.py}
-list<auto> nl = sortDescending(l, "my_sort_function");
+list<auto> nl = sort_descending_stable(l, "my_sort_function");
     @endcode
 
     @param l the list to sort
@@ -721,8 +721,8 @@ list<auto> sortDescendingStable(list<auto> l, string func) [flags=RET_VALUE_ONLY
 
     @par Example:
     @code{.py}
-code sort_func = int sub (hash l, hash r) { return l.id <=> r.id; };
-list<auto> nl = sortDescending(l, sort_func);
+code sort_func = int sub (hash<auto> l, hash<auto> r) { return l.id <=> r.id; };
+list<auto> nl = sort_descending_stable(l, sort_func);
     @endcode
 
     @param l the list to sort
@@ -1206,12 +1206,12 @@ bool inlist_hard(auto value, softlist<auto> values) [flags=RET_VALUE_ONLY,NAMED_
 /**
     @par Example:
     @code{.py}
-range(2, 5); # (2, 3, 4)
-range(2, -2); # (2, 1, 0, -1)
-range(1, 10, 5); # (1, 6)
-range(0, 10, 5); # (0, 5)
-range(-10, 10, 5); # (-10, -5, 0, 5)
-range(10, -10, 5); # (10, 5, 0, -5)
+printf("%y\n", range(2, 5)); # [2, 3, 4]
+printf("%y\n", range(2, -2)); # [2, 1, 0, -1]
+printf("%y\n", range(1, 10, 5)); # [1, 6]
+printf("%y\n", range(0, 10, 5)); # [0, 5]
+printf("%y\n", range(-10, 10, 5)); # [-10, -5, 0, 5]
+printf("%y\n", range(10, -10, 5)); # [10, 5, 0, -5]
     @endcode
 
     @param start the initial value
@@ -1242,8 +1242,8 @@ list<int> range(int start, int stop, int step = 1) [flags=RET_VALUE_ONLY,NAMED_A
 
     @par Example:
     @code{.py}
-range(1); # (0,)
-range(-3); # (0, -1, -2)
+printf("%y\n", range(1)); # [0]
+printf("%y\n", range(-3)); # [0, -1, -2]
     @endcode
 
     @param stop the end of the range; it is not in the result, unless @ref broken-range "%broken-range" is set

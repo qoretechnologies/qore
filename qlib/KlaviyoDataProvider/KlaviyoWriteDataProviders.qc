@@ -315,6 +315,10 @@ public class KlaviyoWriteUtil {
         if (want == KlaviyoSmsTransactional || want == KlaviyoSmsBoth) {
             rv.transactional = {"consent": consent};
         }
+        if (!rv) {
+            throw "KLAVIYO-ACTION-ERROR", sprintf("the \"smsSubscriptionType\" option is %y; it must be %y, %y or %y",
+                want, KlaviyoSmsMarketing, KlaviyoSmsTransactional, KlaviyoSmsBoth);
+        }
         return rv;
     }
 

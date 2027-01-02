@@ -70,6 +70,10 @@ class ProcessControlSandboxTest inherits QUnit::Test {
 
     trusted() {
         foreach string mode in (ExecModeHarness::ExecModes) {
+            # the system refuses setgroups() to a process without the right to set its groups, whatever the sandbox
+            # allows: the call has the same result as without a sandbox
+            hash<ModeRunResult> host = runWorker(mode, "host", "setgroups");
+            assertRegex("^(ALLOWED |REFUSED SETGROUPS-ERROR$)", host.stdout, mode + " host setgroups");
             foreach string ctx in (TrustedContexts) {
                 foreach string builtin in (TrustedBuiltins) {
                     hash<ModeRunResult> r = runWorker(mode, ctx, builtin);
@@ -81,6 +85,10 @@ class ProcessControlSandboxTest inherits QUnit::Test {
                         continue;
                     }
                     assertEq(0, r.rc, label + ": the worker ends normally: " + r.stderr);
+                    if (builtin == "setgroups") {
+                        assertEq(host.stdout, r.stdout, label);
+                        continue;
+                    }
                     assertRegex("^ALLOWED ", r.stdout, label);
                 }
             }

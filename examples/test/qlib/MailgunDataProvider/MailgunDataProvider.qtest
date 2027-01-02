@@ -68,6 +68,7 @@ class FakeMailgunHandler inherits AbstractHttpRequestHandler {
         requests += {
             "method": hdr.method,
             "path": hdr.path,
+            "raw": cx.raw_path,
             "authorization": hdr.authorization,
             "content-type": hdr."content-type",
             "body": body ? body.toString() : NOTHING,
@@ -79,7 +80,7 @@ class FakeMailgunHandler inherits AbstractHttpRequestHandler {
             rv = {"message": "Mailing list not found"};
         } else if (hdr.path =~ /^v3\/routes/) {
             rv = {"message": "Route has been created", "route": {"id": "route_1"}};
-        } else if (hdr.path =~ /^v3\/domains/) {
+        } else if (hdr.path =~ /^v[34]\/domains/) {
             rv = {"total_count": 1, "items": ({"name": "mg.example.com", "state": "active"},)};
         } else if (hdr.path =~ /messages$/) {
             rv = {"id": "<msg1@mg.example.com>", "message": "Queued. Thank you."};
@@ -222,6 +223,7 @@ public class MailgunDataProviderTest inherits QUnit::Test {
         addTestCase("corner case tests", \cornerCaseTests());
         addTestCase("connection tests", \connectionTests());
         addTestCase("action catalog tests", \actionCatalogTests());
+        addTestCase("Mailgun request contracts", \requestContracts());
         addTestCase("local server tests", \localServerTests());
         addTestCase("url option tests", \urlOptionTests());
         addTestCase("connection url tests", \connectionUrlTests());
@@ -763,6 +765,112 @@ public class MailgunDataProviderTest inherits QUnit::Test {
         assertEq((), updates);
     }
 
+    private hash<auto> multipartFields(hash<auto> request) {
+        assertRegex("^multipart/form-data;.*boundary=", request."content-type");
+        hash<auto> fields = {};
+        foreach auto part in (Mime::MultiPartFormDataMessage::parseMessage(request."content-type",
+                request.body).pairIterator()) {
+            fields{part.key} = part.value.body.toString();
+        }
+        return fields;
+    }
+
+    requestContracts() {
+        HttpServer server(<HttpServerOptionInfo>{
+            "logger": new Logger("server", LoggerLevel::getLevelError()),
+        });
+        on_exit server.stop();
+        int port = server.addListener(<HttpListenerOptionInfo>{"node": "127.0.0.1", "service": 0}).port;
+        FakeMailgunHandler handler();
+        server.setHandler("mailgun", "", NOTHING, handler);
+        server.setDefaultHandler("mailgun", handler);
+
+        MailgunRestClient::MailgunRestClientIo rest({
+            "apikey": "fake-key",
+            "api_domain": "mg.example.com",
+            "url": "http://127.0.0.1:" + port,
+        });
+        MailgunDataProvider::MailgunDataProvider provider({
+            "mailgunrestclient": rest,
+            "apikey": "fake-key",
+            "api_domain": "mg.example.com",
+        });
+        foreach string action in ("get-mailing-list-member", "delete-mailing-list-member") {
+            AbstractDataProvider dp = provider.getChildProvider(action);
+            foreach string key in ("list_address", "member_address") {
+                foreach string invalid in ("", "   ", ".", "..") {
+                    hash<auto> input = {"list_address": "list@example.invalid", "member_address": "user@example.invalid"};
+                    input{key} = invalid;
+                    assertThrows("MAILGUN-ERROR", \dp.doRequest(), (input,));
+                    assertEq(0, handler.requests.size());
+                }
+            }
+        }
+
+        AbstractDataProvider send = provider.getChildProvider("send-email");
+        hash<auto> email = {"from": "sender@example.invalid", "to": "to@example.invalid", "subject": "Test"};
+        hash<auto> options = DataProviderActionCatalog::getAppActionEx("Mailgun", "send-email").options;
+        foreach string field in ("from", "to", "subject") {
+            assertTrue(options{field}.required);
+        }
+        foreach string field in ("text", "html") {
+            assertFalse(options{field}.required ?? False);
+            assertEq(("body",), options{field}.required_groups);
+        }
+        assertThrows("REQUIRED-FIELD-GROUP-ERROR", \send.doRequest(), (email,));
+        assertThrows("REQUIRED-FIELD-GROUP-ERROR", \send.doRequest(), (email + {"text": ""},));
+        assertThrows("TYPE-VALUE-ERROR", \send.doRequest(), (email + {"html": "ok", "unexpected": 1},));
+        MailgunDataProvider::MailgunSendEmailDataProvider no_domain(rest, NOTHING);
+        assertThrows("MAILGUN-ERROR", \no_domain.doRequest(), (email + {"text": "test"},));
+        assertEq(0, handler.requests.size());
+        hash<auto> result = send.doRequest(email + {"html": "<p>Hello</p>", "o:tracking": False});
+        assertEq("Queued. Thank you.", result.message);
+        assertEq(email + {"html": "<p>Hello</p>", "o:tracking": "no"}, multipartFields(handler.requests.last()));
+
+        string address = "list+tag%foo@example.invalid";
+        string base = "/v3/lists/list%2Btag%25foo@example.invalid/members";
+        hash<auto> member = {"address": "user@example.invalid", "subscribed": False};
+        handler.more = {"member": member, "items": (member,)};
+        AbstractDataProvider add = provider.getChildProvider("add-mailing-list-member");
+        assertEq(member, add.doRequest(member + {"list_address": address, "upsert": True}));
+        assertEq("POST", handler.requests.last().method);
+        assertEq(base, handler.requests.last().raw);
+        assertEq({"address": member.address, "subscribed": "false", "upsert": "true"},
+            multipartFields(handler.requests.last()));
+        foreach string method in ("GET", "DELETE") {
+            AbstractDataProvider dp = provider.getChildProvider(method == "GET"
+                ? "get-mailing-list-member" : "delete-mailing-list-member");
+            dp.doRequest({"list_address": address, "member_address": "user?#@example.invalid"});
+            assertEq(method, handler.requests.last().method);
+            assertEq(base + "/user%3F%23@example.invalid", handler.requests.last().raw);
+        }
+        AbstractDataProvider members = provider.getChildProvider("list-mailing-list-members");
+        foreach bool subscribed in (True, False) {
+            assertTrue(members.searchRecords(NOTHING,
+                {"list_address": address, "subscribed": subscribed, "limit": 1}).next());
+            assertEq(base + "/pages?subscribed=" + (subscribed ? "true" : "false") + "&limit=1",
+                handler.requests.last().raw);
+        }
+        handler.more = {};
+        assertEq("mg.example.com", provider.getReferenceData("domains")[0].value);
+        assertEq("/v4/domains?limit=100", handler.requests.last().raw);
+        assertTrue(exists DataProviderActionCatalog::getAppActionEx("Mailgun", "list-routes").options.skip);
+        provider.getChildProvider("routes").searchRecords(NOTHING, {"skip": 2, "limit": 1});
+        assertEq("/v3/routes?limit=1&skip=2", handler.requests.last().raw);
+
+        foreach AbstractDataProviderType response in (new MailgunDataProvider::MailgunDomainDataType(),
+                new MailgunDataProvider::MailgunMailingListDataType(),
+                new MailgunDataProvider::MailgunMailingListMemberDataType(),
+                new MailgunDataProvider::MailgunRouteDataType(),
+                new MailgunDataProvider::MailgunDeleteMailingListMemberResponseDataType(),
+                new MailgunDataProvider::MailgunSendEmailResponseDataType(),
+                new MailgunDataProvider::MailgunValidateEmailResponseDataType()) {
+            hash<auto> extra = {"name": "mg.example.invalid", "address": "user@example.invalid",
+                "id": "id1", "vendor_field": {"id": 42}};
+            assertEq(extra, response.acceptsValue(extra));
+        }
+    }
+
     #! Requests against a local server
     localServerTests() {
         HttpServer server(<HttpServerOptionInfo>{
@@ -796,10 +904,10 @@ public class MailgunDataProviderTest inherits QUnit::Test {
         assertEq("mg.example.com", domains[0].name);
         assertEq(1, handler.requests.size());
         assertEq("GET", handler.requests[0].method);
-        assertEq("v3/domains?limit=5", handler.requests[0].path);
+        assertEq("v4/domains?limit=5", handler.requests[0].path);
         assertEq(auth, handler.requests[0].authorization);
 
-        # an email is sent as a form-encoded request
+        # an email is sent as a multipart request
         handler.requests = ();
         hash<auto> result = provider.getChildProvider("send-email").doRequest({
             "from": "sender@example.com",
@@ -812,11 +920,9 @@ public class MailgunDataProviderTest inherits QUnit::Test {
         assertEq("POST", handler.requests[0].method);
         assertEq("v3/mg.example.com/messages", handler.requests[0].path);
         assertEq(auth, handler.requests[0].authorization);
-        assertRegex("^application/x-www-form-urlencoded", handler.requests[0]."content-type");
-        list<string> params = split("&", handler.requests[0].body);
-        assertEq(1, (select params, $1 == "subject=hello%20there").size());
-        assertEq(1, (select params, $1 == "to=a%40example.com%2Cb%40example.com").size());
-        assertEq(1, (select params, $1 == "text=a%20test").size());
+        hash<auto> params = multipartFields(handler.requests[0]);
+        assertEq({"from": "sender@example.com", "subject": "hello there",
+            "to": "a@example.com,b@example.com", "text": "a test"}, params);
         hash<auto> action = DataProviderActionCatalog::getAppActionEx("Mailgun", "send-email");
         hash<auto> form = DataProviderMessageFormat::selectForm(action, "default", "html");
         assertTrue(form.form.plain_alternative);
@@ -825,11 +931,11 @@ public class MailgunDataProviderTest inherits QUnit::Test {
             {"from": "sender@example.com", "to": ("a@example.com",)},
             {"subject": "Hello", "content": "<p>Hello</p>", "fallback": "Hello"}));
         assertEq(1, handler.requests.size());
-        params = split("&", handler.requests[0].body);
-        assertTrue(params.contains("text=Hello"));
-        assertTrue(params.contains("html=%3Cp%3EHello%3C%2Fp%3E"));
-        assertTrue(params.contains("to=a%40example.com"));
-        # the form-encoded request does not change the serialization of the shared client
+        params = multipartFields(handler.requests[0]);
+        assertEq("Hello", params.text);
+        assertEq("<p>Hello</p>", params.html);
+        assertEq("a@example.com", params.to);
+        # the multipart request does not change the serialization of the shared client
         assertEq("json", rest.getSerialization());
 
         # a multipart request is sent with the attachment
@@ -1180,6 +1286,8 @@ public class MailgunDataProviderTest inherits QUnit::Test {
                     "name": "made up name",
                 },
                 "message": "adding member to list list@mg.example.com",
+                # address, name, plus default subscribed and upsert fields
+                "fields": 4,
             }, {
                 "path": "create-route",
                 "req": {
@@ -1188,6 +1296,8 @@ public class MailgunDataProviderTest inherits QUnit::Test {
                     "description": "made up route",
                 },
                 "message": "creating route",
+                # expression, action, description, plus default priority field
+                "fields": 4,
             },
         )) {
             appender.messages = ();
@@ -1197,7 +1307,7 @@ public class MailgunDataProviderTest inherits QUnit::Test {
             string sent = handler.requests.last().body;
             assertRegex("made", sent, i.path);
             messages = join("\n", appender.messages);
-            assertEq(debugging, messages.contains(sprintf("%s with %d fields", i.message, sent.split("&").size())),
+            assertEq(debugging, messages.contains(sprintf("%s with %d fields", i.message, i.fields ?? i.req.size())),
                 i.path + ": " + messages);
             assertNRegex("made.up|hooks", messages, i.path);
         }
@@ -1258,7 +1368,7 @@ public class MailgunDataProviderTest inherits QUnit::Test {
             }, {
                 "path": "domains",
                 "options": {"state": "active", "limit": 1},
-                "messages": ("with values: [\"state\"]", "doGet: GET /v3/domains with values: "),
+                "messages": ("with values: [\"state\"]", "doGet: GET /v4/domains with values: "),
             }, {
                 "path": "mailing-lists",
                 "options": {"limit": 1},

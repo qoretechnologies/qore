@@ -3,7 +3,7 @@
 /*
     Qore Programming Language
 
-    Copyright (C) 2003 - 2024 Qore Technologies, s.r.o.
+    Copyright (C) 2003 - 2026 Qore Technologies, s.r.o.
 
     Permission is hereby granted, free of charge, to any person obtaining a
     copy of this software and associated documentation files (the "Software"),
@@ -189,8 +189,8 @@ bool HashListIterator::last() [flags=CONSTANT] {
    return i->last();
 }
 
-//! returns the current row value as a hash or throws an \c INVALID-ITERATOR exception if the iterator is invalid
-/** @return the current row value as a hash or throws an \c INVALID-ITERATOR exception if the iterator is invalid; each key value in the hash returned will be equal to the current list element for the element being iterated, or, if the key value in the hash being iterated is a constant (i.e. non-list) value, then this constant value will be returned as the key value directly
+//! returns the current row value as a hash or throws an \c ITERATOR-ERROR exception if the iterator is invalid
+/** @return the current row value as a hash or throws an \c ITERATOR-ERROR exception if the iterator is invalid; each key value in the hash returned will be equal to the current list element for the element being iterated, or, if the key value in the hash being iterated is a constant (i.e. non-list) value, then this constant value will be returned as the key value directly
 
     @par Example:
     @code{.py}
@@ -203,7 +203,7 @@ while (i.next()) {
     - equivalent to HashListIterator::getRow()
 
     @throw ITERATOR-THREAD-ERROR this exception is thrown if this method is called from any thread other than the thread that created the object
-    @throw INVALID-ITERATOR the iterator is not pointing at a valid element
+    @throw ITERATOR-ERROR the iterator is not pointing at a valid element
     @throw HASHLISTITERATOR-ERROR the one of the hash keys has a value that is a list with a size that does not match the expected list size
  */
 hash<auto> HashListIterator::getValue() [flags=RET_VALUE_ONLY] {
@@ -212,20 +212,20 @@ hash<auto> HashListIterator::getValue() [flags=RET_VALUE_ONLY] {
    return i->getRow(xsink);
 }
 
-//! returns the current row value as a hash or throws an \c INVALID-ITERATOR exception if the iterator is invalid
-/** @return the current row value as a hash or throws an \c INVALID-ITERATOR exception if the iterator is invalid; each key value in the hash returned will be equal to the current list element for the element being iterated, or, if the key value in the hash being iterated is a constant (i.e. non-list) value, then this constant value will be returned as the key value directly
+//! returns the current row value as a hash or throws an \c ITERATOR-ERROR exception if the iterator is invalid
+/** @return the current row value as a hash or throws an \c ITERATOR-ERROR exception if the iterator is invalid; each key value in the hash returned will be equal to the current list element for the element being iterated, or, if the key value in the hash being iterated is a constant (i.e. non-list) value, then this constant value will be returned as the key value directly
 
     @par Example:
     @code{.py}
 while (i.next()) {
-    printf(" + row %d: %y\n", i.index(), i.getValue());
+    printf(" + row %d: %y\n", i.index(), i.getRow());
 }
     @endcode
 
     @note equivalent to HashListIterator::getValue()
 
     @throw ITERATOR-THREAD-ERROR this exception is thrown if this method is called from any thread other than the thread that created the object
-    @throw INVALID-ITERATOR the iterator is not pointing at a valid element
+    @throw ITERATOR-ERROR the iterator is not pointing at a valid element
     @throw HASHLISTITERATOR-ERROR the one of the hash keys has a value that is a list with a size that does not match the expected list size
  */
 hash<auto> HashListIterator::getRow() [flags=RET_VALUE_ONLY] {
@@ -278,7 +278,7 @@ if (!i.set(position))
 bool HashListIterator::set(int position) [flags=NAMED_ARGS] {
    if (i->check(xsink))
       return false;
-   return !i->set(position);
+   return i->set(position);
 }
 
 //! This method allows the iterator to be dereferenced directly as a hash for the current row being iterated, as memberGate methods are called implicitly when an unknown member is accessed from outside the class.
@@ -294,7 +294,7 @@ while (i.next()) {
     @endcode
 
     @throw ITERATOR-THREAD-ERROR this exception is thrown if this method is called from any thread other than the thread that created the object
-    @throw INVALID-ITERATOR the iterator is not pointing at a valid element
+    @throw ITERATOR-ERROR the iterator is not pointing at a valid element
     @throw HASHLISTITERATOR-ERROR the hash key given has a value that is a list with a size that does not match the expected list size
 
     @note equivalent to HashListIterator::getKeyValue() when called explicitly
@@ -319,7 +319,7 @@ while (i.next()) {
     @endcode
 
     @throw ITERATOR-THREAD-ERROR this exception is thrown if this method is called from any thread other than the thread that created the object
-    @throw INVALID-ITERATOR the iterator is not pointing at a valid element
+    @throw ITERATOR-ERROR the iterator is not pointing at a valid element
     @throw HASHLISTITERATOR-ERROR the hash key given has a value that is a list with a size that does not match the expected list size
 
     @note HashListIterator::memberGate() allows for the iterator to act as if it is a hash with members equal to the current row being iterated

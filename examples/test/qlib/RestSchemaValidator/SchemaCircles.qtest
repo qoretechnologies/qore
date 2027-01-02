@@ -1,0 +1,917 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+
+%modern
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+
+%requires Util
+%requires QUnit
+%requires RestSchemaValidator
+%requires OpenApi3
+%requires AsyncApi
+%requires Swagger
+
+%requires json
+
+%exec-class SchemaCirclesTest
+
+#! A value whose check comes back to a schema for the same value is refused, and the error names the way (SchemaCircle)
+public class SchemaCirclesTest inherits QUnit::Test {
+    private {
+        const Text = {"type": "string"};
+
+        #! Schemas on a circle, and the ways that the errors name
+        const Circles = {
+            "self": {"allOf": ({"$ref": "#/components/schemas/self"},)},
+            "self_one": {"oneOf": ({"$ref": "#/components/schemas/self_one"}, Text)},
+            "self_any": {"anyOf": (Text, {"$ref": "#/components/schemas/self_any"})},
+            "a": {"allOf": ({"$ref": "#/components/schemas/b"},)},
+            "b": {"type": "object", "properties": {"n": Text}, "oneOf": ({"type": "object"},
+                {"anyOf": ({"$ref": "#/components/schemas/a"},)})},
+        };
+        const Ways = {
+            "self": "self -> allOf/0 -> self",
+            "self_one": "self_one -> oneOf/0 -> self_one",
+            "self_any": "self_any -> anyOf/1 -> self_any",
+            "a": "a -> allOf/0 -> b -> oneOf/1 -> anyOf/0 -> a",
+            "b": "b -> oneOf/1 -> anyOf/0 -> a -> allOf/0 -> b",
+        };
+
+        #! Values of each kind
+        const Values = ("abc", 1, 1.5, True, NOTHING, {"n": "x"}, {}, ("a",), (), <616263>, 2026-12-30);
+
+        #! The documents, as the schemas need them
+        list<object> documents = ();
+    }
+
+    constructor() : Test("SchemaCircles", "1.0", \ARGV) {
+        addTestCase("the ways", \wayTest());
+        addTestCase("values on a circle", \valueTest());
+        addTestCase("values that are decided before the way back", \acceptedTest());
+        addTestCase("a single value as a list on a circle", \singleTest());
+        addTestCase("a discriminator on a circle", \discriminatorTest());
+        addTestCase("a discriminator and alternatives on a circle", \mappingTest());
+        addTestCase("a not beside alternatives on a circle", \notTest());
+        addTestCase("the parts of a value for a not", \notPartTest());
+        addTestCase("schemas that lead to a circle", \leadTest());
+        addTestCase("schemas that are on no circle", \otherTest());
+        addTestCase("alternatives", \alternativeTest());
+        addTestCase("data types", \typeTest());
+        addTestCase("the values of data types", \typeValueTest());
+        addTestCase("a data type with an anyOf in a property", \typeAnyOfTest());
+        addTestCase("examples", \exampleTest());
+        addTestCase("requests and responses", \messageTest());
+        addTestCase("parameters", \parameterTest());
+        addTestCase("a reference beside other keywords", \siblingTest());
+        addTestCase("a serialized document", \serializationTest());
+        addTestCase("messages", \asyncMessageTest());
+        addTestCase("several operations", \asyncOperationTest());
+        addTestCase("a long chain of schemas", \chainTest());
+        addTestCase("Swagger", \swaggerTest());
+        set_return_value(main());
+    }
+
+    globalTearDown() {
+        documents = ();
+    }
+
+    private object document(string api, hash<auto> schemas, hash<auto> more = {}) {
+        object doc = api == "AsyncApi"
+            ? AsyncApi3Loader::fromString(make_json({"asyncapi": "3.0.0", "info": {"title": "t", "version": "1"},
+                "channels": {}, "operations": {}, "components": {"schemas": schemas}} + more), True)
+            : OpenApi3Loader::fromString(make_json({"openapi": "3.1.0", "info": {"title": "t", "version": "1"},
+                "servers": ({"url": "http://localhost"},), "paths": {}, "components": {"schemas": schemas}} + more),
+                True);
+        push documents, doc;
+        return doc;
+    }
+
+    #! Returns the error of a check, or the value that it returns
+    private static hash<auto> check(object schema, bool send, auto value) {
+        try {
+            schema.check(send, send, "/", "POST", "value", \value);
+        } catch (hash<ExceptionInfo> ex) {
+            return {"err": ex.err, "desc": ex.desc, "arg": ex.arg};
+        }
+        return {"value": value};
+    }
+
+    #! Returns the way as it is from the schema on the circle that is the first one by name
+    private static string normalize(string way) {
+        list<string> steps = way.split(" -> ");
+        pop steps;
+        list<string> ways = map (steps[$1..] + ($1 ? steps[0..($1 - 1)] : ())).join(" -> "),
+            xrange(0, steps.size() - 1), steps[$1] !~ /\//;
+        return sort(ways)[0];
+    }
+
+    #! The check can come back to any schema on the circle first
+    private assertRefused(string way, object schema, auto value, string label) {
+        foreach bool send in (True, False) {
+            hash<auto> result = check(schema, send, value);
+            assertEq("INVALID-REFERENCE", result.err, label);
+            string found = result.arg.schema_circle;
+            assertEq(normalize(way), normalize(found), label);
+            assertEq(found.split(" -> ")[0], found.split(" -> ").last(), label);
+            assertTrue(result.desc.find("the schema document has an error: ") > 0
+                && result.desc.find(": " + found) > 0, label + ": " + result.desc);
+        }
+    }
+
+    #! The value is accepted or refused as by the other schema, sent and received
+    private assertLike(object expected, object schema, auto value, string label, *bool accepted) {
+        foreach bool send in (True, False) {
+            hash<auto> result = check(expected, send, value);
+            if (accepted) {
+                assertFalse(exists result.err, label + ": the other schema");
+            }
+            hash<auto> found = check(schema, send, value);
+            assertEq(result.err, found.err, label);
+            assertEq(result.value, found.value, label);
+        }
+    }
+
+    private wayTest() {
+        foreach string api in ("OpenApi3", "AsyncApi") {
+            hash<auto> schemas = document(api, Circles).components.schemas;
+            foreach hash<auto> i in (Ways.pairIterator()) {
+                assertRefused(i.value, schemas{i.key}, {}, api + ", " + i.key);
+            }
+            # the way begins at the schema that has the value
+            assertEq(Ways.a, check(schemas.a, True, {}).arg.schema_circle, api);
+            assertEq(Ways.self, check(schemas.self, True, {}).arg.schema_circle, api);
+            # the order in the document does not change the ways
+            schemas = document(api, map {$1: Circles{$1}}, reverse(keys Circles)).components.schemas;
+            foreach hash<auto> i in (Ways.pairIterator()) {
+                assertRefused(i.value, schemas{i.key}, {}, api + ", other order, " + i.key);
+            }
+        }
+    }
+
+    private valueTest() {
+        foreach string api in ("OpenApi3", "AsyncApi") {
+            hash<auto> schemas = document(api, Circles + {"any": {"anyOf": (Text,)}}).components.schemas;
+            foreach string name in (keys Circles) {
+                foreach auto value in (Values) {
+                    string label = sprintf("%s, %s: %y", api, name, value);
+                    if (name == "self_any") {
+                        foreach bool send in (True, False) {
+                            hash<auto> expected = check(schemas."any", send, value);
+                            hash<auto> found = check(schemas.self_any, send, value);
+                            # the first alternative accepts it, or the other one leads back
+                            assertEq(expected.err ? "INVALID-REFERENCE" : NOTHING, found.err, label);
+                            assertEq(expected.value, found.value, label);
+                        }
+                        continue;
+                    }
+                    if ((name == "a" || name == "b") && value.typeCode() != NT_HASH) {
+                        # "b" is an object, which can refuse the value before the way back
+                        foreach bool send in (True, False) {
+                            assertTrue(inlist(check(schemas{name}, send, value).err,
+                                ("INVALID-REFERENCE", "SCHEMA-VALIDATION-ERROR")), label);
+                        }
+                        continue;
+                    }
+                    assertRefused(Ways{name}, schemas{name}, value, label);
+                }
+            }
+        }
+    }
+
+    #! A value is accepted if nothing that decides it needs the way back; the "plain" schemas only have no way back
+    private acceptedTest() {
+        hash<auto> ref = map {$1: {"$ref": "#/components/schemas/" + $1}},
+            ("any_object", "any_text", "one_required", "one_text", "nullable", "both", "both2");
+        hash<auto> object_n = {"type": "object", "properties": {"n": Text}, "required": ("n",)};
+        hash<auto> back = {"type": "object", "required": ("m",), "properties": {"m": Text}};
+        hash<auto> schemas = {
+            "any_object": {"anyOf": (object_n, {"allOf": (ref.any_object,)})},
+            "any_object_plain": {"anyOf": (object_n,)},
+            "any_text": {"anyOf": (Text, {"allOf": (ref.any_text,)})},
+            "any_text_plain": {"anyOf": (Text,)},
+            "one_required": {"oneOf": (object_n, back + {"allOf": (ref.one_required,)})},
+            "one_required_plain": {"oneOf": (object_n, back)},
+            "one_text": {"oneOf": (Text, {"type": "object", "allOf": (ref.one_text,)})},
+            "one_text_plain": {"oneOf": (Text, {"type": "object"})},
+            "both": {"anyOf": (object_n, ref.both2)},
+            "both2": {"anyOf": (Text, ref.both)},
+            "both_plain": {"anyOf": (object_n, Text)},
+        };
+        hash<string, list<auto>> values = {
+            "any_object": ({"n": "x"}, {"n": "x", "o": 1}),
+            "any_text": ("abc", ""),
+            "one_required": ({"n": "x"},),
+            "one_text": ("abc",),
+            "both": ({"n": "x"}, "abc"),
+        };
+        foreach string api in ("OpenApi3", "AsyncApi") {
+            hash<auto> loaded = document(api, schemas).components.schemas;
+            foreach hash<auto> i in (values.pairIterator()) {
+                foreach auto value in (i.value) {
+                    if (api == "AsyncApi" && i.key == "one_text") {
+                        # each alternative of a oneOf is checked there, and this one leads back
+                        assertRefused("one_text -> oneOf/1 -> allOf/0 -> one_text", loaded.one_text, value, api);
+                        continue;
+                    }
+                    assertLike(loaded{i.key + "_plain"}, loaded{i.key}, value, sprintf("%s, %s: %y", api, i.key, value),
+                        True);
+                }
+            }
+            # the same schemas with a value that needs the way back
+            assertRefused("any_object -> anyOf/1 -> allOf/0 -> any_object", loaded.any_object, {}, api);
+            assertRefused("any_text -> anyOf/1 -> allOf/0 -> any_text", loaded.any_text, {}, api);
+            assertRefused("one_required -> oneOf/1 -> allOf/0 -> one_required", loaded.one_required, {"m": "x"}, api);
+            assertRefused("both -> anyOf/1 -> both2 -> anyOf/1 -> both", loaded.both, {"n": 1}, api);
+            # the element and the property are other values each time
+            loaded = document(api, schemas + {
+                "list": {"type": "array", "items": ref.any_object},
+                "holder": {"type": "object", "properties": {"a": ref.any_text, "b": ref.any_text}},
+                "nested": {"anyOf": ({"type": "object", "required": ("next",),
+                    "properties": {"next": {"$ref": "#/components/schemas/nested"}}}, Text,
+                    {"allOf": ({"$ref": "#/components/schemas/nested"},)})},
+            }).components.schemas;
+            foreach bool send in (True, False) {
+                foreach hash<auto> i in ({"list": ({"n": "x"}, {"n": "y"}, {"n": "x"}), "holder": {"a": "x", "b": "x"},
+                        "nested": {"next": {"next": {"next": "x"}}}}.pairIterator()) {
+                    assertEq({"value": i.value}, check(loaded{i.key}, send, i.value), api + ", " + i.key);
+                    # what has been met is forgotten after each check
+                    assertEq({"value": i.value}, check(loaded{i.key}, send, i.value), api + ", again, " + i.key);
+                }
+            }
+            # also after a refusal
+            assertRefused("any_object -> anyOf/1 -> allOf/0 -> any_object", loaded."list", ({"n": "x"}, {}), api);
+            assertEq({"value": ({"n": "x"},)}, check(loaded."list", True, ({"n": "x"},)), api);
+        }
+        # no value is accepted by a nullable schema, whatever is beside it
+        object doc = OpenApi3Loader::fromString(make_json({"openapi": "3.0.3", "info": {"title": "t", "version": "1"},
+            "servers": ({"url": "http://localhost"},), "paths": {}, "components": {"schemas": {
+                "nullable": {"nullable": True, "allOf": (ref.nullable,)}}}}), True);
+        push documents, doc;
+        list<auto> schemas_nullable = (doc.components.schemas.nullable,
+            document("AsyncApi", {"nullable": {"nullable": True, "allOf": (ref.nullable,)}})
+                .components.schemas.nullable);
+        foreach object schema in (schemas_nullable) {
+            foreach bool send in (True, False) {
+                assertEq({"value": NOTHING}, check(schema, send, NOTHING), "nullable " + $#);
+            }
+            assertRefused("nullable -> allOf/0 -> nullable", schema, {"n": "x"}, "nullable " + $#);
+        }
+    }
+
+    #! A single value for an array is its own element, for which the alternatives are looked at again
+    private singleTest() {
+        hash<auto> schemas = {
+            "m": {"anyOf": ({"type": "array", "items": {"$ref": "#/components/schemas/m"}}, Text,
+                {"allOf": ({"$ref": "#/components/schemas/m"},)})},
+            "plain": {"anyOf": ({"type": "array", "items": {"$ref": "#/components/schemas/plain"}}, Text)},
+        };
+        foreach string api in ("OpenApi3", "AsyncApi") {
+            hash<auto> loaded = document(api, schemas).components.schemas;
+            foreach auto value in ("abc", ("a", "b"), (("a",), "b"), ()) {
+                assertLike(loaded.plain, loaded.m, value, sprintf("%s: %y", api, value), True);
+            }
+            assertRefused("m -> anyOf/2 -> allOf/0 -> m", loaded.m, {"n": 1}, api);
+        }
+    }
+
+    #! The schema that a discriminator names has the first one as its base, which is no way back
+    private discriminatorTest() {
+        hash<auto> kind = {"type": "object", "properties": {"kind": Text}, "required": ("kind",)};
+        hash<auto> schemas = {
+            "base": kind + {"discriminator": {"propertyName": "kind",
+                    "mapping": {"child": "#/components/schemas/child"}},
+                "allOf": ({"$ref": "#/components/schemas/part"},)},
+            "part": {"anyOf": ({"type": "object", "required": ("ok",), "properties": {"ok": {"type": "boolean"}}},
+                {"$ref": "#/components/schemas/base"})},
+            "child": {"allOf": ({"$ref": "#/components/schemas/base"},
+                {"type": "object", "properties": {"n": Text}})},
+        };
+        hash<auto> loaded = document("OpenApi3", schemas).components.schemas;
+        hash<auto> value = {"kind": "child", "ok": True, "n": "x"};
+        foreach string name in ("base", "child") {
+            foreach bool send in (True, False) {
+                assertEq({"value": value}, check(loaded{name}, send, value), name);
+            }
+            assertRefused("base -> allOf/0 -> part -> anyOf/1 -> base", loaded{name}, value - "ok", name);
+        }
+    }
+
+    #! The schema that a discriminator names has the first one as an alternative for the same value
+    private mappingTest() {
+        hash<auto> kind = {"type": "object", "properties": {"k": Text}};
+        hash<auto> mapped = kind + {"discriminator": {"propertyName": "k",
+            "mapping": {"b": "#/components/schemas/b"}}};
+        foreach string keyword in ("oneOf", "anyOf") {
+            list<hash<auto>> alternatives = ({"$ref": "#/components/schemas/a"},);
+            if (keyword == "anyOf") {
+                push alternatives, {"type": "object", "required": ("other",)};
+            }
+            hash<auto> schemas = document("OpenApi3", {
+                "a": mapped,
+                "b": kind + {keyword: alternatives},
+                # the value is made for a "not", too
+                "not_a": {"allOf": ({"$ref": "#/components/schemas/a"},), "not": {"required": ("z",)}},
+                "part": {"type": "object", "properties": {"p": {"$ref": "#/components/schemas/a"}}},
+                # an inline schema with a discriminator
+                "in": kind + {keyword: (mapped + {"discriminator": {"propertyName": "k",
+                    "mapping": {"b": "#/components/schemas/in"}}},)},
+            }).components.schemas;
+            string way = sprintf("a -> discriminator/b -> b -> %s/0 -> a", keyword);
+            hash<auto> value = {"k": "b"};
+            foreach string name in ("a", "b", "part") {
+                foreach bool send in (True, False) {
+                    hash<auto> result = check(schemas{name}, send, name == "part" ? {"p": value} : value);
+                    string label = sprintf("%s, %s, %y", keyword, name, send);
+                    assertEq("INVALID-REFERENCE", result.err, label + ": " + result.desc);
+                    assertEq(way, result.arg.schema_circle, label);
+                    # the discriminator decides it before the way back
+                    assertEq("SCHEMA-VALIDATION-ERROR", check(schemas{name}, send,
+                        name == "part" ? {"p": {"k": "c"}} : {"k": "c"}).err, label);
+                }
+            }
+            # the data type of the mapped object checks the value with its schema
+            assertThrows("INVALID-REFERENCE", \schemas.a.getDataType().acceptsValue(), value, keyword);
+            assertThrows("TYPE-VALUE-ERROR", \schemas.a.getDataType().acceptsValue(), {"k": "c"}, keyword);
+            foreach bool send in (True, False) {
+                hash<auto> result = check(schemas."in", send, value);
+                assertEq("INVALID-REFERENCE", result.err, keyword);
+                assertEq(4, result.arg.schema_circle.split(" -> ").size() - (result.arg.schema_circle =~ /^\(/ ? 1 : 0),
+                    result.arg.schema_circle);
+                # a member of an "allOf" does not go to the schema that the discriminator names
+                assertEq({"value": value}, check(schemas.not_a, send, value), keyword);
+            }
+        }
+
+        # the usual base with its children is on no circle, also where the value is made for a "not"
+        hash<auto> base = kind + {"required": ("k",), "discriminator": {"propertyName": "k",
+            "mapping": {"b": "#/components/schemas/child", "c": "#/components/schemas/other"}}};
+        hash<auto> schemas = {
+            "base": base,
+            "child": {"allOf": ({"$ref": "#/components/schemas/base"}, {"type": "object",
+                "properties": {"n": Text, "next": {"$ref": "#/components/schemas/base"}}}),
+                "not": {"required": ("z",)}},
+            "other": {"allOf": ({"$ref": "#/components/schemas/base"},), "anyOf": (
+                {"required": ("x",)}, {"required": ("y",)})},
+            "list": {"type": "array", "items": {"$ref": "#/components/schemas/base"}},
+        };
+        hash<auto> loaded = document("OpenApi3", schemas).components.schemas;
+        hash<auto> value = {"k": "b", "n": "x", "next": {"k": "b", "next": {"k": "c", "x": 1}}};
+        foreach bool send in (True, False) {
+            assertEq({"value": value}, check(loaded.base, send, value));
+            assertEq({"value": value}, check(loaded.child, send, value));
+            assertEq({"value": (value, value)}, check(loaded.list, send, (value, value)));
+            assertEq("SCHEMA-VALIDATION-ERROR", check(loaded.base, send, {"k": "b", "z": 1}).err);
+            assertEq("SCHEMA-VALIDATION-ERROR", check(loaded.base, send, {"k": "c"}).err);
+        }
+        foreach string name in (keys loaded) {
+            assertFalse(loaded{name}.isOnCircle(), name);
+        }
+    }
+
+    #! The value of a "not" is made with the alternatives of the schema, which the check looks at, too
+    private notTest() {
+        hash<auto> date_time = {"type": "string", "format": "date-time"};
+        hash<auto> schemas = {
+            "self": Circles.self,
+            "a": {"type": "object", "properties": {"d": date_time}, "allOf": ({"$ref": "#/components/schemas/self"},)},
+            "b": {"type": "object", "properties": {"d": {"type": "string", "format": "date"}}},
+            "top": {"anyOf": ({"$ref": "#/components/schemas/a"}, {"$ref": "#/components/schemas/b"}),
+                "not": {"required": ("d",)}, "type": "object",
+                "properties": {"d": {"type": "string", "format": "date"}}},
+        };
+        # it is not known which alternative sends the value
+        hash<auto> result = check(document("OpenApi3", schemas).components.schemas.top, True, {"d": 2026-12-30});
+        assertEq("INVALID-REFERENCE", result.err);
+        assertEq(Ways.self, result.arg.schema_circle);
+
+        # both alternatives accept the value and send it in another form; the one that leads back comes last
+        schemas = {
+            "m": {"anyOf": ({"type": "object", "properties": {"d": date_time}},
+                {"type": "object", "required": ("x",), "allOf": ({"$ref": "#/components/schemas/m"},)}),
+                "not": {"required": ("y",)}},
+            "plain": {"anyOf": ({"type": "object", "properties": {"d": date_time}},), "not": {"required": ("y",)}},
+        };
+        # the same in an alternative of a schema that is on no circle, which sends the value in another form, too
+        foreach string name in ("m", "plain") {
+            schemas{"in_" + name} = {"anyOf": ({"$ref": "#/components/schemas/" + name},
+                {"type": "object", "properties": {"d": {"type": "string", "format": "date"}}})};
+        }
+        foreach string api in ("OpenApi3", "AsyncApi") {
+            hash<auto> loaded = document(api, schemas).components.schemas;
+            foreach bool send in (True, False) {
+                hash<auto> expected = check(loaded.in_plain, send, {"d": 2026-12-30});
+                assertTrue(exists expected.value, api);
+                # AsyncApi looks at all alternatives for a received value
+                assertEq(api == "AsyncApi" && !send ? "INVALID-REFERENCE" : NOTHING,
+                    check(loaded.in_m, send, {"d": 2026-12-30}).err, api);
+                if (api == "OpenApi3" || send) {
+                    assertEq(expected, check(loaded.in_m, send, {"d": 2026-12-30}), api);
+                }
+            }
+            foreach hash<auto> value in ({"d": 2026-12-30}, {"y": 1}) {
+                foreach bool send in (True, False) {
+                    hash<auto> expected = check(loaded.plain, send, value);
+                    hash<auto> found = check(loaded.m, send, value);
+                    string label = sprintf("%s, %y: %y", api, send, value);
+                    if (api == "AsyncApi" && !send) {
+                        # all alternatives are looked at for a received value
+                        assertEq("INVALID-REFERENCE", found.err, label);
+                        continue;
+                    }
+                    assertEq(value.hasKey("y") ? "SCHEMA-VALIDATION-ERROR" : NOTHING, expected.err, label);
+                    assertEq(expected.err, found.err, label);
+                    assertEq(expected.value, found.value, label);
+                }
+            }
+        }
+    }
+
+    #! An element or a property is another value: the same schema can be met again for it, also for a \c "not"
+    private notPartTest() {
+        hash<auto> date_time = {"type": "string", "format": "date-time"};
+        hash<auto> ref = map {$1: {"$ref": "#/components/schemas/" + $1}},
+            ("property", "position", "element", "single", "direct");
+        # each schema has an alternative that leads back, which its twin does not have
+        hash<auto!> schemas = {
+            "property": {"type": "object", "properties": {"next": ref.property, "d": date_time},
+                "anyOf": ({"type": "object"}, {"type": "object", "required": ("x",), "allOf": (ref.property,)})},
+            "position": {"anyOf": ({"type": "array", "prefixItems": (ref.position, ref.position)},
+                {"type": "string", "format": "date"}, {"type": "integer", "allOf": (ref.position,)})},
+            "element": {"anyOf": ({"type": "array", "items": ref.element}, Text,
+                {"type": "integer", "allOf": (ref.element,)})},
+            "single": {"anyOf": ({"type": "array", "items": ref.single}, Text,
+                {"type": "object", "required": ("x",), "allOf": (ref.single,)})},
+        };
+        foreach string name in (keys schemas) {
+            hash<auto> schema = schemas{name} + {"not": {"const": "never"}};
+            hash<auto> twin = schema + {"anyOf": schema.anyOf[0..(schema.anyOf.size() - 2)]};
+            schemas{name} = schema;
+            string place = ref{name}."$ref";
+            schemas{name + "_plain"} = parse_json(replace(make_json(twin), place, place + "_plain"));
+        }
+        schemas.direct = {"anyOf": (Text, ref.direct), "not": {"const": "never"}};
+        hash<string, list<auto>> values = {
+            "property": ({"next": {}}, {"next": {"next": {}}}, {"next": {"d": 2026-12-30}}),
+            "position": ((2026-12-30,), (2026-12-30, 2026-12-30)),
+            "element": (("a",), (("a",), "b"), ("a", "b")),
+            "single": ({"d": "a"}, {"next": {"d": "a"}}),
+        };
+        foreach string api in ("OpenApi3", "AsyncApi") {
+            hash<auto> loaded = document(api, schemas).components.schemas;
+            foreach hash<auto> i in (values.pairIterator()) {
+                if (api == "AsyncApi" && inlist(i.key, ("position", "element"))) {
+                    # there are no positions, and only an object can rule out an alternative
+                    continue;
+                }
+                foreach auto value in (i.value) {
+                    foreach bool send in (True, False) {
+                        string label = sprintf("%s, %s, %y: %y", api, i.key, send, value);
+                        hash<auto> found = check(loaded{i.key}, send, value);
+                        if (api == "AsyncApi" && !send && i.key != "single") {
+                            # all alternatives are looked at for a received value; a value that no alternative accepts,
+                            # not even as a list, is refused as such
+                            assertEq("INVALID-REFERENCE", found.err, label);
+                            continue;
+                        }
+                        hash<auto> expected = check(loaded{i.key + "_plain"}, send, value);
+                        assertEq(i.key == "single" ? "SCHEMA-VALIDATION-ERROR" : NOTHING, expected.err, label);
+                        assertEq(expected.err, found.err, label);
+                        assertEq(expected.value, found.value, label);
+                    }
+                }
+            }
+            assertRefused("direct -> anyOf/1 -> direct", loaded.direct, {"d": "a"}, api);
+        }
+    }
+
+    #! A value that needs a schema on a circle is refused, and others of the same schema are not
+    private leadTest() {
+        foreach string api in ("OpenApi3", "AsyncApi") {
+            hash<auto> schemas = document(api, Circles + {
+                "holder": {"type": "object", "properties": {"name": Text,
+                    "a": {"$ref": "#/components/schemas/a"}}},
+                "list": {"type": "array", "items": {"$ref": "#/components/schemas/a"}},
+                "composed": {"allOf": ({"$ref": "#/components/schemas/a"},)},
+            }).components.schemas;
+            assertEq({"value": {"name": "x"}}, check(schemas.holder, True, {"name": "x"}), api);
+            assertEq({"value": ()}, check(schemas."list", True, ()), api);
+            assertRefused(Ways.a, schemas.holder, {"name": "x", "a": {"n": "y"}}, api);
+            assertRefused(Ways.a, schemas."list", ({"n": "y"},), api);
+            assertRefused(Ways.a, schemas.composed, {"n": "y"}, api);
+        }
+    }
+
+    #! A tree refers to itself for a part of the value, and two references to one schema are no circle
+    private otherTest() {
+        foreach string api in ("OpenApi3", "AsyncApi") {
+            hash<auto> schemas = document(api, {
+                "tree": {"type": "object", "properties": {"name": Text,
+                    "next": {"allOf": ({"$ref": "#/components/schemas/tree"},)},
+                    "all": {"type": "array", "items": {"oneOf": (Text, {"$ref": "#/components/schemas/tree"})}}}},
+                "map": {"type": "object", "additionalProperties": {"anyOf": (Text,
+                    {"$ref": "#/components/schemas/map"})}},
+                "text": Text,
+                "twice": {"allOf": ({"$ref": "#/components/schemas/text"}, {"allOf": (
+                    {"$ref": "#/components/schemas/text"},)})},
+            }).components.schemas;
+            hash<auto> value = {"name": "a", "next": {"name": "b", "all": ("c", {"name": "d", "next": {}})}};
+            assertEq({"value": value}, check(schemas.tree, True, value), api);
+            assertEq("SCHEMA-VALIDATION-ERROR", check(schemas.tree, True, {"next": {"next": {"name": {}}}}).err, api);
+            assertEq({"value": {"a": {"b": {"c": "d"}}}}, check(schemas."map", True, {"a": {"b": {"c": "d"}}}), api);
+            assertEq({"value": "abc"}, check(schemas.twice, True, "abc"), api);
+            # a document without schemas
+            assertNothing(document(api, {}).components.schemas, api);
+        }
+    }
+
+    #! An alternative on a circle does not count as one that refuses the value, wherever it is
+    private alternativeTest() {
+        foreach string api in ("OpenApi3", "AsyncApi") {
+            foreach string keyword in ("oneOf", "anyOf") {
+                hash<auto> schemas = document(api, {"self": Circles.self,
+                    "first": {keyword: ({"$ref": "#/components/schemas/self"}, Text)},
+                    "last": {keyword: ({"type": "integer"}, {"$ref": "#/components/schemas/self"})},
+                    "after": {keyword: (Text, {"$ref": "#/components/schemas/self"})},
+                }).components.schemas;
+                string label = api + ", " + keyword;
+                assertRefused(Ways.self, schemas.first, "abc", label);
+                assertRefused(Ways.self, schemas."last", "abc", label);
+                if (keyword == "oneOf") {
+                    assertRefused(Ways.self, schemas.after, "abc", label);
+                } else {
+                    # an alternative that accepts the value decides it
+                    assertEq({"value": "abc"}, check(schemas.after, True, "abc"), label);
+                }
+            }
+        }
+    }
+
+    #! The types can be made; a type has no member where the circle closes
+    private typeTest() {
+        hash<auto> schemas = document("OpenApi3", Circles + {
+            "constraints": {"type": "object", "properties": {"n": Text},
+                "oneOf": ({"$ref": "#/components/schemas/required"},)},
+            "required": {"anyOf": ({"required": ("n",)}, {"$ref": "#/components/schemas/required"})},
+            "excluded": {"type": "object", "properties": {"n": Text},
+                "anyOf": ({"$ref": "#/components/schemas/without"},)},
+            "without": {"not": {"$ref": "#/components/schemas/without"}},
+        }).components.schemas;
+        foreach hash<auto> i in (schemas.pairIterator()) {
+            foreach bool required in (True, False) {
+                AbstractDataProviderType type = i.value.getDataType(required);
+                assertTrue(exists type.getName(), i.key);
+                assertTrue(type === i.value.getDataType(required), i.key);
+            }
+        }
+        assertEq("any", schemas.self.getDataType().getName());
+        assertEq(("n",), keys schemas."constraints".getDataType().getFields());
+        assertEq(("n",), keys schemas.excluded.getDataType().getFields());
+    }
+
+    #! The type of an object refuses what the check of the schema refuses: it looks at an anyOf in a property, too
+    private typeAnyOfTest() {
+        hash<auto> property = {"anyOf": (Text, {"type": "integer"})};
+        hash<auto> schemas = document("OpenApi3", {
+            "excluded": {"type": "object", "properties": {"k": {}},
+                "not": {"type": "object", "required": ("k",), "properties": {"k": property}}},
+            "one": {"type": "object", "properties": {"k": {}, "z": {}}, "oneOf": (
+                {"required": ("k",), "properties": {"k": property}},
+                {"required": ("z",)})},
+        }).components.schemas;
+        # each row: the schema, the value, if it is accepted
+        foreach list<auto> row in ((
+            ("excluded", {"k": "abc"}, False),
+            ("excluded", {"k": 1}, False),
+            ("excluded", {"k": True}, True),
+            ("one", {"k": "abc", "z": 1}, False),
+            ("one", {"k": "abc"}, True),
+            ("one", {"k": True, "z": 1}, True),
+            ("one", {"k": True}, False),
+        )) {
+            string label = sprintf("%s: %y", row[0], row[1]);
+            AbstractDataProviderType type = schemas{row[0]}.getDataType();
+            if (row[2]) {
+                assertEq(row[1], type.acceptsValue(row[1]), label);
+                assertEq({"value": row[1]}, check(schemas{row[0]}, True, row[1]), label);
+            } else {
+                assertThrows("TYPE-VALUE-ERROR", \type.acceptsValue(), row[1], label);
+                assertEq("SCHEMA-VALIDATION-ERROR", check(schemas{row[0]}, True, row[1]).err, label);
+            }
+        }
+    }
+
+    #! The type of an object looks for the alternative that has the value, also in a property that leads back to itself
+    private typeValueTest() {
+        hash<auto> text = {"$ref": "#/components/schemas/text"};
+        hash<auto> schemas = {};
+        foreach string keyword in ("oneOf", "anyOf") {
+            hash<auto> back = {"$ref": "#/components/schemas/" + keyword};
+            hash<auto> mutual = {"$ref": "#/components/schemas/" + keyword + "2"};
+            schemas += {
+                keyword: {keyword: (mutual, {"type": "integer"})},
+                keyword + "2": {keyword: (back, Text)},
+                "object_" + keyword: {"type": "object", "properties": {"k": {}, "z": {}}, keyword: (
+                    {"required": ("k",), "properties": {"k": back}},
+                    {"required": ("z",)})},
+            };
+        }
+        schemas.text = Text;
+        schemas.property = {"type": "object", "properties": {"k": {}, "z": {}}, "anyOf": (
+            {"required": ("k",), "properties": {"k": {"anyOf": (text,)}}},
+            {"required": ("z",)})};
+        hash<auto> loaded = document("OpenApi3", schemas).components.schemas;
+        foreach string name in ("object_oneOf", "object_anyOf", "property") {
+            AbstractDataProviderType type = loaded{name}.getDataType(True);
+            foreach hash<auto> value in ({"k": "x"}, {"z": 1}) {
+                assertEq(value, type.acceptsValue(value), name);
+            }
+            assertThrows("TYPE-VALUE-ERROR", \type.acceptsValue(), {"k": 1.5}, name);
+        }
+    }
+
+    #! The example of a list or an object in itself has no contents
+    private exampleTest() {
+        hash<auto> named = {
+            "tree": {"type": "object", "properties": {"name": Text, "next": {"$ref": "TREE"}}},
+            "list": {"type": "array", "items": {"$ref": "LIST"}},
+            "outer": {"type": "array", "items": {"$ref": "LIST"}},
+            "pair": {"type": "object", "properties": {"all": {"type": "array", "items": {"$ref": "PAIR"}}}},
+            "twice": {"type": "object", "properties": {"a": {"$ref": "TEXTS"}, "b": {"$ref": "TEXTS"}}},
+            "texts": {"type": "array", "items": Text},
+        };
+        hash<string, string> places = {"OpenApi3": "#/components/schemas/", "Swagger": "#/definitions/"};
+        foreach hash<auto> place in (places.pairIterator()) {
+            string text = make_json(named);
+            map text = replace(text, "\"" + $1.upr() + "\"", "\"" + place.value + $1 + "\""), keys named;
+            hash<auto> schemas = parse_json(text);
+            hash<auto> loaded;
+            if (place.key == "OpenApi3") {
+                loaded = document("OpenApi3", schemas).components.schemas;
+            } else {
+                SwaggerSchema doc = SwaggerLoader::fromString(make_json({"swagger": "2.0",
+                    "info": {"title": "t", "version": "1"}, "paths": {}, "definitions": schemas}), True);
+                push documents, doc;
+                loaded = doc.definitions;
+            }
+            if (place.key == "OpenApi3") {
+                # the type of such a list is not built from its elements
+                hash<auto> mixed = {"type": "array", "items": {"$ref": "#/components/schemas/mixed"},
+                    "anyOf": ({"type": "array", "minItems": 1}, {"type": "object"})};
+                assertRegex("^list<auto> outer",
+                    getExample(document("OpenApi3", {"mixed": mixed,
+                        "outer": {"type": "array", "items": {"$ref": "#/components/schemas/mixed"}}}).components.
+                        schemas.outer, "outer"));
+            }
+            hash<string, string> examples = map {$1: getExample(loaded{$1}, $1)}, keys named;
+            assertEq("list<auto> list((),);\n", examples."list", place.key);
+            assertEq("list<auto> outer(((),),);\n", examples.outer, place.key);
+            assertRegex("next.*new .*\\(\\)", examples.tree, place.key);
+            assertRegex("all.*new .*\\(\\)", examples.pair, place.key);
+            # a schema that is used twice, but not in itself, has its contents each time
+            assertEq(2, (examples.twice =~ x/(\("[^"]*",\))/g).lsize(), place.key + ": " + examples.twice);
+        }
+    }
+
+    private static string getExample(object schema, string name) {
+        hash<RestQoreExampleCodeInfo> info = <RestQoreExampleCodeInfo>{};
+        return schema.getQoreExample(\info, name, True);
+    }
+
+    #! A client, a server and the receiver of a response refuse the value; the other operations work
+    private messageTest() {
+        hash<auto> content = {"content": {"application/json": {"schema": {"$ref": "#/components/schemas/a"}}}};
+        hash<auto> text = {"content": {"application/json": {"schema": {"type": "object",
+            "properties": {"n": Text}}}}};
+        object doc = document("OpenApi3", Circles, {"paths": {
+            "/circle": {"post": {"requestBody": content, "responses": {"200": {"description": "ok"} + content}}},
+            "/other": {"post": {"requestBody": text, "responses": {"200": {"description": "ok"} + text}}},
+        }});
+        hash<auto> value = {"n": "x"};
+        string json = make_json(value);
+        hash<auto> headers = {"content-type": "application/json", "Content-Type": "application/json"};
+        hash<string, code> calls = {
+            "a client sends a request": auto sub (string path) {
+                return doc.processRequest("POST", path, value, {}, "application/json");
+            },
+            "a server receives a request": auto sub (string path) {
+                hash<auto> h = headers;
+                return doc.parseRequest("POST", path, json, \h);
+            },
+            "a server sends a response": auto sub (string path) {
+                return doc.processResponse("POST", path, 200, value, {});
+            },
+            "a client receives a response": auto sub (string path) {
+                return doc.parseResponse("POST", path, 200, json, headers);
+            },
+        };
+        foreach hash<auto> i in (calls.pairIterator()) {
+            assertTrue(exists i.value("/other"), i.key);
+            *hash<ExceptionInfo> error;
+            try {
+                i.value("/circle");
+            } catch (hash<ExceptionInfo> ex) {
+                error = ex;
+            }
+            assertEq("INVALID-REFERENCE", error.err, i.key);
+            assertEq(normalize(Ways.a), normalize(error.arg.schema_circle), i.key);
+        }
+    }
+
+    #! The text of a parameter whose schema refers back to itself is refused, wherever the parameter is
+    private parameterTest() {
+        hash<auto> circles = Circles + {
+            "typed": {"type": "string", "allOf": ({"$ref": "#/components/schemas/typed"},)},
+            "pair": {"type": "object", "properties": {"n": {"$ref": "#/components/schemas/typed"}}},
+        };
+        # the schema of the parameter, a text for it, and the schema on the circle
+        list<auto> forms = (
+            ({"$ref": "#/components/schemas/self"}, "1", "self"),
+            ({"$ref": "#/components/schemas/self_one"}, "1", "self_one"),
+            ({"$ref": "#/components/schemas/typed"}, "a", "typed"),
+            ({"anyOf": ({"type": "integer"}, {"$ref": "#/components/schemas/typed"})}, "a", "typed"),
+            ({"oneOf": ({"type": "integer"}, {"$ref": "#/components/schemas/typed"})}, "a", "typed"),
+            ({"type": "array", "items": {"$ref": "#/components/schemas/typed"}}, "a", "typed"),
+            ({"$ref": "#/components/schemas/pair"}, "n,a", "typed"),
+        );
+        hash<string, string> ways = Ways + {"typed": "typed -> allOf/0 -> typed"};
+        foreach auto form in (forms) {
+            foreach string place in ("query", "header", "path", "cookie") {
+                bool in_path = place == "path";
+                object doc = document("OpenApi3", circles, {"paths": {(in_path ? "/x/{p}" : "/x"): {"get": {
+                    "parameters": ({"name": "p", "in": place, "required": True, "schema": form[0],
+                        "explode": False},),
+                    "responses": {"200": {"description": "ok"}},
+                }}}});
+                string label = sprintf("%s: %y", place, form[0]);
+                hash<auto> headers = place == "header" ? {"p": form[1]}
+                    : place == "cookie" ? {"cookie": "p=" + form[1]} : {};
+                string path = "/x" + (in_path ? "/" + form[1] : place == "query" ? "?p=" + form[1] : "");
+                *hash<ExceptionInfo> error;
+                try {
+                    doc.parseRequest("GET", path, NOTHING, \headers);
+                } catch (hash<ExceptionInfo> ex) {
+                    error = ex;
+                }
+                assertEq("INVALID-REFERENCE", error.err, label + ": " + error.desc);
+                assertRegex("the schema document has an error: .* " + ways{form[2]} + "( \\(|$)", error.desc, label);
+            }
+        }
+    }
+
+    #! Keywords beside a reference do not change that it refers back
+    private siblingTest() {
+        hash<auto> schemas = document("OpenApi3", {
+            "a": {"allOf": ({"$ref": "#/components/schemas/a", "description": "the same", "minLength": 1},)},
+            "b": {"allOf": ({"$ref": "#/components/schemas/b", "xml": {"name": "other"}},)},
+        }).components.schemas;
+        assertRefused("a -> allOf/0 -> a", schemas.a, "abc", "a description beside the reference");
+        # a reference with an XML description is a copy of the schema, which leads to the circle of the schema
+        foreach auto value in (Values) {
+            hash<auto> result = check(schemas.b, True, value);
+            assertEq("INVALID-REFERENCE", result.err, sprintf("%y", value));
+            assertRegex("^\\(b[^ ]*\\) -> allOf/0", result.arg.schema_circle, sprintf("%y", value));
+        }
+    }
+
+    private serializationTest() {
+        foreach string api in ("OpenApi3", "AsyncApi") {
+            object doc = Serializable::deserialize(document(api, Circles).serialize());
+            push documents, doc;
+            foreach hash<auto> i in (Ways.pairIterator()) {
+                assertRefused(i.value, doc.components.schemas{i.key}, {"n": "x"}, api + ", " + i.key);
+            }
+        }
+    }
+
+    #! A message whose payload needs the schema is refused with the error, not taken as another message
+    private asyncMessageTest() {
+        object doc = document("AsyncApi", Circles, {
+            "channels": {"c": {"address": "c", "messages": {
+                "circle": {"payload": {"$ref": "#/components/schemas/a"}},
+                "other": {"payload": Text},
+            }}},
+            "operations": {"o": {"action": "send", "channel": {"$ref": "#/channels/c"}}},
+        });
+        auto payload = {"n": "x"};
+        *hash<ExceptionInfo> error;
+        try {
+            doc.getChannel("c").getMessage("circle").validatePayload("c", "o", \payload);
+        } catch (hash<ExceptionInfo> ex) {
+            error = ex;
+        }
+        assertEq("INVALID-REFERENCE", error.err);
+        assertEq(normalize(Ways.a), normalize(error.arg.schema_circle));
+        auto text = "abc";
+        doc.getChannel("c").getMessage("other").validatePayload("c", "o", \text);
+        assertEq("abc", text);
+        # with several messages, it is not known if the message is the one with the circle
+        hash<auto> headers = {};
+        remove error;
+        try {
+            doc.getOperation("o").validateMessage(\text, \headers);
+        } catch (hash<ExceptionInfo> ex) {
+            error = ex;
+        }
+        assertEq("INVALID-REFERENCE", error.err);
+        assertEq(normalize(Ways.a), normalize(error.arg.schema_circle));
+    }
+
+    #! An operation whose message is refused by the error is not passed over for another one of the channel
+    private asyncOperationTest() {
+        object doc = document("AsyncApi", Circles, {
+            "channels": {"c": {"address": "c", "messages": {
+                "circle": {"payload": {"$ref": "#/components/schemas/a"}},
+                "other": {"payload": Text},
+            }}},
+            "operations": {
+                "first": {"action": "receive", "channel": {"$ref": "#/channels/c"},
+                    "messages": ({"$ref": "#/channels/c/messages/circle"},)},
+                "second": {"action": "receive", "channel": {"$ref": "#/channels/c"},
+                    "messages": ({"$ref": "#/channels/c/messages/other"},)},
+            },
+        });
+        auto message = {"n": "x"};
+        *hash<ExceptionInfo> error;
+        try {
+            doc.validateIncomingMessage("c", \message, {});
+        } catch (hash<ExceptionInfo> ex) {
+            error = ex;
+        }
+        assertEq("INVALID-REFERENCE", error.err);
+        assertEq(normalize(Ways.a), normalize(error.arg.schema_circle));
+    }
+
+    #! The search is no recursion, and needs no more than the check itself
+    private chainTest() {
+        foreach string api in ("OpenApi3", "AsyncApi") {
+            # the last schema is a text, or refers back to the first one
+            foreach bool ring in (False, True) {
+                hash<auto!> schemas = {"s40": ring ? {"allOf": ({"$ref": "#/components/schemas/s0"},)} : Text};
+                for (int i = 0; i < 40; ++i) {
+                    schemas{"s" + i} = {"allOf": ({"$ref": "#/components/schemas/s" + (i + 1)},)};
+                }
+                hash<auto> loaded = document(api, schemas).components.schemas;
+                hash<auto> result = check(loaded.s0, True, "abc");
+                if (ring) {
+                    assertEq("INVALID-REFERENCE", result.err, api);
+                    assertEq(42, (result.arg.schema_circle =~ x/(s\d+)/g).size(), api);
+                } else {
+                    assertEq({"value": "abc"}, result, api);
+                }
+            }
+        }
+    }
+
+    #! Only "allOf" composes a Swagger definition
+    private swaggerTest() {
+        hash<auto> ref = map {$1: {"$ref": "#/definitions/" + $1}}, ("self", "a", "b", "c", "tree", "holder");
+        hash<auto> body = {"schema": ref.a};
+        SwaggerSchema doc = SwaggerLoader::fromString(make_json({"swagger": "2.0",
+            "info": {"title": "t", "version": "1"}, "consumes": ("application/json",),
+            "produces": ("application/json",),
+            "paths": {"/circle": {"post": {"parameters": ({"name": "body", "in": "body"} + body,),
+                "responses": {"200": {"description": "ok"} + body}}}},
+            "definitions": {
+                "self": {"allOf": (ref.self,)},
+                "a": {"allOf": (ref.b, {"type": "object", "properties": {"n": Text}})},
+                "b": {"allOf": ({"type": "object", "properties": {"m": Text}}, ref.c)},
+                "c": {"allOf": (ref.a,)},
+                "tree": {"type": "object", "properties": {"name": Text, "next": {"allOf": (ref.tree,)}}},
+                "holder": {"type": "object", "properties": {"name": Text, "a": ref.a}},
+                "composed": {"allOf": (ref.a, {"type": "object", "properties": {"o": Text}})},
+                "plain": {"type": "object"},
+                "typed": {"type": "string", "allOf": ({"$ref": "#/definitions/typed"},)},
+                "nullable": {"type": "object", "x-nullable": True, "allOf": ({"$ref": "#/definitions/nullable"},)},
+            }}), True);
+        hash<string, string> ways = {
+            "self": "self -> allOf/0 -> self",
+            "a": "a -> allOf/0 -> b -> allOf/1 -> c -> allOf/0 -> a",
+            "b": "b -> allOf/1 -> c -> allOf/0 -> a -> allOf/0 -> b",
+            "c": "c -> allOf/0 -> a -> allOf/0 -> b -> allOf/1 -> c",
+        };
+        foreach hash<auto> i in (ways.pairIterator()) {
+            foreach auto value in ({"n": "x"}, {}) {
+                assertRefused(i.value, doc.definitions{i.key}, value, sprintf("%s: %y", i.key, value));
+            }
+            # a value that is no object does not come to the "allOf"
+            foreach auto value in ("abc", 1, (), NOTHING) {
+                assertLike(doc.definitions.plain, doc.definitions{i.key}, value, sprintf("%s: %y", i.key, value));
+            }
+            assertTrue(exists doc.definitions{i.key}.getDataType(True).getName(), i.key);
+            assertTrue(exists doc.definitions{i.key}.getDataType(False).getName(), i.key);
+        }
+        foreach bool send in (True, False) {
+            assertEq({"value": "abc"}, check(doc.definitions.typed, send, "abc"));
+            assertEq({"value": NOTHING}, check(doc.definitions.nullable, send, NOTHING));
+        }
+        assertRefused("nullable -> allOf/0 -> nullable", doc.definitions.nullable, {}, "nullable");
+        assertEq(("m", "n"), sort(keys doc.definitions.a.getDataType().getFields()));
+        hash<auto> tree = {"name": "a", "next": {"name": "b", "next": {"name": "c"}}};
+        assertEq({"value": tree}, check(doc.definitions.tree, True, tree));
+        assertEq({"value": {"name": "x"}}, check(doc.definitions.holder, True, {"name": "x"}));
+        assertRefused(ways.a, doc.definitions.holder, {"a": {"n": "x"}}, "holder");
+        assertRefused(ways.a, doc.definitions.composed, {"o": "x"}, "composed");
+        assertThrows("INVALID-REFERENCE", \doc.processRequest(), ("POST", "/circle", {"n": "x"}, {}));
+        assertThrows("INVALID-REFERENCE", \doc.processResponse(), ("POST", "/circle", 200, {"n": "x"}, {}));
+    }
+}

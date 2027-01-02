@@ -65,6 +65,9 @@ public class AbstractAsyncApiTransport {
         <tt>callback(auto msg, *hash&lt;auto&gt; headers)</tt>.  Transports that do not support inbound messages can
         keep this default implementation.
 
+        A transport without headers gives @ref nothing for them: then the message is not checked with the \c headers
+        schema.  An empty hash says that the message had none: then required headers are missing.
+
         @param channel the channel/topic to subscribe to
         @param callback callback invoked for each incoming message
         @param options optional transport-specific subscription options

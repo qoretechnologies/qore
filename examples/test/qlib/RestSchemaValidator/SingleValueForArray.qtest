@@ -1,0 +1,335 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+
+%modern
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+
+%requires Util
+%requires QUnit
+%requires RestSchemaValidator
+%requires OpenApi3
+%requires AsyncApi
+
+%requires json
+%requires Swagger
+
+%exec-class SingleValueForArrayTest
+
+#! An array schema takes a single value as a list with one element only once
+public class SingleValueForArrayTest inherits QUnit::Test {
+    private {
+        const Refused = "SCHEMA-VALIDATION-ERROR";
+        const Apis = ("OpenApi3", "AsyncApi", "Swagger");
+    }
+
+    constructor() : Test("SingleValueForArray", "1.0", \ARGV) {
+        addTestCase("lists of lists of any depth", \ownTest());
+        addTestCase("arrays that do not lead back", \plainTest());
+        addTestCase("an array that leads back through an object", \objectTest());
+        addTestCase("an array that leads back through a composition", \compositionTest());
+        addTestCase("the elements have a \"not\"", \notTest());
+        addTestCase("a value that no alternative accepts", \forbiddenTest());
+        addTestCase("a \"not\" in an alternative of a value that is refused", \refusedWholeTest());
+        addTestCase("the elements lead back and have a \"not\"", \notBackTest());
+        addTestCase("a \"not\" in each object of a chain", \chainTest());
+        addTestCase("after an error", \errorTest());
+        set_return_value(main());
+    }
+
+    private object load(string api, hash<auto> schemas) {
+        switch (api) {
+            case "AsyncApi":
+                return AsyncApi3Loader::fromString(make_json({"asyncapi": "3.0.0",
+                    "info": {"title": "t", "version": "1"}, "channels": {}, "operations": {},
+                    "components": {"schemas": schemas}}), True);
+            case "Swagger":
+                return SwaggerLoader::fromString(replace(make_json({"swagger": "2.0",
+                    "info": {"title": "t", "version": "1"}, "paths": {}, "definitions": schemas}),
+                    "#/components/schemas/", "#/definitions/"), True);
+        }
+        return OpenApi3Loader::fromString(make_json({"openapi": "3.1.0", "info": {"title": "t", "version": "1"},
+            "paths": {}, "components": {"schemas": schemas}}), True);
+    }
+
+    private static auto getSchema(object doc, string name) {
+        return doc instanceof SwaggerSchema ? doc.definitions{name} : doc.components.schemas{name};
+    }
+
+    private static auto check(object schema, bool send, auto value) {
+        try {
+            schema.check(send, send, "/", "POST", "value", \value);
+        } catch (hash<ExceptionInfo> ex) {
+            return ex.err;
+        }
+        return value;
+    }
+
+    private static hash<auto> ref(string name) {
+        return {"$ref": "#/components/schemas/" + name};
+    }
+
+    private static hash<auto> array(hash<auto> items) {
+        return {"type": "array", "items": items};
+    }
+
+    private ownTest() {
+        foreach string api in (Apis) {
+            object doc = load(api, {"self": array(ref("self")), "a": array(ref("b")), "b": array(ref("a"))});
+            foreach string name in ("self", "a", "b") {
+                object schema = getSchema(doc, name);
+                foreach bool send in (True, False) {
+                    string label = sprintf("%s, %s, %y", api, name, send);
+                    foreach auto value in ((), ((),), ((), ((), ((),)))) {
+                        assertEq(value, check(schema, send, value), label);
+                    }
+                    foreach auto value in (5, "abc", True, {"n": 1}, <616263>, NULL, (5,), (((5,),), ())) {
+                        assertEq(Refused, check(schema, send, value), sprintf("%s: %y", label, value));
+                    }
+                }
+            }
+        }
+    }
+
+    #! As before, each array takes a single value once
+    private plainTest() {
+        foreach string api in (Apis) {
+            object doc = load(api, {"ints": array({"type": "integer"}), "lists": array(ref("ints")),
+                "deep": array(ref("lists"))});
+            assertEq((5,), check(getSchema(doc, "ints"), True, 5), api);
+            assertEq(((5,),), check(getSchema(doc, "lists"), True, 5), api);
+            assertEq((((5,),),), check(getSchema(doc, "deep"), True, 5), api);
+            assertEq(((5,), (6, 7)), check(getSchema(doc, "lists"), True, (5, (6, 7))), api);
+            assertEq(Refused, check(getSchema(doc, "lists"), True, "abc"), api);
+        }
+    }
+
+    #! The value of a property is another value than its object, for which the array counts again
+    private objectTest() {
+        foreach string api in (Apis) {
+            object doc = load(api, {"list": array(ref("node")),
+                "node": {"type": "object", "properties": {"name": {"type": "string"}, "next": ref("list"),
+                    "ints": array(array({"type": "integer"}))}}});
+            object schema = getSchema(doc, "list");
+            assertEq(({"name": "a"},), check(schema, True, {"name": "a"}), api);
+            assertEq(({"name": "a", "next": ({"name": "b", "next": ({"name": "c"},)},)},),
+                check(schema, True, {"name": "a", "next": {"name": "b", "next": {"name": "c"}}}), api);
+            assertEq(({"next": ({"ints": ((1,),)}, {"ints": ((2,),)})},),
+                check(schema, True, {"next": ({"ints": 1}, {"ints": 2})}), api);
+            assertEq(Refused, check(schema, True, {"next": {"next": 5}}), api);
+        }
+    }
+
+    #! No alternative accepts the whole value; the alternative whose "not" asks for it has not refused anything
+    /** "both" accepts a value that exactly one of its two objects accepts.  The two objects send a date in different
+        forms, so that the whole value has to be made for the "not" in the second one
+    */
+    private refusedWholeTest() {
+        code object = hash<auto> sub (string format, *hash<auto> forbidden) {
+            hash<auto> rv = {"type": "object", "properties": {"d": {"type": "string", "format": format}}};
+            return forbidden ? rv + {"not": forbidden} : rv;
+        };
+        hash<auto> plain = {"d": 2026-12-30};
+        hash<auto> marked = plain + {"y": 1};
+        # what is forbidden in the second object, and which of the two values it refuses then
+        foreach hash<auto> row in (({"plain": False, "marked": False},
+            {"not": {"required": ("y",)}, "plain": False, "marked": True},
+            {"not": {"required": ("d",)}, "plain": True, "marked": True},
+            {"not": {"type": "object"}, "plain": True, "marked": True},
+            {"not": {"type": "array"}, "plain": False, "marked": False},
+            {"not": {"type": "string"}, "plain": False, "marked": False})) {
+            foreach string api in ("OpenApi3", "AsyncApi") {
+                hash<auto> open = {"additionalProperties": True};
+                object doc = load(api, {"first": object("date") + open, "second": object("date-time", row."not") + open,
+                    "both": {"oneOf": (ref("first"), ref("second"))},
+                    "turned": {"oneOf": (ref("second"), ref("first"))},
+                    "beside": {"oneOf": (ref("both"), {"type": "boolean"})},
+                    "after": {"oneOf": ({"type": "boolean"}, ref("turned"))},
+                    "any": {"anyOf": (ref("both"), {"type": "boolean"})},
+                    "deep": {"anyOf": ({"oneOf": (ref("both"), {"type": "boolean"})}, {"type": "integer"})},
+                    "property": {"type": "object", "properties": {"p": ref("beside")}}});
+                foreach string name in ("both", "turned", "beside", "after", "any", "deep", "property") {
+                    foreach bool send in (True, False) {
+                        foreach string kind in ("plain", "marked") {
+                            hash<auto!> value = kind == "plain" ? plain : marked;
+                            if (!send) {
+                                value.d = "2026-12-30T00:00:00Z";
+                            }
+                            auto given = name == "property" ? {"p": value} : value;
+                            auto result = check(getSchema(doc, name), send, given);
+                            string label = sprintf("%s, not %y, %s, %s, %y: %y", api, row."not", name, kind, send, result);
+                            assertEq(row{kind}, result !== Refused, label);
+                            if (send && row{kind}) {
+                                assertEq("2026-12-30", name == "property" ? result.p.d : result.d, label);
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    private compositionTest() {
+        foreach string api in ("OpenApi3", "AsyncApi") {
+            foreach string keyword in ("allOf", "oneOf", "anyOf") {
+                object doc = load(api, {"list": array({keyword: (ref("list"),)}),
+                    "text": array({"anyOf": ({"type": "string"}, ref("text"))})});
+                string label = api + ", " + keyword;
+                object schema = getSchema(doc, "list");
+                foreach auto value in (5, "abc", {"n": 1}, (5,)) {
+                    assertEq(Refused, check(schema, True, value), sprintf("%s: %y", label, value));
+                }
+                assertEq(((), ((),)), check(schema, True, ((), ((),))), label);
+                # another alternative accepts the element
+                schema = getSchema(doc, "text");
+                assertEq(("abc",), check(schema, True, "abc"), label);
+                assertEq(("abc", ("d", ())), check(schema, True, ("abc", ("d", ()))), label);
+                assertEq(Refused, check(schema, True, {"n": 1}), label);
+            }
+        }
+    }
+
+    #! The "not" of an element asks for the whole value, for which the array counts again
+    private notTest() {
+        foreach string api in ("OpenApi3", "AsyncApi") {
+            hash<auto> text = {"type": "string"};
+            foreach string keyword in ("anyOf", "oneOf") {
+                object doc = load(api, {"list": array(text + {"not": {"enum": ("abc",)}}),
+                    "both": {keyword: ({"allOf": (text, ref("list"))}, {"type": "string", "enum": ("abc",)})}});
+                object schema = getSchema(doc, "both");
+                foreach bool send in (True, False) {
+                    string label = sprintf("%s, %s, %y", api, keyword, send);
+                    # no value is a text and a list
+                    assertEq(Refused, check(schema, send, "x"), label);
+                    assertEq("abc", check(schema, send, "abc"), label);
+                }
+            }
+            # only the text accepts the value
+            object doc = load(api, {"list": array(text + {"not": {"enum": ("abc",)}}),
+                "both": {"anyOf": ({"allOf": (text, ref("list"))}, text)},
+                "one": {"oneOf": ({"allOf": (text, ref("list"))}, text)}});
+            foreach bool send in (True, False) {
+                assertEq("x", check(getSchema(doc, "both"), send, "x"), sprintf("%s, %y", api, send));
+                assertEq("abc", check(getSchema(doc, "both"), send, "abc"), sprintf("%s, %y", api, send));
+                assertEq("x", check(getSchema(doc, "one"), send, "x"), sprintf("%s, %y", api, send));
+            }
+        }
+    }
+
+    #! The alternatives have the value in another form, and each of them refuses it
+    private forbiddenTest() {
+        hash<auto> text = {"type": "string"};
+        hash<auto> other = text + {"not": {"enum": ("abc",)}};
+        # the array itself, in an "allOf", and leading back to itself
+        hash<auto> lists = {
+            "direct": ref("list"),
+            "member": {"allOf": (text, ref("list"))},
+            "back": ref("back"),
+        };
+        foreach string api in ("OpenApi3", "AsyncApi") {
+            foreach string keyword in ("anyOf", "oneOf") {
+                foreach hash<auto> i in (lists.pairIterator()) {
+                    foreach bool array_first in (True, False) {
+                        object schema = getSchema(load(api, {
+                            "list": array(other),
+                            "back": array({keyword: array_first ? (ref("back"), other) : (other, ref("back"))}),
+                            "both": {keyword: array_first ? (i.value, other) : (other, i.value)},
+                        }), "both");
+                        foreach bool send in (True, False) {
+                            string label = sprintf("%s, %s, %s, array first: %y, send: %y", api, keyword, i.key,
+                                array_first, send);
+                            assertEq(Refused, check(schema, send, "abc"), label);
+                            assertEq(Refused, check(schema, send, ("abc",)), label);
+                            # the text accepts the value as it is
+                            assertEq("x", check(schema, send, "x"), label);
+                        }
+                    }
+                }
+            }
+            # no value is a text and a list
+            object schema = getSchema(load(api, {"list": array(other),
+                "one": {"oneOf": ({"allOf": (text, ref("list"))}, {"type": "integer"})}}), "one");
+            foreach bool send in (True, False) {
+                foreach list<auto> alternatives in ((array(text), text), (text, array(text))) {
+                    # the "not" is beside the alternatives
+                    object beside = getSchema(load(api, {
+                        "beside": {"anyOf": alternatives, "not": {"enum": ("abc",)}}}), "beside");
+                    # the text accepts the value as it is, so that it is not sent as a list, and the "not" refuses it
+                    assertEq(Refused, check(beside, send, "abc"), api);
+                    assertEq("x", check(beside, send, "x"), api);
+                    beside = getSchema(load(api, {
+                        "beside": {"anyOf": alternatives, "not": {"type": "array"}}}), "beside");
+                    assertEq("x", check(beside, send, "x"), api);
+                }
+                assertEq(Refused, check(schema, send, "x"), api);
+                assertEq(5, check(schema, send, 5), api);
+                assertEq(Refused, check(schema, send, "abc"), api);
+            }
+        }
+    }
+
+    #! An array that has taken the value before the check with the "not" begins does not take it again for the "not"
+    private notBackTest() {
+        foreach string api in ("OpenApi3", "AsyncApi") {
+            foreach string keyword in ("anyOf", "oneOf") {
+                hash<auto> items = {keyword: (ref("list"), {"type": "string"})};
+                object schema = getSchema(load(api, {"list": array(items + {"not": {"enum": ("abc",)}})}), "list");
+                object plain = getSchema(load(api, {"list": array(items)}), "list");
+                foreach bool send in (True, False) {
+                    string label = sprintf("%s, %s, %y", api, keyword, send);
+                    foreach auto value in ("x", ("x",), ("x", ("y",))) {
+                        assertEq(check(plain, send, value), check(schema, send, value), label);
+                    }
+                    assertEq(("x",), check(schema, send, "x"), label);
+                    # AsyncApi makes no list of a received value for a "not"
+                    if (send || api == "OpenApi3") {
+                        assertEq(Refused, check(schema, send, "abc"), label);
+                    }
+                }
+            }
+        }
+    }
+
+    #! The work grows with the length of the chain: a "not" that matches nothing does not end the check at its limit
+    private chainTest() {
+        hash<auto> date = {"type": "string", "format": "date"};
+        foreach string api in ("OpenApi3", "AsyncApi") {
+            foreach string keyword in ("anyOf", "oneOf") {
+                list<object> docs = map load(api, {
+                    "node": {"type": "object", "properties": {"next": {keyword: (ref("node"), {"type": "integer"})}}} + $1,
+                    "date": {"type": "object", "properties": {"d": date, "next": {keyword: (ref("date"),
+                        {"type": "integer"})}}} + $1,
+                    # one alternative leaves the date as it is
+                    "two": {"type": "object", "required": ("d",), "properties": {"d": date, "next": {keyword: (
+                        {"type": "object", "required": ("q",), "properties": {"d": {"type": "string"}}},
+                        ref("two"))}}} + $1,
+                }), ({}, {"not": {"required": ("z",)}});
+                foreach string name in ("node", "date", "two") {
+                    foreach int size in (5, 10, 20) {
+                        foreach bool send in (True, False) {
+                            hash<auto> node = name == "node" ? {} : {"d": send ? 2026-01-02 : "2026-01-02"};
+                            hash<auto> value = foldl node + {"next": $1}, (map node, xrange(0, size));
+                            string label = sprintf("%s, %s, %s, %d, send: %y", api, keyword, name, size, send);
+                            auto result = check(getSchema(docs[0], name), send, value);
+                            assertEq(NT_HASH, result.typeCode(), label);
+                            assertEq(result, check(getSchema(docs[1], name), send, value), label);
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    #! A refused value leaves nothing for the next one, also of the same list
+    private errorTest() {
+        foreach string api in (Apis) {
+            object doc = load(api, {"self": array(ref("self")), "lists": array(array({"type": "integer"})),
+                "both": {"type": "object", "properties": {"a": ref("lists"), "b": ref("lists")}}});
+            for (int i = 0; i < 3; ++i) {
+                assertEq(Refused, check(getSchema(doc, "self"), True, 5), api);
+                assertEq(Refused, check(getSchema(doc, "lists"), True, "abc"), api);
+                assertEq(((5,),), check(getSchema(doc, "lists"), True, 5), api);
+                assertEq({"a": ((1,),), "b": ((2,),)}, check(getSchema(doc, "both"), True, {"a": 1, "b": 2}), api);
+            }
+        }
+    }
+}

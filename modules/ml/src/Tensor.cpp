@@ -327,7 +327,7 @@ int QoreTensor::checkEmptyOutput(const std::vector<int64_t>& shape, uint64_t ele
 
 QoreBufferNode* QoreTensor::newBuffer(QoreBufferElementType type, uint64_t count, const char* what,
         ExceptionSink* xsink) {
-    // a bool buffer stores one bit and a string buffer one offset per element; the others their element size
+    // a bool buffer stores one bit and a string buffer one entry of 8 bytes per element; the others their element size
     uint64_t element_size = type == QoreBufferElementType::Bool ? 1
         : (type == QoreBufferElementType::String ? sizeof(uint64_t) : qore_buffer_element_storage_size(type));
     constexpr uint64_t max_bytes = static_cast<uint64_t>(std::numeric_limits<ptrdiff_t>::max());

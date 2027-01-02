@@ -2124,6 +2124,63 @@ bool cpp_api_wakeup_fd_readable() {
     return state > 0;
 }
 
+//! creates a child process with fork() that has the process ID of its parent, and waits for its end
+/** The child is created in a new PID namespace; only on Linux, for a process with the process ID 1 that may create PID
+    namespaces.
+
+    @param child the code that the child runs; it returns the exit status of the child (0 to 96)
+
+    @return the exit status of the child: 97 if \a child raised an exception, which is printed, 98 if the child has
+    another process ID than the parent; -1 if the child did not exit normally, or did not end in time and was killed
+
+    @throw FORK-ERROR a system call failed
+    @throw PID-NAMESPACE-ERROR the child cannot be created in a PID namespace with the process ID of the parent
+*/
+int cpp_api_fork_same_pid(code child) [dom=PROCESS] {
+    // its end tells the parent that the child has ended
+    TestPipe up(xsink);
+    if (*xsink) {
+        return QoreValue();
+    }
+    const pid_t parent_pid = getpid();
+    std::optional<ChildPidNamespace> child_ns;
+    child_ns.emplace(xsink);
+    if (*xsink) {
+        return QoreValue();
+    }
+    pid_t pid = fork();
+    if (!pid) {
+        up.closeRead();
+        if (getpid() != parent_pid) {
+            _exit(98);
+        }
+        int rc;
+        {
+            ExceptionSink sink;
+            ValueHolder rv(child->execValue(nullptr, &sink), &sink);
+            rc = sink ? 97 : static_cast<int>(rv->getAsBigInt());
+            // prints the exception, if any
+            sink.handleExceptions();
+        }
+        _exit(rc);
+    }
+    int fork_err = errno;
+    // the parent can start threads again
+    child_ns.reset();
+    if (pid < 0) {
+        return xsink->raiseErrnoException("FORK-ERROR", fork_err, "fork() failed");
+    }
+    up.closeWrite();
+    if (!up.waitEnd()) {
+        kill(pid, SIGKILL);
+    }
+    int rc = wait_child(pid);
+    if (rc == -2) {
+        return xsink->raiseErrnoException("FORK-ERROR", errno, "waitpid() failed");
+    }
+    return rc;
+}
+
 //! creates a child process with fork() while the calling thread has an active wakeup registration, or had one
 /** Lets tests check that parent and child each have a wakeup channel of their own.  The steps of the two processes are
     ordered with pipes; nothing depends on time, except that a child that does not end is killed after a minute.
@@ -3873,6 +3930,43 @@ nothing sb_mem_free(int handle) {
     }
     q_sb_free(p);
     return QoreValue();
+}
+
+//! Checks a size with q_sb_check_alloc()
+/** @param size the number of bytes; -1 for the largest size
+
+    @throw SANDBOX-MEMORY-LIMIT the request does not fit the memory limit of the sandbox
+*/
+nothing sb_mem_check(int size) {
+    q_sb_check_alloc(static_cast<size_t>(size), xsink, "sb_mem_check()");
+    return QoreValue();
+}
+
+//! Receives data with QoreSocketObject::recvBinary()
+/** @param sock the Socket object
+    @param size the number of bytes
+
+    @throw OBJECT-INCOMPATIBLE the object given is not a Socket
+*/
+binary sb_socket_object_recv(object sock, int size) {
+    ReferenceHolder<QoreSocketObject> s(static_cast<QoreSocketObject*>(
+        sock->getReferencedPrivateData(CID_SOCKET, xsink)), xsink);
+    if (!s) {
+        return QoreValue();
+    }
+    return s->recvBinary(static_cast<int>(size), 300000, xsink);
+}
+
+//! Connects a QoreSocket and receives data with QoreSocket::recvBinary()
+/** @param port the port on the local host
+    @param size the number of bytes
+*/
+binary sb_socket_recv(int port, int size) {
+    QoreSocket sock;
+    if (sock.connectINET("127.0.0.1", static_cast<int>(port), 300000, xsink)) {
+        return QoreValue();
+    }
+    return sock.recvBinary(static_cast<qore_offset_t>(size), 300000, xsink);
 }
 
 //! Returns the restriction predicates of the sandbox manager that governs the current thread

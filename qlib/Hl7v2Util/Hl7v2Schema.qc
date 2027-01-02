@@ -1289,6 +1289,8 @@ public namespace Hl7v2Util {
     */
     public class Hl7v2SchemaValueSerializer {
         #! Serializes any schema-compatible value
+        /** @throw HL7V2-SCHEMA-SERIALIZATION-ERROR the value is @ref nothing or has a type the schema serializer cannot represent
+        */
         public static string serialize(auto val) {
             if (val === NOTHING) {
                 throw "HL7V2-SCHEMA-SERIALIZATION-ERROR", "cannot serialize NOTHING value";

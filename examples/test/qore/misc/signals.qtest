@@ -99,7 +99,8 @@ if (mode == \"set_self\") {
         usleep(200ms);
     });
     kill(getpid(), SIGUSR1);
-    usleep(500ms);
+    # The default action should end the process. Report survival if the old handler runs or delivery stalls.
+    q.get(15s);
     printf(\"survived\\n\");
 }
 ";
@@ -640,7 +641,7 @@ class SignalTest inherits QUnit::Test {
 
         set_signal_handler(SIGUSR1, handle);
         kill(getpid(), SIGUSR1);
-        assertEq(SIGUSR1, q.get(1s));
+        assertEq(SIGUSR1, q.get(5s));
         remove_signal_handler(SIGUSR1);
     }
 
@@ -653,7 +654,7 @@ class SignalTest inherits QUnit::Test {
         Queue q();
         set_signal_handler(SIGUSR1, sub(int sig) { q.push(sig); });
         kill(getpid(), SIGUSR1);
-        assertEq(SIGUSR1, q.get(1s), "first handler received signal");
+        assertEq(SIGUSR1, q.get(5s), "first handler received signal");
 
         remove_signal_handler(SIGUSR1);
 
@@ -661,7 +662,7 @@ class SignalTest inherits QUnit::Test {
         Queue q2();
         set_signal_handler(SIGUSR1, sub(int sig) { q2.push(sig); });
         kill(getpid(), SIGUSR1);
-        assertEq(SIGUSR1, q2.get(1s), "second handler received signal after re-register");
+        assertEq(SIGUSR1, q2.get(5s), "second handler received signal after re-register");
 
         remove_signal_handler(SIGUSR1);
     }

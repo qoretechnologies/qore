@@ -4,7 +4,7 @@
 
     Non-block statements in %Qore are always terminated by a semi-colon \c ";" as in Perl, C, C++, or Java. Statements can be grouped into blocks, which are delimited by curly brackets \c "{" and \c "}" containing zero or more semi-colon delimited statements, as in C or Java. Like C, C++, and Java, but unlike perl, any %Qore statement taking a statement modifier will accept a single statement or a statement block.
 
-    A statement can be any of the following (note that statements are also recursively defined, and note furthermore that all examples are given in @ref new-style "%new-style"):
+    Statements can contain other statements. The table shows each form. The @ref summarize examples require a parse context without @ref no-summarize "%no-summarize".
 
     <b>%Qore Statements</b>
     |!Type|!Examples|!Reference
@@ -104,7 +104,7 @@
     Here is an example of a for loop using a local variable:\n
     @code{.py}
 for (int i = 0; i < 10; i++)
-    print("%d\n", i);@endcode
+    printf("%d\n", i);@endcode
 
     <hr>
     @section foreach foreach Statements
@@ -125,9 +125,8 @@ for (int i = 0; i < 10; i++)
     @par Example
     Here is an example of a foreach loop using a local variable:\n
     @code{.py}
-# if str_list is a list of strings, this will remove all whitespace from the
-# strings; the reference in the list expression ensures that changes
-# to the iterator variable are written back to the list
+# Trim leading and trailing whitespace from each string.
+# The reference writes the changes back to the list.
 foreach string str in (\str_list)
     trim str;
     @endcode
@@ -248,7 +247,7 @@ while (a < 10)
 
     @par Example
     @code{.py}
-a = 1;
+int a = 1;
 do
     a++;
 while (a < 10);@endcode
@@ -448,6 +447,8 @@ context (service_history) where (%service_type == "voice")
     <hr>
     @section summarize summarize Statements
 
+    The default options for <tt>.qr</tt> files disable <tt>summarize</tt>. The examples here and under @ref subcontext use a <tt>.q</tt> file with @ref allow-bare-refs "%allow-bare-refs" and @ref assume-local "%assume-local".
+
     @par Synopsis
     <tt><b>summarize</b></tt> statements are like context statements with one important difference: results sets are grouped by a <tt><b>by</b></tt> expression, and the statement is executed only once per discrete <tt><b>by</b></tt> expression result. This statement is designed to be used with the @ref subcontext "subcontext statement".
 
@@ -472,7 +473,7 @@ summarize (services)
     where (%service_type == "voice")
     sortBy (%effective_start_date) {
     printf("account has %d service(s) starting on %s\n",
-           context_rows(),
+           cx_total(),
            format_date("YYYY-MM-DD HH:mm:SS", %effective_start_date));
 }@endcode
 
@@ -507,7 +508,7 @@ summarize (services)
     where (%service_type == "voice")
     sortBy (%effective_start_date) {
     printf("account has %d service(s) starting on %s\n",
-           context_rows(),
+           cx_total(),
            format_date("YYYY-MM-DD HH:mm:SS", %effective_start_date));
     subcontext sortDescendingBy (%effective_end_date) {
         printf("\tservice %s: ends: %s\n", %msisdn, format_date("YYYY-MM-DD HH:mm:SS", %effective_end_date));

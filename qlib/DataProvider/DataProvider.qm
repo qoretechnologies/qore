@@ -61,7 +61,7 @@ module DataProvider {
     # of lazy registrations and the restore of a pending one, the second copy of a failure that a stop ended, the
     # removal of a thread's frame of a lazy value or an app, and the wait for the static initializers
     domains = "DATABASE,PROCESS_CONTROL,THREAD_CONTROL,EMBEDDED_LOGIC";
-    version = "3.79";
+    version = "3.80";
     desc = "user module for data integration patterns and data and API introspection";
     author = "David Nichols <david@qore.org>";
     url = "http://qore.org";
@@ -1943,6 +1943,33 @@ AbstractDataProviderRecordIterator i = provider.searchRecords(where_cond);
     The error names the limit and the number of places that were counted until it was passed.  The values of template
     references are not known at this time and are not counted.  Without such a number, only the general limit applies.
 
+    @section dpql_queries Queries on one provider
+
+    @code
+where @status == "late" output @supplier, count() as n group by @supplier having @n > 2 order by n desc limit 5
+    @endcode
+
+    Only \c output is required. Use \c * for all fields of ungrouped rows. Name each item with \c as unless it
+    is a field with one key. Group by fields and select only group keys and whole aggregates in a grouped query.
+    \c count() counts rows. \c count_values(), \c count_distinct(), \c sum(), \c avg(), \c min() and \c max()
+    each take one expression and ignore missing and null values. Order by output names (which take precedence over
+    source names), optionally with \c asc or \c desc. An optional \c offset follows \c limit but applies first.
+
+    @ref DataProvider::DataProvider::parseDpqlQuery() "parseDpqlQuery()" produces a
+    @ref DataProvider::DataProviderQuery "DataProviderQuery" with the same numeric and null rules.
+    @ref DataProvider::AbstractDataProvider::planDpqlQuery() "planDpqlQuery()" and
+    @ref DataProvider::AbstractDataProvider::searchDpqlQuery() "searchDpqlQuery()" take the text directly.
+    For grouped or aggregate text queries, local state defaults to 10000 groups and 64 MiB estimated memory.
+    Override \c max_groups and \c max_bytes in the query options. Local work needs \c allow_local and
+    \c max_scan_records. The command \c qdp accepts \c --dpql-query with \c search and a hash of execution
+    options with \c --query-options. Use \c --dpql for conditions.
+
+    Pass \c kind set to \c query to the editor actions of
+    @ref DataProvider::DpqlActionSession "DpqlActionSession". The default is \c condition.
+    Parse returns \c query instead of \c expression, and serialize accepts it. The \c dpql-plan action needs
+    a readable provider and takes \c text, optional \c query_options and provider \c options. It returns
+    \c executable, \c steps, \c problems and \c warnings without reading records.
+
     @section dpql_round_trip Round-Trip Conversion
 
     DPQL expressions can be serialized back to strings:
@@ -2755,6 +2782,43 @@ auto v = limit.acceptsValue(NOTHING);  # NOTHING, not 20
 */
 /** @page dataprovider_relnotes Release Notes
 
+    @section dataprovider_v3_80 DataProvider v3.80
+    - an action can give its options with the callback
+      @ref DataProvider::DataProviderActionInfo::get_options "get_options", which the catalog calls when the options are
+      first needed; code that is given an action and reads its options calls
+      @ref DataProvider::DataProviderActionCatalog::resolveActionOptions()
+      "DataProviderActionCatalog::resolveActionOptions()" first (see
+      @ref dataprovider_deferred_options "deferred options"; until the options are built,
+      @ref DataProvider::DataProviderActionCatalog::getActionsNoInit()
+      "DataProviderActionCatalog::getActionsNoInit()" gives such an action without \c options;
+      <a href="https://github.com/qoretechnologies/qore/issues/10474">issue 10474</a>)
+    - an error that ends the work of the thread, such as \c THREAD-CANCELLED (see
+      @ref DataProvider::AbstractDataProviderType::isCheckEnded() "AbstractDataProviderType::isCheckEnded()"), is raised
+      with its own code by the operations of @ref DataProvider::AbstractDataProvider "AbstractDataProvider", the
+      references in a condition and the DPQL actions
+    - arithmetic expressions (\c -, \c *, \c /, \c mod) with numbers given as text now convert the text to the number
+      it holds (whole numbers in 64-bit integer range stay \c int; decimals, exponent forms, or out-of-range integers
+      become arbitrary-precision \c number, while float pairs keep float results) and raise
+      \c DATA-PROVIDER-EXPRESSION-ERROR on empty or non-numeric text instead of truncating decimals or coercing to 0;
+      \c + with text remains string concatenation
+      (<a href="https://github.com/qoretechnologies/qore/issues/10484">issue 10484</a>)
+    - added queries as text on one provider with conditions, grouping, aggregates, ordering and limits
+      (see @ref dpql_queries "Queries on one provider";
+      <a href="https://github.com/qoretechnologies/qore/issues/10458">issue 10458</a>)
+    - text and list condition operators (\c contains, \c starts-with, \c ends-with, \c contains-any, \c like,
+      \c regex-match, \c regex-nmatch, \c inRange, \c between, \c in and \c notIn) evaluate and convert their
+      arguments once per record or search instead of rebuilding expressions, copying lists, or re-parsing numeric
+      text on each comparison (<a href="https://github.com/qoretechnologies/qore/issues/10434">issue 10434</a>)
+    - added @ref DataProvider::ConnectionOptionInfo::keep_env_refs "ConnectionOptionInfo.keep_env_refs" for options
+      whose references to environment variables are replaced only when the connection uses the option
+    - @ref DataProvider::TabularProfiler "TabularProfiler" recognizes a header row with years, week numbers, days or
+      dates, and reports the new finding \c header_row_uncertain with the candidates when another row can be the header
+      row as well; before, the first data row could be taken as the header row without notice (see
+      @ref tabular_profiler_header_uncertain "Uncertain Header Rows";
+      <a href="https://github.com/qoretechnologies/qore/issues/10482">issue 10482</a>)
+    - @ref DataProvider::TabularProfiler "TabularProfiler" reports a number in a header cell of a spreadsheet as the
+      number, such as \c 2026; before, it was reported as \c 2026.0, and with at most nine significant digits
+      (<a href="https://github.com/qoretechnologies/qore/issues/10487">issue 10487</a>)
 
     @section dataprovider_v3_79 DataProvider v3.79
     - pipelines and bulk readers can limit each block by the bytes of its string and binary values, with
@@ -2772,8 +2836,9 @@ auto v = limit.acceptsValue(NOTHING);  # NOTHING, not 20
       @ref DataProvider::DataProviderActionCatalog::checkAppActionOptions() "checkAppActionOptions()")
     - a reader of one action waits for a thread that registers all pending actions of the application, and a reader of
       all actions for a thread that registers one; before, the action that was being registered could be missing; a
-      reader that must not wait, as sandboxed code that is loading a module, gets \c DATA-PROVIDER-LAZY-INIT-ERROR or
-      \c SHARED-INIT-CYCLE then, as while other registrations of the application run
+      sandboxed reader that must not wait, as it is loading a module, gets \c DATA-PROVIDER-LAZY-INIT-ERROR then, and a
+      reader that holds the lock of a schema \c SHARED-INIT-CYCLE; any other reader that must not wait still gets the
+      list without this action
       (<a href="https://github.com/qoretechnologies/qore/issues/10132">issue 10132</a>)
     - an app that a module registers with
       @ref DataProvider::DataProviderActionCatalog::registerPendingApp() "DataProviderActionCatalog::registerPendingApp()"

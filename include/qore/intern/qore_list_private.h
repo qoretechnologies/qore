@@ -180,6 +180,11 @@ struct qore_list_private {
         }
     }
 
+    //! Charges the storage to the given charge if it is not charged; for the only holder of the list
+    DLLLOCAL void adoptCharge(QoreSandboxCharge* charge) {
+        sb.adopt(charge, sizeof(QoreValue) * allocated);
+    }
+
     DLLLOCAL static QoreListNode* newList(bool needs_eval) {
         // Use autoTypeInfo to prevent type stripping when entries are evaluated.
         // Without it, push() → stripVal() → copy_strip_complex_types() strips
@@ -1208,6 +1213,9 @@ struct qore_list_private {
         return growOrRaise(num, xsink);
     }
 
+    //! the number of new entries from which the growth of a list is checked against the sandbox memory limit first
+    static constexpr size_t LIST_CHECK_GROWTH = 1024;
+
     //! Maximum number of entries a list can hold without overflowing byte-size or pointer-difference arithmetic
     //! (qore#9538)
     static constexpr size_t MaxListEntries = std::numeric_limits<ptrdiff_t>::max() / sizeof(QoreValue);
@@ -1229,6 +1237,12 @@ struct qore_list_private {
         size_t new_alloc;
         if (__builtin_expect(!computeAllocated(num, new_alloc), 0)) {
             return raiseGrowFailure(xsink);
+        }
+        // a list that grows by more than its usual step, as for an assignment far past its end, is checked against the
+        // sandbox memory limit first
+        if (xsink && new_alloc - allocated > LIST_CHECK_GROWTH && qore_sb_check_alloc(
+                sizeof(QoreValue) * (new_alloc - allocated), xsink, "list growth")) {
+            return -1;
         }
         QoreValue* p = static_cast<QoreValue*>(qore_realloc_or_null(static_cast<void*>(entry),
             sizeof(QoreValue) * new_alloc));

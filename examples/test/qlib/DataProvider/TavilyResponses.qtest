@@ -1,0 +1,173 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright 2026 Qore Technologies, s.r.o.
+
+%modern
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires ../../TestConnectionCount.qm
+%requires QUnit
+%requires Logger
+%requires DataProvider
+%requires HttpServerUtil
+%requires HttpServer
+%requires json
+%requires TavilyRestClient
+%requires TavilyDataProvider
+%exec-class TavilyResponses
+
+class TavilyRequestRecorder inherits AbstractHttpRequestHandler {
+    public {
+        hash<auto> request;
+        int calls = 0;
+        int status = 200;
+        auto reply;
+    }
+
+    hash<HttpResponseInfo> handleRequest(hash<auto> cx, hash<auto> hdr, *data body) {
+        if (TestConnectionCount::foreignTcpRequest(cx)) {
+            return <HttpResponseInfo>{"code": 404};
+        }
+        request = {"method": hdr.method, "path": cx.raw_path, "body": body ? parse_json(body.toString()) : NOTHING};
+        ++calls;
+        return <HttpResponseInfo>{"code": status, "hdr": {"Content-Type": MimeTypeJson},
+            "body": make_json(reply)};
+    }
+}
+
+class TavilyResponses inherits QUnit::Test {
+    private {
+        TavilyRequestRecorder recorder();
+        AbstractDataProvider root;
+    }
+
+    constructor() : Test("TavilyResponses", "1.0", \ARGV) {
+        HttpServer server(<HttpServerOptionInfo>{"logger": new Logger("http", LoggerLevel::getLevelError())});
+        on_exit server.stop();
+        server.setDefaultHandler("tavily", recorder);
+        int port = server.addListener(<HttpListenerOptionInfo>{"node": "127.0.0.1", "service": 0}).port;
+        root = new TavilyDataProvider::TavilyDataProvider({
+            "url": "http://127.0.0.1:" + port, "apikey": "fixture",
+        });
+
+        # Response schemas from https://docs.tavily.com/documentation/api-reference/endpoint/
+        string url = "https://example.invalid/";
+        string stamp = "2026-01-02T03:04:05Z";
+        hash<auto> meta = {"response_time": 0.25, "request_id": "r1"};
+        hash<auto> used = meta + {"usage": {"credits": 1}};
+        hash<auto> page = {"url": url, "raw_content": "Guide", "favicon": url + "icon"};
+        hash<auto> counts = {"search_usage": 1, "extract_usage": 0, "crawl_usage": 0,
+            "map_usage": 0, "research_usage": 0};
+        list<hash<auto>> cases = ({
+            "name": "search", "input": {"query": "guide", "max_results": 1},
+            "reply": used + {"query": "guide", "answer": "Here", "auto_parameters": {"topic": "general"},
+                "images": ({"url": url + "image", "description": "Cover"},),
+                "results": (page + {"title": "Guide", "content": "Here", "score": 0.75,
+                    "published_date": "2026-01-01", "images": (), "id": "a1"},)},
+            "short": {"query": "guide", "answer": "Here", "images": (), "results": (), "response_time": 0.1},
+            "error": "Invalid topic",
+        }, {
+            "name": "extract", "input": {"urls": (url, url + "missing")},
+            "reply": used + {"results": (page + {"images": (), "published_date": "2026-01-01"},),
+                "failed_results": ({"url": url + "missing", "error": "Not found"},)},
+            "short": {"results": (), "failed_results": ()}, "error": "Invalid URLs",
+        }, {
+            "name": "crawl", "input": {"url": url, "max_depth": 1},
+            "reply": used + {"base_url": url, "results": (page,)},
+            "short": {"base_url": url, "results": ()}, "error": "[400] No starting url provided",
+        }, {
+            "name": "map", "input": {"url": url, "limit": 1},
+            "reply": used + {"base_url": url, "results": (url,)},
+            "short": {"base_url": url, "results": ()}, "error": "[400] No starting url provided",
+        }, {
+            "name": "research", "input": {"input": "guide"}, "status": 201,
+            # All six response fields are required.
+            "reply": meta + {"status": "pending", "input": "guide", "model": "mini", "created_at": stamp},
+            "error": "Invalid model. Must be one of: mini, pro, auto",
+        }, {
+            "name": "get-research", "input": {"request_id": "r1"},
+            "reply": used + {"status": "completed", "content": "Guide", "created_at": stamp,
+                "sources": ({"url": url, "title": "Guide", "favicon": url + "icon"},)},
+            "short": meta + {"status": "in_progress"}, "short_status": 202,
+            "code": 404, "error": "Research task not found",
+        }, {
+            "name": "usage", "input": {},
+            "reply": {"key": counts + {"usage": 1, "limit": 100},
+                "account": counts + {"current_plan": "free", "plan_usage": 1, "plan_limit": 100,
+                    "paygo_usage": 0, "paygo_limit": 0}},
+            "short": {"key": {"usage": 0}, "account": {"plan_usage": 0}}, "code": 429, "error": "Too many requests",
+        }, {
+            "name": "logs", "input": {"limit": 1},
+            "reply": meta + {"count": 1, "logs": ({"timestamp": stamp, "endpoint": "search",
+                "depth": "basic", "response_time": 0.2, "credits": 0.5, "api_key": "fixture", "request_id": "r2"},)},
+            "short": {"logs": (), "count": 0}, "error": "Invalid endpoints: news",
+        });
+        foreach hash<auto> row in (cases) {
+            addTestCase(row.name + " errors", \checkErrors(), row);
+            addTestCase(row.name + " full", \checkReply(), (row.name, row.input, row.status ?? 200, row.reply));
+            if (exists row.short) {
+                addTestCase(row.name + " minimal", \checkReply(),
+                    (row.name, row.input, row.short_status ?? 200, row.short));
+            }
+        }
+        addTestCase("documented and legacy options", \checkOptions(), url);
+        set_return_value(main());
+    }
+
+    private checkOptions(string url) {
+        recorder.status = 200;
+        recorder.reply = {};
+        hash<auto> search = {"query": "guide", "include_published_date": True, "filter_by_published_date": True,
+            "max_age_hours": 0, "time_range": "w", "include_answer": False, "include_raw_content": True,
+            "include_domains": ("example.invalid",), "include_domains_mode": "prefer"};
+        AbstractDataProvider dp = root.getChildProviderEx("search");
+        dp.doRequest(search);
+        assertEq(search, recorder.request.body);
+        dp.doRequest(search + {"days": 3, "include_domains_mode": "boost"});
+        assertEq(search, recorder.request.body);
+        dp.doRequest(search + {"include_domains_mode": "filter"});
+        assertEq(search + {"include_domains_mode": "restrict"}, recorder.request.body);
+        hash<auto> extractInput = {"urls": (url,), "include_published_date": True};
+        root.getChildProviderEx("extract").doRequest(extractInput + {"format": "html_tags"});
+        assertEq(extractInput, recorder.request.body);
+        dp = root.getChildProviderEx("get-research");
+        foreach bool usage in (True, False) {
+            dp.doRequest({"request_id": "a+b", "include_usage": usage});
+            assertEq("/research/a%2Bb?include_usage=" + (usage ? "true" : "false"), recorder.request.path);
+        }
+        int before = recorder.calls;
+        foreach string invalid in ("", " ", ".", "..") {
+            assertThrows("INVALID-REQUEST", \dp.doRequest(), ({"request_id": invalid},));
+        }
+        assertEq(before, recorder.calls);
+    }
+
+    private checkErrors(hash<auto> row) {
+        AbstractDataProvider dp = root.getChildProviderEx(row.name);
+        int before = recorder.calls;
+        assertThrows("REQUEST-OPTION-ERROR", \dp.doRequest(), (row.input, {"unknown_option": 1}));
+        assertEq(before, recorder.calls);
+        recorder.status = row.code ?? 400;
+        recorder.reply = {"detail": {"error": row.error}};
+        try {
+            dp.doRequest(row.input);
+            fail("expected an HTTP error");
+        } catch (hash<ExceptionInfo> ex) {
+            assertEq("REST-RESPONSE-ERROR", ex.err);
+            assertEq(recorder.status, ex.arg.status_code);
+            assertEq(row.error, ex.arg.body.detail.error);
+        }
+    }
+
+    private checkReply(string name, hash<auto> input, int status, hash<auto> reply) {
+        AbstractDataProvider dp = root.getChildProviderEx(name);
+        recorder.status = status;
+        recorder.reply = reply;
+        auto result = dp.doRequest(input);
+        bool get = name == "get-research" || name == "usage";
+        assertEq(get ? "GET" : "POST", recorder.request.method);
+        assertEq(name == "get-research" ? "/research/r1" : "/" + name, recorder.request.path);
+        assertEq(get ? NOTHING : input, recorder.request.body);
+        assertEq(recorder.reply, result);
+        assertEq(result, dp.getResponseType().acceptsValue(result));
+    }
+}

@@ -48,7 +48,7 @@ module DbDataProvider {
     # for its own code that defers thread cancellation (defer_thread_cancel()), so that the implicit transaction of a
     # search is ended also in a cancelled thread
     domains = "DATABASE,PROCESS_CONTROL,THREAD_CONTROL";
-    version = "2.29";
+    version = "2.30";
     desc = "User module providing a data provider API for databases";
     author = "David Nichols <david@qore.org>";
     url = "http://qore.org";
@@ -492,6 +492,9 @@ module DbDataProvider {
 
     @par Example:
     @code{.py}
+%requires DbDataProvider
+
+AbstractDatasource ds;
 DbDataProvider db(ds);
 AbstractDataProvider view = db.getChildProviderPath("views/v_open_orders");
 AbstractDataProviderRecordIterator i = view.searchRecords({"region": "EU"}, {"orderby": "id", "limit": 10});
@@ -601,6 +604,11 @@ while (*hash<auto> block = search.getValue()) {
     transaction.
 
     @section dbdataprovider_relnotes Release Notes
+
+    @subsection dbdataprovider_v2_30 DbDataProvider v2.30
+    - an error that ends the work of the thread (see
+      @ref DataProvider::AbstractDataProviderType::isCheckEnded() "AbstractDataProviderType::isCheckEnded()") while a
+      table or view is looked up is raised with its own code, not as \c CHILD-PROVIDER-ERROR
 
     @subsection dbdataprovider_v2_29 DbDataProvider v2.29
     - behaviour change: the part of a condition that is evaluated on the records read (see the search option

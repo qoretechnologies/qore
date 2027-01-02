@@ -117,7 +117,7 @@ public class OneRecordConnection inherits ConnectionProvider::HttpBasedConnectio
             http_url = regex_subst(http_url, "^onerecords:", "https:");
         }
 
-        hash<auto> client_opts = real_opts - "url";
+        hash<auto> client_opts = bindEnvReferences(real_opts) - "url";
         client_opts.url = http_url;
 
         # the TLS client, proxy, and HTTP options of the connection (qore#9130, qore#9722, qore#9749)
@@ -162,6 +162,11 @@ public class OneRecordConnection inherits ConnectionProvider::HttpBasedConnectio
     #! Returns the ConnectionSchemeInfo hash for this object
     private hash<ConnectionSchemeInfo> getConnectionSchemeInfoImpl() {
         return ConnectionScheme;
+    }
+
+    #! Returns @ref True "True": the clients replace the environment variable references in the file locations
+    private bool keepsEnvReferences() {
+        return True;
     }
 }
 

@@ -15,6 +15,8 @@
     Encoding text and building the vocabulary returned by
     @ref Qore::Tokenizer::HFTokenizer::getVocab() "getVocab()" are cancellation points, so a long operation can be
     interrupted with @ref Qore::cancel_thread() or a @ref Qore::SandboxManager "SandboxManager" interrupt.
+    The regular expressions of a \c Split pre-tokenizer and of a \c Replace normalizer or decoder check for it while
+    they search a text.
 
     Supported tokenization models:
     - <b>BPE</b> (Byte-Pair Encoding) — used by GPT-2, RoBERTa, Llama, Mistral
@@ -58,6 +60,25 @@
     - \c ByteFallback — decodes \c \<0xHH\> byte tokens to UTF-8
     - \c BPEDecoder — converts the configured word suffix into spaces
     - \c Fuse / \c Strip / \c Replace / \c Sequence — see @ref tokenizer_decodeguide
+
+    @section tokenizer_sandbox Use in a Sandbox
+
+    Code that a sandbox governs (see @ref Qore::SandboxManager "SandboxManager") cannot make a tokenizer from a
+    configuration with a regular expression of its own, unless the sandbox allows uncontrolled APIs: the constructor
+    raises a \c SANDBOX-ACCESS-ERROR exception.  This applies to the \c pattern of a \c Split pre-tokenizer that is a
+    string or <tt>{"Regex": ...}</tt>, and to a <tt>{"Regex": ...}</tt> of a \c Replace normalizer or decoder, at any
+    level of a \c Sequence.  The exception's description names the place in the configuration (ex:
+    <tt>pre_tokenizer.pretokenizers[1].pattern.Regex</tt>).  The \c tokenizer.json of a published model can have
+    such an expression; sandboxed code can use such a model only with a tokenizer that the host has made.
+
+    \c TextFeatures in the \c ml module raises \c ML-TEXT-FEATURES-ERROR instead when its \c tokenizer_config has such an
+    expression; the description has the beginning of this text.
+
+    Literal texts (<tt>{"String": ...}</tt>) and all other components can be used, and so can a tokenizer
+    that the host has made and gives to the code.
+
+    A host that makes a tokenizer from a configuration of its own while sandboxed code runs does it in a call with its
+    own policy (@ref Qore::SandboxManager::callWithSystemPolicy() "SandboxManager::callWithSystemPolicy()").
 
     @section tokenizer_text_encoding Text Encodings
 

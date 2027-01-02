@@ -21,6 +21,8 @@
     DEALINGS IN THE SOFTWARE.
 */
 
+%requires FsUtil
+
 # The cases of the InvoicingAppRequests-<application>.qtest tests: each runs the cases of one application, so that each
 # takes a short time, and together they run every case
 
@@ -1291,6 +1293,10 @@ public class InvoicingAppRequestsBase inherits QUnit::Test {
     }
 
     private {
+        #! Zoho request providers have the same fields for every set of option values
+        bool fixed_request_shape;
+        *AbstractDataProvider last_with_fields;
+
         #! the local server
         HttpServer server;
 
@@ -1306,12 +1312,15 @@ public class InvoicingAppRequestsBase inherits QUnit::Test {
 
     #! Runs the cases of an application
     /** @param test_app the application: a key of \c Actions
+        @param socket_dir private directory kept alive until the server stops, or nothing for TCP
     */
-    constructor(string test_app) : Test("InvoicingAppRequests Test: " + test_app, "1.0", \ARGV) {
+    constructor(string test_app, *FsUtil::TmpDir socket_dir) :
+            Test("InvoicingAppRequests Test: " + test_app, "1.0", \ARGV) {
         if (!Actions.hasKey(test_app)) {
             throw "TEST-ERROR", sprintf("unknown application %y; known: %y", test_app, keys Actions);
         }
-        startServer();
+        fixed_request_shape = test_app =~ /^Zoho/;
+        startServer(socket_dir);
         on_exit server.stop();
 
         hash<auto> all_actions = map {$1.key: $1.value + WriteActions{$1.key}}, Actions.pairIterator();
@@ -1389,15 +1398,24 @@ public class InvoicingAppRequestsBase inherits QUnit::Test {
         set_return_value(main());
     }
 
-    private startServer() {
+    private startServer(*FsUtil::TmpDir socket_dir) {
         server = new HttpServer(<HttpServerOptionInfo>{
             "logger": new Logger("server", LoggerLevel::getLevelError()),
         });
         handler = new InvoicingServiceHandler();
         server.setHandler("invoicing", "", NOTHING, handler);
         server.setDefaultHandler("invoicing", handler);
-        string url = "http://127.0.0.1:"
-            + server.addListener(<HttpListenerOptionInfo>{"node": "127.0.0.1", "service": 0}).port;
+        # Keep the HTTP exchange local to a private socket. A TCP request needs a client ownership check
+        # against the system socket table each time. Use loopback if the socket name would be too long.
+        string url;
+        if (socket_dir && PlatformOS != "Windows" && socket_dir.path.size() < 96) {
+            string path = socket_dir.path + "/http";
+            server.addListener(<HttpListenerOptionInfo>{"node": path});
+            url = "http://socket=" + encode_url(path, True);
+        } else {
+            url = "http://127.0.0.1:"
+                + server.addListener(<HttpListenerOptionInfo>{"node": "127.0.0.1", "service": 0}).port;
+        }
 
         # the clients have an account of their own, so that a request without the account of the action is seen
         providers = getProviders(url, {"account_id": "a1", "business_id": "b1"}, {"organization_id": "o1"});
@@ -1493,11 +1511,19 @@ public class InvoicingAppRequestsBase inherits QUnit::Test {
     /** The option values are the request if the request type has fields; the value of a type without fields is the
         option \c data.  A provider without requests is used for a search.
     */
-    private static auto request(AbstractDataProvider prov, hash<auto> options) {
+    private auto request(AbstractDataProvider prov, hash<auto> options) {
         if (!prov.supportsRequest()) {
             return prov.searchSingleRecordWithOptions(options);
         }
-        return prov.doRequest(prov.getRequestTypeWithOptions(options).getFields() ? options : options."data");
+        # The Zoho providers build a new type for every lookup. Keep only the choice of argument for
+        # consecutive requests on the same provider. doRequest still validates every value independently.
+        if (!fixed_request_shape || last_with_fields !== prov) {
+            if (!prov.getRequestTypeWithOptions(options).getFields()) {
+                return prov.doRequest(options."data");
+            }
+            last_with_fields = prov;
+        }
+        return prov.doRequest(options);
     }
 
     #! Returns the options of an action, with the account

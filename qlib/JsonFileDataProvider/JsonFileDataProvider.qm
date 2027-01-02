@@ -25,16 +25,16 @@
 %requires qore >= 2.0
 
 %requires(reexport) DataProvider >= 3.74
-%requires(reexport) FileLocationHandler >= 3.28
+%requires(reexport) FileLocationHandler >= 3.30
 %requires json
-%requires Util
+%requires Util >= 3.19
 
 %modern
 
 module JsonFileDataProvider {
     # the module registers process-wide functionality (data provider factories, types, apps or callbacks)
     domains = "PROCESS_CONTROL";
-    version = "1.7";
+    version = "1.8";
     desc = "user module providing standard JSON file read/write support and data provider integration";
     author = "David Nichols <david@qore.org>";
     url = "https://qore.org";
@@ -96,6 +96,15 @@ module JsonFileDataProvider {
     @ref JsonFileDataProvider::JsonFileWriteDataProvider "JsonFileWriteDataProvider".
 
     @section jsonfiledataprovider_relnotes Release Notes
+
+    @subsection jsonfiledataprovider_v1_8 JsonFileDataProvider v1.8
+    - a reference to an environment variable in the \c path option
+      raises \c ENV-SUBSTITUTION-ERROR for code that a restricting sandbox governs
+      (see @ref util_env_subst_callers "the rules")
+    - a reference to an environment variable in the \c path of
+      @ref JsonFileDataProvider::JsonFileReadDataProvider "JsonFileReadDataProvider" is replaced for code that a
+      restricting sandbox governs only if the host permitted it when the provider was created
+      (see @ref util_env_subst_grants "the permission")
 
     @subsection jsonfiledataprovider_v1_7 JsonFileDataProvider v1.7
     - the write provider uses @ref FileLocationHandler::WriteProviderOutput "WriteProviderOutput" for its output; this

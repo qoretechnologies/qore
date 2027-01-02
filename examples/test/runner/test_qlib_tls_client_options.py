@@ -293,6 +293,11 @@ NESTED_TLS = re.compile(r"\"ssl\"\s*:\s*(?:\w+::)*(?:http_client_tls_client_opti
 WRAPPERS = re.compile(r"^(?:\w+::)*(?:rest_service_tls_options|cast<[^>]*>)\s*\(", re.S)
 
 
+#: methods of a connection whose result is the options that they are given, all of them, with the values of the
+#: environment variables that the file locations refer to
+SAME_OPTIONS = re.compile(r"^(?:self\s*\.\s*)?(?:bindEnvReferences|getOptionsWithEnvValues)\s*\(")
+
+
 def split_terms(expr):
     """Splits an expression at its top-level + operators"""
     rv = []
@@ -423,8 +428,21 @@ def is_selection(expr, text=None, depth=0):
     if m and expr.endswith(")"):
         return is_selection(balanced(expr, m.end() - 1), text, depth)
     terms = split_terms(expr)
-    return all(SLICE.match(t) or (LITERAL.match(t) and not NESTED_TLS.search(t)) or helper_selection(t, text, depth)
-        for t in terms)
+    return all(term_is_selection(t, text, depth) for t in terms)
+
+
+def term_is_selection(term, text, depth):
+    """Returns True if a term of an expression is a selection of options (see is_selection())"""
+    m = SAME_OPTIONS.match(term)
+    if m:
+        # a slice of the result is a slice of the options; the result as it is is a selection if its argument is one
+        args = balanced(term, m.end() - 1)
+        rest = term[m.end() + len(args) + 1:].strip()
+        if not rest:
+            return is_selection(args, text, depth)
+        term = "opts" + rest
+    return bool(SLICE.match(term) or (LITERAL.match(term) and not NESTED_TLS.search(term))
+        or helper_selection(term, text, depth))
 
 
 def declared_selection(func_text, var, text=None, depth=0):
@@ -653,9 +671,19 @@ class C {
         # a literal, a slice and a key-list copy are selections
         for site in ('RestClient rc({"url": url, "timeout": opts.timeout});',
                 'RestClient rc(opts{("url", "timeout")});',
-                'RestClient rc(opts{KeyList});'):
+                'RestClient rc(opts{KeyList});',
+                # also of the result of a method that returns the options with the values of environment variables
+                'RestClient rc(bindEnvReferences(opts){KeyList});',
+                'RestClient rc(self.bindEnvReferences(opts).("url", "timeout"));',
+                'RestClient rc({"url": url} + bindEnvReferences(opts).("timeout", "token"));',
+                'RestClient rc(getOptionsWithEnvValues(opts{("url", "timeout")}));'):
             code = "class C {\n    constructor(*hash<auto> opts) {\n        %s\n    }\n}\n" % site
             self.assertEqual(1, len(self.run_check(code)), site)
+        # that result as it is has all the options
+        for site in ('RestClient rc(bindEnvReferences(opts));',
+                'RestClient rc({"url": url} + bindEnvReferences(opts));'):
+            code = "class C {\n    constructor(*hash<auto> opts) {\n        %s\n    }\n}\n" % site
+            self.assertEqual([], self.run_check(code), site)
         # an empty hash filled in key by key is one
         code = '''
 class C {

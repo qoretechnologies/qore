@@ -158,7 +158,7 @@ string sub lent_conn(AbstractConnection conn, string child, hash<auto> req) {
         }
     }
 
-    #! the errors of the actions on paths in the root directory name the paths relative to the root directory
+    #! the errors of the actions on paths in the root directory name the paths as given
     actionErrorTest() {
         # the root directory by its real path, and through a symbolic link
         foreach string r in ((root, base + "/root-link")) {
@@ -193,10 +193,11 @@ string sub lent_conn(AbstractConnection conn, string child, hash<auto> req) {
             ("move", {"source": "missing.txt", "target": "moved.txt"}, "FILE-STAT-ERROR", "missing.txt"),
         );
         # the root directory itself (refused by the confinement when given by a symbolic link)
-        push cases, ("create", {"path": ".", "data": "x"}, "(FILE-OPEN2-ERROR|FILESYSTEM-ACCESS-DENIED)", "'.'",
+        push cases, ("create", {"path": ".", "data": "x"}, "(FILE-OPEN2-ERROR|FILESYSTEM-ACCESS-DENIED)", "\".\"",
             "'" + prov_root + "'");
         if (unreadable) {
-            push cases, ("delete", {"path": "locked-tree"}, "DIR-READ-FAILURE", "locked-tree/locked");
+            push cases, ("delete", {"path": "locked-tree"}, "DIR-READ-FAILURE", "\"locked-tree\"",
+                prov_root + "/locked-tree/locked");
         }
         # unrestricted callers get the host paths as before
         foreach list<auto> c in (cases) {
@@ -218,6 +219,9 @@ string sub lent_conn(AbstractConnection conn, string child, hash<auto> req) {
                     assertRegex("^" + c[2] + ": ", rv, what);
                     assertNeq(-1, rv.find(c[3]), what);
                     assertNoHostPath(rv, what);
+                    if (c[3] =~ /missing/) {
+                        assertNeq(-1, rv.find(strerror(Err::ENOENT)), what + ": the reason");
+                    }
                 }
             }
         }

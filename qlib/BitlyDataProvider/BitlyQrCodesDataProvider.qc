@@ -62,6 +62,12 @@ public class BitlyQrCodesDataProvider inherits BitlyDataProviderBase {
                     "QR codes (not needed when retrieving a single QR code by ID)",
                 "ref_data": "groups",
             },
+            "limit": <DataProviderOptionInfo>{
+                "display_name": "Limit",
+                "short_desc": "Maximum results",
+                "type": AbstractDataProviderType::get(SoftIntOrNothingType),
+                "desc": "Maximum number of results to return",
+            },
         };
 
         #! Child provider map
@@ -131,7 +137,8 @@ public class BitlyQrCodesDataProvider inherits BitlyDataProviderBase {
         }
 
         list<hash<auto>> all_records = fetchAllPages(
-            "groups/" + group_guid + "/qr-codes", "qr_codes");
+            "groups/" + group_guid + "/qr-codes", "qr_codes", NOTHING,
+            AbstractDataProvider::getFetchLimit(where_cond, search_options), where_cond, search_options);
         return new DefaultRecordIterator<hash<auto>>(new ListHashIterator(all_records), where_cond,
             search_options);
     }

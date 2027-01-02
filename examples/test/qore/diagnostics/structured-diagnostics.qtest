@@ -335,14 +335,18 @@ public class StructuredDiagnosticsTest inherits QUnit::Test {
     }
 
     testUninitializedLocalWarning() {
-        # the unassigned value is deliberate: the warning for it is tested, so it must not be a parse error
-        list<hash<ParseDiagnosticInfo>> diags = parseTrapWarnings(
-            "%no-strict-parse-errors\nnothing sub trapTest() { int value; int copy = value; }");
+        # the unassigned value is deliberate: the warning for it is tested, so it must not be a parse error;
+        # a proven never-assigned read is reported under WARN_UNASSIGNED_VARIABLE (in WARN_DEFAULT)
+        Program p(PO_MODERN);
+        p.setParseDiagnosticsCollected(True);
+        p.parse("%no-strict-parse-errors\nnothing sub trapTest() { int value; int copy = value; }",
+            "<warning-unassigned>", WARN_DEFAULT);
+        list<hash<ParseDiagnosticInfo>> diags = p.getParseDiagnostics();
         assertEq(1, diags.size());
         assertEq("warning", diags[0].severity);
-        assertEq("LANGUAGE-TRAP", diags[0].code);
+        assertEq("UNASSIGNED-VARIABLE", diags[0].code);
         assertEq("UNINITIALIZED-LOCAL-READ", diags[0].id);
-        assertEq(WARN_LANGUAGE_TRAPS, diags[0].warningCode);
+        assertEq(WARN_UNASSIGNED_VARIABLE, diags[0].warningCode);
         assertEq("value", diags[0].facts.variable);
         assertEq("int", diags[0].facts.declaredType);
         assertRegex("declaration does not initialize", diags[0].message);

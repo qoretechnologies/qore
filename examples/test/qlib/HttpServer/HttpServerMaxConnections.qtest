@@ -1,0 +1,1112 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+
+/*  HttpServerMaxConnections.qtest Copyright 2026 Qore Technologies, s.r.o.
+
+    Permission is hereby granted, free of charge, to any person obtaining a
+    copy of this software and associated documentation files (the "Software"),
+    to deal in the Software without restriction, including without limitation
+    the rights to use, copy, modify, merge, publish, distribute, sublicense,
+    and/or sell copies of the Software, and to permit persons to whom the
+    Software is furnished to do so, subject to the following conditions:
+
+    The above copyright notice and this permission notice shall be included in
+    all copies or substantial portions of the Software.
+
+    THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+    IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+    FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+    AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+    LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING
+    FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
+    DEALINGS IN THE SOFTWARE.
+*/
+
+%modern
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+%requires Util
+%requires Logger
+%requires AsyncSocketIo
+%requires HttpServerUtil
+%requires HttpServerAsyncIo
+%requires HttpServer
+%requires HttpClientIo
+%requires WebSocketHandler
+%requires WebSocketClient
+%requires ServerSentEventHandler
+
+%exec-class HttpServerMaxConnectionsTest
+
+# Self-signed test certificate (RSA 2048-bit, CN=localhost, valid 10 years)
+const CertPem = "-----BEGIN CERTIFICATE-----
+MIIDCTCCAfGgAwIBAgIUahuuRGDlubXWYmiPhjVeT66vtNYwDQYJKoZIhvcNAQEL
+BQAwFDESMBAGA1UEAwwJbG9jYWxob3N0MB4XDTI2MDIyMjE5MjIwMVoXDTM2MDIy
+MDE5MjIwMVowFDESMBAGA1UEAwwJbG9jYWxob3N0MIIBIjANBgkqhkiG9w0BAQEF
+AAOCAQ8AMIIBCgKCAQEAjZNfLFUyyo02MjZjouaR11FybkZNwDWBG/bhkpTVyj/x
+QKlwKf20LbGSCmMIYHaFnODMg6u6E6sfRJVk+ofwVHBN/Ug+mvoL1zlNJanMdXLH
+7oUsUILY6bVUDPm1ACZmFJsAc9jfHfkluJ6vfYG+DOJbyB0nsMfO9/fvrwndQPUQ
+k9eMq2VfDohni4ijk5BWD/P9UmrciZUNOaNISay469Le5ZrtfGt9An1+Ye3TckJC
+tTF4q7+V+GC88w5QtLd1AMQGf/1ax5cwqQv9SSFvhnwj9o3V3Wkz1dq4XA/9rSA1
+ecPHh/tJeGuvbD11Hyr9LTYjQ+DIel0DV0ZDHdc5vwIDAQABo1MwUTAdBgNVHQ4E
+FgQUYBBsVylVinbbAzTbUt0jRM6mJvwwHwYDVR0jBBgwFoAUYBBsVylVinbbAzTb
+Ut0jRM6mJvwwDwYDVR0TAQH/BAUwAwEB/zANBgkqhkiG9w0BAQsFAAOCAQEAfIAE
+EPvLO+gOnm366xJabLr2Sw3hfmvCq/zSTlPcrB9jdBlOLpMmKcdGiOOCNmzg9+BX
+YNX+I6+MNOGp0j3afWlVwEjiMD66ydSMPEQw0FTzvpIjFN3fHo/MJzFbingRLrk8
+LCo94GmjMBYG+50M8MCKE6EzqfmoYT9fiMJcyJwwdptOWf0URNYKKrG1wRlX4+o8
+uNjQ3VwynI95fAw9WcR/ZtP0pkmCor/hKaYgVRsSGjD78Fu0Uuhm/pCAOuObpEHj
+5eoTlaWC3pZzGA67piqlEDOWiRi9Mo2CzG0t5fmQ83KB51ImauKdYB21whxjkZ+5
+BjwMC4hqSD+bzO2B+A==
+-----END CERTIFICATE-----";
+
+const KeyPem = "-----BEGIN PRIVATE KEY-----
+MIIEvAIBADANBgkqhkiG9w0BAQEFAASCBKYwggSiAgEAAoIBAQCNk18sVTLKjTYy
+NmOi5pHXUXJuRk3ANYEb9uGSlNXKP/FAqXAp/bQtsZIKYwhgdoWc4MyDq7oTqx9E
+lWT6h/BUcE39SD6a+gvXOU0lqcx1csfuhSxQgtjptVQM+bUAJmYUmwBz2N8d+SW4
+nq99gb4M4lvIHSewx8739++vCd1A9RCT14yrZV8OiGeLiKOTkFYP8/1SatyJlQ05
+o0hJrLjr0t7lmu18a30CfX5h7dNyQkK1MXirv5X4YLzzDlC0t3UAxAZ//VrHlzCp
+C/1JIW+GfCP2jdXdaTPV2rhcD/2tIDV5w8eH+0l4a69sPXUfKv0tNiND4Mh6XQNX
+RkMd1zm/AgMBAAECggEAATo1WYTgPK75DiS4PBR5UDS7DryvoN/LNOsGLUdQC9b+
+aEaacSrAvKKs9vJr2KuTtfahn0SbsjRKFZtL9aYRuHxZbhLfGWiF4MGflcOBQRq+
+eVFl6clwnaS+S/cq5rZD1/WODUhkisslqhI/cubvNwe2rvyduE510LgxYkLuIZ7a
++SCQz1XyPyhb8eVrWIZiprufjqXvDy01MC74l3ZYqaq1hr1oKi0ZDHI95Os7gtwQ
+4HQ3qdJsmYfbaf1223REp8gybnshsxkyjhKRU3nG7ZvgrRRMFkJvfHZ8VcS3cvsK
+ccKBJg7376+VDtc+RHUcBMyVZ881y4Rq2t6ssYVJVQKBgQDFq+N7ZGKOtQChSIXn
+ju/gP5WzSKJFaZhdkSggHi1K+PkuCZ1SXzKD3CPibreSUx9hzoZAAmTjzOfwhVZ7
+5HDqhrKfkWNeThAdXlglhNX5LVKhhmBsNGawANO8Pmq+pueWhK/76XgiGcOknyt6
+NH1ZE/QZpFeZB2binEhf6leYGwKBgQC3WgF2eaj2c4pugq13oZ9BHms5nsbYQgj8
+1H2C1wsgJNiz4tq6xFdvjiaw+r1OrCFrl9nz7npFc7uohtrRxXr7sq5nwMPO3QAP
+VxzyZ/TFP/FI70Avz6x+xX7HIlptpQ1mWacsdrvtoIG1c8veEJTyA4JgjoMhdDer
+JuPze+ZHLQKBgAzuLIhCzcul/W+Pberyx7A0mJdMtgiyWpwsRaKsNqxD0xD24gqk
+XYqQmOxT78Arnc7pEpEXVwArxDRQlJKwI87DluWnPgfKNXWmWT/DC7gsBc65Go+Z
+ceorc65JqvPjuRx4e4aQBCK+6rRXESICUvzDuGEBBhXljQ5fyMA1dRtnAoGAQSFH
+w74Ttvf0BK2G0SgoWglkLWOpXsiWSLlynDenTBPKppu+9vkn1gi41cU72eZrOL0I
+Pw5HgMRLtOGyeTGdLiuaqGBhLepzSv+22KT03dyI6U+TjWhH7gBZuIMLfEdVKzZN
+nA3RU+fgK4SmtotNXWrBtWrqScfuvm1iK+unMUECgYBrwc1rU/GI9tH4MWvBX99n
+pmFneeIUuXJajOsh7jUyTxcrHl+4kkgHDExuFMNPHfrIG8xCj43fjzxD/spz3xRS
++Ki3i3lYOFNhTUCREt5Xx23hkksK6j7SYlfY0IV2UruWt/UubpsfEqxC1Uk07NTo
+l50Xb2GWQesIt9k5jF5IOw==
+-----END PRIVATE KEY-----";
+
+const HangGuard = 30s;
+
+#! Simple 200 OK handler, plus streamed InputStream and send_callback endpoints
+class OkHandler inherits AbstractHttpRequestHandler {
+    hash<HttpResponseInfo> handleRequest(hash<auto> cx, hash<auto> hdr, *data body) {
+        string raw = cx.raw_path ?? ("/" + (hdr.path ?? ""));
+        if (raw == "/stream-is") {
+            return <HttpResponseInfo>{
+                "code": 200,
+                "body": new StringInputStream("streamed-body"),
+                "hdr": {"Content-Type": "text/plain", "Content-Length": "13", "Connection": "close"},
+            };
+        }
+        if (raw == "/stream-cb") {
+            int idx = 0;
+            list<string> chunks = ("part1-", "part2");
+            return <HttpResponseInfo>{
+                "code": 200,
+                "hdr": {"Content-Type": "text/plain", "Transfer-Encoding": "chunked", "Connection": "close"},
+                "send_callback": *string sub () {
+                    if (idx < chunks.size()) {
+                        return chunks[idx++];
+                    }
+                    return NOTHING;
+                },
+            };
+        }
+        return <HttpResponseInfo>{
+            "code": 200,
+            "body": "ok:" + raw,
+            "hdr": {"Content-Type": "text/plain"},
+        };
+    }
+}
+
+#! Handler whose requests wait until the test lets them end
+class HeldHandler inherits AbstractHttpRequestHandler {
+    public {
+        Queue<string> started();
+        Queue<bool> release();
+    }
+
+    hash<HttpResponseInfo> handleRequest(hash<auto> cx, hash<auto> hdr, *data body) {
+        started.push(hdr.path);
+        release.get(HangGuard);
+        return makeResponse(200, "held", {"Content-Type": "text/plain"});
+    }
+}
+
+#! Persistent HTTP/1.1 handler that keeps the connection in persistent queue mode across multiple requests
+class PersistentSessionHandler inherits AbstractHttpRequestHandler {
+    hash<HttpResponseInfo> handleRequest(hash<auto> cx, hash<auto> hdr, *data body) {
+        if (hdr.path =~ /\/start$/) {
+            setPersistent(True);
+        }
+        return makeResponse(200, sprintf("sess:%s:%y", hdr.path, isPersistent()),
+            {"Content-Type": "text/plain"});
+    }
+
+    bool isPersistentSessionEndRequest(hash<auto> hdr) {
+        return hdr.path =~ /\/end$/;
+    }
+}
+
+#! Minimal echo WebSocket connection
+class EchoWsConnection inherits WebSocketConnection {
+    constructor(WebSocketHandler handler) : WebSocketConnection(handler) {
+    }
+
+    gotMessage(string msg) {
+        send("echo:" + msg);
+    }
+}
+
+#! Minimal WebSocket handler
+class EchoWsHandler inherits WebSocketHandler {
+    WebSocketConnection getConnectionImpl(hash<auto> cx, hash<auto> hdr, string cid) {
+        return new EchoWsConnection(self);
+    }
+}
+
+#! Captures WARN-level log messages matching connection-limit warnings
+class WarningCaptureAppender inherits LoggerAppenderWithLayout {
+    private {
+        Mutex m();
+        list<string> warnings = ();
+    }
+
+    constructor() : LoggerAppenderWithLayout("warn-capture", new LoggerLayoutPattern("%p %m")) {
+    }
+
+    processEventImpl(int type, auto params) {
+        if (type == EVENT_LOG && params =~ /^WARN /) {
+            AutoLock al(m);
+            push warnings, params;
+        }
+    }
+
+    list<string> getWarnings() {
+        AutoLock al(m);
+        return warnings;
+    }
+}
+
+class HttpServerMaxConnectionsTest inherits QUnit::Test {
+    constructor() : QUnit::Test("HttpServerMaxConnectionsTest", "1.0", \ARGV, Opts) {
+        addTestCase("option validation, defaults, and inheritance", \testOptionValidationAndInheritance());
+        addTestCase("HTTP/1.x connection limit, immediate close, and slot return", \testHttp1LimitAndImmediateClose());
+        addTestCase("HTTP/1.1 persistent session and streamed/lingering-close slot accounting",
+            \testPersistentSessionAndStreamedResponses());
+        addTestCase("TLS handshake failure releases slot and HTTP/2 limit", \testTlsHandshakeFailureAndHttp2Limit());
+        addTestCase("unified TCP + paired HTTP/3 (QUIC) connection limit", \testUnifiedTcpAndPairedHttp3Limit());
+        addTestCase("unfinished HTTP/3 handshakes take no place", \testUnfinishedHandshakes());
+        addTestCase("closed HTTP/3 sessions with a running handler count for the limit of the sessions",
+            \testClosedSessionWithHandler());
+        addTestCase("WebSocket and SSE connection slot lifecycle", \testWebSocketAndSseSlotLifecycle());
+        addTestCase("listener stop and restart resets count to zero", \testListenerStopAndRestartResetsCount());
+        addTestCase("rate-limited refusal warning logs once per 60s window", \testRateLimitedRefusalWarning());
+        addTestCase("internal HttpConnectionLimit is not program-creatable", \testInternalClassNotProgramCreatable());
+        set_return_value(main());
+    }
+
+    private Logger makeSilentLogger(*LoggerAppenderWithLayout extra_appender) {
+        Logger logger("test", LoggerLevel::getLevelInfo());
+        if (extra_appender) {
+            logger.addAppender(extra_appender);
+            extra_appender.open();
+        }
+        return logger;
+    }
+
+    private HttpServer makeServer(*hash<HttpServerOptionInfo> extra_opts, *LoggerAppenderWithLayout appender) {
+        hash<HttpServerOptionInfo> opts = <HttpServerOptionInfo>{
+            "logger": makeSilentLogger(appender),
+            "debug": True,
+        };
+        if (extra_opts) {
+            opts += extra_opts;
+        }
+        HttpServer srv(opts);
+        srv.setDefaultHandler("ok", new OkHandler());
+        return srv;
+    }
+
+    #! Waits until the given listener's active_connections equals expected (or throws on hang guard)
+    private waitForActiveCount(HttpServer srv, int lid, int expected, string ctx, timeout wait_to = HangGuard) {
+        date deadline = now_us() + wait_to;
+        int cur = -1;
+        while (now_us() < deadline) {
+            cur = srv.getListenerInfo(lid).active_connections;
+            if (cur == expected) {
+                return;
+            }
+            usleep(20ms);
+        }
+        assertEq(expected, cur, sprintf("%s: active_connections did not reach %d within %y", ctx, expected, wait_to));
+    }
+
+    #! Opens a keep-alive HTTP/1.1 connection on plain TCP and exchanges one 200 OK request
+    private Socket openKeepAliveHttp1(int port, string path = "/ok") {
+        Socket sock();
+        sock.connectINET("127.0.0.1", port, HangGuard);
+        sock.send(sprintf("GET %s HTTP/1.1\r\nHost: 127.0.0.1:%d\r\nConnection: keep-alive\r\n\r\n", path, port));
+        hash<auto> hdr = sock.readHTTPHeader(HangGuard);
+        assertEq(200, hdr.status_code, sprintf("HTTP/1.1 GET %s returned 200", path));
+        if (hdr."content-length") {
+            int cl = hdr."content-length".toInt();
+            if (cl > 0) {
+                string body = sock.recv(cl, HangGuard);
+                assertEq("ok:" + path, body);
+            }
+        }
+        return sock;
+    }
+
+    #! Opens a keep-alive HTTPS HTTP/1.1 connection and exchanges one 200 OK request
+    private Socket openKeepAliveHttps1(int port, string path = "/ok") {
+        Socket sock();
+        sock.setSslVerifyMode(SSL_VERIFY_NONE);
+        sock.setAlpnProtocols(("http/1.1",));
+        sock.connectINETSSL("127.0.0.1", port, HangGuard);
+        sock.send(sprintf("GET %s HTTP/1.1\r\nHost: 127.0.0.1:%d\r\nConnection: keep-alive\r\n\r\n", path, port));
+        hash<auto> hdr = sock.readHTTPHeader(HangGuard);
+        assertEq(200, hdr.status_code, sprintf("HTTPS/1.1 GET %s returned 200", path));
+        if (hdr."content-length") {
+            int cl = hdr."content-length".toInt();
+            if (cl > 0) {
+                string body = sock.recv(cl, HangGuard);
+                assertEq("ok:" + path, body);
+            }
+        }
+        return sock;
+    }
+
+    #! Verifies that an over-limit plain TCP connection is closed immediately with no HTTP 503 response
+    private assertOverLimitTcpClosedImmediately(int port, string label) {
+        Socket sock();
+        bool closed_cleanly = False;
+        *string received;
+        try {
+            sock.connectINET("127.0.0.1", port, HangGuard);
+            try {
+                sock.send("GET /over HTTP/1.1\r\nHost: 127.0.0.1\r\n\r\n", HangGuard);
+            } catch (hash<ExceptionInfo> send_ex) {
+                # EPIPE / ECONNRESET / SOCKET-CLOSED on immediate close is expected
+                closed_cleanly = True;
+            }
+            if (!closed_cleanly) {
+                try {
+                    received = sock.recv(4096, HangGuard);
+                    if (!received) {
+                        closed_cleanly = True;
+                    }
+                } catch (hash<ExceptionInfo> recv_ex) {
+                    assertTrue(recv_ex.err == "SOCKET-CLOSED" || recv_ex.err == "SOCKET-RECV-ERROR",
+                        sprintf("%s: expected socket close error, got %s: %s", label, recv_ex.err, recv_ex.desc));
+                    closed_cleanly = True;
+                }
+            }
+        } catch (hash<ExceptionInfo> conn_ex) {
+            assertTrue(conn_ex.err == "SOCKET-CONNECT-ERROR" || conn_ex.err == "SOCKET-CLOSED",
+                sprintf("%s: unexpected connect error %s: %s", label, conn_ex.err, conn_ex.desc));
+            closed_cleanly = True;
+        }
+        on_exit try { sock.close(); } catch () {}
+        assertTrue(closed_cleanly, sprintf("%s: over-limit TCP connection must be closed immediately (got: %y)",
+            label, received));
+        if (exists received) {
+            assertFalse(received =~ /503|HTTP\/1\./,
+                sprintf("%s: over-limit TCP connection must not receive HTTP 503 or HTTP response (got: %y)",
+                    label, received));
+        }
+    }
+
+    #! Verifies that an over-limit TLS connection is closed immediately during/before TLS handshake
+    private assertOverLimitTlsClosedImmediately(int port, string label) {
+        Socket sock();
+        sock.setSslVerifyMode(SSL_VERIFY_NONE);
+        bool failed = False;
+        try {
+            sock.connectINETSSL("127.0.0.1", port, HangGuard);
+            # If handshake somehow didn't fail yet (e.g. accept backlog timing), a read must fail/EOF immediately
+            try {
+                sock.send("GET /over HTTP/1.1\r\nHost: 127.0.0.1\r\n\r\n", HangGuard);
+                *string data = sock.recv(4096, HangGuard);
+                if (!data) {
+                    failed = True;
+                } else {
+                    assertFalse(data =~ /503|HTTP\/1\./,
+                        sprintf("%s: must not get HTTP 503 on over-limit TLS (got %y)", label, data));
+                }
+            } catch (hash<ExceptionInfo> io_ex) {
+                assertNeq("SOCKET-TIMEOUT", io_ex.err,
+                    sprintf("%s: over-limit TLS connection timed out instead of closing immediately: %s",
+                        label, io_ex.desc));
+                failed = True;
+            }
+        } catch (hash<ExceptionInfo> ex) {
+            assertNeq("SOCKET-TIMEOUT", ex.err,
+                sprintf("%s: over-limit TLS handshake timed out instead of closing immediately: %s",
+                    label, ex.desc));
+            failed = True;
+        }
+        on_exit try { sock.close(); } catch () {}
+        assertTrue(failed, sprintf("%s: over-limit TLS connection must be closed immediately", label));
+    }
+
+    private *int findPairedQuicListenerId(HttpServer srv, int tcp_lid) {
+        int tcp_port = srv.getListenerInfo(tcp_lid).port;
+        hash<auto> all = srv.getListeners();
+        foreach string k in (keys all) {
+            if (k.toInt() != tcp_lid && all{k}.name =~ /^quic-/ && all{k}.port == tcp_port) {
+                return k.toInt();
+            }
+        }
+        return NOTHING;
+    }
+
+    private hash<auto> startQuicClient(AsyncSocketIo::AsyncSocketIoController ctrl, int server_port, string owner,
+            timeout to = HangGuard) {
+        Socket csock();
+        csock.bindINET("127.0.0.1", "0", False, AF_INET, SOCK_DGRAM);
+        csock.setSslVerifyMode(SSL_VERIFY_NONE);
+        AbstractPollOperation cop = csock.startPollQuicConnect("127.0.0.1", server_port);
+        Queue<hash<SocketPollStateInfo>> states();
+        Queue result_q = ctrl.submit(<SocketPollOperationInfo>{
+            "sock": csock,
+            "spop": cop,
+            "owner": owner,
+            "to": to,
+            "stateQueue": states,
+            "notifyStates": "reading",
+        });
+        return {
+            "sock": csock,
+            "op": cop,
+            "states": states,
+            "result_q": result_q,
+            "owner": owner,
+        };
+    }
+
+    private bool waitQuicClientReady(hash<auto> client) {
+        hash<SocketPollStateInfo> ev = client.states.get(HangGuard);
+        return !ev.done && ev.state == "reading";
+    }
+
+    #! Returns the error of a request on an HTTP/3 connection of its own
+    /** It has the reason that the server gives when it closes the connection, which the operation of a socket does not
+        report once the handshake is complete
+    */
+    private string getHttp3Error(int port) {
+        HttpClientIo::HttpClientConnectionManager mgr(<HttpClientIo::HttpClientConnectionManagerOptions>{
+            "protocol": "h3",
+            "accept_all_certs": True,
+            "request_timeout": HangGuard,
+            "connect_timeout": HangGuard,
+            "max_request_retries": 0,
+        });
+        try {
+            hash<auto> resp = mgr.request("https://127.0.0.1:" + port, "GET", "/refused", NOTHING, NOTHING);
+            return sprintf("a response: %y", resp.status_code);
+        } catch (hash<ExceptionInfo> ex) {
+            return sprintf("%s: %s", ex.err, ex.desc);
+        }
+    }
+
+    private closeQuicClient(AsyncSocketIo::AsyncSocketIoController ctrl, hash<auto> client) {
+        ctrl.cancel(client.sock);
+        try {
+            client.op.abort();
+        } catch () {
+        }
+        try {
+            client.sock.close();
+        } catch () {
+        }
+    }
+
+    private hash<auto> quicGet(AsyncSocketIo::AsyncSocketIoController ctrl, hash<auto> client, string path) {
+        int stream_id = client.sock.submitQuicRequest("GET", path);
+        assertTrue(stream_id >= 0, sprintf("submitQuicRequest(%s) returned valid stream_id", path));
+        ctrl.wakeSocket(client.sock);
+
+        hash<SocketPollResultInfo> cres = client.result_q.get(HangGuard);
+        assertFalse(exists cres.ex, sprintf("QUIC client received response %s without error: %y", path, cres.ex));
+        return client.op.getOutput();
+    }
+
+    private testOptionValidationAndInheritance() {
+        # Negative server-wide option throws HTTP-SERVER-INIT-ERROR
+        assertThrows("HTTP-SERVER-INIT-ERROR", sub () {
+            new HttpServer(<HttpServerOptionInfo>{
+                "logger": makeSilentLogger(),
+                "max_connections": -1,
+            });
+        });
+
+        # Default server (max_connections omitted -> 0)
+        {
+            HttpServer srv = makeServer(<HttpServerOptionInfo>{"enable_h3": True});
+            on_exit srv.stop();
+
+            # Negative listener option throws HTTPSERVER-ADDLISTENER-ERROR
+            assertThrows("HTTPSERVER-ADDLISTENER-ERROR", sub () {
+                srv.addListener(<HttpListenerOptionInfo>{
+                    "service": 0,
+                    "node": "127.0.0.1",
+                    "max_connections": -5,
+                });
+            });
+
+            # Negative standalone QUIC listener option throws HTTPSERVER-ADDLISTENER-ERROR
+            assertThrows("HTTPSERVER-ADDLISTENER-ERROR", sub () {
+                srv.addQuicListener(<HttpListenerOptionInfo>{
+                    "service": 0,
+                    "node": "127.0.0.1",
+                    "cert": new SSLCertificate(CertPem),
+                    "key": new SSLPrivateKey(KeyPem),
+                    "max_connections": -1,
+                });
+            });
+
+            # Plain TCP listener with default (0)
+            hash<auto> plain = srv.addListener(<HttpListenerOptionInfo>{
+                "service": 0,
+                "node": "127.0.0.1",
+                "name": "plain-default",
+            });
+            assertEq(0, plain.max_connections, "plain default max_connections == 0");
+            assertEq(0, plain.active_connections, "plain default active_connections == 0");
+
+            hash<auto> by_id = srv.getListenerInfo(plain.id);
+            hash<auto> by_name = srv.getListenerInfoName(plain.name);
+            hash<auto> from_all = srv.getListeners(){plain.id};
+            assertEq(0, by_id.max_connections);
+            assertEq(0, by_id.active_connections);
+            assertEq(0, by_name.max_connections);
+            assertEq(0, by_name.active_connections);
+            assertEq(0, from_all.max_connections);
+            assertEq(0, from_all.active_connections);
+
+            # HTTPS + paired QUIC with default (0): TCP reports 0, QUIC reports effective 10000
+            hash<auto> tls = srv.addListener(<HttpListenerOptionInfo>{
+                "service": 0,
+                "node": "127.0.0.1",
+                "cert": new SSLCertificate(CertPem),
+                "key": new SSLPrivateKey(KeyPem),
+                "enable_h3": True,
+            });
+            assertEq(0, tls.max_connections, "default HTTPS TCP max_connections == 0");
+            *int qlid = findPairedQuicListenerId(srv, tls.id);
+            assertTrue(exists qlid, "paired QUIC listener created");
+            hash<auto> qinfo = srv.getListenerInfo(qlid);
+            assertEq(10000, qinfo.max_connections, "default paired QUIC reports effective 10000 cap");
+            assertEq(0, qinfo.active_connections, "default paired QUIC active_connections == 0");
+
+            # Verify default (max_connections == 0) counts TCP and paired QUIC independently
+            Socket default_tcp = openKeepAliveHttps1(tls.port, "/default-tcp");
+            on_exit try { default_tcp.close(); } catch () {}
+            waitForActiveCount(srv, tls.id, 1, "default max_connections=0 TCP active == 1");
+            assertEq(0, srv.getListenerInfo(qlid).active_connections,
+                "default max_connections=0 paired QUIC count stays independent of TCP");
+            default_tcp.close();
+            waitForActiveCount(srv, tls.id, 0, "default max_connections=0 TCP returns to 0");
+
+            # Standalone QUIC listener: 0 -> 10000, explicit 20000 -> 20000, explicit 2 -> 2
+            hash<auto> q_def = srv.addQuicListener(<HttpListenerOptionInfo>{
+                "service": 0,
+                "node": "127.0.0.1",
+                "cert": new SSLCertificate(CertPem),
+                "key": new SSLPrivateKey(KeyPem),
+            });
+            assertEq(10000, srv.getListenerInfo(q_def.id).max_connections, "standalone QUIC default -> 10000");
+
+            hash<auto> q_high = srv.addQuicListener(<HttpListenerOptionInfo>{
+                "service": 0,
+                "node": "127.0.0.1",
+                "cert": new SSLCertificate(CertPem),
+                "key": new SSLPrivateKey(KeyPem),
+                "max_connections": 20000,
+            });
+            assertEq(20000, srv.getListenerInfo(q_high.id).max_connections, "standalone QUIC raised -> 20000");
+
+            hash<auto> q_low = srv.addQuicListener(<HttpListenerOptionInfo>{
+                "service": 0,
+                "node": "127.0.0.1",
+                "cert": new SSLCertificate(CertPem),
+                "key": new SSLPrivateKey(KeyPem),
+                "max_connections": 2,
+            });
+            assertEq(2, srv.getListenerInfo(q_low.id).max_connections, "standalone QUIC lowered -> 2");
+        }
+
+        # Server-wide default max_connections = 2, with inheritance and per-listener overrides
+        {
+            HttpServer srv = makeServer(<HttpServerOptionInfo>{
+                "max_connections": 2,
+                "enable_h3": True,
+            });
+            on_exit srv.stop();
+
+            # Listener with NOTHING inherits server default (2), including paired QUIC
+            hash<auto> inherited = srv.addListener(<HttpListenerOptionInfo>{
+                "service": 0,
+                "node": "127.0.0.1",
+                "cert": new SSLCertificate(CertPem),
+                "key": new SSLPrivateKey(KeyPem),
+                "enable_h3": True,
+            });
+            assertEq(2, inherited.max_connections, "listener inherits server default 2");
+            *int qlid = findPairedQuicListenerId(srv, inherited.id);
+            assertTrue(exists qlid, "paired QUIC created for inherited listener");
+            assertEq(2, srv.getListenerInfo(qlid).max_connections, "paired QUIC inherits server default 2");
+
+            # Per-listener override to 3
+            hash<auto> higher = srv.addListener(<HttpListenerOptionInfo>{
+                "service": 0,
+                "node": "127.0.0.1",
+                "max_connections": 3,
+            });
+            assertEq(3, higher.max_connections, "listener overrides server default to 3");
+
+            # Per-listener override to 0 disables server cap (verify > 2 concurrent connections succeed)
+            hash<auto> unlimited = srv.addListener(<HttpListenerOptionInfo>{
+                "service": 0,
+                "node": "127.0.0.1",
+                "max_connections": 0,
+            });
+            assertEq(0, unlimited.max_connections, "listener override 0 disables server cap");
+            Socket u1 = openKeepAliveHttp1(unlimited.port, "/u1");
+            on_exit try { u1.close(); } catch () {}
+            Socket u2 = openKeepAliveHttp1(unlimited.port, "/u2");
+            on_exit try { u2.close(); } catch () {}
+            Socket u3 = openKeepAliveHttp1(unlimited.port, "/u3");
+            on_exit try { u3.close(); } catch () {}
+            waitForActiveCount(srv, unlimited.id, 3, "override max_connections=0 allows 3 concurrent connections");
+            u1.close();
+            u2.close();
+            u3.close();
+            waitForActiveCount(srv, unlimited.id, 0, "override max_connections=0 returns to 0");
+        }
+    }
+
+    private testHttp1LimitAndImmediateClose() {
+        HttpServer srv = makeServer(<HttpServerOptionInfo>{"enable_h3": False});
+        on_exit srv.stop();
+
+        hash<auto> linfo = srv.addListener(<HttpListenerOptionInfo>{
+            "service": 0,
+            "node": "127.0.0.1",
+            "max_connections": 2,
+        });
+        int port = linfo.port;
+        int lid = linfo.id;
+
+        Socket s1 = openKeepAliveHttp1(port, "/first");
+        on_exit try { s1.close(); } catch () {}
+        waitForActiveCount(srv, lid, 1, "after 1st H1 connection");
+
+        Socket s2 = openKeepAliveHttp1(port, "/second");
+        on_exit try { s2.close(); } catch () {}
+        waitForActiveCount(srv, lid, 2, "after 2nd H1 connection");
+
+        # 3rd connection over limit must be closed immediately with no HTTP 503
+        assertOverLimitTcpClosedImmediately(port, "H1 over-limit #1");
+        assertOverLimitTcpClosedImmediately(port, "H1 over-limit #2");
+        assertEq(2, srv.getListenerInfo(lid).active_connections, "active_connections stays at 2 after refusals");
+
+        # Closing s1 frees one slot; next connection succeeds
+        s1.close();
+        waitForActiveCount(srv, lid, 1, "after closing 1st H1 connection");
+
+        Socket s3 = openKeepAliveHttp1(port, "/third");
+        on_exit try { s3.close(); } catch () {}
+        waitForActiveCount(srv, lid, 2, "after 3rd H1 connection accepted");
+
+        # Close remaining connections -> count returns to 0
+        s2.close();
+        s3.close();
+        waitForActiveCount(srv, lid, 0, "after closing all H1 connections");
+    }
+
+    private testPersistentSessionAndStreamedResponses() {
+        HttpServer srv = makeServer(<HttpServerOptionInfo>{"enable_h3": False});
+        on_exit srv.stop();
+
+        srv.setHandler("sess", "/sess", NOTHING, new PersistentSessionHandler());
+        hash<auto> linfo = srv.addListener(<HttpListenerOptionInfo>{
+            "service": 0,
+            "node": "127.0.0.1",
+            "max_connections": 1,
+        });
+        int port = linfo.port;
+        int lid = linfo.id;
+
+        # 1. Persistent HTTP/1.1 session across 3 requests must retain its connection slot throughout
+        {
+            Socket ps();
+            ps.connectINET("127.0.0.1", port, HangGuard);
+            on_exit try { ps.close(); } catch () {}
+
+            # Request 1 enters persistent queue mode
+            ps.send(sprintf("GET /sess/start HTTP/1.1\r\nHost: 127.0.0.1:%d\r\nConnection: keep-alive\r\n\r\n", port));
+            hash<auto> h1 = ps.readHTTPHeader(HangGuard);
+            assertEq(200, h1.status_code);
+            string b1 = ps.recv(h1."content-length".toInt(), HangGuard);
+            assertRegex("True", b1, "1st persistent request entered persistent mode");
+            waitForActiveCount(srv, lid, 1, "after 1st persistent request");
+
+            # Request 2 is routed via routeRequestToPersistentQueue()
+            ps.send(sprintf("GET /sess/step2 HTTP/1.1\r\nHost: 127.0.0.1:%d\r\nConnection: keep-alive\r\n\r\n", port));
+            hash<auto> h2 = ps.readHTTPHeader(HangGuard);
+            assertEq(200, h2.status_code);
+            string b2 = ps.recv(h2."content-length".toInt(), HangGuard);
+            assertRegex("step2", b2, "2nd persistent request handled on persistent thread");
+            waitForActiveCount(srv, lid, 1, "slot preserved across 2nd persistent request");
+
+            # With max_connections == 1, a 2nd TCP connection must still be refused while persistent session is open
+            assertOverLimitTcpClosedImmediately(port, "over-limit during persistent session");
+            assertEq(1, srv.getListenerInfo(lid).active_connections, "persistent session still holds slot");
+
+            # Request 3 ends the persistent session with Connection: close
+            ps.send(sprintf("GET /sess/end HTTP/1.1\r\nHost: 127.0.0.1:%d\r\nConnection: close\r\n\r\n", port));
+            hash<auto> h3 = ps.readHTTPHeader(HangGuard);
+            assertEq(200, h3.status_code);
+            if (h3."content-length") {
+                ps.recv(h3."content-length".toInt(), HangGuard);
+            }
+            ps.close();
+        }
+        waitForActiveCount(srv, lid, 0, "after persistent session closed");
+
+        # 2. Streamed InputStream + lingering close returns slot cleanly
+        {
+            Socket ss();
+            ss.connectINET("127.0.0.1", port, HangGuard);
+            on_exit try { ss.close(); } catch () {}
+            ss.send(sprintf("GET /stream-is HTTP/1.1\r\nHost: 127.0.0.1:%d\r\nConnection: close\r\n\r\n", port));
+            hash<auto> hdr = ss.readHTTPHeader(HangGuard);
+            assertEq(200, hdr.status_code);
+            string body = ss.recv(hdr."content-length".toInt(), HangGuard);
+            assertEq("streamed-body", body);
+            ss.close();
+        }
+        waitForActiveCount(srv, lid, 0, "after InputStream response and lingering close");
+
+        # 3. Chunked send_callback + lingering close returns slot cleanly
+        {
+            Socket sc();
+            sc.connectINET("127.0.0.1", port, HangGuard);
+            on_exit try { sc.close(); } catch () {}
+            sc.send(sprintf("GET /stream-cb HTTP/1.1\r\nHost: 127.0.0.1:%d\r\nConnection: close\r\n\r\n", port));
+            hash<auto> hdr = sc.readHTTPHeader(HangGuard);
+            assertEq(200, hdr.status_code);
+            hash<auto> chunked = sc.readHTTPChunkedBody(HangGuard);
+            assertEq("part1-part2", chunked.body);
+            sc.close();
+        }
+        waitForActiveCount(srv, lid, 0, "after send_callback response and lingering close");
+    }
+
+    private testTlsHandshakeFailureAndHttp2Limit() {
+        HttpServer srv = makeServer(<HttpServerOptionInfo>{"enable_h3": False});
+        on_exit srv.stop();
+
+        hash<auto> linfo = srv.addListener(<HttpListenerOptionInfo>{
+            "service": 0,
+            "node": "127.0.0.1",
+            "cert": new SSLCertificate(CertPem),
+            "key": new SSLPrivateKey(KeyPem),
+            "enable_h3": False,
+            "max_connections": 2,
+        });
+        int port = linfo.port;
+        int lid = linfo.id;
+
+        # 1. Failed TLS handshake (plain garbage sent to TLS port) must release its slot
+        {
+            Socket bad();
+            bad.connectINET("127.0.0.1", port, HangGuard);
+            bad.send("NOT-A-TLS-CLIENT-HELLO\r\n");
+            try {
+                bad.recv(256, HangGuard);
+            } catch () {
+            }
+            bad.close();
+        }
+        waitForActiveCount(srv, lid, 0, "after failed TLS handshake");
+
+        # 2. Two HTTP/2 connections (multiple streams per connection = still 1 slot per connection)
+        string url = sprintf("https://127.0.0.1:%d", port);
+        HttpClientIo::HttpClientConnectionManager mgr1(<HttpClientIo::HttpClientConnectionManagerOptions>{
+            "protocol": "h2",
+            "ssl_verify_mode": SSL_VERIFY_NONE,
+        });
+        on_exit mgr1.closeAll();
+        HttpClientIo::HttpClientConnectionManager mgr2(<HttpClientIo::HttpClientConnectionManagerOptions>{
+            "protocol": "h2",
+            "ssl_verify_mode": SSL_VERIFY_NONE,
+        });
+        on_exit mgr2.closeAll();
+
+        hash<auto> r1a = mgr1.request(url, "GET", "/h2-1a");
+        hash<auto> r1b = mgr1.request(url, "GET", "/h2-1b");
+        assertEq(200, r1a.status_code);
+        assertEq(200, r1b.status_code);
+        waitForActiveCount(srv, lid, 1, "after 2 streams on 1st H2 connection");
+
+        hash<auto> r2a = mgr2.request(url, "GET", "/h2-2a");
+        hash<auto> r2b = mgr2.request(url, "GET", "/h2-2b");
+        assertEq(200, r2a.status_code);
+        assertEq(200, r2b.status_code);
+        waitForActiveCount(srv, lid, 2, "after 2nd H2 connection");
+
+        # 3rd TLS/H2 connection over limit is closed immediately
+        assertOverLimitTlsClosedImmediately(port, "H2/TLS over-limit");
+        assertEq(2, srv.getListenerInfo(lid).active_connections, "H2 active_connections stays 2 after refusal");
+
+        # Close both H2 clients -> count returns to 0
+        mgr1.closeAll();
+        mgr2.closeAll();
+        waitForActiveCount(srv, lid, 0, "after closing both H2 connections");
+    }
+
+    private testUnifiedTcpAndPairedHttp3Limit() {
+        HttpServer srv = makeServer(<HttpServerOptionInfo>{"enable_h3": True});
+        on_exit srv.stop();
+
+        hash<auto> linfo = srv.addListener(<HttpListenerOptionInfo>{
+            "service": 0,
+            "node": "127.0.0.1",
+            "cert": new SSLCertificate(CertPem),
+            "key": new SSLPrivateKey(KeyPem),
+            "enable_h3": True,
+            "max_connections": 2,
+        });
+        int tcp_lid = linfo.id;
+        int port = linfo.port;
+        *int quic_lid = findPairedQuicListenerId(srv, tcp_lid);
+        assertTrue(exists quic_lid, "paired QUIC listener exists");
+        int quic_port = srv.getListenerInfo(quic_lid).port;
+
+        assertEq(2, srv.getListenerInfo(tcp_lid).max_connections);
+        assertEq(2, srv.getListenerInfo(quic_lid).max_connections);
+
+        AsyncSocketIo::AsyncSocketIoController client_ctrl(False);
+        client_ctrl.start();
+        on_exit client_ctrl.stop();
+
+        # 1. Open 1 HTTPS/TCP connection -> BOTH TCP and paired QUIC report active_connections == 1
+        Socket tcp1 = openKeepAliveHttps1(port, "/tcp1");
+        on_exit try { tcp1.close(); } catch () {}
+        waitForActiveCount(srv, tcp_lid, 1, "TCP listener sees 1st TCP connection");
+        waitForActiveCount(srv, quic_lid, 1, "paired QUIC listener shares 1st TCP connection count");
+
+        # 2. Open 1 QUIC/HTTP/3 session -> BOTH report active_connections == 2
+        hash<auto> q1 = startQuicClient(client_ctrl, quic_port, "q1");
+        on_exit closeQuicClient(client_ctrl, q1);
+        assertTrue(waitQuicClientReady(q1), "1st QUIC client handshake succeeded");
+        hash<auto> q1_resp = quicGet(client_ctrl, q1, "/h3-1");
+        assertEq(200, q1_resp.status_code, "1st QUIC client GET /h3-1 returned 200");
+        waitForActiveCount(srv, tcp_lid, 2, "TCP listener sees combined TCP+QUIC == 2");
+        waitForActiveCount(srv, quic_lid, 2, "QUIC listener sees combined TCP+QUIC == 2");
+
+        # 3. At 2/2 combined cap:
+        #    (a) another TCP connection is closed immediately
+        assertOverLimitTlsClosedImmediately(port, "shared TCP+QUIC over-limit TCP");
+        #    (b) another QUIC connection is refused when its handshake is complete
+        assertRegex("CONNECTION_REFUSED", getHttp3Error(quic_port), "over-limit QUIC client is refused");
+        assertEq(2, srv.getListenerInfo(tcp_lid).active_connections, "combined count still 2 after refusals");
+        assertEq(2, srv.getListenerInfo(quic_lid).active_connections, "QUIC combined count still 2 after refusals");
+
+        # 4. Close TCP connection -> combined count drops to 1 -> 2nd QUIC client succeeds!
+        tcp1.close();
+        waitForActiveCount(srv, tcp_lid, 1, "after closing TCP connection");
+        waitForActiveCount(srv, quic_lid, 1, "QUIC count drops to 1 after TCP close");
+
+        hash<auto> q2 = startQuicClient(client_ctrl, quic_port, "q2");
+        on_exit closeQuicClient(client_ctrl, q2);
+        assertTrue(waitQuicClientReady(q2), "2nd QUIC client handshake succeeded after TCP closed");
+        hash<auto> q2_resp = quicGet(client_ctrl, q2, "/h3-2");
+        assertEq(200, q2_resp.status_code, "2nd QUIC client GET /h3-2 returned 200");
+        waitForActiveCount(srv, tcp_lid, 2, "TCP sees 2 active QUIC sessions");
+        waitForActiveCount(srv, quic_lid, 2, "QUIC sees 2 active QUIC sessions");
+
+        # 5. Close both QUIC clients -> combined count returns to 0
+        closeQuicClient(client_ctrl, q1);
+        closeQuicClient(client_ctrl, q2);
+        waitForActiveCount(srv, tcp_lid, 0, "TCP count returns to 0 after QUIC close");
+        waitForActiveCount(srv, quic_lid, 0, "QUIC count returns to 0 after QUIC close");
+    }
+
+    #! Returns the result of a poll operation on a UDP socket
+    private static *hash<auto> runDatagramOp(AbstractPollOperation op) {
+        while (!op.goalReached()) {
+            if (*hash<SocketPollInfo> pi = op.continuePoll()) {
+                if (!Socket::poll((pi,), HangGuard)) {
+                    throw "DATAGRAM-TIMEOUT", "no datagram arrived";
+                }
+            }
+        }
+        return op.getOutput();
+    }
+
+    private static Socket makeUdpSocket() {
+        Socket sock();
+        sock.bindINET("127.0.0.1", "0", False, AF_INET, SOCK_DGRAM);
+        return sock;
+    }
+
+    private testUnfinishedHandshakes() {
+        HttpServer srv = makeServer(<HttpServerOptionInfo>{"enable_h3": True});
+        on_exit srv.stop();
+        hash<auto> linfo = srv.addListener(<HttpListenerOptionInfo>{
+            "service": 0,
+            "node": "127.0.0.1",
+            "cert": new SSLCertificate(CertPem),
+            "key": new SSLPrivateKey(KeyPem),
+            "enable_h3": True,
+            "max_connections": 1,
+        });
+        *int quic_lid = findPairedQuicListenerId(srv, linfo.id);
+        assertTrue(exists quic_lid, "paired QUIC listener exists");
+        int quic_port = srv.getListenerInfo(quic_lid).port;
+
+        AsyncSocketIo::AsyncSocketIoController client_ctrl(False);
+        client_ctrl.start();
+        on_exit client_ctrl.stop();
+
+        # the first packet of each client goes to a socket of the test, which sends it to the server from another one:
+        # the server begins the handshake, and nobody answers it
+        list<Socket> silent = ();
+        on_exit map $1.close(), silent;
+        for (int i = 1; i <= 2; ++i) {
+            Socket catcher = makeUdpSocket();
+            on_exit catcher.close();
+            hash<auto> client = startQuicClient(client_ctrl, catcher.getSocketInfo().port, "silent-" + i);
+            on_exit closeQuicClient(client_ctrl, client);
+            *hash<auto> first = runDatagramOp(catcher.startPollRecvFrom());
+            Socket sock = makeUdpSocket();
+            silent += sock;
+            runDatagramOp(sock.startPollSendTo("127.0.0.1", quic_port, first.data));
+            assertGt(0, runDatagramOp(sock.startPollRecvFrom()).data.size(), "the server answers handshake " + i);
+        }
+        assertEq(0, srv.getListenerInfo(quic_lid).active_connections, "unfinished handshakes do not count");
+
+        # the only place is free for TCP, and then for QUIC
+        Socket tcp = openKeepAliveHttps1(linfo.port, "/tcp");
+        on_exit try { tcp.close(); } catch () {}
+        waitForActiveCount(srv, linfo.id, 1, "the TCP connection has the place");
+        tcp.close();
+        waitForActiveCount(srv, linfo.id, 0, "after closing the TCP connection");
+        hash<auto> q = startQuicClient(client_ctrl, quic_port, "complete");
+        on_exit closeQuicClient(client_ctrl, q);
+        assertTrue(waitQuicClientReady(q), "a QUIC client connects beside the unfinished handshakes");
+        assertEq(200, quicGet(client_ctrl, q, "/h3").status_code);
+        assertEq(1, srv.getListenerInfo(quic_lid).active_connections, "the complete connection counts");
+    }
+
+    private testClosedSessionWithHandler() {
+        if (!Option::HAVE_LIBRARY_DEBUGGING) {
+            testSkip("dbg_quic_max_server_sessions() requires a library-debug build");
+        }
+        HttpServer srv = makeServer();
+        on_exit srv.stop();
+        HeldHandler held();
+        srv.setHandler("held", "^held", NOTHING, held, NOTHING, True);
+        hash<auto> linfo = srv.addQuicListener(<HttpListenerOptionInfo>{
+            "service": 0,
+            "node": "127.0.0.1",
+            "cert": new SSLCertificate(CertPem),
+            "key": new SSLPrivateKey(KeyPem),
+            "max_connections": 3,
+        });
+
+        AsyncSocketIo::AsyncSocketIoController client_ctrl(False);
+        client_ctrl.start();
+        on_exit client_ctrl.stop();
+
+        # one session at a time, below the limit of connections
+        call_function("dbg_quic_max_server_sessions", 1);
+        on_exit call_function("dbg_quic_max_server_sessions", 0);
+        # the closed sessions are removed in every pass, not only once in many of them
+        call_function("dbg_quic_cleanup_every_pass", True);
+        on_exit call_function("dbg_quic_cleanup_every_pass", False);
+        hash<auto> q1 = startQuicClient(client_ctrl, linfo.port, "held");
+        on_exit closeQuicClient(client_ctrl, q1);
+        assertTrue(waitQuicClientReady(q1), "the first client connects");
+        q1.sock.submitQuicRequest("GET", "/held");
+        client_ctrl.wakeSocket(q1.sock);
+        {
+            on_exit held.release.push(True);
+            held.started.get(HangGuard);
+            closeQuicClient(client_ctrl, q1);
+            waitForActiveCount(srv, linfo.id, 0, "the closed connection does not count");
+
+            # its session is still in memory for the handler: there is no room for another one
+            hash<auto> q2 = startQuicClient(client_ctrl, linfo.port, "no-session", 1500ms);
+            on_exit closeQuicClient(client_ctrl, q2);
+            hash<SocketPollResultInfo> res = q2.result_q.get(HangGuard);
+            assertRegex("TIMEOUT", sprintf("%s: %s", res.ex.err, res.ex.desc),
+                "no session beside that of the running handler");
+        }
+
+        # the packets of this client are repeated until the server has removed the first session
+        hash<auto> q3 = startQuicClient(client_ctrl, linfo.port, "after", HangGuard);
+        on_exit closeQuicClient(client_ctrl, q3);
+        assertTrue(waitQuicClientReady(q3), "a client connects when the handler has ended");
+        assertEq(200, quicGet(client_ctrl, q3, "/h3").status_code);
+    }
+
+    private testWebSocketAndSseSlotLifecycle() {
+        HttpServer srv = makeServer(<HttpServerOptionInfo>{"enable_h3": False});
+        on_exit srv.stop();
+
+        EchoWsHandler ws_handler();
+        srv.setHandler("ws", "^ws$", NOTHING, ws_handler, NOTHING, True);
+        ServerSentEventHandler::ServerSentEventHandler sse_handler();
+        srv.setHandler("sse", "^sse$", NOTHING, sse_handler, NOTHING, True);
+
+        hash<auto> linfo = srv.addListener(<HttpListenerOptionInfo>{
+            "service": 0,
+            "node": "127.0.0.1",
+            "max_connections": 2,
+        });
+        int port = linfo.port;
+        int lid = linfo.id;
+
+        # 1. Open an HTTP/1.1 WebSocket connection (externally_managed after upgrade)
+        Queue ws_msgs();
+        WebSocketClient wsc(sub (*data msg) {
+            if (exists msg) {
+                ws_msgs.push(msg);
+            }
+        }, {
+            "url": sprintf("ws://127.0.0.1:%d/ws", port),
+            "logger": makeSilentLogger(),
+        });
+        wsc.connect();
+        on_exit try { wsc.disconnect(); } catch () {}
+        wsc.send("hello");
+        assertEq("echo:hello", ws_msgs.get(HangGuard), "WebSocket echo succeeded");
+        waitForActiveCount(srv, lid, 1, "open WebSocket keeps 1 connection slot");
+
+        # 2. Open an HTTP/1.1 SSE connection
+        Socket sse_sock();
+        sse_sock.connectINET("127.0.0.1", port, HangGuard);
+        on_exit try { sse_sock.close(); } catch () {}
+        sse_sock.send(sprintf(
+            "GET /sse HTTP/1.1\r\nHost: 127.0.0.1:%d\r\nAccept: text/event-stream\r\n\r\n", port));
+        hash<auto> sse_hdr = sse_sock.readHTTPHeader(HangGuard);
+        assertEq(200, sse_hdr.status_code, "SSE endpoint returned 200");
+        waitForActiveCount(srv, lid, 2, "WebSocket + SSE hold 2 connection slots");
+
+        # 3. At 2/2 cap (1 WS + 1 SSE), 3rd TCP connection is refused immediately
+        assertOverLimitTcpClosedImmediately(port, "WS+SSE over-limit");
+        assertEq(2, srv.getListenerInfo(lid).active_connections, "count stays 2 while WS+SSE open");
+
+        # 4. Close WebSocket -> count drops to 1 -> regular request succeeds
+        wsc.disconnect();
+        waitForActiveCount(srv, lid, 1, "after closing WebSocket, SSE still holds 1 slot");
+
+        Socket s_ok = openKeepAliveHttp1(port, "/after-close");
+        s_ok.close();
+        waitForActiveCount(srv, lid, 1, "after closing /after-close, SSE still holds 1 slot");
+
+        # 5. Close SSE -> count drops to 0
+        sse_sock.close();
+        waitForActiveCount(srv, lid, 0, "after closing SSE, active_connections returns to 0");
+    }
+
+    private testListenerStopAndRestartResetsCount() {
+        HttpServer srv = makeServer(<HttpServerOptionInfo>{"enable_h3": False});
+        on_exit srv.stop();
+
+        hash<auto> l1 = srv.addListener(<HttpListenerOptionInfo>{
+            "service": 0,
+            "node": "127.0.0.1",
+            "max_connections": 2,
+        });
+        Socket s1 = openKeepAliveHttp1(l1.port, "/before-stop-1");
+        on_exit try { s1.close(); } catch () {}
+        Socket s2 = openKeepAliveHttp1(l1.port, "/before-stop-2");
+        on_exit try { s2.close(); } catch () {}
+        waitForActiveCount(srv, l1.id, 2, "before stopping listener");
+
+        # Add a second listener so stopListenerID(l1.id) does not stop the last listener
+        hash<auto> l2 = srv.addListener(<HttpListenerOptionInfo>{
+            "service": 0,
+            "node": "127.0.0.1",
+            "max_connections": 2,
+        });
+        srv.stopListenerID(l1.id);
+        s1.close();
+        s2.close();
+
+        # A freshly added listener starts at active_connections == 0 and accepts 2 connections cleanly
+        hash<auto> l3 = srv.addListener(<HttpListenerOptionInfo>{
+            "service": 0,
+            "node": "127.0.0.1",
+            "max_connections": 2,
+        });
+        assertEq(0, l3.active_connections, "restarted/new listener starts with active_connections == 0");
+        assertEq(2, l3.max_connections);
+        Socket r1 = openKeepAliveHttp1(l3.port, "/after-restart-1");
+        on_exit try { r1.close(); } catch () {}
+        Socket r2 = openKeepAliveHttp1(l3.port, "/after-restart-2");
+        on_exit try { r2.close(); } catch () {}
+        waitForActiveCount(srv, l3.id, 2, "new listener reaches 2 active connections");
+        r1.close();
+        r2.close();
+        waitForActiveCount(srv, l3.id, 0, "new listener returns to 0");
+        assertEq(0, srv.getListenerInfo(l2.id).active_connections, "other listener unaffected");
+    }
+
+    private testRateLimitedRefusalWarning() {
+        WarningCaptureAppender appender();
+        HttpServer srv = makeServer(<HttpServerOptionInfo>{"enable_h3": False}, appender);
+        on_exit srv.stop();
+
+        hash<auto> linfo = srv.addListener(<HttpListenerOptionInfo>{
+            "service": 0,
+            "node": "127.0.0.1",
+            "max_connections": 2,
+        });
+        int port = linfo.port;
+        int lid = linfo.id;
+
+        Socket s1 = openKeepAliveHttp1(port, "/warn-1");
+        on_exit try { s1.close(); } catch () {}
+        Socket s2 = openKeepAliveHttp1(port, "/warn-2");
+        on_exit try { s2.close(); } catch () {}
+        waitForActiveCount(srv, lid, 2, "holding 2 slots for warning test");
+
+        # Trigger 4 refusals in quick succession within the 60-second suppression window
+        for (int i = 0; i < 4; ++i) {
+            assertOverLimitTcpClosedImmediately(port, sprintf("warn refusal #%d", i + 1));
+        }
+
+        # Close one slot and complete a normal request so the async I/O and callback threads have drained all
+        # prior refusal events before checking the exact warning count
+        s1.close();
+        waitForActiveCount(srv, lid, 1, "after closing 1st slot in warning test");
+        Socket probe = openKeepAliveHttp1(port, "/warn-probe");
+        probe.close();
+        s2.close();
+        waitForActiveCount(srv, lid, 0, "after closing warning test connections");
+
+        list<string> limit_warns = select appender.getWarnings(), $1 =~ /Connection limit reached on listener/;
+        assertEq(1, limit_warns.size(),
+            sprintf("expected exactly 1 rate-limited WARN within 60s window, got %d: %y",
+                limit_warns.size(), limit_warns));
+        assertRegex("2/2 active connections", limit_warns[0], "warning includes active/max counts");
+    }
+
+    private testInternalClassNotProgramCreatable() {
+        assertThrows("INTERNAL-ONLY", sub () {
+            HttpConnectionLimit::create(2);
+        });
+    }
+}

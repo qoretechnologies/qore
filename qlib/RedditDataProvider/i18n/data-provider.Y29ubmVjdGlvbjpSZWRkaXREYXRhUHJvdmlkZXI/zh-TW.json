@@ -1,0 +1,33 @@
+{
+  "schema_version": 1,
+  "locales": {
+    "zh-TW": {
+      "messages": {
+        "connection.UmVkZGl0RGF0YVByb3ZpZGVy.scheme.UmVkZGl0UmVzdENvbm5lY3Rpb24.display_name": {
+          "source": "Reddit",
+          "message": "Reddit"
+        },
+        "connection.UmVkZGl0RGF0YVByb3ZpZGVy.scheme.UmVkZGl0UmVzdENvbm5lY3Rpb24.short_desc": {
+          "source": "Connect to the Reddit Data API",
+          "message": "連線到 Reddit Data API"
+        },
+        "connection.UmVkZGl0RGF0YVByb3ZpZGVy.scheme.UmVkZGl0UmVzdENvbm5lY3Rpb24.desc": {
+          "source": "Authorize a registered Reddit web application with its client ID and secret. Register the exact callback URL and select only the scopes required by your actions.",
+          "message": "使用已註冊的 Reddit 網頁應用程式用戶端 ID 與密鑰進行授權。請註冊完全一致的回呼 URL，並僅勾選動作所需的權限範圍。"
+        },
+        "connection.UmVkZGl0RGF0YVByb3ZpZGVy.scheme.UmVkZGl0UmVzdENvbm5lY3Rpb24.option.dXNlcl9hZ2VudA.display_name": {
+          "source": "User agent",
+          "message": "使用者代理程式 (User-Agent)"
+        },
+        "connection.UmVkZGl0RGF0YVByb3ZpZGVy.scheme.UmVkZGl0UmVzdENvbm5lY3Rpb24.option.dXNlcl9hZ2VudA.short_desc": {
+          "source": "Identifies the caller to Reddit",
+          "message": "向 Reddit 識別呼叫端身分"
+        },
+        "connection.UmVkZGl0RGF0YVByb3ZpZGVy.scheme.UmVkZGl0UmVzdENvbm5lY3Rpb24.option.dXNlcl9hZ2VudA.desc": {
+          "source": "Set a descriptive User-Agent identifying your application and version.",
+          "message": "設定清楚的 User-Agent，用來識別您的應用程式名稱與版本。"
+        }
+      }
+    }
+  }
+}

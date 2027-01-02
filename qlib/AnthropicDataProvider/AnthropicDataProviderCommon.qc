@@ -405,8 +405,16 @@ public class AnthropicDataProviderCommon inherits DataProvider::AbstractDataProv
         return False;
     }
 
+    #! Keep a resource ID inside one URL path segment
+    private static string resourceId(string id) {
+        if (!trim(id) || id == "." || id == ".." || id =~ /[\s\/\\?#%]/) {
+            throw "INVALID-REQUEST", "Expected a single nonempty Anthropic resource ID";
+        }
+        return encode_url(id, True);
+    }
+
     #! Uploads a skill via multipart/form-data with a generated SKILL.md file
-    /** @param method the HTTP method (POST for create, PUT for update)
+    /** @param method the HTTP method (POST for both a skill and a new version)
         @param path the API path (e.g. "skills" or "skills/{id}")
         @param skill_md the SKILL.md file content
         @param display_title the display title for the skill
@@ -417,7 +425,7 @@ public class AnthropicDataProviderCommon inherits DataProvider::AbstractDataProv
         @throw PART-ERROR the skill name contains a NUL, CR or LF character
     */
     private hash<auto> doMultipartSkillUpload(string method, string path, string skill_md,
-            string display_title, string skill_name) {
+            *string display_title, string skill_name) {
         # secret URL path segments of the client are masked in every exception that leaves this method, which sends
         # its request through the connection manager rather than through the request methods of the client
         # (qore#8799)
@@ -438,8 +446,10 @@ public class AnthropicDataProviderCommon inherits DataProvider::AbstractDataProv
         # SKILL.md file — filename must include skill name as directory prefix
         string filename = skill_name + "/SKILL.md";
         Mime::MultiPartFormDataMessage mpmsg();
-        # display_title form field
-        mpmsg.addPart(display_title, "display_title");
+        # A skill version accepts only files.
+        if (exists display_title) {
+            mpmsg.addPart(display_title, "display_title");
+        }
         mpmsg.addPart(skill_md, "files[]", filename, "text/markdown");
         hash<MessageInfo> mh = mpmsg.getMsgAndHeaders();
         binary msg = mh.body;
@@ -468,7 +478,9 @@ public class AnthropicDataProviderCommon inherits DataProvider::AbstractDataProv
                 # shared with other clients
                 hash<auto> raw = rest.getConnectionManager().request(rest.getUrl(),
                     method, full_path, hdr, msg, NOTHING, True,
-                    <HttpClientIo::HttpClientRequestOptions>{"sensitive_headers": rest.getSensitiveHeaders()});
+                    rest.limitRequestOptions(<HttpClientIo::HttpClientRequestOptions>{
+                        "sensitive_headers": rest.getSensitiveHeaders(),
+                    }));
                 # parse response
                 int status = raw.status_code;
                 if (status >= 400) {

@@ -73,6 +73,16 @@ extern QoreClass* QC_ABSTRACTHTTPPOLLCONNECTION;
     and destructor run (not the parent's).  The child's @c setPrivate tags
     the priv with both the child's and parent's CID.
 
+    @par Example:
+    @code{.py}
+HttpClientConnectionBase conn();
+printf("state=%d active=%d max=%d ready=%y closed=%y\n",
+    conn.getConnectionState(), conn.getActiveStreamCount(),
+    conn.getMaxConcurrentStreams(), conn.isReady(), conn.isClosed());
+conn.close();
+printf("after close: state=%d closed=%y\n", conn.getConnectionState(), conn.isClosed());
+    @endcode
+
     @since %Qore 3.0
 */
 qclass HttpClientConnectionBase [
@@ -120,6 +130,19 @@ int HttpClientConnectionBase::getMaxConcurrentStreams() [flags=RET_VALUE_ONLY] {
 /** The code that takes a reservation owns it and releases it exactly once with releaseStreamReservation(): after the
     submit of its request returns, whether the submit succeeded or failed, or when it abandons the request without
     submitting it; no submit releases a reservation (qore#7309)
+
+    @par Example:
+    @code{.py}
+HttpClientConnectionBase conn();
+bool reserved = conn.tryReserveStream();
+if (reserved) {
+    on_exit {
+        conn.releaseStreamReservation();
+    }
+    printf("pending=%d\n", conn.getPendingStreamCount());
+}
+printf("after release: pending=%d\n", conn.getPendingStreamCount());
+    @endcode
 
     @return True if a slot was reserved, False if at capacity
 */
@@ -289,7 +312,8 @@ nothing HttpClientConnectionBase::checkSandboxUse() {
         return QoreValue();
     }
     if (qore_http_client_connection_base_ops(priv).checkSandboxUse(*sm, xsink) > 0) {
-        xsink->raiseException("NETWORK-ACCESS-DENIED", "the network sandbox of the calling code cannot decide on "
+        qore_raise_access_refusal(xsink, QoreAccessKind::Network,
+            "the network sandbox of the calling code cannot decide on "
             "this connection: it was opened for code under another sandbox and is still being made, or it leads to "
             "a destination that was not resolved");
     }

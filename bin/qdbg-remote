@@ -4,15 +4,14 @@
 %modern
 
 %requires qore >= 2.0
-%requires WebSocketClient >= 2.6
+%requires DebugUtil >= 0.5
 %requires yaml >= 0.5
 %requires json
 %requires DebugCmdLine
-%requires DebugUtil >= 0.3
 %requires DebugLinenoiseCmdLine
 %requires CommandLineValues
-%requires ConnectionProvider
 %requires Logger
+%requires Util
 
 %allow-debugger
 %no-debugging
@@ -24,7 +23,7 @@ class DebugCommandLineRemote inherits DebugLinenoiseCommandLine {
     public {
         ResponseSync sync();
         int pendingUid;
-        WebSocketClient wsc;
+        DebugTransport wsc;
         #! how long to wait for an answer of the debug server; @ref nothing: until it arrives or the connection ends
         *timeout wscTimeout;
         bool connecting;
@@ -54,7 +53,7 @@ class DebugCommandLineRemote inherits DebugLinenoiseCommandLine {
         url = opts.url;
         displayUrl = get_display_url(url);
         headers = opts.headers;
-        wsc = new WebSocketClient(\wscEvent(), opts - ("header", "headers", "token_file"));
+        wsc = DebugTransport::create(\wscEvent(), opts - ("header", "headers", "token_file"));
     }
 
     public *hash<auto> doCommandImpl(hash<auto> data) {
@@ -223,10 +222,10 @@ class DebugWrapper {
             try {
                 # check if it's in "connection_name/path" format
                 if (l) {
-                    opt.url = get_connection_url(l[0]);
+                    opt.url = resolve_debug_connection(l[0]);
                     path_suffix = l[1];
                 } else if (opt.url =~ /^[A-Za-z_\-0-9]+$/) {
-                    opt.url = get_connection_url(opt.url);
+                    opt.url = resolve_debug_connection(opt.url);
                 }
             } catch (hash<ExceptionInfo> ex) {
                 if (ex.err != "CONNECTION-ERROR") {
@@ -291,7 +290,12 @@ class DebugWrapper {
             logger.setLevel("WARN");
         }
         logger.info("url: %s verbose: %s", get_display_url(opt.url), logger.getLevel().getStr());
-        dcl = new DebugCommandLineRemote(opt + {"logger": logger});
+        try {
+            dcl = new DebugCommandLineRemote(opt + {"logger": logger});
+        } catch (hash<ExceptionInfo> ex) {
+            stderr.printf("%s: %s\n", ex.err, get_display_text(ex.desc));
+            exit(-1);
+        }
         # SIGINT and SIGTERM end qdbg-remote; the programs of the debug server continue
         code sig_handler = sub (int sig) {
             # qdbg-remote is not already ending
@@ -435,7 +439,7 @@ class DebugWrapper {
             "Examples:\n"
             "  %s localhost:8001\n"
             "  %s -k token.txt myhost:8001\n"
-            "  %s qorus/qjob-test_v1.0-1\n"
+            "  %s myserver/my-program\n"
             "\n"
             ,
             get_script_name(),

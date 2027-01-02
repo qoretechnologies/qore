@@ -1,0 +1,33 @@
+{
+  "schema_version": 1,
+  "locales": {
+    "uk": {
+      "messages": {
+        "connection.UmVkZGl0RGF0YVByb3ZpZGVy.scheme.UmVkZGl0UmVzdENvbm5lY3Rpb24.display_name": {
+          "source": "Reddit",
+          "message": "Reddit"
+        },
+        "connection.UmVkZGl0RGF0YVByb3ZpZGVy.scheme.UmVkZGl0UmVzdENvbm5lY3Rpb24.short_desc": {
+          "source": "Connect to the Reddit Data API",
+          "message": "Підключитися до Reddit Data API"
+        },
+        "connection.UmVkZGl0RGF0YVByb3ZpZGVy.scheme.UmVkZGl0UmVzdENvbm5lY3Rpb24.desc": {
+          "source": "Authorize a registered Reddit web application with its client ID and secret. Register the exact callback URL and select only the scopes required by your actions.",
+          "message": "Авторизуйте зареєстрований вебзастосунок Reddit за допомогою ідентифікатора клієнта та його секрету. Зареєструйте точну URL-адресу зворотного виклику й виберіть лише області доступу, потрібні для ваших дій."
+        },
+        "connection.UmVkZGl0RGF0YVByb3ZpZGVy.scheme.UmVkZGl0UmVzdENvbm5lY3Rpb24.option.dXNlcl9hZ2VudA.display_name": {
+          "source": "User agent",
+          "message": "Агент користувача"
+        },
+        "connection.UmVkZGl0RGF0YVByb3ZpZGVy.scheme.UmVkZGl0UmVzdENvbm5lY3Rpb24.option.dXNlcl9hZ2VudA.short_desc": {
+          "source": "Identifies the caller to Reddit",
+          "message": "Дає змогу Reddit ідентифікувати відправника запиту"
+        },
+        "connection.UmVkZGl0RGF0YVByb3ZpZGVy.scheme.UmVkZGl0UmVzdENvbm5lY3Rpb24.option.dXNlcl9hZ2VudA.desc": {
+          "source": "Set a descriptive User-Agent identifying your application and version.",
+          "message": "Укажіть описовий заголовок User-Agent, що ідентифікує застосунок і його версію."
+        }
+      }
+    }
+  }
+}

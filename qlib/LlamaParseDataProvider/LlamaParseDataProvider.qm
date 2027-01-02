@@ -27,7 +27,7 @@
 
 %requires(reexport) DataProvider >= 3.68
 %requires(reexport) LlamaParseRestClient
-%requires(reexport) RestSchemaActions
+%requires(reexport) RestSchemaActions >= 1.21
 %requires OpenApi3 >= 1.17
 %requires RestClientIo
 %requires Mime
@@ -35,7 +35,7 @@
 module LlamaParseDataProvider {
     # the module registers process-wide functionality (data provider factories, types, apps or callbacks)
     domains = "PROCESS_CONTROL";
-    version = "1.5";
+    version = "1.6";
     desc = "user module providing a data provider API for LlamaParse extraction";
     author = "David Nichols <david@qore.org>";
     url = "http://qore.org";
@@ -249,6 +249,9 @@ string markdown = (map $1.markdown, result.markdown.pages).join("\n\n");
     (lazy-loaded via the @c "llama-parse" chunker strategy).
 
     @section LlamaParseDataProviderRelnotes Release Notes
+
+    @subsection LlamaParseDataProviderv1_6 LlamaParseDataProvider v1.6
+    - options and response types of actions are built when they are first used
 
     @subsection LlamaParseDataProviderv1_5 LlamaParseDataProvider v1.5
     - declared mutual \c exclusive_with between \c file_data and \c file_path on

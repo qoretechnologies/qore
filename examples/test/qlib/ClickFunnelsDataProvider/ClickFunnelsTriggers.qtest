@@ -98,6 +98,11 @@ class ListHandler inherits AbstractHttpRequestHandler {
         hash<auto> invoices = {};
         #! the IDs of the orders whose invoices were requested
         list<string> invoice_requests = ();
+        # A page cursor belongs to the current ordering. Rebuild it on every fixture change.
+        *list<int> ordered_ids;
+        string order_path;
+        bool by_update;
+        bool descending;
         Mutex m();
     }
 
@@ -109,6 +114,7 @@ class ListHandler inherits AbstractHttpRequestHandler {
     */
     setRecords(int size, hash<string, date> created, *hash<string, date> updated, *list<int> changes) {
         AutoLock al(m);
+        remove ordered_ids;
         self.size = size;
         self.created = created;
         self.updated = updated ?? {};
@@ -123,6 +129,7 @@ class ListHandler inherits AbstractHttpRequestHandler {
     */
     setOrders(hash<auto> orders, *hash<auto> invoices) {
         AutoLock al(m);
+        remove ordered_ids;
         map self.orders{$1.key} = (self.orders{$1.key} ?? {}) + $1.value, orders.pairIterator();
         map self.invoices{$1.key} = $1.value, invoices.pairIterator();
     }
@@ -177,39 +184,45 @@ class ListHandler inherits AbstractHttpRequestHandler {
 
         AutoLock al(m);
         requests += {"path": path, "params": params};
-        list<int> ids = map $1, xrange(1, size + 1);
-        hash<string, date> changed = updated;
-        if (path =~ /orders$/) {
-            map changed{$1.key} = date($1.value.updated_at), orders.pairIterator(), $1.value.updated_at;
-        }
-        # records that were changed at the same time keep the order of their IDs
-        if (params.sort_property == "updated_at") {
-            ids = sort(ids, int sub (int l, int r) {
-                return ((changed{l} ?? Past) <=> (changed{r} ?? Past)) ?: (l <=> r);
-            });
-        }
-        list<hash<auto>> all = map getRecord(path, $1), ids;
-        if (params.sort_order == "desc") {
-            all = reverse(all);
+        bool sort_updated = params.sort_property == "updated_at";
+        bool desc = params.sort_order == "desc";
+        if (!exists ordered_ids || order_path != path || by_update != sort_updated || descending != desc) {
+            order_path = path;
+            by_update = sort_updated;
+            descending = desc;
+            list<int> ids = map $1, xrange(1, size + 1);
+            hash<string, date> changed = updated;
+            if (path =~ /orders$/) {
+                map changed{$1.key} = date($1.value.updated_at), orders.pairIterator(), $1.value.updated_at;
+            }
+            # records that were changed at the same time keep the order of their IDs
+            if (by_update) {
+                ids = sort(ids, int sub (int l, int r) {
+                    return ((changed{l} ?? Past) <=> (changed{r} ?? Past)) ?: (l <=> r);
+                });
+            }
+            ordered_ids = desc ? reverse(ids) : ids;
         }
         int start = 0;
         if (exists params.after) {
-            while (start < all.size() && all[start].id != params.after.toInt()) {
+            int after = params.after.toInt();
+            while (start < ordered_ids.size() && ordered_ids[start] != after) {
                 ++start;
             }
             ++start;
         }
         int page_size = min(params.per_page.toInt() ?: 20, 100);
-        list<auto> page = all[start..start + page_size - 1];
+        list<auto> page = (map getRecord(path, $1), ordered_ids[start..start + page_size - 1]) ?? ();
         hash<HttpResponseInfo> rv = <HttpResponseInfo>{
             "code": 200,
             "hdr": {"Content-Type": MimeTypeJson},
             "body": make_json(page),
         };
-        if (all.size() > start + page_size) {
+        if (ordered_ids.size() > start + page_size) {
             rv.hdr."Pagination-Next" = page.last().id.toString();
         }
         foreach int id in (changes) {
+            remove ordered_ids;
             updated{id} = Future + 1D + seconds($#);
         }
         changes = ();

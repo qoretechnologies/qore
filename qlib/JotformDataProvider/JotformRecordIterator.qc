@@ -92,7 +92,7 @@ public class JotformRecordIterator inherits DataProvider::AbstractDataProviderRe
     #! Returns the current record value
     /** @return the current record as a hash
 
-        @throw INVALID-ITERATOR the iterator is not valid
+        @throw ITERATOR-ERROR the iterator is not valid
     */
     hash<auto> getValue() {
         return i.getValue();
@@ -103,7 +103,7 @@ public class JotformRecordIterator inherits DataProvider::AbstractDataProviderRe
 
         @return the field value
 
-        @throw INVALID-ITERATOR the iterator is not valid
+        @throw ITERATOR-ERROR the iterator is not valid
     */
     auto memberGate(string key) {
         return getValue(){key};
@@ -165,15 +165,20 @@ public class JotformRecordIterator inherits DataProvider::AbstractDataProviderRe
         }
         hash<auto> response = rest.restGet(url);
 
-        # JotForm returns content in the response body
-        if (!response.body || !response.body.content) {
+        if (!response.body) {
             hasMore = False;
             return False;
         }
 
-        # Check for API errors
+        # Check for API errors before checking content, as error responses often have empty content
         if (response.body.responseCode.val() && response.body.responseCode != 200) {
             throw "JOTFORM-API-ERROR", response.body.message ?? "Unknown error", response.body;
+        }
+
+        # JotForm returns content in the response body
+        if (!response.body.content) {
+            hasMore = False;
+            return False;
         }
 
         list<auto> records = response.body.content;

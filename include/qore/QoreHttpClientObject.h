@@ -125,6 +125,7 @@ public:
           - ssl: giving a boolean true or false value
         - max_redirects: sets the max_redirects option
         - max_response_body_size: sets the maximum size of a response body received into memory
+        - max_response_body_size_limit: sets the highest value that max_response_body_size can have
         - default_port: sets the default port number
         - proxy: sets the proxy URL
         - url: sets the default connection URL
@@ -607,6 +608,21 @@ public:
     /** @since %Qore 3.0
     */
     DLLEXPORT int64 getMaxResponseBodySize() const;
+
+    //! lowers the highest value that the maximum response body size can have, and the current value to it
+    /** A higher limit than the current one changes nothing, so that a limit is never raised or removed.
+
+        @param limit the limit in bytes, which must be positive
+        @param xsink raises \c HTTP-CLIENT-OPTION-ERROR if @p limit is not positive
+
+        @since %Qore 3.0
+    */
+    DLLEXPORT void limitMaxResponseBodySize(int64 limit, ExceptionSink* xsink);
+
+    //! returns the highest value that the maximum response body size can have; 0 = any
+    /** @since %Qore 3.0
+    */
+    DLLEXPORT int64 getMaxResponseBodySizeLimit() const;
 
     //! opens a connection and returns a code giving the result
     /** @return -1 if an exception was thrown, 0 for OK

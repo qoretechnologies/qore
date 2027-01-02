@@ -33,6 +33,7 @@
 
 #include "qore/intern/WebSocketCloseRecord.h"
 #include "qore/Qore.h"
+#include "qore/intern/QoreSandboxMemory.h"
 #include "qore/intern/QoreObjectIntern.h"
 #include "qore/intern/QC_Http2PollOperationBase.h"
 #include "qore/intern/HttpStreamConsumeHook.h"
@@ -1617,6 +1618,14 @@ void Http2PollOperationPriv::clearStreamQueuesLocked(ReleasedRegistrations& rele
     The Qore wrapper (Http2PollOperation) adds stream queue management,
     completion context, and push promise support.
 
+    @par Example:
+    @code{.py}
+Socket sock();
+SocketPollOperation read_op = sock.startPollReadHttp2Request();
+Http2PollOperationBase op(sock, read_op, False);
+printf("goal=%s state=%s headers_only=%y\n", op.getGoal(), op.getH2State(), op.isHeadersOnly());
+    @endcode
+
     @since %Qore 3.0
 */
 qclass Http2PollOperationBase [
@@ -1751,7 +1760,7 @@ nothing Http2PollOperationBase::abort() {
     that is being dispatched.
 */
 *hash<auto> Http2PollOperationBase::getOutput() [flags=RET_VALUE_ONLY] {
-    return priv->getOutput();
+    return qore_sb_adopted(priv->getOutput());
 }
 
 //! Returns True if the connection is closed
@@ -1791,6 +1800,21 @@ bool Http2PollOperationBase::isStreamPeerClosed(int stream_id) [flags=RET_VALUE_
     already.
 
     Every watched stream must be released with @ref unwatchStream().
+
+    @par Example:
+    @code{.py}
+Socket sock();
+Http2PollOperationBase op(sock, sock.startPollReadHttp2Request(), True);
+int stream_id = 1;
+Queue q();
+op.registerStreamQueue(stream_id, q, NOTHING, True);
+op.watchStream(stream_id);
+on_exit {
+    op.unwatchStream(stream_id);
+}
+printf("body_received=%y peer_closed=%y\n", op.isStreamBodyReceived(stream_id),
+    op.isStreamPeerClosed(stream_id));
+    @endcode
 
     @param stream_id the HTTP/2 stream ID
 
@@ -1997,6 +2021,21 @@ bool Http2PollOperationBase::isHeadersOnly() [flags=RET_VALUE_ONLY] {
 /** Called from the handler thread when starting to send a response.
     Extracts the SocketPollOperationBase priv from the QoreObject and
     stores it as the current inner operation with SENDING state.
+
+    @par Example:
+    @code{.py}
+Socket sock();
+Http2PollOperationBase op(sock, sock.startPollReadHttp2Request(), False);
+if (op.goalReached()) {
+    *hash<auto> req = op.getOutput();
+    if (req) {
+        int stream_id = req.stream_id;
+        SocketPollOperation send_op = sock.startPollSendHttp2Response(stream_id, 200,
+            {"content-type": "text/plain"}, "ok");
+        op.injectSendOp(send_op);
+    }
+}
+    @endcode
 
     @param send_operation the poll operation from socket.startPollSendHttp2Response() or similar
 

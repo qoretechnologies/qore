@@ -49,6 +49,7 @@
 #include "qore/intern/PollStateCloseHook.h"
 #include "qore/intern/QoreSocketObjectPrivate.h"
 #include "qore/intern/qore_url_authority.h"
+#include "qore/intern/QoreSandboxMemory.h"
 
 // Forward declarations for QPP type references
 extern QoreClass* QC_ABSTRACTHTTPPOLLCONNECTION;
@@ -387,6 +388,10 @@ QoreHashNode* Http1ClientPollOperationPriv::continuePoll(ExceptionSink* xsink) {
 
             case H1State::READING: {
                 QoreHashNode* rv = handleReading(xsink);
+                // a paused read pass says nothing about the data of the socket: a requested pass is answered by the
+                // first one after the pause.  The reader can end the pause after handleReading() has returned without
+                // reading: the pass is then answered here if the socket has no data, and otherwise the request is kept
+                // for the next pass, which the end of the pause wakes
                 if (!recv_backpressure_io || !recv_backpressure_io->isPaused()) {
                     idle_check.finishReadPass(*sock_obj, rv);
                 }
@@ -2458,6 +2463,7 @@ QoreHashNode* Http1ClientPollOperationPriv::continueCurrentRecvOp(ExceptionSink*
         if (op_bytes > current_op_recv_accounted) {
             req_recv_bytes += (op_bytes - current_op_recv_accounted);
             current_op_recv_accounted = op_bytes;
+            noteRequestDataLocked();
         }
         assert(io_dispatching);
         io_dispatching = false;
@@ -2537,6 +2543,7 @@ QoreHashNode* Http1ClientPollOperationPriv::continueCurrentSendOp(SocketPollOper
         if (op_sent > current_send_op_accounted) {
             req_send_actual_bytes += (op_sent - current_send_op_accounted);
             current_send_op_accounted = op_sent;
+            noteRequestDataLocked();
         }
         assert(io_dispatching);
         io_dispatching = false;
@@ -5088,6 +5095,7 @@ int64_t Http1ClientPollOperationPriv::submitRequest(const char* method, const ch
         }
     }
 
+    std::shared_ptr<HttpClientProgress> new_http_progress = qore_async_action_http_progress(action);
     // the error that refuses the request, raised after stream_lock
     std::string refused_err;
     std::string refused_desc;
@@ -5134,6 +5142,7 @@ int64_t Http1ClientPollOperationPriv::submitRequest(const char* method, const ch
             completed_channel_action = nullptr;
             completed_sid = 0;
             stream_action = refused_action.release();  // takes ownership
+            http_progress = std::move(new_http_progress);
             ++active_stream_count;
             active_sid = (int)stream_id;
             active_method = method;
@@ -5281,7 +5290,7 @@ bool Http1ClientPollOperationPriv::cancelStream(int64_t stream_id, ExceptionSink
 
 void Http1ClientPollOperationPriv::installSseState(int64_t stream_id, Queue* queue,
         QoreEventNotifier* notifier, QoreObject* notifier_obj, QoreValue initial,
-        ExceptionSink* xsink, bool aws_event_stream) {
+        ExceptionSink* xsink, bool aws_event_stream, int64 max_event_size) {
     // the parser installed: server-sent events, or the AWS binary event stream (qore#7247)
     const char* kind = aws_event_stream ? "AWS event-stream" : "SSE";
     ChannelAction* ch_action = nullptr;
@@ -5314,7 +5323,7 @@ void Http1ClientPollOperationPriv::installSseState(int64_t stream_id, Queue* que
     }
 
     ch_action->installSseState(queue, notifier, notifier_obj, initial_holder.release(), xsink,
-        aws_event_stream);
+        aws_event_stream, max_event_size);
     ch_action->deref(xsink);
     if (completed_action) {
         ch_action->deref(xsink);
@@ -5369,6 +5378,16 @@ HttpClientIdleCheck::Result Http1ClientPollOperationPriv::checkStreamIdle(int64_
     @ref Qore::Http1ClientPollOperationBase::continuePoll() "continuePoll()" while
     @ref Qore::Http1ClientPollOperationBase::isReady() "isReady()" returns @ref False must read the error with
     @ref Qore::Http1ClientPollOperationBase::getError() "getError()"
+
+    @par Example:
+    @code{.py}
+Socket sock();
+HttpClientConnectionBase conn();
+Http1ClientPollOperationBase op(sock, "example.com:80", "example.com", 80, False, False, False, conn);
+op.setConnectTimeout(10000);
+op.setIdleTimeout(30000);
+printf("goal=%s state=%s ready=%y\n", op.getGoal(), op.getState(), op.isReady());
+    @endcode
 
     @since %Qore 3.0
 */
@@ -5631,7 +5650,7 @@ nothing Http1ClientPollOperationBase::setConnectTimeout(int connect_timeout_ms) 
 /** @return any output data from the inner operation
 */
 auto Http1ClientPollOperationBase::getOutput() [flags=RET_VALUE_ONLY] {
-    return priv->getOutput();
+    return qore_sb_adopted(priv->getOutput());
 }
 
 //! Returns True if the connection is closed
@@ -5696,7 +5715,18 @@ int Http1ClientPollOperationBase::getActiveStreamCount() [flags=RET_VALUE_ONLY] 
 }
 
 //! Submits an HTTP/1.1 request with Promise-based response delivery
-/** @param method HTTP method (GET, POST, etc.)
+/** @par Example:
+    @code{.py}
+Socket sock();
+HttpClientConnectionBase conn();
+Http1ClientPollOperationBase op(sock, "example.com:80", "example.com", 80, False, False, False, conn);
+Promise p();
+Future f = p.getFuture();
+int stream_id = op.submitRequest("GET", "/status", {"Accept": "application/json"}, NOTHING, p, 1);
+printf("stream_id=%d active=%d done=%y\n", stream_id, op.getActiveStreamCount(), f.isDone());
+    @endcode
+
+    @param method HTTP method (GET, POST, etc.)
     @param path request path
     @param headers optional request headers (pseudo-headers are skipped)
     @param body optional request body (string or binary)
@@ -5841,6 +5871,7 @@ int Http1ClientPollOperationBase::submitRequestWithNotifier(string method, strin
 
     @since %Qore 3.0
 
+    @throw CHANNEL-ERROR the channel object is invalid
     @throw HTTP1-ERROR the method or path contains a NUL, a NEL or another control character than horizontal tab in any encoding; or the method is not an HTTP token, or the path contains a space or a horizontal tab (since %Qore 3.0)
     @throw HTTP-HEADER-ERROR a header name or value contains a NUL, a NEL or another control character than horizontal tab in any encoding; the value is not shown in the exception, or a header name is not an HTTP token (only its length and the offset of its first byte that is not allowed are given), or the \c Host field is given more than once (in another case), as a list that does not have exactly one value other than NOTHING, or with a value that is empty or not text
 */
@@ -5918,6 +5949,19 @@ int Http1ClientPollOperationBase::submitRequestStreaming(string method, string p
     poll op writes the final \c "0\\r\\n" terminator (plus any trailers
     set via @ref setTrailers) and transitions to the response-receiving
     phase.
+
+    @par Example:
+    @code{.py}
+Socket sock();
+HttpClientConnectionBase conn();
+Http1ClientPollOperationBase op(sock, "example.com:80", "example.com", 80, False, False, False, conn);
+Channel ch();
+int stream_id = op.submitRequestStreaming("POST", "/upload", {"Content-Type": "text/plain"}, NOTHING, ch, 1,
+    False, True);
+op.pushSendData("chunk-1\n", -1, stream_id);
+op.setTrailers({"X-Digest": "sha256-example"}, stream_id);
+op.pushSendData(NOTHING, -1, stream_id);
+    @endcode
 
     Thread-safe — may be called from any thread.
 
@@ -5999,6 +6043,8 @@ nothing Http1ClientPollOperationBase::setTrailers(*hash<string, string> trailers
     @param queue Queue for parsed SSE event delivery
     @param max_streams maximum concurrent streams
     @param notifier optional EventNotifier signaled after queue updates
+    @param max_event_size the maximum size of an event in bytes; a larger event ends the stream with an
+        \c SSE-EVENT-TOO-LARGE error item; \c 0 or a negative value means 128 MiB (qore#10305)
 
     @return the stream ID assigned to this request
 
@@ -6009,7 +6055,7 @@ nothing Http1ClientPollOperationBase::setTrailers(*hash<string, string> trailers
 */
 int Http1ClientPollOperationBase::submitRequestSse(string method, string path,
         *hash<auto> headers, *data body, Queue[Queue] queue, int max_streams,
-        *EventNotifier[QoreEventNotifier] notifier) [flags=NAMED_ARGS] {
+        *EventNotifier[QoreEventNotifier] notifier, int max_event_size = 0) [flags=NAMED_ARGS] {
     // the method, path and header values are sent as C strings, which would be cut at a NUL character
     if (q_check_http_request(method, path, headers, "HTTP1-ERROR", "HTTP1-ERROR", "HTTP-HEADER-ERROR", xsink)) {
         return QoreValue();
@@ -6048,7 +6094,7 @@ int Http1ClientPollOperationBase::submitRequestSse(string method, string path,
 
     // Create SseAction - priv takes ownership; release from QPP holder
     Queue* queue_ptr = queue.release();
-    SseAction* action = new SseAction(queue_ptr, notifier_ptr, notifier_obj_ptr);
+    SseAction* action = new SseAction(queue_ptr, notifier_ptr, notifier_obj_ptr, max_event_size);
     queue_ptr->deref(xsink);  // SseAction refs the queue itself
     if (notifier_ptr) {
         notifier_ptr->deref(xsink);  // SseAction refs the notifier itself
@@ -6071,11 +6117,13 @@ bool Http1ClientPollOperationBase::cancelStream(int stream_id) [flags=NAMED_ARGS
     @param notifier optional EventNotifier signaled after queue updates
     @param initial_body optional body bytes already received before installing
         the SSE parser
+    @param max_event_size the maximum size of an event in bytes; a larger event ends the stream with an
+        \c SSE-EVENT-TOO-LARGE error item; \c 0 or a negative value means 128 MiB (qore#10305)
 
     @since %Qore 3.0
 */
 nothing Http1ClientPollOperationBase::installSseState(int stream_id, Queue[Queue] queue,
-        *EventNotifier[QoreEventNotifier] notifier, *data initial_body) [flags=NAMED_ARGS] {
+        *EventNotifier[QoreEventNotifier] notifier, *data initial_body, int max_event_size = 0) [flags=NAMED_ARGS] {
     QoreEventNotifier* notifier_ptr = nullptr;
     QoreObject* notifier_obj_ptr = nullptr;
     if (notifier) {
@@ -6097,7 +6145,7 @@ nothing Http1ClientPollOperationBase::installSseState(int stream_id, Queue[Queue
         initial = h.release();
     }
     priv->installSseState(stream_id, queue_ptr, notifier_ptr, notifier_obj_ptr,
-        initial, xsink);
+        initial, xsink, false, max_event_size);
     queue_ptr->deref(xsink);
     if (notifier_ptr) {
         notifier_ptr->deref(xsink);

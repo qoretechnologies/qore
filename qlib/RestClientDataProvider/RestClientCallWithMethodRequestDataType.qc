@@ -87,6 +87,15 @@ public class RestClientCallWithMethodRequestDataType inherits RestClientCallRequ
                     },
                 ),
             },
+            "send_once": {
+                "display_name": "Send only once",
+                "type": AbstractDataProviderTypeMap."*bool",
+                "short_desc": "Send the request at most once",
+                "desc": "If `true`, the request is sent to the server at most once: no redirect is followed, a refused "
+                    "login is not renewed, and nothing is sent again after an error. If the request may have reached "
+                    "the server and there is no complete response, the call fails with `REST-SEND-OUTCOME-UNKNOWN`. "
+                    "Cannot be used with `error_passthru` or `redirect_passthru`",
+            },
         };
     }
 

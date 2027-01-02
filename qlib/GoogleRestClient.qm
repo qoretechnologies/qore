@@ -79,8 +79,6 @@ module GoogleRestClient {
     @code{.py}
 #!/usr/bin/env qore
 
-%modern
-
 %requires GoogleRestClient
 %requires ConnectionProvider
 

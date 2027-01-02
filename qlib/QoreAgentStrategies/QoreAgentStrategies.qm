@@ -63,12 +63,11 @@ module QoreAgentStrategies {
 
     All strategies accept a @ref QoreAgentStrategies::AgentContext "AgentContext"
     hash and a tool dispatch callable, making them independent of any specific
-    runtime (Qorus, standalone, etc.).
+    runtime.
 
     @par Example: Planning strategy
     @code{.py}
 %requires QoreAgentStrategies
-%modern
 
 LlmBackend llm(<LlmBackendConfig>{"mode": "http", "url": "http://localhost:8080",
     "model": "gpt-4o"});

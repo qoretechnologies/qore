@@ -21,6 +21,8 @@ our FilesystemConnection c = new FilesystemConnection({
     "desc": "c",
     "url": "file://" + ENV.TEST_DIR + "/$TEST_NAME",
 });
+# the host permits the reference for the code that the connection is lent to
+c.allowEnvReferences();
 
 #! prints the class of the data provider or the error
 sub report(string caller, code get) {

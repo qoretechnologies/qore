@@ -69,6 +69,22 @@ DLLLOCAL QoreClass* initFutureClass(QoreNamespace& ns);
 DLLLOCAL QoreValue q_future_get_blocking(QoreObject* future_obj,
         int64 timeout_ms, ExceptionSink* xsink);
 
+class HttpClientConnectionBase;
+
+//! Gets the response of an HTTP request with a limit on the time in which none of its data is sent or received
+/** Unlike the timeout of q_future_get_blocking(), the limit does not bound the time of the whole response: it starts
+    again with all data of the request.  See HttpClientProgressWait.
+
+    @param future_obj the future of the request, which the caller holds a reference to
+    @param limit_ms the limit in milliseconds; none if it is not positive
+    @param conn the connection of the request, which the caller holds a reference to
+    @param xsink raises \c FUTURE-TIMEOUT when the limit has passed
+
+    @return the result of the future
+*/
+DLLLOCAL QoreValue q_future_get_http_response(QoreObject* future_obj, int64 limit_ms, HttpClientConnectionBase* conn,
+        ExceptionSink* xsink);
+
 //! Renames a @c FUTURE-TIMEOUT exception raised by q_future_get_blocking() to the caller's own error code
 /** A caller that blocks on a future to implement a timeout of its own must report the error code that its
     API documents, not the future's implementation-level code; otherwise code catching the documented error -

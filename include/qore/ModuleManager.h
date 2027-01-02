@@ -149,7 +149,9 @@
     qore_sandbox_member_ids() with its feature macro QORE_HAVE_SANDBOX_MEMBER_IDS, which gives a module a number for
     each sandbox that governs the calling code;
     qore_program_lost_sandbox() with its feature macro _QORE_HAS_PROGRAM_LOST_SANDBOX, which tells if a
-    Program lost its own sandbox manager or its creator's
+    Program lost its own sandbox manager or its creator's;
+    limitMaxResponseBodySize() and getMaxResponseBodySizeLimit() of QoreHttpClientObject and QoreFtpClient, which lower
+    the highest value that the maximum size of a response can have (#10305; no feature macro)
 */
 #define QORE_MODULE_API_MINOR 4
 

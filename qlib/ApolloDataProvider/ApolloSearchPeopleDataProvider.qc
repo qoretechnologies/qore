@@ -115,7 +115,11 @@ public class ApolloSearchPeopleDataProvider inherits ApolloDataProviderBase {
     }
 
     private auto doRequestImpl(auto req, *hash<auto> request_options) {
-        hash<auto> result = doPost("mixed_people/api_search", {} + req);
+        hash<auto!> params = {} + req;
+        if (exists params.organization_domains) {
+            params.q_organization_domains_list = remove params.organization_domains;
+        }
+        hash<auto> result = doPostQuery("mixed_people/api_search", params);
         return result.people ?? result;
     }
 

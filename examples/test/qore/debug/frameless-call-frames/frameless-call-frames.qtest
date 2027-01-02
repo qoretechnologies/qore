@@ -28,6 +28,7 @@ class FramelessCallFramesTest inherits QUnit::Test {
         *string qcc_bin = TestInterpreter::qcc_compiler();
         string prefix;
         string worker = get_script_dir() + "/frameless-call-frames.q";
+        string context_worker = get_script_dir() + "/frameless-call-contexts.qr";
 
         const FrameError = "AOT-FRAME-ERROR";
     }
@@ -38,6 +39,7 @@ class FramelessCallFramesTest inherits QUnit::Test {
             + " FRAMELESS_CALLS_CODE=" + quote(get_script_dir() + "/frameless-call-frames-code.q") + " ";
         addTestCase("the AST interpreter gives every call a frame", \astTest());
         addTestCase("execution modes", \modesTest());
+        addTestCase("contexts without a frame", \contextsTest());
         addTestCase("AOT", \aotTest());
         set_return_value(main());
     }
@@ -46,9 +48,9 @@ class FramelessCallFramesTest inherits QUnit::Test {
         return "'" + replace(value, "'", "'\"'\"'") + "'";
     }
 
-    private list<string> runMode(string mode, string env = "") {
+    private list<string> runMode(string mode, string env = "", *string script) {
         return ExecModeHarness::run(prefix + env + quote(qore_bin) + " -b --enable-debug --exec-mode=" + mode + " "
-            + quote(worker), ExecModeHarness::NativeCheck::None).split("\n");
+            + quote(script ?? worker), ExecModeHarness::NativeCheck::None).split("\n");
     }
 
     #! checks the lines of a mode against those of the AST interpreter; returns the number of refused lookups by title
@@ -77,8 +79,8 @@ class FramelessCallFramesTest inherits QUnit::Test {
 
     astTest() {
         list<string> ast = runMode("ast");
-        # three Programs, eleven cases, one line for reading and seven for setting
-        assertEq(3 * 11 * 8, ast.size());
+        # three Programs, fifteen cases, one line for reading and seven for setting
+        assertEq(3 * 15 * 8, ast.size());
         assertFalse(ast.join("\n") =~ /AOT-FRAME-ERROR/);
         foreach string title in (("script", "plain", "debugger")) {
             assertRegex("(?m)^" + title + " read plain: \\.,plain3,\\.,plain1,", ast.join("\n"));
@@ -87,7 +89,20 @@ class FramelessCallFramesTest inherits QUnit::Test {
             assertRegex("(?m)^" + title + " set 3 nested: set changed nested2$", ast.join("\n"));
             assertRegex("(?m)^" + title + " set 4 nested: set nested1 changed$", ast.join("\n"));
             assertRegex("(?m)^" + title + " set 2 nested: UNKNOWN-VARIABLE nested1 nested2$", ast.join("\n"));
+            assertRegex("(?m)^" + title + " read closureDefaultCall: \\.,\\.,\\.,callDefaultCall,", ast.join("\n"));
+            checkDefaults(title, title, ast);
         }
+    }
+
+    #! a frame of default values of a closure is counted, also where the code that calls the closure has no frame
+    private checkDefaults(string msg, string title, list<string> lines) {
+        string text = lines.join("\n");
+        assertRegex("(?m)^" + title + " read closureDefaultFrame: \\.,\\.,callDefault,", text, msg);
+        assertRegex("(?m)^" + title + " set 3 closureDefaultFrame: set changed closureDefaultFrame$", text, msg);
+        assertRegex("(?m)^" + title + " read closureNestedDefault: \\.,\\.,\\.,callNestedDefault,", text, msg);
+        assertRegex("(?m)^" + title + " set 4 closureNestedDefault: set changed closureNestedDefault$", text, msg);
+        assertRegex("(?m)^" + title + " read closureForeignDefault: \\.,\\.,callForeignDefault,", text, msg);
+        assertRegex("(?m)^" + title + " set 3 closureForeignDefault: set changed closureForeignDefault$", text, msg);
     }
 
     modesTest() {
@@ -105,9 +120,50 @@ class FramelessCallFramesTest inherits QUnit::Test {
                 assertEq((), (select lookups, $1 =~ /AOT-FRAME-ERROR/ && $1.split(" ")[0] == title),
                     i.key + ": " + title);
             }
+            foreach string title in (("script", "plain", "debugger")) {
+                checkDefaults(i.key + ": " + title, title, lookups);
+            }
             # the control of the test: there are calls without a frame in the other one
             if (i.key != "tiered") {
                 assertGt(10, refused.plain ?? 0, i.key);
+                # the call that a default value makes is before the frame of the default values
+                assertRegex("(?m)^plain read closureDefaultCall: \\.,\\.,\\.,callDefaultCall,AOT-FRAME-ERROR ",
+                    lookups.join("\n"), i.key);
+            }
+        }
+    }
+
+    #! a context of a Program without a frame of its own hides no call without a frame
+    contextsTest() {
+        list<string> ast = runMode("ast", "", context_worker);
+        # three cases, one line for reading and seven for setting
+        assertEq(3 * 8, ast.size());
+        string text = ast.join("\n");
+        assertFalse(text =~ /AOT-FRAME-ERROR/);
+        assertRegex("(?m)^contexts read reference: \\.,b_run,\\.,c_reference,a_start,", text);
+        assertRegex("(?m)^contexts read program: \\.,b_run,\\.,c_program,a_start,", text);
+        assertRegex("(?m)^contexts read default: \\.,q_outer,\\.,p_start,", text);
+        assertRegex("(?m)^contexts set 3 reference: set b_run changed a_start$", text);
+        assertRegex("(?m)^contexts set 1 default: set changed p_start$", text);
+
+        hash<string, string> modes = {
+            "ir": "QORE_IR_THRESHOLD=1 ",
+            "jit": "QORE_IR_THRESHOLD=1 QORE_JIT_THRESHOLD=1 QORE_JIT_SYNC_COMPILE=1 ",
+            "tiered": "QORE_IR_THRESHOLD=1 QORE_JIT_THRESHOLD=1 QORE_JIT_SYNC_COMPILE=1 ",
+        };
+        foreach hash<auto> i in (modes.pairIterator()) {
+            list<string> lookups = runMode(i.key, i.value, context_worker);
+            check(i.key, ast, lookups);
+            text = lookups.join("\n");
+            assertRegex("(?m)^contexts set 1 reference: set changed c_reference a_start$", text, i.key);
+            # the call without a frame is found: which function runs without one depends on the mode
+            if (i.key == "ir") {
+                assertRegex("(?m)^contexts read reference: \\.,b_run,AOT-FRAME-ERROR ", text, i.key);
+                assertRegex("(?m)^contexts read program: \\.,b_run,AOT-FRAME-ERROR ", text, i.key);
+                assertRegex("(?m)^contexts set 2 reference: AOT-FRAME-ERROR ", text, i.key);
+            } else {
+                assertRegex("(?m)^contexts read default: AOT-FRAME-ERROR ", text, i.key);
+                assertRegex("(?m)^contexts set 0 default: AOT-FRAME-ERROR ", text, i.key);
             }
         }
     }
@@ -123,5 +179,11 @@ class FramelessCallFramesTest inherits QUnit::Test {
         hash<string, int> refused = check("qcc", ast,
             ExecModeHarness::run_any(prefix + quote(exe) + " -b").split("\n"));
         assertGt(10, refused.script ?? 0);
+
+        # the Programs of this worker are parsed by the executable
+        exe = tmp.path + DirSep + "frameless-call-contexts";
+        ExecModeHarness::run_any(prefix + quote(qcc_bin) + " -o " + quote(exe) + " " + quote(context_worker));
+        check("qcc", runMode("ast", "", context_worker),
+            ExecModeHarness::run_any(prefix + quote(exe) + " -b").split("\n"));
     }
 }

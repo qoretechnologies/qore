@@ -155,7 +155,7 @@ public class ModelExecutableAdapter {
             return model.runBatch(inputs);
         }
 
-        list<auto> rv;
+        list<auto> rv = ();
         foreach hash<auto> input in (inputs) {
             push rv, model.predict(input);
         }

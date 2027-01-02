@@ -268,7 +268,8 @@ public class ServerSentEventConnection inherits ConnectionProvider::AbstractConn
         if (rtopts) {
             rtopts = {} + rtopts;
         }
-        hash<auto> opts = {"url": url} + rtopts{"logger", "reconnect", "yield", "start_thread"} + self.opts;
+        hash<auto> opts = {"url": url} + rtopts{"logger", "reconnect", "yield", "start_thread"}
+            + bindEnvReferences(self.opts);
         if (!opts.logger && logger) {
             opts.logger = logger;
         }
@@ -303,7 +304,7 @@ public class ServerSentEventConnection inherits ConnectionProvider::AbstractConn
             rtopts = {} + rtopts;
         }
         hash<auto> async_opts = {"url": url} + rtopts{"logger", "reconnect", "yield", "start_thread"}
-            + self.opts;
+            + bindEnvReferences(self.opts);
         if (!async_opts.logger && logger) {
             async_opts.logger = logger;
         }
@@ -339,6 +340,7 @@ public class ServerSentEventConnection inherits ConnectionProvider::AbstractConn
         AbstractConnection src = getLentDataProviderSource(constructor_options);
         # the provider's client is the connection's asynchronous client, with every option of the connection, also
         # its TLS client options, which a selection of its options dropped (qore#9124)
+        *EnvReferenceGrant env_grant = has_env_permission ? grantEnvReferences() : NOTHING;
         return new ServerSentEventClientDataProvider(cast<ServerSentEventConnection>(src).getAsyncImpl(False));
     }
 
@@ -392,8 +394,9 @@ public class ServerSentEventConnection inherits ConnectionProvider::AbstractConn
         # the ping is made from the connection's members, which restricted code that was lent the connection can
         # change: for such code, from a private copy with its creator's target (qore#7327)
         AbstractConnection src = getLentTargetSource();
+        *EnvReferenceGrant env_grant = has_env_permission ? grantEnvReferences() : NOTHING;
         # Build HTTP options from connection options
-        hash<auto> http_opts = {"url": src.url} + src.opts;
+        hash<auto> http_opts = {"url": src.url} + bindEnvReferences(src.opts);
         # Replace SSE scheme with HTTP scheme
         hash<UrlInfo> uh = parse_url(http_opts.url);
         if (uh.protocol) {
@@ -433,6 +436,11 @@ public class ServerSentEventConnection inherits ConnectionProvider::AbstractConn
     #! Returns the ConnectionSchemeInfo hash for this object
     private hash<ConnectionSchemeInfo> getConnectionSchemeInfoImpl() {
         return ConnectionScheme;
+    }
+
+    #! Returns @ref True "True": the clients replace the environment variable references in the file locations
+    private bool keepsEnvReferences() {
+        return True;
     }
 }
 

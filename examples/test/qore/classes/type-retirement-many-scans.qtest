@@ -1,0 +1,372 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+%modern
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+
+%no-child-restrictions
+
+%exec-class TypeRetirementManyScansTest
+
+#! Tests the scans of many retired declarations: full scans in a row alternate with a pause of scans that examine only
+#! the ones retired lately
+/** The leftovers are hashdecls of a deleted Program, each retired and kept by an empty list of its type; the lists are
+    released only by the main thread, when no other thread runs
+*/
+class TypeRetirementManyScansTest inherits QUnit::Test {
+    public {
+        # match QORE_TYPE_SCAN_ALL_MAX, QORE_TYPE_SCAN_BURST and QORE_TYPE_SCAN_PAUSE_RATE in lib/QoreTypeInfo.cpp
+        const ScanAllMax = 256;
+        const Burst = 3;
+        const PauseRate = 64;
+
+        const Many = 1280;
+
+        # matches enum qore_retirement_alloc_point_e in include/qore/intern/QoreTypeOwner.h
+        const QRAP_CYCLE_PHASE1 = 8;
+
+        # two hashdecls that name each other, freed together by the search for cycles
+        const CycleSrc = "%modern\n"
+            "hashdecl Node { *list<hash<Child>> children; }\n"
+            "hashdecl Child inherits Node { int x = 1; }\n"
+            "auto sub makeEmptyList() { list<hash<Child>> l = (); return l; }\n";
+
+        # a class with a derived type, freed with it by a scan after the one that takes the snapshot
+        const GroupSrc = "%modern\n"
+            "class Foo { }\n"
+            "int sub make() { list<Foo> l = (); return l.size(); }\n";
+    }
+
+    private {
+        # the empty lists that keep the leftovers
+        hash<auto> held;
+    }
+
+    constructor() : QUnit::Test("TypeRetirementManyScansTest", "1.0", \ARGV) {
+        addTestCase("without a pause there is none to end", \noPause());
+        addTestCase("few retired declarations: every scan is full", \fewAreScannedAlways());
+        addTestCase("many retired declarations: full scans and pauses alternate", \cadence());
+        addTestCase("a declaration retired in a pause is freed in it", \newOneFreedInPause());
+        addTestCase("a cycle retired in a pause is freed by the next full scans", \newCycleFreedInBurst());
+        addTestCase("an old cycle and an old group are freed by later full scans", \oldOnesFreedInBurst());
+        addTestCase("a value released in a pause frees its cycle in the next full scans", \blockerReleasedInPause());
+        addTestCase("the time limit ends a pause", \pauseEndedByTime());
+        addTestCase("a scan that fails does not count for the full scans", \failedScanDoesNotCount());
+        addTestCase("two threads that scan at the same time", \twoThreads());
+        addTestCase("all are freed when nothing keeps them", \allFreedAtTheEnd());
+        set_return_value(main());
+    }
+
+    globalSetUp() {
+        if (!Option::HAVE_LIBRARY_DEBUGGING) {
+            testSkip("requires a debug build: the scans are counted");
+        }
+    }
+
+    private static hash<auto> info() {
+        return call_function("dbg_type_retirement_info");
+    }
+
+    private static int retired() {
+        return call_function("dbg_retired_type_declarations");
+    }
+
+    private static int partial() {
+        return TypeRetirementManyScansTest::info()."partial scans";
+    }
+
+    #! the scans that examined all retired declarations
+    private static int full() {
+        hash<auto> h = TypeRetirementManyScansTest::info();
+        return h."retirement scans" - h."partial scans";
+    }
+
+    private static freeAll() {
+        for (int i = 0; i < 6; ++i) {
+            call_function("dbg_type_retirement_free");
+        }
+    }
+
+    #! keeps \a n more retired declarations of one deleted Program, each with an empty list of its type
+    private hold(string key, int n) {
+        string src = "%modern\n";
+        for (int i = 0; i < n; ++i) {
+            src += sprintf("hashdecl L%d { int a = 1; }\nauto sub list_%d() { list<hash<L%d>> l = (); return l; }\n",
+                i, i, i);
+        }
+        int before = TypeRetirementManyScansTest::retired();
+        Program p(PO_NEW_STYLE);
+        p.parse(src, key);
+        for (int i = 0; i < n; ++i) {
+            held{key + i} = p.callFunction("list_" + i);
+        }
+        delete p;
+        TypeRetirementManyScansTest::freeAll();
+        assertEq(before + n, TypeRetirementManyScansTest::retired(), "the leftovers are retired and kept");
+    }
+
+    #! a wait, with a scan at its end
+    private static wait() {
+        usleep(1);
+    }
+
+    #! waits until \a cond is true or \a scans scans were made; returns the number of the scans
+    private int scansUntil(code cond, int scans) {
+        int start = TypeRetirementManyScansTest::info()."retirement scans";
+        int n = 0;
+        # each wait makes a scan; the limit of the waits only reports a fault
+        for (int i = 0; i < scans * 4 && n < scans && !cond(); ++i) {
+            TypeRetirementManyScansTest::wait();
+            n = TypeRetirementManyScansTest::info()."retirement scans" - start;
+        }
+        return n;
+    }
+
+    #! the scans after which every retired declaration was examined by a full round again: the rest of a pause, and the
+    #! full scans, with one more round, as a snapshot can be taken by the last scan of the first
+    private static int bound() {
+        return 2 * (TypeRetirementManyScansTest::retired() / PauseRate + Burst + 1);
+    }
+
+    #! waits until a pause has just begun: its first scan was made
+    private toPause() {
+        # out of the present pause first
+        int f = TypeRetirementManyScansTest::full();
+        scansUntil(bool sub () { return TypeRetirementManyScansTest::full() > f; },
+            TypeRetirementManyScansTest::bound());
+        int p = TypeRetirementManyScansTest::partial();
+        scansUntil(bool sub () { return TypeRetirementManyScansTest::partial() > p; },
+            TypeRetirementManyScansTest::bound());
+        assertEq(p + 1, TypeRetirementManyScansTest::partial(), "a pause has begun");
+    }
+
+    #! returns the number of the full scans from this pause to the next one
+    private int fullScansOfRound() {
+        int f = TypeRetirementManyScansTest::full();
+        toPause();
+        return TypeRetirementManyScansTest::full() - f;
+    }
+
+    private static load(string src, string label) {
+        Program p(PO_NEW_STYLE);
+        p.parse(src, label);
+        if (src == GroupSrc) {
+            p.callFunction("make");
+        }
+    }
+
+    noPause() {
+        assertFalse(call_function("dbg_type_scan_pause_expire"));
+        assertEq(0, TypeRetirementManyScansTest::partial());
+    }
+
+    fewAreScannedAlways() {
+        hold("few", 200);
+        assertLt(ScanAllMax, TypeRetirementManyScansTest::retired());
+        int freed = TypeRetirementManyScansTest::info()."freed declarations";
+        for (int i = 0; i < 40; ++i) {
+            TypeRetirementManyScansTest::load(GroupSrc, "few-group");
+            TypeRetirementManyScansTest::wait();
+            TypeRetirementManyScansTest::wait();
+        }
+        scansUntil(bool sub () {
+            return TypeRetirementManyScansTest::info()."freed declarations" >= freed + 40;
+        }, 4);
+        assertEq(freed + 40, TypeRetirementManyScansTest::info()."freed declarations");
+        assertEq(0, TypeRetirementManyScansTest::partial(), "every scan examined all");
+        assertFalse(call_function("dbg_type_scan_pause_expire"));
+    }
+
+    cadence() {
+        hold("many", Many);
+        int n = TypeRetirementManyScansTest::retired();
+        toPause();
+        for (int i = 0; i < 4; ++i) {
+            int p = TypeRetirementManyScansTest::partial();
+            assertEq(Burst, fullScansOfRound(), "the full scans between two pauses");
+            assertEq(n / PauseRate, TypeRetirementManyScansTest::partial() - p, "the scans of a pause");
+        }
+        assertEq(n, TypeRetirementManyScansTest::retired(), "nothing that is kept was freed");
+        assertEq(0, TypeRetirementManyScansTest::info()."timed scan bursts",
+            "no pause ended because of its time: the counts above are those of the scans");
+    }
+
+    newOneFreedInPause() {
+        toPause();
+        int f = TypeRetirementManyScansTest::full();
+        for (int i = 0; i < 3; ++i) {
+            int freed = TypeRetirementManyScansTest::info()."freed declarations";
+            TypeRetirementManyScansTest::load(GroupSrc, "new-group");
+            scansUntil(bool sub () {
+                return TypeRetirementManyScansTest::info()."freed declarations" > freed;
+            }, 4);
+            assertEq(freed + 1, TypeRetirementManyScansTest::info()."freed declarations");
+        }
+        assertEq(f, TypeRetirementManyScansTest::full(), "all in the same pause");
+    }
+
+    newCycleFreedInBurst() {
+        toPause();
+        int f = TypeRetirementManyScansTest::full();
+        int freed = TypeRetirementManyScansTest::info()."freed declarations";
+        TypeRetirementManyScansTest::load(CycleSrc, "new-cycle");
+        for (int i = 0; i < 4; ++i) {
+            TypeRetirementManyScansTest::wait();
+        }
+        assertEq(f, TypeRetirementManyScansTest::full(), "still in the pause");
+        assertEq(freed, TypeRetirementManyScansTest::info()."freed declarations",
+            "the scans of a pause search no cycles");
+        int max = TypeRetirementManyScansTest::bound();
+        scansUntil(bool sub () {
+            return TypeRetirementManyScansTest::info()."freed declarations" >= freed + 2;
+        }, max);
+        assertEq(freed + 2, TypeRetirementManyScansTest::info()."freed declarations", "freed within " + max + " scans");
+    }
+
+    oldOnesFreedInBurst() {
+        # a thread that is in Qore code since before the retirement keeps both; it only waits for the lock
+        Mutex m();
+        Counter started(1);
+        m.lock();
+        bool locked = True;
+        int tid = background sub () {
+            started.dec();
+            m.lock();
+            m.unlock();
+        }();
+        on_exit {
+            if (locked) {
+                m.unlock();
+                thread_join(tid);
+            }
+        }
+        started.waitForZero();
+        int freed = TypeRetirementManyScansTest::info()."freed declarations";
+        TypeRetirementManyScansTest::load(CycleSrc, "old-cycle");
+        TypeRetirementManyScansTest::load(GroupSrc, "old-group");
+        # they get old: full scans take the snapshots, and then none of the scans of a pause examines them
+        for (int i = 0; i < 3; ++i) {
+            toPause();
+        }
+        assertEq(freed, TypeRetirementManyScansTest::info()."freed declarations", "kept by the older thread");
+        int f = TypeRetirementManyScansTest::full();
+        m.unlock();
+        locked = False;
+        thread_join(tid);
+        for (int i = 0; i < 4; ++i) {
+            TypeRetirementManyScansTest::wait();
+        }
+        assertEq(f, TypeRetirementManyScansTest::full(), "still in the pause");
+        assertEq(freed, TypeRetirementManyScansTest::info()."freed declarations", "not examined in the pause");
+        int max = TypeRetirementManyScansTest::bound();
+        scansUntil(bool sub () {
+            return TypeRetirementManyScansTest::info()."freed declarations" >= freed + 3;
+        }, max);
+        assertEq(freed + 3, TypeRetirementManyScansTest::info()."freed declarations", "freed within " + max + " scans");
+    }
+
+    blockerReleasedInPause() {
+        int freed = TypeRetirementManyScansTest::info()."freed declarations";
+        {
+            Program p(PO_NEW_STYLE);
+            p.parse(CycleSrc, "blocked-cycle");
+            held.blocker = p.callFunction("makeEmptyList");
+        }
+        for (int i = 0; i < 2; ++i) {
+            toPause();
+        }
+        assertEq(freed, TypeRetirementManyScansTest::info()."freed declarations", "kept by the list");
+        int f = TypeRetirementManyScansTest::full();
+        remove held.blocker;
+        for (int i = 0; i < 4; ++i) {
+            TypeRetirementManyScansTest::wait();
+        }
+        assertEq(f, TypeRetirementManyScansTest::full(), "still in the pause");
+        assertEq(freed, TypeRetirementManyScansTest::info()."freed declarations", "not examined in the pause");
+        int max = TypeRetirementManyScansTest::bound();
+        scansUntil(bool sub () {
+            return TypeRetirementManyScansTest::info()."freed declarations" >= freed + 2;
+        }, max);
+        assertEq(freed + 2, TypeRetirementManyScansTest::info()."freed declarations", "freed within " + max + " scans");
+    }
+
+    pauseEndedByTime() {
+        toPause();
+        hash<auto> before = TypeRetirementManyScansTest::info();
+        int f = TypeRetirementManyScansTest::full();
+        assertTrue(call_function("dbg_type_scan_pause_expire"));
+        scansUntil(bool sub () { return TypeRetirementManyScansTest::full() >= f + Burst; }, Burst);
+        hash<auto> after = TypeRetirementManyScansTest::info();
+        assertEq(before."timed scan bursts" + 1, after."timed scan bursts");
+        assertEq(before."partial scans", after."partial scans", "the next scans are full");
+        assertEq(f + Burst, TypeRetirementManyScansTest::full());
+        # the pause after it has its full length again
+        int p = TypeRetirementManyScansTest::partial();
+        scansUntil(bool sub () { return TypeRetirementManyScansTest::full() > f + Burst; },
+            TypeRetirementManyScansTest::bound());
+        assertEq(TypeRetirementManyScansTest::retired() / PauseRate, TypeRetirementManyScansTest::partial() - p);
+        assertEq(before."timed scan bursts" + 1, TypeRetirementManyScansTest::info()."timed scan bursts");
+    }
+
+    failedScanDoesNotCount() {
+        toPause();
+        int freed = TypeRetirementManyScansTest::info()."freed declarations";
+        # the first full scan that finds the cycle fails to allocate memory
+        TypeRetirementManyScansTest::load(CycleSrc, "failed-scan");
+        on_exit call_function("dbg_type_retirement_fail_alloc_at", QRAP_CYCLE_PHASE1, 0);
+        call_function("dbg_type_retirement_fail_alloc_at", QRAP_CYCLE_PHASE1, 1);
+        assertEq(Burst + 1, fullScansOfRound(), "one full scan more than without the failure");
+        assertEq(0, call_function("dbg_type_retirement_fail_alloc_at", QRAP_CYCLE_PHASE1, 0),
+            "the allocation failed");
+        assertEq(freed + 2, TypeRetirementManyScansTest::info()."freed declarations",
+            "the full scans after it free the cycle");
+    }
+
+    twoThreads() {
+        toPause();
+        int freed = TypeRetirementManyScansTest::info()."freed declarations";
+        TypeRetirementManyScansTest::load(CycleSrc, "two-threads");
+        hash<auto> before = TypeRetirementManyScansTest::info();
+        int n = TypeRetirementManyScansTest::retired();
+        int waits = 4 * TypeRetirementManyScansTest::bound();
+        # this thread has released all that it made, and only waits for the two
+        int first = background TypeRetirementManyScansTest::waits(waits);
+        int second = background TypeRetirementManyScansTest::waits(waits);
+        thread_join(first);
+        thread_join(second);
+        hash<auto> after = TypeRetirementManyScansTest::info();
+        assertEq(freed + 2, after."freed declarations", "the cycle is freed");
+        int partials = after."partial scans" - before."partial scans";
+        int fulls = after."retirement scans" - before."retirement scans" - partials;
+        assertGe(2 * waits, partials + fulls, "each wait made a scan");
+        # a pause has n / PauseRate scans, however many threads make them, and at least Burst full scans before it
+        int rounds = partials / (n / PauseRate);
+        assertGt(1, rounds);
+        assertGe((rounds - 1) * Burst, fulls);
+        assertEq(before."timed scan bursts", after."timed scan bursts");
+    }
+
+    private static waits(int n) {
+        for (int i = 0; i < n; ++i) {
+            TypeRetirementManyScansTest::wait();
+        }
+    }
+
+    allFreedAtTheEnd() {
+        int n = held.size();
+        assertEq(200 + Many, n);
+        toPause();
+        int freed = TypeRetirementManyScansTest::info()."freed declarations";
+        remove held;
+        # with ordinary scans only: each full scan that frees many is followed by another one
+        int max = TypeRetirementManyScansTest::bound();
+        scansUntil(bool sub () {
+            return TypeRetirementManyScansTest::info()."freed declarations" >= freed + n;
+        }, max);
+        assertEq(freed + n, TypeRetirementManyScansTest::info()."freed declarations", "freed within " + max + " scans");
+        assertLt(ScanAllMax, TypeRetirementManyScansTest::retired());
+    }
+}

@@ -350,6 +350,39 @@ class BufferTest inherits QUnit::Test {
         assertEq(14, v.payloadBytes(0, 3));
         assertEq(19, b.payloadBytes(0, 4));
 
+        # elements that are assigned several times: only the last value counts, also where the storage has the old ones
+        buffer<string> again = new buffer<string>(map strmul("x", 50), xrange(20));
+        list<int> lengths = map 50, xrange(20);
+        for (int i = 0; i < 200; ++i) {
+            int pos = i * 7 % 20;
+            int len = i * 13 % 61;
+            again[pos] = strmul("y", len);
+            lengths[pos] = len;
+            assertEq(len, again.payloadBytes(pos, 1), sprintf("assignment %d", i));
+            assertEq((foldl $1 + $2, lengths), again.payloadBytes(0, 20), sprintf("all after assignment %d", i));
+            assertEq((foldl $1 + $2, lengths[5..14]), again.view(5, 10).payloadBytes(0, 10), sprintf("view %d", i));
+        }
+
+        # the same with elements that become null, become strings again and are empty, and for a copy
+        buffer<*string> nullable = new buffer<*string>(map strmul("x", 50), xrange(20));
+        lengths = map 50, xrange(20);
+        for (int i = 0; i < 200; ++i) {
+            int pos = i * 7 % 20;
+            int len = i % 3 ? i * 13 % 61 : 0;
+            nullable[pos] = i % 3 == 1 ? NOTHING : strmul("y", len);
+            if (i % 3 == 1) {
+                # null again changes nothing
+                nullable[pos] = NOTHING;
+            }
+            lengths[pos] = i % 3 == 1 ? 0 : len;
+            assertEq((foldl $1 + $2, lengths), nullable.payloadBytes(0, 20), sprintf("null, assignment %d", i));
+            assertEq((foldl $1 + $2, lengths[1..19]), nullable.payloadBytes(1, 19), sprintf("null, part %d", i));
+        }
+        buffer<*string> copied = nullable;
+        copied[3] = "changed";
+        assertEq((foldl $1 + $2, lengths) - lengths[3] + 7, copied.payloadBytes(0, 20));
+        assertEq((foldl $1 + $2, lengths), nullable.payloadBytes(0, 20));
+
         # a string in another encoding is stored in UTF-8
         buffer<string> converted = new buffer<string>((convert_encoding("\xc3\xab", "ISO-8859-1"),));
         assertEq(2, converted.payloadBytes(0, 1));
@@ -429,6 +462,8 @@ class BufferTest inherits QUnit::Test {
             large[i] = NOTHING;
         }
         assertEq(2 * (4999 - 625), large.payloadBytes(0, 5000));
+        # a part is added up; element 0 is null
+        assertEq(2 * (4999 - 625), large.payloadBytes(1, 4999));
 
         # all elements null
         buffer<*string> gone = new buffer<*string>(("a", "bc"));
@@ -606,7 +641,7 @@ class BufferTest inherits QUnit::Test {
         }
         # one element more than can be addressed
         assertThrows("BUFFER-SIZE-ERROR", sub () { auto result = buffer<int64>::sized(1 << 60); });
-        assertThrows("BUFFER-SIZE-ERROR", sub () { auto result = buffer<string>::sized((1 << 60) - 1); });
+        assertThrows("BUFFER-SIZE-ERROR", sub () { auto result = buffer<string>::sized((1 << 60) - 3); });
         assertThrows("BUFFER-SIZE-ERROR", sub () { auto result = buffer<decimal128>::sized(1 << 59); });
         assertThrows("BUFFER-SIZE-ERROR", sub () { auto result = buffer<int32>::sized(1 << 61); });
         assertThrows("BUFFER-SIZE-ERROR", sub () { auto result = buffer<int32>::sized(1 << 62); });
@@ -621,10 +656,10 @@ class BufferTest inherits QUnit::Test {
         assertThrows("MEMORY-ALLOCATION-ERROR", sub () { auto result = buffer<*int64>::sized(1 << 58); });
         assertThrows("MEMORY-ALLOCATION-ERROR", sub () { auto result = buffer<bool>::sized(MAXINT); });
         assertThrows("MEMORY-ALLOCATION-ERROR", sub () { auto result = buffer<*bool>::sized(MAXINT); });
-        assertThrows("MEMORY-ALLOCATION-ERROR", sub () { auto result = buffer<string>::sized((1 << 60) - 2); });
+        assertThrows("MEMORY-ALLOCATION-ERROR", sub () { auto result = buffer<string>::sized((1 << 60) - 4); });
         assertThrows("MEMORY-ALLOCATION-ERROR", sub () { auto result = buffer<decimal128>::sized((1 << 59) - 1); });
         assertThrows("MEMORY-ALLOCATION-ERROR", sub () { auto result = buffer<int64>::filled((1 << 60) - 1, 1); });
-        assertThrows("MEMORY-ALLOCATION-ERROR", sub () { auto result = buffer<string>::filled((1 << 60) - 2, "a"); });
+        assertThrows("MEMORY-ALLOCATION-ERROR", sub () { auto result = buffer<string>::filled((1 << 60) - 4, "a"); });
         {
             # the same in code whose types are only known at runtime
             Program p(PO_NEW_STYLE);

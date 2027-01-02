@@ -788,49 +788,6 @@ static bool instRegistryWriteCallTargetExpr(AOTInstWriteCtx& ctx, const QoreValu
     return ctx.writeExpr(ctx.writer, expr);
 }
 
-static StaticClassVarRefNode* instRegistryResolveStaticVarRef(QoreProgram* pgm, const std::string& full_name) {
-    if (!pgm || full_name.empty()) {
-        return nullptr;
-    }
-
-    size_t sep = full_name.rfind("::");
-    if (sep == std::string::npos) {
-        return nullptr;
-    }
-
-    std::string class_path = full_name.substr(0, sep);
-    std::string var_name = full_name.substr(sep + 2);
-    if (class_path.empty() || var_name.empty()) {
-        return nullptr;
-    }
-    if (class_path.size() >= 2 && class_path[0] == ':' && class_path[1] == ':') {
-        class_path.erase(0, 2);
-    }
-    if (class_path.empty()) {
-        return nullptr;
-    }
-
-    const QoreClass* qc = instRegistryFindClassByPath(pgm, class_path.c_str(), false);
-    if (!qc) {
-        return nullptr;
-    }
-
-    const QoreClass* owner_qc = qc;
-    QoreVarInfo* vi = qore_class_private::get(*qc)->vars.find(var_name.c_str());
-    if (!vi) {
-        QoreClassHierarchyIterator hi(*qc);
-        while (hi.next()) {
-            const QoreClass& parent_qc = hi.get();
-            vi = qore_class_private::get(parent_qc)->vars.find(var_name.c_str());
-            if (vi) {
-                owner_qc = &parent_qc;
-                break;
-            }
-        }
-    }
-    return vi ? new StaticClassVarRefNode(&loc_builtin, var_name.c_str(), *owner_qc, *vi) : nullptr;
-}
-
 static bool instRegistryIsLegacyDeferredGlobalLValueRoot(const std::string& name, std::string& global_name) {
     if (name.size() > 2 && name[0] == ':' && name[1] == ':') {
         global_name = name.substr(2);
@@ -4468,12 +4425,9 @@ static std::unique_ptr<QoreIRInstruction> readLValuePath(
                     return nullptr;
                 }
             } else {
-                StaticClassVarRefNode* scv = instRegistryResolveStaticVarRef(ctx.pgm, step.name);
-                if (!scv) {
-                    ctx.error = "cannot resolve static lvalue path root '" + step.name + "'";
-                    delete pi;
-                    return nullptr;
-                }
+                // the name can also be that of a variable or a constant of a namespace that another source declares
+                // (see DeferredStaticClassMemberRefNode): navigatePath() resolves it when the code runs, and raises the
+                // error if it is no variable
                 // AOT static lvalue roots resolve at runtime in the active program.
                 // This keeps module writes aligned with LoadStaticVar-by-path reads
                 // after the module namespace is merged into an importing program.
@@ -4483,7 +4437,6 @@ static std::unique_ptr<QoreIRInstruction> readLValuePath(
                 // navigatePath() prefers the symbolic path, so the alignment above is preserved.
                 std::string sv_name;
                 step.aot_static_var_info = qore_find_static_var_by_path(*ctx.pgm, step.name, sv_name);
-                scv->deref(nullptr);
             }
         } else if ((step.kind == LVPathStepKind::GlobalVar
                 || step.kind == LVPathStepKind::ThreadLocalVar)

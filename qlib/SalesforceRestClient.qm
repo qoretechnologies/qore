@@ -117,7 +117,7 @@ printf("%Y\n", ans.body);
 
     @par Example:
     @code{.py}
-list<string> sub create_accounts(list account_list) {
+list<string> sub create_accounts(SalesforceRestClient rc, list<hash<auto>> account_list) {
     # get list of account numbers for return value
     list<string> account_numbers = map $1.AccountNumber, account_list;
 
@@ -130,7 +130,7 @@ list<string> sub create_accounts(list account_list) {
     # maximum 200 accounts can be created; if any errors occur, an exception is thrown
     rc.post("composite/tree/Account", ("records": account_list), \info);
 
-    log(LL_INFO, "created accounts: %y", account_numbers);
+    printf("created accounts: %y\n", account_numbers);
     return account_numbers;
 }
     @endcode
@@ -776,7 +776,7 @@ public class SalesforceRestClientBase {
     convert them to date strings in GMT format; ex:
     @code{.py}
 SalesforceRestClient rest(opts);
-hash ans = rest.get("sobjects", NOTHING, NOTHING, ("If-Modified-Since": 2016-11-25));
+hash<auto> ans = rest.get("sobjects", NOTHING, NOTHING, ("If-Modified-Since": 2016-11-25));
     @endcode
 
     In a request sent from the call above in the \c Europe/Prague time zone, the \c "If-Modified-Since" header would be sent as:

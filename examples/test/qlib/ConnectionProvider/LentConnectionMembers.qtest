@@ -324,6 +324,8 @@ class LentConnectionMembersTest inherits QUnit::Test {
                                 sprintf("%s://127.0.0.1:%d/", cls.key, port), {}, {
                                     "ssl_ca_file": UnsetVar + dir + "/" + ca,
                                 } + (cls.key == "rest" ? {"ping_method": "GET", "ping_path": "/x"} : {}));
+                            # the borrower gets no environment variables: the host permits the reference
+                            assertTrue(conn.allowEnvReferences());
                             string msg = sprintf("%s %s %s files: %y governed: %y", cls.key, ca, how, files, governed);
                             handler.requests = 0;
                             code use = auto sub () {
@@ -335,10 +337,12 @@ class LentConnectionMembersTest inherits QUnit::Test {
                                     }, borrower)
                                     : borrower.callFunction("use", conn, how);
                             };
-                            if ((how == "request" || cls.key == "http") && (!files || ca == "no-such-file.pem")) {
+                            if (cls.key == "http" && (!files || ca == "no-such-file.pem")) {
                                 # a synchronous client, which also pings an HTTP connection, is refused for
-                                # certificates that cannot be read
-                                assertThrows(files ? "SSLTRUSTSTORE-ERROR" : "FILESYSTEM-ACCESS-DENIED",
+                                # certificates that cannot be read; the options of a REST connection are also those of
+                                # its asynchronous clients, which need no certificates without TLS: without the file
+                                # they have an empty trust store, which refuses each server with TLS
+                                assertThrows(files ? "FILE-OPEN2-ERROR" : "FILESYSTEM-ACCESS-DENIED",
                                     "ssl_ca_file", use);
                                 continue;
                             }
@@ -352,8 +356,9 @@ class LentConnectionMembersTest inherits QUnit::Test {
                             if (cls.key == "rest" || how == "request") {
                                 assertGt(0, handler.requests, msg);
                             }
-                            # the connection itself has its options as before, and the borrower still changes only data
-                            assertEq(dir + "/" + ca, conn.opts.ssl_ca_file, msg);
+                            # the connection itself has its options as before, with the reference as it was written, and
+                            # the borrower still changes only data
+                            assertEq(UnsetVar + dir + "/" + ca, conn.opts.ssl_ca_file, msg);
                             assertNothing(conn.opts.ssl_trust_store, msg);
                             assertEq(Refused, borrower.callFunction("storeKey", conn, "opts", "object"), msg);
                         }

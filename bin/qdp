@@ -136,6 +136,8 @@ class QdpCmd {
             "version": "V,version",
             "exp": "x,expressions",
             "dpql": "q,dpql",
+            "dpqlquery": "dpql-query",
+            "queryoptions": "query-options=s",
             "dpqlhelp": "Q,dpql-help",
             "pipelinehelp": "P,pipeline-help",
             "yaml": "Y,yaml",
@@ -277,6 +279,12 @@ class QdpCmd {
         }
         if (opts.version) {
             showVersion();
+        }
+        if (opts.dpqlquery && (opts.dpql || opts.exp || opts.bulk || exists opts.limit || exists opts.offset)) {
+            error("--dpql-query is mutually exclusive with --dpql, --expressions, --bulk, --limit and --offset");
+        }
+        if (exists opts.queryoptions && !opts.dpqlquery) {
+            error("--query-options requires --dpql-query");
         }
         if (opts.dpql && opts.exp) {
             error("options --dpql and --expressions are mutually exclusive");
@@ -426,6 +434,9 @@ class QdpCmd {
             } else {
                 error("unknown action %y; known actions: %y", cmd, keys Cmds);
             }
+        }
+        if (opts.dpqlquery && qdp_action != Cmds.search) {
+            error("--dpql-query requires search");
         }
         qdp_action(provider);
     }
@@ -1309,7 +1320,13 @@ class QdpCmd {
     }
 
     static search(AbstractDataProvider provider) {
-        *hash<auto> where_cond = QdpCmd::getSearchExpression("search", NOTHING, provider);
+        *string query;
+        *hash<auto> where_cond;
+        if (opts.dpqlquery) {
+            query = QdpCmd::getString("DPQL query", True);
+        } else {
+            where_cond = QdpCmd::getSearchExpression("search", NOTHING, provider);
+        }
         *hash<auto> search_options = QdpCmd::getHash("search options");
 
         # Add limit/offset to search options if specified
@@ -1321,7 +1338,14 @@ class QdpCmd {
         }
 
         AbstractDataProviderRecordIterator i;
-        if (opts.bulk) {
+        if (exists query) {
+            *hash<DataProviderQueryOptions> query_opts;
+            if (exists opts.queryoptions) {
+                query_opts = cast<hash<DataProviderQueryOptions>>(getHashIntern(opts.queryoptions, "query options",
+                    True));
+            }
+            i = provider.searchDpqlQuery(query, query_opts, search_options);
+        } else if (opts.bulk) {
             i = provider.searchRecordsBulk(NOTHING, where_cond, search_options).getRecordIterator();
         } else {
             i = provider.searchRecords(where_cond, search_options);
@@ -2246,7 +2270,7 @@ class QdpCmd {
 
     #! returns the connection of an app action and removes it from \a options (qore#7126)
     /** The connection is given with the \c "connection" option, or with \c "qorus_app_connection", the name of the
-        option in Qorus and the IDE; a missing connection is a usage error.
+        option in applications that offer app actions; a missing connection is a usage error.
     */
     private static string getAppActionConnection(string app_name, string action_name, reference<*hash<auto>> options) {
         auto connection = options.connection;
@@ -2758,8 +2782,6 @@ class QdpCmd {
         printHelpLine(color.key("@<app>/<action>"), "Use an app action", key_width);
         printHelpLine(color.key("@<app>/<action>{...}"), "Use an app action with options, ex: connection=<name>",
             key_width);
-        printHelpLine(color.key("  qorus_app_connection"), "Alias of the connection option of an app action",
-            key_width);
         printHelpLine(color.key("<provider>/child/..."), "Navigate to child providers", key_width);
         printf("\n");
 
@@ -2834,6 +2856,8 @@ class QdpCmd {
         printf("\n");
 
         printf("%s\n", color.bold("SEARCH OPTIONS"));
+        printHelpLine(color.key("--dpql-query"), "Use a DPQL query with search (put limit and offset in the query)", key_width);
+        printHelpLine(color.key("--query-options"), "Execution options for --dpql-query, e.g. allow_local and max_scan_records", key_width);
         printHelpLine(color.key("-q, --dpql"), "Use DPQL search expressions", key_width);
         printHelpLine(color.key("-x, --expressions"), "Use legacy search expressions", key_width);
         printHelpLine(color.key("-Q, --dpql-help"), "Show DPQL syntax help and examples", key_width);

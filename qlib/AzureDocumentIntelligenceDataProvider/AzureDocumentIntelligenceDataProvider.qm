@@ -28,14 +28,14 @@
 %requires(reexport) DataProvider >= 3.31
 %requires(reexport) AzureDocumentIntelligenceRestClient
 %requires RestClientIo
-%requires(reexport) RestSchemaActions
+%requires(reexport) RestSchemaActions >= 1.21
 %requires OpenApi3
 %requires json
 
 module AzureDocumentIntelligenceDataProvider {
     # the module registers process-wide functionality (data provider factories, types, apps or callbacks)
     domains = "PROCESS_CONTROL";
-    version = "1.3";
+    version = "1.4";
     desc = "user module providing a data provider API for Azure Document Intelligence";
     author = "David Nichols <david@qore.org>";
     url = "http://qore.org";
@@ -196,6 +196,9 @@ hash<auto> invoice = provider.getChildProvider("analyze-document").doRequest({
     service charges and use the resource's permissions.
 
     @section AzureDocumentIntelligenceDataProviderRelnotes Release Notes
+
+    @subsection AzureDocumentIntelligenceDataProviderv1_4 AzureDocumentIntelligenceDataProvider v1.4
+    - options and response types of actions are built when they are first used
 
     @subsection AzureDocumentIntelligenceDataProviderv1_3 AzureDocumentIntelligenceDataProvider v1.3
     - calling \c setLogger() on a data provider now also forwards the logger to the underlying REST client(s)

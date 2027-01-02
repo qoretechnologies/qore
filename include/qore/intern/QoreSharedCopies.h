@@ -34,6 +34,7 @@
 
 #include <qore/Qore.h>
 
+#include <memory>
 #include <unordered_map>
 
 //! The copies of the lists and hashes that are in a value more than once, for one conversion that copies the value
@@ -50,11 +51,11 @@ public:
     DLLLOCAL QoreSharedCopies() = default;
 
     DLLLOCAL ~QoreSharedCopies() {
-        if (copies.empty()) {
+        if (!copies) {
             return;
         }
         ExceptionSink xsink;
-        for (auto& i : copies) {
+        for (auto& i : *copies) {
             i.second->deref(&xsink);
             const_cast<AbstractQoreNode*>(i.first)->deref(&xsink);
         }
@@ -70,11 +71,11 @@ public:
     DLLLOCAL AbstractQoreNode* find(const AbstractQoreNode* src, size_t size) {
         // each container counts, also an empty one
         elements += size + 1;
-        if (copies.empty() || src->is_unique()) {
+        if (!copies || src->is_unique()) {
             return nullptr;
         }
-        auto i = copies.find(src);
-        return i == copies.end() ? nullptr : i->second->refSelf();
+        auto i = copies->find(src);
+        return i == copies->end() ? nullptr : i->second->refSelf();
     }
 
     //! remembers the finished copy of a container; the caller keeps its reference
@@ -82,8 +83,11 @@ public:
         if (elements < MinElements || src->is_unique()) {
             return;
         }
+        if (!copies) {
+            copies = std::make_unique<copies_t>();
+        }
         // the element is made first: a std::bad_alloc leaves no reference behind
-        if (copies.emplace(src, copy).second) {
+        if (copies->emplace(src, copy).second) {
             // the source is kept too: its address cannot be used for another container before this object is gone
             src->ref();
             copy->ref();
@@ -91,8 +95,11 @@ public:
     }
 
 private:
+    using copies_t = std::unordered_map<const AbstractQoreNode*, AbstractQoreNode*>;
+
     size_t elements = 0;
-    std::unordered_map<const AbstractQoreNode*, AbstractQoreNode*> copies;
+    // made with the first copy that is remembered: most conversions need none
+    std::unique_ptr<copies_t> copies;
 };
 
 #endif

@@ -1,0 +1,1372 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+
+/*  BitlyAppResponses.qtest Copyright (C) 2026 Qore Technologies, s.r.o.
+
+    Permission is hereby granted, free of charge, to any person obtaining a
+    copy of this software and associated documentation files (the "Software"),
+    to deal in the Software without restriction, including without limitation
+    the rights to use, copy, modify, merge, publish, distribute, sublicense,
+    and/or sell copies of the Software, and to permit persons to whom the
+    Software is furnished to do so, subject to the following conditions:
+
+    The above copyright notice and this permission notice shall be included in
+    all copies or substantial portions of the Software.
+
+    THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+    IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+    FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+    AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+    LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING
+    FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
+    DEALINGS IN THE SOFTWARE.
+*/
+
+%modern
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+%requires HttpServer
+%requires HttpServerUtil
+%requires Logger
+%requires DataProvider
+%requires RestClient
+%requires RestClientIo
+%requires json
+%requires BitlyRestClient
+%requires BitlyDataProvider
+
+%exec-class BitlyAppResponsesTest
+
+#! Recorded HTTP request captured by the local loopback server
+hashdecl RecordedBitlyRequest {
+    string method;
+    string path;
+    *string raw_query;
+    *hash<string, string> query;
+    *string authorization;
+    *string accept;
+    *string content_type;
+    int raw_body_size;
+    auto json_body;
+}
+
+#! Scripted HTTP reply returned by the local loopback server
+hashdecl ScriptedBitlyResponse {
+    int code = 200;
+    string body = "{}";
+    hash<string, string> hdr = {
+        "Content-Type": MimeTypeJson,
+    };
+}
+
+#! Recording HTTP handler on 127.0.0.1 for Bitly offline tests
+class RecordingBitlyHandler inherits HttpServer::AbstractHttpRequestHandler {
+    private {
+        Mutex lck();
+        list<hash<RecordedBitlyRequest>> requests = ();
+        list<hash<ScriptedBitlyResponse>> responses = ();
+    }
+
+    reset() {
+        AutoLock al(lck);
+        requests = ();
+        responses = ();
+    }
+
+    enqueueResponse(int code, auto body_val, *hash<string, string> extra_hdr) {
+        AutoLock al(lck);
+        string body_str;
+        hash<string, string> hdr = {};
+        if (body_val.typeCode() == NT_STRING) {
+            body_str = body_val;
+            hdr."Content-Type" = "text/plain";
+        } else {
+            body_str = make_json(body_val);
+            hdr."Content-Type" = MimeTypeJson;
+        }
+        if (extra_hdr) {
+            hdr += extra_hdr;
+        }
+        push responses, <ScriptedBitlyResponse>{
+            "code": code,
+            "body": body_str,
+            "hdr": hdr,
+        };
+    }
+
+    setNextResponse(int code, auto body_val, *hash<string, string> extra_hdr) {
+        reset();
+        enqueueResponse(code, body_val, extra_hdr);
+    }
+
+    list<hash<RecordedBitlyRequest>> getRequests() {
+        AutoLock al(lck);
+        return requests;
+    }
+
+    int getRemainingResponses() {
+        AutoLock al(lck);
+        return responses.size();
+    }
+
+    private static *hash<string, string> parseQuery(*string qs) {
+        if (!exists qs || !qs.val()) {
+            return NOTHING;
+        }
+        hash<string, string> rv = {};
+        foreach string part in (qs.split("&")) {
+            if (!part.val()) {
+                continue;
+            }
+            int eq = part.find("=");
+            string key;
+            string val;
+            if (eq >= 0) {
+                key = decode_url(part.substr(0, eq));
+                val = decode_url(part.substr(eq + 1));
+            } else {
+                key = decode_url(part);
+                val = "";
+            }
+            if (rv.hasKey(key)) {
+                throw "DUPLICATE-QUERY-KEY", sprintf("duplicate query key %y in %y", key, qs);
+            }
+            rv{key} = val;
+        }
+        return rv;
+    }
+
+    hash<HttpResponseInfo> handleRequest(hash<auto> cx, hash<auto> hdr, *data body) {
+        string raw_path = hdr.path ?? "";
+        string path_only;
+        *string raw_query;
+        int qpos = raw_path.find("?");
+        if (qpos >= 0) {
+            path_only = raw_path.substr(0, qpos);
+            raw_query = raw_path.substr(qpos + 1);
+        } else {
+            path_only = raw_path;
+        }
+        if (path_only !~ /^\//) {
+            path_only = "/" + path_only;
+        }
+
+        int raw_size = exists body ? body.size() : 0;
+        auto parsed_body;
+        if (raw_size > 0) {
+            string body_str = body.typeCode() == NT_BINARY ? body.toString("UTF-8") : string(body);
+            parsed_body = parse_json(body_str);
+        }
+
+        hash<RecordedBitlyRequest> rec = <RecordedBitlyRequest>{
+            "method": hdr.method,
+            "path": path_only,
+            "raw_query": raw_query,
+            "query": parseQuery(raw_query),
+            "authorization": hdr.authorization,
+            "accept": hdr.accept,
+            "content_type": hdr."content-type",
+            "raw_body_size": raw_size,
+            "json_body": parsed_body,
+        };
+
+        hash<ScriptedBitlyResponse> reply;
+        {
+            AutoLock al(lck);
+            push requests, rec;
+            if (responses.size() > 0) {
+                reply = shift responses;
+            } else {
+                reply = <ScriptedBitlyResponse>{
+                    "code": 500,
+                    "body": make_json({
+                        "message": "UNEXPECTED_REQUEST",
+                        "description": sprintf("No scripted response queued for %s %s", hdr.method, path_only),
+                    }),
+                    "hdr": {"Content-Type": MimeTypeJson},
+                };
+            }
+        }
+        return makeResponse(reply.code, reply.body, reply.hdr);
+    }
+}
+
+#! Table-driven offline response and request-contract test suite for BitlyDataProvider
+public class BitlyAppResponsesTest inherits QUnit::Test {
+    private {
+        const TestApiKey = "test-bitly-token-0001";
+        const ExpectedAuth = "Bearer " + TestApiKey;
+
+        const SampleGroupGuid = "GrpTest00001";
+        const SampleOrgGuid = "OrgTest00001";
+        const SampleCampaignGuid = "CmpTest00001";
+        const SampleQrCodeId = "QrTest00001";
+
+        HttpServer server;
+        RecordingBitlyHandler handler;
+        int port;
+        BitlyRestClient::BitlyRestClientIo rest;
+        BitlyDataProvider::BitlyDataProvider root;
+    }
+
+    constructor() : Test("BitlyAppResponses Test", "1.0", \ARGV) {
+        addTestCase("API actions table tests", \apiActionsTableTests());
+        addTestCase("record actions table tests", \recordActionsTableTests());
+        addTestCase("list-bitlinks pagination and filters tests", \listBitlinksPaginationTests());
+        addTestCase("list-qr-codes pagination and auto-group tests", \listQrCodesPaginationTests());
+        addTestCase("reference data tests", \referenceDataTests());
+        addTestCase("error formatting and provider lifecycle tests", \errorFormattingAndLifecycleTests());
+
+        set_return_value(main());
+    }
+
+    globalSetUp() {
+        Logger logger("BitlyAppResponsesTest", LoggerLevel::getLevelFatal());
+        handler = new RecordingBitlyHandler();
+        server = new HttpServer(<HttpServerOptionInfo>{
+            "logger": logger,
+            "debug": False,
+        });
+        server.setDefaultHandler("bitly", handler);
+        port = server.addListener(<HttpListenerOptionInfo>{
+            "service": 0,
+            "node": "127.0.0.1",
+        }).port;
+        rest = new BitlyRestClient::BitlyRestClientIo({
+            "url": sprintf("http://127.0.0.1:%d", port),
+            "apikey": TestApiKey,
+        });
+        root = new BitlyDataProvider::BitlyDataProvider(rest);
+    }
+
+    globalTearDown() {
+        if (rest) {
+            delete rest;
+        }
+        if (server) {
+            server.stop();
+            delete server;
+        }
+    }
+
+    private AbstractDataProvider resolveProvider(list<string> path) {
+        AbstractDataProvider dp = root;
+        foreach string seg in (path) {
+            *AbstractDataProvider child = dp.getChildProvider(seg);
+            assertTrue(exists child, sprintf("child provider %y exists on %s", seg, dp.getName()));
+            dp = child;
+        }
+        return dp;
+    }
+
+    private assertRequestHeaders(hash<RecordedBitlyRequest> req, string label) {
+        assertEq(ExpectedAuth, req.authorization, label + ": Bearer Authorization header");
+        assertTrue(req.accept.val() && req.accept.find("application/json") >= 0,
+            label + ": Accept application/json header");
+    }
+
+    private assertBodylessGet(hash<RecordedBitlyRequest> req, string expected_path,
+            *hash<string, string> expected_query, string label) {
+        assertEq("GET", req.method, label + ": method");
+        assertEq(expected_path, req.path, label + ": path");
+        assertRequestHeaders(req, label);
+        assertEq(0, req.raw_body_size, label + ": raw body size 0");
+        assertNothing(req.json_body, label + ": no json body");
+        if (exists expected_query) {
+            assertEq(expected_query, req.query, label + ": query params");
+        } else {
+            assertNothing(req.raw_query, label + ": no raw query");
+            assertNothing(req.query, label + ": no query params");
+        }
+    }
+
+    private assertJsonMutation(hash<RecordedBitlyRequest> req, string expected_method,
+            string expected_path, hash<auto> expected_body, string label) {
+        assertEq(expected_method, req.method, label + ": method");
+        assertEq(expected_path, req.path, label + ": path");
+        assertRequestHeaders(req, label);
+        assertNothing(req.raw_query, label + ": no raw query");
+        assertNothing(req.query, label + ": no query params");
+        assertTrue(req.raw_body_size > 0, label + ": non-empty body");
+        assertTrue(req.content_type.val() && req.content_type.find("application/json") >= 0,
+            label + ": Content-Type application/json");
+        assertEq(expected_body, req.json_body, label + ": JSON request body");
+    }
+
+    private assertResponseTypeStrict(AbstractDataProviderType t, hash<auto> value, string label) {
+        auto accepted = t.acceptsValue(value);
+        assertEq(value, accepted, label + ": acceptsValue round-trip");
+        assertThrows("TYPE-VALUE-ERROR", sub () {
+            t.acceptsValue("not-a-hash");
+        }, NOTHING, label + ": rejects scalar");
+        assertThrows("MISSING-VALUE-ERROR", sub () {
+            t.acceptsValue({});
+        }, NOTHING, label + ": rejects empty hash missing required fields");
+    }
+
+    private HashDataType recordTypeFromProvider(AbstractDataProvider dp, string label) {
+        *hash<string, AbstractDataField> fields = dp.getRecordType();
+        assertTrue(exists fields && fields.size() > 0, label + ": record type has fields");
+        HashDataType rv(dp.getName() + "_record");
+        foreach AbstractDataField f in (fields.iterator()) {
+            rv.addField(f);
+        }
+        return rv;
+    }
+
+    private hash<auto> makeBitlinkReply(string id = "short.example.test/abc123",
+            string long_url = "https://example.test/landing", *string title,
+            bool archived = False, *list<auto> tags, *list<auto> deeplinks) {
+        hash<auto> rv = {
+            "id": id,
+            "link": "https://" + id,
+            "long_url": long_url,
+            "archived": archived,
+            "created_at": "2026-01-15T10:00:00+0000",
+            "created_by": "testuser",
+            "client_id": "client-001",
+            "custom_bitlinks": (),
+        };
+        if (exists title) {
+            rv.title = title;
+        }
+        if (exists tags) {
+            rv.tags = tags;
+        }
+        if (exists deeplinks) {
+            rv.deeplinks = deeplinks;
+        }
+        return rv;
+    }
+
+    private hash<auto> makeGroupReply(string guid = SampleGroupGuid, string name = "Test Group",
+            bool is_active = True, *list<auto> bsds) {
+        return {
+            "guid": guid,
+            "name": name,
+            "created": "2026-01-10T08:00:00+0000",
+            "modified": "2026-01-12T09:30:00+0000",
+            "is_active": is_active,
+            "role": "org-admin",
+            "organization_guid": SampleOrgGuid,
+            "bsds": bsds ?? ("short.example.test",),
+        };
+    }
+
+    private hash<auto> makeOrgReply(string guid = SampleOrgGuid, string name = "Test Org",
+            bool is_active = True) {
+        return {
+            "guid": guid,
+            "name": name,
+            "is_active": is_active,
+            "tier": "enterprise",
+            "tier_family": "enterprise",
+            "tier_display_name": "Enterprise",
+            "role": "org-admin",
+            "created": "2026-01-01T00:00:00+0000",
+            "modified": "2026-01-05T12:00:00+0000",
+            "bsds": ("short.example.test",),
+        };
+    }
+
+    private hash<auto> makeCampaignReply(string guid = SampleCampaignGuid,
+            string name = "Spring Launch", *string desc) {
+        hash<auto> rv = {
+            "guid": guid,
+            "name": name,
+            "group_guid": SampleGroupGuid,
+            "created": "2026-01-20T11:00:00+0000",
+            "modified": "2026-01-21T14:00:00+0000",
+        };
+        if (exists desc) {
+            rv.description = desc;
+        }
+        return rv;
+    }
+
+    private hash<auto> makeQrCodeReply(string qid = SampleQrCodeId, string title = "Promo QR",
+            bool archived = False, *hash<auto> render_customizations,
+            *list<auto> tags, *string expiration_at) {
+        # Documented common subset between Bitly v4 QR responses and BitlyQrCodeDataType
+        # (omits request-only `destination`; Bitly response fields `long_urls`/`bitlink_id` are flagged as type drift).
+        hash<auto> rv = {
+            "qrcode_id": qid,
+            "group_guid": SampleGroupGuid,
+            "title": title,
+            "archived": archived,
+            "created": "2026-02-01T09:00:00+0000",
+            "modified": "2026-02-02T10:00:00+0000",
+        };
+        if (exists render_customizations) {
+            rv.render_customizations = render_customizations;
+        }
+        if (exists tags) {
+            rv.tags = tags;
+        }
+        if (exists expiration_at) {
+            rv.expiration_at = expiration_at;
+        }
+        return rv;
+    }
+
+    #! Table-driven tests for all 7 clean DPAT_API actions
+    apiActionsTableTests() {
+        list<hash<auto>> deeplinks = (
+            {
+                "app_id": "com.example.app",
+                "app_uri_path": "/promo?id=42",
+                "install_url": "https://example.test/install",
+                "install_type": "promote_install",
+            },
+        );
+        hash<auto> qr_dest_url = {
+            "long_url": "https://example.test/qr-target",
+        };
+        hash<auto> qr_dest_bitlink = {
+            "bitlink_id": "short.example.test/abc123",
+        };
+        hash<auto> qr_render = {
+            "background_color": "#FFFFFFFF",
+            "dot_pattern_color": "#112233FF",
+            "dot_pattern_type": "rounded",
+        };
+
+        list<hash<auto>> cases = (
+            {
+                "action": "shorten-bitlink",
+                "catalog_path": "/bitlinks/shorten",
+                "dp_path": ("bitlinks", "shorten"),
+                "method": "POST",
+                "wire_path": "/v4/shorten",
+                "normal_req": {
+                    "long_url": "https://example.test/article/1",
+                    "domain": "short.example.test",
+                    "group_guid": SampleGroupGuid,
+                },
+                "normal_body": {
+                    "long_url": "https://example.test/article/1",
+                    "domain": "short.example.test",
+                    "group_guid": SampleGroupGuid,
+                },
+                "normal_reply": makeBitlinkReply("short.example.test/s1", "https://example.test/article/1"),
+                "boundary_req": {
+                    "long_url": "https://example.test/minimal",
+                },
+                "boundary_body": {
+                    "long_url": "https://example.test/minimal",
+                },
+                "boundary_reply": makeBitlinkReply("bit.ly/min1", "https://example.test/minimal", "", True, ()),
+                "missing_req": {},
+                "missing_field": "long_url",
+                "semantic_bad_reqs": (
+                    {"long_url": "example.test/no-scheme"},
+                    {"long_url": "https://example.test/ok", "domain": "https://bit.ly"},
+                ),
+                "error_code": 400,
+                "error_body": {
+                    "message": "INVALID_ARG_LONG_URL",
+                    "description": "The value provided is invalid.",
+                    "resource": "bitlinks",
+                    "errors": ({"field": "long_url", "error_code": "invalid", "message": "bad url"},),
+                },
+            },
+            {
+                "action": "create-bitlink",
+                "catalog_path": "/bitlinks/create",
+                "dp_path": ("bitlinks", "create"),
+                "method": "POST",
+                "wire_path": "/v4/bitlinks",
+                "normal_req": {
+                    "long_url": "https://example.test/product/99",
+                    "domain": "short.example.test",
+                    "group_guid": SampleGroupGuid,
+                    "title": "Product Page",
+                    "tags": ("launch", "featured"),
+                    "deeplinks": deeplinks,
+                },
+                "normal_body": {
+                    "long_url": "https://example.test/product/99",
+                    "domain": "short.example.test",
+                    "group_guid": SampleGroupGuid,
+                    "title": "Product Page",
+                    "tags": ("launch", "featured"),
+                    "deeplinks": deeplinks,
+                },
+                "normal_reply": makeBitlinkReply("short.example.test/p99", "https://example.test/product/99",
+                    "Product Page", False, ("launch", "featured"), deeplinks),
+                "boundary_req": {
+                    "long_url": "https://example.test/empty-lists",
+                    "title": "",
+                    "tags": (),
+                    "deeplinks": (),
+                },
+                "boundary_body": {
+                    "long_url": "https://example.test/empty-lists",
+                    "title": "",
+                    "tags": (),
+                    "deeplinks": (),
+                },
+                "boundary_reply": makeBitlinkReply("bit.ly/e0", "https://example.test/empty-lists", "", False, (), ()),
+                "missing_req": {"title": "Missing URL"},
+                "missing_field": "long_url",
+                "semantic_bad_reqs": (
+                    {"long_url": "www.example.test/no-scheme"},
+                    {"long_url": "https://example.test/ok", "domain": "http://bad.example.test"},
+                ),
+                "error_code": 403,
+                "error_body": {
+                    "message": "FORBIDDEN",
+                    "description": "Custom domain not permitted.",
+                    "resource": "bitlinks",
+                },
+            },
+            {
+                "action": "update-group",
+                "catalog_path": "/groups/update",
+                "dp_path": ("groups", "update"),
+                "method": "PATCH",
+                "wire_path": "/v4/groups/" + SampleGroupGuid,
+                "normal_req": {
+                    "group_guid": SampleGroupGuid,
+                    "name": "Renamed Group",
+                    "organization_guid": SampleOrgGuid,
+                    "bsds": ("short.example.test", "go.example.test"),
+                },
+                "normal_body": {
+                    "name": "Renamed Group",
+                    "organization_guid": SampleOrgGuid,
+                    "bsds": ("short.example.test", "go.example.test"),
+                },
+                "normal_reply": makeGroupReply(SampleGroupGuid, "Renamed Group", True,
+                    ("short.example.test", "go.example.test")),
+                "boundary_req": {
+                    "group_guid": SampleGroupGuid,
+                    "bsds": (),
+                },
+                "boundary_body": {
+                    "bsds": (),
+                },
+                "boundary_reply": makeGroupReply(SampleGroupGuid, "Test Group", False, ()),
+                "missing_req": {"name": "No GUID"},
+                "missing_field": "group_guid",
+                "error_code": 404,
+                "error_body": {
+                    "message": "NOT_FOUND",
+                    "description": "Group does not exist.",
+                    "resource": "groups",
+                },
+            },
+            {
+                "action": "create-campaign",
+                "catalog_path": "/campaigns/create",
+                "dp_path": ("campaigns", "create"),
+                "method": "POST",
+                "wire_path": "/v4/campaigns",
+                "normal_req": {
+                    "name": "Q2 Campaign",
+                    "description": "Quarterly outreach",
+                    "group_guid": SampleGroupGuid,
+                    "channel_guids": ("Chn001", "Chn002"),
+                },
+                "normal_body": {
+                    "name": "Q2 Campaign",
+                    "description": "Quarterly outreach",
+                    "group_guid": SampleGroupGuid,
+                    "channel_guids": ("Chn001", "Chn002"),
+                },
+                "normal_reply": makeCampaignReply(SampleCampaignGuid, "Q2 Campaign", "Quarterly outreach"),
+                "boundary_req": {
+                    "name": "Minimal Campaign",
+                    "group_guid": SampleGroupGuid,
+                    "channel_guids": (),
+                },
+                "boundary_body": {
+                    "name": "Minimal Campaign",
+                    "group_guid": SampleGroupGuid,
+                    "channel_guids": (),
+                },
+                "boundary_reply": makeCampaignReply("CmpMin001", "Minimal Campaign", ""),
+                "missing_reqs": (
+                    {"name": "No Group"},
+                    {"group_guid": SampleGroupGuid},
+                ),
+                "error_code": 402,
+                "error_body": {
+                    "message": "MONTHLY_ENCODE_LIMIT_REACHED",
+                    "description": "Campaign feature requires an upgraded plan.",
+                    "resource": "campaigns",
+                },
+            },
+            {
+                "action": "update-campaign",
+                "catalog_path": "/campaigns/update",
+                "dp_path": ("campaigns", "update"),
+                "method": "PATCH",
+                "wire_path": "/v4/campaigns/" + SampleCampaignGuid,
+                "normal_req": {
+                    "campaign_guid": SampleCampaignGuid,
+                    "name": "Updated Q2 Campaign",
+                    "description": "Revised description",
+                    "channel_guids": ("Chn003",),
+                },
+                "normal_body": {
+                    "name": "Updated Q2 Campaign",
+                    "description": "Revised description",
+                    "channel_guids": ("Chn003",),
+                },
+                "normal_reply": makeCampaignReply(SampleCampaignGuid, "Updated Q2 Campaign", "Revised description"),
+                "boundary_req": {
+                    "campaign_guid": SampleCampaignGuid,
+                    "channel_guids": (),
+                },
+                "boundary_body": {
+                    "channel_guids": (),
+                },
+                "boundary_reply": makeCampaignReply(SampleCampaignGuid, "Q2 Campaign"),
+                "missing_req": {"name": "No Campaign GUID"},
+                "missing_field": "campaign_guid",
+                "error_code": 404,
+                "error_body": {
+                    "message": "NOT_FOUND",
+                    "description": "Campaign not found.",
+                    "resource": "campaigns",
+                },
+            },
+            {
+                "action": "create-qr-code",
+                "catalog_path": "/qr-codes/create",
+                "dp_path": ("qr-codes", "create"),
+                "method": "POST",
+                "wire_path": "/v4/qr-codes",
+                "normal_req": {
+                    "title": "Storefront QR",
+                    "group_guid": SampleGroupGuid,
+                    "destination": qr_dest_url,
+                    "render_customizations": qr_render,
+                    "tags": ("print", "retail"),
+                    "expiration_at": "2027-12-31T23:59:59+0000",
+                },
+                "normal_body": {
+                    "title": "Storefront QR",
+                    "group_guid": SampleGroupGuid,
+                    "destination": qr_dest_url,
+                    "render_customizations": qr_render,
+                    "tags": ("print", "retail"),
+                    "expiration_at": "2027-12-31T23:59:59+0000",
+                },
+                "normal_reply": makeQrCodeReply(SampleQrCodeId, "Storefront QR", False,
+                    qr_render, ("print", "retail"), "2027-12-31T23:59:59+0000"),
+                "boundary_req": {
+                    "title": "Coupled QR",
+                    "group_guid": SampleGroupGuid,
+                    "destination": qr_dest_bitlink,
+                    "tags": (),
+                },
+                "boundary_body": {
+                    "title": "Coupled QR",
+                    "group_guid": SampleGroupGuid,
+                    "destination": qr_dest_bitlink,
+                    "tags": (),
+                },
+                "boundary_reply": makeQrCodeReply("QrCoupled01", "Coupled QR", False, NOTHING, ()),
+                "missing_reqs": (
+                    {"title": "Missing Destination", "group_guid": SampleGroupGuid},
+                    {"group_guid": SampleGroupGuid, "destination": qr_dest_url},
+                    {"title": "Missing Group", "destination": qr_dest_url},
+                ),
+                "error_code": 422,
+                "error_body": {
+                    "message": "UNPROCESSABLE_ENTITY",
+                    "description": "Invalid QR code payload.",
+                    "resource": "qr-codes",
+                    "errors": ({"field": "destination", "error_code": "required", "message": "destination required"},),
+                },
+            },
+            {
+                "action": "update-qr-code",
+                "catalog_path": "/qr-codes/update",
+                "dp_path": ("qr-codes", "update"),
+                "method": "PATCH",
+                "wire_path": "/v4/qr-codes/" + SampleQrCodeId,
+                "normal_req": {
+                    "qrcode_id": SampleQrCodeId,
+                    "title": "Updated Storefront QR",
+                    "archived": True,
+                    "render_customizations": qr_render,
+                    "tags": ("archived-2026",),
+                    "expiration_at": "2028-01-01T00:00:00+0000",
+                },
+                "normal_body": {
+                    "title": "Updated Storefront QR",
+                    "archived": True,
+                    "render_customizations": qr_render,
+                    "tags": ("archived-2026",),
+                    "expiration_at": "2028-01-01T00:00:00+0000",
+                },
+                "normal_reply": makeQrCodeReply(SampleQrCodeId, "Updated Storefront QR", True,
+                    qr_render, ("archived-2026",), "2028-01-01T00:00:00+0000"),
+                "boundary_req": {
+                    "qrcode_id": SampleQrCodeId,
+                    "archived": False,
+                    "tags": (),
+                },
+                "boundary_body": {
+                    "archived": False,
+                    "tags": (),
+                },
+                "boundary_reply": makeQrCodeReply(SampleQrCodeId, "Storefront QR", False, NOTHING, ()),
+                "missing_req": {"title": "Missing QR ID"},
+                "missing_field": "qrcode_id",
+                "error_code": 404,
+                "error_body": {
+                    "message": "NOT_FOUND",
+                    "description": "QR code not found.",
+                    "resource": "qr-codes",
+                },
+            },
+        );
+
+        BitlyDataProvider::BitlyDeeplinkDataType deeplink_type();
+        BitlyDataProvider::BitlyQrCodeDestinationDataType qr_dest_type();
+        BitlyDataProvider::BitlyRenderCustomizationsDataType qr_rc_type();
+
+        # Request-side nested destination type checks + negative scalar rejection on nested types
+        assertEq(qr_dest_url, qr_dest_type.acceptsValue(qr_dest_url),
+            "BitlyQrCodeDestinationDataType accepts long_url");
+        assertEq(qr_dest_bitlink, qr_dest_type.acceptsValue(qr_dest_bitlink),
+            "BitlyQrCodeDestinationDataType accepts bitlink_id");
+        assertThrows("TYPE-VALUE-ERROR", sub () { deeplink_type.acceptsValue("bad"); }, NOTHING,
+            "BitlyDeeplinkDataType rejects scalar");
+        assertThrows("TYPE-VALUE-ERROR", sub () { qr_dest_type.acceptsValue("bad"); }, NOTHING,
+            "BitlyQrCodeDestinationDataType rejects scalar");
+        assertThrows("TYPE-VALUE-ERROR", sub () { qr_rc_type.acceptsValue("bad"); }, NOTHING,
+            "BitlyRenderCustomizationsDataType rejects scalar");
+
+        foreach hash<auto> tc in (cases) {
+            string label = tc.action;
+            # 1. Verify catalog entry matches provider path & action_code
+            hash<DataProviderActionInfo> cat = DataProviderActionCatalog::getAppActionEx("Bitly", tc.action);
+            assertEq(tc.catalog_path, cat.path, label + ": catalog path");
+            assertEq(DPAT_API, cat.action_code, label + ": catalog DPAT_API");
+
+            AbstractDataProvider dp = resolveProvider(tc.dp_path);
+            *AbstractDataProviderType resp_type = dp.getResponseType();
+            assertTrue(exists resp_type, label + ": has response type");
+
+            # 2. Normal request & typed reply
+            handler.setNextResponse(200, tc.normal_reply);
+            auto res = dp.doRequest(tc.normal_req);
+            assertEq(0, handler.getRemainingResponses(), label + ": normal response consumed");
+            list<hash<RecordedBitlyRequest>> reqs = handler.getRequests();
+            assertEq(1, reqs.size(), label + ": normal request count");
+            assertJsonMutation(reqs[0], tc.method, tc.wire_path, tc.normal_body, label + " normal");
+            assertEq(tc.normal_reply, res, label + ": normal result");
+            assertResponseTypeStrict(resp_type, res, label + " normal");
+
+            # Nested type validation when present
+            if (res.deeplinks) {
+                foreach hash<auto> dl in (res.deeplinks) {
+                    assertEq(dl, deeplink_type.acceptsValue(dl), label + ": nested deeplink type");
+                }
+            }
+            if (res.render_customizations) {
+                assertEq(res.render_customizations, qr_rc_type.acceptsValue(res.render_customizations),
+                    label + ": nested render_customizations type");
+            }
+
+            # 3. Minimal / boundary request & reply
+            handler.setNextResponse(200, tc.boundary_reply);
+            auto bres = dp.doRequest(tc.boundary_req);
+            assertEq(0, handler.getRemainingResponses(), label + ": boundary response consumed");
+            reqs = handler.getRequests();
+            assertEq(1, reqs.size(), label + ": boundary request count");
+            assertJsonMutation(reqs[0], tc.method, tc.wire_path, tc.boundary_body, label + " boundary");
+            assertEq(tc.boundary_reply, bres, label + ": boundary result");
+            assertEq(bres, resp_type.acceptsValue(bres), label + ": boundary acceptsValue");
+
+            # 4. Error reply & enriched Bitly error message
+            handler.setNextResponse(tc.error_code, tc.error_body);
+            assertThrows("REST-RESPONSE-ERROR", tc.error_body.message, sub () {
+                dp.doRequest(tc.normal_req);
+            }, NOTHING, label + ": error reply contains code");
+            reqs = handler.getRequests();
+            assertEq(1, reqs.size(), label + ": error sent single request");
+
+            # 5. Missing required field(s) refused BEFORE any HTTP request
+            list<hash<auto>> missing_list = tc.missing_reqs ?? (tc.missing_req,);
+            foreach hash<auto> mreq in (missing_list) {
+                handler.reset();
+                assertThrows("INVALID-REQUEST", "MISSING-VALUE-ERROR", sub () {
+                    dp.doRequest(mreq);
+                }, NOTHING, label + ": missing required field refused");
+                assertEq(0, handler.getRequests().size(), label + ": zero requests on missing required field");
+            }
+
+            # 6. Semantic invalid values refused BEFORE any HTTP request (when configured)
+            if (tc.semantic_bad_reqs) {
+                foreach hash<auto> bad_req in (tc.semantic_bad_reqs) {
+                    handler.reset();
+                    assertThrows("TYPE-VALUE-ERROR", "not a valid", sub () {
+                        dp.doRequest(bad_req);
+                    }, NOTHING, label + ": semantic validation before HTTP");
+                    assertEq(0, handler.getRequests().size(),
+                        label + ": zero requests on semantic validation error");
+                }
+            }
+
+            # 7. Unknown option refused BEFORE any HTTP request
+            handler.reset();
+            hash<auto> unknown_req = tc.normal_req + {"bogus_unknown_option": "x"};
+            assertThrows("TYPE-VALUE-ERROR", "unsupported fields", sub () {
+                dp.doRequest(unknown_req);
+            }, NOTHING, label + ": unknown option rejected");
+            assertEq(0, handler.getRequests().size(), label + ": zero requests on unknown option");
+        }
+    }
+
+    #! Table-driven tests for all 10 clean DPAT_FIND / DPAT_FIND_SINGLE record actions
+    recordActionsTableTests() {
+        hash<auto> bitlink_rec = makeBitlinkReply("short.example.test/lnk1", "https://example.test/1", "Link One",
+            False, ("tag1",));
+        hash<auto> group_rec = makeGroupReply(SampleGroupGuid, "Primary Group");
+        hash<auto> org_rec = makeOrgReply(SampleOrgGuid, "Primary Org");
+        hash<auto> campaign_rec = makeCampaignReply(SampleCampaignGuid, "Launch Campaign", "Desc");
+        hash<auto> qr_rec = makeQrCodeReply(SampleQrCodeId, "Lobby QR", False,
+            {"dot_pattern_type": "standard"}, ("lobby",));
+
+        list<hash<auto>> cases = (
+            {
+                "action": "list-bitlinks",
+                "action_code": DPAT_FIND,
+                "catalog_path": "/bitlinks",
+                "dp_path": ("bitlinks",),
+                "search_opts": {"group_guid": SampleGroupGuid},
+                "wire_path": "/v4/groups/" + SampleGroupGuid + "/bitlinks",
+                "wire_query": {"size": "50"},
+                "reply": {"links": (bitlink_rec,), "pagination": {"size": 50, "search_after": ""}},
+                "expected_records": (bitlink_rec,),
+                "empty_reply": {"links": (), "pagination": {"size": 50}},
+                "single": False,
+            },
+            {
+                "action": "list-groups",
+                "action_code": DPAT_FIND,
+                "catalog_path": "/groups",
+                "dp_path": ("groups",),
+                "search_opts": NOTHING,
+                "wire_path": "/v4/groups",
+                "wire_query": NOTHING,
+                "reply": {"groups": (group_rec,)},
+                "expected_records": (group_rec,),
+                "empty_reply": {"groups": ()},
+                "filtered_opts": {"organization_guid": SampleOrgGuid},
+                "filtered_query": {"organization_guid": SampleOrgGuid},
+                "single": False,
+            },
+            {
+                "action": "get-group",
+                "action_code": DPAT_FIND_SINGLE,
+                "catalog_path": "/groups",
+                "dp_path": ("groups",),
+                "search_opts": {"group_guid": SampleGroupGuid},
+                "wire_path": "/v4/groups/" + SampleGroupGuid,
+                "wire_query": NOTHING,
+                "reply": group_rec,
+                "expected_records": (group_rec,),
+                "single": True,
+            },
+            {
+                "action": "list-organizations",
+                "action_code": DPAT_FIND,
+                "catalog_path": "/organizations",
+                "dp_path": ("organizations",),
+                "search_opts": NOTHING,
+                "wire_path": "/v4/organizations",
+                "wire_query": NOTHING,
+                "reply": {"organizations": (org_rec,)},
+                "expected_records": (org_rec,),
+                "empty_reply": {"organizations": ()},
+                "single": False,
+            },
+            {
+                "action": "get-organization",
+                "action_code": DPAT_FIND_SINGLE,
+                "catalog_path": "/organizations",
+                "dp_path": ("organizations",),
+                "search_opts": {"organization_guid": SampleOrgGuid},
+                "wire_path": "/v4/organizations/" + SampleOrgGuid,
+                "wire_query": NOTHING,
+                "reply": org_rec,
+                "expected_records": (org_rec,),
+                "single": True,
+            },
+            {
+                "action": "list-campaigns",
+                "action_code": DPAT_FIND,
+                "catalog_path": "/campaigns",
+                "dp_path": ("campaigns",),
+                "search_opts": NOTHING,
+                "wire_path": "/v4/campaigns",
+                "wire_query": NOTHING,
+                "reply": {"campaigns": (campaign_rec,)},
+                "expected_records": (campaign_rec,),
+                "empty_reply": {"campaigns": ()},
+                "filtered_opts": {"group_guid": SampleGroupGuid},
+                "filtered_query": {"group_guid": SampleGroupGuid},
+                "single": False,
+            },
+            {
+                "action": "get-campaign",
+                "action_code": DPAT_FIND_SINGLE,
+                "catalog_path": "/campaigns",
+                "dp_path": ("campaigns",),
+                "search_opts": {"campaign_guid": SampleCampaignGuid},
+                "wire_path": "/v4/campaigns/" + SampleCampaignGuid,
+                "wire_query": NOTHING,
+                "reply": campaign_rec,
+                "expected_records": (campaign_rec,),
+                "single": True,
+            },
+            {
+                "action": "list-bsds",
+                "action_code": DPAT_FIND,
+                "catalog_path": "/bsds",
+                "dp_path": ("bsds",),
+                "search_opts": NOTHING,
+                "wire_path": "/v4/bsds",
+                "wire_query": NOTHING,
+                "reply": {"bsds": ("short.example.test", "brand.example.test")},
+                "expected_records": (
+                    {"domain": "short.example.test"},
+                    {"domain": "brand.example.test"},
+                ),
+                "empty_reply": {"bsds": ()},
+                "single": False,
+            },
+            {
+                "action": "list-qr-codes",
+                "action_code": DPAT_FIND,
+                "catalog_path": "/qr-codes",
+                "dp_path": ("qr-codes",),
+                "search_opts": {"group_guid": SampleGroupGuid},
+                "wire_path": "/v4/groups/" + SampleGroupGuid + "/qr-codes",
+                "wire_query": {"size": "50"},
+                "reply": {"qr_codes": (qr_rec,), "pagination": {"size": 50}},
+                "expected_records": (qr_rec,),
+                "empty_reply": {"qr_codes": (), "pagination": {"size": 50}},
+                "single": False,
+            },
+            {
+                "action": "get-qr-code",
+                "action_code": DPAT_FIND_SINGLE,
+                "catalog_path": "/qr-codes",
+                "dp_path": ("qr-codes",),
+                "search_opts": {"qrcode_id": SampleQrCodeId},
+                "wire_path": "/v4/qr-codes/" + SampleQrCodeId,
+                "wire_query": NOTHING,
+                "reply": qr_rec,
+                "expected_records": (qr_rec,),
+                "single": True,
+            },
+        );
+
+        foreach hash<auto> tc in (cases) {
+            string label = tc.action;
+            hash<DataProviderActionInfo> cat = DataProviderActionCatalog::getAppActionEx("Bitly", tc.action);
+            assertEq(tc.catalog_path, cat.path, label + ": catalog path");
+            assertEq(tc.action_code, cat.action_code, label + ": catalog action_code");
+
+            if (tc.single) {
+                string req_key = (keys tc.search_opts)[0];
+                assertTrue(cat.options{req_key}.required, label + ": catalog marks " + req_key + " required");
+            }
+            AbstractDataProvider dp = resolveProvider(tc.dp_path);
+            HashDataType rec_type = recordTypeFromProvider(dp, label);
+
+            # 1. Normal read + typed record validation
+            handler.setNextResponse(200, tc.reply);
+            list<hash<auto>> got = ();
+            if (tc.single) {
+                *hash<auto> single = dp.searchSingleRecord(NOTHING, tc.search_opts);
+                assertTrue(exists single, label + ": single record returned");
+                push got, single;
+            } else {
+                got = map $1, dp.searchRecords(NOTHING, tc.search_opts);
+            }
+            assertEq(0, handler.getRemainingResponses(), label + ": normal response consumed");
+            list<hash<RecordedBitlyRequest>> reqs = handler.getRequests();
+            assertEq(1, reqs.size(), label + ": normal request count");
+            assertBodylessGet(reqs[0], tc.wire_path, tc.wire_query, label + " normal");
+            assertEq(tc.expected_records, got, label + ": normal records");
+            foreach hash<auto> rec in (got) {
+                assertResponseTypeStrict(rec_type, rec, label + " record");
+            }
+
+            # 2. Optional query filter check (list-groups / list-campaigns)
+            if (tc.filtered_opts) {
+                handler.setNextResponse(200, tc.reply);
+                list<hash<auto>> fgot = map $1, dp.searchRecords(NOTHING, tc.filtered_opts);
+                reqs = handler.getRequests();
+                assertEq(1, reqs.size(), label + ": filtered request count");
+                assertBodylessGet(reqs[0], tc.wire_path, tc.filtered_query, label + " filtered");
+                assertEq(tc.expected_records, fgot, label + ": filtered records");
+            }
+
+            # 3. Empty result list & limit: 0 (no HTTP) for collection searches
+            if (!tc.single) {
+                handler.setNextResponse(200, tc.empty_reply);
+                list<hash<auto>> empty_got = map $1, dp.searchRecords(NOTHING, tc.search_opts);
+                assertEq((), empty_got, label + ": empty list returns 0 records");
+                assertEq(1, handler.getRequests().size(), label + ": empty list sent 1 request");
+
+                handler.reset();
+                hash<auto> zero_opts = (tc.search_opts ?? {}) + {"limit": 0};
+                list<hash<auto>> zero_got = map $1, dp.searchRecords(NOTHING, zero_opts);
+                assertEq((), zero_got, label + ": limit=0 returns 0 records");
+                assertEq(0, handler.getRequests().size(), label + ": limit=0 sends 0 HTTP requests");
+            }
+
+            # 4. Error reply
+            handler.setNextResponse(404, {
+                "message": "RESOURCE_NOT_FOUND",
+                "description": "Requested resource does not exist.",
+                "resource": dp.getName(),
+            });
+            assertThrows("REST-RESPONSE-ERROR", "RESOURCE_NOT_FOUND", sub () {
+                if (tc.single) {
+                    dp.searchSingleRecord(NOTHING, tc.search_opts);
+                } else {
+                    map $1, dp.searchRecords(NOTHING, tc.search_opts);
+                }
+            }, NOTHING, label + ": error reply");
+            assertEq(1, handler.getRequests().size(), label + ": error sent 1 request");
+
+            # 5. Unknown search option refused BEFORE any HTTP request
+            handler.reset();
+            hash<auto> bad_opts = (tc.search_opts ?? {}) + {"bogus_unknown_option": 1};
+            assertThrows("SEARCH-OPTION-ERROR", "invalid options", sub () {
+                if (tc.single) {
+                    dp.searchSingleRecord(NOTHING, bad_opts);
+                } else {
+                    map $1, dp.searchRecords(NOTHING, bad_opts);
+                }
+            }, NOTHING, label + ": unknown search option rejected");
+            assertEq(0, handler.getRequests().size(), label + ": zero requests on unknown search option");
+        }
+    }
+
+    #! Tests list-bitlinks filters, multi-page search_after pagination, limit early-stop, cycle guard, and auto-group
+    listBitlinksPaginationTests() {
+        AbstractDataProvider dp = resolveProvider(("bitlinks",));
+        HashDataType rec_type = recordTypeFromProvider(dp, "list-bitlinks");
+
+        # 1. Working filter parameters (omitting keyword/tags/timestamp options reported in findings)
+        hash<auto> b1 = makeBitlinkReply("short.example.test/f1", "https://example.test/f1", "Filter 1");
+        hash<auto> b2 = makeBitlinkReply("short.example.test/f2", "https://example.test/f2", "Filter 2");
+        hash<auto> b3 = makeBitlinkReply("short.example.test/f3", "https://example.test/f3", "Filter 3");
+
+        handler.reset();
+        handler.enqueueResponse(200, {
+            "links": (b1, b2),
+            "pagination": {"size": 3, "search_after": "cur-page-2"},
+        });
+        handler.enqueueResponse(200, {
+            "links": (b3,),
+            "pagination": {"size": 3, "search_after": ""},
+        });
+        list<hash<auto>> recs = map $1, dp.searchRecords(NOTHING, {
+            "group_guid": SampleGroupGuid,
+            "archived": "off",
+            "custom_bitlink": "on",
+            "campaign_guid": SampleCampaignGuid,
+            "limit": 3,
+        });
+        assertEq(0, handler.getRemainingResponses(), "list-bitlinks pagination consumed both pages");
+        list<hash<RecordedBitlyRequest>> reqs = handler.getRequests();
+        assertEq(2, reqs.size(), "list-bitlinks fetched 2 pages");
+        assertBodylessGet(reqs[0], "/v4/groups/" + SampleGroupGuid + "/bitlinks", {
+            "size": "3",
+            "archived": "off",
+            "custom_bitlink": "on",
+            "campaign_guid": SampleCampaignGuid,
+        }, "list-bitlinks page 1");
+        assertBodylessGet(reqs[1], "/v4/groups/" + SampleGroupGuid + "/bitlinks", {
+            "size": "3",
+            "search_after": "cur-page-2",
+            "archived": "off",
+            "custom_bitlink": "on",
+            "campaign_guid": SampleCampaignGuid,
+        }, "list-bitlinks page 2");
+        assertEq((b1, b2, b3), recs, "list-bitlinks combined 2 pages");
+        foreach hash<auto> rec in (recs) {
+            assertEq(rec, rec_type.acceptsValue(rec), "paginated bitlink acceptsValue");
+        }
+
+        # 2. Early stop on limit (page 2 must NOT be fetched)
+        handler.reset();
+        handler.enqueueResponse(200, {
+            "links": (b1, b2, b3),
+            "pagination": {"size": 2, "search_after": "cur-unused"},
+        });
+        list<hash<auto>> limited = map $1, dp.searchRecords(NOTHING, {
+            "group_guid": SampleGroupGuid,
+            "limit": 2,
+        });
+        assertEq(1, handler.getRequests().size(), "limit stops before second page");
+        assertEq((b1, b2), limited, "limit trims excess records from page 1");
+
+        # 2b. Local where_cond filtering with limit stops once enough matching records are collected
+        hash<auto> b_arch = makeBitlinkReply("short.example.test/arch", "https://example.test/arch", "Archived", True);
+        handler.reset();
+        handler.enqueueResponse(200, {
+            "links": (b1,),
+            "pagination": {"size": 50, "search_after": "cur-match-2"},
+        });
+        handler.enqueueResponse(200, {
+            "links": (b_arch,),
+            "pagination": {"size": 50, "search_after": "cur-match-3"},
+        });
+        list<hash<auto>> matched = map $1, dp.searchRecords({"archived": True}, {
+            "group_guid": SampleGroupGuid,
+            "limit": 1,
+        });
+        assertEq(2, handler.getRequests().size(), "where_cond+limit stops on page with 1st match");
+        assertEq((b_arch,), matched, "where_cond+limit returns matching record");
+
+        # 3. Pagination cycle guard on repeated search_after token
+        handler.reset();
+        handler.enqueueResponse(200, {
+            "links": (b1,),
+            "pagination": {"size": 50, "search_after": "stuck-cursor"},
+        });
+        handler.enqueueResponse(200, {
+            "links": (b2,),
+            "pagination": {"size": 50, "search_after": "stuck-cursor"},
+        });
+        assertThrows("PAGINATION-CYCLE-ERROR", sub () {
+            map $1, dp.searchRecords(NOTHING, {"group_guid": SampleGroupGuid});
+        }, NOTHING, "repeated search_after cursor triggers pagination guard");
+        assertEq(2, handler.getRequests().size(), "cycle guard stops after repeated token");
+
+        # 4. Auto-detect default group_guid via GET /v4/groups
+        handler.reset();
+        handler.enqueueResponse(200, {"groups": (makeGroupReply("GrpAuto01", "Auto Group"),)});
+        handler.enqueueResponse(200, {"links": (b1,), "pagination": {"size": 50}});
+        list<hash<auto>> auto_recs = map $1, dp.searchRecords();
+        reqs = handler.getRequests();
+        assertEq(2, reqs.size(), "auto-group sends GET /v4/groups then GET bitlinks");
+        assertBodylessGet(reqs[0], "/v4/groups", NOTHING, "auto-group fetch groups");
+        assertBodylessGet(reqs[1], "/v4/groups/GrpAuto01/bitlinks", {"size": "50"}, "auto-group fetch bitlinks");
+        assertEq((b1,), auto_recs, "auto-group returned bitlink");
+
+        # 5. Auto-detect throws BITLY-ERROR when no groups exist
+        handler.setNextResponse(200, {"groups": ()});
+        assertThrows("BITLY-ERROR", "group_guid is required", sub () {
+            map $1, dp.searchRecords();
+        }, NOTHING, "list-bitlinks throws BITLY-ERROR when default group missing");
+    }
+
+    #! Tests list-qr-codes multi-page search_after pagination and default group auto-detection
+    listQrCodesPaginationTests() {
+        AbstractDataProvider dp = resolveProvider(("qr-codes",));
+        HashDataType rec_type = recordTypeFromProvider(dp, "list-qr-codes");
+
+        hash<auto> q1 = makeQrCodeReply("QrPage1", "QR One");
+        hash<auto> q2 = makeQrCodeReply("QrPage2", "QR Two");
+
+        # 1. Two-page search_after pagination
+        handler.reset();
+        handler.enqueueResponse(200, {
+            "qr_codes": (q1,),
+            "pagination": {"size": 50, "search_after": "qr-cur-2"},
+        });
+        handler.enqueueResponse(200, {
+            "qr_codes": (q2,),
+            "pagination": {"size": 50, "search_after": ""},
+        });
+        list<hash<auto>> recs = map $1, dp.searchRecords(NOTHING, {"group_guid": SampleGroupGuid});
+        assertEq(0, handler.getRemainingResponses(), "list-qr-codes consumed both pages");
+        list<hash<RecordedBitlyRequest>> reqs = handler.getRequests();
+        assertEq(2, reqs.size(), "list-qr-codes fetched 2 pages");
+        assertBodylessGet(reqs[0], "/v4/groups/" + SampleGroupGuid + "/qr-codes", {"size": "50"},
+            "list-qr-codes page 1");
+        assertBodylessGet(reqs[1], "/v4/groups/" + SampleGroupGuid + "/qr-codes", {
+            "size": "50",
+            "search_after": "qr-cur-2",
+        }, "list-qr-codes page 2");
+        assertEq((q1, q2), recs, "list-qr-codes combined records");
+        foreach hash<auto> rec in (recs) {
+            assertEq(rec, rec_type.acceptsValue(rec), "paginated qr code acceptsValue");
+        }
+
+        # 2. Auto-detect default group_guid via GET /v4/groups
+        handler.reset();
+        handler.enqueueResponse(200, {"groups": (makeGroupReply("GrpQrAuto", "QR Auto Group"),)});
+        handler.enqueueResponse(200, {"qr_codes": (q1,), "pagination": {"size": 50}});
+        list<hash<auto>> auto_recs = map $1, dp.searchRecords();
+        reqs = handler.getRequests();
+        assertEq(2, reqs.size(), "list-qr-codes auto-group sends 2 requests");
+        assertBodylessGet(reqs[0], "/v4/groups", NOTHING, "list-qr-codes auto-group GET groups");
+        assertBodylessGet(reqs[1], "/v4/groups/GrpQrAuto/qr-codes", {"size": "50"},
+            "list-qr-codes auto-group GET qr-codes");
+        assertEq((q1,), auto_recs, "list-qr-codes auto-group result");
+
+        # 3. Auto-detect throws BITLY-ERROR when no groups exist
+        handler.setNextResponse(200, {"groups": ()});
+        assertThrows("BITLY-ERROR", "group_guid is required", sub () {
+            map $1, dp.searchRecords();
+        }, NOTHING, "list-qr-codes throws BITLY-ERROR when default group missing");
+    }
+
+    #! Tests all 5 supported reference data loaders and error resilience
+    referenceDataTests() {
+        *hash<string, bool> supported = root.getSupportedReferenceData();
+        assertEq({
+            "bitlinks": True,
+            "groups": True,
+            "organizations": True,
+            "campaigns": True,
+            "qrcodes": True,
+        }, supported, "supported reference data map");
+
+        # groups
+        handler.setNextResponse(200, {"groups": (makeGroupReply("GrpRef1", "Ref Group"),)});
+        *list<hash<AllowedValueInfo>> gref = root.getReferenceData("groups");
+        assertEq(1, gref.size(), "groups ref count");
+        assertEq("GrpRef1", gref[0].value, "groups ref value");
+        assertEq("Ref Group", gref[0].display_name, "groups ref display_name");
+        assertBodylessGet(handler.getRequests()[0], "/v4/groups", NOTHING, "ref groups");
+
+        # organizations
+        handler.setNextResponse(200, {"organizations": (makeOrgReply("OrgRef1", "Ref Org"),)});
+        *list<hash<AllowedValueInfo>> oref = root.getReferenceData("organizations");
+        assertEq(1, oref.size(), "orgs ref count");
+        assertEq("OrgRef1", oref[0].value, "orgs ref value");
+        assertBodylessGet(handler.getRequests()[0], "/v4/organizations", NOTHING, "ref organizations");
+
+        # campaigns with explicit group_guid
+        handler.setNextResponse(200, {"campaigns": (makeCampaignReply("CmpRef1", "Ref Camp"),)});
+        *list<hash<AllowedValueInfo>> cref = root.getReferenceData("campaigns", {"group_guid": SampleGroupGuid});
+        assertEq(1, cref.size(), "campaigns ref count");
+        assertEq("CmpRef1", cref[0].value, "campaigns ref value");
+        assertBodylessGet(handler.getRequests()[0], "/v4/campaigns", {"group_guid": SampleGroupGuid},
+            "ref campaigns");
+
+        # bitlinks with explicit group_guid (covers titled and untitled display formatting)
+        handler.setNextResponse(200, {
+            "links": (
+                makeBitlinkReply("short.example.test/r1", "https://example.test/r1", "Named"),
+                makeBitlinkReply("short.example.test/r2", "https://example.test/r2"),
+            ),
+            "pagination": {"size": 50},
+        });
+        *list<hash<AllowedValueInfo>> bref = root.getReferenceData("bitlinks", {"group_guid": SampleGroupGuid});
+        assertEq(2, bref.size(), "bitlinks ref count");
+        assertEq("Named (short.example.test/r1)", bref[0].display_name, "titled bitlink display");
+        assertEq("short.example.test/r2", bref[1].display_name, "untitled bitlink display");
+        assertBodylessGet(handler.getRequests()[0], "/v4/groups/" + SampleGroupGuid + "/bitlinks",
+            {"size": "50"}, "ref bitlinks");
+
+        # qrcodes with auto-group detection
+        handler.reset();
+        handler.enqueueResponse(200, {"groups": (makeGroupReply("GrpRefQr", "QR Ref Group"),)});
+        handler.enqueueResponse(200, {
+            "qr_codes": (makeQrCodeReply("QrRef1", "Ref QR"),),
+            "pagination": {"size": 50},
+        });
+        *list<hash<AllowedValueInfo>> qref = root.getReferenceData("qrcodes");
+        assertEq(1, qref.size(), "qrcodes ref count");
+        assertEq("QrRef1", qref[0].value, "qrcodes ref value");
+        assertEq("Ref QR (QrRef1)", qref[0].display_name, "qrcodes ref display");
+        assertEq(2, handler.getRequests().size(), "qrcodes ref fetched groups then qr-codes");
+
+        # Error resilience: HTTP 500 returns empty list without throwing
+        handler.setNextResponse(500, {"message": "INTERNAL_ERROR", "description": "boom"});
+        *list<hash<AllowedValueInfo>> err_ref = root.getReferenceData("groups");
+        assertEq((), err_ref, "reference data returns empty list on server error");
+
+        # Unknown reference data type returns NOTHING with 0 HTTP requests
+        handler.reset();
+        assertNothing(root.getReferenceData("nonexistent"), "unknown reference type returns NOTHING");
+        assertEq(0, handler.getRequests().size(), "unknown reference type sends 0 requests");
+    }
+
+    #! Tests Bitly API error description formatting and provider constructor / lifecycle helpers
+    errorFormattingAndLifecycleTests() {
+        AbstractDataProvider groups_dp = resolveProvider(("groups",));
+
+        # 1. message + description + resource + field errors
+        handler.setNextResponse(400, {
+            "message": "INVALID_ARG",
+            "description": "Validation failed",
+            "resource": "groups",
+            "errors": ({"field": "name", "error_code": "invalid", "message": "too long"},),
+        });
+        try {
+            map $1, groups_dp.searchRecords();
+            fail("expected REST-RESPONSE-ERROR");
+        } catch (hash<ExceptionInfo> ex) {
+            assertEq("REST-RESPONSE-ERROR", ex.err);
+            assertTrue(ex.desc.find("INVALID_ARG: Validation failed") >= 0, "has code and prose");
+            assertTrue(ex.desc.find("(resource: groups)") >= 0, "has resource");
+            assertTrue(ex.desc.find("name") >= 0 && ex.desc.find("too long") >= 0, "has field error");
+        }
+
+        # 2. message-only error
+        handler.setNextResponse(401, {"message": "UNAUTHORIZED"});
+        assertThrows("REST-RESPONSE-ERROR", "UNAUTHORIZED", sub () {
+            map $1, groups_dp.searchRecords();
+        }, NOTHING, "message-only error formatting");
+
+        # 3. description-only error
+        handler.setNextResponse(403, {"description": "Access denied by policy"});
+        assertThrows("REST-RESPONSE-ERROR", "Access denied by policy", sub () {
+            map $1, groups_dp.searchRecords();
+        }, NOTHING, "description-only error formatting");
+
+        # 4. Non-JSON error body
+        handler.setNextResponse(503, "Service temporarily unavailable");
+        assertThrows("REST-RESPONSE-ERROR", sub () {
+            map $1, groups_dp.searchRecords();
+        }, NOTHING, "plain-text error body handled cleanly");
+
+        # 5. Constructor via options hash, invalid constructor option refused before HTTP, children, token & logger
+        BitlyDataProvider::BitlyDataProvider opt_dp({"bitlyrestclient": rest});
+        assertEq("bitly", opt_dp.getName(), "options constructor name");
+        assertTrue(opt_dp.getRestClient() === rest, "options constructor reuses client");
+        assertNothing(opt_dp.getConnection(), "client-constructed provider has no connection");
+        assertNothing(opt_dp.getChildProvider("does-not-exist"), "unknown child returns NOTHING");
+        list<string> children = sort(opt_dp.getChildProviderNames());
+        foreach string expected_child in (("bitlinks", "bsds", "campaigns", "events", "groups",
+                "organizations", "qr-codes")) {
+            assertTrue(inlist(expected_child, children),
+                sprintf("root child provider %y listed", expected_child));
+        }
+
+        assertThrows("CONSTRUCTOR-ERROR", sub () {
+            new BitlyDataProvider::BitlyDataProvider({"bogus_ctor_opt": True});
+        }, NOTHING, "invalid constructor option rejected");
+
+        assertThrows("UPDATE-CONNECTION-UNSUPPORTED", "client", sub () {
+            opt_dp.updateConnectionObjects(opt_dp, rest);
+        }, NOTHING, "updateConnectionObjects raises UPDATE-CONNECTION-UNSUPPORTED (client)");
+        assertTrue(opt_dp.updateConnectionToken(<ConnectionTokenInfo>{
+            "token_type": "Bearer",
+            "token": "rotated-test-token-0002",
+        }), "updateConnectionToken succeeds");
+
+        Logger test_logger("BitlyLoggerTest", LoggerLevel::getLevelFatal());
+        opt_dp.setLogger(test_logger);
+
+        # Verify rotated token is sent on next request, then restore TestApiKey
+        handler.setNextResponse(200, {"groups": ()});
+        map $1, opt_dp.getChildProvider("groups").searchRecords();
+        assertEq("Bearer rotated-test-token-0002", handler.getRequests()[0].authorization,
+            "rotated token sent in Authorization header");
+        assertTrue(opt_dp.updateConnectionToken(<ConnectionTokenInfo>{
+            "token_type": "Bearer",
+            "token": TestApiKey,
+        }), "restored TestApiKey");
+    }
+}

@@ -75,11 +75,20 @@ public:
 class QoreFunctionalRangeOperator : public FunctionalOperatorInterface, public RangeIterator {
 protected:
     ExceptionSink* xsink;
+    //! the distance between the ends; computed as unsigned, where an overflow is defined (qore#8330)
+    uint64_t span;
 
 public:
     //! the range from \a start to \a stop, both included, in either direction
     DLLLOCAL QoreFunctionalRangeOperator(int64 start, int64 stop, ExceptionSink* xs)
-        : RangeIterator(start, stop, 1, &Nothing, true, xs), xsink(xs) {
+        : RangeIterator(start, stop, 1, &Nothing, true, xs), xsink(xs), span(start < stop
+            ? static_cast<uint64_t>(stop) - static_cast<uint64_t>(start)
+            : static_cast<uint64_t>(start) - static_cast<uint64_t>(stop)) {
+    }
+
+    //! the number of elements, SIZE_MAX if it does not fit in a size_t
+    DLLLOCAL size_t getElementCount() const {
+        return span >= SIZE_MAX ? SIZE_MAX : static_cast<size_t>(span) + 1;
     }
 
     DLLLOCAL virtual ~QoreFunctionalRangeOperator() {

@@ -56,6 +56,28 @@
 #include <string>
 #include <vector>
 
+// only the host may read the numbers of refused accesses, also those of a manager that sandboxed code created
+// (qore#10461)
+static int qore_sandbox_access_refusals_check_caller(const QoreObject* self, const char* what, ExceptionSink* xsink) {
+    if (!(self ? qore_method_caller_is_untrusted(*self) : qore_caller_is_untrusted())) {
+        return 0;
+    }
+    xsink->raiseException("SANDBOX-ACCESS-ERROR", "%s: sandboxed code, or code whose functional domains are restricted, "
+        "cannot read the numbers of refused accesses", what);
+    return -1;
+}
+
+// returns the numbers that get() gives for the kinds of access
+template <typename F>
+static QoreHashNode* qore_get_access_refusal_info(F&& get, ExceptionSink* xsink) {
+    ReferenceHolder<QoreHashNode> rv(new QoreHashNode(hashdeclSandboxAccessRefusalInfo, xsink), xsink);
+    rv->setKeyValue("filesystem", get(QoreAccessKind::Filesystem), xsink);
+    rv->setKeyValue("network", get(QoreAccessKind::Network), xsink);
+    rv->setKeyValue("process", get(QoreAccessKind::Process), xsink);
+    rv->setKeyValue("datasource", get(QoreAccessKind::Datasource), xsink);
+    return rv.release();
+}
+
 // the values of a sandbox manager for the value-aware registration checks (qore#6948): its private data holds the
 // rules of its policies (strings, addresses, ports and flags), counters, its memory account, C++ callbacks and the C++
 // managers that it composes, and no Qore value; the visitor makes it readable for the checks of code that no sandbox
@@ -668,7 +690,8 @@ static QoreHashNode* qore_sandbox_immediate_caller_hash(const QoreImmediateCalle
 static void qore_sandbox_check_network_connect(const char* host, int64 port, ExceptionSink* xsink) {
     if (port < 1 || port > 65535) {
         // a host that can hold credentials is masked (qore_msg_host_text(); qore#8827)
-        xsink->raiseException("NETWORK-ACCESS-DENIED", "port " QLLD " of host '%s' is not a valid TCP port", port,
+        qore_raise_access_refusal(xsink, QoreAccessKind::Network,
+            "port " QLLD " of host '%s' is not a valid TCP port", port,
             qore_msg_host_text(host).c_str());
         return;
     }
@@ -832,6 +855,24 @@ hashdecl SandboxAsyncQueueInfo {
     int timers = 0;
 }
 
+//! How many accesses were refused, by kind (see @ref sandbox_access_refusals)
+/** @see
+    - SandboxManager::getAccessRefusals()
+    - SandboxManager::getThreadAccessRefusals()
+
+    @since %Qore 3.0 (qore#10461)
+*/
+hashdecl SandboxAccessRefusalInfo {
+    //! files and directories (\c FILESYSTEM-ACCESS-DENIED)
+    int filesystem = 0;
+    //! network addresses, for connections, binds and listeners (\c NETWORK-ACCESS-DENIED)
+    int network = 0;
+    //! processes (\c PROCESS-ACCESS-DENIED)
+    int process = 0;
+    //! datasources (\c DATASOURCE-ACCESS-DENIED)
+    int datasource = 0;
+}
+
 //! Full sandbox configuration
 /** @since %Qore 3.0
 */
@@ -969,6 +1010,43 @@ const QSEL_CODE_SAFETY = QSEL_CODE_SAFETY;
 //! Tenant isolation (the default): the checks of @ref QSEL_CODE_SAFETY and the owner rules of the sandbox
 const QSEL_TENANT_ISOLATION = QSEL_TENANT_ISOLATION;
 ///@}
+
+// returns true if the file-system policy in force allows the access (see SandboxManager::isFilesystemAccessAllowed())
+/* @param method the name of the method, for errors
+    @param flags 0 or QSEC_PIN_TREE
+*/
+static bool is_filesystem_access_allowed(const char* method, const QoreStringNode* path, int64 access_modes, int flags,
+        ExceptionSink* xsink) {
+    if (!access_modes || (access_modes & ~QSEC_ALL)) {
+        xsink->raiseException("SANDBOX-ARGUMENT-ERROR", "SandboxManager::%s(): invalid access modes " QLLD, method,
+            access_modes);
+        return false;
+    }
+    TempEncodingHelper npath(path, QCS_DEFAULT, xsink);
+    if (*xsink || q_check_path(**npath, "SANDBOX-PATH-ERROR", xsink)) {
+        return false;
+    }
+    QoreSandboxManagerHelper smh(QoreSandboxManagerHelper::Policy);
+    if (!smh) {
+        // no policy applies, so the access would not be checked
+        return true;
+    }
+    ExceptionSink xsink2;
+    // a question of the calling code: nothing is refused to it
+    QoreAccessProbe probe(xsink2);
+    if (smh->checkFilesystemAccess(npath->c_str(), (int)access_modes | flags, &xsink2)) {
+        return true;
+    }
+    // only a denial is the answer; any other error (the path cannot be resolved) is raised as for the operation
+    QoreValue err = xsink2.getExceptionErr();
+    QoreStringDataHelper err_str(err);
+    if (err_str && !strcmp(err_str.c_str(), "FILESYSTEM-ACCESS-DENIED")) {
+        xsink2.clear();
+        return false;
+    }
+    xsink->assimilate(xsink2);
+    return false;
+}
 
 //! Unified sandbox manager combining filesystem, network, and resource controls
 /** The SandboxManager class provides a unified interface for all
@@ -1124,15 +1202,17 @@ SandboxManager::copy() {
     of its own does, counts against the limit of the sandbox that governs the code calling into the module, for the
     whole life of the pool (code that submits tasks to it later does not change that sandbox).  Code that runs under
     a composition of sandboxes (see @ref Qore::SandboxManager::callGovernedComposed() "callGovernedComposed()") counts
-    its threads against the limit of each of them.  The thread that calls into the sandbox, the threads
-    of the async I/O controller, and the threads that deliver the events of WebSocket clients and event streams to an
-    application (at most 16 for an isolation domain; see the module \c AsyncSocketIo) are not counted.
+    its threads against the limit of each of them, and with nested sandboxes a thread counts against the limit of the
+    sandbox of every enclosing call as well (see @ref sandbox_resources).  The thread that calls into the sandbox, the
+    threads of the async I/O controller, and the threads that deliver the events of WebSocket clients and event streams
+    to an application (at most 16 for an isolation domain; see the module \c AsyncSocketIo) are not counted.
 
     Starting a thread at the limit raises \c THREAD-CREATION-FAILURE in the code that starts it.  A thread stops
     counting when it ends, after its data has been released and before its \c "FINISHED" event is published (see
     @ref Qore::Program::waitForThreads() "Program::waitForThreads()"), and, for a thread that Qore joins later, when it
     has been joined, so that the operating system threads of a sandbox, not only its running ones, stay within the
-    limit.  Lowering the limit does not affect threads already running.
+    limit.  Lowering the limit does not affect threads already running; a limit that is set, raised or lowered holds
+    from the next start on.
 
     @note An ending thread still counts while the destructors of its values run: such a destructor must not wait for
     a task or a thread that needs the slot of its own thread to start
@@ -1470,12 +1550,12 @@ list<hash<SandboxCallCpuInfo>> SandboxManager::getCallCPUTimes() {
 //! Sets the memory limit of the sandbox
 /** @param max_memory_bytes the limit in bytes; 0 = unlimited
 
-    The limit applies to the memory held by the values (strings, lists, hashes, objects, binary data) that code
-    governed by the sandbox created and that are still alive, wherever they are now: data passed out of the sandbox
-    stays charged to it until it is freed.  Memory allocated inside third-party libraries or by the interpreter itself
-    is not counted.  With nested sandboxes, the memory is also charged to every enclosing sandbox call with a memory
-    limit; if a memory limit is set while a call into the sandbox is already running without one, nested entries into
-    the sandbox start enforcing it.
+    The limit applies to the memory held by the values (strings, lists, hashes, objects, binary data, buffers, numbers,
+    and the entries of queues, channels and tree maps) that code governed by the sandbox created and that are still
+    alive, wherever they are now: data passed out of the sandbox stays charged to it until it is freed.  Memory
+    allocated inside third-party libraries or by the interpreter itself is not counted.  With nested sandboxes,
+    the memory is also charged to every enclosing sandbox call with a memory limit; if a memory limit is set while a
+    call into the sandbox is already running without one, nested entries into the sandbox start enforcing it.
 
     When the memory in use exceeds the limit, the thread that exceeded it and the other threads that are running calls
     in the sandbox raise \c SANDBOX-MEMORY-LIMIT, each at its next cancellation point, and again at every cancellation
@@ -1655,6 +1735,80 @@ if (sm.getMemoryRefusals() > before) {
 */
 int SandboxManager::getMemoryRefusals() {
     return sm->getMemoryRefusals();
+}
+
+//! Returns how many accesses to files, addresses, processes and datasources were refused to the code of the sandbox
+/** Each refusal is counted when it is decided, whether the code handles its exception or not, and the numbers never
+    decrease.  An exception that the code raises itself, also one with the same code, is not counted.  The host compares
+    the numbers before and after a call to see if an access was refused in it; see @ref sandbox_access_refusals for what
+    is counted and what is not.
+
+    @par Example:
+    @code{.py}
+hash<SandboxAccessRefusalInfo> before = sm.getAccessRefusals();
+auto result = p.callFunction("report");
+if (sm.getAccessRefusals().network > before.network) {
+    printf("the report can be incomplete: the sandbox refused a network access\n");
+}
+    @endcode
+
+    @return the numbers since the sandbox was created; for a composite of sandboxes, the highest numbers of its
+    sandboxes
+
+    @throw SANDBOX-ACCESS-ERROR the calling code is sandboxed, its functional domains are restricted, or it runs for such
+    code, as a callback of the host that sandboxed code calls does
+
+    @note
+    - other calls into the sandbox that run at the same time are counted as well; use getThreadAccessRefusals() for the
+      calls of one thread
+    - use @ref Qore::Option::HAVE_SANDBOX_ACCESS_REFUSALS "HAVE_SANDBOX_ACCESS_REFUSALS" to check for the method
+      (\c %ifdef HAVE_SANDBOX_ACCESS_REFUSALS)
+
+    @see
+    - getThreadAccessRefusals()
+    - getMemoryRefusals()
+
+    @since %Qore 3.0 (qore#10461)
+*/
+hash<SandboxAccessRefusalInfo> SandboxManager::getAccessRefusals() {
+    if (qore_sandbox_access_refusals_check_caller(self, "SandboxManager::getAccessRefusals()", xsink)) {
+        return QoreValue();
+    }
+    return qore_get_access_refusal_info([sm](QoreAccessKind kind) { return sm->getAccessRefusals(kind); }, xsink);
+}
+
+//! Returns how many accesses to files, addresses, processes and datasources were refused to the calling thread
+/** As getAccessRefusals(), but for the calling thread and for every sandbox: also refusals of a sandbox that the called
+    code created itself.  A refusal of an asynchronous operation is counted for the thread that submitted it, when it
+    is decided: a refusal of an operation that has not ended yet is not counted yet, and one of an operation that an
+    earlier call left behind can be counted during a later call.  Code that runs in other threads is counted for those
+    threads.
+
+    @par Example:
+    @code{.py}
+hash<SandboxAccessRefusalInfo> before = SandboxManager::getThreadAccessRefusals();
+auto result = p.callFunction("report");
+bool refused = SandboxManager::getThreadAccessRefusals().network > before.network;
+    @endcode
+
+    @return the numbers since the thread was started
+
+    @throw SANDBOX-ACCESS-ERROR the calling code is sandboxed, its functional domains are restricted, or it runs for such
+    code, as a callback of the host that sandboxed code calls does
+
+    @note the numbers do not say whose access was refused; getAccessRefusals() does for one sandbox
+
+    @see
+    - @ref sandbox_access_refusals
+    - getAccessRefusals()
+
+    @since %Qore 3.0 (qore#10461)
+*/
+static hash<SandboxAccessRefusalInfo> SandboxManager::getThreadAccessRefusals() {
+    if (qore_sandbox_access_refusals_check_caller(nullptr, "SandboxManager::getThreadAccessRefusals()", xsink)) {
+        return QoreValue();
+    }
+    return qore_get_access_refusal_info(qore_get_thread_access_refusals, xsink);
 }
 
 //! Returns the smallest memory limit that applies to the current call
@@ -2007,6 +2161,9 @@ nothing SandboxManager::addFilesystemAllowedPath(string path, int access_modes) 
 
     @note Denied paths always take precedence over allowed paths.
     This allows for fine-grained "allow all except" patterns.
+
+    @note A directory that contains a denied path cannot be renamed, and nothing can be renamed to such a path
+    (\c FILESYSTEM-ACCESS-DENIED), as the rules are compared with paths.
 
     @note The path is canonicalized before it is stored; it does not have to exist yet.
 
@@ -2959,6 +3116,7 @@ static nothing SandboxManager::checkNetworkConnect(string host, int port) [dom=N
     // a host name with a NUL character would be resolved and checked cut at the NUL character, as socket targets are
     // not (qore#9064)
     if (q_check_host_service(*h, nullptr, "NETWORK-ACCESS-DENIED", xsink)) {
+        qore_count_access_refusal(QoreAccessKind::Network);
         return QoreValue();
     }
     qore_sandbox_check_network_connect(h->c_str(), port, xsink);
@@ -2981,8 +3139,9 @@ static nothing SandboxManager::checkNetworkConnect(string host, int port) [dom=N
     @return @ref True if the policy allows the access, or if no policy is in force for the calling code; @ref False if
     it does not allow it
 
-    @throw SANDBOX-PATH-ERROR the path cannot be resolved (for example, a component of it cannot be searched), as for
-    the operation; the path contains a NUL character (see @ref path_nul_characters)
+    @throw SANDBOX-PATH-ERROR the path cannot be resolved (for example, a component of it cannot be searched) because of
+    an error in a place that the policy allows, as for the operation; the path contains a NUL character (see
+    @ref path_nul_characters)
     @throw SANDBOX-ARGUMENT-ERROR \a access_modes is 0 or has bits that are not filesystem access modes
 
     @note This method is in the \c FILESYSTEM @ref function_domains "functional domain": code restricted from the
@@ -2996,33 +3155,43 @@ bool can_delete = SandboxManager::isFilesystemAccessAllowed("/var/spool/out/.tmp
     @since %Qore 3.0
 */
 static bool SandboxManager::isFilesystemAccessAllowed(string path, int access_modes) [dom=FILESYSTEM] {
-    if (!access_modes || (access_modes & ~QSEC_ALL)) {
-        xsink->raiseException("SANDBOX-ARGUMENT-ERROR", "SandboxManager::isFilesystemAccessAllowed(): invalid access "
-            "modes " QLLD, access_modes);
-        return QoreValue();
-    }
-    TempEncodingHelper npath(path, QCS_DEFAULT, xsink);
-    if (*xsink || q_check_path(**npath, "SANDBOX-PATH-ERROR", xsink)) {
-        return QoreValue();
-    }
-    QoreSandboxManagerHelper smh(QoreSandboxManagerHelper::Policy);
-    if (!smh) {
-        // no policy applies, so the access would not be checked
-        return true;
-    }
-    ExceptionSink xsink2;
-    if (smh->checkFilesystemAccess(npath->c_str(), (int)access_modes, &xsink2)) {
-        return true;
-    }
-    // only a denial is the answer; any other error (the path cannot be resolved) is raised as for the operation
-    QoreValue err = xsink2.getExceptionErr();
-    QoreStringDataHelper err_str(err);
-    if (err_str && !strcmp(err_str.c_str(), "FILESYSTEM-ACCESS-DENIED")) {
-        xsink2.clear();
-        return false;
-    }
-    xsink->assimilate(xsink2);
-    return QoreValue();
+    return is_filesystem_access_allowed("isFilesystemAccessAllowed", path, access_modes, 0, xsink);
+}
+
+//! Returns @ref True if the filesystem policy in force allows the given access to a path and everything below it
+/** As isFilesystemAccessAllowed(), but a path above a denied path (see addFilesystemDeniedPath()) is not allowed
+    either.  Only the rules of the policy are asked: the directory is not read, and what is below it does not have to
+    exist.
+    Code that renames or removes a directory as a whole uses it to know if it can do so before it changes anything.
+
+    Symbolic links below the path that lead to other directories are not considered.
+
+    @param path the path to check
+    @param access_modes the access, a combination of the @ref sandbox_fs_modes "QSEC_*" filesystem access modes;
+    all of them must be allowed
+
+    @return @ref True if the policy allows the access to the path and denies no path below it, or if no policy is in
+    force for the calling code; @ref False otherwise
+
+    @throw SANDBOX-PATH-ERROR the path cannot be resolved (for example, a component of it cannot be searched) because of
+    an error in a place that the policy allows, as for the operation; the path contains a NUL character (see
+    @ref path_nul_characters)
+    @throw SANDBOX-ARGUMENT-ERROR \a access_modes is 0 or has bits that are not filesystem access modes
+
+    @note This method is in the \c FILESYSTEM @ref function_domains "functional domain": code restricted from the
+    file system cannot call it, but module code that such code calls can call it
+
+    @par Example:
+    @code{.py}
+bool can_remove = SandboxManager::isFilesystemTreeAccessAllowed("/var/spool/out/old", QSEC_DELETE);
+    @endcode
+
+    @see isFilesystemAccessAllowed()
+
+    @since %Qore 3.0
+*/
+static bool SandboxManager::isFilesystemTreeAccessAllowed(string path, int access_modes) [dom=FILESYSTEM] {
+    return is_filesystem_access_allowed("isFilesystemTreeAccessAllowed", path, access_modes, QSEC_PIN_TREE, xsink);
 }
 
 //! Registers a fixed privileged resource operation before entering sandbox execution
@@ -5793,6 +5962,11 @@ static nothing SandboxManager::transferObjectToProgram(object obj, Program[QoreP
     restricted too, also when it is the code of the host's own closure that the restricted code had the thread run,
     unless it is library module code, which is the same code on any thread, as when restricted code calls it
     synchronously (so that a handover between library code works on such a thread as in a call).
+
+    A module that is not library code, such as one loaded by its path, is governed by the sandbox of the code that
+    loads it first in the process: if sandboxed code loads it, or if it is loaded into a sandboxed %Program, its code
+    is restricted as an immediate caller, also in a method of an object of one of its classes that trusted code calls.
+    If the host loaded it before, without a sandbox, its code is the host's and is not restricted.
 
     The frames are the calls between the code of different %Programs, which every execution mode records, also for
     the code of AOT-compiled modules; calls within a %Program are not frames, so the method costs the calls nothing.

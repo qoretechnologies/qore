@@ -1664,8 +1664,8 @@
           "message": "새 구매 기록 생성"
         },
         "app.S2l0.action.Y3JlYXRlLXB1cmNoYXNl.desc": {
-          "source": "Create a new purchase record in Kit for e-commerce tracking",
-          "message": "전자상거래 추적을 위해 Kit에서 새 구매 기록 생성"
+          "source": "Create a purchase for e-commerce tracking. Kit requires the buyer's email, transaction ID, status, subtotal, tax, shipping, discount, total, currency, transaction time and products. For each product supply name, pid, lid, quantity, unit_price and sku.",
+          "message": "전자상거래 추적을 위한 구매를 생성합니다. Kit에는 구매자 이메일, 거래 ID, 상태, 소계, 세금, 배송비, 할인, 총액, 통화, 거래 시간 및 상품이 필요합니다. 각 상품에 대해 name, pid, lid, quantity, unit_price, sku를 제공하세요."
         },
         "app.S2l0.action.Y3JlYXRlLXB1cmNoYXNl.option.ZW1haWxfYWRkcmVzcw.display_name": {
           "source": "Email address",
@@ -1700,8 +1700,8 @@
           "message": "구매 상품 목록"
         },
         "app.S2l0.action.Y3JlYXRlLXB1cmNoYXNl.option.cHJvZHVjdHM.desc": {
-          "source": "A list of products in the purchase, each containing product details such as `name`, `pid`, `lid`, `quantity`, and `unit_price`",
-          "message": "`name`, `pid`, `lid`, `quantity`, `unit_price` 등과 같은 상품 세부 정보가 포함된 구매 상품 목록"
+          "source": "A list of products in the purchase, each containing product details such as `name`, `pid`, `lid`, `quantity`, `unit_price`, and `sku`",
+          "message": "구매에 포함된 상품 목록으로, 각 항목에는 `name`, `pid`, `lid`, `quantity`, `unit_price`, `sku` 등의 상품 세부 정보가 포함됩니다"
         },
         "app.S2l0.action.Y3JlYXRlLXB1cmNoYXNl.option.cHJvZHVjdHM.field.bGlk.display_name": {
           "source": "Line item ID",
@@ -1784,8 +1784,8 @@
           "message": "통화 코드"
         },
         "app.S2l0.action.Y3JlYXRlLXB1cmNoYXNl.option.Y3VycmVuY3k.desc": {
-          "source": "The ISO 4217 currency code for the purchase (defaults to `USD`)",
-          "message": "구매에 대한 ISO 4217 통화 코드(기본값: `USD`)"
+          "source": "The three-letter ISO 4217 currency code required by Kit",
+          "message": "Kit에서 요구하는 3자리 ISO 4217 통화 코드"
         },
         "app.S2l0.action.Y3JlYXRlLXB1cmNoYXNl.option.dHJhbnNhY3Rpb25fdGltZQ.display_name": {
           "source": "Transaction time",
@@ -1796,8 +1796,8 @@
           "message": "트랜잭션이 발생한 시점"
         },
         "app.S2l0.action.Y3JlYXRlLXB1cmNoYXNl.option.dHJhbnNhY3Rpb25fdGltZQ.desc": {
-          "source": "The timestamp when the transaction occurred",
-          "message": "트랜잭션이 발생한 타임스탬프"
+          "source": "The timestamp when the transaction occurred. Kit requires this field",
+          "message": "거래가 발생한 타임스탬프입니다. Kit에서는 이 필드가 필수입니다"
         },
         "app.S2l0.action.Y3JlYXRlLXB1cmNoYXNl.option.c3VidG90YWw.display_name": {
           "source": "Subtotal",
@@ -1808,8 +1808,8 @@
           "message": "구매 소계"
         },
         "app.S2l0.action.Y3JlYXRlLXB1cmNoYXNl.option.c3VidG90YWw.desc": {
-          "source": "The subtotal amount of the purchase before tax, shipping, and discount",
-          "message": "세금, 배송비 및 할인이 적용되기 전 구매 소계 금액"
+          "source": "The subtotal amount of the purchase before tax, shipping, and discount. Kit requires this field",
+          "message": "세금, 배송비 및 할인을 제외한 구매 소계 금액입니다. Kit에서는 이 필드가 필수입니다"
         },
         "app.S2l0.action.Y3JlYXRlLXB1cmNoYXNl.option.dGF4.display_name": {
           "source": "Tax",
@@ -1820,8 +1820,8 @@
           "message": "세액"
         },
         "app.S2l0.action.Y3JlYXRlLXB1cmNoYXNl.option.dGF4.desc": {
-          "source": "The tax amount applied to the purchase",
-          "message": "구매에 적용된 세액"
+          "source": "The tax amount applied to the purchase. Kit requires this field",
+          "message": "구매에 적용된 세금 금액입니다. Kit에서는 이 필드가 필수입니다"
         },
         "app.S2l0.action.Y3JlYXRlLXB1cmNoYXNl.option.c2hpcHBpbmc.display_name": {
           "source": "Shipping",
@@ -1832,8 +1832,8 @@
           "message": "배송비"
         },
         "app.S2l0.action.Y3JlYXRlLXB1cmNoYXNl.option.c2hpcHBpbmc.desc": {
-          "source": "The shipping cost for the purchase",
-          "message": "구매 배송비"
+          "source": "The shipping cost for the purchase. Kit requires this field",
+          "message": "구매의 배송비입니다. Kit에서는 이 필드가 필수입니다"
         },
         "app.S2l0.action.Y3JlYXRlLXB1cmNoYXNl.option.ZGlzY291bnQ.display_name": {
           "source": "Discount",
@@ -1844,8 +1844,8 @@
           "message": "할인 금액"
         },
         "app.S2l0.action.Y3JlYXRlLXB1cmNoYXNl.option.ZGlzY291bnQ.desc": {
-          "source": "The discount amount applied to the purchase",
-          "message": "구매에 적용된 할인 금액"
+          "source": "The discount amount applied to the purchase. Kit requires this field",
+          "message": "구매에 적용된 할인 금액입니다. Kit에서는 이 필드가 필수입니다"
         },
         "app.S2l0.action.Y3JlYXRlLXB1cmNoYXNl.option.dG90YWw.display_name": {
           "source": "Total",
@@ -1856,8 +1856,8 @@
           "message": "총액"
         },
         "app.S2l0.action.Y3JlYXRlLXB1cmNoYXNl.option.dG90YWw.desc": {
-          "source": "The total amount of the purchase",
-          "message": "구매 총액"
+          "source": "The total amount of the purchase. Kit requires this field",
+          "message": "구매의 총 금액입니다. Kit에서는 이 필드가 필수입니다"
         },
         "app.S2l0.action.Y3JlYXRlLXB1cmNoYXNl.option.c3RhdHVz.display_name": {
           "source": "Status",
@@ -1868,8 +1868,8 @@
           "message": "구매 상태"
         },
         "app.S2l0.action.Y3JlYXRlLXB1cmNoYXNl.option.c3RhdHVz.desc": {
-          "source": "The current status of the purchase",
-          "message": "구매의 현재 상태"
+          "source": "The current status of the purchase. Kit requires this field",
+          "message": "구매의 현재 상태입니다. Kit에서는 이 필드가 필수입니다"
         },
         "app.S2l0.action.bGlzdC1wdXJjaGFzZXM.display_name": {
           "source": "List purchases",

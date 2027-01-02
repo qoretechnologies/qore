@@ -12,8 +12,9 @@
     domains that its header declares remove as before; a module that uses a domain that it does not declare is refused
     then.
 
-    Part 1 (#5803, #6954): with \c PO_NO_PROCESS_CONTROL, \c PO_NO_THREAD_CONTROL, \c PO_NO_GUI, \c PO_NO_EMBEDDED_LOGIC,
-    \c PO_NO_LOCALE_CONTROL and \c PO_NO_UNCONTROLLED_APIS,
+    Parts 1, 3 and 4 (#5803, #6954), each with one time-balanced third of the modules: with \c PO_NO_PROCESS_CONTROL,
+    \c PO_NO_THREAD_CONTROL, \c PO_NO_GUI, \c PO_NO_EMBEDDED_LOGIC, \c PO_NO_LOCALE_CONTROL and
+    \c PO_NO_UNCONTROLLED_APIS,
     a qlib module loads only if it declares the functional domains its own code uses in its module header.  The modules
     that are not meant for restricted Programs (servers, the debugger, line coverage, the language server, the REPL and
     the modules built on them) stay undeclared; see design/user-functional-domains.md.  Both sides are checked, so a
@@ -50,16 +51,17 @@ class QlibAllModulesLoadBase inherits QUnit::Test {
             "QLS", "QoreRepl", "DebugUtil", "DebugCmdLine", "DebugLinenoiseCmdLine", "DebugProgramControl",
             "DebugHandler", "DebugMcpServer", "VscDebugAdapter", "LineCoverage", "HttpServer", "HttpServerAsyncIo",
             "MllpUtil", "A2aServerHandler", "GraphQLHandler", "McpServerHandler", "ServerSentEventHandler",
-            "ServiceLifecycle", "UrlDownloader", "CommandLineValues",
+            "ServiceLifecycle", "UrlDownloader", "CommandLineValues", "DebugWebSocket", "Qget",
         );
 
         #! the terminal modules, which a Program without terminal I/O cannot load
         /** The debugger's program control (and DebugHandler and DebugMcpServer, which require it) and the debug
             adapter capture the process's output, and the language server's transport is the process's standard input
-            and output (members that declare TERMINAL_IO, qore#8205)
+            and output (members that declare TERMINAL_IO, qore#8205); the module
+            of the qget tool requires TerminalFormat
         */
         const TerminalModules = ("QUnit", "TerminalFormat", "DebugProgramControl", "DebugHandler", "DebugMcpServer",
-            "VscDebugAdapter", "QLS");
+            "VscDebugAdapter", "QLS", "Qget");
 
         #! known optional binary/external modules that may be absent in a minimal build;
         #! a missing module outside this set (such as a misspelled qlib %requires) fails the test
@@ -97,6 +99,16 @@ class QlibAllModulesLoadBase inherits QUnit::Test {
         const AllModulesOptions = "PO_NO_PROCESS_CONTROL | PO_NO_THREAD_CONTROL | PO_NO_GUI"
             " | PO_NO_EMBEDDED_LOGIC | PO_NO_LOCALE_CONTROL | PO_NO_UNCONTROLLED_APIS";
 
+        #! heavy modules (measured longest to load) pinned to the 3 slices of testAllModules() so that no slice gets
+        #! two top outliers; each name appears once and is queued first for xargs so long loads start immediately
+        const HeavyModuleSlices = (
+            ("MistralDataProvider", "GoogleDocumentAiDataProvider", "ExaDataProvider"),
+            ("StripeDataProvider", "TogetherDataProvider", "GitLabDataProvider", "GitHubDataProvider",
+                "KlaviyoDataProvider", "IntercomDataProvider"),
+            ("AzureOpenAiDataProvider", "BedrockDataProvider", "FireworksDataProvider", "LlamaParseDataProvider",
+                "UnstructuredDataProvider", "PineconeDataProvider"),
+        );
+
         #! the child script: loads the module with the given restrictions added to its own options and prints
         #! \c "loaded" or the error
         const ChildScript = "%%new-style
@@ -116,7 +128,12 @@ try {
         libqore_dir = ENV.QORE_LIBDIR ?? dirname(qore_bin);
         qlib_dir = realpath(get_script_dir() + "/../../../../../qlib");
 
-        addPartCase(1, "every qlib module loads in a restricted Program or is not meant for it", \testAllModules());
+        addPartCase(1, "every qlib module loads in a restricted Program or is not meant for it, slice 1 of 3",
+            \testAllModules(), 0);
+        addPartCase(3, "every qlib module loads in a restricted Program or is not meant for it, slice 2 of 3",
+            \testAllModules(), 1);
+        addPartCase(4, "every qlib module loads in a restricted Program or is not meant for it, slice 3 of 3",
+            \testAllModules(), 2);
         addPartCase(1, "the module that writes to file locations loads without external information",
             \testExternalInfo());
         addPartCase(1, "unmatched load errors fail classification", \testUnmatchedLoadErrorFails());
@@ -273,9 +290,42 @@ try {
         return failures;
     }
 
-    testAllModules() {
-        list<string> mods = getModules();
-        assertGt(100, mods.size());
+    #! returns the modules for slice \a slice (0..2) of testAllModules(), placing pinned heavy modules first and
+    #! distributing all remaining modules by sorted index modulo 3 so all 3 slices partition getModules() exactly
+    private static list<string> sliceModules(list<string> mods, int slice) {
+        hash<string, bool> present = map {$1: True}, mods;
+        hash<string, bool> pinned = {};
+        foreach list<string> group in (HeavyModuleSlices) {
+            foreach string m in (group) {
+                pinned{m} = True;
+            }
+        }
+        list<string> rv = select HeavyModuleSlices[slice], present{$1};
+        list<string> rest = sort(select mods, !pinned{$1});
+        rv += map $1, rest, $# % HeavyModuleSlices.size() == slice;
+        return rv;
+    }
+
+    #! orders all modules with pinned heavy modules first so xargs starts the slowest loads immediately
+    private static list<string> orderHeavyFirst(list<string> mods) {
+        hash<string, bool> present = map {$1: True}, mods;
+        list<string> heavy = ();
+        hash<string, bool> heavy_set = {};
+        foreach list<string> group in (HeavyModuleSlices) {
+            foreach string m in (group) {
+                if (present{m}) {
+                    heavy += m;
+                    heavy_set{m} = True;
+                }
+            }
+        }
+        return heavy + sort(select mods, !heavy_set{$1});
+    }
+
+    testAllModules(int slice) {
+        list<string> all_mods = getModules();
+        assertGt(100, all_mods.size());
+        list<string> mods = sliceModules(all_mods, slice);
         hash<string, string> res = loadAll(mods, AllModulesOptions);
         assertEq(mods.size(), res.size());
         list<string> failures = collectAllModulesFailures(mods, res);
@@ -326,14 +376,28 @@ try {
     }
 
     testListNamesModules() {
-        list<string> mods = getModules();
+        list<string> all_mods = getModules();
         foreach string mod in (NotForRestricted) {
-            assertTrue(inlist(mod, mods), mod);
+            assertTrue(inlist(mod, all_mods), mod);
         }
+        # verify every pinned heavy module exists once and the 3 slices partition all_mods exactly
+        hash<string, bool> seen = {};
+        foreach list<string> group in (HeavyModuleSlices) {
+            foreach string mod in (group) {
+                assertTrue(inlist(mod, all_mods), mod);
+                assertFalse(seen.hasKey(mod), mod);
+                seen{mod} = True;
+            }
+        }
+        list<string> combined = ();
+        for (int s = 0; s < HeavyModuleSlices.size(); ++s) {
+            combined += sliceModules(all_mods, s);
+        }
+        assertEq(sort(all_mods), sort(combined));
     }
 
     testTerminalIo() {
-        list<string> mods = getModules();
+        list<string> mods = orderHeavyFirst(getModules());
         assertGt(100, mods.size());
         hash<string, string> res = loadAll(mods, "PO_NO_TERMINAL_IO");
         assertEq(mods.size(), res.size());

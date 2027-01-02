@@ -32,7 +32,7 @@
 
 %requires(reexport) DataProvider >= 3.68
 %requires(reexport) FirecrawlRestClient
-%requires(reexport) RestClientIo >= 1.42
+%requires(reexport) RestClientIo >= 1.48
 # Mime 1.10 refuses a form-data part name, filename or content type with a line break (qore#9094)
 %requires Mime >= 1.10
 %requires json
@@ -41,7 +41,7 @@
 module FirecrawlDataProvider {
     # the module registers process-wide functionality (data provider factories, types, apps or callbacks)
     domains = "PROCESS_CONTROL";
-    version = "1.5";
+    version = "1.7";
     desc = "User module providing a data provider API for Firecrawl web scraping and crawling";
     author = "Qore Technologies <info@qoretechnologies.com>";
     url = "https://qore.org";
@@ -558,6 +558,15 @@ sub set_masked_chain(*hash<auto> next) {
       the data provider factory for Firecrawl
 
     @section firecrawldataproviderrelnotes Release Notes
+
+    @subsection firecrawldataproviderv1_7 FirecrawlDataProvider v1.7
+    - the limit of a connection or a client for the size of response bodies also applies to requests that upload
+      files
+      (<a href="https://github.com/qoretechnologies/qore/issues/10305">issue 10305</a>)
+
+    @subsection firecrawldataproviderv1_6 FirecrawlDataProvider v1.6
+    - Crawl and batch scrape status and cancellation replies can omit \c success. Status results include
+      job timing and failure details when available.
 
     @subsection firecrawldataproviderv1_5 FirecrawlDataProvider v1.5
     - the \c setLogger() method of the data providers gives the logger to their REST client, also to a

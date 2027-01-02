@@ -110,6 +110,7 @@ class LoggerParentChainTest inherits QUnit::Test {
         addTestCase("the throwable of a message", \throwableTest());
         addTestCase("a parent written in Qore", \qoreParentTest());
         addTestCase("a parent changed during a message", \movedParentTest());
+        addTestCase("neighboring levels and endpoints", \neighborLevels());
         set_return_value(main());
     }
 
@@ -240,5 +241,14 @@ class LoggerParentChainTest inherits QUnit::Test {
         leaf.info("b");
         assertEq(("leaf:a", "mid:a", "other:a", "leaf:b", "mid:b", "other:b"), col.take());
         assertEq("other", mid.getParent().getName());
+    }
+
+    private neighborLevels() {
+        LoggerLevel lower = LoggerLevel::getNextLowerLevel(LoggerLevel::INFO);
+        LoggerLevel higher = LoggerLevel::getNextHigherLevel(LoggerLevel::INFO);
+        assertEq("DETAIL", lower.getStr());
+        assertEq("WARN", higher.getStr());
+        assertNothing(LoggerLevel::getNextLowerLevel(LoggerLevel::ALL));
+        assertNothing(LoggerLevel::getNextHigherLevel(LoggerLevel::OFF));
     }
 }

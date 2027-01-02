@@ -58,7 +58,7 @@ public class GrokDeferredCompletionDataProvider inherits GrokDataProviderCommon 
 
     #! Makes a request and returns the response
     private auto doRequestImpl(auto req, *hash<auto> request_options) {
-        return doRestCommand("GET", "chat/deferred-completion/" + req.request_id).body;
+        return doRestCommand("GET", "chat/deferred-completion/" + grokPathId(req.request_id)).body;
     }
 
     #! Returns the description of a successful request message, if any

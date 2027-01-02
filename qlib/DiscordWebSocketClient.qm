@@ -39,8 +39,8 @@
 # do not ignore argument errors
 
 %requires(reexport) Mime >= 1.3
-%requires(reexport) WebSocketClient >= 2.25
-%requires(reexport) ConnectionProvider >= 3.1
+%requires(reexport) WebSocketClient >= 2.32
+%requires(reexport) ConnectionProvider >= 3.42
 %requires AsyncSocketIo
 %requires HttpClientIo >= 1.53
 %requires HttpUtil
@@ -50,7 +50,7 @@
 %requires json
 
 module DiscordWebSocketClient {
-    version = "1.11";
+    version = "1.12";
     desc = "User module for communicating with the Discord WebSocket API gateway";
     author = "David Nichols <david@qore.org>";
     url = "https://qore.org";
@@ -97,6 +97,13 @@ module DiscordWebSocketClient {
     host's close, which makes no reconnect.
 
     @section discordwebsocketclientrelnotes Release Notes
+
+    @subsection discordwebsocketclientv1_12 DiscordWebSocketClient v1.12
+    - removed the redundant refused-copy check from the destructor now that a failed \c copy() no longer invokes the
+      destructor (<a href="https://github.com/qoretechnologies/qore/issues/10009">issue 10009</a>)
+    - a reference to an environment variable in the location of a file that is written into the options of a connection
+      after it was created is refused with \c CONNECTION-ERROR
+    - the discovery of the gateway URL replaces such a reference in \c ssl_ca_file and \c ssl_ca_path as the client does
 
     @subsection discordwebsocketclientv1_11 DiscordWebSocketClient v1.11
     - the discovery of the gateway URL uses the \c proxy option and the TLS trust options (\c ssl_ca_file,
@@ -1977,7 +1984,8 @@ public class DiscordWebSocketConnection inherits WebSocketClient::WebSocketConne
         if (rtopts.dbglog) {
             rtopts.debuglog = remove rtopts.dbglog;
         }
-        DiscordWebSocketClient ws({"url": real_url} + rtopts{"log", "errlog", "debuglog"} + opts);
+        DiscordWebSocketClient ws({"url": real_url} + rtopts{"log", "errlog", "debuglog"}
+            + bindEnvReferences(opts));
         if (connect) {
             ws.connect();
         }
@@ -2039,8 +2047,9 @@ public class DiscordWebSocketConnection inherits WebSocketClient::WebSocketConne
             "enable_cookies": False,
         };
         # the discovery endpoint is another server than the gateway: it gets only the trust options of the client
-        mgr_opts += HttpClientIo::http_client_tls_manager_options(
-            (opts ?? {}){("ssl_trust_store", "ssl_ca_file", "ssl_ca_path")});
+        mgr_opts += HttpClientIo::http_client_tls_manager_options(HttpClientIo::http_client_ca_trust_options(
+            {"url": discovery_url} + (opts ?? {}){("ssl_trust_store", "ssl_ca_file", "ssl_ca_path")},
+            "DISCORD-ERROR", True) - "url");
         if (*string proxy = HttpClientIo::HttpClientConnectionManager::getProxyOption(opts)) {
             mgr_opts.proxy_url = proxy;
         }

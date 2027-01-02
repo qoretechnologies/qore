@@ -687,6 +687,9 @@ public class DataProviderPresentation {
                     sprintf("action %y belongs to app %y, not %y",
                         action.action, action.app, app.name);
             }
+            if (action.get_options) {
+                action = DataProviderActionCatalog::resolveActionOptions(cast<hash<DataProviderActionInfo>>(action));
+            }
             string domain = actionCatalogDomain(app, action);
             string catalog_app = actionCatalogApp(app, action);
             addRecordMessages(\domain_messages{domain}, action,

@@ -40,6 +40,59 @@ public hashdecl DpqlParseResult {
     list<hash<DpqlTokenInfo>> tokens;
 }
 
+#! DPQL query parse result structure
+/** Contains the result of parsing a DPQL query string, including the parsed @ref DataProviderQuery,
+    any diagnostic messages with source positions, and the token stream for syntax highlighting.
+
+    @since %DataProvider 3.80
+*/
+public hashdecl DpqlQueryParseResult {
+    #! The parsed query, if parsing was successful
+    *hash<DataProviderQuery> query;
+    #! List of diagnostic messages (errors and warnings)
+    list<hash<DpqlDiagnostic>> diagnostics;
+    #! True if parsing was successful with no errors
+    bool success;
+    #! Token stream for syntax highlighting
+    list<hash<DpqlTokenInfo>> tokens;
+}
+
+#! Map of lowercase DPQL query aggregate names to @ref DataProviderAggregate enum values
+const hash<string, enum<DataProviderAggregate>> DpqlQueryAggregates = {
+    "count": DataProviderAggregate::Count,
+    "count_values": DataProviderAggregate::CountValues,
+    "count_distinct": DataProviderAggregate::CountDistinct,
+    "sum": DataProviderAggregate::Sum,
+    "avg": DataProviderAggregate::Avg,
+    "min": DataProviderAggregate::Min,
+    "max": DataProviderAggregate::Max,
+};
+
+#! Query-only aggregate names that do not exist as scalar expressions
+const hash<string, bool> DpqlQueryOnlyAggregates = {
+    "count_values": True,
+    "count_distinct": True,
+};
+
+#! Single-argument aggregates that share names with scalar list reducers
+const hash<string, bool> DpqlQueryListReducerAggregates = {
+    "sum": True,
+    "avg": True,
+    "min": True,
+    "max": True,
+};
+
+#! Clause ordering ranks for single-provider DPQL queries
+const hash<string, int> DpqlQueryClauseRank = {
+    "where": 0,
+    "output": 1,
+    "group": 2,
+    "having": 3,
+    "order": 4,
+    "limit": 5,
+    "offset": 6,
+};
+
 #! The largest number of levels of an expression: of expressions, calls and pairs of parentheses inside each other
 /** A DPQL text with more levels is refused with a \c DPQL-PARSE-ERROR (diagnostic \c DPQL-E015), and an expression
     given as a hash with more levels when it is verified, serialized or deserialized.
@@ -375,6 +428,10 @@ public class DpqlParser {
         /** @since %DataProvider 3.51
         */
         int first_levels = 0;
+        #! True while parsing a DPQL query (never True during condition parse()/parseWithInfo())
+        bool in_query_mode = False;
+        #! Recorded token spans from the most recent parseQueryWithInfo() for positioned validation
+        *hash<auto> query_spans;
     }
 
     #! Creates a parser with optional expression map and fields for validation
@@ -3225,14 +3282,15 @@ scoped = map DpqlParser::isItemScopedArg(exp, $#), exp.args;
         }
         auto rv;
         try {
-            list<string> strings = ();
+            list<auto> values = ();
             string prefix = DpqlParser::getLiteralWordPrefix(tok.value);
-            string text = substituteQuotedValues(tok, prefix, \strings);
+            string text = substituteQuotedValues(tok, prefix, \values);
             checkLiteralItems(tok, text);
             if (issues.other) {
                 throwLiteralIssue(tok, issues.other);
             }
-            rv = restoreQuotedValues(tok, parse_to_qore_literal_value(text), prefix, strings);
+            text = DpqlParser::substituteStructuredKeywords(text, prefix, \values);
+            rv = restoreQuotedValues(tok, parse_to_qore_literal_value(text), prefix, values);
         } catch (hash<ExceptionInfo> ex) {
             # a PERMISSION-DENIED error and an error that ended the work of the thread are not syntax errors, and an
             # error that was reported is not reported again
@@ -3331,7 +3389,7 @@ scoped = map DpqlParser::isItemScopedArg(exp, $#), exp.args;
         quoted value
     */
     private string substituteQuotedValues(hash<DpqlTokenInfo> tok, string prefix,
-            reference<list<string>> strings) {
+            reference<list<auto>> strings) {
         string text = "";
         string quote = "";
         string content = "";
@@ -3488,23 +3546,147 @@ scoped = map DpqlParser::isItemScopedArg(exp, $#), exp.args;
         }
     }
 
-    #! Returns a value read from a list or hash literal with its words replaced by the quoted values
+    #! Replaces unquoted DPQL keyword literals (\c null, \c true, \c false, case-insensitively) with placeholder words
+    /** Uses the exact spellings that @ref DpqlTokenizer::scanIdentifier() and @ref parseValue() accept outside a
+        list or hash literal, so @ref Util::parse_to_qore_literal_value() preserves them and
+        @ref restoreQuotedValues() restores them as @ref nothing, @ref True or @ref False.  Quoted values have already
+        been replaced by placeholder words (and never match these keywords), hash keys (items followed by \c '=') are
+        kept as text, and \c %STR= / \c %EVAL= groups are copied verbatim.
+
+        @param text the literal text after @ref substituteQuotedValues()
+        @param prefix the placeholder prefix, which does not appear in the literal text
+        @param values receives the restored literal values in the order of the placeholder words
+
+        @return the literal text with unquoted keyword values replaced by placeholder words
+    */
+    private static string substituteStructuredKeywords(string text, string prefix, reference<list<auto>> values) {
+        if (text !~ /\b(?:null|true|false)\b/i) {
+            return text;
+        }
+        list<string> chars = map $1, text.iterator();
+        int len = chars.size();
+        string out = "";
+        int i = 0;
+        *int verbatim_depth;
+        int depth = 0;
+        while (i < len) {
+            string c = chars[i];
+            if (exists verbatim_depth) {
+                out += c;
+                if (c == "(" || c == "{" || c == "[") {
+                    ++depth;
+                } else if (c == ")" || c == "}" || c == "]") {
+                    --depth;
+                    if (depth == verbatim_depth) {
+                        remove verbatim_depth;
+                    }
+                }
+                ++i;
+                continue;
+            }
+            if (c == "(" || c == "{" || c == "[") {
+                out += c;
+                ++i;
+                # parse_to_qore_value_intern() recognizes %STR= / %EVAL= only directly at the start of a group
+                if (i + 4 < len && chars[i] == "%"
+                        && (chars[i..(i + 4)].join("") == "%STR=" || (i + 5 < len
+                            && chars[i..(i + 5)].join("") == "%EVAL="))) {
+                    verbatim_depth = depth;
+                }
+                ++depth;
+                continue;
+            }
+            if (c == ")" || c == "}" || c == "]" || c == "," || c == "=") {
+                if (c == ")" || c == "}" || c == "]") {
+                    --depth;
+                }
+                out += c;
+                ++i;
+                continue;
+            }
+            if (c =~ /^\s$/) {
+                out += c;
+                ++i;
+                continue;
+            }
+            int start = i;
+            if (c == "$") {
+                # keep $type<...> placeholders (including base64 '=' padding) intact as one item
+                while (i < len && chars[i] !~ /^[(){}\[\],=<]$/) {
+                    ++i;
+                }
+                if (i < len && chars[i] == "<") {
+                    ++i;
+                    while (i < len && chars[i] != ">") {
+                        ++i;
+                    }
+                    if (i < len) {
+                        ++i;
+                    }
+                }
+            }
+            while (i < len && chars[i] !~ /^[(){}\[\],=]$/) {
+                ++i;
+            }
+            int end = i;
+            while (end > start && chars[end - 1] =~ /^\s$/) {
+                --end;
+            }
+            string raw = chars[start..(end - 1)].join("");
+            string trailing = end < i ? chars[end..(i - 1)].join("") : "";
+            # a hash key is followed by '=' and always stays text
+            if (i >= len || chars[i] != "=") {
+                string lwr = raw.lwr();
+                if (lwr == "null") {
+                    out += sprintf("%s%d_", prefix, values.size());
+                    push values, NOTHING;
+                    out += trailing;
+                    continue;
+                }
+                if (lwr == "true") {
+                    out += sprintf("%s%d_", prefix, values.size());
+                    push values, True;
+                    out += trailing;
+                    continue;
+                }
+                if (lwr == "false") {
+                    out += sprintf("%s%d_", prefix, values.size());
+                    push values, False;
+                    out += trailing;
+                    continue;
+                }
+            }
+            out += raw + trailing;
+        }
+        return out;
+    }
+
+    #! Returns a value read from a list or hash literal with its words replaced by the quoted or keyword values
     /** @param tok the token of the literal
         @param value the value that was read
         @param prefix the start of the words
-        @param strings the quoted values in the order of the words
+        @param values the quoted and keyword values in the order of the words
 
         @throw DPQL-PARSE-ERROR a quoted value is joined to other text; the error has been added
     */
-    private auto restoreQuotedValues(hash<DpqlTokenInfo> tok, auto value, string prefix, list<string> strings) {
+    private auto restoreQuotedValues(hash<DpqlTokenInfo> tok, auto value, string prefix, list<auto> values) {
+        if (!values) {
+            return value;
+        }
         switch (value.typeCode()) {
-            case NT_STRING: return restoreQuotedString(tok, value, prefix, strings);
-            case NT_LIST: return (map restoreQuotedValues(tok, $1, prefix, strings), value);
+            case NT_STRING: return restoreQuotedValue(tok, value, prefix, values);
+            case NT_LIST: {
+                list<auto> rv = ();
+                foreach auto item in (value) {
+                    push rv, restoreQuotedValues(tok, item, prefix, values);
+                }
+                return auto_cast(rv);
+            }
             case NT_HASH: {
                 hash<auto> rv = {};
                 foreach hash<auto> i in (value.pairIterator()) {
-                    rv{restoreQuotedString(tok, i.key, prefix, strings)} = restoreQuotedValues(tok, i.value, prefix,
-                        strings);
+                    rv{restoreQuotedString(tok, i.key, prefix, values)} = restoreQuotedValues(tok, i.value, prefix,
+                        values);
                 }
                 return rv;
             }
@@ -3512,13 +3694,13 @@ scoped = map DpqlParser::isItemScopedArg(exp, $#), exp.args;
         return value;
     }
 
-    #! Returns the quoted value that a word stands for, or the text if no such word is in it
+    #! Returns the quoted or keyword value that a word stands for, or the text if no such word is in it
     /** The prefix of the words is not in the literal, so a text that has a word and more was read as one value from a
         quoted value and the text around it, such as <tt>%STR="x"=</tt>
 
         @throw DPQL-PARSE-ERROR a quoted value is joined to other text; the error has been added
     */
-    private string restoreQuotedString(hash<DpqlTokenInfo> tok, string text, string prefix, list<string> strings) {
+    private auto restoreQuotedValue(hash<DpqlTokenInfo> tok, string text, string prefix, list<auto> values) {
         int pos = text.find(prefix);
         if (pos < 0) {
             return text;
@@ -3528,7 +3710,12 @@ scoped = map DpqlParser::isItemScopedArg(exp, $#), exp.args;
         if (pos || rest !~ /^\d+_\z/) {
             throwQuotedFragmentError(tok);
         }
-        return strings[rest.substr(0, rest.size() - 1).toInt()];
+        return values[rest.substr(0, rest.size() - 1).toInt()];
+    }
+
+    #! Returns the quoted key string that a word stands for, or the text if no such word is in it
+    private string restoreQuotedString(hash<DpqlTokenInfo> tok, string text, string prefix, list<auto> values) {
+        return string(restoreQuotedValue(tok, text, prefix, values));
     }
 
     #! Parses a function call
@@ -3540,6 +3727,12 @@ scoped = map DpqlParser::isItemScopedArg(exp, $#), exp.args;
     */
     private hash<DataProviderExpression> parseFunctionCall(hash<DpqlTokenInfo> name_tok) {
         string token_name = name_tok.value;
+        if (in_query_mode && DpqlQueryOnlyAggregates{token_name.lwr()}) {
+            addError(sprintf("Aggregate '%s()' can only be used as a whole output item with 'as <name>', not inside "
+                "a condition or compound expression.", token_name.lwr()), "DPQL-E064", name_tok);
+            throw "DPQL-PARSE-ERROR", sprintf("Aggregate '%s()' used outside top-level output item",
+                token_name.lwr());
+        }
 
         # Resolve symbol to internal expression name
         # 1. Try symbol→name lookup (new symbol-based syntax)
@@ -4077,6 +4270,1076 @@ scoped = map DpqlParser::isItemScopedArg(exp, $#), exp.args;
         }
 
         return values;
+    }
+
+    #! Parses a DPQL query string into a @ref DataProviderQuery hashdecl
+    /** Grammar:
+        <tt>[where &lt;cond&gt;] output (* | &lt;item&gt; [, ...]) [group by &lt;field&gt; [, ...]]
+        [having &lt;cond&gt;] [order by &lt;name&gt; [asc|desc] [, ...]] [limit &lt;n&gt;] [offset &lt;n&gt;]</tt>
+
+        @param text the DPQL query string to parse
+        @return the parsed @ref DataProviderQuery
+
+        @throw DPQL-PARSE-ERROR if the query has syntax or structural errors
+
+        @since %DataProvider 3.80
+    */
+    hash<DataProviderQuery> parseQuery(string text) {
+        hash<DpqlQueryParseResult> result = parseQueryWithInfo(text);
+        if (!result.success || !exists result.query) {
+            string msg = "DPQL query parse error";
+            if (result.diagnostics) {
+                msg += sprintf(" at line %d, column %d: %s", result.diagnostics[0].line,
+                    result.diagnostics[0].column, result.diagnostics[0].message);
+            }
+            throw "DPQL-PARSE-ERROR", msg, result.diagnostics;
+        }
+        return result.query;
+    }
+
+    #! Parses a DPQL query string with full diagnostic information and token positions
+    /** Checks syntax and structural query rules (codes \c DPQL-E060 through \c DPQL-E072 plus expression level
+        limits). Does not run schema field validation against @ref fields; call @ref validateQuery() or
+        @ref DataProvider::validateDpqlQuery() to validate field paths and search expressions without duplicate
+        diagnostics.
+
+        @param text the DPQL query string to parse
+        @return a @ref DpqlQueryParseResult containing the query, positioned diagnostics, and tokens
+
+        @since %DataProvider 3.80
+    */
+    hash<DpqlQueryParseResult> parseQueryWithInfo(string text) {
+        # Reset parser state
+        errors = ();
+        field_type_warnings = ();
+        tokens = ();
+        remove prefix_op_paren_tok;
+        remove prefix_op_name_tok;
+        remove last_tok;
+        nesting = 0;
+        operator_nesting = 0;
+        levels = 0;
+        has_first_value = False;
+        remove first_value;
+        remove word_list;
+        read_failed = False;
+        remove next_tok;
+        whitespace_skipped = False;
+
+        in_query_mode = True;
+        hash<auto> qs = {};
+        qs.where_fields = ();
+        qs.output_items = ();
+        qs.output_fields = ();
+        qs.group_by = ();
+        qs.having_tok = NOTHING;
+        qs.having_fields = ();
+        qs.order_by = ();
+        qs.wildcard_tok = NOTHING;
+        qs.limit_tok = NOTHING;
+        qs.offset_tok = NOTHING;
+        query_spans = qs;
+        on_exit {
+            in_query_mode = False;
+        }
+
+        tokenizer = newTokenizer(text);
+
+        *hash<DataProviderQuery> query;
+        bool parse_failed = False;
+        try {
+            query = parseQueryInternal();
+        } catch (hash<ExceptionInfo> ex) {
+            if (ex.err == "PERMISSION-DENIED" || isWorkEnded(ex.err)) {
+                rethrow;
+            }
+            parse_failed = True;
+            if (ex.err != "DPQL-PARSE-ERROR") {
+                addError(sprintf("Internal query parser error: %s", ex.desc), "DPQL-E061",
+                    line, column, line, column);
+            }
+        }
+
+        if (read_failed) {
+            tokenizer = new DpqlTokenizer(text, operator_words);
+            tokens = ();
+        }
+        tokens += tokenizer.getAllTokens();
+
+        list<hash<DpqlDiagnostic>> tokenizer_errors = tokenizer.getErrors();
+        errors = tokenizer_errors + errors;
+
+        if (!parse_failed && exists query && !((select errors, $1.severity == "error") ? True : False)) {
+            list<hash<DpqlDiagnostic>> struct_diags = validateQueryStructure(query, query_spans);
+            errors += struct_diags;
+        }
+
+        bool has_errors = (select errors, $1.severity == "error") ? True : False;
+        if (has_errors) {
+            remove query;
+        }
+
+        return <DpqlQueryParseResult>{
+            "query": query,
+            "diagnostics": errors,
+            "success": !parse_failed && !has_errors,
+            "tokens": tokens,
+        };
+    }
+
+    #! Validates a parsed @ref DataProviderQuery against optional record fields and server expressions
+    /** Checks structural rules, expression level limits, known source field paths (preserving \c exists and item
+        scope, and tolerating dynamic/open fields), wildcard \c order \c by field paths, and optional search
+        expression rules on \c where_cond. Uses recorded token spans when called on the parser instance that produced
+        the query via @ref parseQueryWithInfo().
+
+        @param query the query to validate
+        @param fields optional map of available source fields for path and type validation
+        @param server_expressions optional map of server-supported search expressions for \c where_cond validation
+        @return a list of positioned diagnostics
+
+        @since %DataProvider 3.80
+    */
+    list<hash<DpqlDiagnostic>> validateQuery(hash<DataProviderQuery> query,
+            *hash<string, AbstractDataField> fields,
+            *hash<string, hash<DataProviderExpressionInfo>> server_expressions) {
+        *hash<auto> spans = query_spans;
+        list<hash<DpqlDiagnostic>> diags = validateQueryStructure(query, spans);
+        if (diags) {
+            return diags;
+        }
+
+        if (fields) {
+            # Validate where_cond field paths and expression types
+            if (query.where_cond) {
+                int wf_idx = 0;
+                validateQueryExprFields(query.where_cond, fields, spans.where_fields ?? (), \wf_idx, \diags);
+                # Include expression-level warnings (e.g., cross-type comparisons) without duplicating field errors
+                list<hash<DpqlDiagnostic>> expr_diags = validate(query.where_cond, fields);
+                foreach hash<DpqlDiagnostic> d in (expr_diags) {
+                    if (d.code != "DPQL-E010") {
+                        push diags, d;
+                    }
+                }
+            }
+
+            # Validate group_by field paths
+            if (query.group_by) {
+                for (int i = 0; i < query.group_by.size(); ++i) {
+                    hash<DataProviderFieldReference> gf = query.group_by[i];
+                    *hash<DpqlTokenInfo> tok = spans.group_by[i];
+                    validateSingleSourceFieldRef(gf, fields, tok, "DPQL-E010", \diags);
+                }
+            }
+
+            # Validate output expressions
+            if (query.output) {
+                for (int i = 0; i < query.output.size(); ++i) {
+                    hash<DataProviderQueryOutput> o = query.output[i];
+                    list<hash<DpqlTokenInfo>> item_ftoks = spans.output_fields[i] ?? ();
+                    int of_idx = 0;
+                    if (o.expression instanceof hash<DataProviderFieldReference>) {
+                        validateSingleSourceFieldRef(cast<hash<DataProviderFieldReference>>(o.expression), fields,
+                            item_ftoks[0], "DPQL-E010", \diags);
+                    } else if (o.expression instanceof hash<DataProviderExpression>) {
+                        hash<DataProviderExpression> oexp = cast<hash<DataProviderExpression>>(o.expression);
+                        validateQueryExprFields(oexp, fields, item_ftoks, \of_idx, \diags);
+                        list<hash<DpqlDiagnostic>> expr_diags = validate(oexp, fields);
+                        foreach hash<DpqlDiagnostic> d in (expr_diags) {
+                            if (d.code != "DPQL-E010") {
+                                push diags, d;
+                            }
+                        }
+                    }
+                }
+            } else if (query.order_by) {
+                # Wildcard output *: order_by references source fields
+                for (int i = 0; i < query.order_by.size(); ++i) {
+                    hash<DataProviderQueryOrder> ord = query.order_by[i];
+                    *hash<DpqlTokenInfo> tok = spans.order_by[i];
+                    validateSingleSourceFieldRef(<DataProviderFieldReference>{"field": ord.name}, fields, tok,
+                        "DPQL-E068", \diags);
+                }
+            }
+        }
+
+        if (server_expressions && query.where_cond) {
+            diags += validateSearchExpression(query.where_cond, server_expressions);
+        }
+
+        return diags;
+    }
+
+    #! Creates the tokenizer for a query parse (overridable by test subclasses to inspect read-ahead work)
+    private DpqlTokenizer newTokenizer(string text) {
+        return new DpqlTokenizer(text, operator_words);
+    }
+
+    #! Returns True if the current peeked token starts a query clause
+    private bool isQueryClauseStart(hash<DpqlTokenInfo> tok) {
+        if (tok.type != DPQL_TOK_IDENTIFIER) {
+            return False;
+        }
+        string lwr = tok.value.lwr();
+        switch (lwr) {
+            case "where":
+            case "output":
+            case "having":
+            case "limit":
+            case "offset":
+                return True;
+            case "group":
+            case "order":
+                return tokenizer.peekAheadIsWord("by");
+        }
+        return False;
+    }
+
+    #! Returns True if the current peeked token indicates a missing item in \c order \c by (rather than a contextual keyword name)
+    private bool isMissingOrderByItem(hash<DpqlTokenInfo> tok) {
+        if (atEnd()) {
+            return True;
+        }
+        if (tok.type == DPQL_TOK_IDENTIFIER) {
+            string nlwr = tok.value.lwr();
+            if ((nlwr == "limit" || nlwr == "offset") && tokenizer.peekAheadIsSignedInt()) {
+                return True;
+            }
+            if ((nlwr == "group" || nlwr == "order") && tokenizer.peekAheadIsWord("by")) {
+                return True;
+            }
+        }
+        return False;
+    }
+
+    #! Wraps a parsed expression value into a hash<DataProviderExpression> (for where/having)
+    private static hash<DataProviderExpression> wrapQueryCondition(auto parsed) {
+        if (parsed instanceof hash<DataProviderExpression>) {
+            return parsed;
+        }
+        if (parsed instanceof hash<DataProviderTemplateReference>) {
+            return <DataProviderExpression>{
+                "exp": DP_EXPR_TEMPLATE,
+                "args": (parsed,),
+            };
+        }
+        return <DataProviderExpression>{
+            "exp": DP_EXPR_VALUE,
+            "args": (parsed,),
+        };
+    }
+
+    #! Extracts all DPQL_TOK_FIELD tokens from tokens[start_idx..end_idx-1]
+    private list<hash<DpqlTokenInfo>> sliceFieldTokens(int start_idx, int end_idx) {
+        list<hash<DpqlTokenInfo>> rv = ();
+        for (int i = start_idx; i < end_idx && i < tokens.size(); ++i) {
+            if (tokens[i].type == DPQL_TOK_FIELD) {
+                push rv, tokens[i];
+            }
+        }
+        return rv;
+    }
+
+    #! Checks if a parsed expression slice contains a disallowed 0-arg count() call inside where/having/aggregate
+    private checkNoCountZeroInSlice(int start_idx, int end_idx) {
+        for (int i = start_idx; i < end_idx && i < tokens.size(); ++i) {
+            if (tokens[i].type == DPQL_TOK_IDENTIFIER && tokens[i].value.lwr() == "count") {
+                int j = i + 1;
+                while (j < end_idx && j < tokens.size()
+                        && (tokens[j].type == DPQL_TOK_WHITESPACE || tokens[j].type == DPQL_TOK_NEWLINE)) {
+                    ++j;
+                }
+                if (j < end_idx && j < tokens.size() && tokens[j].type == DPQL_TOK_LPAREN) {
+                    int k = j + 1;
+                    while (k < end_idx && k < tokens.size()
+                            && (tokens[k].type == DPQL_TOK_WHITESPACE || tokens[k].type == DPQL_TOK_NEWLINE)) {
+                        ++k;
+                    }
+                    if (k < end_idx && k < tokens.size() && tokens[k].type == DPQL_TOK_RPAREN) {
+                        addError("Aggregate 'count()' can only be used as a whole output item with 'as <name>', "
+                            "not inside a condition or compound expression.", "DPQL-E064", tokens[i]);
+                        throw "DPQL-PARSE-ERROR", "Aggregate 'count()' used outside top-level output item";
+                    }
+                }
+            }
+        }
+    }
+
+    #! Parses the full single-provider DPQL query
+    private hash<DataProviderQuery> parseQueryInternal() {
+        hash<DataProviderQuery> query();
+        bool saw_output = False;
+        int last_rank = -1;
+        hash<string, bool> seen_clauses = {};
+
+        skipWhitespace();
+        if (atEnd()) {
+            addError("A query requires an 'output' clause, such as 'output *' or 'output @id, @name'.",
+                "DPQL-E060", line, column, line, column);
+            throw "DPQL-PARSE-ERROR", "Empty query";
+        }
+
+        while (!atEnd()) {
+            skipWhitespace();
+            if (atEnd()) {
+                break;
+            }
+            hash<DpqlTokenInfo> tok = peek();
+            if (tok.type == DPQL_TOK_ERROR) {
+                nextToken();
+                throw "DPQL-PARSE-ERROR", "Tokenizer error";
+            }
+            if (tok.type != DPQL_TOK_IDENTIFIER) {
+                if (!saw_output) {
+                    addError(sprintf("Expected 'where' or 'output' clause, got '%s'.", tok.value),
+                        "DPQL-E060", tok);
+                } else {
+                    addError(sprintf("Unexpected token '%s' after query clause.", tok.value),
+                        "DPQL-E072", tok);
+                }
+                throw "DPQL-PARSE-ERROR", sprintf("Unexpected token '%s'", tok.value);
+            }
+
+            string kw = tok.value.lwr();
+            if (!DpqlQueryClauseRank.hasKey(kw)) {
+                if (!saw_output) {
+                    addError(sprintf("A query must start with 'where' or 'output', got '%s'.", tok.value),
+                        "DPQL-E060", tok);
+                } else {
+                    addError(sprintf("Unexpected token '%s' after query clause.", tok.value),
+                        "DPQL-E072", tok);
+                }
+                throw "DPQL-PARSE-ERROR", sprintf("Unexpected identifier '%s'", tok.value);
+            }
+
+            int rank = DpqlQueryClauseRank{kw};
+            if (seen_clauses{kw}) {
+                addError(sprintf("Duplicate '%s' clause: each query clause may appear at most once.",
+                    kw == "group" ? "group by" : (kw == "order" ? "order by" : kw)), "DPQL-E071", tok);
+                throw "DPQL-PARSE-ERROR", sprintf("Duplicate '%s' clause", kw);
+            }
+            if (rank < last_rank) {
+                addError(sprintf("Clause '%s' is out of order; clauses must follow: where, output, group by, "
+                    "having, order by, limit, offset.",
+                    kw == "group" ? "group by" : (kw == "order" ? "order by" : kw)), "DPQL-E071", tok);
+                throw "DPQL-PARSE-ERROR", sprintf("Out-of-order '%s' clause", kw);
+            }
+            if (rank > 1 && !saw_output) {
+                addError(sprintf("Missing required 'output' clause before '%s'.",
+                    kw == "group" ? "group by" : (kw == "order" ? "order by" : kw)), "DPQL-E060", tok);
+                throw "DPQL-PARSE-ERROR", "Missing required 'output' clause";
+            }
+
+            seen_clauses{kw} = True;
+            last_rank = rank;
+
+            switch (kw) {
+                case "where": {
+                    hash<DpqlTokenInfo> where_tok = nextToken();
+                    skipWhitespace();
+                    if (atEnd() || isQueryClauseStart(peek())) {
+                        addError("Expected a condition after 'where', such as 'where @status == \"open\"'.",
+                            "DPQL-E061", atEnd() ? where_tok : peek());
+                        throw "DPQL-PARSE-ERROR", "Missing condition after 'where'";
+                    }
+                    int start_idx = tokens.size();
+                    # Reject 0-arg count() inside where before parseOrExpr produces a generic paren error
+                    if (peek().type == DPQL_TOK_IDENTIFIER && peek().value.lwr() == "count"
+                            && tokenizer.peekAheadIsEmptyParens()) {
+                        addError("Aggregate 'count()' can only be used as a whole output item with 'as <name>', "
+                            "not inside a condition or compound expression.", "DPQL-E064", peek());
+                        throw "DPQL-PARSE-ERROR", "Aggregate 'count()' used in where";
+                    }
+                    auto parsed = parseOrExpr();
+                    int end_idx = tokens.size();
+                    checkNoCountZeroInSlice(start_idx, end_idx);
+                    query.where_cond = wrapQueryCondition(parsed);
+                    query_spans.where_fields = sliceFieldTokens(start_idx, end_idx);
+                    break;
+                }
+
+                case "output": {
+                    hash<DpqlTokenInfo> out_tok = nextToken();
+                    saw_output = True;
+                    skipWhitespace();
+                    if (atEnd() || isQueryClauseStart(peek())) {
+                        addError("Expected '*' or one or more output items after 'output'.",
+                            "DPQL-E061", atEnd() ? out_tok : peek());
+                        throw "DPQL-PARSE-ERROR", "Missing items after 'output'";
+                    }
+                    if (peek().type == DPQL_TOK_OP_MULTIPLY) {
+                        query_spans.wildcard_tok = nextToken();
+                        skipWhitespace();
+                        if (!atEnd() && peek().type == DPQL_TOK_COMMA) {
+                            addError("Wildcard 'output *' cannot be combined with explicit output items.",
+                                "DPQL-E061", peek());
+                            throw "DPQL-PARSE-ERROR", "Cannot mix '*' with explicit output items";
+                        }
+                    } else {
+                        list<hash<DataProviderQueryOutput>> items = ();
+                        while (True) {
+                            push items, parseQueryOutputItem();
+                            skipWhitespace();
+                            if (!atEnd() && peek().type == DPQL_TOK_COMMA) {
+                                hash<DpqlTokenInfo> comma_tok = nextToken();
+                                skipWhitespace();
+                                if (atEnd() || isQueryClauseStart(peek())) {
+                                    addError("Expected another output item after ','.", "DPQL-E061",
+                                        atEnd() ? comma_tok : peek());
+                                    throw "DPQL-PARSE-ERROR", "Trailing comma in output";
+                                }
+                                continue;
+                            }
+                            break;
+                        }
+                        query.output = items;
+                    }
+                    break;
+                }
+
+                case "group": {
+                    hash<DpqlTokenInfo> grp_tok = nextToken();
+                    skipWhitespace();
+                    if (atEnd() || peek().type != DPQL_TOK_IDENTIFIER || peek().value.lwr() != "by") {
+                        addError("Expected 'by' after 'group', such as 'group by @region'.",
+                            "DPQL-E061", atEnd() ? grp_tok : peek());
+                        throw "DPQL-PARSE-ERROR", "Expected 'by' after 'group'";
+                    }
+                    hash<DpqlTokenInfo> by_tok = nextToken();
+                    skipWhitespace();
+                    if (atEnd() || isQueryClauseStart(peek())) {
+                        addError("Expected one or more field references after 'group by', such as 'group by @region'.",
+                            "DPQL-E061", atEnd() ? by_tok : peek());
+                        throw "DPQL-PARSE-ERROR", "Missing fields after 'group by'";
+                    }
+                    list<hash<DataProviderFieldReference>> gfields = ();
+                    while (True) {
+                        hash<DpqlTokenInfo> ftok = peek();
+                        if (ftok.type != DPQL_TOK_FIELD) {
+                            addError(sprintf("'group by' accepts only field references (such as @region), got '%s'.",
+                                ftok.value), "DPQL-E070", ftok);
+                            throw "DPQL-PARSE-ERROR", "Non-field in 'group by'";
+                        }
+                        hash<DpqlTokenInfo> consumed = nextToken();
+                        if (consumed.value.size() <= 1) {
+                            addError("Invalid field reference in 'group by'.", "DPQL-E070", consumed);
+                            throw "DPQL-PARSE-ERROR", "Invalid field reference in 'group by'";
+                        }
+                        string fname = getFieldTokenName(consumed);
+                        skipWhitespace();
+                        # Reject expressions or accessors after the field reference in group by
+                        if (!atEnd() && peek().type != DPQL_TOK_COMMA && !isQueryClauseStart(peek())) {
+                            addError(sprintf("'group by' accepts only field references, not expressions (unexpected '%s').",
+                                peek().value), "DPQL-E070", peek());
+                            throw "DPQL-PARSE-ERROR", "Expression in 'group by'";
+                        }
+                        push gfields, <DataProviderFieldReference>{"field": fname};
+                        push query_spans.group_by, consumed;
+
+                        if (!atEnd() && peek().type == DPQL_TOK_COMMA) {
+                            hash<DpqlTokenInfo> comma_tok = nextToken();
+                            skipWhitespace();
+                            if (atEnd() || isQueryClauseStart(peek())) {
+                                addError("Expected another field reference after ',' in 'group by'.",
+                                    "DPQL-E061", atEnd() ? comma_tok : peek());
+                                throw "DPQL-PARSE-ERROR", "Trailing comma in 'group by'";
+                            }
+                            continue;
+                        }
+                        break;
+                    }
+                    query.group_by = gfields;
+                    break;
+                }
+
+                case "having": {
+                    hash<DpqlTokenInfo> hav_tok = nextToken();
+                    query_spans.having_tok = hav_tok;
+                    skipWhitespace();
+                    if (atEnd() || isQueryClauseStart(peek())) {
+                        addError("Expected a condition after 'having', such as 'having @total > 10'.",
+                            "DPQL-E061", atEnd() ? hav_tok : peek());
+                        throw "DPQL-PARSE-ERROR", "Missing condition after 'having'";
+                    }
+                    int start_idx = tokens.size();
+                    if (peek().type == DPQL_TOK_IDENTIFIER && peek().value.lwr() == "count"
+                            && tokenizer.peekAheadIsEmptyParens()) {
+                        addError("Aggregate 'count()' cannot be used inside 'having'; reference the aggregate's "
+                            "output alias instead.", "DPQL-E064", peek());
+                        throw "DPQL-PARSE-ERROR", "Aggregate 'count()' used in having";
+                    }
+                    auto parsed = parseOrExpr();
+                    int end_idx = tokens.size();
+                    checkNoCountZeroInSlice(start_idx, end_idx);
+                    query.having = wrapQueryCondition(parsed);
+                    query_spans.having_fields = sliceFieldTokens(start_idx, end_idx);
+                    break;
+                }
+
+                case "order": {
+                    hash<DpqlTokenInfo> ord_tok = nextToken();
+                    skipWhitespace();
+                    if (atEnd() || peek().type != DPQL_TOK_IDENTIFIER || peek().value.lwr() != "by") {
+                        addError("Expected 'by' after 'order', such as 'order by total desc'.",
+                            "DPQL-E061", atEnd() ? ord_tok : peek());
+                        throw "DPQL-PARSE-ERROR", "Expected 'by' after 'order'";
+                    }
+                    hash<DpqlTokenInfo> by_tok = nextToken();
+                    skipWhitespace();
+                    if (isMissingOrderByItem(peek())) {
+                        addError("Expected one or more field or output names after 'order by'.",
+                            "DPQL-E061", atEnd() ? by_tok : peek());
+                        throw "DPQL-PARSE-ERROR", "Missing items after 'order by'";
+                    }
+                    list<hash<DataProviderQueryOrder>> orders = ();
+                    while (True) {
+                        hash<DpqlTokenInfo> ntok = peek();
+                        string oname;
+                        if (ntok.type == DPQL_TOK_FIELD) {
+                            hash<DpqlTokenInfo> ftok = nextToken();
+                            if (ftok.value.size() <= 1) {
+                                addError("Invalid field reference in 'order by'.", "DPQL-E068", ftok);
+                                throw "DPQL-PARSE-ERROR", "Invalid field reference in 'order by'";
+                            }
+                            string raw_name = getFieldTokenName(ftok);
+                            if (query.output) {
+                                # Output alias wins: unescape single-key quoted path (@"a\.b" -> "a.b")
+                                list<string> fp = AbstractDataProvider::getFieldPath(raw_name);
+                                oname = fp.size() == 1 ? fp[0] : raw_name;
+                            } else {
+                                oname = raw_name;
+                            }
+                            push query_spans.order_by, ftok;
+                        } else if (ntok.type == DPQL_TOK_IDENTIFIER) {
+                            hash<DpqlTokenInfo> itok = nextToken();
+                            oname = itok.value;
+                            push query_spans.order_by, itok;
+                        } else if (ntok.type == DPQL_TOK_STRING) {
+                            hash<DpqlTokenInfo> stok = ntok;
+                            oname = parseStringLiteral();
+                            if (!oname.val()) {
+                                addError("An 'order by' name cannot be empty.", "DPQL-E068", stok);
+                                throw "DPQL-PARSE-ERROR", "Empty 'order by' name";
+                            }
+                            push query_spans.order_by, stok;
+                        } else {
+                            addError(sprintf("Expected an output or field name in 'order by', got '%s'.",
+                                ntok.value), "DPQL-E068", ntok);
+                            throw "DPQL-PARSE-ERROR", "Invalid 'order by' item";
+                        }
+
+                        bool is_desc = False;
+                        skipWhitespace();
+                        if (!atEnd() && peek().type == DPQL_TOK_IDENTIFIER) {
+                            string dir = peek().value.lwr();
+                            if (dir == "asc") {
+                                nextToken();
+                                is_desc = False;
+                            } else if (dir == "desc") {
+                                nextToken();
+                                is_desc = True;
+                            }
+                        }
+                        push orders, <DataProviderQueryOrder>{
+                            "name": oname,
+                            "desc": is_desc,
+                        };
+
+                        skipWhitespace();
+                        if (!atEnd() && peek().type == DPQL_TOK_COMMA) {
+                            hash<DpqlTokenInfo> comma_tok = nextToken();
+                            skipWhitespace();
+                            if (isMissingOrderByItem(peek())) {
+                                addError("Expected another name after ',' in 'order by'.",
+                                    "DPQL-E061", atEnd() ? comma_tok : peek());
+                                throw "DPQL-PARSE-ERROR", "Trailing comma in 'order by'";
+                            }
+                            continue;
+                        }
+                        break;
+                    }
+                    query.order_by = orders;
+                    break;
+                }
+
+                case "limit": {
+                    hash<DpqlTokenInfo> ltok = nextToken();
+                    query_spans.limit_tok = ltok;
+                    query.limit = parseQueryNonNegativeInt("limit", ltok);
+                    break;
+                }
+
+                case "offset": {
+                    hash<DpqlTokenInfo> otok = nextToken();
+                    query_spans.offset_tok = otok;
+                    query.offset = parseQueryNonNegativeInt("offset", otok);
+                    break;
+                }
+            }
+        }
+
+        if (!saw_output) {
+            addError("A query requires an 'output' clause, such as 'output *' or 'output @id, @name'.",
+                "DPQL-E060", line, column, line, column);
+            throw "DPQL-PARSE-ERROR", "Missing required 'output' clause";
+        }
+
+        return query;
+    }
+
+    #! Parses one item in the \c output clause
+    private hash<DataProviderQueryOutput> parseQueryOutputItem() {
+        skipWhitespace();
+        hash<DpqlTokenInfo> start_tok = peek();
+        int field_start_idx = tokens.size();
+
+        *enum<DataProviderAggregate> agg;
+        auto expr;
+        bool expr_is_null_literal = False;
+
+        if (start_tok.type == DPQL_TOK_IDENTIFIER) {
+            string lwr = start_tok.value.lwr();
+
+            # count() -> DataProviderAggregate::Count; count(...) with args -> rejected with guidance
+            if (lwr == "count" && tokenizer.peekAheadNonWhitespaceByte() == DpqlByteParenOpen) {
+                hash<DpqlTokenInfo> name_tok = nextToken();
+                skipWhitespace();
+                nextToken();  # consume '('
+                skipWhitespace();
+                if (!atEnd() && peek().type == DPQL_TOK_RPAREN) {
+                    nextToken();  # consume ')'
+                    skipWhitespace();
+                    # Reject arithmetic/operators around count()
+                    if (!atEnd() && peek().type != DPQL_TOK_COMMA && !isQueryClauseStart(peek())
+                            && !(peek().type == DPQL_TOK_IDENTIFIER && peek().value.lwr() == "as")) {
+                        addError("Aggregate 'count()' must be a whole output item without surrounding operators.",
+                            "DPQL-E064", peek());
+                        throw "DPQL-PARSE-ERROR", "Expression around aggregate count()";
+                    }
+                    agg = DataProviderAggregate::Count;
+                } else {
+                    # Per spec §5: reject count(@items) with guidance to count_values(@items) or (count @items)
+                    addError("count() takes no arguments; use count_values(@field) to count non-null values or "
+                        "(count @field) to count elements of a list.", "DPQL-E064", name_tok);
+                    throw "DPQL-PARSE-ERROR", "count() with arguments in output";
+                }
+            } else if (DpqlQueryOnlyAggregates{lwr}
+                    && tokenizer.peekAheadNonWhitespaceByte() == DpqlByteParenOpen) {
+                # count_values(expr) / count_distinct(expr)
+                hash<DpqlTokenInfo> name_tok = nextToken();
+                skipWhitespace();
+                nextToken();  # consume '('
+                skipWhitespace();
+                if (atEnd() || peek().type == DPQL_TOK_RPAREN) {
+                    addError(sprintf("Aggregate '%s()' requires exactly 1 expression argument.", lwr),
+                        "DPQL-E064", name_tok);
+                    throw "DPQL-PARSE-ERROR", sprintf("Missing argument to aggregate '%s()'", lwr);
+                }
+                int arg_start_idx = tokens.size();
+                if (peek().type == DPQL_TOK_IDENTIFIER && peek().value.lwr() == "count"
+                        && tokenizer.peekAheadIsEmptyParens()) {
+                    addError("Nested aggregates are not allowed.", "DPQL-E064", peek());
+                    throw "DPQL-PARSE-ERROR", "Nested aggregate";
+                }
+                expr = parseOrExpr();
+                if (!exists expr) {
+                    expr = NULL;
+                    expr_is_null_literal = True;
+                }
+                int arg_end_idx = tokens.size();
+                checkNoCountZeroInSlice(arg_start_idx, arg_end_idx);
+                skipWhitespace();
+                if (!atEnd() && peek().type == DPQL_TOK_COMMA) {
+                    addError(sprintf("Aggregate '%s()' takes exactly 1 expression argument.", lwr),
+                        "DPQL-E064", peek());
+                    throw "DPQL-PARSE-ERROR", sprintf("Too many arguments to aggregate '%s()'", lwr);
+                }
+                expectClosingParen(DpqlParenCall);
+                skipWhitespace();
+                if (!atEnd() && peek().type != DPQL_TOK_COMMA && !isQueryClauseStart(peek())
+                        && !(peek().type == DPQL_TOK_IDENTIFIER && peek().value.lwr() == "as")) {
+                    addError(sprintf("Aggregate '%s()' must be a whole output item without surrounding operators.",
+                        lwr), "DPQL-E064", peek());
+                    throw "DPQL-PARSE-ERROR", sprintf("Expression around aggregate '%s()'", lwr);
+                }
+                agg = DpqlQueryAggregates{lwr};
+            } else if (DpqlQueryListReducerAggregates{lwr} && tokenizer.peekAheadIsEmptyParens()) {
+                # sum() / avg() / min() / max() with 0 args -> clear DPQL-E064
+                addError(sprintf("Aggregate '%s()' requires exactly 1 expression argument.", lwr),
+                    "DPQL-E064", start_tok);
+                throw "DPQL-PARSE-ERROR", sprintf("Missing argument to aggregate '%s()'", lwr);
+            } else {
+                expr = parseOrExpr();
+                if (!exists expr) {
+                    expr = NULL;
+                    expr_is_null_literal = True;
+                }
+                # Whole 1-arg sum/avg/min/max(expr) starting directly with the identifier is a query aggregate
+                if (DpqlQueryListReducerAggregates{lwr}
+                        && expr instanceof hash<DataProviderExpression>
+                        && expr.exp == lwr && expr.args.size() == 1) {
+                    agg = DpqlQueryAggregates{lwr};
+                    expr = exists expr.args[0] ? expr.args[0] : NULL;
+                }
+            }
+        } else {
+            expr = parseOrExpr();
+            if (!exists expr) {
+                expr = NULL;
+                expr_is_null_literal = True;
+            }
+        }
+
+        int field_end_idx = tokens.size();
+        list<hash<DpqlTokenInfo>> item_fields = sliceFieldTokens(field_start_idx, field_end_idx);
+
+        skipWhitespace();
+        *string alias;
+        *hash<DpqlTokenInfo> alias_tok;
+        if (!atEnd() && peek().type == DPQL_TOK_IDENTIFIER && peek().value.lwr() == "as") {
+            hash<DpqlTokenInfo> as_tok = nextToken();
+            skipWhitespace();
+            if (atEnd()) {
+                addError("Expected an output name after 'as'.", "DPQL-E062", as_tok);
+                throw "DPQL-PARSE-ERROR", "Missing output alias after 'as'";
+            }
+            hash<DpqlTokenInfo> atok = peek();
+            if (atok.type == DPQL_TOK_IDENTIFIER) {
+                string alwr = atok.value.lwr();
+                if ((alwr == "group" || alwr == "order") && tokenizer.peekAheadIsWord("by")) {
+                    addError("Expected an output name after 'as'.", "DPQL-E062", atok);
+                    throw "DPQL-PARSE-ERROR", "Missing output alias before clause";
+                }
+                alias_tok = nextToken();
+                alias = alias_tok.value;
+            } else if (atok.type == DPQL_TOK_STRING) {
+                alias_tok = atok;
+                alias = parseStringLiteral();
+                if (!alias.val()) {
+                    addError("Output alias after 'as' cannot be empty.", "DPQL-E062", alias_tok);
+                    throw "DPQL-PARSE-ERROR", "Empty output alias";
+                }
+            } else {
+                addError(sprintf("Expected an identifier or quoted name after 'as', got '%s'.", atok.value),
+                    "DPQL-E062", atok);
+                throw "DPQL-PARSE-ERROR", "Invalid output alias";
+            }
+        } else {
+            # Without 'as', only a single-key non-aggregate field reference is allowed
+            if (!exists agg && !expr_is_null_literal && expr instanceof hash<DataProviderFieldReference>) {
+                list<string> fp = AbstractDataProvider::getFieldPath(
+                    cast<hash<DataProviderFieldReference>>(expr).field);
+                if (fp.size() == 1) {
+                    alias = fp[0];
+                    alias_tok = start_tok;
+                }
+            }
+            if (!exists alias) {
+                addError("An 'as <name>' alias is required for this output item (only single-key field references "
+                    "such as @status may omit 'as').", "DPQL-E062", start_tok);
+                throw "DPQL-PARSE-ERROR", "Missing required 'as' alias";
+            }
+        }
+
+        push query_spans.output_items, {
+            "start_tok": start_tok,
+            "alias_tok": alias_tok ?? start_tok,
+        };
+        push query_spans.output_fields, item_fields;
+
+        hash<DataProviderQueryOutput> out_item = <DataProviderQueryOutput>{
+            "name": alias,
+        };
+        if (exists agg) {
+            out_item.aggregate = agg;
+        }
+        if (exists expr) {
+            out_item.expression = expr;
+        }
+        return out_item;
+    }
+
+    #! Parses a non-negative integer for \c limit or \c offset
+    private int parseQueryNonNegativeInt(string clause_name, hash<DpqlTokenInfo> kw_tok) {
+        skipWhitespace();
+        if (atEnd() || isQueryClauseStart(peek())) {
+            addError(sprintf("Expected a non-negative integer after '%s'.", clause_name),
+                "DPQL-E069", atEnd() ? kw_tok : peek());
+            throw "DPQL-PARSE-ERROR", sprintf("Missing integer after '%s'", clause_name);
+        }
+        hash<DpqlTokenInfo> tok = peek();
+        if (tok.type == DPQL_TOK_OP_MINUS) {
+            hash<DpqlTokenInfo> minus_tok = nextToken();
+            skipWhitespace();
+            hash<DpqlTokenInfo> end_tok = minus_tok;
+            if (!atEnd() && peek().type == DPQL_TOK_NUMBER) {
+                end_tok = nextToken();
+            }
+            addError(sprintf("'%s' must be a non-negative integer (>= 0).", clause_name),
+                "DPQL-E069", minus_tok.line, minus_tok.column, end_tok.end_line, end_tok.end_column);
+            throw "DPQL-PARSE-ERROR", sprintf("Negative '%s'", clause_name);
+        }
+        if (tok.type != DPQL_TOK_NUMBER) {
+            addError(sprintf("'%s' requires a non-negative integer, got '%s'.", clause_name, tok.value),
+                "DPQL-E069", tok);
+            throw "DPQL-PARSE-ERROR", sprintf("Invalid '%s' value", clause_name);
+        }
+        hash<DpqlTokenInfo> num_tok = nextToken();
+        if (num_tok.value =~ /[.eE]/) {
+            addError(sprintf("'%s' must be a non-negative integer (>= 0), got '%s'.", clause_name, num_tok.value),
+                "DPQL-E069", num_tok);
+            throw "DPQL-PARSE-ERROR", sprintf("Non-integer '%s'", clause_name);
+        }
+        string norm = regex_subst(num_tok.value, "^0+(?=[0-9])", "");
+        int val = num_tok.value.toInt();
+        if (val < 0 || string(val) != norm) {
+            addError(sprintf("'%s' must be a non-negative 64-bit integer (>= 0), got '%s'.", clause_name,
+                num_tok.value), "DPQL-E069", num_tok);
+            throw "DPQL-PARSE-ERROR", sprintf("Out-of-range or negative '%s'", clause_name);
+        }
+        return val;
+    }
+
+    #! Creates a positioned diagnostic using an optional token span (falling back to 1:1)
+    private static hash<DpqlDiagnostic> makeQueryDiagnostic(string message, string code,
+            *hash<DpqlTokenInfo> tok, string severity = "error") {
+        return <DpqlDiagnostic>{
+            "severity": severity,
+            "message": message,
+            "code": code,
+            "line": tok.line ?? 1,
+            "column": tok.column ?? 1,
+            "end_line": tok.end_line ?? 1,
+            "end_column": tok.end_column ?? 1,
+        };
+    }
+
+    #! Validates structural query rules with parity to DataProviderQueryPlanner::validateQuery()
+    private list<hash<DpqlDiagnostic>> validateQueryStructure(hash<DataProviderQuery> query, *hash<auto> spans) {
+        list<hash<DpqlDiagnostic>> diags = ();
+
+        # Expression level and place limits across the whole query
+        list<auto> all_exprs = ();
+        if (query.where_cond) {
+            push all_exprs, query.where_cond;
+        }
+        if (query.having) {
+            push all_exprs, query.having;
+        }
+        if (query.output) {
+            foreach hash<DataProviderQueryOutput> o in (query.output) {
+                if (exists o.expression) {
+                    push all_exprs, o.expression;
+                }
+            }
+        }
+        if (all_exprs) {
+            if (*string level_err = DpqlParser::getLevelProblem(all_exprs)) {
+                push diags, DpqlParser::getTooManyLevelsDiagnostic(level_err);
+                return diags;
+            }
+        }
+
+        if (exists query.limit && query.limit < 0) {
+            push diags, makeQueryDiagnostic(sprintf("'limit' must be >= 0, got %d.", query.limit),
+                "DPQL-E069", spans.limit_tok);
+        }
+        if (exists query.offset && query.offset < 0) {
+            push diags, makeQueryDiagnostic(sprintf("'offset' must be >= 0, got %d.", query.offset),
+                "DPQL-E069", spans.offset_tok);
+        }
+        if (exists query.output && !query.output) {
+            push diags, makeQueryDiagnostic("'output' cannot be empty; use 'output *' or list output items.",
+                "DPQL-E061", NOTHING);
+        }
+        if (exists query.group_by && !query.group_by) {
+            push diags, makeQueryDiagnostic("'group by' list cannot be empty.", "DPQL-E061", NOTHING);
+        }
+        if (exists query.order_by && !query.order_by) {
+            push diags, makeQueryDiagnostic("'order by' list cannot be empty.", "DPQL-E061", NOTHING);
+        }
+
+        hash<string, bool> group_fields = {};
+        if (query.group_by) {
+            for (int i = 0; i < query.group_by.size(); ++i) {
+                hash<DataProviderFieldReference> gf = query.group_by[i];
+                if (!gf.field.val()) {
+                    push diags, makeQueryDiagnostic("'group by' field name cannot be empty.",
+                        "DPQL-E070", spans.group_by[i]);
+                } else {
+                    group_fields{gf.field} = True;
+                }
+            }
+        }
+
+        hash<string, bool> output_names = {};
+        hash<string, bool> having_allowed_names = {};
+        bool has_agg = False;
+        if (query.output) {
+            for (int i = 0; i < query.output.size(); ++i) {
+                hash<DataProviderQueryOutput> o = query.output[i];
+                *hash<DpqlTokenInfo> item_tok = spans.output_items[i].start_tok;
+                *hash<DpqlTokenInfo> alias_tok = spans.output_items[i].alias_tok ?? item_tok;
+                if (!o.name.val()) {
+                    push diags, makeQueryDiagnostic("Output field name cannot be empty.", "DPQL-E062", alias_tok);
+                    continue;
+                }
+                if (output_names{o.name}) {
+                    push diags, makeQueryDiagnostic(sprintf("Duplicate output field name '%s'.", o.name),
+                        "DPQL-E063", alias_tok);
+                    continue;
+                }
+                output_names{o.name} = True;
+
+                if (exists o.aggregate) {
+                    has_agg = True;
+                    having_allowed_names{o.name} = True;
+                    if (o.aggregate == DataProviderAggregate::Count) {
+                        if (exists o.expression) {
+                            push diags, makeQueryDiagnostic(
+                                sprintf("Output '%s': count() aggregate must not specify an expression.", o.name),
+                                "DPQL-E064", item_tok);
+                        }
+                    } else if (!exists o.expression) {
+                        push diags, makeQueryDiagnostic(
+                            sprintf("Output '%s': aggregate '%s' requires an expression.", o.name, o.aggregate),
+                            "DPQL-E064", item_tok);
+                    }
+                } else if (o.expression instanceof hash<DataProviderFieldReference>) {
+                    string fname = cast<hash<DataProviderFieldReference>>(o.expression).field;
+                    if (group_fields{fname}) {
+                        having_allowed_names{o.name} = True;
+                    }
+                }
+            }
+        }
+
+        bool is_grouped = boolean(query.group_by) || has_agg;
+        if (is_grouped) {
+            if (!query.output) {
+                push diags, makeQueryDiagnostic(
+                    "Wildcard 'output *' cannot be used with 'group by'; list group fields and aggregates explicitly.",
+                    "DPQL-E065", spans.wildcard_tok);
+            } else {
+                for (int i = 0; i < query.output.size(); ++i) {
+                    hash<DataProviderQueryOutput> o = query.output[i];
+                    if (exists o.aggregate) {
+                        continue;
+                    }
+                    if (!(o.expression instanceof hash<DataProviderFieldReference>)
+                            || !group_fields{cast<hash<DataProviderFieldReference>>(o.expression).field}) {
+                        push diags, makeQueryDiagnostic(
+                            sprintf("Output '%s' is neither an aggregate nor a 'group by' field.", o.name),
+                            "DPQL-E065", spans.output_items[i].start_tok);
+                    }
+                }
+            }
+        }
+
+        if (query.having) {
+            if (!is_grouped) {
+                push diags, makeQueryDiagnostic(
+                    "'having' requires 'group by' or at least one aggregate in 'output'.",
+                    "DPQL-E066", spans.having_tok);
+            } else {
+                int hf_idx = 0;
+                validateHavingFieldRefs(query.having, having_allowed_names, spans.having_fields ?? (),
+                    \hf_idx, \diags);
+            }
+        }
+
+        if (query.order_by) {
+            for (int i = 0; i < query.order_by.size(); ++i) {
+                hash<DataProviderQueryOrder> ord = query.order_by[i];
+                *hash<DpqlTokenInfo> otok = spans.order_by[i];
+                if (!ord.name.val()) {
+                    push diags, makeQueryDiagnostic("'order by' field name cannot be empty.", "DPQL-E068", otok);
+                } else if (query.output && !output_names{ord.name}) {
+                    push diags, makeQueryDiagnostic(
+                        sprintf("'order by' references '%s', which is not an output field name.", ord.name),
+                        "DPQL-E068", otok);
+                }
+            }
+        }
+
+        return diags;
+    }
+
+    #! Validates field references in \c having against allowed group-key and aggregate output names
+    private validateHavingFieldRefs(hash<DataProviderExpression> exp, hash<string, bool> allowed_names,
+            list<hash<DpqlTokenInfo>> ftoks, reference<int> idx, reference<list<hash<DpqlDiagnostic>>> diags) {
+        foreach auto arg in (exp.args) {
+            if (DpqlParser::isItemScopedArg(exp, $#)) {
+                idx += countExprFieldRefs(arg);
+                continue;
+            }
+            if (arg instanceof hash<DataProviderFieldReference>) {
+                *hash<DpqlTokenInfo> tok = ftoks[idx++];
+                string fname = cast<hash<DataProviderFieldReference>>(arg).field;
+                if (!DataProviderQueryPlanner::isHavingName(fname, allowed_names)) {
+                    push diags, makeQueryDiagnostic(
+                        sprintf("'having' references '%s', which is not a grouped key or aggregate output name.",
+                            fname),
+                        "DPQL-E067", tok);
+                }
+            } else if (arg instanceof hash<DataProviderExpression>) {
+                validateHavingFieldRefs(cast<hash<DataProviderExpression>>(arg), allowed_names, ftoks, \idx, \diags);
+            }
+        }
+    }
+
+    #! Counts DataProviderFieldReference nodes inside an expression argument to keep token index aligned
+    private static int countExprFieldRefs(auto node) {
+        if (node instanceof hash<DataProviderFieldReference>) {
+            return 1;
+        }
+        if (node instanceof hash<DataProviderExpression>) {
+            int n = 0;
+            foreach auto arg in (node.args) {
+                n += countExprFieldRefs(arg);
+            }
+            return n;
+        }
+        return 0;
+    }
+
+    #! Validates source field paths inside a query expression with exact token positions
+    private validateQueryExprFields(hash<DataProviderExpression> exp, hash<string, AbstractDataField> fields,
+            list<hash<DpqlTokenInfo>> ftoks, reference<int> idx, reference<list<hash<DpqlDiagnostic>>> diags) {
+        if (exp.exp == DP_OP_EXISTS) {
+            idx += countExprFieldRefs(exp);
+            return;
+        }
+        foreach auto arg in (exp.args) {
+            if (DpqlParser::isItemScopedArg(exp, $#)) {
+                idx += countExprFieldRefs(arg);
+                continue;
+            }
+            if (arg instanceof hash<DataProviderFieldReference>) {
+                *hash<DpqlTokenInfo> tok = ftoks[idx++];
+                validateSingleSourceFieldRef(cast<hash<DataProviderFieldReference>>(arg), fields, tok, "DPQL-E010",
+                    \diags);
+            } else if (arg instanceof hash<DataProviderExpression>) {
+                validateQueryExprFields(cast<hash<DataProviderExpression>>(arg), fields, ftoks, \idx, \diags);
+            }
+        }
+    }
+
+    #! Validates a single source field reference against closed record schema fields
+    private validateSingleSourceFieldRef(hash<DataProviderFieldReference> ref, hash<string, AbstractDataField> fields,
+            *hash<DpqlTokenInfo> tok, string code, reference<list<hash<DpqlDiagnostic>>> diags) {
+        list<string> path = ref.field_path ?? AbstractDataProvider::getFieldPath(ref.field);
+        *string err;
+        if (!fields.hasKey(path[0])) {
+            err = path.size() == 1
+                ? sprintf("Unknown field '%s'", ref.field)
+                : sprintf("Unknown field '%s' in '%s' (at top level)", path[0], ref.field);
+        } else {
+            err = AbstractDataProvider::getFieldReferencePathProblem(ref, fields);
+        }
+        if (err) {
+            push diags, makeQueryDiagnostic(err, code, tok);
+        }
     }
 }
 

@@ -669,4 +669,84 @@ bool sub is_reader_failure(auto err) {
     }
     return AbstractDataProviderType::isCheckEnded(err);
 }
+
+#! The request type of an action and what its options are converted to the transport request with
+/** Built as a whole, at construction or on first use, by
+    @ref RestSchemaActions::RestSchemaActionOperation "RestSchemaActionOperation"
+
+    @see @ref RestSchemaActions::RestSchemaActionSetOptionInfo::lazy_request_types "lazy_request_types"
+
+    @since RestSchemaActions 1.21
+*/
+public hashdecl RestSchemaRequestValues {
+    #! The flattened request type with the overlay applied; @ref nothing if the action takes no input
+    *AbstractDataProviderType type;
+
+    #! The reverse map from action option name to transport location
+    hash<string, hash<RestSchemaFlatFieldInfo>> flat_map = {};
+
+    #! Request value conversion tree, keyed by action option name
+    hash<string, hash<auto>> request_conv = {};
+
+    #! Values sent but not asked for, each following another option
+    /** @see @ref RestSchemaActions::RestSchemaFieldOverlayInfo::value_from "value_from"
+    */
+    list<hash<RestSchemaDerivedValueInfo>> derived_values = ();
+
+    #! The envelope the body options are rebuilt into, if the manifest lifted them out of one
+    /** @see @ref RestSchemaActions::RestSchemaActionInfo::request_unwrap "request_unwrap"
+    */
+    *list<string> request_wrap;
+
+    #! The fixed values that envelope carries beside the lifted body
+    list<hash<RestSchemaRequestWrapValueInfo>> request_wrap_fixed = ();
+
+    #! The operation declares a <b>required</b> object body whose properties were flattened into options
+    /** An operation can declare a required body every property of which is optional, and then the
+        minimal valid request carries an empty object rather than no body at all: Pinecone's index
+        statistics take an optional metadata filter and nothing else, so the ordinary call - "how
+        many records are in this index" - supplies no option and must still send \c {}.
+
+        Sending nothing there fails the schema's own request validation before the request is made,
+        which reads as the action being broken.  An <b>optional</b> body is unaffected and still sends
+        nothing when nothing is supplied.
+    */
+    bool body_required_object = False;
+
+    #! Values assembled from options published in their place
+    /** @see @ref RestSchemaActions::RestSchemaFieldOverlayInfo::lift "lift"
+    */
+    list<hash<RestSchemaLiftedValueInfo>> lifted_values = ();
+
+    #! Header values dropped by the overlay, which the connection is expected to supply
+    /** An ignored header is one the connection owns - an API key, the tenant a Xero connection works
+        in - so the action must not ask for it, and the request must still carry it.  These are
+        filled in from the REST client's own default headers when the request is built, and a
+        required one the connection does not send is reported as the connection problem it is.
+    */
+    list<hash<RestSchemaConnectionHeaderInfo>> connection_headers = ();
+
+    #! The published name of the synthesized host key option, if this action has one
+    /** Not the same as @ref RestSchemaActions::RestSchemaHostSourceInfo::key_option "key_option" when
+        an overlay renamed it, which is what the request carries.
+    */
+    *string host_key_option;
+}
+
+#! The declarations of an action set that name options of one action
+/** The action checks them when it has its options, at construction or on first use; see
+    @ref RestSchemaActions::RestSchemaActionOperation::checkDeclarations() "checkDeclarations()"
+
+    @since RestSchemaActions 1.21
+*/
+public hashdecl RestSchemaActionDeclarationInfo {
+    #! The reference data that the action lists
+    list<hash<RestSchemaReferenceDataInfo>> listings = ();
+
+    #! The host sources that the action resolves
+    list<hash<RestSchemaHostSourceInfo>> host_sources = ();
+
+    #! All reference data that an overlay of the action can name, keyed by reference data name
+    hash<string, hash<RestSchemaReferenceDataInfo>> reference_data = {};
+}
 }

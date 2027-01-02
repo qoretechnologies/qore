@@ -281,6 +281,7 @@ ModuleName/
     |user|@ref debugprogramcontrolintro "DebugProgramControl"|Provides an API to \
         develop debug server
     |user|@ref debugutilintro "DebugUtil"|Provides a general stuff for debugger
+    |user|@ref debugwebsocketintro "DebugWebSocket"|WebSocket transport for remote debugger clients
     |user|@ref deeldataproviderintro "DeelDataProvider"|Provides a \
         @ref dataproviderintro "data provider" API for Deel global workforce management \
         including contracts, timesheets, invoice adjustments, workers, time-off, legal entities, and invoices
@@ -374,6 +375,7 @@ ModuleName/
         @ref dataproviderintro "data provider" API for the FTP protocol
     |user|@ref ftpclientiointro "FtpClientIo"|Provides async FTP client I/O \
         via poll operations for use with the async I/O controller
+    |user|@ref ftplocationiointro "FtpLocationIo"|Provides non-blocking reads of FTP and FTPS locations
     |user|@ref ftppollerintro "FtpPoller"|Provides an API for polling files from a \
         remote directory with the FTP protocol
     |user|@ref ftppollerutilintro "FtpPollerUtil"|Provides definitions for the \
@@ -769,6 +771,7 @@ ModuleName/
         @ref dataproviderintro "data provider" API for Qdrant vector database instances
     |user|@ref qdxintro "Qdx"|Provides support for documentation generation with \
         doxygen from %Qore sources
+    |user|@ref qgetintro "Qget"|Implements downloads for the \c qget command
     |user|@ref qlsintro "QLS"|Provides a Language Server Protocol \
         (LSP) implementation for %Qore with 25+ features including hover, go-to-definition, \
         code completion, rename, semantic tokens, type/call hierarchy, and formatting
@@ -833,6 +836,7 @@ ModuleName/
         automatically-generating %Qore code from data
     |user|@ref qunitintro "QUnit"|Provides an API for defining and executing tests \
         and reporting results in various formats
+    |user|@ref redditdataproviderintro "RedditDataProvider"|Provides a @ref dataproviderintro "data provider" API for Reddit
     |user|@ref redisdataproviderintro "RedisDataProvider"|Provides a \
         @ref dataproviderintro "data provider" API for Redis servers
     |binary|@ref reflectionintro "reflection"|Provides a reflection API to %Qore
@@ -1639,6 +1643,8 @@ different Qore library and cannot be run with this one; rebuild it with the qcc 
     Modules built outside of the %Qore source tree with the %Qore CMake support (\c qore_user_modules() and
     \c qore_external_user_module()) recompile their AOT modules whenever \c qcc, the %Qore library or the installed
     qcc format fingerprint changes, so rebuilding such a module after installing a new %Qore library is enough.
+    After compiling the primary \c .qmod, \c qore_external_user_module() lists any missing optional modules that
+    would cause %Qore to load the source on a system where those modules are available.
     \c qcc compiles them, and the module metadata is extracted, with an \c LD_LIBRARY_PATH of the module's build
     directory and the directory of the %Qore library found by \c find_package(Qore) only.  The \c LD_LIBRARY_PATH of the
     environment that runs CMake is not used, so a library path that names another %Qore build tree cannot make
@@ -2206,7 +2212,6 @@ p.loadModule("/opt/app/modules/AppWorker.qm");
 
     @code{.py}
 # in the base module
-%modern
 %try-child-module MyBaseExtension
 
 module MyBase {
@@ -2229,7 +2234,6 @@ public class MyBase {
 
     @code{.py}
 # in the extension module
-%modern
 %requires(reexport) MyBase
 
 module MyBaseExtension {
@@ -2283,8 +2287,10 @@ module MyBaseExtension {
     Attachment status can be queried with get_module_hash(), which reports each declared child module under the
     \c "child-modules" key of the declaring module's entry:
     @code{.py}
-printf("%N\n", get_module_hash().MyBase."child-modules");
-# {MyBaseExtension: {spec: "MyBaseExtension", status: "attached"}}
+printf("%Y\n", get_module_hash().MyBase."child-modules");
+# MyBaseExtension:
+#   spec: "MyBaseExtension"
+#   status: "attached"
     @endcode
 
     The following statuses are reported:
@@ -2318,8 +2324,6 @@ module foo {
     };
 }
 
-# do not use "$", assume local scope for variables
-%new-style
 
 # nothing in namespace ::Foo is exported
 namespace Foo {

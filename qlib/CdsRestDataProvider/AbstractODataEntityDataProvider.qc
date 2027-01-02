@@ -300,12 +300,17 @@ public class AbstractODataEntityDataProvider inherits CdsRestDataProviderBase {
         return {};
     }
 
+    #! Headers required by the service for a deletion
+    private hash<auto> getDeleteHeaders(string id) {
+        return {};
+    }
+
     #! Deletes a single record
     private deleteSingleRecord(string id) {
         checkRecordInit();
         string url = getEntityUri(id);
         # the exception argument of an error response includes the response
-        rest.restDel(url, NOTHING);
+        rest.restDel(url, NOTHING, getDeleteHeaders(id));
     }
 }
 }

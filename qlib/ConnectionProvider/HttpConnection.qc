@@ -212,6 +212,7 @@ public class HttpConnection inherits AbstractConnectionWithInfo {
                 "type": "string",
                 "desc": "Client keytab to use for Kerberos/SPNEGO HTTP Negotiate authentication",
                 "subst_env_vars": True,
+                "keep_env_refs": True,
             },
             "negotiate_credential_cache": <ConnectionOptionInfo>{
                 "display_name": "Kerberos credential cache",
@@ -219,6 +220,7 @@ public class HttpConnection inherits AbstractConnectionWithInfo {
                 "type": "string",
                 "desc": "Credential cache to use for Kerberos/SPNEGO HTTP Negotiate authentication",
                 "subst_env_vars": True,
+                "keep_env_refs": True,
             },
             "negotiate_preemptive": <ConnectionOptionInfo>{
                 "display_name": "Preemptive Kerberos Negotiate?",
@@ -488,6 +490,7 @@ public class HttpConnection inherits AbstractConnectionWithInfo {
                         "or any registered scheme (`file://`, `http(s)://`, `sftp://`, ...); an empty value counts "
                         "as not set",
                     "subst_env_vars": True,
+                    "keep_env_refs": True,
                     "freeform": True,
                 },
                 "ssl_ca_path": <ConnectionOptionInfo>{
@@ -498,6 +501,7 @@ public class HttpConnection inherits AbstractConnectionWithInfo {
                         "subject names; if set, the server's certificate is verified against these CA certificates "
                         "instead of the default CA certificates of the system",
                     "subst_env_vars": True,
+                    "keep_env_refs": True,
                 },
                 "ssl_cert_data": <ConnectionOptionInfo>{
                     "display_name": "SSL certificate data",
@@ -514,6 +518,7 @@ public class HttpConnection inherits AbstractConnectionWithInfo {
                         "processed with `FileLocationHandler`, so it may be a bare path or "
                         "any registered scheme (`file://`, `http(s)://`, `sftp://`, ...)",
                     "subst_env_vars": True,
+                    "keep_env_refs": True,
                     "freeform": True,
                 },
                 "ssl_key_password": <ConnectionOptionInfo>{
@@ -540,6 +545,7 @@ public class HttpConnection inherits AbstractConnectionWithInfo {
                         "be a bare path or any registered scheme (`file://`, `http(s)://`, "
                         "`sftp://`, ...)",
                     "subst_env_vars": True,
+                    "keep_env_refs": True,
                     "freeform": True,
                 },
                 "ssl_pinned_cert": <ConnectionOptionInfo>{
@@ -754,13 +760,17 @@ public class HttpConnection inherits AbstractConnectionWithInfo {
         # the module's code starts the poll operation only for code that may use the network (qore#6954)
         checkCallerClientDomains(DOM_NETWORK);
         checkRawHttpNegotiateUnsupported();
+        *hash<auto> given = bindEnvReferences(opts);
+        *EnvReferenceGrant env_grant = has_env_permission
+            ? grantEnvReferencesInModule(new ConnectionModuleKey())
+            : NOTHING;
         if (opts.ping_method && opts.ping_path) {
             hash<auto> headers;
             headers += opts.headers;
             headers += opts.ping_headers;
             try {
                 return givePathErrors(new HttpPingPollOperation(url, opts.ping_method, opts.ping_path,
-                    opts{keys ConnectionScheme.options} + {"url": url}, headers,
+                    limitClientOptions(given{keys ConnectionScheme.options} + {"url": url}, True), headers,
                     (opts.ping_method == "GET" ? NOTHING : opts.ping_body), logger, "HTTP-PING-ERROR",
                     "HttpConnection"));
             } catch (hash<ExceptionInfo> ex) {
@@ -769,7 +779,7 @@ public class HttpConnection inherits AbstractConnectionWithInfo {
             }
         }
         if (!opts.ping_method && HttpProxyPingPollOperation::applies(url, opts.proxy)) {
-            hash<auto> ping_opts = opts{keys ConnectionScheme.options} + {"url": url};
+            hash<auto> ping_opts = limitClientOptions(given{keys ConnectionScheme.options} + {"url": url}, True);
             try {
                 return givePathErrors(new HttpProxyPingPollOperation(getProxyPingConnectionManager(url, ping_opts,
                     logger), url, ping_opts, logger, "HTTP-PING-ERROR"));
@@ -793,8 +803,12 @@ public class HttpConnection inherits AbstractConnectionWithInfo {
     */
     private pingImpl() {
         checkRawHttpNegotiateUnsupported();
+        *hash<auto> given = bindEnvReferences(opts);
+        *EnvReferenceGrant env_grant = has_env_permission
+            ? grantEnvReferencesInModule(new ConnectionModuleKey())
+            : NOTHING;
         if (!opts.ping_method && HttpProxyPingPollOperation::applies(url, opts.proxy)) {
-            hash<auto> ping_opts = opts{keys ConnectionScheme.options} + {"url": url};
+            hash<auto> ping_opts = limitClientOptions(given{keys ConnectionScheme.options} + {"url": url}, True);
             HttpProxyPingPollOperation::pingSync(getProxyPingConnectionManager(url, ping_opts, logger), url,
                 ping_opts, logger, "HTTP-PING-ERROR");
             return;
@@ -838,12 +852,16 @@ public class HttpConnection inherits AbstractConnectionWithInfo {
         # the module's code starts the request only for code that may use the network (qore#6954)
         checkCallerClientDomains(DOM_NETWORK);
         checkRawHttpNegotiateUnsupported();
+        *hash<auto> given = bindEnvReferences(opts);
+        *EnvReferenceGrant env_grant = has_env_permission
+            ? grantEnvReferencesInModule(new ConnectionModuleKey())
+            : NOTHING;
         hash<auto> req_headers;
         req_headers += opts.headers;
         req_headers += headers;
         try {
             return givePathErrors(new HttpRequestPollOperation(url, method, path, body,
-                opts{keys ConnectionScheme.options} + {"url": url}, req_headers, logger));
+                limitClientOptions(given{keys ConnectionScheme.options} + {"url": url}, True), req_headers, logger));
         } catch (hash<ExceptionInfo> ex) {
             throwPathError(ex);
             rethrow;
@@ -854,11 +872,23 @@ public class HttpConnection inherits AbstractConnectionWithInfo {
     *hash<auto> getConnectionOptions(*hash<auto> rtopts) {
         # the CA certificate data, and a CA file location that no client reads, are given as a trust store (qore#8969)
         try {
-            return HttpClientIo::http_client_ca_trust_options({"url": url} + opts, "CONNECTION-OPTION-ERROR");
+            return has_env_permission
+                ? getPermittedConnectionOptions()
+                : HttpClientIo::http_client_ca_trust_options(limitClientOptions({"url": url}
+                    + bindEnvReferences(opts), True), "CONNECTION-OPTION-ERROR");
         } catch (hash<ExceptionInfo> ex) {
             throwPathError(ex);
             rethrow;
         }
+    }
+
+    #! Returns options for creating a new connection with the host's permission for environment variables
+    /** A reference in a location of CA certificates is read for the trust store
+    */
+    private:internal hash<auto> getPermittedConnectionOptions() {
+        *EnvReferenceGrant env_grant = grantEnvReferencesInModule(new ConnectionModuleKey());
+        return HttpClientIo::http_client_ca_trust_options(limitClientOptions({"url": url}
+            + bindEnvReferences(opts), True), "CONNECTION-OPTION-ERROR");
     }
 
     #! Sets child data provider capabilities
@@ -888,7 +918,8 @@ public class HttpConnection inherits AbstractConnectionWithInfo {
 
     private Qore::HTTPClient getImpl(bool connect = True, *hash<auto> rtopts) {
         checkRawHttpNegotiateUnsupported();
-        HTTPClient sc(getConnectionOptions());
+        hash<auto> copts = getConnectionOptions();
+        HTTPClient sc(copts.ssl_cert_path || copts.ssl_key_path ? HttpConnection::getTlsFileOptions(copts) : copts);
         # the client connects outside HttpClientIo: code restricted from NETWORK that was lent the connection may
         # connect only to the connection's own target, also if it changed the connection's members (qore#7262)
         # the target only (scheme, host and port): the credentials and path, which the calling code can set, are not
@@ -933,7 +964,7 @@ public class HttpConnection inherits AbstractConnectionWithInfo {
     */
     private HttpClientIo::HttpClientConnectionManager getAsyncImpl(bool connect = True, *hash<auto> rtopts) {
         checkRawHttpNegotiateUnsupported();
-        return HttpConnection::getAsyncConnectionManager(opts, logger, url);
+        return HttpConnection::getAsyncConnectionManager(bindEnvReferences(opts), logger, url);
     }
 
     #! Returns an async HTTP connection manager for the given HTTP connection options
@@ -983,7 +1014,7 @@ public class HttpConnection inherits AbstractConnectionWithInfo {
             };
         # the TLS client options: verification (without ssl_verify_cert, the process-wide TLS verification mode
         # applies, qore#8721), trust, the pinned certificate and the client certificate and key (qore#9124)
-        hash<auto> tls_opts = HttpConnection::getAsyncTlsManagerOptions(opts);
+        hash<auto> tls_opts = HttpConnection::getAsyncTlsManagerOptions((exists url ? {"url": url} : {}) + opts);
         async_opts += tls_opts;
         # timeout options may be given as relative dates or as integer numbers of milliseconds
         if (opts.connect_timeout) {
@@ -1062,7 +1093,7 @@ public class HttpConnection inherits AbstractConnectionWithInfo {
 
         @par Example:
         @code{.py}
-hash<HttpClientIo::HttpClientConnectionManagerOptions> mgr_opts = <HttpClientIo::HttpClientConnectionManagerOptions>{
+hash<auto> mgr_opts = <HttpClientIo::HttpClientConnectionManagerOptions>{
     "connect_timeout": 10s,
 } + HttpConnection::getAsyncTlsManagerOptions(opts);
         @endcode
@@ -1118,22 +1149,63 @@ hash<HttpClientIo::HttpClientConnectionManagerOptions> mgr_opts = <HttpClientIo:
         return exists key_data ? new SSLPrivateKey(key_data, opts.ssl_key_password) : NOTHING;
     }
 
+    #! Returns the options for a client that reads the files of its TLS client certificate and key by their names
+    /** @ref Qore::HTTPClient "HTTPClient" reads the files of the \c ssl_cert_path and \c ssl_key_path options when it
+        is created and replaces no references to environment variables in them: the content of a file whose location has
+        a reference is given as \c ssl_cert_data or \c ssl_key_data instead.
+
+        @param opts the options of the client
+        @param file_access if the caller has decided itself that the calling code may use the files
+
+        @return the options to give to the constructor of the client only: they can have the content of the key; a
+        location is kept for code that is restricted from the file system, as the client refuses it to such code
+
+        @throw an error of the read; its description names the option and the cause, but not the location
+
+        @since ConnectionProvider 3.42
+    */
+    static hash<auto> getTlsFileOptions(hash<auto> opts, bool file_access = False) {
+        foreach string name in (("cert", "key")) {
+            string path = "ssl_" + name + "_path";
+            if (opts{path}.typeCode() != NT_STRING || !has_env_reference(opts{path})) {
+                continue;
+            }
+            string location = remove opts{path};
+            if (!exists opts{"ssl_" + name + "_data"}) {
+                if (!file_access && SandboxManager::isLentToRestricted(DOM_FILESYSTEM)) {
+                    # the client refuses the location to code that is restricted from the file system, as it refuses
+                    # one without a reference
+                    opts{path} = location;
+                    continue;
+                }
+                *data content = HttpConnection::getAsyncSslFileData(path, location, opts{"ssl_" + name + "_der"});
+                if (exists content) {
+                    opts{"ssl_" + name + "_data"} = content;
+                }
+            }
+        }
+        return opts;
+    }
+
     #! Loads data through FileLocationHandler without introducing a static module dependency
     /** @param opt the name of the option that gives the location
         @param location the location
         @param binary @ref True to read binary data
 
-        @return the data read
+        @return the data read, or nothing if the location is empty with the values of its references to environment
+        variables, as the option counts as not set then
 
         @throw an error of the read: its code is that of the read, and its message names the option and the cause, but
         not the location, which is a path of the system that runs the client (qore#9124)
     */
-    private static data getAsyncSslFileData(string opt, string location, *bool binary) {
+    private static *data getAsyncSslFileData(string opt, string location, *bool binary) {
         load_module("FileLocationHandler");
         Class c = Class::forName("FileLocationHandler");
         StaticMethod m = c.getStaticMethod(binary ? "getBinaryFileFromLocation" : "getTextFileFromLocation");
         try {
-            return m.call(location);
+            return EnvReferenceProof::readLocation(location, *data sub (string l) {
+                return l.val() ? m.call(l) : NOTHING;
+            });
         } catch (hash<ExceptionInfo> ex) {
             # the cause is given by the error number of a system error, and by the error code otherwise
             throw ex.err, sprintf("the location of the %y option cannot be read: %s", opt,
@@ -1214,10 +1286,11 @@ hash<HttpClientIo::HttpClientConnectionManagerOptions> mgr_opts = <HttpClientIo:
         # process-wide TLS verification mode applies; a location option cannot set another TLS verification, proxy,
         # client certificate or key, pinned certificate or response body size limit than the connection's
         # (qore#8893, qore#8931)
+        *hash<auto> given = bindEnvReferences(opts);
         return <FileLocationRedirect>{
             "scheme": urlh.protocol.val() ? urlh.protocol : "http",
             "location": authority + file_path,
-            "opts": (map {$1: opts{$1}}, HttpFileLocationOptions, exists opts{$1}),
+            "opts": (map {$1: given{$1}}, HttpFileLocationOptions, exists given{$1}),
             "fixed_opts": HttpFileLocationFixedOptions,
             "secret_opts": HttpFileLocationSecretOptions,
         };
@@ -1233,6 +1306,11 @@ hash<HttpClientIo::HttpClientConnectionManagerOptions> mgr_opts = <HttpClientIo:
     #! Returns the ConnectionSchemeInfo hash for this object
     private hash<ConnectionSchemeInfo> getConnectionSchemeInfoImpl() {
         return ConnectionScheme;
+    }
+
+    #! Returns @ref True "True": the clients replace the environment variable references in the file locations
+    private bool keepsEnvReferences() {
+        return True;
     }
 }
 } # ConnectionProvider namespace

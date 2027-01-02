@@ -1,0 +1,181 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright 2026 Qore Technologies, s.r.o. SPDX-License-Identifier: MIT
+
+%modern
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+
+%requires Util
+%requires QUnit
+%requires RestSchemaValidator
+%requires OpenApi3
+%requires AsyncApi
+%requires json
+
+%include ./SchemaRuleRows.qc
+%include ./SchemaReference.qc
+
+%exec-class SchemaRuleTest
+
+#! A single value is a list only where no alternative accepts it as it is, and each schema accepts the value sent
+public class SchemaRuleTest inherits QUnit::Test {
+    private {
+        const Apis = ("AsyncApi", "OpenApi3");
+
+        #! the errors of a value that is refused; any other one ends the test
+        const Refusals = ("SCHEMA-VALIDATION-ERROR", "SCHEMA-CHECK-LIMIT-ERROR", "INVALID-DATE");
+
+        const Seed = 20261231;
+        const Documents = 30;
+    }
+
+    constructor() : Test("SchemaRule", "1.0", \ARGV) {
+        addTestCase("rows", \rowsTest());
+        addTestCase("a comparison with an evaluator without conversions", \comparisonTest());
+        addTestCase("long lists and nested alternatives", \sizeTest());
+        set_return_value(main());
+    }
+
+    private static hash<auto> load(string api, hash<auto> schemas) {
+        hash<auto> info = {"title": "t", "version": "1"};
+        return api == "AsyncApi"
+            ? AsyncApi3Loader::fromString(make_json({"asyncapi": "3.0.0", "info": info, "channels": {},
+                "operations": {}, "components": {"schemas": schemas}}), True).components.schemas
+            : OpenApi3Loader::fromString(make_json({"openapi": "3.1.0", "info": info, "paths": {},
+                "components": {"schemas": schemas}}), True).components.schemas;
+    }
+
+    private static auto check(object schema, bool send, auto value) {
+        try {
+            schema.check(send, send, "/", "POST", "value", \value);
+        } catch (hash<ExceptionInfo> ex) {
+            if (!inlist(ex.err, Refusals)) {
+                rethrow;
+            }
+            return SchemaRuleRows::Refused;
+        }
+        return value;
+    }
+
+    #! Returns the value with its dates as texts again
+    private static auto getText(auto value) {
+        switch (value.typeCode()) {
+            case NT_DATE: return value.format("YYYY-MM-DD");
+            case NT_LIST: {
+                list<auto!> rv = ();
+                map rv += (getText($1),), value;
+                return rv;
+            }
+            case NT_HASH: return (map {$1.key: getText($1.value)}, value.pairIterator()) ?? {};
+        }
+        return value;
+    }
+
+    private rowsTest() {
+        foreach string api in (Apis) {
+            foreach auto row in (SchemaRuleRows::Rows) {
+                object schema = load(api, {"s": row[1]}).s;
+                auto expected = api == "OpenApi3" && row.size() == 5 ? row[4] : row[3];
+                foreach bool send in (True, False) {
+                    assertEq(expected, check(schema, send, row[2]), sprintf("%s, sent: %y, %s", api, send, row[0]));
+                }
+            }
+        }
+
+        # a text is encoded or decoded once, although the value with its lists is checked again
+        hash<auto> bytes = {"type": "array", "items": {"type": "string", "format": "byte"}};
+        foreach hash<auto> i in ((
+            {"api": "AsyncApi", "schema": {"anyOf": (bytes, {"type": "integer"})}},
+            {"api": "AsyncApi", "schema": {"allOf": (bytes,)}},
+            {"api": "OpenApi3", "schema": {"allOf": (bytes,)}},
+        )) {
+            object schema = load(i.api, {"s": i.schema}).s;
+            string label = sprintf("%s, %s", i.api, make_json(i.schema));
+            assertEq((<616263>,), check(schema, False, "YWJj"), label);
+            assertEq(("YWJj",), check(schema, True, "abc"), label);
+        }
+    }
+
+    #! Returns if the value is valid, or no value if the schema has no answer
+    private static *bool isValid(SchemaReference reference, hash<auto> schema, auto value) {
+        try {
+            return reference.isValid(schema, value);
+        } catch (hash<ExceptionInfo> ex) {
+            if (ex.err == "SCHEMA-CIRCLE") {
+                return;
+            }
+            rethrow;
+        }
+    }
+
+    private comparisonTest() {
+        printf("seed: %d, documents: %d\n", Seed, Documents);
+        foreach string api in (Apis) {
+            SchemaDocuments documents(Seed);
+            int compared;
+            int lists;
+            for (int i = 0; i < Documents; ++i) {
+                hash<auto> source = documents.getSchemas();
+                hash<auto> schemas = load(api, source);
+                list<string> problems = ();
+                foreach bool send in (True, False) {
+                    # OpenApi3 refuses undeclared properties only in what is sent; AsyncApi takes a text that is sent
+                    # for a date as it is
+                    SchemaReference reference(source, send && api == "OpenApi3", send && api == "AsyncApi");
+                    foreach string name in (keys source) {
+                        foreach auto value in (SchemaDocuments::Values) {
+                            # schemas that lead back to themselves have a test of their own (SchemaCircles)
+                            *bool valid = isValid(reference, source{name}, value);
+                            if (!exists valid) {
+                                continue;
+                            }
+                            ++compared;
+                            auto result = getText(check(schemas{name}, send, value));
+                            bool right;
+                            if (valid) {
+                                # it is taken as it is
+                                right = result === value;
+                            } else if (result === SchemaRuleRows::Refused) {
+                                right = True;
+                            } else {
+                                # what is sent is valid, and it is the value with lists; a received value is one that is
+                                # valid with lists
+                                list<auto> forms = select SchemaReference::getForms(value),
+                                    isValid(reference, source{name}, $1);
+                                right = send ? (map True, forms, $1 === result).size() > 0 : forms.size() > 0;
+                                ++lists;
+                            }
+                            if (!right) {
+                                problems += sprintf("%s, %y, %y: %y", name, send, value, result);
+                            }
+                        }
+                    }
+                }
+                assertEq((), problems, sprintf("%s, document %d: %s", api, i, problems ? make_json(source) : ""));
+            }
+            printf("%s: %d values, %d of them as lists\n", api, compared, lists);
+            # most schemas have an answer, and some values are lists for their schema
+            assertGt(Documents * 4 * SchemaDocuments::Values.size(), compared, api);
+            if (api == "AsyncApi") {
+                assertGt(10, lists, api);
+            }
+        }
+    }
+
+    private sizeTest() {
+        foreach string api in (Apis) {
+            # a list of a choice between a text and a list, whose elements have the same choice, four levels deep
+            hash<auto> schema = SchemaRuleRows::Text;
+            for (int i = 0; i < 4; ++i) {
+                schema = {"anyOf": ({"type": "array", "items": schema}, SchemaRuleRows::Text)};
+            }
+            object choice = load(api, {"s": {"type": "array", "items": schema}}).s;
+            foreach int size in ((1000, 10000)) {
+                list<auto> texts = map "a" + $1, xrange(size);
+                assertTrue(texts == check(choice, True, texts), sprintf("%s, %d texts", api, size));
+            }
+            list<auto> lists = map ((("a" + $1,),),), xrange(1000);
+            assertTrue(lists == check(choice, True, lists), api);
+        }
+    }
+}

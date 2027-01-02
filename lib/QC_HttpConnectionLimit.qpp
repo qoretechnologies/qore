@@ -1,0 +1,204 @@
+/* -*- mode: c++; indent-tabs-mode: nil -*- */
+/*
+    QC_HttpConnectionLimit.qpp
+
+    Qore Programming Language
+
+    Copyright (C) 2026 Qore Technologies, s.r.o.
+
+    Permission is hereby granted, free of charge, to any person obtaining a
+    copy of this software and associated documentation files (the "Software"),
+    to deal in the Software without restriction, including without limitation
+    the rights to use, copy, modify, merge, publish, distribute, sublicense,
+    and/or sell copies of the Software, and to permit persons to whom the
+    Software is furnished to do so, subject to the following conditions:
+
+    The above copyright notice and this permission notice shall be included in
+    all copies or substantial portions of the Software.
+
+    THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+    IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+    FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+    AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+    LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING
+    FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
+    DEALINGS IN THE SOFTWARE.
+
+    Note that the Qore library is released under a choice of three open-source
+    licenses: MIT (as above), LGPL 2+, or GPL 2+; see README-LICENSE for more
+    information.
+*/
+
+#include <qore/Qore.h>
+#include "qore/intern/QC_HttpConnectionLimit.h"
+#include "qore/intern/QC_Http3ServerPollOperation.h"
+#include "qore/intern/QoreSandboxProvenance.h"
+#include "qore/intern/qore_program_private.h"
+
+DLLLOCAL extern QoreClass* QC_HTTP3SERVERPOLLOPERATION;
+
+/** @cond INTERNAL */
+
+static bool check_http_connection_limit_caller(ExceptionSink* xsink) {
+    QoreProgram* pgm = getProgram();
+    if (!pgm || !qore_program_private::isTrustedModuleProgram(*pgm)) {
+        xsink->raiseException("INTERNAL-ONLY", "HttpConnectionLimit objects cannot be created by a program");
+        return false;
+    }
+    const qore_program_private* pp = qore_program_private::get(*pgm);
+    if (!pp->module_name_set.load(std::memory_order_acquire)
+            || (pp->module_name != "HttpServer" && pp->module_name != "HttpServerAsyncIo")) {
+        xsink->raiseException("INTERNAL-ONLY", "HttpConnectionLimit objects cannot be created by a program");
+        return false;
+    }
+    return true;
+}
+
+QoreObject* qore_create_http_connection_limit_object(int64 max_connections, ExceptionSink* xsink) {
+    if (max_connections < 0) {
+        xsink->raiseException("HTTP-CONNECTION-LIMIT-ERROR",
+            "max_connections must be >= 0; got " QLLD, max_connections);
+        return nullptr;
+    }
+    ReferenceHolder<QoreHttpConnectionLimit> priv(
+        new QoreHttpConnectionLimit(HttpConnectionLimit::create(max_connections)), xsink);
+    QoreObject* obj = new QoreObject(QC_HTTPCONNECTIONLIMIT, getProgram(), *priv);
+    priv.release();
+    return obj;
+}
+
+/** @endcond */
+
+//! Internal RAII connection slot owned by HttpServer / HttpServerAsyncIo
+/**
+*/
+qclass HttpConnectionSlot [arg=QoreHttpConnectionSlot* slot; ns=Qore; flags=final,noQoreValues];
+
+//! Objects of this class cannot be created directly
+/**
+*/
+private HttpConnectionSlot::constructor() {
+    assert(false);
+}
+
+//! Releases the slot if still held
+/**
+*/
+HttpConnectionSlot::destructor() {
+    slot->deref(xsink);
+}
+
+//! Copying is not supported
+/**
+*/
+HttpConnectionSlot::copy() {
+    xsink->raiseException("COPY-ERROR", "HttpConnectionSlot objects cannot be copied");
+}
+
+//! Releases the connection slot exactly once; returns True if this call released it
+/**
+*/
+bool HttpConnectionSlot::release() {
+    return slot->release();
+}
+
+//! Returns True while the slot is still held
+/**
+*/
+bool HttpConnectionSlot::isActive() [flags=RET_VALUE_ONLY] {
+    return slot->isActive();
+}
+
+//! Internal shared connection counter for an HTTP listener and its paired QUIC listener
+/**
+*/
+qclass HttpConnectionLimit [arg=QoreHttpConnectionLimit* lim; ns=Qore; flags=final,noQoreValues];
+
+//! Objects of this class cannot be created directly
+/**
+*/
+private HttpConnectionLimit::constructor() {
+    assert(false);
+}
+
+//! Destroys the counter wrapper
+/**
+*/
+HttpConnectionLimit::destructor() {
+    lim->deref(xsink);
+}
+
+//! Copying is not supported
+/**
+*/
+HttpConnectionLimit::copy() {
+    xsink->raiseException("COPY-ERROR", "HttpConnectionLimit objects cannot be copied");
+}
+
+//! Creates a shared connection counter (callable only from HttpServer / HttpServerAsyncIo)
+/**
+*/
+static HttpConnectionLimit HttpConnectionLimit::create(int max_connections = 0) {
+    if (!check_http_connection_limit_caller(xsink)) {
+        return QoreValue();
+    }
+    return qore_create_http_connection_limit_object(max_connections, xsink);
+}
+
+//! Attempts to acquire one TCP connection slot; returns NOTHING if the limit is reached
+/**
+*/
+*HttpConnectionSlot HttpConnectionLimit::tryAcquireTcp() {
+    HttpConnectionSlot acquired = lim->get()->tryAcquireTcp();
+    if (!acquired) {
+        return QoreValue();
+    }
+    ReferenceHolder<QoreHttpConnectionSlot> priv(new QoreHttpConnectionSlot(std::move(acquired)), xsink);
+    // the slot is the calling code's, not that of the code that created the limit (qore#9565)
+    QoreObject* obj = qore_new_caller_object(self, QC_HTTPCONNECTIONSLOT, getProgram(), *priv);
+    priv.release();
+    return obj;
+}
+
+//! Returns the live combined count of active TCP and QUIC connections
+/**
+*/
+int HttpConnectionLimit::getActiveCount() [flags=RET_VALUE_ONLY] {
+    return lim->get()->getActiveCount();
+}
+
+//! Returns the live count of active QUIC sessions
+/**
+*/
+int HttpConnectionLimit::getQuicActiveCount() [flags=RET_VALUE_ONLY] {
+    return lim->get()->getQuicActiveCount();
+}
+
+//! Returns the configured maximum connections (0 = unlimited for TCP)
+/**
+*/
+int HttpConnectionLimit::getMaxConnections() [flags=CONSTANT] {
+    return lim->get()->getMaxConnections();
+}
+
+//! Returns the effective maximum connections for a QUIC listener
+/**
+*/
+int HttpConnectionLimit::getEffectiveQuicMaxConnections() [flags=CONSTANT] {
+    return lim->get()->getEffectiveQuicMaxConnections();
+}
+
+//! Records an over-limit refusal; returns >= 0 (suppressed count) if caller should log, or -1 if suppressed
+/**
+*/
+int HttpConnectionLimit::recordRefusal() {
+    auto d = lim->get()->recordRefusal(q_clock_getmicros_monotonic());
+    return d.should_log ? d.suppressed : -1;
+}
+
+//! Attaches this shared connection counter to an Http3ServerPollOperation
+/**
+*/
+nothing HttpConnectionLimit::attachToHttp3Server(Http3ServerPollOperation[Http3ServerPollOperationPriv] h3op) {
+    h3op->setConnectionLimit(lim->get());
+}

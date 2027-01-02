@@ -28,13 +28,13 @@
 %modern
 %no-debugging
 
-%requires Util >= 3.18
+%requires Util >= 3.19
 
 # import native code for logger
 %requires(reexport) logger_bin
 
 module Logger {
-    version = "1.15";
+    version = "1.16";
     desc = "user module implementing Log4q logger library";
     author = "Tomas Mandys <tomas.mandys@qoretechnologies.com>";
     url = "http://qore.org";
@@ -113,13 +113,22 @@ module Logger {
 
     Example:
     @code{.py}
-    Logger l("mylogger", LoggerLevel::LevelInfo);
-    LoggerAppenderFile laf("myappender", new LoggerLayoutPattern(), "/var/run/log/mylog.log");
-    l.addAppender(laf);
-    laf.open();
-    # ...
-    l.info("hello %s #%d", "world", 1);
-    l.error("the %s is not perfect", "world");
+%requires Logger
+%requires FsUtil
+
+string dir = make_tmp_dir();
+on_exit remove_tree(dir);
+
+Logger l("mylogger", LoggerLevel::LevelInfo);
+LoggerAppenderFile laf("myappender", new LoggerLayoutPattern("%m\n"), dir + "/mylog.log");
+l.addAppender(laf);
+laf.open();
+l.info("hello %s #%d", "world", 1);
+l.error("the %s is not perfect", "world");
+laf.close();
+printf("%s", File::readTextFile(dir + "/mylog.log"));
+# hello world #1
+# the world is not perfect
     @endcode
 
     @section logger_scenarios_multiple_threads Multiple Threads
@@ -349,6 +358,10 @@ if (laq.isFull()) {
 /** @page loggerreleasenotes Logger Module Release Notes
 
     @tableofcontents
+
+    @section logger_v1_16 v1.16
+    - the \c %%E{VAR} field of the file names of the file appenders is also empty for an appender that code governed by
+      a restricting sandbox created (see @ref util_env_subst_callers "the rules")
 
     @section logger_v1_15 v1.15
     - a @ref Logger::LoggerAppenderQueueThreadPool "LoggerAppenderQueueThreadPool" goes on with the events of an
@@ -667,7 +680,7 @@ int sub ping_voyager(int num) {
         return -1;
     }
 }
-Logger l("voyager");
+Logger l("voyager", LoggerLevel::LevelDebug);
 # ...
 l.debug("Voyager 1: ping is %y secs", new LoggerEventParameter(\ping_voyager(), 1));
 @endcode
@@ -2599,9 +2612,9 @@ public class LoggerAppenderFileRotate inherits public AbstractLoggerAppenderFile
 
     private:internal {
         int count;
-        #! True if the code that created the appender could read the host's environment itself (qore#6844): the
+        #! True if the code that created the appender gets values of the host's environment (qore#6844): the
         #! \c %%E{VAR} field gives the values of the environment only then, wherever the file name is formatted
-        bool env_allowed = SandboxManager::callerMayReadExternalInfo();
+        bool env_allowed = env_vars_allowed();
     }
 
     #! Creates the object
@@ -2619,7 +2632,7 @@ public class LoggerAppenderFileRotate inherits public AbstractLoggerAppenderFile
         |\c %%s|Used to output the OS directory separator, i.e. <tt>\\</tt> or <tt>/</tt>
         |\c %%c|Used to output the appender name
         |\c %%C|Used to output the appender class name
-        |\c %%E|Used to output the environment variable with name given by option, e.g. \c "%E{HOME}"; empty if code restricted from external information created the appender (see @ref sandbox_ambient_host_data)
+        |\c %%E|Used to output the environment variable with name given by option, e.g. \c "%E{HOME}"; empty if restricted code created the appender (see @ref sandbox_ambient_host_data)
         |\c %%|The literal percent sign. \c "%%" will print a \c "%" sign
 
         The following table explains the characters used in @ref Qore::Logger::LoggerPattern "LoggerPattern" for archive parameter only
@@ -2805,9 +2818,9 @@ public class LoggerAppenderFileRing inherits public AbstractLoggerAppenderFileRo
 
     private:internal {
         hash<auto> patternData;
-        #! True if the code that created the appender could read the host's environment itself (qore#6844): the
+        #! True if the code that created the appender gets values of the host's environment (qore#6844): the
         #! \c %%E{VAR} field gives the values of the environment only then, wherever the file name is formatted
-        bool env_allowed = SandboxManager::callerMayReadExternalInfo();
+        bool env_allowed = env_vars_allowed();
     }
 
     #! Creates the object
@@ -2826,7 +2839,7 @@ public class LoggerAppenderFileRing inherits public AbstractLoggerAppenderFileRo
         |c|Used to output the appender name.
         |C|Used to output the appender class name.
         |d|Used to output the date of the logging event using @ref Qore::format_date() "format_date()". Option may specify date format, e.g. \c "%d{DD.MM.YYYY HH:mm:SS}", default value is \c "YYYYMMDDHHmmSS"
-        |E|Used to output the environment variable with name given by option, e.g. \c "%E{HOME}"
+        |E|Used to output the environment variable with name given by option, e.g. \c "%E{HOME}"; empty if restricted code created the appender (see @ref sandbox_ambient_host_data)
         |%|The literal percent sign. \c "%%" will print a \c "%" sign
 
         For example, the pattern \c "/var/run/log/%c.log.%i{%03d}" creates the following file names:
@@ -2999,9 +3012,9 @@ public class LoggerAppenderFileArchive inherits public LoggerAppenderFile, priva
     }
 
     private:internal {
-        #! True if the code that created the appender could read the host's environment itself (qore#6844): the
+        #! True if the code that created the appender gets values of the host's environment (qore#6844): the
         #! \c %%E{VAR} field gives the values of the environment only then, wherever the file name is formatted
-        bool env_allowed = SandboxManager::callerMayReadExternalInfo();
+        bool env_allowed = env_vars_allowed();
 
         #! The archive file names that archive() computed and whose archive events are pending (qore#6980): the
         #! archive event moves the file only to such a name, as its parameter may come from the code that the
@@ -3025,7 +3038,7 @@ public class LoggerAppenderFileArchive inherits public LoggerAppenderFile, priva
         |\c %%s|Used to output the OS directory separator, i.e. <tt>\\</tt> or <tt>/</tt>
         |\c %%c|Used to output the appender name
         |\c %%C|Used to output the appender class name
-        |\c %%E|Used to output the environment variable with name given by option, e.g. \c "%E{HOME}"; empty if code restricted from external information created the appender (see @ref sandbox_ambient_host_data)
+        |\c %%E|Used to output the environment variable with name given by option, e.g. \c "%E{HOME}"; empty if restricted code created the appender (see @ref sandbox_ambient_host_data)
         |\c %%|The literal percent sign. \c "%%" will print a \c "%" sign
 
         The following table explains the characters used in @ref Qore::Logger::LoggerPattern "LoggerPattern" for archive parameter only
@@ -7522,7 +7535,7 @@ public string sub log_mask_values(string text, *softlist<string> values) {
 #! this function can be used to mask data in log messages
 /** @par Example:
     @code
-    string msg = log_mask_data(msg);
+    string masked = log_mask_data(msg);
     @endcode
 
     @param msg a log message with potentially sensitive data; expected to be a string of serialized data

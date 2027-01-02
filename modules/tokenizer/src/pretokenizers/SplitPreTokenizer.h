@@ -35,8 +35,9 @@ public:
         @param xsink exception sink
         @param path the location of the configuration in tokenizer.json, for error messages
 
-        @throw PRETOKENIZER-CONFIG-ERROR if "pattern" is missing or is neither a string nor a hash, or the regex
-        fails to compile under PCRE2
+        @throw PRETOKENIZER-CONFIG-ERROR if "pattern" is missing, is neither a string nor a hash or is a hash without
+        a string in "Regex" or "String", or the regex fails to compile under PCRE2
+        @throw SANDBOX-ACCESS-ERROR if "pattern" is a regular expression and a sandbox governs the caller
     */
     SplitPreTokenizer(const QoreHashNode* config, ExceptionSink* xsink,
         const std::string& path);

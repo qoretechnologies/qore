@@ -391,6 +391,57 @@ static void q_renameat_no_replace_intern(const char* fname, int odirfd, const ch
 }
 #endif
 
+// returns true if the path names a symbolic link itself
+static bool q_is_symbolic_link(const char* path) {
+#ifdef _Q_WINDOWS
+   return false;
+#else
+   struct stat sbuf;
+   return !lstat(path, &sbuf) && S_ISLNK(sbuf.st_mode);
+#endif
+}
+
+#ifndef _Q_WINDOWS
+// takes the '/' from the end of the pinned names of a rename and makes the checks that it stands for
+/* A name ending with '/' names a directory.  An operating system can follow a link with it, which the policy was not
+    asked for, so the names are used without it.  Returns 0 for OK, -1 for an error (errno is set; EEXIST only if
+    \a no_replace is true and the target exists, whatever it is, as rename() of the operating system answers then)
+*/
+static int q_pinned_rename_names(QoreSandboxPinnedPath& spin, QoreSandboxPinnedPath& tpin, bool no_replace) {
+   if (!spin.dir_required && !tpin.dir_required) {
+      return 0;
+   }
+   struct stat sbuf;
+   if (spin.dir_required) {
+      spin.leaf.pop_back();
+   }
+   if (tpin.dir_required) {
+      tpin.leaf.pop_back();
+   }
+   if (fstatat(spin.dirfd, spin.leaf.c_str(), &sbuf, AT_SYMLINK_NOFOLLOW)) {
+      return -1;
+   }
+   // only a directory can be renamed from or to such a name
+   bool is_dir = S_ISDIR(sbuf.st_mode);
+   if (!fstatat(tpin.dirfd, tpin.leaf.c_str(), &sbuf, AT_SYMLINK_NOFOLLOW)) {
+      if (no_replace) {
+         errno = EEXIST;
+         return -1;
+      }
+      if (tpin.dir_required && !S_ISDIR(sbuf.st_mode)) {
+         is_dir = false;
+      }
+   } else if (errno != ENOENT) {
+      return -1;
+   }
+   if (!is_dir) {
+      errno = ENOTDIR;
+      return -1;
+   }
+   return 0;
+}
+#endif
+
 // renames a path, optionally without replacing the target (qore#8069); both need delete access to the source, which
 // the rename removes, and create access to the target; a rename that can replace the target also needs delete access
 // to it, while a no-replace rename never deletes or replaces the target, so it needs no delete access to it
@@ -423,13 +474,19 @@ static void q_rename_path(const char* fname, const QoreStringNode* source_path, 
    // Check sandbox security restrictions
    QoreSandboxManagerHelper smh(QoreSandboxManagerHelper::Policy);
    // the access needed to the target: create, and delete only if the rename can replace an existing target
-   int target_mode = no_replace ? QSEC_CREATE : (QSEC_CREATE | QSEC_DELETE);
+   // what is below a directory is renamed with it, so the policy must deny nothing below the source or the target
+   int source_mode = QSEC_DELETE | QSEC_PIN_TREE;
+   int target_mode = (no_replace ? QSEC_CREATE : (QSEC_CREATE | QSEC_DELETE)) | QSEC_PIN_TREE;
    if (smh) {
       // Need delete access to source
-      if (!smh->checkFilesystemAccess(nsrc->c_str(), QSEC_DELETE, xsink)) {
+      // this check is made for what a symbolic link leads to, which is not renamed with the link: the pinned entries
+      // are checked as links below
+      if (!smh->checkFilesystemAccess(nsrc->c_str(),
+            q_is_symbolic_link(nsrc->c_str()) ? source_mode & ~QSEC_PIN_TREE : source_mode, xsink)) {
          return;
       }
-      if (!smh->checkFilesystemAccess(ntrg->c_str(), target_mode, xsink)) {
+      if (!smh->checkFilesystemAccess(ntrg->c_str(),
+            q_is_symbolic_link(ntrg->c_str()) ? target_mode & ~QSEC_PIN_TREE : target_mode, xsink)) {
          return;
       }
    }
@@ -439,12 +496,22 @@ static void q_rename_path(const char* fname, const QoreStringNode* source_path, 
    // (qore#7518)
    if (smh) {
       QoreSandboxPinnedPath spin, tpin;
-      if (q_sandbox_pin_path(*smh.get(), nsrc->c_str(), QSEC_DELETE, true, spin, xsink)
+      if (q_sandbox_pin_path(*smh.get(), nsrc->c_str(), source_mode, true, spin, xsink)
             || q_sandbox_pin_path(*smh.get(), ntrg->c_str(), target_mode, true, tpin, xsink)) {
          if (!*xsink) {
             xsink->raiseErrnoException("RENAME-ERROR", errno, "%s('%s', '%s') failed", fname,
                qore_msg_path(**nsrc).c_str(), qore_msg_path(**ntrg).c_str());
          }
+         return;
+      }
+      if (q_pinned_rename_names(spin, tpin, no_replace)) {
+         if (no_replace && errno == EEXIST) {
+            xsink->raiseException("PATH-EXISTS-ERROR", "%s('%s', '%s'): the target exists", fname,
+               qore_msg_path(**nsrc).c_str(), qore_msg_path(**ntrg).c_str());
+            return;
+         }
+         xsink->raiseErrnoException("RENAME-ERROR", errno, "%s('%s', '%s') failed", fname,
+            qore_msg_path(**nsrc).c_str(), qore_msg_path(**ntrg).c_str());
          return;
       }
       if (no_replace) {
@@ -1055,8 +1122,11 @@ rename("/tmp/myfile", "/tmp/myfile.txt");
 
     @throw RENAME-ERROR empty string passed for one of the arguments or the operating system returned an error
     @throw RENAME-ERROR a path contains a NUL character; see @ref path_nul_characters
+    @throw FILESYSTEM-ACCESS-DENIED the @ref Qore::SandboxManager "sandbox" filesystem policy does not allow the rename
 
     @note
+    - the sandbox filesystem policy must allow deleting the source and creating and deleting the target, and deny no
+      path below either of them (see @ref sandbox_fs_allow_deny)
     - Some operating systems do not allow moving files between filesystems (ex Solaris)
     - an existing target is replaced; see rename_no_replace() for a rename that never replaces a target, also one
       that is created concurrently
@@ -1098,7 +1168,8 @@ nothing rename(string source_path, string target_path) [flags=NAMED_ARGS;dom=FIL
     the source, which it removes, and create access to the target, and the entries are renamed in the directories
     that the policy checked.  Unlike @ref Qore::rename() "rename()", which also needs delete access to the target as
     it can replace an existing target, it needs no delete access to the target, as it never deletes or replaces it:
-    a policy that allows only creating files in a directory allows renaming a file into it with this function
+    a policy that allows only creating files in a directory allows renaming a file into it with this function.  The
+    policy must deny no path below the source or the target (see @ref sandbox_fs_allow_deny)
 
     @param source_path the path to rename
     @param target_path the new path, which must not exist
@@ -1147,7 +1218,7 @@ nothing rename_no_replace(string source_path, string target_path) [flags=NAMED_A
 
     @par Example:
     @code{.py}
-*hash<FilesystemInfo> h = statvfs("/tmp")
+*hash<FilesystemInfo> h = statvfs("/tmp");
     @endcode
 
     @see File::statvfs() for a static method in the @ref Qore::File "File class" that throws an exception instead of returning @ref nothing when errors occur
@@ -1458,6 +1529,7 @@ if (!gl)
         // a match that the sandbox does not allow to be read is left out instead of failing the call
         if (smh) {
             ExceptionSink denied;
+            QoreAccessProbe probe(denied);
             bool readable = smh->checkFilesystemAccess(globbuf.gl_pathv[i], QSEC_READ, &denied);
             denied.clear();
             if (!readable) {
@@ -2115,7 +2187,8 @@ symlink("/tmp/temporary-dir", "/users/oracle/install");
     @throw FILESYSTEM-ACCESS-DENIED in a @ref sandboxing "sandbox" with a file-system policy: the link cannot be
     created, or its target (resolved against the directory of the link if it is relative) is denied by the policy or
     outside of the paths it allows; a target that does not exist yet is checked for the deepest directory of it that
-    exists
+    exists; also thrown if \a link_path is above a path that the policy denies, as the link would give what is below
+    its target a path there
 
     @since %Qore 0.8.5
  */
@@ -2141,7 +2214,8 @@ nothing symlink(string target_path, string link_path) [flags=NAMED_ARGS;dom=FILE
    }
 
    QoreSandboxManagerHelper smh(QoreSandboxManagerHelper::Policy);
-   if (smh && !smh->checkFilesystemAccess(nlink->c_str(), QSEC_CREATE, xsink)) {
+   // a link gives everything below its target a path below the link, so the policy must deny nothing there
+   if (smh && !smh->checkFilesystemTreeAccess(nlink->c_str(), QSEC_CREATE, xsink)) {
       return QoreValue();
    }
    // under a policy, the target is checked as the link will reach it: a relative target is resolved against the
@@ -2167,9 +2241,11 @@ nothing symlink(string target_path, string link_path) [flags=NAMED_ARGS;dom=FILE
          }
       }
       ExceptionSink check_xsink;
+      QoreAccessProbe probe(check_xsink);
       if (!smh->checkFilesystemAccess(target.c_str(), 0, &check_xsink)) {
          check_xsink.clear();
-         return xsink->raiseException("FILESYSTEM-ACCESS-DENIED", "symlink('%s', '%s') denied: the target of the link "
+         return qore_raise_access_refusal(xsink, QoreAccessKind::Filesystem,
+             "symlink('%s', '%s') denied: the target of the link "
             "is not permitted by the security policy", qore_msg_path(**ntarget).c_str(),
             qore_msg_path(**nlink).c_str());
       }
@@ -2180,14 +2256,25 @@ nothing symlink(string target_path, string link_path) [flags=NAMED_ARGS;dom=FILE
    // the link is created in the directory that the policy checked, pinned against a concurrent change (qore#7518)
    if (smh) {
       QoreSandboxPinnedPath pin;
-      if (q_sandbox_pin_path(*smh.get(), nlink->c_str(), QSEC_CREATE, true, pin, xsink)) {
+      if (q_sandbox_pin_path(*smh.get(), nlink->c_str(), QSEC_CREATE | QSEC_PIN_TREE, true, pin, xsink)) {
          if (!*xsink) {
             xsink->raiseErrnoException("SYMLINK-ERROR", errno, "symlink('%s', '%s') failed",
                qore_msg_path(**ntarget).c_str(), qore_msg_path(**nlink).c_str());
          }
          return QoreValue();
       }
-      rc = symlinkat(ntarget->getBuffer(), pin.dirfd, pin.leaf.c_str());
+      if (pin.dir_required) {
+         // no link can be made at a name ending with '/'; the name is not given to the operating system, which could
+         // follow a link with it
+         pin.leaf.pop_back();
+         struct stat sbuf;
+         rc = -1;
+         if (!fstatat(pin.dirfd, pin.leaf.c_str(), &sbuf, AT_SYMLINK_NOFOLLOW)) {
+            errno = EEXIST;
+         }
+      } else {
+         rc = symlinkat(ntarget->getBuffer(), pin.dirfd, pin.leaf.c_str());
+      }
    } else
 #endif
    rc = symlink(ntarget->getBuffer(), nlink->getBuffer());
@@ -2294,7 +2381,7 @@ bool absolute_path_windows(string path) [flags=CONSTANT,NAMED_ARGS] {
 //! Returns the canonicalized absolute pathname from the given path
 /** @par Example:
     @code{.py}
-string realpath = realpath(path);
+string resolved = realpath(path);
     @endcode
 
     @param path the path to process

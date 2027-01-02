@@ -84,8 +84,6 @@ module OpenAiRestClient {
     @code{.py}
 #!/usr/bin/env qore
 
-%modern
-
 %requires OpenAiRestClient
 %requires ConnectionProvider
 

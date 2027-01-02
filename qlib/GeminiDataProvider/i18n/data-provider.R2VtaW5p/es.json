@@ -2471,6 +2471,18 @@
           "source": "New time-to-live for the cached content (e.g., `3600s` for one hour)",
           "message": "Nuevo tiempo de vida (TTL) para el contenido en caché (p. ej., `3600s` para una hora)"
         },
+        "app.R2VtaW5p.action.dXBkYXRlLWNhY2hlZC1jb250ZW50.option.dXBkYXRlTWFzaw.display_name": {
+          "source": "Update mask",
+          "message": "Máscara de actualización"
+        },
+        "app.R2VtaW5p.action.dXBkYXRlLWNhY2hlZC1jb250ZW50.option.dXBkYXRlTWFzaw.short_desc": {
+          "source": "Update mask",
+          "message": "Máscara de actualización"
+        },
+        "app.R2VtaW5p.action.dXBkYXRlLWNhY2hlZC1jb250ZW50.option.dXBkYXRlTWFzaw.desc": {
+          "source": "Comma-separated fields to update, such as ttl or expireTime.",
+          "message": "Campos que se actualizarán, separados por comas, como ttl o expireTime."
+        },
         "app.R2VtaW5p.action.Y3JlYXRlLWZpbGUtc2VhcmNoLXN0b3Jl.display_name": {
           "source": "Create file search store",
           "message": "Crear almacén de búsqueda de archivos"
@@ -2518,6 +2530,18 @@
         "app.R2VtaW5p.action.ZGVsZXRlLWZpbGUtc2VhcmNoLXN0b3Jl.option.ZmlsZVNlYXJjaFN0b3Jl.desc": {
           "source": "The resource name of the file search store to delete",
           "message": "El nombre de recurso del almacén de búsqueda de archivos a eliminar"
+        },
+        "app.R2VtaW5p.action.ZGVsZXRlLWZpbGUtc2VhcmNoLXN0b3Jl.option.Zm9yY2U.display_name": {
+          "source": "Force deletion",
+          "message": "Forzar eliminación"
+        },
+        "app.R2VtaW5p.action.ZGVsZXRlLWZpbGUtc2VhcmNoLXN0b3Jl.option.Zm9yY2U.short_desc": {
+          "source": "Force deletion",
+          "message": "Forzar eliminación"
+        },
+        "app.R2VtaW5p.action.ZGVsZXRlLWZpbGUtc2VhcmNoLXN0b3Jl.option.Zm9yY2U.desc": {
+          "source": "Delete the store even if it contains documents. This also deletes its documents.",
+          "message": "Elimina el almacén aunque contenga documentos. También se eliminan sus documentos."
         },
         "app.R2VtaW5p.action.aW1wb3J0LWZpbGUtdG8tc3RvcmU.display_name": {
           "source": "Import file to search store",

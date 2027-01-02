@@ -489,7 +489,6 @@ module GoogleCalendarDataProvider {
     @subsection googlecalendardataprovider_v2_1 GoogleCalendarDataProvider v2.1
     - added the read-only \c list-events, \c get-event, and \c list-calendars actions to the action catalog, so
       events and calendars can be read without a custom API call
-      (<a href="https://github.com/qoretechnologies/qorus/issues/514">qorus issue 514</a>)
 
     @subsection googlecalendardataprovider_v2_0 GoogleCalendarDataProvider v2.0
     - split to a separate module

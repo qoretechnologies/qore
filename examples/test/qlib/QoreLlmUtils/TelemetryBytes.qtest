@@ -1,0 +1,77 @@
+#!/usr/bin/env qore
+# Copyright 2026 Qore Technologies, s.r.o. SPDX-License-Identifier: MIT
+
+%modern
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+%requires QoreLlmTypes
+%requires QoreLlmUtils
+%exec-class TelemetryBytesTest
+
+class TelemetryBytesTest inherits QUnit::Test {
+    constructor() : Test("TelemetryBytesTest", "1.0") {
+        addTestCase("Completion counts both prompts in bytes", \prompts());
+        addTestCase("Chat adds message and text part bytes", \messages());
+        addTestCase("Completion counts output bytes", \completion());
+        addTestCase("Chat counts output bytes", \chat());
+        addTestCase("Streaming counts each delta in bytes", \stream());
+        set_return_value(main());
+    }
+
+    private prompts() {
+        hash<auto> ascii = LlmTelemetry::completionRequestSummary("a", "bc", NOTHING, NOTHING);
+        assertEq(1, ascii.system_prompt_bytes);
+        assertEq(2, ascii.user_prompt_bytes);
+        assertEq(2, ascii.estimated_input_tokens);
+        hash<auto> utf = LlmTelemetry::completionRequestSummary("é", "雪é", NOTHING, NOTHING);
+        assertEq(2, utf.system_prompt_bytes);
+        assertEq(5, utf.user_prompt_bytes);
+        assertEq(3, utf.estimated_input_tokens);
+    }
+
+    private messages() {
+        list<hash<ChatMessage>> rows = (
+            <ChatMessage>{"role": "user", "content": "ab"},
+            <ChatMessage>{"role": "assistant", "content_parts": (
+                <ContentPart>{"type": "text", "text": "c"},
+            )},
+        );
+        hash<auto> ascii = LlmTelemetry::chatRequestSummary(rows, NOTHING, NOTHING, False);
+        assertEq(3, ascii.text_bytes);
+        assertEq(1, ascii.estimated_input_tokens);
+        rows[0].content = "é";
+        rows[1].content_parts[0].text = "雪";
+        hash<auto> utf = LlmTelemetry::chatRequestSummary(rows, NOTHING, NOTHING, True);
+        assertEq(5, utf.text_bytes);
+        assertEq(2, utf.estimated_input_tokens);
+    }
+
+    private completion() {
+        hash<LlmCompletionResult> res = <LlmCompletionResult>{"content": "abc", "usage": {}};
+        hash<auto> ascii = LlmTelemetry::completionResponseSummary(res);
+        assertEq(3, ascii.content_bytes);
+        assertEq(1, ascii.estimated_output_tokens);
+        res.content = "雪é";
+        hash<auto> utf = LlmTelemetry::completionResponseSummary(res);
+        assertEq(5, utf.content_bytes);
+        assertEq(2, utf.estimated_output_tokens);
+    }
+
+    private chat() {
+        hash<ChatResponse> res = <ChatResponse>{"stop_reason": "stop", "usage": {}, "content": "abc"};
+        hash<auto> ascii = LlmTelemetry::chatResponseSummary(res);
+        assertEq(3, ascii.content_bytes);
+        assertEq(1, ascii.estimated_output_tokens);
+        res.content = "雪é";
+        hash<auto> utf = LlmTelemetry::chatResponseSummary(res);
+        assertEq(5, utf.content_bytes);
+        assertEq(2, utf.estimated_output_tokens);
+    }
+
+    private stream() {
+        hash<ChatStreamEvent> event = <ChatStreamEvent>{"delta": "abc"};
+        assertEq(3, LlmTelemetry::streamDeltaSummary(event, 0).delta_bytes);
+        event.delta = "雪é";
+        assertEq(5, LlmTelemetry::streamDeltaSummary(event, 1).delta_bytes);
+    }
+}

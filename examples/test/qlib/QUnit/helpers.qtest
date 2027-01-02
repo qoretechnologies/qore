@@ -1,0 +1,145 @@
+#!/usr/bin/env qore
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+
+%exec-class HelperTest
+
+class HelperTest inherits QUnit::Test {
+    constructor() : Test("HelperTest", "1.0", \ARGV) {
+        addTestCase("nested partial matches", \partial());
+        addTestCase("comparison conditions", \conditions());
+        addTestCase("case metadata", \metadata());
+        addTestCase("assertion accounting", \counts());
+        addTestCase("case context", \caseContext());
+        addTestCase("report totals", \totals());
+        addTestCase("result descriptions", \descriptions());
+        addTestCase("report positions", \positions());
+        set_return_value(main());
+    }
+
+    partial() {
+        hash<auto> expected = {"row": {"city": "東京", "quantity": -2}};
+        assertEq(True, Test::comparePartialHash(expected,
+            {"row": {"quantity": -2, "city": "東京", "price": 7}, "id": 3}));
+        assertEq(False, Test::comparePartialHash(expected, {"row": {"quantity": -2}}));
+        assertEq(False, Test::comparePartialHash(expected, {"row": {"quantity": 2, "city": "東京"}}));
+        assertEq(False, Test::comparePartialHash(expected, {"row": "東京"}));
+        assertEq(True, Test::comparePartialHash({}, {"extra": 1}));
+        assertEq(True, Test::comparePartialHash({}, {}));
+        assertEq(False, Test::comparePartialHash({}, NOTHING));
+        assertEq(False, Test::comparePartialHash({}, (1, 2)));
+    }
+
+    conditions() {
+        assertEq(True, notEquals(-1, 0));
+        assertEq(True, notEquals("北", "南"));
+        assertEq(True, notEquals(NOTHING, "present"));
+    }
+
+    metadata() {
+        TestCase tc("準備", sub () {});
+        assertNothing(tc.getDepends());
+        assertNothing(tc.getCleanupError());
+        assertEq(0.0, tc.getElapsedSeconds());
+        tc.rename("検証");
+        assertEq("検証", tc.getName());
+        TestCase dependent("write", sub () {}, NOTHING, ("parse", "検証"));
+        assertEq(("parse", "検証"), dependent.getDepends());
+        TestCase one("report", sub () {}, NOTHING, "write");
+        assertEq(("write",), one.getDepends());
+    }
+
+    counts() {
+        TestCase tc("isolated", sub () {});
+        assertEq(0, tc.getAssertionCount());
+        assertEq(0, tc.getAssertionOkCount());
+        assertEq(0, tc.getAssertionSkipCount());
+        tc.incAssertions();
+        tc.incAssertionsOk();
+        tc.incAssertions();
+        tc.incAssertionsSkip();
+        tc.incAssertions();
+        tc.incAssertionsOk();
+        assertEq(3, tc.getAssertionCount());
+        assertEq(2, tc.getAssertionOkCount());
+        assertEq(1, tc.getAssertionSkipCount());
+        assertEq(0, getTestCase("counts").getAssertionSkipCount());
+    }
+
+    caseContext() {
+        TestCase nested("nested", sub () {});
+        TestCase other("alternate", sub () {});
+        string current;
+        string alternate;
+        string initialized;
+        {
+            nested.setupThread();
+            on_exit nested.restoreThread();
+            current = getTestCase("context").getName();
+            other.setupNewThread();
+            alternate = getTestCase("context").getName();
+            code init = nested.getNewThreadInit();
+            init();
+            initialized = getTestCase("context").getName();
+        }
+        assertEq("nested", current);
+        assertEq("alternate", alternate);
+        assertEq("nested", initialized);
+        assertEq("case context", getTestCase("context").getName());
+    }
+
+    totals() {
+        TestReporter reporter("sample", "1.0", ("--format=junit",));
+        TestCase tc("result", sub () {});
+        assertEq(0, reporter.testCount());
+        reporter.addTestResult(tc, TestReporter::TEST_SUCCESS);
+        reporter.addTestResult(tc, TestReporter::TEST_SKIPPED, "unavailable");
+        reporter.addTestResult(tc, TestReporter::TEST_FAILURE, "mismatch");
+        reporter.addTestResult(tc, TestReporter::TEST_ERROR, "unexpected");
+        assertEq(4, reporter.testCount());
+        assertEq(2, reporter.errors());
+        assertEq(1, reporter.skipped());
+        assertThrows("TESTING-EXCEPTION", sub () { reporter.addTestResult(tc, -1); });
+        assertEq(4, reporter.testCount());
+    }
+
+    descriptions() {
+        string detail = "行 2\nmissing value";
+        TestResultExceptionDetail ex("BAD-ROW", detail);
+        assertEq("行 2\nmissing value", ex.getDetail());
+        TestResultExceptionDetail empty("EMPTY", "");
+        assertEq("", empty.getDetail());
+        string longText;
+        for (int i = 0; i < 4096; ++i) {
+            longText += "界";
+        }
+        TestResultExceptionDetail longError("LONG", longText);
+        assertEq(4096, longError.getDetail().length());
+        TestResultSuccess ok();
+        TestResultFailure failure("欠落");
+        assertNeq(ok.toString(), failure.toString());
+        assertContains("欠落", failure.toString());
+    }
+
+    positions() {
+        assertEq((), TestCase::getStackList(()));
+        list<auto> locations = TestCase::getStackList((
+            {"file": "QUnit.qm", "line": 1},
+            {"file": "sample.qtest", "line": 12, "offset": 0},
+        ));
+        assertEq(1, locations.size());
+        assertContains("sample.qtest", locations[0]);
+        assertContains("12", locations[0]);
+        TestCase tc("clock", sub () {});
+        assertRegex("^\\d{4}-\\d{2}-\\d{2} \\d{2}:\\d{2}:\\d{2}\\.\\d+$", tc.getTimestamp());
+        string prefix = Test::getTimestampPrefix();
+        # Check the requested mode independently of the reported prefix.
+        if (m_options.timestamps || getEnv("TIMESTAMPS")) {
+            assertRegex("^\\d{4}-\\d{2}-\\d{2} \\d{2}:\\d{2}:\\d{2}\\.\\d+ $", prefix);
+        } else {
+            assertEq("", prefix);
+        }
+    }
+}

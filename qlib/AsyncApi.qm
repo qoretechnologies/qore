@@ -34,7 +34,7 @@
 
 %requires(reexport) Mime >= 1.4
 %requires(reexport) Util >= 3.13
-%requires(reexport) RestSchemaValidator >= 2.28
+%requires(reexport) RestSchemaValidator >= 2.29
 %requires(reexport) FileLocationHandler
 %requires(reexport) DataProvider >= 3.78
 %requires(reexport) Logger
@@ -42,7 +42,7 @@
 %allow-weak-references
 
 module AsyncApi {
-    version = "1.13";
+    version = "1.15";
     desc = "AsyncApi module providing functionality for AsyncAPI 3.0 schema definitions";
     author = "David Nichols <david@qore.org>";
     url = "http://qore.org";
@@ -93,6 +93,75 @@ module AsyncApi {
 */
 /** @page asyncapi_relnotes AsyncApi Module Release Notes
 
+
+    @section asyncapi_1_15 AsyncApi v1.15
+    - a \c not in a schema with alternatives decides about a received message as about one that is sent: a single value
+      is a list only if the alternative that accepts it takes a list.  The base64 text of a value with the format
+      \c byte is not encoded once more for the \c not (see @ref asyncapi_received)
+    - a received text with the format \c binary stays a text, and a received integer for the type \c number an integer,
+      for every schema of a composition; before, another schema for a text or an integer refused the value
+    - the text of a header with the format \c binary is checked as a text, as in a payload, so that a \c not and the
+      alternatives see this text: a \c not for it, or a limit that it breaks in every alternative, refuses it (see
+      @ref asyncapi_headers)
+    - a \c oneOf of an array and \c null accepts \c null; it was refused, as the array accepts \c null, too: if more
+      than one alternative accepts a value, and exactly one of them without \c null for an array, that one is taken.
+      <b>Behaviour change</b>: a composition around such a \c oneOf sees that the value is accepted, where it was
+      refused before: a \c oneOf of it and \c null refuses \c null now, as both alternatives accept it (see
+      @ref asyncapi_null)
+
+    @section asyncapi_1_14 AsyncApi v1.14
+    - a value whose check comes back to the same schema for the same value is refused with \c INVALID-REFERENCE, which
+      shows the way (see @ref asyncapi_circles)
+    - <b>behaviour change</b>: a single value is made a list with one element only if no alternative of an \c anyOf or
+      \c oneOf accepts it as it is, for a value that is sent and for one that is received, also in a property or an
+      element (see @ref asyncapi_single_values):
+      - for \c {anyOf: [list of text, text]} a text stays a text; it was made a list, as the list comes first
+      - \c {oneOf: [text, list of text]} accepts a text; it was refused, as both alternatives took it
+      - a \c oneOf of two objects is refused if both accept the text in a property as it is, also if one of them has
+        a \c oneOf of a text and a list for it; the object was accepted
+      - a text that is sent is not checked as a date for the format \c date: with such an alternative in an \c anyOf, a
+        text that is no date is sent as it is; it was refused, or sent as a list if another alternative takes a list
+    - <b>behaviour change</b>: every schema of a composition, and every \c not, accepts the value with its lists: a text
+      for \c {allOf: [text, list of text]} is refused, where a list was sent, as is a single value whose list a
+      \c not of the elements excludes
+    - <b>behaviour change</b>: an object with single values for two lists can be refused if an alternative accepts it
+      as it is, but not with the list that the schema around it makes: no other alternative is asked for a list then.
+      It was accepted, and is accepted if its lists are sent as lists (see @ref asyncapi_single_values)
+    - <b>behaviour change</b>: a value that is accepted only with a single value as a list can end with
+      \c SCHEMA-CHECK-LIMIT-ERROR earlier than before if several nested levels of alternatives each have the type
+      \c array and a \c not, for example from 7 levels with two alternatives each (see
+      @ref asyncapi_check_limit)
+    - for \c {oneOf: [list, integer]} with a \c not for the elements of the list, a single value is accepted if the list
+      accepts it; it was refused, as the \c not was "not decided"
+    - <b>behaviour change</b>: a single value that is sent for an array is refused with \c INVALID-REFERENCE if the
+      elements have a \c not and their schema leads back to itself for the same value, as with \c a and \c b that are
+      each an alternative of the other one; it was made a list with one element, although a list with that element was
+      refused.  Such a schema has no meaning for the value: correct it, so that no schema leads back to itself without
+      an object or an array in between
+    - a named schema that is only a \c "$ref" to another one checks what that schema checks, also through several of
+      them; before, it accepted every value.  A \c "$ref" to a schema that does not exist, or that leads back to itself,
+      raises \c INVALID-REFERENCE when the document is read; before, a payload, headers, \c items or
+      \c additionalProperties with it were not checked, and other places raised \c RUNTIME-TYPE-ERROR (see
+      @ref asyncapi_refs and <a href="https://github.com/qoretechnologies/qore/issues/10287">issue 10287</a>)
+    - a message that is only a \c "$ref" to another one checks what that message checks, wherever the other one stands
+      in the document and also through several of them; one to a message that does not exist, or that leads back to
+      itself, raises \c INVALID-REFERENCE when the document is read (see @ref asyncapi_message_refs)
+    - a schema without a \c type checks the \c properties, \c required and \c additionalProperties of an object and the
+      \c items of a list; before, it accepted every value, also as a part of an \c allOf.  Values of other types are
+      still accepted, as the specification requires.  The schemas \c true and \c false are read in every place: \c true
+      accepts every value and \c false none; before, only \c additionalProperties and \c not could have them
+    - the headers of a message are checked as one object: before, each value was checked with the schema of all
+      headers, so that a schema with the type \c object refused every message with a header, and missing headers were
+      not found; those of an operation also if there are no headers at all (see @ref asyncapi_headers)
+    - getChannelNames() and getOperationIds() return empty lists when a document has no channels or operations
+    - percent-encoded text in a \c "$ref" is decoded; a \c "%" in a name is written \c "%25"
+    - the references in a generated document name a message also if its name has a \c "/", \c "~" or \c "%"
+    - a received message is checked as it was received and is not changed: before, it was checked as a message to send,
+      so that the base64 text of a value with the format \c byte was encoded once more, and a text that is not base64
+      text was accepted; a text with the format \c binary, which was given to the caller as binary data, stays text
+      (see @ref asyncapi_received)
+    - the limits \c enum, \c pattern, \c minLength and \c maxLength of a header given as text are those of this text,
+      also for the formats \c date, \c date-time and \c byte
 
     @section asyncapi_1_13 AsyncApi v1.13
     - numeric \c enum and \c const values preserve full precision beyond 9 digits and integers outside 64-bit signed
@@ -289,9 +358,8 @@ wsc.setAsyncApiValidator(asyncapi, "myChannel");
     Every value matches a keyword that AsyncAPI does not have, such as \c prefixItems or \c dependentRequired; the
     error of a \c not names those that are directly in its schema.  The result can be undecided because of a \c "$ref"
     to another place or below an \c "$id", a schema that refers back to itself for the same value, a pattern that
-    cannot be used and is only found when a value is checked (such as a name in \c patternProperties), a keyword with
-    an invalid value, or a received date value without a format in the schema that matches only as a day or only as a
-    time.  If it depends on the text of a binary value, or of a sent date value without a format, the value is
+    cannot be used and is only found when a value is checked (such as a name in \c patternProperties), or a keyword with
+    an invalid value.  If it depends on the text of a binary value, or of a date value without a format, the value is
     accepted.
 
     In a \c not, a value is read exactly as the text of the schema says, also where the check of a value without \c not
@@ -305,10 +373,12 @@ wsc.setAsyncApiValidator(asyncapi, "myChannel");
     <tt>{type: object, not: {type: object, properties: {a: {type: array, items: {type: integer}}}}}</tt> therefore
     accepts <tt>{a: 1}</tt> and refuses <tt>{a: [1]}</tt>.
 
+    See @ref asyncapi_single_values for a single value in a composition.
+
     These limits apply:
     - a \c oneOf refuses a value that one alternative accepts if the \c not of another one is not decided; an \c anyOf
       accepts it
-    - a \c not that is a \c "$ref" to anything but a schema in <tt>components/schemas</tt> refuses nothing
+    - a \c not that is a \c "$ref" to another place than <tt>components/schemas</tt> refuses nothing
     - a schema that refers back to itself more than once for a part of the value can reach the limit of the checks (see
       @ref asyncapi_check_limit)
     - the data types that are made from a schema do not use \c not
@@ -316,6 +386,140 @@ wsc.setAsyncApiValidator(asyncapi, "myChannel");
     - a raw text frame that can be JSON or plain text is refused as not decided only if neither of the two is accepted
     - a document that was serialized by an older version of this module does not apply \c not after it is restored;
       read the document again to have it applied
+
+    @section asyncapi_single_values Single Values for Arrays
+
+    A schema with the type \c array takes a single value as a list with one element.  With an \c allOf, \c oneOf or
+    \c anyOf, also in a schema around it, the value is checked in two steps:
+    - as it is: no schema makes a list of a single value.  If the value is accepted, it stays as it is
+    - else with lists: each \c oneOf and \c anyOf first asks its alternatives for the value as it is, and only if none
+      accepts it, for the value as a list with one element.  Then every schema and every \c not checks the value with
+      these lists again, and refuses it or accepts it as it is now
+
+    |!Schema|!Value|!Result
+    |<tt>{anyOf: [{type: array, items: {type: string}}, {type: string}]}</tt>|<tt>"x"</tt>|<tt>"x"</tt>
+    |<tt>{oneOf: [{type: string}, {type: array, items: {type: string}}]}</tt>|<tt>"x"</tt>|<tt>"x"</tt>
+    |<tt>{anyOf: [{type: array, items: {type: string}}, {type: integer}]}</tt>|<tt>"x"</tt>|<tt>["x"]</tt>
+    |<tt>{allOf: [{type: string}, {type: array, items: {type: string}}]}</tt>|<tt>"x"</tt>|refused
+
+    A received message is checked in the same way, but the application gets the single value as it came (see
+    @ref asyncapi_received); the results in the table are those of a value that is sent.
+
+    A list that a \c oneOf makes stays a list for an \c anyOf in the same schema, and both have to accept it.  Other
+    conversions, as of dates and binary values, are not made in steps.
+
+    An alternative that accepts the value as it is can refuse it with the list that the schema around it makes.  No
+    other alternative is asked for lists then, and the value is refused.  For example, the schema
+    <tt>{type: object, properties: {q: {type: array}}, oneOf: [{not: {required: [q], properties: {q: {type: array}}}},
+    {properties: {r: {type: array}}}]}</tt> refuses <tt>{q: "b", r: "c"}</tt>, but accepts
+    <tt>{q: ["b"], r: ["c"]}</tt>: send lists as lists to such a schema.
+
+    @since AsyncApi 1.14
+
+    @section asyncapi_null null for Arrays
+
+    A schema with the type \c array accepts \c null, also if it is not nullable, unless it has a \c minItems above 0.
+    The specification does not allow that, so such an alternative of a \c oneOf gives way to one that accepts the value
+    without \c null for an array.  This applies only if more than one alternative accepts the value, and if exactly one
+    of them does so without \c null for an array; otherwise more than one match is refused.
+
+    |!Schema|!Value|!Result
+    |<tt>{type: array}</tt>|\c null|accepted
+    |<tt>{oneOf: [{type: array}, {type: "null"}]}</tt>|\c null|accepted, by the second alternative
+    |<tt>{oneOf: [{type: array}, {type: string}]}</tt>|\c null|accepted, by the array
+    |<tt>{oneOf: [{type: array}, {type: array}]}</tt>|\c null|refused: both accept it, and only as an array
+    |<tt>{oneOf: [{type: array, nullable: true}, {type: "null"}]}</tt>|\c null|refused: both may have \c null
+    |<tt>{oneOf: [{oneOf: [{type: array}, {type: "null"}]}, {type: "null"}]}</tt>|\c null|refused: both may have \c null
+
+    An \c anyOf takes the first alternative that accepts the value.  If this one accepts it with \c null for an array
+    and another one could accept it without that, a \c oneOf around it counts the \c anyOf as any other alternative.
+    This is also so for:
+    - a value with more than 64 levels of lists and objects
+    - a date or binary value for a schema with limits such as \c maxLength, and a text with other characters than
+      printable ASCII for a schema with a \c pattern
+    - a schema with a keyword that the check does not evaluate, such as \c if, \c contains, \c patternProperties,
+      \c minProperties or a \c const that is \c null
+    - \c null, if a schema that is nullable has a \c const, an \c enum without \c null or a composition
+    - a schema of a document that was serialized by an older version of this module
+
+    An alternative that the check refuses does not count, also if its schema accepts the value.  If one of the other
+    alternatives accepts the value without \c null for an array, and the rest only with it, the value is accepted,
+    although two alternatives match it.  The check is stricter than the schema in some cases, such as:
+    - a number such as \c 1.0 for the type \c integer, and an integer that does not fit in 64 bits
+    - a text that does not have the form of its \c format, such as \c date, and a number with a \c format other than
+      \c float and \c double
+    - a date or binary value that is sent, for a schema without such a format
+    - the limits of a received integer with the format \c unix-time, which are compared with the date
+    - a text for a \c pattern whose expression matches less than in JSON Schema, such as \c "\s" for a non-breaking
+      space
+    - a schema with an \c enum that has a value with more than 128 levels of lists and objects itself
+
+    @since AsyncApi 1.15
+
+    @section asyncapi_refs References to Schemas
+
+    A \c "$ref" names a schema in the \c components of the same document, for example
+    <tt>"#/components/schemas/day"</tt>.  A named schema can itself be only such a reference; it is then the same as the
+    schema that it leads to, also through several of them.  The keywords beside a \c "$ref" are not used.
+
+    A reference to a schema that does not exist, a reference to another place, and named schemas that only refer to each
+    other raise \c INVALID-REFERENCE when the document is read.  Only in a \c not, a reference to another place raises
+    no error; see @ref asyncapi_not.
+
+    @section asyncapi_message_refs References to Messages
+
+    A message in \c components or in a channel can be only a \c "$ref" to a message in either place, such as
+    <tt>"#/components/messages/created"</tt> or <tt>"#/channels/orders/messages/created"</tt>, also over several of
+    them; it is then the same as the message that it leads to.  A reference to a message that does not exist, or that
+    leads back to itself, raises \c INVALID-REFERENCE when the document is read.
+
+    @section asyncapi_received Sent and Received Messages
+
+    A message that is sent can have Qore values, which are converted in the caller's variable: a date to its text, a
+    string or a binary value for the format \c byte to base64 text, and a single value for an \c array to a list.
+
+    A message that is received is checked as it is on the wire, and the application gets it as it came: a date, base64
+    text and a text with the format \c binary stay text, and a single value that is accepted for an \c array stays a
+    single value.  Text for the format \c byte that is not base64 text is refused with \c SCHEMA-VALIDATION-ERROR.
+    This is the same for the WebSocket and server-sent event classes and for the module \c AsyncApiDataProvider.  There
+    is no option to get the values converted to Qore types. The check itself uses a copy, in which a single value for an
+    \c array is a list; a \c not beside the type \c array decides about that list.
+
+    A property that the schema of an object does not declare is accepted in a message that is sent and in one that is
+    received, whatever its kind (an event, a request or a reply) and whether the application has asked for it or not,
+    unless the \c additionalProperties of the schema is \c false or a schema that refuses the property.  Each member of
+    an \c allOf decides for itself, as in JSON Schema.  This differs from the module \c OpenApi3, where the members of
+    an \c allOf are one object, and where a value that is sent and a request that a server receives are refused with
+    such a property.
+
+    The formats \c date and \c date-time are not checked, neither for a message that is sent nor for a received one: a
+    text is accepted and stays as it is.  Only a \c not compares a text with the format.
+
+    A date value in a received message, which the application has made of a text, is checked for the format \c date or
+    \c date-time as the text that it would be sent as.  The time is written with its offset, so it is not equal to a
+    constant that ends with \c Z.
+
+    @section asyncapi_headers Message Headers
+    The headers given with a message are checked together with the \c headers schema of the message, including
+    \c required and \c additionalProperties.  The methods of @ref AsyncApi::AsyncApi3Schema "AsyncApi3Schema" do not
+    check missing headers, as the WebSocket classes have none to give; those of
+    @ref AsyncApi::OperationObject "OperationObject" do, unless \a check_missing_headers is @ref False.
+    - names: a header given as \c "x-request-id" is checked as the \c "X-Request-ID" of the schema, and errors name it
+      as the schema does.  For protocols whose header names depend on case (such as Kafka, AMQP, MQTT and NATS), only
+      the exact name matches; the protocol is that of the message's bindings or, without them, of the document's
+      servers
+    - values: text is converted to the type of the header's schema for the check, as for the header parameters of
+      <a href="../../OpenApi3/html/index.html">OpenApi3</a>: \c "5" is valid for the type \c integer.
+      Text with the format \c binary is checked as text
+
+    @section asyncapi_circles Schemas that Refer Back to Themselves
+
+    A schema can refer to itself for a part of its value, as in a tree.  A schema can also refer back to itself through
+    \c allOf, \c oneOf or \c anyOf for the same value, which says nothing about the value.  A document with such a
+    schema can be used, and a value that is decided before its check comes back to the schema is accepted or refused as
+    with any other schema, for example by an alternative before the one that leads back.  If the check comes back to
+    the schema for the same value, the value is refused with \c INVALID-REFERENCE, in requests and in responses; the
+    error shows the way from the schema back to itself.
 
     @section asyncapi_check_limit Limit of the Checks of a Value
 
@@ -332,6 +536,13 @@ wsc.setAsyncApiValidator(asyncapi, "myChannel");
     alternatives for lists or objects, or one beside the \c items or \c properties of the same schema.  Such a message
     can have about 900,000 values at most if the composition checks all of them, and fewer if several alternatives or
     members check the same values.
+
+    A value in which a single value is taken as a list with one element can reach the limit with only a few levels, if
+    the schemas of several nested levels each have alternatives, the type \c array and a \c not: each \c not asks for
+    the value with its lists, which about doubles the checks at each level.  How many levels are possible depends on
+    the schema.  For example, with an \c anyOf of two alternatives at each level, of which the first one refuses the
+    value, such a value reaches the limit from 7 levels; the same value with its lists written as lists is accepted
+    there without reaching the limit.
 */
 /** @page asyncapi_generator AsyncApi Schema Generator
 
@@ -1099,6 +1310,45 @@ public class MessageObject inherits ObjectBase {
         *int text_frame_mode;
     }
 
+    private:internal {
+        #! The protocols whose header names depend on case
+        /** The names are those of the server bindings of the AsyncAPI 3.0 specification
+            (https://www.asyncapi.com/docs/reference/specification/v3.0.0#serverBindingsObject), and the usual names of
+            the same protocols over TLS, which the specification does not list (\c amqps, \c kafka-secure, \c mqtts,
+            \c secure-mqtt and \c stomps).  Their headers or message properties are application data, whose keys are
+            compared as they are.  Not in the list are \c http and \c ws (RFC 9110 section 5.1: field names are
+            case-insensitive) and \c mercure, which uses HTTP.  The names of an unknown protocol are compared
+            without case
+        */
+        const CaseSensitiveProtocols = {
+            "amqp": True,
+            "amqps": True,
+            "amqp1": True,
+            "anypointmq": True,
+            "googlepubsub": True,
+            "ibmmq": True,
+            "jms": True,
+            "kafka": True,
+            "kafka-secure": True,
+            "mqtt": True,
+            "mqtt5": True,
+            "mqtts": True,
+            "nats": True,
+            "pulsar": True,
+            "redis": True,
+            "secure-mqtt": True,
+            "sns": True,
+            "solace": True,
+            "sqs": True,
+            "stomp": True,
+            "stomps": True,
+        };
+
+        #! The headers that the schema names, with their schemas; found when headers are checked for the first time
+        /** A header that is only required, or that alternatives describe differently, has no schema here */
+        transient *hash<string, *SchemaObject> declared_headers;
+    }
+
     #! Constructor
     constructor(hash<auto> oh, AsyncApi3Schema schema) : ObjectBase(oh) {
         asyncapi = schema;
@@ -1116,22 +1366,24 @@ public class MessageObject inherits ObjectBase {
 
         # Parse payload schema
         if (oh.hasKey("payload")) {
-            if (oh.payload.typeCode() == NT_HASH) {
-                if (oh.payload."$ref") {
-                    payload = asyncapi.resolveSchemaRef(oh.payload."$ref");
+            *hash<auto> source = AsyncApi3Schema::getSchemaSource(oh.payload);
+            if (exists source) {
+                if (source."$ref") {
+                    payload = asyncapi.getReferencedSchema(source."$ref");
                 } else {
-                    payload = new SchemaObject("payload", oh.payload, asyncapi);
+                    payload = new SchemaObject("payload", source, asyncapi);
                 }
             }
         }
 
         # Parse headers schema
         if (oh.hasKey("headers")) {
-            if (oh.headers.typeCode() == NT_HASH) {
-                if (oh.headers."$ref") {
-                    headers = asyncapi.resolveSchemaRef(oh.headers."$ref");
+            *hash<auto> source = AsyncApi3Schema::getSchemaSource(oh.headers);
+            if (exists source) {
+                if (source."$ref") {
+                    headers = asyncapi.getReferencedSchema(source."$ref");
                 } else {
-                    headers = new SchemaObject("headers", oh.headers, asyncapi);
+                    headers = new SchemaObject("headers", source, asyncapi);
                 }
             }
         }
@@ -1153,10 +1405,27 @@ public class MessageObject inherits ObjectBase {
     }
 
     #! Validates a message payload against this schema
-    validatePayload(string channel, string operation, reference<auto> msg) {
-        if (payload) {
-            payload.check(True, True, channel, operation, "payload", \msg);
+    /** @param channel the channel, for error messages
+        @param operation the operation, for error messages
+        @param msg the payload; one that is sent is replaced with the value to send (ex: a date with its text)
+        @param received if the payload was received: it is not changed, and the text for the format \c "byte" must be
+        base64 text (since AsyncApi 1.13)
+
+        @throw SCHEMA-VALIDATION-ERROR the payload does not match the schema
+    */
+    validatePayload(string channel, string operation, reference<auto> msg, bool received = False) {
+        if (!payload) {
+            return;
         }
+        if (!received) {
+            payload.check(True, True, channel, operation, "payload", \msg);
+            return;
+        }
+        # the check converts the values, as for a payload to send
+        auto checked = msg;
+        *bool before = NotSchemaCheck::setReceivedText(True);
+        on_exit NotSchemaCheck::setReceivedText(before);
+        payload.check(True, True, channel, operation, "payload", \checked);
     }
 
     #! Computes the text-frame handling mode once for this message
@@ -1243,13 +1512,16 @@ public class MessageObject inherits ObjectBase {
         without echoing peer text in the error message.
 
         @since AsyncApi 1.9
+
+        @param received if the message was received: it is checked as it is on the wire and not changed (since
+        AsyncApi 1.13)
     */
-    validateTextFramePayload(string channel, string operation, string msg) {
+    validateTextFramePayload(string channel, string operation, string msg, bool received = False) {
         int mode = text_frame_mode ?? computeTextFrameMode();
 
         if (mode == 0) {
             auto val = msg;
-            validatePayload(channel, operation, \val);
+            validatePayload(channel, operation, \val, received);
             return;
         }
 
@@ -1260,7 +1532,7 @@ public class MessageObject inherits ObjectBase {
                     "valid JSON", channel, operation);
             }
             auto raw_val = msg;
-            validatePayload(channel, operation, \raw_val);
+            validatePayload(channel, operation, \raw_val, received);
             return;
         }
 
@@ -1286,18 +1558,18 @@ public class MessageObject inherits ObjectBase {
 
         if (!parsed_ok) {
             auto raw_val = msg;
-            validatePayload(channel, operation, \raw_val);
+            validatePayload(channel, operation, \raw_val, received);
             return;
         }
 
         if (mode == 1) {
-            validatePayload(channel, operation, \parsed);
+            validatePayload(channel, operation, \parsed, received);
             return;
         }
 
         *hash<ExceptionInfo> undecided;
         try {
-            validatePayload(channel, operation, \parsed);
+            validatePayload(channel, operation, \parsed, received);
             return;
         } catch (hash<ExceptionInfo> ex) {
             # If the text parsed as a non-matching JSON scalar (neither hash nor list), also check raw text;
@@ -1312,7 +1584,7 @@ public class MessageObject inherits ObjectBase {
         }
         try {
             auto raw_val = msg;
-            validatePayload(channel, operation, \raw_val);
+            validatePayload(channel, operation, \raw_val, received);
         } catch (hash<ExceptionInfo> ex) {
             # the error for a "not" that is not decided says more than that the text does not match
             if (undecided && ex.err == "SCHEMA-VALIDATION-ERROR") {
@@ -1323,18 +1595,139 @@ public class MessageObject inherits ObjectBase {
     }
 
     #! Validates message headers against this schema
-    validateHeaders(string channel, string operation, reference<hash<auto>> hdrs) {
-        if (headers) {
-            # the headers are checked in an "auto!" local: a caller's literal may be narrowed (e.g.
-            # hash<string, date> for {"sent": now()}), and serializing a header to another type would throw
-            hash<auto!> h = hdrs;
+    /** @param channel the channel, for error messages
+        @param operation the operation, for error messages
+        @param hdrs the headers; a value is replaced with the one to send (ex: a date with its text), text is kept
+        @param received if the headers were received: they are not changed (since AsyncApi 1.14)
+
+        The headers are checked together as one object, as the specification requires.  See @ref asyncapi_headers for
+        the names and the values.  A schema with another type than \c "object" is outside the specification: each value
+        is checked with it.
+
+        @throw SCHEMA-VALIDATION-ERROR a header is missing or invalid
+    */
+    validateHeaders(string channel, string operation, reference<hash<auto>> hdrs, bool received = False) {
+        if (!headers) {
+            return;
+        }
+        if (received) {
+            hash<auto> checked = hdrs;
+            *bool before = NotSchemaCheck::setReceivedText(True);
+            on_exit NotSchemaCheck::setReceivedText(before);
+            validateHeaders(channel, operation, \checked);
+            return;
+        }
+        # the headers are checked in an "auto!" local: a caller's literal may be narrowed (e.g.
+        # hash<string, date> for {"sent": now()}), and serializing a header to another type would throw
+        hash<auto!> h = hdrs;
+        if (headers.type != "object" && headers.type != "any") {
             foreach string key in (keys h) {
                 auto val = h{key};
                 headers.check(True, True, channel, operation, key, \val);
                 h{key} = val;
             }
             hdrs = h;
+            return;
         }
+
+        if (!declared_headers) {
+            hash<string, bool> seen = {};
+            declared_headers = getDeclaredHeaders(headers, \seen);
+        }
+        hash<string, *SchemaObject> declared = declared_headers;
+        # the names as the schema writes them, by the name without case
+        *hash<string, string> by_lower;
+        if (!hasCaseSensitiveHeaders()) {
+            by_lower = map {$1.lwr(): $1}, keys declared;
+        }
+        hash<auto!> obj = {};
+        # the names in "obj" of the headers given
+        hash<string, string> names = {};
+        foreach string key in (keys h) {
+            string name = key;
+            if (!declared.hasKey(key)) {
+                *string other = by_lower{key.lwr()};
+                # a header with the declared name itself comes first
+                if (other && !h.hasKey(other) && !obj.hasKey(other)) {
+                    name = other;
+                }
+            }
+            auto val = h{key};
+            if (val.typeCode() == NT_STRING && declared{name}) {
+                # a transport gives the text of a header
+                SchemaObject schema = declared{name};
+                bool is_list = schema.type == "array";
+                *string format = is_list ? schema.items.format : schema.format;
+                if (format == "binary" && (is_list ? schema.items.type : schema.type) == "string") {
+                    # the text stays a text, as in a payload: a "not" cannot be decided for the text of binary data
+                    if (is_list) {
+                        val = val.split(",");
+                    }
+                } else {
+                    val = RestSchemaValidator::AbstractParameterObject::convertQueryArg(schema.type, schema.format,
+                        schema.items, channel, operation, name, val, False, False,
+                        # base64 text is encoded again if it is checked as a text to send
+                        format != "byte");
+                }
+            }
+            obj{name} = val;
+            names{key} = name;
+        }
+        headers.check(True, True, channel, operation, "headers", \obj);
+        foreach string key in (keys h) {
+            # a header given as text is sent as it is
+            if (h{key}.typeCode() != NT_STRING) {
+                h{key} = obj{names{key}};
+            }
+        }
+        hdrs = h;
+    }
+
+    #! Returns True if the names of the headers of the message depend on case
+    /** This is so if all protocols of the bindings of the message, or, without bindings, of the servers, are known for
+        it.  The names of HTTP and WebSocket headers do not depend on case.
+    */
+    private:internal bool hasCaseSensitiveHeaders() {
+        # an empty "bindings" names no protocol
+        list<string> protocols = bindings
+            ? keys bindings
+            : ((map $1.protocol, asyncapi.servers.iterator()) ?? ());
+        return protocols && !(select protocols, !CaseSensitiveProtocols{$1.lwr()});
+    }
+
+    #! Returns the headers that a schema names, with their schemas
+    private:internal static hash<string, *SchemaObject> getDeclaredHeaders(SchemaObject schema,
+            reference<hash<string, bool>> seen) {
+        hash<string, *SchemaObject> rv = {};
+        string id = get_object_unique_hash(schema);
+        if (seen{id}) {
+            return rv;
+        }
+        seen{id} = True;
+        foreach hash<auto> i in (schema.properties.pairIterator()) {
+            rv{i.key} = i.value;
+        }
+        list<SchemaObject> parts = ();
+        parts += schema.allOf ?? ();
+        parts += schema.oneOf ?? ();
+        parts += schema.anyOf ?? ();
+        foreach SchemaObject part in (parts) {
+            foreach hash<auto> i in (getDeclaredHeaders(part, \seen).pairIterator()) {
+                if (!rv.hasKey(i.key)) {
+                    rv{i.key} = i.value;
+                } else if (i.value && rv{i.key}
+                    && (i.value.type != rv{i.key}.type || i.value.format != rv{i.key}.format)) {
+                    # the text cannot be converted before it is known which part applies
+                    rv{i.key} = NOTHING;
+                }
+            }
+        }
+        foreach string name in (keys schema.required) {
+            if (!rv.hasKey(name)) {
+                rv{name} = NOTHING;
+            }
+        }
+        return rv;
     }
 }
 
@@ -1380,15 +1773,30 @@ public class ChannelObject inherits ObjectBase {
         hash<auto> msgHash;
         if (optional_field(obj_type, oh, "messages", NT_HASH, \msgHash)) {
             foreach hash<auto> item in (msgHash.pairIterator()) {
-                if (item.value.typeCode() == NT_HASH) {
-                    if (item.value."$ref") {
-                        messages{item.key} = asyncapi.resolveMessageRef(item.value."$ref");
-                    } else {
-                        messages{item.key} = new MessageObject(item.value, asyncapi);
-                    }
+                # a reference is read when all channels are there; see readMessageReferences()
+                if (item.value.typeCode() == NT_HASH && !item.value."$ref") {
+                    messages{item.key} = new MessageObject(item.value, asyncapi);
                 }
             }
         }
+    }
+
+    #! Adds the messages that are references, when the messages of all channels have been read
+    /** @param source the source of the channel
+
+        @throw INVALID-REFERENCE a message refers to one that does not exist, or back to itself
+    */
+    readMessageReferences(hash<auto> source) {
+        hash<string, MessageObject> rv = {};
+        # in the order of the document
+        foreach hash<auto> i in (source.messages.typeCode() == NT_HASH ? source.messages.pairIterator() : ()) {
+            if (i.value.typeCode() == NT_HASH) {
+                rv{i.key} = i.value."$ref"
+                    ? asyncapi.getReferencedMessage(i.value."$ref")
+                    : messages{i.key};
+            }
+        }
+        messages = rv;
     }
 
     #! Returns a message by name
@@ -1491,7 +1899,7 @@ public class OperationObject inherits ObjectBase {
                 string ref = oh.channel."$ref";
                 # Extract channel name from reference like "#/channels/userSignup"
                 if (ref =~ /^#\/channels\/(.+)$/) {
-                    channelName = (ref =~ x/^#\/channels\/(.+)$/)[0];
+                    channelName = AsyncApi3Schema::unescapeReference((ref =~ x/^#\/channels\/(.+)$/)[0]);
                     channel = asyncapi.getChannel(channelName);
                 }
             }
@@ -1533,14 +1941,19 @@ public class OperationObject inherits ObjectBase {
     /** @param msg reference to the payload; updated only after successful validation
         @param headers reference to the headers; updated only after successful validation
         @param raw_text_frame @ref True if the message is the text of a frame that was not parsed
+        @param received if the message was received: it is checked as it is on the wire and not changed (since
+        AsyncApi 1.13)
+        @param check_missing_headers if @ref False, a message without any headers is not checked with the schema of
+        its headers, for callers that cannot give headers (since AsyncApi 1.15)
 
         @throw SCHEMA-VALIDATION-ERROR if the message matches no schema or more than one schema
 
         @note An operation with no messages leaves the payload and headers unchanged.
         @see validateMessageAndGetSchema()
     */
-    validateMessage(reference<auto> msg, reference<hash<auto>> headers, bool raw_text_frame = False) {
-        validateMessageAndGetSchema(\msg, \headers, raw_text_frame);
+    validateMessage(reference<auto> msg, reference<hash<auto>> headers, bool raw_text_frame = False,
+            bool received = False, bool check_missing_headers = True) {
+        validateMessageAndGetSchema(\msg, \headers, raw_text_frame, received, check_missing_headers);
     }
 
     #! Validates a message and returns its unique matching message schema
@@ -1549,6 +1962,10 @@ public class OperationObject inherits ObjectBase {
         @param headers reference to the headers; updated only after successful validation
         @param raw_text_frame when @ref True and \a msg is a string, parses JSON text frames according to each
         candidate message's \c contentType and payload schema without replacing the wire text
+        @param received if the message was received: it is checked as it is on the wire and not changed (since
+        AsyncApi 1.13)
+        @param check_missing_headers if @ref False, a message without any headers is not checked with the schema of
+        its headers, for callers that cannot give headers (since AsyncApi 1.15)
 
         @return the matching message schema, or NOTHING if the operation has no messages
 
@@ -1565,7 +1982,7 @@ hash<auto> headers = {};
         @endcode
     */
     *MessageObject validateMessageAndGetSchema(reference<auto> msg, reference<hash<auto>> headers,
-            bool raw_text_frame = False) {
+            bool raw_text_frame = False, bool received = False, bool check_missing_headers = True) {
         if (!messages) {
             return;
         }
@@ -1583,9 +2000,10 @@ hash<auto> headers = {};
             try {
                 try {
                     if (is_raw_text) {
-                        msgSchema.validateTextFramePayload(channelName ?? "", operationId ?? "", candidateMsg);
+                        msgSchema.validateTextFramePayload(channelName ?? "", operationId ?? "", candidateMsg,
+                            received);
                     } else {
-                        msgSchema.validatePayload(channelName ?? "", operationId ?? "", \candidateMsg);
+                        msgSchema.validatePayload(channelName ?? "", operationId ?? "", \candidateMsg, received);
                     }
                 } catch (hash<ExceptionInfo> ex) {
                     # the headers can still refuse the message
@@ -1594,14 +2012,16 @@ hash<auto> headers = {};
                     }
                     payloadEx = ex;
                 }
-                if (candidateHeaders) {
-                    hash<auto> check_headers = candidateHeaders;
-                    msgSchema.validateHeaders(channelName ?? "", operationId ?? "", \check_headers);
-                    candidateHeaders = check_headers;
+                if (msgSchema.headers && (candidateHeaders || check_missing_headers)) {
+                    hash<auto> check_headers = candidateHeaders ?? {};
+                    msgSchema.validateHeaders(channelName ?? "", operationId ?? "", \check_headers, received);
+                    if (exists candidateHeaders) {
+                        candidateHeaders = check_headers;
+                    }
                 }
             } catch (hash<ExceptionInfo> ex) {
                 # a check that was ended or that failed says nothing about the message
-                if (AbstractDataProviderType::isAlternativeCheckFailure(ex.err)) {
+                if (AbstractDataProviderType::isAlternativeCheckFailure(ex.err) || SchemaCircle::isRefusal(ex)) {
                     rethrow;
                 }
                 lastEx = ex;
@@ -1690,6 +2110,88 @@ public class SchemaObject inherits ObjectBase, SchemaBase, RestSchemaValidator::
         #! If more than one part of the schema checks the parts of a value
         /** Not set in a restored schema whose data does not have it; it is then found again for each check */
         *bool checks_parts_again;
+
+        #! @ref True if the check evaluates all keywords of the schema that restrict a value
+        /** Not @ref True if the schema has another keyword than those in @ref WholeKeywords and @ref TypeKeywords, and
+            in a restored schema whose data does not have it: then it is not known if the schema itself accepts a value
+            that the check accepts
+        */
+        *bool checks_all;
+
+        #! If the schema has a keyword that limits a single value
+        *bool has_limits;
+
+        #! If the schema has an \c enum without \c null, which the enumerated values do not say
+        *bool enum_without_null;
+
+        #! The keywords that restrict no value, and those that the check evaluates for each type
+        const WholeKeywords = {
+            "type": True,
+            "nullable": True,
+            "title": True,
+            "description": True,
+            "default": True,
+            "example": True,
+            "examples": True,
+            "deprecated": True,
+            "readOnly": True,
+            "writeOnly": True,
+            "externalDocs": True,
+            "discriminator": True,
+            "format": True,
+            "allOf": True,
+            "oneOf": True,
+            "anyOf": True,
+            "not": True,
+            "$schema": True,
+            "$id": True,
+            "$comment": True,
+            "definitions": True,
+            "contentEncoding": True,
+            "contentMediaType": True,
+        };
+
+        #! The keywords that the check evaluates only for some types, which are the keys of each hash
+        /** \c "any" is a schema without a type.  \c minProperties, \c maxProperties and \c multipleOf are not evaluated
+        */
+        const TypeKeywords = {
+            "minLength": {"string": True, "any": True},
+            "maxLength": {"string": True, "any": True},
+            "pattern": {"string": True, "any": True},
+            "minimum": {"integer": True, "number": True, "any": True},
+            "maximum": {"integer": True, "number": True, "any": True},
+            "exclusiveMinimum": {"integer": True, "number": True, "any": True},
+            "exclusiveMaximum": {"integer": True, "number": True, "any": True},
+            "enum": {"string": True, "integer": True, "number": True, "boolean": True},
+            "items": {"array": True, "any": True},
+            "minItems": {"array": True},
+            "maxItems": {"array": True},
+            "uniqueItems": {"array": True},
+            "properties": {"object": True, "any": True},
+            "additionalProperties": {"object": True, "any": True},
+            "required": {"object": True, "any": True},
+        };
+
+        #! The keywords that limit a single value
+        const ValueKeywords = {
+            "minLength": True,
+            "maxLength": True,
+            "pattern": True,
+            "minimum": True,
+            "maximum": True,
+            "exclusiveMinimum": True,
+            "exclusiveMaximum": True,
+            "enum": True,
+        };
+
+        #! The formats whose values can be dates or binary data, for which the check evaluates no @ref ValueKeywords
+        const ConvertedFormats = {
+            "byte": True,
+            "binary": True,
+            "date": True,
+            "date-time": True,
+            "unix-time": True,
+        };
     }
 
     #! Constructor
@@ -1719,6 +2221,13 @@ public class SchemaObject inherits ObjectBase, SchemaBase, RestSchemaValidator::
         if (!type) {
             type = "any";
         }
+        checks_all = SchemaObject::isWhole(oh, type);
+        if (map True, keys oh, ValueKeywords{$1}) {
+            has_limits = True;
+        }
+        if (oh."enum".typeCode() == NT_LIST && !(map True, oh."enum", !exists $1 || $1 === NULL)) {
+            enum_without_null = True;
+        }
 
         # Register component schemas in the cache before reading child schemas so self-referential and
         # mutually recursive schemas resolve to this instance; inline child schemas do not consume the name
@@ -1732,11 +2241,12 @@ public class SchemaObject inherits ObjectBase, SchemaBase, RestSchemaValidator::
 
         # Parse items for arrays
         if (oh.hasKey("items")) {
-            if (oh.items.typeCode() == NT_HASH) {
-                if (oh.items."$ref") {
-                    items = asyncapi.resolveSchemaRef(oh.items."$ref");
+            *hash<auto> source = AsyncApi3Schema::getSchemaSource(oh.items);
+            if (exists source) {
+                if (source."$ref") {
+                    items = asyncapi.getReferencedSchema(source."$ref");
                 } else {
-                    items = new SchemaObject(name + ".items", oh.items, asyncapi);
+                    items = new SchemaObject(name + ".items", source, asyncapi);
                 }
             }
         }
@@ -1744,11 +2254,12 @@ public class SchemaObject inherits ObjectBase, SchemaBase, RestSchemaValidator::
         # Parse properties for objects
         if (oh.hasKey("properties") && oh.properties.typeCode() == NT_HASH) {
             foreach hash<auto> prop in (oh.properties.pairIterator()) {
-                if (prop.value.typeCode() == NT_HASH) {
-                    if (prop.value."$ref") {
-                        properties{prop.key} = asyncapi.resolveSchemaRef(prop.value."$ref");
+                *hash<auto> source = AsyncApi3Schema::getSchemaSource(prop.value);
+                if (exists source) {
+                    if (source."$ref") {
+                        properties{prop.key} = asyncapi.getReferencedSchema(source."$ref");
                     } else {
-                        properties{prop.key} = new SchemaObject(prop.key, prop.value, asyncapi);
+                        properties{prop.key} = new SchemaObject(prop.key, source, asyncapi);
                     }
                 }
             }
@@ -1760,7 +2271,7 @@ public class SchemaObject inherits ObjectBase, SchemaBase, RestSchemaValidator::
                 additionalProperties = oh.additionalProperties;
             } else if (oh.additionalProperties.typeCode() == NT_HASH) {
                 if (oh.additionalProperties."$ref") {
-                    additionalProperties = asyncapi.resolveSchemaRef(oh.additionalProperties."$ref");
+                    additionalProperties = asyncapi.getReferencedSchema(oh.additionalProperties."$ref");
                 } else {
                     additionalProperties = new SchemaObject(name + ".additionalProperties",
                         oh.additionalProperties, asyncapi);
@@ -1771,10 +2282,15 @@ public class SchemaObject inherits ObjectBase, SchemaBase, RestSchemaValidator::
         # Parse allOf
         if (oh.hasKey("allOf") && oh.allOf.typeCode() == NT_LIST) {
             allOf = ();
-            foreach auto item in (oh.allOf) {
-                if (item.typeCode() == NT_HASH) {
+            foreach auto i in (oh.allOf) {
+                *hash<auto> item = AsyncApi3Schema::getSchemaSource(i);
+                if (exists item) {
                     if (item."$ref") {
-                        allOf += asyncapi.resolveSchemaRef(item."$ref");
+                        # no value only for a reference to another place inside a "not", whose text decides
+                        *SchemaObject part = asyncapi.getReferencedSchema(item."$ref");
+                        if (part) {
+                            allOf += part;
+                        }
                     } else {
                         allOf += new SchemaObject(name + ".allOf", item, asyncapi);
                     }
@@ -1785,10 +2301,15 @@ public class SchemaObject inherits ObjectBase, SchemaBase, RestSchemaValidator::
         # Parse oneOf
         if (oh.hasKey("oneOf") && oh.oneOf.typeCode() == NT_LIST) {
             oneOf = ();
-            foreach auto item in (oh.oneOf) {
-                if (item.typeCode() == NT_HASH) {
+            foreach auto i in (oh.oneOf) {
+                *hash<auto> item = AsyncApi3Schema::getSchemaSource(i);
+                if (exists item) {
                     if (item."$ref") {
-                        oneOf += asyncapi.resolveSchemaRef(item."$ref");
+                        # no value only for a reference to another place inside a "not", whose text decides
+                        *SchemaObject part = asyncapi.getReferencedSchema(item."$ref");
+                        if (part) {
+                            oneOf += part;
+                        }
                     } else {
                         oneOf += new SchemaObject(name + ".oneOf", item, asyncapi);
                     }
@@ -1799,10 +2320,15 @@ public class SchemaObject inherits ObjectBase, SchemaBase, RestSchemaValidator::
         # Parse anyOf
         if (oh.hasKey("anyOf") && oh.anyOf.typeCode() == NT_LIST) {
             anyOf = ();
-            foreach auto item in (oh.anyOf) {
-                if (item.typeCode() == NT_HASH) {
+            foreach auto i in (oh.anyOf) {
+                *hash<auto> item = AsyncApi3Schema::getSchemaSource(i);
+                if (exists item) {
                     if (item."$ref") {
-                        anyOf += asyncapi.resolveSchemaRef(item."$ref");
+                        # no value only for a reference to another place inside a "not", whose text decides
+                        *SchemaObject part = asyncapi.getReferencedSchema(item."$ref");
+                        if (part) {
+                            anyOf += part;
+                        }
                     } else {
                         anyOf += new SchemaObject(name + ".anyOf", item, asyncapi);
                     }
@@ -1814,8 +2340,14 @@ public class SchemaObject inherits ObjectBase, SchemaBase, RestSchemaValidator::
         # "true" matches every value, as the empty schema, and "false" none
         if (oh.not.typeCode() == NT_HASH || oh.not === True) {
             not_source = oh.not === True ? {} : oh.not;
+            # the text of the "not" decides, which knows a reference to another place as undecided
+            *bool prev_in_not = Priv::schema_in_not;
+            Priv::schema_in_not = True;
+            on_exit {
+                Priv::schema_in_not = prev_in_not;
+            }
             if (not_source."$ref") {
-                notSchema = asyncapi.resolveSchemaRef(not_source."$ref");
+                notSchema = asyncapi.getReferencedSchema(not_source."$ref");
             } else {
                 notSchema = new SchemaObject(name + ".not", not_source, asyncapi);
             }
@@ -1830,6 +2362,55 @@ public class SchemaObject inherits ObjectBase, SchemaBase, RestSchemaValidator::
         } else {
             readParts();
         }
+    }
+
+    #! Returns if the check of a value can accept what the keywords of the schema refuse
+    /** The limits are not checked for a date or binary value.  The expression of a \c pattern can match other texts here
+        than in JSON Schema, such as one with a line feed at the end, but not if the text has only printable ASCII
+    */
+    private:internal bool isUnsureValue(auto value) {
+        int code = value.typeCode();
+        return code == NT_DATE || code == NT_BINARY
+            || (code == NT_STRING && pattern.val() && value =~ /[^\x20-\x7e]/);
+    }
+
+    #! Returns if the check evaluates all keywords of a schema that restrict a value
+    private:internal static bool isWhole(hash<auto> oh, string type) {
+        foreach string key in (keys oh) {
+            if (WholeKeywords{key} || key =~ /^x-/) {
+                continue;
+            }
+            # a constant that is null is not compared; limits are not checked for a date or binary value, which the text
+            # or integer of a format can be
+            if (key == "const" ? !exists oh.const : !TypeKeywords{key}{type}
+                || (key == "enum" && !SchemaObject::isWholeEnum(oh{key}, type))
+                || (ValueKeywords{key} && ConvertedFormats{oh.format ?? ""})) {
+                return False;
+            }
+        }
+        return True;
+    }
+
+    #! Returns if the check compares a value with an enumeration as the schema says
+    /** The values are compared by their text, and no value is compared with an enumeration that has only \c null
+    */
+    private:internal static bool isWholeEnum(auto values, string type) {
+        if (values.typeCode() != NT_LIST) {
+            return False;
+        }
+        bool rv = False;
+        foreach auto value in (values) {
+            if (!exists value || value === NULL) {
+                continue;
+            }
+            int code = value.typeCode();
+            if (type == "string" ? code != NT_STRING : type == "boolean" ? code != NT_BOOLEAN
+                : !inlist(code, (NT_INT, NT_FLOAT, NT_NUMBER))) {
+                return False;
+            }
+            rv = True;
+        }
+        return rv;
     }
 
     #! Finds what the checks need to know about the parts of the schema, when they have been read
@@ -1850,6 +2431,19 @@ public class SchemaObject inherits ObjectBase, SchemaBase, RestSchemaValidator::
                 uses_byte = uses_byte || part_byte ? True : (exists uses_byte && exists part_byte ? False : NOTHING);
             }
         }
+    }
+
+    #! Returns the schemas that check the same value as this one, by their place in it
+    hash<string, AbstractSchemaObject> getSameValueSchemas() {
+        # most schemas are not composed of others
+        if (!allOf && !oneOf && !anyOf) {
+            return {};
+        }
+        hash<string, AbstractSchemaObject> rv = {};
+        map rv{"allOf/" + $#} = $1, allOf, exists $1;
+        map rv{"oneOf/" + $#} = $1, oneOf, exists $1;
+        map rv{"anyOf/" + $#} = $1, anyOf, exists $1;
+        return rv;
     }
 
     #! Runs check() for a value that is not a part of another value and returns the normalized value
@@ -1885,7 +2479,7 @@ public class SchemaObject inherits ObjectBase, SchemaBase, RestSchemaValidator::
         @return @ref True if the object is refused; @ref False means only that it has to be checked
     */
     private:internal bool excludesObject(hash<auto> value) {
-        if (type != "object") {
+        if (type != "object" && type != "any") {
             return False;
         }
         foreach string key in (keys required) {
@@ -1946,6 +2540,7 @@ public class SchemaObject inherits ObjectBase, SchemaBase, RestSchemaValidator::
         @since AsyncApi 1.10
     */
     auto getNotValue(bool serialize, auto value, hash<auto> before) {
+        *SchemaVisit visit = exists on_circle ? enterNotValue() : NOTHING;
         *ValueCheckAccess budget;
         int start = 0;
         if (allOf || oneOf || anyOf || value.typeCode() == NT_LIST || value.typeCode() == NT_HASH) {
@@ -1963,55 +2558,146 @@ public class SchemaObject inherits ObjectBase, SchemaBase, RestSchemaValidator::
 
     #! Apply all members of allOf, then the selected alternatives
     private:internal auto getMemberValue(bool serialize, auto value, hash<auto> before) {
+        # Only a direct check of a received value comes here: a message is always checked as for a value to send.
         # A received value retains its wire representation for "not". Only the format of a date
         # can come from the members. Probing a received value here would recursively recheck its own "not".
         if (!serialize) {
-            list<auto> members = (allOf ?? ()) + (oneOf ?? ()) + (anyOf ?? ());
+            list<auto> members = (allOf ?? ()) + getTaken("oneOf", before.choices) + getTaken("anyOf", before.choices);
             return foldl $2.getNotValue(False, $1, before), (value,) + members;
         }
         foreach SchemaObject member in (allOf) {
             value = member.getNotValue(serialize, value, before);
         }
-        value = getAlternativeValue(serialize, oneOf, value, before);
-        return getAlternativeValue(serialize, anyOf, value, before);
+        value = getAlternativeValue(serialize, "oneOf", value, before);
+        return getAlternativeValue(serialize, "anyOf", value, before);
+    }
+
+    #! Returns the alternatives of a composition, or the one that is taken; see NotSchemaValue::getChoice()
+    private:internal list<SchemaObject> getTaken(string keyword, *hash<auto> choices) {
+        *list<SchemaObject> schemas = keyword == "oneOf" ? oneOf : anyOf;
+        *int taken = schemas && choices ? choices{NotSchemaValue::getChoiceKey(self, keyword)} : NOTHING;
+        return exists taken ? (schemas[taken],) : schemas ?? ();
     }
 
     #! Returns the value that the alternatives of a composition send: if it differs, that of the first one that accepts it
-    private:internal auto getAlternativeValue(bool serialize, *list<SchemaObject> schemas, auto value,
-            hash<auto> before) {
+    private:internal auto getAlternativeValue(bool serialize, string keyword, auto value, hash<auto> before) {
+        *list<SchemaObject> schemas = keyword == "oneOf" ? oneOf : anyOf;
+        if (!schemas) {
+            return value;
+        }
+        # the alternative that is asked for the value that is sent if it is taken
+        if (before.choices
+            && exists (*int taken = before.choices{NotSchemaValue::getChoiceKey(self, keyword)})) {
+            return schemas[taken].getNotValue(serialize, value, before);
+        }
         list<auto!> found = ();
         # A scalar already wrapped by this array cannot enter that alternative again, including in the
         # validation that selects a wire representation when the alternatives differ.
         *list<SchemaObject> matching = select schemas, !(value.typeCode() == NT_HASH
             && $1.excludesObject(before.value ?? value)) && !(value.typeCode() != NT_LIST && $1.type == "array"
-            && (before.lists{get_object_unique_hash($1)} || Priv::wrapping_arrays{get_object_unique_hash($1)}));
-        bool same = True;
-        foreach SchemaObject schema in (matching) {
-            push found, schema.getNotValue(serialize, value, before);
-            same = same && (found[0] === found[$#] || NotSchemaCheck::isSameValue(found[0], found[$#]));
-        }
-        foreach SchemaObject schema in (same ? () : matching) {
-            on_exit NotSchemaValue::give(schema);
-            try {
-                auto candidate = value;
-                NotSchemaValue::give(schema, new NotSchemaValue(schema, serialize, before.request, before.value,
-                    {"value": found[$#]}));
-                schema.check(serialize, before.request, "", "", "", \candidate);
-                return found[$#];
-            } catch (hash<ExceptionInfo> ex) {
-                # this alternative does not accept the value, unless its check failed or was ended
-                if (cast<ValueCheckAccess>((Priv::check_access ?? Priv::get_check_access()).getCurrent()).isUsedUp()
-                    || AbstractDataProviderType::isAlternativeCheckFailure(ex.err)) {
-                    rethrow;
+            && (before.lists{get_object_unique_hash($1)} || SchemaVisit::isWrapping($1)));
+        # as in the check, an alternative that accepts the value as it is comes first
+        NotSchemaHandOver place = Priv::not_hand_over ?? Priv::get_not_hand_over();
+        if (place.single == NotSchemaHandOver::Lists) {
+            on_exit place.single = NotSchemaHandOver::Lists;
+            place.single = NotSchemaHandOver::AsItIs;
+            auto sent_null;
+            bool found_null = False;
+            foreach SchemaObject schema in (matching) {
+                try {
+                    auto sent = schema.getNotValue(serialize, value, before);
+                    bool array_null = False;
+                    if (!isAccepting(schema, serialize, value, sent, before, \array_null)) {
+                        continue;
+                    }
+                    if (!array_null || keyword != "oneOf") {
+                        return sent;
+                    }
+                    if (!found_null) {
+                        sent_null = sent;
+                        found_null = True;
+                    }
+                } catch (hash<ExceptionInfo> ex) {
+                    if (!NotSchemaCheck::isNoAlternative(ex)) {
+                        rethrow;
+                    }
                 }
             }
+            if (found_null) {
+                return sent_null;
+            }
+        }
+        bool same = True;
+        list<SchemaObject> accepting = ();
+        foreach SchemaObject schema in (matching) {
+            try {
+                push found, schema.getNotValue(serialize, value, before);
+            } catch (hash<ExceptionInfo> ex) {
+                if (!NotSchemaCheck::isNoAlternative(ex)) {
+                    rethrow;
+                }
+                # this alternative has a composition of its own that does not accept the value
+                continue;
+            }
+            push accepting, schema;
+            same = same && (found[0] === found.last() || NotSchemaCheck::isSameValue(found[0], found.last()));
+        }
+        # as in the check, a "oneOf" takes an alternative that accepts null for an array only if there is no other one
+        *int null_index;
+        foreach SchemaObject schema in (same ? () : accepting) {
+            bool array_null = False;
+            if (isAccepting(schema, serialize, value, found[$#], before, \array_null)) {
+                if (!array_null || keyword != "oneOf") {
+                    return found[$#];
+                }
+                null_index = null_index ?? $#;
+            }
+        }
+        if (exists null_index) {
+            return found[null_index];
+        }
+        if (matching && !(same && found)) {
+            NotSchemaCheck::refuseNoAlternative(name);
         }
         return found ? found[0] : value;
     }
 
+    #! Returns if an alternative accepts a value
+    /** @param schema the alternative
+        @param serialize if the value is sent
+        @param value the value
+        @param sent the value as the alternative sends it
+        @param before see getNotValue()
+        @param array_null set to @ref True if the alternative accepted the value with \c null for an array
+    */
+    private:internal bool isAccepting(SchemaObject schema, bool serialize, auto value, auto sent, hash<auto> before,
+            reference<bool> array_null) {
+        *int null_before = Priv::null_for_array;
+        on_exit {
+            NotSchemaValue::give(schema);
+            Priv::null_for_array = null_before;
+        }
+        Priv::null_for_array = 0;
+        try {
+            auto candidate = value;
+            NotSchemaValue::give(schema, new NotSchemaValue(schema, serialize, before.request, before.value,
+                {"value": sent}));
+            schema.check(serialize, before.request, "", "", "", \candidate);
+            array_null = Priv::null_for_array.val();
+            return True;
+        } catch (hash<ExceptionInfo> ex) {
+            # this alternative does not accept the value, unless its check failed or was ended
+            if (cast<ValueCheckAccess>((Priv::check_access ?? Priv::get_check_access()).getCurrent()).isUsedUp()
+                || AbstractDataProviderType::isAlternativeCheckFailure(ex.err) || SchemaCircle::isRefusal(ex)) {
+                rethrow;
+            }
+            return False;
+        }
+    }
+
     #! Returns a value as this schema sends it without its composition
     private:internal auto getOwnNotValue(bool serialize, auto value, hash<auto> before) {
-        if (type == "array") {
+        if (type == "array" || (type == "any" && items && value.typeCode() == NT_LIST)) {
             if (!exists value) {
                 return value;
             }
@@ -2019,6 +2705,9 @@ public class SchemaObject inherits ObjectBase, SchemaBase, RestSchemaValidator::
             # the second time, the value stays as it is
             *hash<auto> lists;
             if (value.typeCode() != NT_LIST) {
+                if (NotSchemaHandOver::refusesSingleValue(Priv::not_hand_over ?? Priv::get_not_hand_over())) {
+                    return value;
+                }
                 string key = get_object_unique_hash(self);
                 if (before.lists{key}) {
                     return value;
@@ -2026,33 +2715,41 @@ public class SchemaObject inherits ObjectBase, SchemaBase, RestSchemaValidator::
                 lists = before.lists;
                 lists{key} = True;
             }
+            *SchemaVisit part = lists ? SchemaVisit::enterSingleElement() : SchemaVisit::enterPart();
             list<auto!> parts = ();
             foreach auto element in (value.typeCode() == NT_LIST ? value : (value,)) {
                 push parts, items ? cast<SchemaObject>(items).getNotValue(serialize, element, before
-                    + {"value": NotSchemaCheck::getPartBefore(before.value, $#), "lists": lists}) : element;
+                    + {"value": NotSchemaCheck::getPartBefore(before.value, $#),
+                        "lists": lists, "choices": NOTHING}) : element;
             }
             return parts;
         }
-        if (type == "object" && value.typeCode() == NT_HASH) {
+        if ((type == "object" || type == "any") && value.typeCode() == NT_HASH) {
+            *SchemaVisit part = SchemaVisit::enterPart();
             hash<auto!> rv = {};
             foreach hash<auto> i in (value.pairIterator()) {
                 *SchemaObject prop = properties{i.key}
                     ?? (additionalProperties.typeCode() == NT_OBJECT ? additionalProperties : NOTHING);
                 rv{i.key} = prop ? prop.getNotValue(serialize, i.value, before
-                    + {"value": NotSchemaCheck::getPartBefore(before.value, i.key), "lists": NOTHING}) : i.value;
+                    + {"value": NotSchemaCheck::getPartBefore(before.value, i.key),
+                        "lists": NOTHING, "choices": NOTHING}) : i.value;
             }
             return rv;
         }
-        return serialize && value.typeCode() != NT_LIST && value.typeCode() != NT_HASH
-            ? NotSchemaCheck::getSentValue(type, format == "byte"
-                && NotSchemaCheck::isEncoded(value, before.value) ? NOTHING : format, value,
-                serializeDateTimeStrings()) : NotSchemaCheck::getReceivedValue(format, value);
+        if (!serialize || value.typeCode() == NT_LIST || value.typeCode() == NT_HASH) {
+            return NotSchemaCheck::getReceivedValue(format, value);
+        }
+        # the text in a received message is base64 text already, as is a text that another schema has converted
+        bool encoded = format == "byte" && ((value.typeCode() == NT_STRING && NotSchemaCheck::isReceivedText())
+            || NotSchemaCheck::isEncoded(value, before.value));
+        return NotSchemaCheck::getSentValue(type, encoded ? NOTHING : format, value, serializeDateTimeStrings());
     }
 
     #! Validates a value against this schema
     /** @throw SCHEMA-VALIDATION-ERROR the value does not match the schema
         @throw SCHEMA-CHECK-LIMIT-ERROR the check was ended, as it needs too many checks in the alternatives of
         compositions; see @ref asyncapi_check_limit
+        @throw INVALID-REFERENCE the schema refers back to itself for the same value; see @ref asyncapi_circles
     */
     check(bool serialize, bool request, string channel, string operation, string pname, reference<auto> value) {
         *NotSchemaValue not_value = (Priv::not_hand_over ?? Priv::get_not_hand_over()).given
@@ -2063,6 +2760,14 @@ public class SchemaObject inherits ObjectBase, SchemaBase, RestSchemaValidator::
                 || value.typeCode() == NT_LIST)) {
             value = getCheckedOutermostValue(serialize, request, channel, operation, pname, value);
             return;
+        }
+
+        # only a "oneOf" wants to know if the schema itself accepts a value that the check accepts; the other keywords of
+        # a nullable schema are not asked for null, which they can refuse
+        if (exists Priv::null_for_array && (!checks_all || (has_limits && isUnsureValue(value))
+            || (nullable && (!exists value || value === NULL)
+                && (exists constValue || enum_without_null || allOf || oneOf || anyOf || notSchema)))) {
+            Priv::null_for_array = max(Priv::null_for_array, Priv::NullPossible);
         }
 
         # Handle nullable
@@ -2077,16 +2782,222 @@ public class SchemaObject inherits ObjectBase, SchemaBase, RestSchemaValidator::
         }
 
         # most values have only the check of their type
-        if (!not_value && !allOf && !oneOf && !anyOf && !notSchema && type != "object" && type != "array") {
+        if (!not_value && !allOf && !oneOf && !anyOf && !notSchema && type != "object" && type != "array"
+            && type != "any") {
             SchemaBase::check(serialize, request, type, format, items, channel, operation, pname, \value);
             return;
         }
         checkParts(serialize, request, channel, operation, pname, not_value, \value);
     }
 
+    #! Checks a value with a composition that no other composition checks
+    /** The value is checked as it is first.  If that refuses it, and an array schema met a single value, the check is
+        made again with single values as lists where no alternative accepts them as they are.  The value with these
+        lists is then checked as it is, so that each schema, also each \c "not", decides about the value that is sent
+    */
+    private:internal checkComposition(NotSchemaHandOver place, bool serialize, bool request, string channel,
+            string operation, string pname, reference<auto> value) {
+        auto given = value;
+        on_exit place.single = NotSchemaHandOver::Anywhere;
+        place.single = NotSchemaHandOver::AsItIs;
+        place.list_wanted = False;
+        try {
+            checkParts(serialize, request, channel, operation, pname, NOTHING, \value);
+            return;
+        } catch (hash<ExceptionInfo> ex) {
+            if (!place.list_wanted || AbstractDataProviderType::isAlternativeCheckFailure(ex.err)
+                || cast<ValueCheckAccess>((Priv::check_access ?? Priv::get_check_access()).getCurrent()).isUsedUp()) {
+                rethrow;
+            }
+        }
+        place.single = NotSchemaHandOver::Lists;
+        value = given;
+        checkParts(serialize, request, channel, operation, pname, NOTHING, \value);
+        value = NotSchemaHandOver::getWithLists(given, value);
+        place.single = NotSchemaHandOver::AsItIs;
+        checkParts(serialize, request, channel, operation, pname, NOTHING, \value);
+    }
+
+    #! Asks the \c "not" of the schema for a received value that has all its lists
+    private:internal checkReceivedNot(NotSchemaHandOver place, bool request, string pname, auto value) {
+        bool list_wanted = place.list_wanted;
+        on_exit {
+            place.single = NotSchemaHandOver::Lists;
+            place.list_wanted = list_wanted;
+        }
+        place.single = NotSchemaHandOver::AsItIs;
+        if (getNotResult(request, getNotValue(False, value, {"value": value, "request": request}))
+            == NotSchemaCheck::Yes) {
+            throw "SCHEMA-VALIDATION-ERROR", sprintf("Parameter %y must not match the 'not' schema%s", pname,
+                NotSchemaCheck::getUnknownText(not_source, False, True));
+        }
+    }
+
+    #! Checks a value with the alternatives of the schema
+    /** These checks are not in checkParts(), which is called for each value: the cost of a call grows with the size of
+        the function, also for the code that is not used
+
+        @param budget the count of the checks, with the \a mode and \a start of the caller
+    */
+    private:internal checkAlternatives(NotSchemaHandOver place, *NotSchemaValue not_value, *ValueCheckAccess budget,
+            int mode, int start, bool serialize, bool request, string channel, string operation, string pname,
+            reference<auto> value) {
+        # Handle oneOf - must match exactly one schema
+        if (oneOf) {
+            # nothing that a derived class did not take is left
+            on_exit if (not_value) {
+                NotSchemaValue::give(self);
+            }
+            int matches = 0;
+            # the matches without null for an array: if there is more than one match, and exactly one of these, it is
+            # taken; this decides only values that are refused otherwise, as more than one alternative accepts them; one
+            # that the check refuses, but not its schema, is not counted
+            int exact = 0;
+            # set if it is not certain that a match needs null for an array: then each match counts
+            bool possible = False;
+            auto accepted;
+            int accepted_null = 0;
+            *int null_before = Priv::null_for_array;
+            # also if the check fails, nothing is noted without a "oneOf" around this schema
+            *int null_after = null_before;
+            on_exit Priv::null_for_array = null_after;
+            NotSchemaAlternatives alternatives(not_value, place);
+            do {
+                foreach SchemaObject schema in (oneOf) {
+                    if (mode == ValueCheckAccess::Counted) {
+                        budget.useAlternative(mode, start, value);
+                    }
+                    if (value.typeCode() == NT_HASH && schema.excludesObject(value)) {
+                        continue;
+                    }
+                    try {
+                        auto testVal = value;
+                        NotSchemaValue::give(schema, alternatives.getNotValue(self, "oneOf", $#, value));
+                        Priv::null_for_array = 0;
+                        schema.check(serialize, request, channel, operation, pname, \testVal);
+                        if (alternatives.isClear()) {
+                            int array_null = Priv::null_for_array ?? 0;
+                            if (!matches || !array_null) {
+                                accepted = testVal;
+                                accepted_null = array_null;
+                            }
+                            if (!array_null) {
+                                ++exact;
+                            }
+                            possible = possible || array_null == Priv::NullPossible;
+                            ++matches;
+                        }
+                    } catch (hash<ExceptionInfo> ex) {
+                        if (budget.isUsedUp() || AbstractDataProviderType::isAlternativeCheckFailure(ex.err)) {
+                            # it is not known if this schema accepts the value
+                            rethrow;
+                        }
+                        alternatives.addError(ex);
+                        # the value does not match this schema
+                    }
+                }
+            } while (alternatives.tryLists(matches > 0));
+            if (matches > 1 && exact == 1 && Priv::is_deep(value)) {
+                # it is not known if an alternative refused the value
+                possible = True;
+            }
+            if (exists null_before) {
+                null_after = max(accepted_null, null_before);
+            }
+            # an alternative that is not decided can be the only one without null for an array
+            if (!alternatives.isUndecided(pname, (possible ? matches : exact) < 2)) {
+                if (matches == 0) {
+                    throw "SCHEMA-VALIDATION-ERROR", sprintf("Parameter %y does not match any oneOf schemas", pname);
+                }
+                if (matches > 1 && (possible || exact != 1)) {
+                    throw "SCHEMA-VALIDATION-ERROR", sprintf("Parameter %y matches multiple oneOf schemas", pname);
+                }
+            }
+            if (matches) {
+                value = accepted;
+            }
+        }
+
+        # Handle anyOf - must match at least one schema
+        if (anyOf) {
+            # nothing that a derived class did not take is left
+            on_exit if (not_value) {
+                NotSchemaValue::give(self);
+            }
+            bool matched = False;
+            int accepted_null = 0;
+            # set if an alternative before the one that is taken is not decided
+            bool open = False;
+            *int null_before = Priv::null_for_array;
+            NotSchemaAlternatives alternatives(not_value, place);
+            do {
+                foreach SchemaObject schema in (anyOf) {
+                    if (mode == ValueCheckAccess::Counted) {
+                        budget.useAlternative(mode, start, value);
+                    }
+                    if (value.typeCode() == NT_HASH && schema.excludesObject(value)) {
+                        continue;
+                    }
+                    try {
+                        auto testVal = value;
+                        NotSchemaValue::give(schema, alternatives.getNotValue(self, "anyOf", $#, value));
+                        if (exists null_before) {
+                            Priv::null_for_array = 0;
+                        }
+                        schema.check(serialize, request, channel, operation, pname, \testVal);
+                        if (alternatives.isClear()) {
+                            accepted_null = Priv::null_for_array ?? 0;
+                            # another alternative could accept the value without null for an array
+                            if (accepted_null && (open || !refuseNull(anyOf, $# + 1, value))) {
+                                accepted_null = Priv::NullPossible;
+                            }
+                            value = testVal;
+                            matched = True;
+                            break;
+                        }
+                        open = True;
+                    } catch (hash<ExceptionInfo> ex) {
+                        if (budget.isUsedUp() || AbstractDataProviderType::isAlternativeCheckFailure(ex.err)) {
+                            # it is not known if this schema accepts the value
+                            rethrow;
+                        }
+                        open = open || NotSchemaCheck::getUndecided(ex).val();
+                        alternatives.addError(ex);
+                        # the value does not match this schema
+                    }
+                }
+            } while (alternatives.tryLists(matched));
+            if (exists null_before) {
+                Priv::null_for_array = max(accepted_null, null_before);
+            }
+            if (!alternatives.isUndecided(pname, !matched) && !matched) {
+                throw "SCHEMA-VALIDATION-ERROR", sprintf("Parameter %y does not match any anyOf schemas", pname);
+            }
+        }
+    }
+
     #! Checks a value with the composition and the \c "not" of the schema, and then its type
+    /** @param without_not if the caller asks the \c "not" after this
+    */
     private:internal checkParts(bool serialize, bool request, string channel, string operation, string pname,
-            *NotSchemaValue not_value, reference<auto> value) {
+            *NotSchemaValue not_value, reference<auto> value, bool without_not = False) {
+        NotSchemaHandOver place = Priv::not_hand_over ?? Priv::get_not_hand_over();
+        if (place.single == NotSchemaHandOver::Anywhere && !not_value && (allOf || oneOf || anyOf || notSchema)) {
+            checkComposition(place, serialize, request, channel, operation, pname, \value);
+            return;
+        }
+
+        # which lists a received value has is known only when the alternatives are decided: the "not" is asked then
+        if (notSchema && !serialize && !without_not && place.single == NotSchemaHandOver::Lists) {
+            auto given = value;
+            checkParts(serialize, request, channel, operation, pname, not_value, \value, True);
+            checkReceivedNot(place, request, pname, NotSchemaHandOver::getWithLists(given, value));
+            return;
+        }
+
+        # only a schema with a composition can lead back to itself for the same value
+        *SchemaVisit visit = exists on_circle ? enterCheck("") : NOTHING;
+
         *ValueCheckAccess budget;
         int mode = ValueCheckAccess::NotCounted;
         int start = 0;
@@ -2110,7 +3021,7 @@ public class SchemaObject inherits ObjectBase, SchemaBase, RestSchemaValidator::
         }
 
         # Handle not - must NOT match the schema
-        if (notSchema && getNotResult(request, not_value ? not_value.getReceived(self)
+        if (notSchema && !without_not && getNotResult(request, not_value ? not_value.getReceived(self)
                 : getNotValue(serialize, value, {"value": value, "request": request})) == NotSchemaCheck::Yes) {
             throw "SCHEMA-VALIDATION-ERROR", sprintf("Parameter %y must not match the 'not' schema%s", pname,
                 NotSchemaCheck::getUnknownText(not_source, False, True));
@@ -2131,93 +3042,13 @@ public class SchemaObject inherits ObjectBase, SchemaBase, RestSchemaValidator::
             }
         }
 
-        # Handle oneOf - must match exactly one schema
-        if (oneOf) {
-            # nothing that a derived class did not take is left
-            on_exit if (not_value) {
-                NotSchemaValue::give(self);
-            }
-            int matches = 0;
-            auto accepted;
-            NotSchemaAlternatives alternatives(not_value);
-            foreach SchemaObject schema in (oneOf) {
-                if (mode == ValueCheckAccess::Counted) {
-                    budget.useAlternative(mode, start, value);
-                }
-                if (value.typeCode() == NT_HASH && schema.excludesObject(value)) {
-                    continue;
-                }
-                try {
-                    auto testVal = value;
-                    NotSchemaValue::give(schema, not_value);
-                    schema.check(serialize, request, channel, operation, pname, \testVal);
-                    if (alternatives.isClear()) {
-                        accepted = testVal;
-                        ++matches;
-                    }
-                } catch (hash<ExceptionInfo> ex) {
-                    if (budget.isUsedUp() || AbstractDataProviderType::isAlternativeCheckFailure(ex.err)) {
-                        # it is not known if this schema accepts the value
-                        rethrow;
-                    }
-                    alternatives.addError(ex);
-                    # the value does not match this schema
-                }
-            }
-            if (!alternatives.isUndecided(pname, matches < 2) && matches == 0) {
-                throw "SCHEMA-VALIDATION-ERROR", sprintf("Parameter %y does not match any oneOf schemas", pname);
-            }
-            if (matches > 1) {
-                throw "SCHEMA-VALIDATION-ERROR", sprintf("Parameter %y matches multiple oneOf schemas", pname);
-            }
-            if (matches) {
-                value = accepted;
-            }
+        if (oneOf || anyOf) {
+            checkAlternatives(place, not_value, budget, mode, start, serialize, request, channel, operation, pname,
+                \value);
         }
 
-        # Handle anyOf - must match at least one schema
-        if (anyOf) {
-            # nothing that a derived class did not take is left
-            on_exit if (not_value) {
-                NotSchemaValue::give(self);
-            }
-            bool matched = False;
-            NotSchemaAlternatives alternatives(not_value);
-            foreach SchemaObject schema in (anyOf) {
-                if (mode == ValueCheckAccess::Counted) {
-                    budget.useAlternative(mode, start, value);
-                }
-                if (value.typeCode() == NT_HASH && schema.excludesObject(value)) {
-                    continue;
-                }
-                try {
-                    auto testVal = value;
-                    NotSchemaValue::give(schema, not_value);
-                    schema.check(serialize, request, channel, operation, pname, \testVal);
-                    if (alternatives.isClear()) {
-                        value = testVal;
-                        matched = True;
-                        break;
-                    }
-                } catch (hash<ExceptionInfo> ex) {
-                    if (budget.isUsedUp() || AbstractDataProviderType::isAlternativeCheckFailure(ex.err)) {
-                        # it is not known if this schema accepts the value
-                        rethrow;
-                    }
-                    alternatives.addError(ex);
-                    # the value does not match this schema
-                }
-            }
-            if (!alternatives.isUndecided(pname, !matched) && !matched) {
-                throw "SCHEMA-VALIDATION-ERROR", sprintf("Parameter %y does not match any anyOf schemas", pname);
-            }
-        }
-
-        # Handle object type
-        if (type == "object" && value.typeCode() == NT_HASH) {
-            *hash<string, bool> prev_wrap = Priv::wrapping_arrays;
-            delete Priv::wrapping_arrays;
-            on_exit Priv::wrapping_arrays = prev_wrap;
+        # Handle object type; a schema without a type checks the parts of an object and of a list, too
+        if ((type == "object" || type == "any") && value.typeCode() == NT_HASH) {
             # nothing that a derived class did not take is left
             on_exit if (not_value) {
                 NotSchemaValue::give(self);
@@ -2236,56 +3067,40 @@ public class SchemaObject inherits ObjectBase, SchemaBase, RestSchemaValidator::
         *string wire_format = serialize && format == "byte" && not_value
             && NotSchemaCheck::isEncoded(value, not_value.getValueBefore()) ? NOTHING : format;
 
-        # Handle array type: allow single-value-to-list promotion as in RestSchemaValidator, but refuse if this
-        # same array schema wraps again without an intervening real list or hash value
-        if (type == "array") {
-            if (value.typeCode() == NT_LIST) {
-                *hash<string, bool> prev_wrap = Priv::wrapping_arrays;
-                delete Priv::wrapping_arrays;
-                on_exit Priv::wrapping_arrays = prev_wrap;
-                # nothing that a derived class did not take is left
-                on_exit if (not_value) {
-                    NotSchemaValue::give(self);
-                }
-                if (not_value) {
-                    NotSchemaValue::give(self, not_value);
-                }
-                SchemaBase::check(serialize, request, type, wire_format, items, channel, operation, pname, \value);
-                if (outermost) {
-                    outermost.checkDecided(pname);
-                }
-                return;
-            }
-            if (exists value) {
-                string self_key = get_object_unique_hash(self);
-                if (Priv::wrapping_arrays{self_key}) {
-                    throw "SCHEMA-VALIDATION-ERROR", sprintf("Parameter %y has invalid type %y (should be \"array\")",
-                        pname, value.type());
-                }
-                *hash<string, bool> prev_wrap = Priv::wrapping_arrays;
-                Priv::wrapping_arrays{self_key} = True;
-                on_exit Priv::wrapping_arrays = prev_wrap;
-                # nothing that a derived class did not take is left
-                on_exit if (not_value) {
-                    NotSchemaValue::give(self);
-                }
-                if (not_value) {
-                    NotSchemaValue::give(self, not_value);
-                }
-                SchemaBase::check(serialize, request, type, wire_format, items, channel, operation, pname, \value);
-                if (outermost) {
-                    outermost.checkDecided(pname);
-                }
-                return;
-            }
+        # Delegate to base class for type checking; nothing that a derived class did not take is left
+        string value_type = type == "any" && items && value.typeCode() == NT_LIST ? "array" : type;
+        on_exit if (not_value) {
+            NotSchemaValue::give(self);
         }
-
-        # Delegate to base class for type checking
-        SchemaBase::check(serialize, request, type, wire_format, items, channel, operation, pname, \value);
+        if (not_value) {
+            NotSchemaValue::give(self, value_type == "array" && exists value ? not_value : NOTHING);
+        }
+        bool array_null = value_type == "array" && !exists value;
+        SchemaBase::check(serialize, request, value_type, wire_format, items, channel, operation, pname, \value);
+        if (array_null && exists Priv::null_for_array) {
+            Priv::null_for_array = Priv::NullCertain;
+        }
         # all schemas have to accept the value before a "not" that is not decided is reported
         if (outermost) {
             outermost.checkDecided(pname);
         }
+    }
+
+    #! Returns if the alternatives from the given one on certainly refuse a value
+    /** @param schemas the alternatives
+        @param first the index of the first alternative to look at
+        @param value the value; only \c null is decided without a check
+
+        @return @ref True if there are no such alternatives, or if the value is \c null and each of them has a type that
+        \c null does not have
+    */
+    private:internal static bool refuseNull(list<SchemaObject> schemas, int first, auto value) {
+        for (int i = first; i < schemas.size(); ++i) {
+            if (exists value || schemas[i].nullable || schemas[i].type == "any" || schemas[i].type == "null") {
+                return False;
+            }
+        }
+        return True;
     }
 
     #! Validates an object value
@@ -2301,6 +3116,8 @@ public class SchemaObject inherits ObjectBase, SchemaBase, RestSchemaValidator::
             }
         }
 
+        # nothing has been met yet for the properties
+        *SchemaVisit part = SchemaVisit::enterPart();
         # the properties are checked in an "auto!" local: a caller's literal may be narrowed (e.g.
         # hash<string, date> for {"when": now()}), and serializing a property to another type would throw
         hash<auto!> obj = value;
@@ -2453,6 +3270,9 @@ public class AsyncApi3Schema inherits ObjectBase, Logger::LoggerWrapper, Qore::S
         #! the raw parsed definitions; used for resolving out-of-order references
         *hash<auto> source_definition_hash;
 
+        #! The source of the document while the references to messages are read
+        *hash<auto> source_document;
+
         #! Document perspective from top-level x-qore-perspective, if declared
         *enum<AsyncApiPerspective> perspective;
 
@@ -2568,8 +3388,9 @@ public class AsyncApi3Schema inherits ObjectBase, Logger::LoggerWrapper, Qore::S
                     delete components.schemas;
                 }
                 foreach hash<auto> item in (comp.schemas.pairIterator()) {
-                    if (item.value.typeCode() == NT_HASH) {
-                        components.schemas{item.key} = loadComponentSchema(item.key, item.value, ctx);
+                    *hash<auto> def = getSchemaDefinition(item.key);
+                    if (exists def) {
+                        components.schemas{item.key} = loadComponentSchema(item.key, def, ctx);
                     }
                 }
                 foreach code<nothing()> fin in (ctx.finalizers) {
@@ -2580,9 +3401,8 @@ public class AsyncApi3Schema inherits ObjectBase, Logger::LoggerWrapper, Qore::S
             # Parse messages
             if (comp.hasKey("messages") && comp.messages.typeCode() == NT_HASH) {
                 foreach hash<auto> item in (comp.messages.pairIterator()) {
-                    if (item.value.typeCode() == NT_HASH) {
-                        components.messages{item.key} = new MessageObject(item.value, self);
-                        message_cache{item.key} = components.messages{item.key};
+                    if (item.value.typeCode() == NT_HASH && !item.value."$ref") {
+                        message_cache{item.key} = new MessageObject(item.value, self);
                     }
                 }
             }
@@ -2611,6 +3431,25 @@ public class AsyncApi3Schema inherits ObjectBase, Logger::LoggerWrapper, Qore::S
             }
         }
 
+        # the messages that are references to others, which can be in any place of the document
+        {
+            source_document = oh;
+            on_exit delete source_document;
+            if (oh.components.typeCode() == NT_HASH && oh.components.messages.typeCode() == NT_HASH) {
+                foreach hash<auto> item in (oh.components.messages.pairIterator()) {
+                    if (item.value.typeCode() == NT_HASH) {
+                        components.messages{item.key} = item.value."$ref"
+                            ? getReferencedMessage(item.value."$ref")
+                            : message_cache{item.key};
+                    }
+                }
+                message_cache = components.messages;
+            }
+            foreach hash<auto> item in (channels.pairIterator()) {
+                item.value.readMessageReferences(oh.channels{item.key});
+            }
+        }
+
         # Parse operations
         if (oh.hasKey("operations") && oh.operations.typeCode() == NT_HASH) {
             foreach hash<auto> item in (oh.operations.pairIterator()) {
@@ -2620,6 +3459,7 @@ public class AsyncApi3Schema inherits ObjectBase, Logger::LoggerWrapper, Qore::S
             }
         }
 
+        SchemaCircle::mark(components.schemas);
         # the sources of the schemas are not needed any more
         finishNotSchemas(oh);
     }
@@ -2641,12 +3481,12 @@ public class AsyncApi3Schema inherits ObjectBase, Logger::LoggerWrapper, Qore::S
 
     #! Returns a list of all channel names
     list<string> getChannelNames() {
-        return keys channels;
+        return (keys channels) ?? ();
     }
 
     #! Returns a list of all operation IDs
     list<string> getOperationIds() {
-        return keys operations;
+        return (keys operations) ?? ();
     }
 
     #! Returns a hash of channel -> operation list
@@ -2663,9 +3503,30 @@ public class AsyncApi3Schema inherits ObjectBase, Logger::LoggerWrapper, Qore::S
     }
 
     #! Loads a component schema once, rolling back any schemas cached during a failed load
+    /** A schema that is only a reference to another one is the object of that schema
+
+        @throw INVALID-REFERENCE the schema refers to one that does not exist, or back to itself
+    */
     private SchemaObject loadComponentSchema(string schemaName, hash<auto> def, Priv::SchemaLoadContext ctx) {
         if (schema_cache{schemaName}) {
             return schema_cache{schemaName};
+        }
+        # the schema is also used in other places than the "not" that can have led to it
+        *bool prev_in_not = Priv::schema_in_not;
+        Priv::schema_in_not = False;
+        on_exit {
+            Priv::schema_in_not = prev_in_not;
+        }
+        if (def."$ref") {
+            list<string> names = getAliasNames(schemaName, def);
+            string target = pop names;
+            SchemaObject rv = loadComponentSchema(target, getSchemaDefinition(target), ctx);
+            # every schema on the way at once: a long chain is followed only once
+            foreach string name in (names) {
+                schema_cache{name} = rv;
+                push ctx.cached_names, name;
+            }
+            return rv;
         }
         int cache_mark = ctx.cached_names.size();
         int fin_mark = ctx.finalizers.size();
@@ -2684,6 +3545,62 @@ public class AsyncApi3Schema inherits ObjectBase, Logger::LoggerWrapper, Qore::S
             }
         }
         return new SchemaObject(schemaName, def, self);
+    }
+
+    #! Returns the names of the schemas on the way from a schema that is only a reference to the first that is not
+    /** @param schemaName the name of the schema
+        @param def the source of the schema, which has a reference
+
+        @return the names, with that of the given schema first; only the last one has no reference, or it has been
+        loaded already
+
+        @throw INVALID-REFERENCE there is no such schema, or the way leads back to a schema on it
+    */
+    private:internal list<string> getAliasNames(string schemaName, hash<auto> def) {
+        hash<string, bool> seen = {schemaName: True};
+        while (def."$ref" && !schema_cache{schemaName}) {
+            string ref = def."$ref";
+            *string next = AsyncApi3Schema::getSchemaName(ref);
+            *hash<auto> next_def = exists next ? getSchemaDefinition(next) : NOTHING;
+            if (!exists next_def) {
+                throw "INVALID-REFERENCE", sprintf("cannot resolve the reference %y of the schema %y", ref,
+                    schemaName);
+            }
+            if (seen{next}) {
+                throw "INVALID-REFERENCE", sprintf("the schema %y cannot be used, as its reference %y leads back to "
+                    "a schema on the way: %s", schemaName, ref, (keys seen + next).join(" -> "));
+            }
+            seen{next} = True;
+            schemaName = next;
+            def = next_def;
+        }
+        return keys seen;
+    }
+
+    #! Returns the source of a named schema as a hash while the document is read, or no value if there is none
+    /** The schema \c true is the empty schema, which accepts every value, and \c false refuses every value
+    */
+    private:internal *hash<auto> getSchemaDefinition(string schemaName) {
+        return AsyncApi3Schema::getSchemaSource(source_definition_hash{schemaName});
+    }
+
+    #! Returns the source of a schema as a hash, or no value if it is not a schema
+    /** The schema \c true is the empty schema, which accepts every value, and \c false refuses every value
+
+        @since AsyncApi 1.14
+    */
+    static *hash<auto> getSchemaSource(auto source) {
+        switch (source.typeCode()) {
+            case NT_HASH: return source;
+            case NT_BOOLEAN: return source ? {} : {"not": {}};
+        }
+        return NOTHING;
+    }
+
+    #! Returns the name of the schema in the components that a reference names, or no value for another place
+    private:internal static *string getSchemaName(string ref) {
+        *string rv = (ref =~ x/^#\/components\/schemas\/(.+)$/)[0];
+        return exists rv ? AsyncApi3Schema::unescapeReference(rv) : NOTHING;
     }
 
     #! Loads a component schema in a fresh load context when none is active for this schema
@@ -2743,28 +3660,111 @@ public class AsyncApi3Schema inherits ObjectBase, Logger::LoggerWrapper, Qore::S
         @return the source of the schema, or no value if it is not one of the schemas of the document
     */
     private:internal auto getSourceSchema(string ref) {
-        *string schema_name = (ref =~ x/^#\/components\/schemas\/(.+)$/)[0];
-        return schema_name ? source_definition_hash{schema_name} : NOTHING;
+        *string schema_name = AsyncApi3Schema::getSchemaName(ref);
+        return exists schema_name ? source_definition_hash{schema_name} : NOTHING;
+    }
+
+    #! Returns the schema for a reference that a schema or a message of the document has
+    /** @param ref the reference, such as \c "#/components/schemas/day"
+
+        @return the schema; no value only in a \c not for a reference to another place than the schemas in the
+        components
+
+        @throw INVALID-REFERENCE there is no such schema, or it is a reference that leads back to itself
+
+        @since AsyncApi 1.14
+    */
+    *SchemaObject getReferencedSchema(string ref) {
+        *SchemaObject rv = resolveSchemaRef(ref);
+        if (rv) {
+            return rv;
+        }
+        *string schemaName = AsyncApi3Schema::getSchemaName(ref);
+        if (!exists schemaName && Priv::schema_in_not) {
+            return NOTHING;
+        }
+        throw "INVALID-REFERENCE", sprintf("cannot resolve the schema reference %y%s", ref, exists schemaName
+            ? "; there is no schema with this name in the components"
+            : "; expecting a reference such as \"#/components/schemas/name\"");
     }
 
     #! Resolves a schema reference
+    /** @param ref the reference to a schema in the components
+
+        @return the schema, or no value if there is none
+
+        @throw INVALID-REFERENCE the schema is itself a reference to one that does not exist, or that leads back to
+        itself
+    */
     *SchemaObject resolveSchemaRef(string ref) {
-        # Handle local references like "#/components/schemas/MySchema"
-        if (ref =~ /^#\/components\/schemas\/(.+)$/) {
-            string schemaName = (ref =~ x/^#\/components\/schemas\/(.+)$/)[0];
-            if (schema_cache{schemaName}) {
-                return schema_cache{schemaName};
+        *string schemaName = AsyncApi3Schema::getSchemaName(ref);
+        if (!exists schemaName) {
+            return NOTHING;
+        }
+        if (schema_cache{schemaName}) {
+            return schema_cache{schemaName};
+        }
+        # Check if we have the source definition
+        *hash<auto> def = getSchemaDefinition(schemaName);
+        if (!exists def) {
+            return NOTHING;
+        }
+        *Priv::SchemaLoadContext ctx = Priv::schema_load_ctx;
+        if (ctx && ctx.owner_id == get_object_unique_hash(self)) {
+            return loadComponentSchema(schemaName, def, ctx);
+        }
+        return loadComponentSchemaWithContext(schemaName, def);
+    }
+
+    #! Returns the message for a reference in the document, also over other messages that are only a reference
+    /** @param ref the reference, such as \c "#/components/messages/created"
+
+        @return the message
+
+        @throw INVALID-REFERENCE there is no such message, or the way leads back to a message on it
+
+        @since AsyncApi 1.14
+    */
+    MessageObject getReferencedMessage(string ref) {
+        hash<string, bool> seen = {};
+        string next = ref;
+        while (True) {
+            auto def = getSourceMessage(next);
+            if (def.typeCode() != NT_HASH || !def."$ref") {
+                break;
             }
-            # Check if we have the source definition
-            if (source_definition_hash{schemaName} && source_definition_hash{schemaName}.typeCode() == NT_HASH) {
-                *Priv::SchemaLoadContext ctx = Priv::schema_load_ctx;
-                if (ctx && ctx.owner_id == get_object_unique_hash(self)) {
-                    return loadComponentSchema(schemaName, source_definition_hash{schemaName}, ctx);
-                }
-                return loadComponentSchemaWithContext(schemaName, source_definition_hash{schemaName});
+            seen{next} = True;
+            next = def."$ref";
+            if (seen{next}) {
+                throw "INVALID-REFERENCE", sprintf("the message reference %y cannot be used, as it leads back to a "
+                    "message on the way: %s", ref, (keys seen + next).join(" -> "));
             }
         }
-        return NOTHING;
+        *MessageObject rv = resolveMessageRef(next);
+        if (!rv) {
+            throw "INVALID-REFERENCE", sprintf("cannot resolve the message reference %y; there is no such message in "
+                "the document", next);
+        }
+        return rv;
+    }
+
+    #! Returns the source of a message while the document is read, or no value if there is none
+    private:internal auto getSourceMessage(string ref) {
+        if (*string name = (ref =~ x/^#\/components\/messages\/(.+)$/)[0]) {
+            return source_document.components.messages{AsyncApi3Schema::unescapeReference(name)};
+        }
+        *list<*string> parts = (ref =~ x/^#\/channels\/([^\/]+)\/messages\/(.+)$/);
+        return parts
+            ? source_document.channels{AsyncApi3Schema::unescapeReference(parts[0])}.messages
+                {AsyncApi3Schema::unescapeReference(parts[1])}
+            : NOTHING;
+    }
+
+    #! Returns a part of a reference as it is in the document
+    /** @see RestSchemaValidator::AbstractRestSchemaValidator::decodeReferenceToken()
+    */
+    static string unescapeReference(string part) {
+        return AbstractRestSchemaValidator::decodeReferenceToken(part);
     }
 
     #! Resolves a message reference
@@ -2772,13 +3772,13 @@ public class AsyncApi3Schema inherits ObjectBase, Logger::LoggerWrapper, Qore::S
         # Handle local references like "#/components/messages/MyMessage"
         if (ref =~ /^#\/components\/messages\/(.+)$/) {
             string msgName = (ref =~ x/^#\/components\/messages\/(.+)$/)[0];
-            return message_cache{msgName};
+            return message_cache{AsyncApi3Schema::unescapeReference(msgName)};
         }
         # Handle channel message references like "#/channels/userSignup/messages/userSignedUp"
         if (ref =~ /^#\/channels\/([^\/]+)\/messages\/(.+)$/) {
             list<string> parts = (ref =~ x/^#\/channels\/([^\/]+)\/messages\/(.+)$/);
-            string channelName = parts[0];
-            string msgName = parts[1];
+            string channelName = AsyncApi3Schema::unescapeReference(parts[0]);
+            string msgName = AsyncApi3Schema::unescapeReference(parts[1]);
             if (channels{channelName}) {
                 return channels{channelName}.getMessage(msgName);
             }
@@ -2853,16 +3853,17 @@ public class AsyncApi3Schema inherits ObjectBase, Logger::LoggerWrapper, Qore::S
 
     #! Validates a message against operations matching the given channel and action
     private validateMessageForAction(string channel, string action, reference<auto> msg,
-            reference<hash<auto>> headers, bool raw_text_frame = False) {
+            reference<hash<auto>> headers, bool raw_text_frame = False, bool received = False) {
         *hash<ExceptionInfo> lastEx;
         foreach hash<auto> op in (operations.pairIterator()) {
             if (op.value.channelName == channel && op.value.action == action) {
                 try {
-                    op.value.validateMessage(\msg, \headers, raw_text_frame);
+                    # a WebSocket message has no headers
+                    op.value.validateMessage(\msg, \headers, raw_text_frame, received, False);
                     return;
                 } catch (hash<ExceptionInfo> ex) {
                     # a check that was ended or that failed says nothing about the message
-                    if (AbstractDataProviderType::isAlternativeCheckFailure(ex.err)) {
+                    if (AbstractDataProviderType::isAlternativeCheckFailure(ex.err) || SchemaCircle::isRefusal(ex)) {
                         rethrow;
                     }
                     # Store the error and try next operation; one for a "not" that is not decided says more
@@ -2888,17 +3889,17 @@ public class AsyncApi3Schema inherits ObjectBase, Logger::LoggerWrapper, Qore::S
 
     #! Validates an incoming message
     /** @param channel the channel name
-        @param msg reference to the message to validate (may be modified)
+        @param msg reference to the message to validate; it is not changed (see @ref asyncapi_received)
         @param headers the message headers
     */
     validateIncomingMessage(string channel, reference<auto> msg, hash<auto> headers) {
         hash<auto> hdrs = headers;
-        validateMessageForAction(channel, "receive", \msg, \hdrs, False);
+        validateMessageForAction(channel, "receive", \msg, \hdrs, False, True);
     }
 
     #! Validates a message received by a server endpoint using the resolved server perspective
     /** @param channel the channel name
-        @param msg reference to the message to validate
+        @param msg reference to the message to validate; it is not changed (see @ref asyncapi_received)
         @param headers optional message headers
         @param explicit_perspective optional explicit perspective overriding the document mark
         @param raw_text_frame when @ref True and \a msg is a string, validates raw text frames (parsing JSON when
@@ -2910,7 +3911,7 @@ public class AsyncApi3Schema inherits ObjectBase, Logger::LoggerWrapper, Qore::S
             *enum<AsyncApiPerspective> explicit_perspective, bool raw_text_frame = False) {
         if (resolveServerPerspective(explicit_perspective) == AsyncApiPerspective::Client) {
             hash<auto> hdrs = headers;
-            validateMessageForAction(channel, "send", \msg, \hdrs, raw_text_frame);
+            validateMessageForAction(channel, "send", \msg, \hdrs, raw_text_frame, True);
             return;
         }
         if (!raw_text_frame) {
@@ -2918,7 +3919,7 @@ public class AsyncApi3Schema inherits ObjectBase, Logger::LoggerWrapper, Qore::S
             return;
         }
         hash<auto> hdrs = headers;
-        validateMessageForAction(channel, "receive", \msg, \hdrs, True);
+        validateMessageForAction(channel, "receive", \msg, \hdrs, True, True);
     }
 
     #! Validates a message sent by a server endpoint using the resolved server perspective
@@ -2946,7 +3947,7 @@ public class AsyncApi3Schema inherits ObjectBase, Logger::LoggerWrapper, Qore::S
 
     #! Validates a message received by a client endpoint using the resolved client perspective
     /** @param channel the channel name
-        @param msg reference to the message to validate
+        @param msg reference to the message to validate; it is not changed (see @ref asyncapi_received)
         @param headers optional message headers
         @param raw_text_frame when @ref True and \a msg is a string, validates raw text frames (parsing JSON when
         appropriate without replacing the wire string)
@@ -2957,7 +3958,7 @@ public class AsyncApi3Schema inherits ObjectBase, Logger::LoggerWrapper, Qore::S
             bool raw_text_frame = False) {
         if (resolveClientPerspective() == AsyncApiPerspective::Server) {
             hash<auto> hdrs = headers;
-            validateMessageForAction(channel, "send", \msg, \hdrs, raw_text_frame);
+            validateMessageForAction(channel, "send", \msg, \hdrs, raw_text_frame, True);
             return;
         }
         if (!raw_text_frame) {
@@ -2965,7 +3966,7 @@ public class AsyncApi3Schema inherits ObjectBase, Logger::LoggerWrapper, Qore::S
             return;
         }
         hash<auto> hdrs = headers;
-        validateMessageForAction(channel, "receive", \msg, \hdrs, True);
+        validateMessageForAction(channel, "receive", \msg, \hdrs, True, True);
     }
 
     #! Validates a message sent by a client endpoint using the resolved client perspective
@@ -4319,7 +5320,8 @@ public class AsyncApiSchemaGenerator {
                             \message_components);
                         string msg_key = makeUniqueChannelMessageKey(channel_messages, msg_info.message_key);
                         channel_messages{msg_key} = {
-                            "\$ref": "#/components/messages/" + msg_info.component_key,
+                            "\$ref": "#/components/messages/"
+                                + AbstractRestSchemaValidator::encodeReferenceToken(msg_info.component_key),
                         };
                         subscribe_keys += msg_key;
                         if (msg_info.operation_bindings) {
@@ -4337,7 +5339,8 @@ public class AsyncApiSchemaGenerator {
                             \message_components);
                         string msg_key = makeUniqueChannelMessageKey(channel_messages, msg_info.message_key);
                         channel_messages{msg_key} = {
-                            "\$ref": "#/components/messages/" + msg_info.component_key,
+                            "\$ref": "#/components/messages/"
+                                + AbstractRestSchemaValidator::encodeReferenceToken(msg_info.component_key),
                         };
                         publish_keys += msg_key;
                         if (msg_info.operation_bindings) {
@@ -4408,7 +5411,8 @@ public class AsyncApiSchemaGenerator {
                     "action": "send",
                     "channel": {"\$ref": "#/channels/" + channel_name},
                     "summary": "Send " + msg_key + " message",
-                    "messages": ({"\$ref": "#/channels/" + channel_name + "/messages/" + msg_key},),
+                    "messages": ({"\$ref": "#/channels/" + channel_name + "/messages/"
+                        + AbstractRestSchemaValidator::encodeReferenceToken(msg_key)},),
                 };
                 if (channel_subscribe_operation_bindings{channel_name}
                         && channel_subscribe_operation_bindings{channel_name}{msg_key}) {
@@ -4422,7 +5426,8 @@ public class AsyncApiSchemaGenerator {
                     "action": "receive",
                     "channel": {"\$ref": "#/channels/" + channel_name},
                     "summary": "Receive " + msg_key + " message",
-                    "messages": ({"\$ref": "#/channels/" + channel_name + "/messages/" + msg_key},),
+                    "messages": ({"\$ref": "#/channels/" + channel_name + "/messages/"
+                        + AbstractRestSchemaValidator::encodeReferenceToken(msg_key)},),
                 };
                 if (channel_publish_operation_bindings{channel_name}
                         && channel_publish_operation_bindings{channel_name}{msg_key}) {
@@ -4760,8 +5765,20 @@ class SchemaLoadContext {
 #! Active component schema load context for the current thread
 thread_local *SchemaLoadContext schema_load_ctx;
 
-#! Array schemas that have promoted a non-list value since the last real list or hash value
-thread_local *hash<string, bool> wrapping_arrays;
+#! If the schema that this thread reads is a part of a "not"
+thread_local *bool schema_in_not;
+
+#! If a value has been accepted only with \c null for an array that is not nullable, since this was set to 0
+/** The check accepts \c null for every array, but by the specification it is no array: a \c oneOf with another
+    alternative for \c null takes that one.  Not set if no \c oneOf waits for the answer: then nothing is noted.
+*/
+thread_local *int null_for_array;
+
+#! A value of @ref null_for_array : it is not known if the schema itself accepts the value without this
+const NullPossible = 1;
+
+#! A value of @ref null_for_array : the value is accepted only with \c null for an array
+const NullCertain = 2;
 
 #! The access to the count of the checks of a value, for the code of this module only (see get_check_access())
 our *ValueCheckAccess shared_check_access;
@@ -4771,6 +5788,42 @@ thread_local *ValueCheckAccess check_access;
 
 #! The object that holds what is handed over for a "not" in this thread (see NotSchemaValue::getHandOver())
 thread_local *NotSchemaHandOver not_hand_over;
+
+#! The levels of lists and objects in a value from which it counts as deep
+/** The check of a \c const, \c enum or \c uniqueItems ends at 128 levels without a result; a single value for an
+    array can add levels to those of the value
+*/
+const DeepLevels = 64;
+
+#! Returns if a value is so deep that the check of an alternative can have ended without a result
+/** Such an alternative looks as if it refused the value.  This looks at all parts of the value and is not counted as a
+    check (see @ref asyncapi_check_limit), so it is asked only if the answer can change the result
+*/
+bool sub is_deep(auto value, int level = 0) {
+    switch (value.typeCode()) {
+        case NT_LIST:
+            if (level == DeepLevels) {
+                return True;
+            }
+            foreach auto part in (value) {
+                if (is_deep(part, level + 1)) {
+                    return True;
+                }
+            }
+            break;
+        case NT_HASH:
+            if (level == DeepLevels) {
+                return True;
+            }
+            foreach hash<auto> part in (value.pairIterator()) {
+                if (is_deep(part.value, level + 1)) {
+                    return True;
+                }
+            }
+            break;
+    }
+    return False;
+}
 
 #! Returns the object that holds what is handed over for a "not" in this thread
 NotSchemaHandOver sub get_not_hand_over() {

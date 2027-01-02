@@ -1,0 +1,50 @@
+#!/usr/bin/env qore
+# Copyright 2026 Qore Technologies, s.r.o.
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires SmtpClient
+%requires QUnit
+%exec-class SmtpOffline
+
+# Supply only the result of the receive step. No pipeline is started.
+class GreetingFixture inherits SmtpClient::SmtpPingPollOperation {
+    constructor(SmtpClient::SmtpClient client, Socket sock) : SmtpClient::SmtpPingPollOperation(client, sock) {
+    }
+
+    hash<auto> getResult() {
+        return {"extra": {"esmtp": True, "hello_code": 250, "hello_text": "250-ready\r\n250 8BITMIME"}};
+    }
+}
+
+class SmtpOffline inherits QUnit::Test {
+    constructor() : QUnit::Test("SmtpOffline", "1.0") {
+        addTestCase("different default intervals for connecting and reading", \testDefaultTimeouts());
+        addTestCase("no extensions before a greeting", \testPendingGreeting());
+        addTestCase("multiline EHLO greeting", \testGreeting());
+        set_return_value(main());
+    }
+
+    testDefaultTimeouts() {
+        SmtpClient::SmtpClient client("unused.invalid", 25);
+        assertEq(30s, client.getConnectTimeoutDate());
+        assertEq(15s, client.getReadTimeoutDate());
+    }
+
+    testPendingGreeting() {
+        SmtpClient::SmtpClient client("unused.invalid", 25);
+        Socket sock();
+        SmtpClient::SmtpPingPollOperation ping(client, sock);
+        assertFalse(ping.isEsmtp());
+    }
+
+    testGreeting() {
+        SmtpClient::SmtpClient client("unused.invalid", 25);
+        Socket sock();
+        GreetingFixture ping(client, sock);
+        assertTrue(ping.isEsmtp());
+        hash<auto> hello = ping.getHelloReply();
+        assertFalse(exists hello.HELO);
+        assertEq(250, hello.EHLO.code);
+        assertEq("ready\n8BITMIME", hello.EHLO.desc);
+    }
+}

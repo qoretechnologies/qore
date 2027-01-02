@@ -236,6 +236,12 @@ public class HuggingFaceChatChoiceDataType inherits HashDataType {
                 "desc": "The generated message",
                 "type": HuggingFaceChatChoiceMessageDataType,
             },
+            "logprobs": {
+                "display_name": "Log probabilities",
+                "short_desc": "Token log probabilities",
+                "desc": "Log probabilities for the tokens in this choice when requested",
+                "type": AbstractDataProviderTypeMap."*hash",
+            },
             "finish_reason": {
                 "display_name": "Finish reason",
                 "short_desc": "Why generation stopped",

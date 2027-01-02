@@ -37,6 +37,8 @@
 #include <qore/Qore.h>
 #include <qore/QoreSandboxManager.h>
 
+#include "qore/intern/QoreForkHandlers.h"
+
 #include <atomic>
 #include <cstdint>
 #include <memory>
@@ -78,7 +80,7 @@ struct QoreNetworkLeaseState {
     //! the deadline in qore_sandbox_network_lease_now_us() time
     int64_t deadline_us = 0;
     //! the process that granted the lease: a forked child does not honor it
-    pid_t pid = 0;
+    QoreProcessIdentity process;
     //! the manager that granted the lease, only compared, never dereferenced: its revocations and reset() end the
     //! lease, those of a copy that shares it do not; the lease object holds a reference to the manager, so the manager
     //! of an active lease is never destroyed, and its address is never that of another manager
@@ -88,7 +90,7 @@ struct QoreNetworkLeaseState {
 
     //! Returns true if the lease is neither revoked nor expired, and was granted in this process
     DLLLOCAL bool isActive() const {
-        return !revoked.load(std::memory_order_acquire) && pid == getpid()
+        return !revoked.load(std::memory_order_acquire) && process == QoreProcessIdentity::current()
             && qore_sandbox_network_lease_now_us() < deadline_us;
     }
 

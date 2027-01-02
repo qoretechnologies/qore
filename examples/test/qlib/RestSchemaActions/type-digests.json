@@ -59,7 +59,7 @@
     "delete": "metadata:e6d7c8a129be7a6a output:- options:-"
   },
   "GenericRest": {
-    "call": "metadata:60e32d4b7320c0ad output:342adca2d8a7478d options:0ed2d5bd15b25ec5"
+    "call": "metadata:60e32d4b7320c0ad output:152a28f3b0824c61 options:92e21dd26e67b5c4"
   },
   "AzureOpenAI": {
     "make-api-call": "metadata:0f04848395c249bb output:b0803866b9749bbb options:82ef074d99df22c8",
@@ -208,10 +208,10 @@
     "get-automated-reasoning-policy": "metadata:6bbb7222f44d2455 output:3b3dd6aa40067f0c options:681236f7daa68e26",
     "get-automated-reasoning-policy-annotations": "metadata:4b84174cb86f75d4 output:36560135f2b018f2 options:d3d8c1f9fce740ee",
     "get-automated-reasoning-policy-build-workflow": "metadata:0b0179e846a7fb66 output:8248bc2bf29212a4 options:cb71619788257a24",
-    "get-automated-reasoning-policy-build-workflow-result-assets": "metadata:1b160e694626a290 output:bf62b85ac33641e5 options:bf1b4ad9e26a2b8d",
+    "get-automated-reasoning-policy-build-workflow-result-assets": "metadata:1b160e694626a290 output:7a640db21801a036 options:bf1b4ad9e26a2b8d",
     "get-automated-reasoning-policy-next-scenario": "metadata:07ff69b0e3193b70 output:20b8c85f8e80d1d0 options:07ed721be49c8a97",
     "get-automated-reasoning-policy-test-case": "metadata:e252f3853a8f15de output:5ba4d05afe2dd968 options:ab52b3b0967aa517",
-    "get-automated-reasoning-policy-test-result": "metadata:ee097556a53b19db output:132247bd406cd1cd options:2957960892afb726",
+    "get-automated-reasoning-policy-test-result": "metadata:ee097556a53b19db output:37da55c63a57371e options:2957960892afb726",
     "get-custom-model": "metadata:6431482d9d587aaa output:90f90965d92d565a options:7610b1c46d59e6e3",
     "get-custom-model-deployment": "metadata:dd1d98dddc329596 output:4c4258b62126c113 options:25c14c1c053682ab",
     "get-evaluation-job": "metadata:c85f9da87849718e output:d5b6b214bfe394e6 options:1b12dd8f3113156a",
@@ -234,7 +234,7 @@
     "list-automated-reasoning-policies": "metadata:27255d0aed33554a output:ff66eb15080248b8 options:e9c33bcbd5afce95",
     "list-automated-reasoning-policy-build-workflows": "metadata:78b17078feecb0fa output:a66350e603da634e options:463a31fb0cf9b3a5",
     "list-automated-reasoning-policy-test-cases": "metadata:ea332e938040f5b0 output:cacd4dcf97e3a542 options:bcd61040c43dc046",
-    "list-automated-reasoning-policy-test-results": "metadata:cc6f8933567a991b output:6f54a29d294e872e options:90c2cd0bde428a01",
+    "list-automated-reasoning-policy-test-results": "metadata:cc6f8933567a991b output:901be369005a82e1 options:90c2cd0bde428a01",
     "list-custom-model-deployments": "metadata:3e090a273dc7b676 output:eb347b2805632c83 options:a052056a71cd7f66",
     "list-custom-models": "metadata:8c45df48fd7ba163 output:9010076a55c31363 options:70ba5b5bccf51a69",
     "list-enforced-guardrails-configuration": "metadata:2dd58eedba6f0fd0 output:8dd7778f9ee916ff options:d29d13def8723f88",
@@ -273,9 +273,9 @@
     "update-guardrail": "metadata:bbce6f006e7165b4 output:0fcdfb446e37ec91 options:bedc4b437f5bbd3e",
     "update-marketplace-model-endpoint": "metadata:f9f0d42d28f1a7b8 output:ad837228d55e72b0 options:909c043d5b434482",
     "update-provisioned-model-throughput": "metadata:4364f25c9aade7e3 output:88770f0da41a190f options:3c6b764dc518c73a",
-    "apply-guardrail": "metadata:e9dd6fedd00c54b4 output:b54f75fc62ec3568 options:a9b0708b701016ac",
-    "converse": "metadata:abf0f89927b85836 output:44773de236be284f options:eb75029655aabb36",
-    "count-tokens": "metadata:39fcdf520c50d707 output:72c6cffb4089c343 options:e22f3b332b33ff1c",
+    "apply-guardrail": "metadata:e9dd6fedd00c54b4 output:15a527867e79a7c5 options:a9b0708b701016ac",
+    "converse": "metadata:abf0f89927b85836 output:2ce2233252bc1c6c options:6729bf6dc74fe6a7",
+    "count-tokens": "metadata:39fcdf520c50d707 output:72c6cffb4089c343 options:88b33d98538ce737",
     "get-async-invoke": "metadata:74acf94431248cb9 output:e3455b6a8a78abe0 options:218b5cb3b11a8f4a",
     "invoke-guardrail-checks": "metadata:6dca87f0c5991513 output:a5f3ae549d60962c options:e059958a37231866",
     "invoke-model": "metadata:529d123c8470b0a4 output:32fddaf0e5a8e944 options:9d6c6f2e6c9c7e59",

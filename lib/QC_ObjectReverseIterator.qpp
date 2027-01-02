@@ -46,7 +46,7 @@ extern QoreClass* QC_OBJECTITERATOR;
        }
        constructor() {
           attr1 = 1;
-          attr2 = now();
+          attr2 = 2026-01-02Z;
        }
     }
     Class1 o();
@@ -56,7 +56,7 @@ extern QoreClass* QC_OBJECTITERATOR;
         printf("iter: %n\n", it.getValue());
     }
 
-    iter: 2013-04-17 16:31:03 Wed +02:00 (CEST)
+    iter: 2026-01-02 00:00:00.000000 Fri +00:00 (UTC)
     iter: 1
     @endcode
 
@@ -115,7 +115,7 @@ ObjectReverseIterator::copy() {
 
     @par Example:
     @code{.py}
-while (i.prev()) {
+while (i.next()) {
     printf(" + %y\n", i.getValue());
 }
     @endcode
@@ -139,7 +139,7 @@ bool ObjectReverseIterator::next() {
 
     @par Example:
     @code{.py}
-while (i.next()) {
+while (i.prev()) {
     printf(" + %y\n", i.getValue());
 }
     @endcode

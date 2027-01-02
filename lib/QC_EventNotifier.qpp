@@ -129,8 +129,8 @@ nothing EventNotifier::notify() {
 
     @par Example:
     @code{.py}
-*list<hash<SocketPollInfo>> events = loop.poll(5s);
-for (hash<SocketPollInfo> ev in events) {
+*list<hash<EventPollInfo>> events = loop.poll(5s);
+foreach hash<EventPollInfo> ev in (events) {
     if (ev.socket instanceof EventNotifier) {
         cast<EventNotifier>(ev.socket).acknowledge();
         # process notification...

@@ -4406,6 +4406,7 @@ static bool qoreAOTApplyContainerValueType(QoreValue& v,
         // order the keys as the hashdecl does and give the members that the value does not have their default values
         // (#5895)
         if (v.getType() == NT_HASH && v.get<const QoreHashNode>()->is_unique()) {
+            assert(!typed_hash_decl_private::get(*hd)->isUnfinished());
             qore_hash_private::get(*v.get<QoreHashNode>())->setHashDecl(hd);
             return true;
         }
@@ -5118,6 +5119,15 @@ bool QoreAOTBinaryWriter::finalize(const QoreAOTBinaryHeader& in_header, std::ve
             std::vector<std::string>(contained_modules.begin(), contained_modules.end()));
     }
 
+    // Check the raw sizes before narrowing offsets or asking the string pool for its 32-bit size.
+    constexpr uint64_t max_size = UINT32_MAX;
+    if (sections.size() > max_size / sizeof(QoreAOTSectionHeader)
+            || strings.getData().size() > max_size || buffer.size() > max_size
+            || uint64_t(QORE_AOT_HEADER_SIZE) + sections.size() * sizeof(QoreAOTSectionHeader)
+                + 4 + strings.getData().size() + buffer.size() > max_size) {
+        fprintf(stderr, "error: AOT metadata exceeds the 32-bit format limit\n");
+        return false;
+    }
     // Make a mutable copy so we can fill in section count
     QoreAOTBinaryHeader header = in_header;
     header.section_count = static_cast<uint32_t>(sections.size());
@@ -5131,8 +5141,14 @@ bool QoreAOTBinaryWriter::finalize(const QoreAOTBinaryHeader& in_header, std::ve
     uint32_t data_size = static_cast<uint32_t>(buffer.size());
     uint32_t total = header_size + section_dir_size + 4 /* string pool size */ + string_pool_size + data_size;
 
+    // Sealing appends the trailer after the payload. Avoid reallocating the entire blob for it.
+    const size_t trailer = header.version >= QORE_AOT_METADATA_CHECKSUM_VERSION
+        ? QORE_AOT_METADATA_CHECKSUM_SIZE : 0;
+    if (total > output.max_size() - trailer) {
+        return false;
+    }
     output.clear();
-    output.reserve(total);
+    output.reserve(static_cast<size_t>(total) + trailer);
 
     // Write header (68 bytes, single flat format)
     auto writeU8LE = [&](uint8_t v) {

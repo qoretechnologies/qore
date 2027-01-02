@@ -59,7 +59,7 @@ public class AbstractODataRecordIterator inherits AbstractDataProviderRecordIter
     }
 
     #! Returns a single record if the iterator is valid
-    /** @throw INVALID-ITERATOR the iterator is not pointing at a valid element
+    /** @throw ITERATOR-ERROR the iterator is not pointing at a valid element
     */
     hash<auto> getValue() {
         hash<auto> rv = i.getValue();

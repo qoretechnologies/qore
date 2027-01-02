@@ -320,6 +320,9 @@ class ExecModeMarkerTest(unittest.TestCase):
         #   the stack blocks that fail are the child's, and the AST child ended with an assertion before the fix
         # - openssl-missing-provider (#8222): its checks run in child processes of its own binary started without an
         #   execution mode, with no OpenSSL provider modules, as the checks are of the start of the process
+        # - effective-ids: its check runs in a child process of the qore interpreter started without an execution mode,
+        #   which changes the effective user and group ID of its process
+        # - supplementary-groups: as effective-ids, with the supplementary groups of the process
         # - LibraryMemberRefusal-<part> (#8205): its checks run in child processes of its own binary started without an
         #   execution mode, whose restricted Programs set their own execution modes, as a module is loaded once in a
         #   process
@@ -328,6 +331,8 @@ class ExecModeMarkerTest(unittest.TestCase):
         #   as the binding of the symbols of a library is fixed when the process loads it
         # - caller-ambient-repeated (#8154): its checks run in child interpreters whose script makes the calls in each
         #   execution mode itself, as the answers of a lent object's method are compared over repeated calls
+        # - fork-process-identity: each case runs in a child process of the qore interpreter started without an execution
+        #   mode, which is the first process of a PID namespace
         # - HttpServerUtilMaskNoJit (#8498): its checks run in a child process of the qore interpreter started without
         #   an execution mode and without PCRE2 JIT, which a process can turn off only from its start
         # - command-line long-options (#8528): its checks run in child interpreters started with command-line options
@@ -355,17 +360,22 @@ class ExecModeMarkerTest(unittest.TestCase):
         #   execution mode, as the checks are of which command-line options execute the program
         # - ColumnarTextEncoding (#10434): its checks run in child processes of the qore interpreter started without an
         #   execution mode, as a process sets its default encoding (--charset) only from its start
+        # - diag-module-cli: its checks run child processes of the qore interpreter started without an execution mode
+        #   in parse-only diagnostic modes
         self.assertEqual(sorted(["examples/test/ir/AOTConstantImportStale.qtest",
                                  "examples/test/ir/AOTEnumMemberIdentity.qtest",
                                  "examples/test/qore/classes/ThreadPool/task-cancel-callback-process.qtest",
                                  "examples/test/qore/classes/ThreadPool/worker-start-failure.qtest",
                                  "examples/test/qore/functions/openssl-missing-provider.qtest",
+                                 "examples/test/qore/functions/effective-ids.qtest",
+                                 "examples/test/qore/functions/supplementary-groups.qtest",
                                  "examples/test/qore/misc/module-loader/qcc-require-cycles.qtest",
                                  "examples/test/qore/misc/module-loader/ConcurrentModuleProgramMerge-2.qtest",
                                  "examples/test/qore/misc/module-loader/module-hash-deps.qtest",
                                  "examples/test/module-cpp-api/module-deps/module-deps-hash.qtest",
                                  "examples/test/module-cpp-api/module-isolation/module-isolation.qtest",
                                  "examples/test/module-cpp-api/teardown-class-statics/teardown-class-statics.qtest",
+                                 "examples/test/module-cpp-api/fork-process-identity/fork-process-identity.qtest",
                                  "examples/test/ir/AOTGuardedMethodEntryReturnKind.qtest",
                                  "examples/test/qore/classes/enum-decl-copy-outlives-original/enum-decl-copy-outlives-original.qtest",
                                  "examples/test/qore/classes/type-retirement-aot-parent.qtest",
@@ -410,6 +420,7 @@ class ExecModeMarkerTest(unittest.TestCase):
                                  "examples/test/qore/lists/broken-list-range-past-end.qtest",
                                  "examples/test/qore/threads/thread-reaper/thread-reaper.qtest",
                                  "examples/test/qore/diagnostics/diag-format-execution.qtest",
+                                 "examples/test/qore/diagnostics/diag-module-cli.qtest",
                                  "examples/test/qore/diagnostics/exception-report-limit.qtest",
                                  "examples/test/qore/threads/unhandled-exception-report.qtest",
                                  "examples/test/qore/threads/fork-child-async-io.qtest",
@@ -447,6 +458,8 @@ class ExecModeMarkerTest(unittest.TestCase):
                                  "examples/test/qore/functions/user-functional-domains/index-writer-filesystem.qtest",
                                  "examples/test/qore/functions/user-functional-domains/QlibAllModulesLoad-1.qtest",
                                  "examples/test/qore/functions/user-functional-domains/QlibAllModulesLoad-2.qtest",
+                                 "examples/test/qore/functions/user-functional-domains/QlibAllModulesLoad-3.qtest",
+                                 "examples/test/qore/functions/user-functional-domains/QlibAllModulesLoad-4.qtest",
                                  "examples/test/qore/functions/user-functional-domains/qlib-restricted-callers.qtest",
                                  "examples/test/qore/functions/user-functional-domains/module-domains-process-info.qtest",
                                  "examples/test/qore/functions/user-functional-domains/module-own-options.qtest",
@@ -521,6 +534,13 @@ class ExecModeMarkerTest(unittest.TestCase):
                                  "modules/dataframe/test/short-string-access.qtest",
                                  "modules/dataframe/test/dataframe-read-std-descriptor.qtest",
                                  "modules/astparser/test/astparser-std-descriptor.qtest",
+                                 "examples/test/qore/security/env-reference-permission.qtest",
+                                 "examples/test/qore/security/env-reference-options.qtest",
+                                 "examples/test/qore/security/EnvReferenceClasses-1.qtest",
+                                 "examples/test/qore/security/EnvReferenceClasses-2.qtest",
+                                 "examples/test/qore/security/EnvReferenceClasses-3.qtest",
+                                 "examples/test/qore/security/EnvReferenceClasses-4.qtest",
+                                 "examples/test/qore/security/env-vars-governed-callers.qtest",
                                  "examples/test/qore/security/fd-streambuf-std-descriptor.qtest",
                                  "modules/i18n/test/short-string-access.qtest",
                                  "modules/logger_bin/test/short-string-access.qtest",

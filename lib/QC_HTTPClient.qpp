@@ -34,6 +34,7 @@
 #include "qore/QoreSSLCertificate.h"
 #include "qore/QoreSSLPrivateKey.h"
 
+#include "qore/intern/QoreSandboxMemory.h"
 #include "qore/intern/QC_HTTPClient.h"
 #include "qore/intern/QC_Queue.h"
 #include "qore/intern/QC_SocketPollOperation.h"
@@ -369,9 +370,33 @@ static void HTTPClient_deserializer(QoreObject& self, const QoreHashNode* sdata,
     This class understands and automatically decodes \c "deflate", \c "gzip", and \c "bzip2" content encodings as
     well.
 
+    @anchor httpclient_timeouts
     The default connect timeout value is 60,000 milliseconds (60 seconds), and the default I/O timeout is 300,000
-    milliseconds (5 minutes). Note that the timeout value applies to individual internal send() or recv() operations;
-    for this reason for large transfers the overall I/O time could exceed the timeout value.
+    milliseconds (5 minutes).
+
+    With every HTTP version, the I/O timeout limits the time in which no data of the request is sent or received.  It
+    starts again with all data of the request and of its response, so a transfer that keeps making progress can take
+    longer than the timeout.  Data of other requests on the same HTTP/2 or HTTP/3 connection does not count.
+    - A redirect, an authentication retry and the repetition of a request are requests of their own: each has the whole
+      timeout.
+    - The time that a callback or a stream of the caller takes to process received data or to give data to send does not
+      count.
+    - A request without any data fails when the timeout has passed at the earliest: data that arrived in time but was
+      not read yet, as on a loaded machine, is looked for first.  With a timeout below five seconds, this takes at
+      most as long as the timeout again, and never more than one second (a timeout of 100 milliseconds ends the request
+      within 200 milliseconds, one of four seconds within five seconds); with a longer timeout, it takes five seconds
+      at most.  So a very short timeout can end a request on a loaded machine although its data has arrived.  A method
+      that reads the next part of a response, such as @ref readHTTPChunk(), does not look for it: it fails when the
+      timeout has passed, and the next call returns what has arrived meanwhile.
+    - The data of a request is its header, its body, and the interim (1xx) responses, header, body and trailers of the
+      response.  A message of the connection, such as an HTTP/2 \c PING or \c WINDOW_UPDATE frame, is none.
+    - Making a connection is limited by the connect timeout, and the wait of a persistent client for its connection by
+      the I/O timeout, before the request is sent.
+    - The answer to a WebSocket upgrade request must be complete within the I/O timeout.
+
+    The time of a whole response is not limited.  Where it must be, use the \c HttpClientIo module, whose
+    \c request_timeout is a deadline for it (see @ref http_client_migration_timeouts), or limit the time of the code
+    that makes the request; the maximum response body size (see @ref setMaxResponseBodySize()) limits only the size.
 
     When an exception is thrown (for example, a response code of < \c 100 or >= \c 400 is received from the server),
     any message body returned will be in the \c "arg" key of the exception hash.
@@ -846,6 +871,8 @@ HTTPClient httpclient(("url":"http://hostname:8080/path"));
       delivered incrementally to a callback or an output stream is not limited, except when it has to be buffered
       to decode its content encoding.  Over HTTP/1.x the connection is closed when the limit is exceeded; over HTTP/2
       and HTTP/3 only the stream is canceled; see HTTPClient::setMaxResponseBodySize()
+    - \c max_response_body_size_limit: The highest value in bytes that the maximum response body size of the client can
+      have, also when it is set later or not at all; it must be positive; see HTTPClient::limitMaxResponseBodySize()
     - \c password: The password for HTTP basic authentication; only used if no username or password is set in the URL
       and if the \c username option is also used
     - \c pre_encoded_urls: If @ref True "True" then all URI paths in URLs are assumed to be already
@@ -932,8 +959,9 @@ HTTPClient httpclient(("url":"http://hostname:8080/path"));
       that a redirect leads to or that @ref sendUrl() names (see @ref httpclient_redirects and
       @ref httpclient_request_url); the value must be a \c bool, an \c int or a boolean string as described in
       @ref httpclient_bool_strings
-    - \c timeout: The timeout value in milliseconds (also can be a @ref relative_dates "relative date-time value" for
-      clarity, ex: \c 5m)
+    - \c timeout: The I/O timeout in milliseconds (also can be a @ref relative_dates "relative date-time value" for
+      clarity, ex: \c 5m): the longest time in which no data of a request is sent or received; see
+      @ref httpclient_timeouts "timeouts"
     - \c url: A string giving the URL to connect to; for a URL in another encoding than UTF-8, see the note of
       setURL()
     - \c username: The username for HTTP basic authentication; only used if no username or password is set in the
@@ -1005,6 +1033,7 @@ HTTPClient httpclient(("url":"http://hostname:8080/path"));
       - \c http_fields_at_top_level
       - \c http3_mode
       - \c max_response_body_size
+      - \c max_response_body_size_limit
       - \c ssl_ca_file
       - \c ssl_ca_path
       - \c ssl_pinned_cert
@@ -1494,7 +1523,7 @@ if (resp.status_code == 200) {
     @par Example:
     @code{.py}
 # Send a WebSocket text frame over HTTP/2
-binary frame = ws_encode_frame(WS_OP_TEXT, "Hello, WebSocket!");
+binary frame = ws_encode_frame("Hello, WebSocket!", 1, True);
 httpclient.sendHttp2StreamData(stream_id, frame);
     @endcode
 
@@ -1518,10 +1547,12 @@ nothing HTTPClient::sendHttp2StreamData(int stream_id, *binary data, softbool en
 
     @par Example:
     @code{.py}
+%requires WebSocketUtil
 # Read WebSocket data over HTTP/2
 *binary data = httpclient.readHttp2StreamData(stream_id, 5000);
 if (data) {
-    hash<auto> frame = ws_decode_frame(data);
+    # This example assumes the read returned one complete frame.
+    hash<auto> frame = ws_parse_frame(data, NOTHING);
     # Process WebSocket frame
 }
     @endcode
@@ -1546,7 +1577,7 @@ if (data) {
     @par Example:
     @code{.py}
 # Send a WebSocket text frame over HTTP/3
-binary frame = ws_encode_frame(WS_OP_TEXT, "Hello, WebSocket!");
+binary frame = ws_encode_frame("Hello, WebSocket!", 1, True);
 httpclient.sendHttp3StreamData(stream_id, frame);
     @endcode
 
@@ -1570,10 +1601,12 @@ nothing HTTPClient::sendHttp3StreamData(int stream_id, *binary data, softbool en
 
     @par Example:
     @code{.py}
+%requires WebSocketUtil
 # Read WebSocket data over HTTP/3
 *binary data = httpclient.readHttp3StreamData(stream_id, 5000);
 if (data) {
-    hash<auto> frame = ws_decode_frame(data);
+    # This example assumes the read returned one complete frame.
+    hash<auto> frame = ws_parse_frame(data, NOTHING);
     # Process WebSocket frame
 }
     @endcode
@@ -2745,7 +2778,9 @@ hash<auto> HTTPClient::readHTTPChunk(timeout timeout_ms = -1) [flags=NAMED_ARGS]
     @param max_event_size the maximum size of an event in bytes; an event that grows beyond this size before it
     ends raises \c SSE-EVENT-TOO-LARGE, so that a stream that never ends an event, or a small compressed stream that
     expands to a huge event, cannot exhaust memory; \c 0 (the default) means the maximum response body size of the
-    client if set (see setMaxResponseBodySize()), and otherwise a limit of 128 MiB; a negative value means no limit
+    client if set (see setMaxResponseBodySize()), and otherwise a limit of 128 MiB; a negative value means no limit;
+    if the client has a limit for the maximum response body size (see limitMaxResponseBodySize()), a higher or a
+    negative value is this limit
 
     @return SseMessageInfo hash or NOTHING for EOF
 
@@ -2761,6 +2796,12 @@ hash<auto> HTTPClient::readHTTPChunk(timeout timeout_ms = -1) [flags=NAMED_ARGS]
         int max_event_size = 0) [flags=NAMED_ARGS] {
     // a negative value means no limit
     int64 max = max_event_size ? max_event_size : client->getMaxSseEventSize();
+    // the call cannot exceed the limit of the client (qore#10305)
+    if (int64 limit = client->getMaxResponseBodySizeLimit()) {
+        if (max < 0 || max > limit) {
+            max = limit;
+        }
+    }
     bool eof;
     ReferenceHolder<QoreHashNode> rv(
         client->readServerSentEventConnMgr(content_encoding, timeout_ms, max, eof, xsink), xsink);
@@ -3283,13 +3324,14 @@ nothing HTTPClient::sendWithRecvCallback(code receive_callback, *binary body, st
 
     @par Example:
     @code{.py}
+%requires Util
 # save the HTTP response body directly to a file with a random file name
-string fn = tmp_location() + DirSep + get_random_string() + ".tmp"
+string fn = tmp_location() + DirSep + get_random_string() + ".tmp";
 FileOutputStream output_stream(fn);
 # log the "X-Logme" header
 code receive_callback = sub (hash<auto> h) {
     if (h.hdr."x-logme")
-        log("X-Logme: %y", h.hdr."x-logme");
+        printf("X-Logme: %y\n", h.hdr."x-logme");
 };
 httpclient.send(output_stream: output_stream, body: data, method: "POST", path: "/path",
     headers: {"Content-Type": "application/x-yaml"}, receive_callback: receive_callback);
@@ -3417,13 +3459,14 @@ nothing HTTPClient::send(Qore::OutputStream[OutputStream] output_stream, *data b
 
     @par Example:
     @code{.py}
+%requires Util
 # save the HTTP response body directly to a file with a random file name
-string fn = tmp_location() + DirSep + get_random_string() + ".tmp"
+string fn = tmp_location() + DirSep + get_random_string() + ".tmp";
 FileOutputStream output_stream(fn);
 # log the "X-Logme" header
 code receive_callback = sub (hash<auto> h) {
     if (h.hdr."x-logme")
-        log("X-Logme: %y", h.hdr."x-logme");
+        printf("X-Logme: %y\n", h.hdr."x-logme");
 };
 # write the "X-Content-Done" header when done
 code trailers_callback = *hash<auto> sub () {
@@ -3506,6 +3549,11 @@ nothing HTTPClient::sendChunked(Qore::OutputStream[OutputStream] output_stream,
     if (max_chunk_size < 1) {
         xsink->raiseException("HTTP-CHUNK-ERROR", "the max chunk size must be greater than 0; value given is: " QLLD,
             max_chunk_size);
+        return QoreValue();
+    }
+    // the buffer for a chunk has this size, whatever there is to read; it is allocated in an I/O thread, which
+    // belongs to no sandbox, so it is checked against the caller's memory limit here
+    if (qore_sb_check_large_alloc(static_cast<size_t>(max_chunk_size), xsink, "HTTPClient::sendChunked()")) {
         return QoreValue();
     }
     OptHashRefHelper ohrh(info, xsink);
@@ -4341,6 +4389,7 @@ httpclient.setMaxResponseBodySize(10 * 1024 * 1024);
     @see
     - HTTPClient::getMaxResponseBodySize()
     - the \c max_response_body_size option of HTTPClient::constructor()
+    - HTTPClient::limitMaxResponseBodySize()
 
     @since %Qore 3.0
 */
@@ -4362,6 +4411,56 @@ int max = httpclient.getMaxResponseBodySize();
 */
 int HTTPClient::getMaxResponseBodySize() [flags=CONSTANT] {
     return client->getMaxResponseBodySize();
+}
+
+//! Lowers the highest value that the maximum response body size of the client can have
+/** After this call, setMaxResponseBodySize() with a higher value, or with \c 0 (no limit), sets the limit given here;
+    a maximum response body size that is higher now, or not set, is lowered at once.  A limit is only ever lowered: a
+    call with a higher value than the current limit changes nothing, and there is no way to raise or remove a limit.
+
+    The code that made a client can use this to keep its bound for the client when it gives the client to other code.
+    Every code that has the client can lower the limit, for all users of the client, as it can lower the maximum
+    response body size.
+
+    The limit is included in getHttpConfig() and is serialized with the client, so that a client made from either one
+    has it too.
+
+    @param limit the limit in bytes; it must be positive
+
+    @par Example:
+    @code{.py}
+# response bodies of at most 10 MiB, whatever is set later
+httpclient.limitMaxResponseBodySize(10 * 1024 * 1024);
+    @endcode
+
+    @throw HTTP-CLIENT-OPTION-ERROR \a limit is not positive
+
+    @note A request that has already started keeps the maximum that it started with
+
+    @see
+    - HTTPClient::getMaxResponseBodySizeLimit()
+    - HTTPClient::setMaxResponseBodySize()
+
+    @since %Qore 3.0
+*/
+nothing HTTPClient::limitMaxResponseBodySize(int limit) [flags=NAMED_ARGS] {
+    client->limitMaxResponseBodySize(limit, xsink);
+}
+
+//! Returns the highest value that the maximum response body size of the client can have
+/** @return the highest value in bytes that the maximum response body size can have; \c 0 means any value
+
+    @par Example:
+    @code{.py}
+int limit = httpclient.getMaxResponseBodySizeLimit();
+    @endcode
+
+    @see HTTPClient::limitMaxResponseBodySize()
+
+    @since %Qore 3.0
+*/
+int HTTPClient::getMaxResponseBodySizeLimit() [flags=CONSTANT] {
+    return client->getMaxResponseBodySizeLimit();
 }
 
 //! Returns the default maximum size of a server-sent event in bytes

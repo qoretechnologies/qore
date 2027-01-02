@@ -46,6 +46,10 @@
 #include "qore/intern/QoreIoClassesOps.h"
 #include "qore/intern/QoreLastAttemptPollOperation.h"
 #include "qore/intern/QorePollOperationValues.h"
+#include "qore/intern/QorePollOutput.h"
+#include "qore/intern/QorePollStepGate.h"
+
+#include <memory>
 
 //! The release of a socket poll operation's claim on its socket (qore#8298)
 /** Internal: SocketPollSocketOperationBase names it as a friend, so that the public header declares no method that
@@ -178,8 +182,16 @@ DLLLOCAL SocketUpgradeClientSslPollOperation* qore_http_client_ssl_upgrade(Excep
 */
 DLLLOCAL const std::type_info& qore_http_client_ssl_upgrade_type();
 
+//! Reads the body of an HTTP message: Socket::startPollReadHttpBody()
+/** The layout of the exported base class cannot change
+*/
+class QoreSocketReadHttpBodyPollOperation final : public SocketReadHttpBodyPollOperation, public QorePollStepGate {
+public:
+    using SocketReadHttpBodyPollOperation::SocketReadHttpBodyPollOperation;
+};
+
 //! Takes the data that has arrived on an HTTP/3 stream, or waits for it: Socket::startPollReadQuicStreamData()
-class QoreSocketObjectQuicStreamDataPollOperation : public SocketPollOperationBase {
+class QoreSocketObjectQuicStreamDataPollOperation : public SocketPollOperationBase, public QorePollStepGate {
 public:
     DLLLOCAL QoreSocketObjectQuicStreamDataPollOperation(QoreSocketObject* sock, int64_t session_id,
             int64_t stream_id)
@@ -217,6 +229,7 @@ public:
     DLLLOCAL virtual QoreHashNode* continuePoll(ExceptionSink* xsink) override;
 
     DLLLOCAL virtual QoreValue getOutput() const override {
+        QorePollOutputLocker ol(this);
         return data ? data->refSelf() : QoreValue();
     }
 
@@ -1104,6 +1117,9 @@ protected:
             // a socket deleted while it is polled is kept as it is: the operation sees it closed (qore#7779)
             qore_hash_private::setKeyValueAsStored(**info, "socket", sock, xsink);
         }
+        if (*xsink) {
+            return nullptr;
+        }
         return info.release();
     }
 
@@ -1233,7 +1249,7 @@ public:
             // against I/O-thread continuePoll() and ensure half-read body
             // InputStreams are released immediately even if this poll op outlives
             // abort() via deferred dispatcher release (qore#9115).
-            cached_stream.reset();
+            setCachedStream(nullptr);
             session_to_cleanup = std::move(h2_session);
             SocketPollSocketOperationBase::abortLocked(xsink);
         }
@@ -1249,8 +1265,17 @@ private:
     int32_t stream_id = 0;
     bool peer_closed = false;
     bool headers_only = false;  //!< If true, goal is reached on HEADERS (before END_STREAM)
-    //! Cached completed stream info, dequeued in continuePoll(), used by getOutput()
-    std::unique_ptr<Http2StreamInfo> cached_stream;
+    //! The completed stream that getOutput() gives: it is not changed any more, and a getter keeps it with a reference
+    std::shared_ptr<const Http2StreamInfo> cached_stream;
+    //! True if \ref cached_stream has only the header of the request; set together with it, as the state is not
+    bool cached_only_header = false;
+
+    //! Sets \ref cached_stream; the old one is released without the lock
+    DLLLOCAL void setCachedStream(std::shared_ptr<const Http2StreamInfo> stream, bool only_header = false) {
+        QorePollOutputLocker ol(this);
+        cached_stream.swap(stream);
+        cached_only_header = only_header;
+    }
 
     DLLLOCAL virtual bool abortNeedsClose() const override { return true; }
 
@@ -2000,7 +2025,8 @@ private:
 
     @since %Qore 3.0
 */
-class SocketWriteOutputStreamPollOperation : public SocketPollOperationBase, public SocketPollOperationMembers {
+class SocketWriteOutputStreamPollOperation : public SocketPollOperationBase, public SocketPollOperationMembers,
+        public QorePollStepGate {
 public:
     DLLLOCAL SocketWriteOutputStreamPollOperation(ExceptionSink* xsink, QoreSocketObject* sock,
         OutputStream* output_stream, QoreObject* output_stream_obj, BinaryNode* data, int timeout_ms);
@@ -2120,7 +2146,7 @@ public:
         input_stream = nullptr;
         input_stream_obj.release(xsink);
         current_chunk = nullptr;
-        header_output = nullptr;
+        qore_poll_output_set(this, header_output, static_cast<QoreHashNode*>(nullptr), xsink);
         SocketPollSocketOperationBase::abort(xsink);
     }
 
@@ -2410,13 +2436,14 @@ public:
     }
 
     DLLLOCAL virtual QoreValue getOutput() const override {
+        QorePollOutputLocker ol(this);
         return output ? output->hashRefSelf() : QoreValue();
     }
 
     DLLLOCAL virtual QoreHashNode* continuePoll(ExceptionSink* xsink) override;
 
     DLLLOCAL virtual void abort(ExceptionSink* xsink) override {
-        output = nullptr;
+        qore_poll_output_set(this, output, static_cast<QoreHashNode*>(nullptr), xsink);
         SocketPollSocketOperationBase::abort(xsink);
     }
 
@@ -2764,10 +2791,15 @@ private:
     socklen_t local_addrlen_ = 0;
     struct sockaddr_storage remote_addr_{};
     socklen_t remote_addrlen_ = 0;
-    //! Cached completed stream info; mutable so getOutput() (const) can consume it.
-    //! Thread safety: the poll framework serializes continuePoll() and getOutput()
-    //! calls on a single operation — no concurrent mutation occurs.
+    //! Completed stream info; mutable so getOutput() (const) can take it, in any thread: see QorePollOutputLocker
     mutable std::unique_ptr<QuicStreamInfo> cached_stream;
+
+    //! Sets \ref cached_stream; the old one is released without the lock
+    DLLLOCAL void setCachedStream(std::unique_ptr<QuicStreamInfo> stream) {
+        QorePollOutputLocker ol(this);
+        cached_stream.swap(stream);
+    }
+
     uint8_t recv_buf_[QUIC_RECV_BUF_SIZE]{};
     //! Reusable packet batch (avoids per-call heap allocations); used with @ref poll_mtx_ held
     QuicPacketBatch pkt_batch_;
@@ -2804,6 +2836,8 @@ private:
         without 0-RTT (see createSessionLocked()); a host with a single address keeps 0-RTT.
     */
     std::vector<SocketResolvedAddrInfo> race_addrs_;
+    //! true while @ref race_addrs_ has addresses, for getState() in other threads
+    std::atomic<bool> racing_ {false};
     //! the index in @ref race_addrs_ of the next address to start an attempt for
     size_t race_next_ = 0;
     //! set if a close of the socket had been recorded when the operation was created (see closeRequested())
@@ -3018,7 +3052,7 @@ public:
                 sessions_to_cleanup.emplace_back(id, std::move(session));
             }
             sessions_.clear();
-            cached_stream_.reset();
+            setCachedStream(nullptr);
             qore_socket_poll_claim::releaseLocked(this);
         }
         // Release half-read body InputStream thread assignments outside
@@ -3032,7 +3066,7 @@ public:
         }
     }
 
-    //! Maximum concurrent QUIC sessions per server socket.
+    //! Maximum QUIC sessions per server socket, in any state; a higher limit of connections raises it.
     //! Prevents memory exhaustion from a flood of Initial packets;
     //! new connection attempts beyond this limit are silently dropped
     //! (clients will retry or time out).
@@ -3054,6 +3088,9 @@ public:
     /** Applied to the sessions and to those accepted later; see QuicSession::setInputStreamSendBound()
     */
     DLLLOCAL void setInputStreamSendBoundDefault(int64_t min_rate, int64_t window_ms, int64_t stall_ms);
+
+    //! Attaches a shared connection limit counter for accepting new QUIC sessions
+    DLLLOCAL void setConnectionLimit(std::shared_ptr<HttpConnectionLimit> limit);
 
     //! Drains per-session lifecycle events accumulated since the last call
     /** Surfaces, to the H3 server poll operation (and thence the controller),
@@ -3089,6 +3126,8 @@ private:
         int64_t session_id;
         std::unique_ptr<QuicStreamInfo> stream;
         std::shared_ptr<QuicSession> session;
+        //! true if the stream has only the header of the request; kept here, as the state is not set together with it
+        bool only_header;
     };
 
     //! Local session map — single-threaded working copy used only from the I/O
@@ -3111,10 +3150,34 @@ private:
     int64_t send_bound_window_ms_ = 0;
     int64_t send_bound_stall_ms_ = 0;
 
-    //! Cached completed stream info; mutable so getOutput() (const) can consume it.
-    //! Thread safety: the poll framework serializes continuePoll() and getOutput()
-    //! calls on a single operation — no concurrent mutation occurs.
+    //! Optional shared connection limit counter (shared with TCP listener when paired)
+    std::shared_ptr<HttpConnectionLimit> connection_limit_;
+
+    //! Returns the limit of the sessions in memory, whatever their state (see MAX_QUIC_SERVER_SESSIONS)
+    DLLLOCAL size_t getMaxSessions() const;
+
+    //! Logs that a new connection was refused, once in a while if the listener has a connection limit counter
+    DLLLOCAL void logConnectionRefused(const char* what, int64_t max, const char* action);
+
+    //! Counts a connection for the listener's limit when its handshake is complete
+    /** If the limit is reached, the connection is closed with CONNECTION_REFUSED
+
+        @return true if the connection counts, or if there is no limit counter; false if it was closed
+    */
+    DLLLOCAL bool acquireConnectionSlot(QuicSession& session);
+
+    //! Completed stream info; mutable so getOutput() (const) can take it, in any thread: see QorePollOutputLocker
     mutable std::unique_ptr<CachedStream> cached_stream_;
+
+    //! Sets \ref cached_stream_; the old one is released without the lock
+    DLLLOCAL void setCachedStream(std::unique_ptr<CachedStream> stream) {
+        QorePollOutputLocker ol(this);
+        cached_stream_.swap(stream);
+    }
+
+    //! Sets \ref cached_stream_ to a stream of the session
+    DLLLOCAL void setCachedStream(const std::shared_ptr<QuicSession>& session, std::unique_ptr<QuicStreamInfo> stream,
+            bool only_header);
 
     uint8_t recv_buf_[QUIC_RECV_BUF_SIZE]{};
     //! Reusable packet batch (avoids per-call heap allocations)

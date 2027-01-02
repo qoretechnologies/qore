@@ -150,6 +150,26 @@ public hashdecl RestSchemaActionSetOptionInfo {
         @see setEagerResponseTypes()
     */
     bool lazy_response_types = False;
+
+    #! Builds each action's request type and options when they are first needed rather than when the set is constructed
+    /** The constructor still resolves every operation, and checks the declarations of the set as far as this needs no
+        types: the actions, reference data and host sources that they name, and the options of actions whose options all
+        come from parameters.
+
+        The action definitions then carry a \c get_options callback in place of \c options (see
+        @ref DataProvider::DataProviderActionCatalog "DataProviderActionCatalog" for when the catalog calls it), and an
+        overlay, reference data or a host source that does not fit the options of an action is reported when the
+        options of that action are first built, naming the action, instead of by the constructor.  An application test
+        suite should build all types with setEagerResponseTypes().
+
+        A definition with \c message_formats, which are checked against the options when the action is registered, has
+        its options built when it is generated.
+
+        @see setEagerResponseTypes()
+
+        @since RestSchemaActions 1.21
+    */
+    bool lazy_request_types = False;
 }
 
 #! An application's set of schema-derived actions
@@ -160,8 +180,9 @@ public hashdecl RestSchemaActionSetOptionInfo {
     that no longer exists, an overlay entry that no longer resolves, a reference-data entry naming an action
     that was removed - fails when the module is loaded rather than when a user opens the action.  The one
     exception is a set constructed with
-    @ref RestSchemaActions::RestSchemaActionSetOptionInfo::lazy_response_types "lazy_response_types", whose
-    output types, and the checks of the manifest entries that shape them, are deferred to first use.
+    @ref RestSchemaActions::RestSchemaActionSetOptionInfo::lazy_response_types "lazy_response_types" or
+    @ref RestSchemaActions::RestSchemaActionSetOptionInfo::lazy_request_types "lazy_request_types", whose
+    output types or request types, and the checks of the manifest entries that shape them, are deferred to first use.
 */
 public class RestSchemaActionSet inherits DataProvider::PublishedSchemaObject {
     public {
@@ -171,10 +192,22 @@ public class RestSchemaActionSet inherits DataProvider::PublishedSchemaObject {
             @since RestSchemaActions 1.0
         */
         const LazyResponseTypes = <RestSchemaActionSetOptionInfo>{"lazy_response_types": True};
+
+        #! The options of a set that builds its request types and its output types on first use
+        /** @see
+            - @ref RestSchemaActions::RestSchemaActionSetOptionInfo::lazy_request_types "lazy_request_types"
+            - @ref RestSchemaActions::RestSchemaActionSetOptionInfo::lazy_response_types "lazy_response_types"
+
+            @since RestSchemaActions 1.21
+        */
+        const LazyTypes = <RestSchemaActionSetOptionInfo>{
+            "lazy_response_types": True,
+            "lazy_request_types": True,
+        };
     }
 
     private {
-        #! Builds every output type at construction, even for a set constructed with lazy response types
+        #! Builds every type at construction, even for a set constructed with lazy response or request types
         static bool eager_response_types = False;
 
         #! The number of sets constructed in the process; see getConstructionCount()
@@ -183,13 +216,19 @@ public class RestSchemaActionSet inherits DataProvider::PublishedSchemaObject {
         #! Output types are built on first use
         bool lazy_response_types;
 
+        #! Request types and options are built on first use
+        bool lazy_request_types;
+
+        #! The options callbacks of the action definitions, keyed by action ID; see @ref output_type_callbacks
+        hash<string, code> options_callbacks = {};
+
         #! The output-type callbacks of the action definitions, keyed by action ID
         /** Created by the first definition generated for an action and reused, so that every definition generated
             for the action is the same
         */
         hash<string, code> output_type_callbacks = {};
 
-        #! Serializes the creation of the output-type callbacks
+        #! Serializes the creation of the output-type and options callbacks
         Mutex callback_lock();
 
         #! The schema the actions are derived from
@@ -240,10 +279,20 @@ public class RestSchemaActionSet inherits DataProvider::PublishedSchemaObject {
             *hash<string, hash<RestSchemaHostSourceInfo>> host_sources, *hash<RestSchemaActionSetOptionInfo> opts) {
         self.schema = schema;
         lazy_response_types = opts.lazy_response_types && !eager_response_types;
+        lazy_request_types = opts.lazy_request_types && !eager_response_types;
         self.manifest = manifest;
         self.refdata = refdata ?? {};
         self.peers = peers ?? ();
         self.host_sources = host_sources ?? {};
+
+        # the declarations that name options of an action are checked by its operation, which has its options now or on
+        # first use
+        *hash<string, list<hash<RestSchemaReferenceDataInfo>>> listings;
+        map listings{$1.action} += ($1,), self.refdata.iterator();
+        *hash<string, list<hash<RestSchemaHostSourceInfo>>> resolved_hosts;
+        map resolved_hosts{$1.action} += ($1,), self.host_sources.iterator();
+        hash<string, hash<RestSchemaReferenceDataInfo>> reachable_refdata = {};
+        map reachable_refdata{$1} = getReferenceDataDecl($1), keys getAllReferenceDataDecls();
 
         hash<string, string> seen_ops = {};
         # manifest entries by action ID, for resolving "variant_of" against what came before
@@ -292,16 +341,25 @@ public class RestSchemaActionSet inherits DataProvider::PublishedSchemaObject {
             # cached schema types makes the reference cycle detection scan the graph, which every operation
             # built from the schema extends, so doing it for each operation would scan the graph once per
             # operation
-            opmap{info.action} = new RestSchemaActionOperation(schema, info, hs, lazy_response_types);
+            opmap{info.action} = new RestSchemaActionOperation(schema, info, hs, lazy_response_types,
+                lazy_request_types, <RestSchemaActionDeclarationInfo>{
+                    "listings": listings{info.action} ?? (),
+                    "host_sources": resolved_hosts{info.action} ?? (),
+                    "reference_data": reachable_refdata,
+                });
         }
         checkReferenceData();
         checkHostSources();
+        map $1.checkDeclarations(), opmap.iterator();
         # the output-type callbacks of the actions whose output types are built on first use are created here, by
         # the code that builds the set, so that a callback that every caller uses carries no caller's sandbox
         # (qore#7714)
         foreach hash<auto> i in (opmap.pairIterator()) {
             if (i.value.isResponseTypeDeferred()) {
                 output_type_callbacks{i.key} = RestSchemaActionSet::makeOutputTypeCallback(i.value, schema);
+            }
+            if (i.value.isRequestTypeDeferred()) {
+                options_callbacks{i.key} = RestSchemaActionSet::makeOptionsCallback(i.value, schema);
             }
         }
         ++construction_count;
@@ -367,12 +425,22 @@ if (RestSchemaActionSet::getConstructionCount() <= before) {
         return lazy_response_types;
     }
 
-    #! Makes the action sets constructed afterwards build their output types at construction
-    /** Overrides @ref RestSchemaActions::RestSchemaActionSetOptionInfo::lazy_response_types "lazy_response_types"
-        for every set constructed in the process while it is set, so that a test suite can validate every
-        manifest at load or compare the output types built at construction with those built on first use.
+    #! Returns @ref True if the set builds request types and options on first use
+    /** @see @ref RestSchemaActions::RestSchemaActionSetOptionInfo::lazy_request_types "lazy_request_types"
 
-        @param eager @ref True to build output types at construction, @ref False to honor each set's option
+        @since RestSchemaActions 1.21
+    */
+    bool hasLazyRequestTypes() {
+        return lazy_request_types;
+    }
+
+    #! Makes the action sets constructed afterwards build all their types at construction
+    /** Overrides @ref RestSchemaActions::RestSchemaActionSetOptionInfo::lazy_response_types "lazy_response_types" and
+        @ref RestSchemaActions::RestSchemaActionSetOptionInfo::lazy_request_types "lazy_request_types" (since
+        RestSchemaActions 1.21) for every set constructed in the process while it is set, so that a test suite can
+        validate every manifest at load or compare the types built at construction with those built on first use.
+
+        @param eager @ref True to build all types at construction, @ref False to honor each set's options
 
         @throw PERMISSION-DENIED the caller is restricted with @ref Qore::PO_NO_PROCESS_CONTROL
         @throw SANDBOX-REGISTRATION-ERROR the caller is restricted code or acts for it
@@ -452,7 +520,9 @@ DataProviderActionCatalog::getActions("Stripe");
         @return the action definition; for a set with
         @ref RestSchemaActions::RestSchemaActionSetOptionInfo::lazy_response_types "lazy_response_types", an
         action whose output type is built on first use has a \c get_output_type callback in place of an
-        \c output_type
+        \c output_type; for a set with
+        @ref RestSchemaActions::RestSchemaActionSetOptionInfo::lazy_request_types "lazy_request_types", an action
+        whose options are built on first use has a \c get_options callback in place of \c options
 
         @note In a registration scope of the calling thread (a deferred action registration of the catalog, or
         @ref DataProvider::DataProvider::runRegistrationScope() "DataProvider::runRegistrationScope()"), the set's
@@ -486,7 +556,11 @@ DataProviderActionCatalog::getActions("Stripe");
         if (info.metadata) {
             rv.metadata = info.metadata;
         }
-        if (*hash<string, AbstractDataField> fields = op.getRequestFields()) {
+        if (op.isRequestTypeDeferred() && !exists common.message_formats && !common.hasKey("options")
+                && !common.hasKey("get_dynamic_options")) {
+            # built when the catalog first returns the action, which publishes them as the options
+            rv.get_options = getOptionsCallback(action, op);
+        } else if (*hash<string, AbstractDataField> fields = op.getRequestFields()) {
             rv.options = DataProviderActionCatalog::getActionOptionFromFields(fields);
         }
         if (op.isResponseTypeDeferred()) {
@@ -534,6 +608,30 @@ DataProviderActionCatalog::getActions("Stripe");
                 DataProvider::deferPublishedObject(rv, sub () {}, schema);
             }
             return rv;
+        };
+    }
+
+    #! Returns the callback building an action's options, which the set created when it was built
+    private code getOptionsCallback(string action, RestSchemaActionOperation op) {
+        # created when the set was built (qore#7714)
+        AutoLock al(callback_lock);
+        return options_callbacks{action}
+            ?? (options_callbacks{action} = RestSchemaActionSet::makeOptionsCallback(op, schema));
+    }
+
+    #! Returns a new callback building an operation's options; see makeOutputTypeCallback()
+    private static code makeOptionsCallback(RestSchemaActionOperation op, AbstractRestSchemaValidator schema) {
+        return *hash<string, hash<ActionOptionInfo>> sub () {
+            *AbstractDataProviderType type = op.getRequestType();
+            if (!type) {
+                return;
+            }
+            # a deferred type is still pending: it is committed by the batch
+            if (!op.isRequestTypePending() && SandboxManager::isSharedObject(op)
+                    && SandboxManager::isRegisteredObject(op)) {
+                DataProvider::deferPublishedObject(type, sub () {}, schema);
+            }
+            return DataProviderActionCatalog::getActionOptionFromFields(type.getFields());
         };
     }
 
@@ -671,9 +769,9 @@ DataProviderActionCatalog::getActions("Stripe");
     }
 
     #! Validates the host source declarations against the manifest and the overlays
-    /** Everything a host source needs to work is checked here, so that a manifest that has drifted from its
+    /** Everything a host source needs to work is checked, so that a manifest that has drifted from its
         schema fails when the module is loaded rather than at the moment a request would be sent to the
-        wrong host.
+        wrong host.  The options that it names are checked by RestSchemaActionOperation::checkDeclarations().
 
         @throw REST-SCHEMA-ACTION-ERROR a declaration is inconsistent, does not resolve, or omits the
         host suffixes that bound where the connection's credentials may be sent
@@ -712,43 +810,18 @@ DataProviderActionCatalog::getActions("Stripe");
                     "itself takes its host from host source %y; the lookup could never be made", i.key,
                     hs.action, lop.getInfo().host_from);
             }
-            hash<string, hash<RestSchemaFlatFieldInfo>> flat = lop.getFlatMap();
             string lookup_option = hs.lookup_option ?? hs.key_option;
-            if (DataProvider::AbstractDataProvider::isEncodingInvalid(lookup_option) || !exists flat{lookup_option}) {
-                throw "REST-SCHEMA-ACTION-ERROR", sprintf("host source %y passes the lookup key to option %s "
-                    "of action %y, which does not declare it; options: %y", i.key, DataProvider::AbstractDataProvider::getErrorName(lookup_option),
-                    hs.action, sort(keys flat));
-            }
-            foreach string opt in (keys hs.options) {
-                if (!exists flat{opt}) {
-                    throw "REST-SCHEMA-ACTION-ERROR", sprintf("host source %y passes option %s to action %y, "
-                        "which does not declare it; options: %y", i.key, DataProvider::AbstractDataProvider::getErrorName(opt), hs.action,
-                        sort(keys flat));
-                }
-                if (opt == lookup_option) {
-                    throw "REST-SCHEMA-ACTION-ERROR", sprintf("host source %y both fixes option %s and passes "
-                        "the lookup key into it; one of the two would silently win", i.key, DataProvider::AbstractDataProvider::getErrorName(opt));
-                }
-            }
-        }
-
-        # the option the host is resolved from is synthesized when the operation is built, so every action
-        # naming a host source has one; a manifest that dropped it with "ignore" would leave the host
-        # unresolvable, and that is worth catching here rather than at the moment a request is made
-        foreach hash<auto> i in (opmap.pairIterator()) {
-            if (!i.value.getInfo().host_from.val()) {
-                continue;
-            }
-            *string key_option = i.value.getHostKeyOption();
-            if (!key_option.val()) {
-                throw "REST-SCHEMA-ACTION-ERROR", sprintf("action %y takes its host from host source %y, but "
-                    "publishes no option to resolve it from; an overlay that drops the key option leaves "
-                    "the request with no host to go to", i.key, i.value.getInfo().host_from);
+            if (exists hs.options{lookup_option}) {
+                throw "REST-SCHEMA-ACTION-ERROR", sprintf("host source %y both fixes option %s and passes "
+                    "the lookup key into it; one of the two would silently win", i.key,
+                    DataProvider::AbstractDataProvider::getErrorName(lookup_option));
             }
         }
     }
 
-    #! Validates the reference data declarations against the manifest and the overlays
+    #! Validates the reference data declarations against the manifest
+    /** The options that they name are checked by RestSchemaActionOperation::checkDeclarations()
+    */
     private checkReferenceData() {
         foreach hash<auto> i in (refdata.pairIterator()) {
             hash<RestSchemaReferenceDataInfo> rd = i.value;
@@ -764,8 +837,8 @@ DataProviderActionCatalog::getActions("Stripe");
                 throw "REST-SCHEMA-ACTION-ERROR", "options_reference and reference_option must be set together";
             }
             if (rd.options_reference.val()) {
-                if (rd.option_sets || !opmap{rd.action}.getFlatMap().hasKey(rd.reference_option)
-                        || rd.options.hasKey(rd.reference_option) || rd.options_from.hasKey(rd.reference_option)) {
+                if (rd.option_sets || rd.options.hasKey(rd.reference_option)
+                        || rd.options_from.hasKey(rd.reference_option)) {
                     throw "REST-SCHEMA-ACTION-ERROR", sprintf("invalid reference partition option for %y", i.key);
                 }
                 hash<string, bool> seen = {i.key: True};
@@ -782,70 +855,10 @@ DataProviderActionCatalog::getActions("Stripe");
                     next = source.options_reference;
                 }
             }
-            # a fixed option that the listing action does not accept, or a value that its schema rejects (ex: a
-            # page size above the operation's maximum), would fail only when a user opened a dropdown, so check
-            # it now
-            RestSchemaActionOperation lop = opmap{rd.action};
-            hash<string, hash<RestSchemaFlatFieldInfo>> flat = lop.getFlatMap();
-            foreach hash<auto> o in (rd.options.pairIterator()) {
-                if (!exists flat{o.key}) {
-                    throw "REST-SCHEMA-ACTION-ERROR", sprintf("reference data %y passes option %s to action %y, "
-                        "which does not declare it; options: %y", i.key, DataProvider::AbstractDataProvider::getErrorName(o.key), rd.action,
-                        sort(keys flat));
-                }
-                try {
-                    lop.checkOptionValue(o.key, o.value);
-                } catch (hash<ExceptionInfo> ex) {
-                    # the check did not end: a schema error would be kept for the next readers
-                    if (is_reader_failure(ex.err)) {
-                        rethrow;
-                    }
-                    throw "REST-SCHEMA-ACTION-ERROR", sprintf("reference data %y passes %s in option %y to action "
-                        "%y, which its schema rejects: %s: %s", i.key, DataProvider::AbstractDataProvider::getErrorValue(o.value), o.key, rd.action,
-                        ex.err, ex.desc);
-                }
-            }
             foreach string opt in (keys rd.options_from) {
-                if (!exists flat{opt}) {
-                    throw "REST-SCHEMA-ACTION-ERROR", sprintf("reference data %y forwards a value into option "
-                        "%s of action %y, which does not declare it; options: %y", i.key, DataProvider::AbstractDataProvider::getErrorName(opt),
-                        rd.action, sort(keys flat));
-                }
                 if (exists rd.options{opt}) {
                     throw "REST-SCHEMA-ACTION-ERROR", sprintf("reference data %y both fixes option %s and "
                         "forwards a value into it; one of the two would silently win", i.key, DataProvider::AbstractDataProvider::getErrorName(opt));
-                }
-            }
-        }
-
-        # every ref_data named by an overlay must be declared, or the dropdown would silently stay empty
-        foreach hash<auto> i in (opmap.pairIterator()) {
-            *hash<string, AbstractDataField> fields = i.value.getRequestFields();
-            foreach hash<auto> f in (fields.pairIterator()) {
-                *hash<auto> attr = f.value.getAttributes();
-                foreach string key in (("ref_data", "element_ref_data")) {
-                    if (!attr{key}.val()) {
-                        continue;
-                    }
-                    *hash<RestSchemaReferenceDataInfo> rd = getReferenceDataDecl(attr{key});
-                    if (!rd) {
-                        throw "REST-SCHEMA-ACTION-ERROR", sprintf("action %y option %y declares %s %y, which is "
-                            "not declared in the reference data of this action set or any of its peers; "
-                            "declared reference data: %y", i.key, f.key, key, attr{key},
-                            sort(keys getAllReferenceDataDecls()));
-                    }
-                    # a forwarded value has to come from somewhere: an action offering a dropdown scoped by
-                    # a value it does not itself have would show an empty list and no reason for it
-                    list<string> sources = map $1, rd.options_from.iterator();
-                    sources += map $1, rd.filter_from.iterator();
-                    foreach string from in (sources) {
-                        if (!exists fields{from}) {
-                            throw "REST-SCHEMA-ACTION-ERROR", sprintf("action %y option %y declares %s %y, "
-                                "which is scoped by option %y; action %y does not declare that option, so the "
-                                "dropdown could never be populated; options: %y", i.key, f.key, key,
-                                attr{key}, from, i.key, sort(keys fields));
-                        }
-                    }
                 }
             }
         }

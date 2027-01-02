@@ -24,6 +24,15 @@
 
 #! contains all public definitions in the GrokDataProvider module
 public namespace GrokDataProvider {
+#! Encodes a resource ID as a single URL path segment
+string sub grokPathId(string id) {
+    string segment = trim(id);
+    if (!segment || segment == "." || segment == "..") {
+        throw "INVALID-REQUEST", "Grok resource IDs cannot be blank or dot segments";
+    }
+    return encode_url(id, True);
+}
+
 #! Conversation context store for persisting response context
 /** Implementations must return and accept a hash compatible with:
         - \c previous_response_id (string, required)

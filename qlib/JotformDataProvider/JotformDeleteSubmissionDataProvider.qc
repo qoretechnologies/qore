@@ -122,14 +122,13 @@ public class JotformDeleteSubmissionDataProvider inherits JotformDataProviderBas
         @return confirmation of deletion
     */
     private auto doRequestImpl(auto req, *hash<auto> request_options) {
-        @assert(req.submissionID.val(), "submissionID is required to delete a submission");
-
         # Extract plain value if submissionID comes from ref_data
-        string submission_id = req.submissionID.value ?? req.submissionID;
+        string submission_id = string(req.submissionID.value ?? req.submissionID ?? "");
+        string enc_submission_id = pathId(submission_id, "submissionID");
 
         @debug(log(LoggerLevel::DEBUG, "doRequestImpl: deleting submission %s", submission_id));
 
-        hash<auto> response = doDelete(sprintf("/submission/%s", submission_id));
+        hash<auto> response = doDelete(sprintf("/submission/%s", enc_submission_id));
 
         @debug(log(LoggerLevel::DEBUG, "doRequestImpl: delete response=%y", http_mask_value(response)));
 

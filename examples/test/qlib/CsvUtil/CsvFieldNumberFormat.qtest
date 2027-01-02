@@ -38,6 +38,7 @@ public class CsvFieldNumberFormatTest inherits QUnit::Test {
     }
 
     constructor() : Test("CsvFieldNumberFormatTest", "1.0") {
+        addTestCase("CSV dialect and current record shape", \dialectTest());
         addTestCase("reading with a field format", \readTest());
         addTestCase("a field format overrides number_format", \overrideTest());
         addTestCase("invalid values", \invalidTest());
@@ -221,5 +222,32 @@ public class CsvFieldNumberFormatTest inherits QUnit::Test {
             rv += i.getValue();
         }
         return rv;
+    }
+
+    dialectTest() {
+        CsvDataIterator plain("n,s\n-3,ž\n", {"header_names": True});
+        assertEq(",", plain.getSeparator());
+        assertEq("\"", plain.getQuote());
+        assertEq("", plain.getQuoteEscape());
+        assertTrue(plain.next());
+        assertEq(True, plain.valid());
+        hash<auto> row = {"n": "-3", "s": "ž"};
+        assertEq(row, plain.getRecord());
+        assertEq(row, plain.getRecord(False));
+        hash<auto> extended = plain.getRecord(True);
+        assertTrue(extended.hasKey("type"));
+        assertEq(row, extended.record);
+        assertFalse(plain.next());
+        assertEq(False, plain.valid());
+
+        string value = strmul("猫", 2048);
+        CsvDataIterator custom("n;s\n-5;'a!';" + value + "'\n", {
+            "header_names": True, "separator": ";", "quote": "'", "quote_escape": "!",
+        });
+        assertEq(";", custom.getSeparator());
+        assertEq("'", custom.getQuote());
+        assertEq("!", custom.getQuoteEscape());
+        assertTrue(custom.next());
+        assertEq({"n": "-5", "s": "a';" + value}, custom.getRecord());
     }
 }

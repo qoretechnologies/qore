@@ -1,0 +1,346 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+
+/*  KatanaAppResponses.qtest Copyright 2026 Qore Technologies, s.r.o.
+
+    Permission is hereby granted, free of charge, to any person obtaining a
+    copy of this software and associated documentation files (the "Software"),
+    to deal in the Software without restriction, including without limitation
+    the rights to use, copy, modify, merge, publish, distribute, sublicense,
+    and/or sell copies of the Software, and to permit persons to whom the
+    Software is furnished to do so, subject to the following conditions:
+
+    The above copyright notice and this permission notice shall be included in
+    all copies or substantial portions of the Software.
+
+    THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+    IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+    FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+    AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+    LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING
+    FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
+    DEALINGS IN THE SOFTWARE.
+*/
+
+%modern
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires Util
+%requires QUnit
+%requires Logger
+%requires HttpServer
+%requires DataProvider
+%requires RestClient
+%requires RestClientIo
+%requires KatanaRestClient
+%requires KatanaDataProvider
+%requires json
+
+%exec-class KatanaAppResponsesTest
+
+class MockKatanaHandler inherits AbstractHttpRequestHandler {
+    public {
+        list<hash<auto>> requests = ();
+        *code handler;
+    }
+
+    hash<auto> handleRequest(hash<auto> cx, hash<auto> hdr, *data body) {
+        *string raw_path = cx.raw_path ?? hdr.path;
+        string path_only = raw_path ?? "";
+        *string query;
+        int qpos = path_only.find("?");
+        if (qpos >= 0) {
+            query = path_only.substr(qpos + 1);
+            path_only = path_only.substr(0, qpos);
+        }
+        if (path_only !~ /^\//) {
+            path_only = "/" + path_only;
+        }
+        auto parsed_body;
+        if (exists body) {
+            if (body.typeCode() == NT_STRING && hdr."content-type" =~ /json/i) {
+                parsed_body = parse_json(body);
+            } else {
+                parsed_body = body;
+            }
+        }
+        hash<auto> rec = {
+            "method": hdr.method,
+            "path": path_only,
+            "query": query,
+            "headers": hdr,
+            "body": parsed_body,
+        };
+        push requests, rec;
+
+        if (handler) {
+            *hash<auto> rv = handler(rec);
+            if (exists rv) {
+                return rv;
+            }
+        }
+        return makeJsonResponse(404, {"message": sprintf("unhandled mock Katana %s %s", hdr.method, raw_path)});
+    }
+
+    static hash<auto> makeJsonResponse(int code, auto body, *hash<auto> hdr) {
+        return {
+            "code": code,
+            "body": make_json(body),
+            "hdr": {"Content-Type": "application/json"} + (hdr ?? {}),
+        };
+    }
+
+    static hash<auto> makeNoContentResponse() {
+        return {"code": 204, "body": "", "hdr": {}};
+    }
+}
+
+public class KatanaAppResponsesTest inherits QUnit::Test {
+    private {
+        HttpServer server;
+        MockKatanaHandler mock;
+        int port;
+    }
+
+    constructor() : Test("KatanaAppResponsesTest", "1.0", \ARGV) {
+        addTestCase("collection list, single-record by path, limit=0, local filter and offset", \listByPathTest());
+        addTestCase("collection list and single-record by ids= filter (customers, addresses)", \listByIdsFilterTest());
+        addTestCase("standard create, update, delete and UTC date serialization", \crudActionsTest());
+        addTestCase("dynamic purchase-order create/update and inventory threshold actions", \specialActionsTest());
+        addTestCase("API error enrichment over loopback HTTP", \errorHandlingTest());
+
+        set_return_value(main());
+    }
+
+    globalSetUp() {
+        Logger logger("test", LoggerLevel::getLevelFatal());
+        mock = new MockKatanaHandler();
+        server = new HttpServer(<HttpServerOptionInfo>{"logger": logger});
+        server.setDefaultHandler("katana", mock);
+        hash<auto> linfo = server.addListener(<HttpListenerOptionInfo>{
+            "service": 0,
+            "node": "127.0.0.1",
+        });
+        port = linfo.port;
+    }
+
+    globalTearDown() {
+        if (server) {
+            server.stop();
+        }
+    }
+
+    private KatanaDataProvider::KatanaDataProvider makeProvider() {
+        RestClientIo::RestClientIo rest({
+            "url": sprintf("http://127.0.0.1:%d/v1", port),
+            "data": "json",
+            "headers": {"Authorization": "Bearer katana-test-key"},
+        });
+        return new KatanaDataProvider::KatanaDataProvider(rest);
+    }
+
+    private resetMock(*code h) {
+        mock.requests = ();
+        mock.handler = h;
+    }
+
+    listByPathTest() {
+        KatanaDataProvider::KatanaDataProvider dp = makeProvider();
+        AbstractDataProvider products = dp.getChildProviderEx("products");
+
+        # 1. limit: 0 makes 0 HTTP requests
+        resetMock(*hash<auto> sub (hash<auto> req) {
+            return MockKatanaHandler::makeJsonResponse(200, {"data": ({"id": 1, "name": "Widget"},)});
+        });
+        assertEq((), map $1, products.searchRecords(NOTHING, {"limit": 0}));
+        assertEq(0, mock.requests.size(), "limit: 0 makes zero HTTP requests");
+
+        # 2. Multi-page local filter + limit=1 + offset + columns: must fetch page 2 and NOT send offset/columns
+        resetMock(*hash<auto> sub (hash<auto> req) {
+            if (req.path == "/v1/products") {
+                if (req.query =~ /page=2/) {
+                    return MockKatanaHandler::makeJsonResponse(200, {
+                        "data": (
+                            {"id": 251, "name": "MatchA"},
+                            {"id": 252, "name": "MatchB"},
+                        ),
+                    });
+                }
+                list<hash<auto>> page1 = ();
+                for (int i = 1; i <= 250; ++i) {
+                    push page1, {"id": i, "name": "Skip"};
+                }
+                return MockKatanaHandler::makeJsonResponse(200, {"data": page1});
+            }
+            if (req.path == "/v1/products/42") {
+                return MockKatanaHandler::makeJsonResponse(200, {"id": 42, "name": "Single"});
+            }
+            if (req.path == "/v1/products/999") {
+                return MockKatanaHandler::makeJsonResponse(200, {});
+            }
+        });
+
+        list<hash<auto>> rows = map $1, products.searchRecords({"name": dp_op_ne("Skip")}, {"limit": 1});
+        assertEq(2, mock.requests.size(), "local filter fetches across pages");
+        assertEq(1, rows.size());
+        assertEq(251, rows[0].id);
+        assertEq("MatchA", rows[0].name);
+
+        # 3. Single-record lookup by path
+        rows = map $1, products.searchRecords(NOTHING, {"id": 42});
+        assertEq(1, rows.size());
+        assertEq("Single", rows[0].name);
+
+        # 4. Empty hash response yields 0 records (not ({},))
+        rows = map $1, products.searchRecords(NOTHING, {"id": 999});
+        assertEq(0, rows.size(), "empty single-record response yields 0 rows");
+    }
+
+    listByIdsFilterTest() {
+        KatanaDataProvider::KatanaDataProvider dp = makeProvider();
+
+        resetMock(*hash<auto> sub (hash<auto> req) {
+            if (req.path == "/v1/customers") {
+                return MockKatanaHandler::makeJsonResponse(200, {
+                    "data": ({"id": 7, "name": "Acme"},),
+                });
+            }
+            if (req.path == "/v1/customer_addresses") {
+                return MockKatanaHandler::makeJsonResponse(200, {
+                    "data": ({"id": 12, "customer_id": 7, "entity_type": "billing"},),
+                });
+            }
+        });
+
+        list<hash<auto>> cust = map $1, dp.getChildProviderEx("customers").searchRecords(NOTHING, {"id": 7});
+        assertEq(1, cust.size());
+        assertEq("Acme", cust[0].name);
+        assertEq("/v1/customers", mock.requests[0].path);
+        assertRegex("ids=7", mock.requests[0].query);
+
+        # customer_addresses renames customer_id -> customer_ids
+        list<hash<auto>> addrs = map $1, dp.getChildProviderEx("customer-addresses").searchRecords(
+            NOTHING, {"customer_id": 7, "limit": 10});
+        assertEq(1, addrs.size());
+        assertRegex("customer_ids=7", mock.requests[1].query);
+    }
+
+    crudActionsTest() {
+        KatanaDataProvider::KatanaDataProvider dp = makeProvider();
+
+        resetMock(*hash<auto> sub (hash<auto> req) {
+            if (req.method == "POST" && req.path == "/v1/products") {
+                return MockKatanaHandler::makeJsonResponse(201, {"id": 100, "name": req.body.name});
+            }
+            if (req.method == "PATCH" && req.path == "/v1/products/100") {
+                return MockKatanaHandler::makeJsonResponse(200, {"id": 100, "name": req.body.name});
+            }
+            if (req.method == "DELETE" && req.path == "/v1/products/100") {
+                return MockKatanaHandler::makeNoContentResponse();
+            }
+            if (req.method == "POST" && req.path == "/v1/sales_orders") {
+                return MockKatanaHandler::makeJsonResponse(201, {
+                    "id": 200,
+                    "order_no": req.body.order_no,
+                    "order_created_date": req.body.order_created_date,
+                });
+            }
+        });
+
+        # Create
+        hash<auto> created = dp.getChildProviderEx("products").getChildProviderEx("create").doRequest({
+            "name": "Gearbox", "uom": "pcs", "variants": ({"sku": "GB-1"},),
+        });
+        assertEq(100, created.id);
+        assertEq("POST", mock.requests[0].method);
+        assertEq("/v1/products", mock.requests[0].path);
+
+        # Update (strips id from body)
+        hash<auto> updated = dp.getChildProviderEx("products").getChildProviderEx("update").doRequest({
+            "id": 100, "name": "Gearbox v2",
+        });
+        assertEq("Gearbox v2", updated.name);
+        assertEq("PATCH", mock.requests[1].method);
+        assertEq("/v1/products/100", mock.requests[1].path);
+        assertFalse(mock.requests[1].body.hasKey("id"), "id is stripped from PATCH body");
+
+        # Delete (204 No Content -> NOTHING)
+        assertNothing(dp.getChildProviderEx("products").getChildProviderEx("delete").doRequest({"id": 100}));
+        assertEq("DELETE", mock.requests[2].method);
+        assertEq("/v1/products/100", mock.requests[2].path);
+
+        # Create with NT_DATE -> serialized as UTC ISO-8601
+        hash<auto> so = dp.getChildProviderEx("sales-orders").getChildProviderEx("create").doRequest({
+            "order_no": "SO-1",
+            "customer_id": 7,
+            "order_created_date": 2026-05-01T14:30:00+02:00,
+            "sales_order_rows": ({"variant_id": 10, "quantity": 2},),
+        });
+        assertEq("2026-05-01T12:30:00Z", so.order_created_date);
+    }
+
+    specialActionsTest() {
+        KatanaDataProvider::KatanaDataProvider dp = makeProvider();
+
+        resetMock(*hash<auto> sub (hash<auto> req) {
+            if (req.method == "POST" && req.path == "/v1/purchase_orders") {
+                return MockKatanaHandler::makeJsonResponse(201, {"id": 300} + req.body);
+            }
+            if (req.method == "POST" && req.path == "/v1/inventory_safety_stock_levels") {
+                return MockKatanaHandler::makeJsonResponse(200, req.body);
+            }
+            if (req.method == "POST" && req.path == "/v1/inventory_reorder_points") {
+                return MockKatanaHandler::makeJsonResponse(200, req.body);
+            }
+        });
+
+        # Dynamic request type on purchase-orders/create
+        AbstractDataProvider po_create = dp.getChildProviderEx("purchase-orders").getChildProviderEx("create");
+        assertFalse(po_create.getRequestTypeWithOptions({"entity_type": "regular"}).getFields().hasKey(
+            "tracking_location_id"));
+        assertTrue(po_create.getRequestTypeWithOptions({"entity_type": "outsourced"}).getFields().hasKey(
+            "tracking_location_id"));
+
+        hash<auto> po = po_create.doRequest({
+            "order_no": "PO-1",
+            "entity_type": "outsourced",
+            "supplier_id": 5,
+            "location_id": 1,
+            "tracking_location_id": 2,
+            "purchase_order_rows": ({"variant_id": 10, "quantity": 5, "price_per_unit": 12.5},),
+        });
+        assertEq(300, po.id);
+        assertEq(2, po.tracking_location_id);
+
+        # Inventory threshold actions
+        AbstractDataProvider inv = dp.getChildProviderEx("inventory");
+        hash<auto> ss = inv.getChildProviderEx("set-safety-stock-level").doRequest({
+            "variant_id": 10, "location_id": 1, "value": 25.0,
+        });
+        assertEq(25, ss.value.toInt());
+        assertEq("/v1/inventory_safety_stock_levels", mock.requests[1].path);
+
+        hash<auto> rp = inv.getChildProviderEx("set-reorder-point").doRequest({
+            "variant_id": 10, "location_id": 1, "value": 50.0,
+        });
+        assertEq(50, rp.value.toInt());
+        assertEq("/v1/inventory_reorder_points", mock.requests[2].path);
+    }
+
+    errorHandlingTest() {
+        KatanaDataProvider::KatanaDataProvider dp = makeProvider();
+        resetMock(*hash<auto> sub (hash<auto> req) {
+            return MockKatanaHandler::makeJsonResponse(422, {
+                "message": "Validation failed",
+                "errors": (
+                    {"path": "name", "message": "is required"},
+                    {"path": "uom", "message": "invalid unit"},
+                ),
+            });
+        });
+
+        assertThrows("REST-RESPONSE-ERROR", "Validation failed.*name: is required; uom: invalid unit",
+            \dp.getChildProviderEx("products").getChildProviderEx("create").doRequest(),
+            ({"name": "Bad", "variants": ({"sku": "BAD-1"},)},));
+    }
+}

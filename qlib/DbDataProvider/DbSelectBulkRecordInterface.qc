@@ -139,9 +139,7 @@ public class DbSelectBulkRecordInterface inherits AbstractDataProviderBulkRecord
     }
 
     #! Returns a native columnar block according to the block size
-    /** @throw INVALID-ITERATOR the iterator is not pointing at a valid element
-
-        @note This call moves the internal record pointer forward, therefore multiple calls of this methods will
+    /** @note This call moves the internal record pointer forward, therefore multiple calls of this methods will
         return different results as long as data is available
     */
     private *auto getShapedValueImpl() {
@@ -154,9 +152,7 @@ public class DbSelectBulkRecordInterface inherits AbstractDataProviderBulkRecord
     }
 
     #! Returns a hash of lists according to the block size
-    /** @throw INVALID-ITERATOR the iterator is not pointing at a valid element
-
-        @note This call moves the internal record pointer forward, therefore multiple calls of this methods will
+    /** @note This call moves the internal record pointer forward, therefore multiple calls of this methods will
         return different results as long as data is available
     */
     private *hash<string, list<auto>> getValueImpl() {

@@ -92,7 +92,7 @@ class HttpClientSocketShutdownTest inherits QUnit::Test {
             "it did not wait for its time limit");
         auto v = result.get(HoldWait);
         assertEq("hash<ExceptionInfo>", v.fullType(), sprintf("the request fails: %y", v));
-        assertNeq("HTTP-CLIENT-TIMEOUT", v.err, "the request does not reach its time limit");
+        assertNRegex("TIMEOUT", v.err, "the request does not reach its time limit");
         assertEq(0, result.size(), "it fails once");
         checkConnection(mgr, url, conn);
     }

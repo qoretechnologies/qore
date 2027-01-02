@@ -30,6 +30,7 @@
 */
 
 #include <qore/Qore.h>
+#include "qore/intern/QoreSandboxMemory.h"
 #include "qore/intern/qore_string_private.h"
 #include "qore/intern/QorePseudoMethods.h"
 
@@ -231,7 +232,8 @@ list<binary> <binary>::split(data separator, bool keep_trailing_empty = False) [
     size_t bin_len;
     q_get_data(separator, bin_ptr, bin_len);
 
-    return split_intern(bin_ptr, bin_len, (const char*)b->getPtr(), b->size(), nullptr, false, keep_trailing_empty);
+    return split_intern(bin_ptr, bin_len, (const char*)b->getPtr(), b->size(), nullptr, false, keep_trailing_empty,
+        xsink);
 }
 
 //! Returns the <a href="http://en.wikipedia.org/wiki/MD5">MD5 message digest</a> of the binary data as a hex string
@@ -302,7 +304,7 @@ string <binary>::toSHA1() [const;flags=RET_VALUE_ONLY] {
 
     @par Example:
     @code{.py}
-string str = binary("hello").toSHA224("hello"); # returns "ea09ae9cc6768c50fcee903ed054556e5bfc8347907f12598aa24193"
+string str = binary("hello").toSHA224(); # returns "ea09ae9cc6768c50fcee903ed054556e5bfc8347907f12598aa24193"
     @endcode
 
     @throw SHA224-DIGEST-ERROR error calculating digest (should not normally happen)
@@ -452,7 +454,7 @@ string <binary>::toHex() [const;flags=CONSTANT] {
     @par Example: C \c unsigned\ char[] literal body
     @code{.py}
 string body = b.toHexArray(" 0x", ",", 12, "\n ");
-# "\n  0x00, 0x01, ...\n  0x0c, 0x0d, ..."
+# " 0x00, 0x01, ...,\n  0x0c, 0x0d, ..."
     @endcode
 
     @par Example: Python bytes literal body
@@ -500,13 +502,17 @@ string <binary>::toHexArray(*string byte_prefix, *string byte_suffix, int bytes_
 
     // Pre-compute output size to avoid realloc inside the hot loop
     size_t per_byte = bp_len + 2 + bs_len;
-    size_t out_size = size * per_byte;
+    size_t out_size = qore_sb_mul(size, per_byte);
     if (bytes_per_line > 0 && size > 0) {
         size_t line_count = (size - 1) / static_cast<size_t>(bytes_per_line);
-        out_size += line_count * ls_len;
+        out_size = qore_sb_add(out_size, qore_sb_mul(line_count, ls_len));
+    }
+    if (qore_sb_check_large_alloc(out_size, xsink, "<binary>::toHexArray()")) {
+        return QoreValue();
     }
 
-    QoreStringNode* rv = new QoreStringNode;
+    // released if the program's limit ends the call
+    SimpleRefHolder<QoreStringNode> rv(new QoreStringNode);
     rv->reserve(out_size + 1);
 
     const int bpl = bytes_per_line;
@@ -530,7 +536,7 @@ string <binary>::toHexArray(*string byte_prefix, *string byte_suffix, int bytes_
         }
         ++col;
     }
-    return rv;
+    return rv.release();
 }
 
 //! Returns the base64-encoded representation of the binary object
@@ -614,7 +620,7 @@ binary <binary>::substr(softint start) [const;flags=CONSTANT,NAMED_ARGS] {
 
     @par Example:
     @code{.py}
-# get the last 5 bytes of the last 10 bytes of a binary object
+# get the first 5 bytes of the last 10 bytes of a binary object
 binary b1 = b0.substr(-10, 5);
     @endcode
 

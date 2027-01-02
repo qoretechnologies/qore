@@ -1,0 +1,930 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+# A thread counts against the sandbox that governs the code that starts it and against the sandbox of every enclosing
+# call with a thread limit: all of them or none, each one once, until the thread ends.
+#
+# The threads of the cases report when they run and wait on a queue, so the number of threads that run is known; a
+# thread that has ended is waited for with the count of the OS threads of its sandbox, which falls after its slot.
+
+%modern
+%no-child-restrictions
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+
+%requires QUnit
+
+%exec-class ThreadLimitEnclosingTest
+
+#! an object of the host that keeps a pool from its first use on
+class ThreadLimitLentObject {
+    private {
+        *ThreadPool pool;
+    }
+
+    open() {
+        pool = new ThreadPool(2);
+    }
+
+    submit(Queue started, Queue gate) {
+        pool.submit(sub () {
+            started.push(True);
+            gate.get(60s);
+        });
+    }
+
+    close() {
+        if (pool) {
+            pool.stopWait();
+            remove pool;
+        }
+    }
+}
+
+class ThreadLimitEnclosingTest inherits QUnit::Test {
+    private {
+        #! the time limit of the waits, which no successful case reaches
+        const Timeout = 60s;
+
+        #! the code that starts threads
+        const Code = "
+# starts up to n threads that each report their start and wait on the gate; returns their number, and the error that
+# refused one
+hash<auto> sub start(string how, int n, Queue started, Queue gate) {
+    code task = sub () {
+        started.push(True);
+        gate.get(60s);
+    };
+    int count = 0;
+    try {
+        while (count < n) {
+            switch (how) {
+                case 'background': background task(); break;
+                case 'call_async': call_async(task); break;
+                default: throw 'UNKNOWN', how;
+            }
+            ++count;
+        }
+    } catch (hash<ExceptionInfo> ex) {
+        return {'count': count, 'err': ex.err, 'desc': ex.desc};
+    }
+    return {'count': count};
+}
+
+# returns code of this Program that starts threads
+code sub get_starter(int n, Queue started, Queue gate) {
+    return hash<auto> sub () { return start('background', n, started, gate); };
+}
+
+# starts a thread that starts threads itself
+sub start_nested(int n, Queue started, Queue gate, Queue result) {
+    background sub () {
+        result.push(start('background', n, started, gate));
+        gate.get(60s);
+    }();
+}
+
+# submits tasks; returns their number, and the error that refused one
+hash<auto> sub submit(ThreadPool tp, int n, Queue started, Queue gate) {
+    int count = 0;
+    try {
+        while (count < n) {
+            tp.submit(sub () {
+                started.push(True);
+                gate.get(60s);
+            });
+            ++count;
+        }
+    } catch (hash<ExceptionInfo> ex) {
+        return {'count': count, 'err': ex.err, 'desc': ex.desc};
+    }
+    return {'count': count};
+}
+
+ThreadPool sub make_pool(int max, int min_idle = 0) {
+    return new ThreadPool(max, min_idle, min_idle);
+}
+
+SandboxManager sub make_sandbox() {
+    return new SandboxManager();
+}
+
+int sub sandbox_limit() {
+    return new SandboxManager().getMaxThreads();
+}
+
+nothing sub set_limit(SandboxManager sm, int n) {
+    sm.setMaxThreads(n);
+}
+
+auto sub call_code(code c) {
+    return c();
+}
+
+# gives work that starts threads, with the context of this call
+hash<auto> sub get_work(int n, Queue started, Queue gate) {
+    return {
+        'ctx': get_call_context(),
+        'work': hash<auto> sub () { return start('background', n, started, gate); },
+    };
+}
+
+# runs work in the context of the call that gave it
+auto sub run_work(hash<auto> h) {
+    return with_call_context(h.ctx, h.work);
+}
+";
+
+        #! the code that calls an inner Program that the host set up before
+        const Outer = "
+our Program inner;
+sub set_inner(Program p) {
+    inner = p;
+}
+auto sub call(string f, *softlist<auto> args) {
+    return inner.callFunctionArgs(f, args);
+}
+";
+    }
+
+    constructor() : Test("ThreadLimitEnclosingTest", "1.0", \ARGV) {
+        addTestCase("the limit of the enclosing call holds in an inner sandbox", \enclosingTest());
+        addTestCase("an inner sandbox without a limit of its own", \innerWithoutLimitTest());
+        addTestCase("the first full limit refuses the thread", \firstFullTest());
+        addTestCase("a refused thread is counted nowhere", \refusedTest());
+        addTestCase("three levels", \threeLevelsTest());
+        addTestCase("the same sandbox twice counts once", \sameSandboxTest());
+        addTestCase("a thread that starts threads", \nestedThreadTest());
+        addTestCase("a timer callback", \timerTest());
+        addTestCase("the inner Program is released while its threads run", \innerReleasedTest());
+        addTestCase("a limit that is changed during the call", \changedLimitTest());
+        addTestCase("the first limit of an enclosing sandbox holds at once", \firstLimitTest());
+        addTestCase("a governed call", \composedTest());
+        addTestCase("a trusted build does not count at its caller", \trustedBuildTest());
+        addTestCase("code of the caller that a trusted build calls", \callerInBuildTest());
+        addTestCase("work in the context of another call", \callContextTest());
+        addTestCase("the limits of sandboxes that the code creates", \capTest());
+        addTestCase("pool: a task counts at the enclosing sandbox of its submitter", \poolSubmitterTest());
+        addTestCase("pool: the sandbox of the creator is not that of a submitter", \poolCreatorTest());
+        addTestCase("pool: its own thread and idle workers count for its life", \poolLifeTest());
+        addTestCase("pool: a waiting task starts when the enclosing sandbox has a place", \poolWaitTest());
+        addTestCase("pool: a reserved place is used after its sandbox is gone", \poolReservedTest());
+        addTestCase("pool: a reserved place serves an equal set of sandboxes", \poolEqualSetTest());
+        addTestCase("a pool that a lent object keeps counts at the borrower", \lentPoolTest());
+        addTestCase("a start that waits for ended threads can be cancelled", \cancelledWaitTest());
+
+        addTestCase("a start does not wait for a thread that waits for the starting one", \endingThreadTest());
+        addTestCase("a start in the destructor of an ending thread does not wait", \teardownStartTest());
+        addTestCase("the threads of parallel_map()", \parallelMapTest());
+
+        set_return_value(main());
+    }
+
+    #! returns a Program with a sandbox and the given thread limit (0 = none)
+    private list<auto> make(string source, int limit) {
+        SandboxManager sm();
+        if (limit) {
+            sm.setMaxThreads(limit);
+        }
+        Program p(PO_NEW_STYLE | PO_NO_CHILD_PO_RESTRICTIONS);
+        p.parse(source, "code");
+        p.setSandboxManager(sm);
+        return (p, sm);
+    }
+
+    #! returns an outer and an inner Program with their sandboxes
+    private hash<auto> makeTwo(int outer_limit, int inner_limit) {
+        (Program inner, SandboxManager inner_sm) = make(Code, inner_limit);
+        (Program outer, SandboxManager outer_sm) = make(Outer + Code, outer_limit);
+        outer.callFunction("set_inner", inner);
+        return {"outer": outer, "outer_sm": outer_sm, "inner": inner, "inner_sm": inner_sm};
+    }
+
+    #! waits until the given number of threads has started
+    private waitStarted(Queue started, int n) {
+        for (int i = 0; i < n; ++i) {
+            started.get(Timeout);
+        }
+        assertEq(0, started.size());
+    }
+
+    #! ends n threads
+    private end(Queue gate, int n) {
+        for (int i = 0; i < n; ++i) {
+            gate.push(True);
+        }
+    }
+
+    #! waits until at most n threads of the sandbox are left, which have released their slots then
+    private waitLeft(SandboxManager sm, int n, *string label) {
+%ifdef QoreDebug
+        assertEq(n, dbg_sandbox_os_thread_wait(sm, n, 60000), label ?? "threads left");
+%else
+        testSkip("the rest requires a debug build");
+%endif
+    }
+
+    private assertRefused(int count, int limit, hash<auto> h, string label = "refused") {
+        assertEq(count, h.count, label);
+        assertEq("THREAD-CREATION-FAILURE", h.err, label);
+        assertRegex("sandbox thread limit of " + limit + " reached", h.desc, label);
+    }
+
+    #! refused by a sandbox that does not govern the code, which is not told the limit
+    private assertOuterRefused(int count, hash<auto> h, string label = "refused by an outer sandbox") {
+        assertEq(count, h.count, label);
+        assertEq("THREAD-CREATION-FAILURE", h.err, label);
+        assertRegex("a sandbox of the calls that the code is in has reached its thread limit", h.desc, label);
+        assertNRegex("[0-9]", h.desc, label);
+    }
+
+    enclosingTest() {
+        foreach string how in ("background", "call_async") {
+            hash<auto> h = makeTwo(2, 100);
+            Queue started();
+            Queue gate();
+            on_error end(gate, 100);
+            assertOuterRefused(2, h.outer.callFunction("call", "start", (how, 6, started, gate)), how);
+            waitStarted(started, 2);
+            # without the outer call, only the limit of the inner sandbox holds
+            assertEq({"count": 3}, h.inner.callFunction("start", how, 3, started, gate), how);
+            waitStarted(started, 3);
+            end(gate, 5);
+            waitLeft(h.inner_sm, 0);
+            waitLeft(h.outer_sm, 0);
+        }
+    }
+
+    innerWithoutLimitTest() {
+        hash<auto> h = makeTwo(4, 0);
+        Queue started();
+        Queue gate();
+        on_error end(gate, 100);
+        assertOuterRefused(4, h.outer.callFunction("call", "start", ("background", 6, started, gate)));
+        waitStarted(started, 4);
+        # one ends, and another one starts
+        end(gate, 1);
+        waitLeft(h.outer_sm, 3);
+        assertOuterRefused(1, h.outer.callFunction("call", "start", ("background", 6, started, gate)));
+        waitStarted(started, 1);
+        end(gate, 4);
+        waitLeft(h.outer_sm, 0);
+    }
+
+    firstFullTest() {
+        # the inner limit is the lower one
+        hash<auto> h = makeTwo(5, 2);
+        Queue started();
+        Queue gate();
+        on_error end(gate, 100);
+        assertRefused(2, 2, h.outer.callFunction("call", "start", ("background", 6, started, gate)));
+        # the outer sandbox has three places left for its own code
+        assertRefused(3, 5, h.outer.callFunction("start", "background", 6, started, gate));
+        waitStarted(started, 5);
+        end(gate, 5);
+        waitLeft(h.inner_sm, 0);
+        waitLeft(h.outer_sm, 0);
+    }
+
+    refusedTest() {
+        hash<auto> h = makeTwo(1, 3);
+        Queue started();
+        Queue gate();
+        on_error end(gate, 100);
+        assertEq({"count": 1}, h.outer.callFunction("start", "background", 1, started, gate));
+        for (int i = 0; i < 5; ++i) {
+            assertOuterRefused(0, h.outer.callFunction("call", "start", ("background", 1, started, gate)));
+        }
+        # all three places of the inner sandbox are free
+        assertRefused(3, 3, h.inner.callFunction("start", "background", 6, started, gate));
+        waitStarted(started, 4);
+        end(gate, 4);
+        waitLeft(h.inner_sm, 0);
+        waitLeft(h.outer_sm, 0);
+    }
+
+    threeLevelsTest() {
+        # each of the three limits in turn is the lowest one
+        foreach list<int> l in (((2, 4, 6), (4, 2, 6), (6, 4, 2))) {
+            hash<auto> h = makeTwo(l[1], l[2]);
+            (Program top, SandboxManager top_sm) = make(Outer, l[0]);
+            top.callFunction("set_inner", h.outer);
+            Queue started();
+            Queue gate();
+            on_error end(gate, 100);
+            hash<auto> r = top.callFunction("call", "call", ("start", ("background", 8, started, gate)));
+            # only the limit of the innermost sandbox, which governs the code, is named
+            if (l[2] == 2) {
+                assertRefused(2, 2, r);
+            } else {
+                assertOuterRefused(2, r);
+            }
+            waitStarted(started, 2);
+            end(gate, 2);
+            waitLeft(h.inner_sm, 0);
+            waitLeft(h.outer_sm, 0);
+            waitLeft(top_sm, 0);
+        }
+    }
+
+    sameSandboxTest() {
+        hash<auto> h = makeTwo(4, 9);
+        # an outer and an inner Program with one sandbox, with another one between them
+        Program top = make(Outer, 9)[0];
+        Program same(PO_NEW_STYLE | PO_NO_CHILD_PO_RESTRICTIONS);
+        same.parse(Code, "same");
+        same.setSandboxManager(h.outer_sm);
+        top.callFunction("set_inner", same);
+        h.outer.callFunction("set_inner", top);
+        Queue started();
+        Queue gate();
+        on_error end(gate, 100);
+        assertRefused(4, 4, h.outer.callFunction("call", "call", ("start", ("background", 8, started, gate))));
+        waitStarted(started, 4);
+        end(gate, 4);
+        waitLeft(h.outer_sm, 0);
+    }
+
+    nestedThreadTest() {
+        hash<auto> h = makeTwo(3, 100);
+        Queue started();
+        Queue gate();
+        on_error end(gate, 100);
+        Queue result();
+        h.outer.callFunction("call", "start_nested", (8, started, gate, result));
+        # the thread counts itself
+        assertOuterRefused(2, result.get(Timeout));
+        waitStarted(started, 2);
+        end(gate, 3);
+        waitLeft(h.outer_sm, 0);
+        waitLeft(h.inner_sm, 0);
+    }
+
+    timerTest() {
+        (Program inner, SandboxManager inner_sm) = make(Code + "
+sub start_timer(Queue started, Queue gate, Queue result) {
+    AsyncIoController::addTimer(1ms, sub () {
+        result.push(start('background', 8, started, gate));
+    });
+}
+", 100);
+        (Program outer, SandboxManager outer_sm) = make(Outer, 2);
+        outer.callFunction("set_inner", inner);
+        Queue started();
+        Queue gate();
+        on_error end(gate, 100);
+        Queue result();
+        outer.callFunction("call", "start_timer", (started, gate, result));
+        assertOuterRefused(2, result.get(Timeout));
+        waitStarted(started, 2);
+        end(gate, 2);
+        waitLeft(outer_sm, 0);
+        waitLeft(inner_sm, 0);
+    }
+
+    innerReleasedTest() {
+        hash<auto> h = makeTwo(2, 5);
+        Queue started();
+        Queue gate();
+        on_error end(gate, 100);
+        assertEq({"count": 2}, h.outer.callFunction("call", "start", ("background", 2, started, gate)));
+        waitStarted(started, 2);
+        # the inner Program and its sandbox are released while the threads run; the release waits for the threads
+        (Program other, SandboxManager other_sm) = make(Code, 5);
+        h.outer.callFunction("set_inner", other);
+        *Program inner = remove h.inner;
+        remove h.inner_sm;
+        Queue released();
+        background sub () {
+            remove inner;
+            released.push(True);
+        }();
+        assertOuterRefused(0, h.outer.callFunction("call", "start", ("background", 1, started, gate)));
+        end(gate, 2);
+        released.get(Timeout);
+        waitLeft(h.outer_sm, 0);
+        assertOuterRefused(2, h.outer.callFunction("call", "start", ("background", 6, started, gate)));
+        waitStarted(started, 2);
+        end(gate, 2);
+        waitLeft(h.outer_sm, 0);
+        waitLeft(other_sm, 0);
+    }
+
+    changedLimitTest() {
+        Program inner = make(Code, 100)[0];
+        (Program outer, SandboxManager outer_sm) = make(Outer + "
+list<auto> sub call_twice(code change, Queue started, Queue gate) {
+    list<auto> rv = (call('start', ('background', 8, started, gate)),);
+    change();
+    rv += call('start', ('background', 8, started, gate));
+    return rv;
+}
+", 2);
+        outer.callFunction("set_inner", inner);
+        Queue started();
+        Queue gate();
+        on_error end(gate, 100);
+        list<auto> l = outer.callFunction("call_twice", sub () { outer_sm.setMaxThreads(5); }, started, gate);
+        assertOuterRefused(2, l[0]);
+        assertOuterRefused(3, l[1], "raised");
+        waitStarted(started, 5);
+        l = outer.callFunction("call_twice", sub () { outer_sm.setMaxThreads(1); }, started, gate);
+        assertOuterRefused(0, l[0]);
+        assertOuterRefused(0, l[1], "lowered");
+        end(gate, 5);
+        waitLeft(outer_sm, 0);
+    }
+
+    firstLimitTest() {
+        (Program inner, SandboxManager inner_sm) = make(Code, 100);
+        (Program outer, SandboxManager outer_sm) = make(Outer + "
+hash<auto> sub change_and_call(code change, int n, Queue started, Queue gate) {
+    change();
+    return call('start', ('background', n, started, gate));
+}
+", 0);
+        outer.callFunction("set_inner", inner);
+        Queue started();
+        Queue gate();
+        on_error end(gate, 100);
+        # set while the call that starts the threads runs; a thread that runs already does not count
+        assertEq({"count": 1}, outer.callFunction("call", "start", ("background", 1, started, gate)));
+        waitStarted(started, 1);
+        assertOuterRefused(2, outer.callFunction("change_and_call", sub () { outer_sm.setMaxThreads(2); }, 8, started,
+            gate));
+        waitStarted(started, 2);
+        end(gate, 3);
+        waitLeft(outer_sm, 0);
+        waitLeft(inner_sm, 0);
+    }
+
+    composedTest() {
+        # the host's code runs under the inner sandbox and the one of the calling code, which count once each
+        hash<auto> h = makeTwo(3, 100);
+        Queue started();
+        Queue gate();
+        on_error end(gate, 100);
+        Program inner = h.inner;
+        code start = sub () {
+            for (int i = 0; i < 8; ++i) {
+                background sub () {
+                    started.push(True);
+                    gate.get(60s);
+                }();
+            }
+        };
+        code governed = auto sub () {
+            SandboxManager::callGovernedComposed(start, inner);
+        };
+        assertThrows("THREAD-CREATION-FAILURE", "sandbox thread limit of 3 reached", \h.outer.callFunction(),
+            ("call_code", governed));
+        waitStarted(started, 3);
+        end(gate, 3);
+        waitLeft(h.outer_sm, 0);
+        waitLeft(h.inner_sm, 0);
+    }
+
+    trustedBuildTest() {
+        # the build calls the inner Program for itself: its threads count at the inner sandbox only
+        hash<auto> h = makeTwo(1, 3);
+        Queue started();
+        Queue gate();
+        on_error end(gate, 100);
+        Program inner = h.inner;
+        code build = SandboxManager::createTrustedBuildCall(hash<auto> sub () {
+            return inner.callFunction("start", "background", 8, started, gate);
+        });
+        assertRefused(3, 3, h.outer.callFunction("call_code", build));
+        waitStarted(started, 3);
+        # and the place of the outer sandbox is still free
+        assertRefused(1, 1, h.outer.callFunction("start", "background", 8, started, gate));
+        waitStarted(started, 1);
+        end(gate, 4);
+        waitLeft(h.inner_sm, 0);
+        waitLeft(h.outer_sm, 0);
+    }
+
+    callerInBuildTest() {
+        # the closure of the inner code is part of the call of its caller, so its threads count at the outer sandbox
+        hash<auto> h = makeTwo(2, 100);
+        Queue started();
+        Queue gate();
+        on_error end(gate, 100);
+        code c = h.inner.callFunction("get_starter", 8, started, gate);
+        code build = SandboxManager::createTrustedBuildCall(auto sub () { return c(); });
+        assertOuterRefused(2, h.outer.callFunction("call", "call_code", build));
+        waitStarted(started, 2);
+        end(gate, 2);
+        waitLeft(h.outer_sm, 0);
+        waitLeft(h.inner_sm, 0);
+        # called by the host, the same closure counts at the inner sandbox only
+        c = h.inner.callFunction("get_starter", 3, started, gate);
+        build = SandboxManager::createTrustedBuildCall(auto sub () { return c(); });
+        assertEq({"count": 3}, build());
+        waitStarted(started, 3);
+        end(gate, 3);
+        waitLeft(h.inner_sm, 0);
+    }
+
+    callContextTest() {
+        # The work continues the call that gave it: its threads count at the sandboxes of that call and not at that of
+        # the call that runs it
+        hash<auto> h = makeTwo(2, 100);
+        (Program runner, SandboxManager runner_sm) = make(Outer + Code, 1);
+        runner.callFunction("set_inner", h.inner);
+        Queue started();
+        Queue gate();
+        on_error end(gate, 100);
+        hash<auto> work = h.outer.callFunction("call", "get_work", (8, started, gate));
+        assertOuterRefused(2, runner.callFunction("call", "run_work", (work,)));
+        waitStarted(started, 2);
+        # the place of the sandbox that ran the work is free
+        assertRefused(1, 1, runner.callFunction("start", "background", 8, started, gate));
+        waitStarted(started, 1);
+        end(gate, 3);
+        waitLeft(h.inner_sm, 0);
+        waitLeft(h.outer_sm, 0);
+        waitLeft(runner_sm, 0);
+    }
+
+    capTest() {
+        SandboxManager outer_sm();
+        outer_sm.setMaxThreads(3);
+        SandboxManager inner_sm();
+        inner_sm.setMaxThreads(10);
+        # restricted code: the cap does not hold for trusted code
+        Program inner(PO_NEW_STYLE | PO_NO_FILESYSTEM);
+        inner.parse(Code, "code");
+        inner.setSandboxManager(inner_sm);
+        Program outer(PO_NEW_STYLE | PO_NO_CHILD_PO_RESTRICTIONS);
+        outer.parse(Outer, "outer");
+        outer.setSandboxManager(outer_sm);
+        outer.callFunction("set_inner", inner);
+
+        assertEq(10, inner.callFunction("sandbox_limit"));
+        assertEq(3, outer.callFunction("call", "sandbox_limit"));
+        SandboxManager sm = outer.callFunction("call", "make_sandbox");
+        assertEq(3, sm.getMaxThreads());
+        assertThrows("SANDBOX-ACCESS-ERROR", \outer.callFunction(), ("call", "set_limit", (sm, 4)));
+        assertEq(3, sm.getMaxThreads());
+        outer.callFunction("call", "set_limit", (sm, 2));
+        assertEq(2, sm.getMaxThreads());
+    }
+
+    poolSubmitterTest() {
+        hash<auto> h = makeTwo(2, 100);
+        ThreadPool tp(8);
+        Queue started();
+        Queue gate();
+        on_error end(gate, 100);
+        # the first two tasks get a worker each; the others wait, as the pool has workers
+        assertEq({"count": 4}, h.outer.callFunction("call", "submit", (tp, 4, started, gate)));
+        waitStarted(started, 2);
+        assertRefused(0, 2, h.outer.callFunction("start", "background", 1, started, gate));
+        # a task of the host is not held back
+        assertEq({"count": 1}, submitTask(tp, started, gate));
+        waitStarted(started, 1);
+        end(gate, 5);
+        waitStarted(started, 2);
+        tp.stopWait();
+        waitLeft(h.outer_sm, 0);
+        waitLeft(h.inner_sm, 0);
+    }
+
+    private hash<auto> submitTask(ThreadPool tp, Queue started, Queue gate) {
+        tp.submit(sub () {
+            started.push(True);
+            gate.get(60s);
+        });
+        return {"count": 1};
+    }
+
+    poolCreatorTest() {
+        # the pool is created by a sandbox with a limit of 1, which its own thread fills
+        (Program creator, SandboxManager creator_sm) = make(Code, 1);
+        ThreadPool tp = creator.callFunction("make_pool", 8);
+        hash<auto> h = makeTwo(2, 100);
+        Queue started();
+        Queue gate();
+        on_error end(gate, 100);
+        assertEq({"count": 3}, h.outer.callFunction("call", "submit", (tp, 3, started, gate)));
+        waitStarted(started, 2);
+        end(gate, 3);
+        waitStarted(started, 1);
+        tp.stopWait();
+        waitLeft(creator_sm, 0);
+        waitLeft(h.outer_sm, 0);
+    }
+
+    poolLifeTest() {
+        hash<auto> h = makeTwo(3, 100);
+        Queue started();
+        Queue gate();
+        on_error end(gate, 100);
+        # the pool's own thread and two idle workers
+        ThreadPool tp = h.outer.callFunction("call", "make_pool", (4, 2));
+        # the pool has started its idle workers when a task runs
+        submitTask(tp, started, gate);
+        waitStarted(started, 1);
+        end(gate, 1);
+        assertRefused(0, 3, h.outer.callFunction("start", "background", 1, started, gate));
+        assertEq({"count": 1}, h.inner.callFunction("start", "background", 1, started, gate));
+        waitStarted(started, 1);
+        end(gate, 1);
+        tp.stopWait();
+        waitLeft(h.outer_sm, 0);
+        # the thread of the inner sandbox has ended as well: otherwise one of the next threads could take its message
+        waitLeft(h.inner_sm, 0);
+        assertThrows("THREAD-CREATION-FAILURE", sub () {
+            h.outer.callFunction("start", "background", 3, started, gate);
+            on_exit end(gate, 3);
+            h.outer.callFunction("call", "make_pool", 1);
+        });
+        waitStarted(started, 3);
+        waitLeft(h.outer_sm, 0);
+        waitLeft(h.inner_sm, 0);
+    }
+
+    poolWaitTest() {
+        hash<auto> h = makeTwo(2, 100);
+        ThreadPool tp(8);
+        Queue started();
+        Queue gate();
+        on_error end(gate, 100);
+        Queue pool_gate();
+        on_error end(pool_gate, 100);
+        assertEq({"count": 1}, h.outer.callFunction("start", "background", 1, started, gate));
+        assertEq({"count": 2}, h.outer.callFunction("call", "submit", (tp, 2, started, pool_gate)));
+        waitStarted(started, 2);
+        # the thread of the outer sandbox ends: the second task gets a worker of its own
+        end(gate, 1);
+        started.get(Timeout);
+        end(pool_gate, 2);
+        tp.stopWait();
+        waitLeft(h.outer_sm, 0);
+        waitLeft(h.inner_sm, 0);
+    }
+
+    poolReservedTest() {
+        hash<auto> h = makeTwo(2, 100);
+        ThreadPool tp(8);
+        Queue started();
+        Queue gate();
+        on_error end(gate, 100);
+        # the pool is stopped before it takes the first task, whose place is reserved
+        qore_test_thread_pool_hold_dispatch(tp, True);
+        {
+            on_exit qore_test_thread_pool_hold_dispatch(tp, False);
+            # the tasks run the host's code, which stays when the inner Program is gone
+            h.outer.callFunction("call", "call_code", sub () {
+                for (int i = 0; i < 3; ++i) {
+                    submitTask(tp, started, gate);
+                }
+            });
+            Program other = make(Code, 5)[0];
+            h.outer.callFunction("set_inner", other);
+            remove h.inner;
+            remove h.inner_sm;
+        }
+        waitStarted(started, 2);
+        end(gate, 3);
+        waitStarted(started, 1);
+        tp.stopWait();
+        waitLeft(h.outer_sm, 0);
+        # no place is left reserved
+        assertRefused(2, 2, h.outer.callFunction("start", "background", 6, started, gate));
+        waitStarted(started, 2);
+        end(gate, 2);
+        waitLeft(h.outer_sm, 0);
+    }
+
+    poolEqualSetTest() {
+        # two calls submit a task each; the tasks count at the same sandboxes, each with a set of its own
+        hash<auto> h = makeTwo(1, 100);
+        ThreadPool tp(1, 0, 1);
+        Queue started();
+        Queue gate();
+        on_error end(gate, 100);
+        Queue first_started();
+        Queue first_gate();
+        on_error end(first_gate, 100);
+        qore_test_thread_pool_hold_dispatch(tp, True);
+        {
+            on_exit qore_test_thread_pool_hold_dispatch(tp, False);
+            # the only worker of the pool starts for the host's task, which counts nowhere
+            submitTask(tp, first_started, first_gate);
+            # the place of the outer sandbox is reserved for the first task
+            h.outer.callFunction("call", "call_code", sub () {
+                tp.submit(sub () {
+                    # the pool may start another worker
+                    tp.detachCurrentThread();
+                    started.push(True);
+                    gate.get(60s);
+                });
+            });
+            h.outer.callFunction("call", "call_code", sub () {
+                submitTask(tp, started, gate);
+            });
+        }
+        waitStarted(first_started, 1);
+        # the host's worker takes the first task over, which needs no place then; the second task starts a worker with
+        # the reserved place, while the first one runs
+        end(first_gate, 1);
+        waitStarted(started, 2);
+        assertRefused(0, 1, h.outer.callFunction("start", "background", 1, started, gate));
+        end(gate, 2);
+        tp.stopWait();
+        waitLeft(h.outer_sm, 0);
+        waitLeft(h.inner_sm, 0);
+    }
+
+    lentPoolTest() {
+        # the host's object starts a pool at its first use, in the call of a sandbox
+        (Program first, SandboxManager first_sm) = make(Code, 2);
+        (Program second, SandboxManager second_sm) = make(Code, 1);
+        Queue started();
+        Queue gate();
+        on_error end(gate, 100);
+        ThreadLimitLentObject obj();
+        on_exit obj.close();
+        first.callFunction("call_code", sub () { obj.open(); });
+        # the thread of the pool stays when the call has ended, and counts at the borrower
+        assertRefused(1, 2, first.callFunction("start", "background", 8, started, gate));
+        waitStarted(started, 1);
+        # the task of another borrower counts there
+        second.callFunction("call_code", sub () { obj.submit(started, gate); });
+        waitStarted(started, 1);
+        assertRefused(0, 1, second.callFunction("start", "background", 1, started, gate));
+        end(gate, 2);
+        obj.close();
+        waitLeft(first_sm, 0);
+        waitLeft(second_sm, 0);
+        assertRefused(2, 2, first.callFunction("start", "background", 8, started, gate));
+        waitStarted(started, 2);
+        end(gate, 2);
+        waitLeft(first_sm, 0);
+
+        # opened in a trusted build, it counts at nobody
+        ThreadLimitLentObject own();
+        on_exit own.close();
+        code build = SandboxManager::createTrustedBuildCall(sub () { own.open(); });
+        first.callFunction("call_code", build);
+        assertRefused(2, 2, first.callFunction("start", "background", 8, started, gate));
+        waitStarted(started, 2);
+        end(gate, 2);
+        waitLeft(first_sm, 0);
+    }
+
+    cancelledWaitTest() {
+%ifdef QoreDebug
+        # the OS threads of the enclosing sandbox are at its limit, but no thread runs: a start waits for a join
+        hash<auto> h = makeTwo(1, 100);
+        Queue started();
+        Queue gate();
+        on_error end(gate, 100);
+        assertTrue(dbg_sandbox_os_thread_try_charge(h.outer_sm));
+        bool charged = True;
+        on_exit if (charged) {
+            dbg_sandbox_os_thread_release(h.outer_sm);
+        }
+        Queue result();
+        int tid = background sub () {
+            try {
+                result.push(h.outer.callFunction("call", "start", ("background", 1, started, gate)));
+            } catch (hash<ExceptionInfo> ex) {
+                result.push({"err": ex.err});
+            }
+        }();
+        assertTrue(dbg_sandbox_os_thread_wait_waiters(1, 60000), "the start waits");
+        cancel_thread(tid);
+        hash<auto> r = result.get(Timeout);
+        assertEq("THREAD-CANCELLED", r.err);
+        assertEq(0, started.size());
+        # the cancelled start holds no place
+        dbg_sandbox_os_thread_release(h.outer_sm);
+        charged = False;
+        assertOuterRefused(1, h.outer.callFunction("call", "start", ("background", 3, started, gate)));
+        waitStarted(started, 1);
+        end(gate, 1);
+        waitLeft(h.outer_sm, 0);
+        waitLeft(h.inner_sm, 0);
+%else
+        testSkip("requires a debug build");
+%endif
+    }
+
+    #! the code of an inner Program whose threads run a destructor when they end
+    private static string endingCode(string destructor_code) {
+        return "
+class D {
+    private {
+        Queue started;
+        Queue gate;
+    }
+
+    constructor(Queue s, Queue g) {
+        started = s;
+        gate = g;
+    }
+
+    destructor() {
+" + destructor_code + "
+    }
+}
+
+sub noop() {}
+
+sub go(Queue started, Queue gate) {
+    background sub () { save_thread_data('d', new D(started, gate)); }();
+}
+
+# starts a thread; returns the error, if any
+string sub try_start() {
+    try {
+        background noop();
+    } catch (hash<ExceptionInfo> ex) {
+        return ex.err;
+    }
+    return 'OK';
+}
+";
+    }
+
+    endingThreadTest() {
+        # the thread is ending: its destructor waits until the code that starts the next thread goes on.  It counts at
+        # the outer sandbox until its destructors have ended, so the start is refused, and does not wait
+        (Program inner, SandboxManager inner_sm) = make(endingCode("started.push(True); gate.get(60s);"), 100);
+        (Program outer, SandboxManager outer_sm) = make(Outer, 1);
+        outer.callFunction("set_inner", inner);
+        Queue started();
+        Queue gate();
+        on_error end(gate, 100);
+        outer.callFunction("call", "go", (started, gate));
+        waitStarted(started, 1);
+        assertEq("THREAD-CREATION-FAILURE", outer.callFunction("call", "try_start"));
+        end(gate, 1);
+        waitLeft(outer_sm, 0);
+        assertEq("OK", outer.callFunction("call", "try_start"));
+        waitLeft(outer_sm, 0);
+        waitLeft(inner_sm, 0);
+    }
+
+    teardownStartTest() {
+        # the ending thread itself is joined only after its destructors, so a start in them cannot wait for its join
+        (Program inner, SandboxManager inner_sm) = make(endingCode("started.push(try_start());"), 100);
+        (Program outer, SandboxManager outer_sm) = make(Outer, 1);
+        outer.callFunction("set_inner", inner);
+        Queue started();
+        outer.callFunction("call", "go", (started, new Queue()));
+        assertEq("THREAD-CREATION-FAILURE", started.get(Timeout));
+        waitLeft(outer_sm, 0);
+        waitLeft(inner_sm, 0);
+    }
+
+    parallelMapTest() {
+        # with no place at the outer sandbox, the call fails or runs without threads of its own, but starts none; its
+        # threads count at both sandboxes otherwise
+        (Program inner, SandboxManager inner_sm) = make("
+list<auto> sub run(int threads) {
+    return parallel_map(int sub (int i) { return i + 1; }, (1, 2, 3, 4), threads);
+}
+
+# runs with as many threads as there can be; returns the numbers of the threads that worked, and that of the caller
+hash<auto> sub run_auto() {
+    hash<string, bool> tids = {};
+    Mutex m();
+    list<auto> l = parallel_map(int sub (int i) {
+        AutoLock al(m);
+        tids{gettid()} = True;
+        return i + 1;
+    }, map $1, xrange(200));
+    return {'result': l, 'tids': keys tids, 'caller': gettid().toString()};
+}
+", 100);
+        (Program outer, SandboxManager outer_sm) = make(Outer + Code, 1);
+        outer.callFunction("set_inner", inner);
+        Queue started();
+        Queue gate();
+        on_error end(gate, 100);
+        assertEq({"count": 1}, outer.callFunction("start", "background", 1, started, gate));
+        waitStarted(started, 1);
+        assertThrows("THREAD-CREATION-FAILURE", "a sandbox of the calls that the code is in has reached its thread "
+            "limit", \outer.callFunction(), ("call", "run", 2));
+        # without a number of threads, it does with those that the outer sandbox has left (qore#10392)
+        list<int> expected = map $1 + 1, xrange(200);
+        hash<auto> h = outer.callFunction("call", "run_auto");
+        assertEq(expected, h.result);
+        assertEq((h.caller,), h.tids, "in the thread of the caller");
+        end(gate, 1);
+        waitLeft(outer_sm, 0);
+        h = outer.callFunction("call", "run_auto");
+        assertEq(expected, h.result);
+        assertTrue(h.tids.size() <= 1, "one thread");
+        waitLeft(outer_sm, 0);
+        outer_sm.setMaxThreads(100);
+        assertEq((2, 3, 4, 5), outer.callFunction("call", "run", 2));
+        waitLeft(outer_sm, 0);
+        waitLeft(inner_sm, 0);
+    }
+}

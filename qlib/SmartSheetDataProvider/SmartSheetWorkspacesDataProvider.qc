@@ -84,11 +84,11 @@ public class SmartSheetWorkspacesDataProvider inherits SmartSheetDataProviderBas
     private AbstractDataProviderRecordIterator<hash<auto>> searchRecordsImpl(*hash<auto> where_cond,
             *hash<auto> search_options) {
         if (search_options.workspaceId) {
-            hash<auto> result = doGet("workspaces/" + search_options.workspaceId);
+            hash<auto> result = doGet("workspaces/" + encode_url(search_options.workspaceId, True) + "/metadata");
             return new DefaultRecordIterator<hash<auto>>(new ListHashIterator((result,)),
                 where_cond, search_options);
         }
-        list<hash<auto>> records = fetchAllPages("workspaces", "data");
+        list<hash<auto>> records = fetchWorkspaces();
         return new DefaultRecordIterator<hash<auto>>(new ListHashIterator(records),
             where_cond, search_options);
     }

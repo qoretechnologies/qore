@@ -1890,24 +1890,24 @@ class WebSocketHandlerTest inherits QUnit::Test {
         int p = startClockStepServer(hs, h);
         list<Socket> conns = ();
         on_exit map $1.close(), conns;
-        for (int i = 0; i < 3; ++i) {
+        for (int i = 0; i < 10; ++i) {
             conns += openIdleConnection(p);
         }
-        waitConnections(h, 3);
+        waitConnections(h, 10);
 
-        # three connections that stay open: the timeout is not spent for each of them
+        # ten connections that stay open: the timeout is not spent for each of them (10 * 600ms = 6s if multiplied)
         int t0 = clock_get_monotonic_us();
         h.waitForConnectionsClosedFor(600ms);
         int us = clock_get_monotonic_us() - t0;
         assertTrue(us >= 500000, sprintf("the wait lasts the timeout (%d us)", us));
-        assertTrue(us < 1500000, sprintf("the timeout bounds the wait for all three connections (%d us)", us));
+        assertTrue(us < 5000000, sprintf("the timeout bounds the wait for all ten connections (%d us)", us));
 
         # the same for a date deadline, which is converted once
         t0 = clock_get_monotonic_us();
         h.waitForConnectionsClosed(now_us() + 600ms);
         us = clock_get_monotonic_us() - t0;
         assertTrue(us >= 500000, sprintf("the wait for a date lasts until the deadline (%d us)", us));
-        assertTrue(us < 1500000, sprintf("a date deadline bounds the wait for all three connections (%d us)", us));
+        assertTrue(us < 5000000, sprintf("a date deadline bounds the wait for all ten connections (%d us)", us));
 
         # a deadline that has passed returns at once, whatever its form
         t0 = clock_get_monotonic_us();

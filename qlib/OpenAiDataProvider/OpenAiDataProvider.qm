@@ -46,7 +46,7 @@ module OpenAiDataProvider {
     # the module registers process-wide functionality (data provider factories, types, apps or callbacks)
     # the module's own code starts the background thread that produces a streamed response
     domains = "PROCESS_CONTROL,THREAD_CONTROL";
-    version = "1.18";
+    version = "1.19";
     desc = "user module providing a data provider API for OpenAI services";
     author = "David Nichols <david@qore.org>";
     url = "http://qore.org";
@@ -482,7 +482,7 @@ module OpenAiDataProvider {
 */
 /** @page openaidataprovider_relnotes Release Notes
 
-    @section openaidataprovider_v1_18 OpenAiDataProvider v1.18
+    @section openaidataprovider_v1_19 OpenAiDataProvider v1.19
     - fixed \c simple-chat to remove the \c choices key from the response, set \c choice from the first entry when
       present without throwing on a missing or empty \c choices list, and register
       @ref OpenAiDataProvider::OpenAiSimpleChatCompletionDataProvider::ResponseType as its action \c output_type
@@ -490,6 +490,11 @@ module OpenAiDataProvider {
     - updated chat completion and model response types so \c created accepts Unix timestamps in seconds (\c epoch),
       \c system_fingerprint, \c usage, and \c service_tier are optional, and \c OpenAiChatCompletionUsageDataType
       uses its own type name
+    - file deletion, conversation and response actions reject empty IDs and dot segments. Text items no longer receive an image
+      detail setting
+    - responses accept queued and cancelled states and missing usage data. Chat completions accept Unix timestamps
+      and an omitted system fingerprint. Simple chat returns the selected choice without a placeholder list
+    - GPT image requests omit the legacy response format and accept usage data in replies
 
     @section openaidataprovider_v1_17 OpenAiDataProvider v1.17
     - the \c setLogger() method of the data providers gives the logger to their REST client, also to a
@@ -759,8 +764,8 @@ OpenAiRestConnection rc = get_connection("openai");
 OpenAiDataProvider::OpenAiDataProvider prov(cast<RestClientIo::RestClientIo>(rc.getAsync()));
 
 AbstractDataProvider stream = prov.getChildProviderEx("responses").getChildProviderEx("stream");
-stream.registerObserver(myObserver);
-stream.observersReady();
+cast<DataProvider::Observable>(stream).registerObserver(myObserver);
+cast<DataProvider::DelayedObservable>(stream).observersReady();
 stream.doRequest({
     "model": "gpt-6-luna",
     "input": (

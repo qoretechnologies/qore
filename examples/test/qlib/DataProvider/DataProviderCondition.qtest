@@ -528,6 +528,29 @@ public class DataProviderConditionTest inherits QUnit::Test {
         assertThrows(denial, "field \"name\"", sub () {
             DataProviderCondition::prepare({"name": cref}, t.getFields());
         });
+        # an error that ended the work of the thread keeps its code as well, also through an update and a delete
+        foreach string ended in ("THREAD-CANCELLED", "PROGRAM-INTERRUPTED", "STACK-LIMIT-EXCEEDED", "SANDBOX-TIMEOUT",
+            "SANDBOX-MEMORY-LIMIT") {
+            AbstractDataProvider::clearTemplateCallbacks();
+            AbstractDataProvider::setTemplateCallbacks(auto sub (string ctx, string val, *hash<auto> tc) {
+                throw ended, "secret";
+            });
+            foreach code call in (
+                sub () { DataProviderCondition::prepare({"name": cref}, t.getFields()); },
+                sub () { p.updateRecords({"name": "x"}, {"name": cref}); },
+                sub () { p.deleteRecords({"name": cref}); },
+            ) {
+                try {
+                    call();
+                    fail("no exception");
+                } catch (hash<ExceptionInfo> ex) {
+                    assertEq(ended, ex.err);
+                    assertRegex("field \"name\"", ex.desc);
+                    assertFalse(ex.desc =~ /secret/);
+                }
+            }
+        }
+        assertEq(0, p.changes);
     }
 
     markerTest() {

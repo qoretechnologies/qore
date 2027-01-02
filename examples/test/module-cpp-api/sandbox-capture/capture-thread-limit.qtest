@@ -1,0 +1,209 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+# Threads that code starts while native code applies a QoreSandboxCapture count at the sandboxes of the calls that the
+# capture was made in, also in a trusted build and in the initialization of a module that run in the same context: there,
+# the context of the thread itself belongs to the code around them, and the applied one, which can be the same object, to
+# the code in them.
+
+%modern
+%no-child-restrictions
+
+# the "cppapiuser" test module is built into the build tree by examples/test/module-cpp-api/CMakeLists.txt and is not
+# installed, so QORE_MODULE_DIR must include the build tree (run_tests.sh does this)
+%requires cppapiuser
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%prepend-module-path "${SCRIPT_DIR}/capture-thread-limit"
+%requires QUnit
+%requires CaptureLimitHost
+
+%exec-class CaptureThreadLimitTest
+
+class CaptureThreadLimitTest inherits QUnit::Test {
+    private {
+        #! the time limit of the waits, which no successful case reaches
+        const Timeout = 60s;
+
+        #! the thread limit of the sandbox around the inner one
+        const Limit = 4;
+
+        const Code = "
+our Program inner;
+sub set_inner(Program p) {
+    inner = p;
+}
+auto sub call_inner(code c) {
+    return inner.callFunction('call_code', c);
+}
+auto sub call_code(code c) {
+    return c();
+}
+# a capture that this code makes: its own sandbox governs it, and that of the caller is around it
+int sub get_capture() {
+    return sb_capture();
+}
+int sub get_inner_capture() {
+    return inner.callFunction('get_capture');
+}
+# starts up to n threads that wait on the gate; returns their number, and the error that refused one
+hash<auto> sub start(int n, Queue gate) {
+    int count = 0;
+    try {
+        while (count < n) {
+            background sub () { gate.get(60s); }();
+            ++count;
+        }
+    } catch (hash<ExceptionInfo> ex) {
+        return {'count': count, 'err': ex.err};
+    }
+    return {'count': count};
+}
+";
+    }
+
+    constructor() : Test("CaptureThreadLimitTest", "1.0", \ARGV) {
+        addTestCase("a capture that is applied in the call that made it", \callTest());
+        addTestCase("a capture that is applied in the thread that made it", \threadTest());
+        addTestCase("a capture that host code applies later", \laterTest());
+        addTestCase("a capture that is applied around the build and in it", \aroundTest());
+        addTestCase("a capture that is applied around the initialization of a module and in it", \initTest());
+        set_return_value(main());
+    }
+
+    callTest() {
+        run(hash<auto> sub (code work, code capture) {
+            int handle = capture();
+            on_exit sb_capture_free(handle);
+            return work(handle);
+        }, Limit);
+    }
+
+    threadTest() {
+        run(hash<auto> sub (code work, code capture) {
+            Queue q();
+            background sub () {
+                try {
+                    int handle = capture();
+                    on_exit sb_capture_free(handle);
+                    q.push(work(handle));
+                } catch (hash<ExceptionInfo> ex) {
+                    q.push({"err": ex.err, "desc": ex.desc});
+                }
+            }();
+            return q.get(Timeout);
+        # the thread itself counts, too
+        }, Limit - 1);
+    }
+
+    laterTest() {
+        foreach bool build in (False, True) {
+            hash<auto> h = getSandboxes();
+            int handle = h.outer.callFunction("get_inner_capture");
+            on_exit sb_capture_free(handle);
+            Queue gate();
+            on_exit end(gate);
+            assertEq({"count": Limit, "err": "THREAD-CREATION-FAILURE"}, getWork(h, gate, build)(handle),
+                build ? "in a build" : "directly");
+        }
+    }
+
+    #! the context that is applied in the build is the one that the thread has around it
+    aroundTest() {
+        foreach bool build in (False, True) {
+            aroundTest(build, False);
+            aroundTest(build, True);
+        }
+    }
+
+    private aroundTest(bool build, bool other) {
+        hash<auto> h = getSandboxes();
+        int handle = h.outer.callFunction("get_inner_capture");
+        on_exit sb_capture_free(handle);
+        if (other) {
+            # not code of the build's caller; no thread limit of its own either
+            h.inner = getProgram(new SandboxManager());
+        }
+        Queue gate();
+        on_exit end(gate);
+        code work = getWork(h, gate, build);
+        assertEq({"count": Limit, "err": "THREAD-CREATION-FAILURE"},
+            sb_capture_applied_call(handle, hash<auto> sub () { return work(handle); }),
+            (build ? "in a build" : "directly") + (other ? ", another sandbox" : ""));
+    }
+
+    #! the initialization is not part of the code around it, but what applies the capture in it is
+    /** Also if the code in it calls another sandbox, whose own context does not name those of the capture
+    */
+    initTest() {
+        initTest(False);
+        initTest(True);
+    }
+
+    private initTest(bool other) {
+        hash<auto> h = getSandboxes();
+        int handle = h.outer.callFunction("get_inner_capture");
+        on_exit sb_capture_free(handle);
+        if (other) {
+            # no thread limit of its own either
+            h.inner = getProgram(new SandboxManager());
+        }
+        Queue gate();
+        on_exit end(gate);
+        code work = getWork(h, gate, False);
+        CaptureLimitHost::setWork(auto sub () { return work(handle); });
+        # each module is initialized once
+        string mod = other ? "CaptureLimitInitOther" : "CaptureLimitInit";
+        sb_capture_applied_call(handle, sub () { load_module(mod); });
+        assertEq({"count": Limit, "err": "THREAD-CREATION-FAILURE"}, CaptureLimitHost::takeResult(),
+            other ? "another sandbox" : "the sandbox of the capture");
+    }
+
+    #! runs code in a call of two sandboxes: it gets the code that starts threads with the capture applied
+    private run(code c, int expected) {
+        foreach bool build in (False, True) {
+            hash<auto> h = getSandboxes();
+            Queue gate();
+            on_exit end(gate);
+            code work = getWork(h, gate, build);
+            Program inner = h.inner;
+            code capture = int sub () { return inner.callFunction("get_capture"); };
+            assertEq({"count": expected, "err": "THREAD-CREATION-FAILURE"},
+                h.outer.callFunction("call_inner", hash<auto> sub () { return c(work, capture); }),
+                build ? "in a build" : "directly");
+        }
+    }
+
+    #! returns code that starts threads of the inner Program with a capture applied
+    private code getWork(hash<auto> h, Queue gate, bool build) {
+        Program inner = h.inner;
+        code start = hash<auto> sub () { return inner.callFunction("start", Limit * 2, gate); };
+        code apply = hash<auto> sub (int handle) { return sb_capture_applied_call(handle, start); };
+        return build ? SandboxManager::createTrustedBuildCall(apply) : apply;
+    }
+
+    private hash<auto> getSandboxes() {
+        SandboxManager sm();
+        sm.setMaxThreads(Limit);
+        Program outer = getProgram(sm);
+        # no thread limit of its own
+        Program inner = getProgram(new SandboxManager());
+        outer.callFunction("set_inner", inner);
+        return {"outer": outer, "inner": inner};
+    }
+
+    private Program getProgram(SandboxManager sm) {
+        # the module of initTest() is loaded for the code of both
+        sm.addFilesystemAllowedPath(get_script_dir() + "capture-thread-limit", QSEC_READ);
+        Program p(PO_NEW_STYLE | PO_NO_CHILD_PO_RESTRICTIONS);
+        p.parse(Code, "code");
+        p.setSandboxManager(sm);
+        return p;
+    }
+
+    private end(Queue gate) {
+        for (int i = 0; i < Limit * 2; ++i) {
+            gate.push(True);
+        }
+    }
+}

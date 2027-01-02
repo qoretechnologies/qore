@@ -1,0 +1,146 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright 2026 Qore Technologies, s.r.o.
+
+%modern
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires ../../TestConnectionCount.qm
+%requires QUnit
+%requires Logger
+%requires DataProvider
+%requires RestClient
+%requires RestClientIo
+%requires HttpServerUtil
+%requires HttpServer
+%requires json
+%requires HuggingFaceRestClient
+%requires HuggingFaceDataProvider
+%exec-class HuggingFaceAppResponsesTest
+
+class HubReplies inherits AbstractHttpRequestHandler {
+    public {
+        int calls = 0;
+        auto answer;
+        int status = 200;
+    }
+
+    hash<HttpResponseInfo> handleRequest(hash<auto> cx, hash<auto> hdr, *data body) {
+        if (TestConnectionCount::foreignTcpRequest(cx)) {
+            return <HttpResponseInfo>{"code": 404};
+        }
+        ++calls;
+        return <HttpResponseInfo>{"code": status, "hdr": {"Content-Type": MimeTypeJson}, "body": make_json(answer)};
+    }
+}
+
+# HuggingFaceDataProvider.qtest checks the requests. Exercise the responses through HTTP here.
+# https://huggingface.co/docs/huggingface_hub/package_reference/hf_api
+# https://huggingface.co/.well-known/openapi.json
+# https://huggingface.co/docs/inference-providers/tasks/chat-completion
+class HuggingFaceAppResponsesTest inherits QUnit::Test {
+    private {
+        const Id = "studio/sample";
+        const Common = {
+            "_id": "0123456789abcdef01234567", "id": Id, "author": "studio",
+            "sha": "0123456789abcdef0123456789abcdef01234567", "private": False, "disabled": False,
+            "likes": 0, "tags": ("demo",), "gated": False, "trendingScore": 0.5,
+        };
+        const Details = {
+            "models": {"modelId": Id, "pipeline_tag": "text-generation", "downloads": 0,
+                "library_name": "transformers"},
+            "datasets": {"description": "", "downloads": 0, "paperswithcode_id": "sample"},
+            "spaces": {"sdk": "static", "subdomain": "studio-sample", "host": "https://studio-sample.invalid"},
+        };
+        const Chat = "inference/chat-completions";
+    }
+
+    constructor() : Test("HuggingFaceAppResponsesTest", "1.0", \ARGV) {
+        foreach string kind in (keys Details) {
+            hash<auto> details = Common + Details{kind};
+            hash<auto> minimal = {"id": Id};
+            addTestCase(kind + "/list", \check(), (kind + "/list", {"limit": 1}, ((details,), (minimal,), ())));
+            addTestCase(kind + "/get", \check(), (kind + "/get", {"repo_id": Id}, (details, minimal)));
+            foreach string field in (("lastModified", "createdAt")) {
+                hash<auto> dated = details + {field: "2025-02-02T00:00:00.000Z"};
+                addTestCase(kind + "/list " + field, \check(), (kind + "/list", {"limit": 1}, ((dated,),)));
+                addTestCase(kind + "/get " + field, \check(), (kind + "/get", {"repo_id": Id}, (dated,)));
+            }
+            hash<auto> input = {"name": "sample"};
+            if (kind == "spaces") {
+                input.space_sdk = "static";
+            }
+            hash<auto> created = {"url": "https://hub.invalid/studio/sample", "name": "sample", "id": Common._id};
+            addTestCase(kind + "/create required fields", \check(), (kind + "/create", input, (created,)));
+            addTestCase(kind + "/create all fields", \check(), (kind + "/create", input,
+                (created + {"filesCopyPending": False},)));
+            addTestCase(kind + "/create", \check(), (kind + "/create", input, ()));
+            addTestCase(kind + "/delete", \check(), (kind + "/delete", {"repo_id": Id}, ()));
+        }
+        hash<auto> chat = {
+            "id": "chatcmpl-demo", "object": "chat.completion", "created": 1738368000, "model": Id,
+            "system_fingerprint": "fp_demo", "usage": {"prompt_tokens": 1, "completion_tokens": 1, "total_tokens": 2},
+            "choices": ({"index": 0, "message": {"role": "assistant", "content": "Hello"},
+                "finish_reason": "stop"},),
+        };
+        hash<auto> detailed = chat + {"choices": (chat.choices[0] + {"logprobs": {"content": (
+            {"token": "Hello", "logprob": -0.5, "top_logprobs": ()},)}},)};
+        hash<auto> no_probs = chat + {"choices": (chat.choices[0] + {"logprobs": NOTHING},)};
+        addTestCase(Chat + " with logprobs", \check(), (Chat, {"model": Id, "logprobs": True,
+            "top_logprobs": 0, "messages": ({"role": "user", "content": "Hi"},)}, (detailed,)));
+        addTestCase(Chat, \check(), (Chat, {"model": Id, "messages": ({"role": "user", "content": "Hi"},)},
+            (chat, no_probs, chat - "object")));
+        set_return_value(main());
+    }
+
+    private check(string name, hash<auto> input, list<auto> replies) {
+        HttpServer server(<HttpServerOptionInfo>{"logger": new Logger("server", LoggerLevel::getLevelError())});
+        on_exit server.stop();
+        int port = server.addListener(<HttpListenerOptionInfo>{"node": "127.0.0.1", "service": 0}).port;
+        HubReplies handler();
+        server.setHandler("hub", "", NOTHING, handler);
+        server.setDefaultHandler("hub", handler);
+        string url = sprintf("http://127.0.0.1:%d/api", port);
+        # The inference container normally builds its own external client.
+        RestClientIo::RestClientIo client = name == Chat
+            ? new RestClientIo::RestClientIo({"url": url, "data": "json"})
+            : new HuggingFaceRestClient::HuggingFaceRestClientIo({"url": url});
+        on_exit client.getConnectionManager().closeAll();
+        HuggingFaceDataProvider::HuggingFaceDataProvider hub(client);
+        AbstractDataProvider action = name == Chat
+            ? new HuggingFaceDataProvider::HuggingFaceChatCompletionsDataProvider(client)
+            : hub.getChildProviderPath(name);
+        AbstractDataProviderType response = action.getResponseType();
+        assertThrows("REQUEST-OPTION-ERROR", sub () {
+            action.doRequest(input, {"unknown_option": True});
+        });
+        assertEq(0, handler.calls);
+        foreach auto reply in (replies) {
+            handler.answer = reply;
+            auto actual = action.doRequest(input);
+            assertEq(name == Chat ? reply + {"output_text": "Hello"} : reply, actual);
+            auto expected = actual;
+            foreach string field in (("lastModified", "createdAt")) {
+                if (name =~ /list$/ && exists reply[0]{field}) {
+                    expected[0]{field} = 2025-02-02T00:00:00Z;
+                } else if (name =~ /get$/ && exists reply{field}) {
+                    expected{field} = 2025-02-02T00:00:00Z;
+                }
+            }
+            assertEq(expected, response.acceptsValue(actual));
+        }
+        assertEq(replies.size(), handler.calls);
+        handler.status = name =~ /create$/ ? 409 : 404;
+        handler.answer = handler.status == 409 ? {"error": "Already exists", "url": "https://hub.invalid/studio/sample"}
+            : {"error": "Not found"};
+        *hash<ExceptionInfo> caught;
+        try {
+            action.doRequest(input);
+        } catch (hash<ExceptionInfo> ex) {
+            caught = ex;
+        }
+        assertEq("REST-RESPONSE-ERROR", caught.err);
+        assertEq(handler.status, caught.arg.status_code);
+        assertEq(handler.answer, caught.arg.body);
+        assertEq(replies.size() + 1, handler.calls);
+    }
+}

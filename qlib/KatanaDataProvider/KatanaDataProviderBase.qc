@@ -188,6 +188,9 @@ public class KatanaDataProviderBase inherits DataProvider::AbstractDataProvider 
 
     #! Fetches all pages from a GET endpoint using page-based pagination
     list<hash<auto>> fetchAllPages(string path, *hash<auto> params, *int limit) {
+        if (exists limit && limit == 0) {
+            return ();
+        }
         list<hash<auto>> results = ();
         int page = 1;
         int per_page = (limit && limit < MaxPageSize) ? limit : MaxPageSize;
@@ -353,9 +356,10 @@ public class KatanaDataProviderBase inherits DataProvider::AbstractDataProvider 
         if (exists search_options.include_deleted) {
             params.include_deleted = search_options.include_deleted ? "true" : "false";
         }
-        # passthrough additional resource-specific filters
+        # passthrough additional resource-specific filters (exclude paging/iterator options)
         list<string> reserved_keys = ("ids", "limit", "page", "created_at_min", "created_at_max",
-            "updated_at_min", "updated_at_max", "include_deleted", "id");
+            "updated_at_min", "updated_at_max", "include_deleted", "id",
+            "offset", "columns", "template_context", "max_records", "orderby", "groupby");
         foreach string k in (keys search_options) {
             if (!params.hasKey(k) && exists search_options{k}
                 && !inlist(k, reserved_keys)) {
@@ -383,6 +387,9 @@ public class KatanaDataProviderBase inherits DataProvider::AbstractDataProvider 
     private AbstractDataProviderRecordIterator<hash<auto>> runListSearch(string resource,
             *hash<auto> where_cond, *hash<auto> search_options, string id_field = "id",
             bool use_ids_filter = False) {
+        if (exists search_options.limit && search_options.limit == 0) {
+            return new DefaultRecordIterator<hash<auto>>(new ListHashIterator(()), NOTHING, search_options);
+        }
         if (exists search_options{id_field}) {
             if (use_ids_filter) {
                 list<hash<auto>> records = doGetList(resource,
@@ -391,15 +398,19 @@ public class KatanaDataProviderBase inherits DataProvider::AbstractDataProvider 
                     where_cond, search_options);
             }
             auto result = doGet(resource + "/" + string(search_options{id_field}));
-            hash<auto> record = result.typeCode() == NT_HASH ? result : {};
-            return new DefaultRecordIterator<hash<auto>>(new ListHashIterator((record,)),
+            list<hash<auto>> records = result.typeCode() == NT_HASH && result ? (result,) : ();
+            return new DefaultRecordIterator<hash<auto>>(new ListHashIterator(records),
                 where_cond, search_options);
         }
         hash<auto> params = KatanaDataProviderBase::buildListParams(search_options);
         list<hash<auto>> records;
-        if (search_options.limit || search_options.page) {
+        bool has_offset = search_options.offset.typeCode() == NT_INT && search_options.offset > 0;
+        if (search_options.page || (search_options.limit && !where_cond && !has_offset)) {
             records = doGetList(resource, params);
         } else {
+            # when filtering locally or skipping via offset, fetch all pages before DefaultRecordIterator applies
+            # where_cond / offset / limit
+            remove params.limit;
             records = fetchAllPages(resource, params);
         }
         return new DefaultRecordIterator<hash<auto>>(new ListHashIterator(records),

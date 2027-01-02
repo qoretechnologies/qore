@@ -80,7 +80,6 @@ public hashdecl VisionExtractionResult {
 
     @par Example: Describe an image using a callback API
     @code{.py}
-%modern
 %requires QoreVisionExtraction
 
 VisionLlmClient client(<VisionLlmConfig>{
@@ -98,7 +97,6 @@ printf("Tokens used: %y\n", result.usage);
 
     @par Example: Extract structured data from an image
     @code{.py}
-%modern
 %requires QoreVisionExtraction
 
 VisionLlmClient client(<VisionLlmConfig>{

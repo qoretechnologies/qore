@@ -35,7 +35,7 @@
 module KitDataProvider {
     # the module registers process-wide functionality (data provider factories, types, apps or callbacks)
     domains = "PROCESS_CONTROL";
-    version = "1.8";
+    version = "1.9";
     desc = "User module providing a data provider API for Kit email marketing";
     author = "Qore Technologies <info@qoretechnologies.com>";
     url = "https://qore.org";
@@ -117,7 +117,7 @@ module KitDataProvider {
             "desc": "Unsubscribe a subscriber from Kit",
             "action_code": DPAT_API,
             "data_provider_info": KitUnsubscribeDataProvider::ProviderInfo,
-            "get_output_type": AbstractDataProviderType sub () { return new KitSubscriberDataType(); },
+            "get_output_type": AbstractDataProviderType sub () { return AbstractDataProviderType::get(NothingType); },
             "options": DataProviderActionCatalog::getActionOptionFromFields(
                 KitUnsubscribeRequestDataType::Fields),
         };
@@ -762,7 +762,9 @@ module KitDataProvider {
             "groups": "Purchases",
             "display_name": "Create a purchase",
             "short_desc": "Create a new purchase record",
-            "desc": "Create a new purchase record in Kit for e-commerce tracking",
+            "desc": "Create a purchase for e-commerce tracking. Kit requires the buyer's email, transaction ID, "
+                "status, subtotal, tax, shipping, discount, total, currency, transaction time and products. "
+                "For each product supply name, pid, lid, quantity, unit_price and sku.",
             "action_code": DPAT_API,
             "data_provider_info": KitCreatePurchaseDataProvider::ProviderInfo,
             "get_output_type": AbstractDataProviderType sub () { return new KitPurchaseDataType(); },
@@ -944,6 +946,11 @@ module KitDataProvider {
       the factory class for creating Kit data providers
 
     @section kitdataproviderrelnotes Release Notes
+
+    @subsection kitdataproviderv1_9 KitDataProvider v1.9
+    - Unsubscribe returns \c NOTHING for HTTP 204, and broadcast statistics include the broadcast ID
+      and the metrics from \c broadcast.stats
+    - Purchase creation wraps the order in \c purchase and sends product and line item IDs as strings
 
     @subsection kitdataproviderv1_8 KitDataProvider v1.8
     - a running event source takes over a changed connection with

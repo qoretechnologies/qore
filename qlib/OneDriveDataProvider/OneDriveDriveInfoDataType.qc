@@ -73,13 +73,13 @@ public class OneDriveDriveInfoDataType inherits HashDataType {
                 "display_name": "Created date",
                 "short_desc": "Date and time the drive was created",
                 "desc": "Date and time the drive was created",
-                "type": DateOrNothingType,
+                "type": SoftDateOrNothingType,
             },
             "lastModifiedDateTime": {
                 "display_name": "Last modified date",
                 "short_desc": "Date and time the drive was last modified",
                 "desc": "Date and time the drive was last modified",
-                "type": DateOrNothingType,
+                "type": SoftDateOrNothingType,
             },
         };
     }

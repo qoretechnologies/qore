@@ -1452,6 +1452,14 @@ public class HttpClientConnectionManager inherits HttpClientConnectionManagerBas
     }
 
     private:internal {
+        #! The highest maximum size of a response body that the manager uses; 0 means any (qore#10305)
+        /** \c opts.max_response_body_size is never higher; both are changed with @ref body_size_lock held
+        */
+        int body_size_limit = 0;
+
+        #! Protects the changes of @ref body_size_limit and \c opts.max_response_body_size
+        Mutex body_size_lock();
+
         #! The connections closed most recently, with why: see recordClose() and getStats() (qore#7443)
         list<hash<auto>> recent_closes = ();
 
@@ -2186,6 +2194,9 @@ public class HttpClientConnectionManager inherits HttpClientConnectionManagerBas
             masks = log_masks.values() ?? ();
         }
         HttpClientConnectionManager rv(new_opts);
+        if (body_size_limit) {
+            rv.limitMaxResponseBodySize(body_size_limit);
+        }
         # the copy is the owner's, and is bound to the target of the client for the code that the manager is lent to,
         # as the manager is
         rv.owner_pgm_id = owner_pgm_id;
@@ -2831,6 +2842,10 @@ public class HttpClientConnectionManager inherits HttpClientConnectionManagerBas
         # checked again before a request is submitted, whatever connection was found
         HttpClientIoSocketAccess::setTlsRequired(stream, url_info.protocol == "https");
         conn.setAllowGetBody(opts.allow_get_body);
+        limitConnectionBodySize(conn);
+        if (body_size_limit) {
+            stream.limitMaxResponseBodySize(body_size_limit);
+        }
         stream.setMaxResponseBodySize(opts.max_response_body_size);
         stream.setAssumedEncoding(opts.assume_encoding);
         stream.setDecodeContent(!opts.encoding_passthru);
@@ -3595,6 +3610,7 @@ public class HttpClientConnectionManager inherits HttpClientConnectionManagerBas
             # the messages of the request are logged on other threads too
             throw "HTTPCLIENT-OPTION-ERROR", "the \"hide_target\" option is supported only by request()";
         }
+        checkNotSendOnce(options);
         checkRequestBody(method, headers, body);
         hash<UrlInfo> url_info = parseRequestUrl(url);
         # the origin and the request target are given separately: a target joined to the origin and parsed with it
@@ -3707,6 +3723,15 @@ public class HttpClientConnectionManager inherits HttpClientConnectionManagerBas
         if (options.hide_target) {
             return requestHiddenIntern(url, method, path, headers, body, timeout_ms, decode_text, options);
         }
+        bool send_once = options.send_once ?? False;
+        remove options.send_once;
+        # True once the server has answered the request
+        bool answered = False;
+        on_error {
+            if (send_once && (answered || !hasRequestSent($1.arg))) {
+                rethrow $1.err, $1.desc, withRequestSent($1.arg, answered);
+            }
+        }
         checkRequestBody(method, headers, body);
         # Pin @c pool_lock across this method: see @ref pool_lock_pin.
         RWLock pool_lock_pin = pool_lock;
@@ -3720,8 +3745,9 @@ public class HttpClientConnectionManager inherits HttpClientConnectionManagerBas
         # continuePoll() of a poll operation, where the wait for another poll operation of the controller would only end
         # with its timeout, it is made here, and its body is received as a stream and limited in the same way: the
         # octets received, as they arrive, without the limit of the connection, which applies to a body received
-        # whole (qore#8896); so is a request with the hide_target option, whose messages are made on this thread only
-        if (exists options.max_response_body_size && !http_client_target_hidden
+        # whole (qore#8896); so is a request with the hide_target option, whose messages are made on this thread only,
+        # and one with the send_once option, as the poll operation repeats requests by its own rules (qore#10488)
+        if (exists options.max_response_body_size && !http_client_target_hidden && !send_once
                 && !AsyncIoController::onIoExecutionPath()) {
             hash<UrlInfo> url_info = parseRequestUrl(url);
             # the origin and the request target are given separately, as in requestAsync() (qore#8827)
@@ -3767,7 +3793,7 @@ public class HttpClientConnectionManager inherits HttpClientConnectionManagerBas
             }
         }
         HttpRedirectFollower rf = newRedirectFollower(url, path, method, headers, body, options.sensitive_headers,
-            options.max_redirects, options.redirect_passthru);
+            options.max_redirects, send_once ? True : options.redirect_passthru);
         *HttpAuthenticator auth = getRequestAuthenticatorIntern(url, options.credentials);
         hash<auto> auth_state = newRequestState(options);
         # the body of a redirect that is followed is discarded, and not limited, as by the poll operation
@@ -3775,7 +3801,6 @@ public class HttpClientConnectionManager inherits HttpClientConnectionManagerBas
             ? bool sub (hash<auto> response) { return rf.isFollowed(response.status_code ?? 0); }
             : NOTHING;
         # A failure of the next hop cannot prove that the original write was never sent.
-        bool answered = False;
         on_error {
             if (answered && !isIdempotentMethod(method)) {
                 rethrow $1.err, $1.desc, afterSubmission($1.err, $1.arg);
@@ -3788,15 +3813,15 @@ public class HttpClientConnectionManager inherits HttpClientConnectionManagerBas
             hash<auto> resp = requestIntern(rf.getOrigin(), rf.getMethod(), rf.getPath(),
                 prepareRequestHeadersIntern(rf, auth, \auth_state), rf.getBody(), timeout_ms, decode_text,
                 options.max_response_body_size, discarded, verifiesRedirectTarget(rf),
-                attempt_cb, next_cause, next_cause_reason);
+                attempt_cb, next_cause, next_cause_reason, send_once);
             answered = True;
             string request_url = rf.getRequestUrl();
 
             # Process Set-Cookie before checking redirect
             storeStateCookiesIntern(auth_state, rf, resp.headers);
 
-            # authentication challenges are answered once for each request
-            if (processAuthChallengeIntern(resp.status_code, resp.headers, auth, \auth_state)) {
+            # authentication challenges are answered once for each request, unless it may be sent only once
+            if (!send_once && processAuthChallengeIntern(resp.status_code, resp.headers, auth, \auth_state)) {
                 if (attempt_cb) {
                     next_cause = "auth_replay";
                     next_cause_reason = sprintf("http_%d", resp.status_code ?? 401);
@@ -4477,7 +4502,8 @@ HttpClientStreamHandle stream = mgr.acquireAndStartStreaming(url, "GET", "/event
 
         @return the state of the request
 
-        @throw HTTPCLIENT-OPTION-ERROR the \c hide_target option is set, which only @ref request() takes
+        @throw HTTPCLIENT-OPTION-ERROR the \c hide_target or the \c send_once option is set, which only @ref request()
+        takes
 
         @since HttpClientIo 1.0
     */
@@ -4485,11 +4511,19 @@ HttpClientStreamHandle stream = mgr.acquireAndStartStreaming(url, "GET", "/event
         if (options.hide_target) {
             throw "HTTPCLIENT-OPTION-ERROR", "the \"hide_target\" option is supported only by request()";
         }
+        checkNotSendOnce(options);
         # the state holds values of any type; a hash literal would be typed by its values
         hash<auto> rv();
         rv.cookie_jar = options.cookie_jar;
         rv.cookies = options.cookies ?? True;
         return rv;
+    }
+
+    #! Refuses the \c send_once option where the request could be sent again (qore#10488)
+    private:internal static checkNotSendOnce(*hash<HttpClientRequestOptions> options) {
+        if (options.send_once) {
+            throw "HTTPCLIENT-OPTION-ERROR", "the \"send_once\" option is supported only by request()";
+        }
     }
 
     #! Stores the cookies of a response in the cookie jar of a request, unless the request uses no cookies
@@ -4555,12 +4589,14 @@ HttpClientStreamHandle stream = mgr.acquireAndStartStreaming(url, "GET", "/event
         otherwise the \c max_response_body_size option limits it
         @param discarded with \a max_body: a closure that returns @ref True for a response whose body the caller
         discards (see @ref HttpClientStreamHandle::requestWithBodyLimit())
+        @param send_once if @ref True, the request is not sent again once it may have reached the server, and the
+        argument of an error says with \c request_sent if it may have; see HttpClientRequestOptions::send_once
     */
     private hash<auto> requestIntern(string url, string method, string path,
             *hash<auto> headers, *data body, *timeout timeout_ms, bool decode_text, *int max_body,
             *code discarded, *bool verify_tls,
             *code<nothing(hash<HttpClientAttemptInfo>)> attempt_cb,
-            string attempt_cause = "first", *string attempt_cause_reason) {
+            string attempt_cause = "first", *string attempt_cause_reason, bool send_once = False) {
         int max_retries = opts.max_request_retries;
         # the decisions to send the request again; see resendRequest()
         hash<HttpClientResendInfo> resend();
@@ -4584,7 +4620,13 @@ HttpClientStreamHandle stream = mgr.acquireAndStartStreaming(url, "GET", "/event
         timeout request_limit = timeout_ms ?? opts.request_timeout;
         *int request_deadline = request_limit > 0 ? clock_get_monotonic_us() + request_limit * 1000 : NOTHING;
         bool previous_submission = False;
+        # with send_once: if the request may have reached the server; only an error that says that nothing was written
+        # proves the opposite once it was submitted, not the server's word that it did not process it (qore#10488)
+        bool maybe_sent = False;
         on_error {
+            if (send_once) {
+                rethrow $1.err, $1.desc, withRequestSent($1.arg, maybe_sent);
+            }
             if (previous_submission && !isIdempotentMethod(method)) {
                 rethrow $1.err, $1.desc, afterSubmission($1.err, $1.arg);
             }
@@ -4602,6 +4644,8 @@ HttpClientStreamHandle stream = mgr.acquireAndStartStreaming(url, "GET", "/event
                 }
             }
             bool expired_before_wait = False;
+            # only an error of the transport itself proves that nothing was written
+            bool unsent = False;
             try {
                 # the acquisition of the connection is bounded by the request's deadline: the happy-eyeballs race,
                 # the wait for a connection that another request is creating
@@ -4623,6 +4667,7 @@ HttpClientStreamHandle stream = mgr.acquireAndStartStreaming(url, "GET", "/event
                         ? stream.requestWithBodyLimit(method, path, headers, body, timeout_ms, max_body, discarded)
                         : stream.request(method, path, headers, body, timeout_ms);
                 } catch (hash<ExceptionInfo> ex) {
+                    unsent = isUnsentRequestErrorStatic(ex);
                     hash<ExceptionInfo> full = withStreamConnectionError(stream, ex);
                     rethrow full.err, full.desc, full.arg;
                 }
@@ -4642,6 +4687,8 @@ HttpClientStreamHandle stream = mgr.acquireAndStartStreaming(url, "GET", "/event
                 checkAltSvc(url, resp);
                 return resp;
             } catch (hash<ExceptionInfo> ex) {
+                # set before anything else here can raise an error
+                maybe_sent = stream && stream.isSubmitted() && !unsent;
                 if (attempt_cb && !attempt_reported) {
                     attempt_reported = True;
                     int dur_ms = max(0, (clock_get_monotonic_us() - attempt_start_us) / 1000);
@@ -4671,6 +4718,10 @@ HttpClientStreamHandle stream = mgr.acquireAndStartStreaming(url, "GET", "/event
                 # test hook (a debug build of the library only; see dbgSetAttemptFailedHook())
                 if (Option::HAVE_LIBRARY_DEBUGGING && dbg_attempt_failed_hook) {
                     callAttemptFailedHook(ex, request_deadline);
+                }
+                if (send_once && maybe_sent) {
+                    hash<ExceptionInfo> chained = withRetriedError(ex, attempt_history);
+                    rethrow chained.err, chained.desc, chained.arg;
                 }
                 # A pinned persistent-session request must never retry on a fresh or evicted
                 # connection — that would break the connection-scoped transaction affinity and
@@ -8071,6 +8122,7 @@ printf("%d connection(s) migrated\n", migrated);
         @param handed_over set to @ref True if the race went on in the background, which then owns \a claim
         @return the winning connection (H3, H2 or H1)
 
+        @throw HTTPCLIENT-SHUTDOWN the connection manager is shutting down
         @throw HTTPCLIENT-TIMEOUT \a deadline passed before a candidate connected
     */
     private HttpClientConnection createConnectionHappyEyeballs(hash<auto> url_info, string key, *int deadline,
@@ -10938,6 +10990,27 @@ printf("%d connection(s) migrated\n", migrated);
         }
     }
 
+    #! Sets the maximum size of the response bodies that the poll operation of a connection receives whole
+    private:internal static setConnectionBodySize(HttpClientPollOperation op, int max_size) {
+        if (op instanceof Http1ClientPollOperation) {
+            cast<Http1ClientPollOperation>(op).setMaxResponseBodySize(max_size);
+        } else if (op instanceof Http2ClientPollOperation) {
+            cast<Http2ClientPollOperation>(op).setMaxResponseBodySize(max_size);
+        } else if (op instanceof Http3ClientPollOperation) {
+            cast<Http3ClientPollOperation>(op).setMaxResponseBodySize(max_size);
+        }
+    }
+
+    #! Applies the maximum size of a response body to a connection that a request takes, if a limit lowered it
+    /** The connection can be older than the limit: its poll operation got the maximum size when it was submitted.  Done
+        for each request, so that no connection is missed that was being made when the limit was set (qore#10305)
+    */
+    private:internal limitConnectionBodySize(HttpClientConnection conn) {
+        if (body_size_limit) {
+            setConnectionBodySize(conn.getPollOperation(), opts.max_response_body_size);
+        }
+    }
+
     #! Internal: submits a connection to the controller as the manager's own code; see submitConnectionToController()
     /** The operation runs for the manager, whoever's request opened the connection (qore#9806)
     */
@@ -10972,13 +11045,7 @@ printf("%d connection(s) migrated\n", migrated);
 
             # a response body that is returned whole is limited as it is received
             if (opts.max_response_body_size > 0) {
-                if (op instanceof Http1ClientPollOperation) {
-                    cast<Http1ClientPollOperation>(op).setMaxResponseBodySize(opts.max_response_body_size);
-                } else if (op instanceof Http2ClientPollOperation) {
-                    cast<Http2ClientPollOperation>(op).setMaxResponseBodySize(opts.max_response_body_size);
-                } else if (op instanceof Http3ClientPollOperation) {
-                    cast<Http3ClientPollOperation>(op).setMaxResponseBodySize(opts.max_response_body_size);
-                }
+                setConnectionBodySize(op, opts.max_response_body_size);
             }
 
             # response bodies are returned as received, as HTTP/3 bodies are: the stream handle decodes text by the
@@ -11372,6 +11439,7 @@ printf("%d connection(s) migrated\n", migrated);
         @since HttpClientIo 1.0
     */
     static bool isRefusedRequestErrorStatic(string err) {
+        # the only place that names both codes: SendOnce.qtest (checkOneRefusal()) finds this line by its text
         return err == "HTTP2-STREAM-REFUSED" || err == "HTTP3-REQUEST-REJECTED";
     }
 
@@ -11400,12 +11468,22 @@ printf("%d connection(s) migrated\n", migrated);
                 && !(arg.typeCode() == NT_HASH && arg.hasKey("request_sent") && arg.request_sent === False)) {
             return arg;
         }
+        return withRequestSent(arg, True);
+    }
+
+    #! Returns the argument of an exception with \c request_sent set
+    private:internal static hash<auto!> withRequestSent(auto arg, bool sent) {
         hash<auto!> rv = arg.typeCode() == NT_HASH ? {} + arg : {};
         if (arg.typeCode() != NT_HASH) {
             rv.original_arg = arg;
         }
-        rv.request_sent = True;
+        rv.request_sent = sent;
         return rv;
+    }
+
+    #! Returns @ref True if the argument of an exception says whether the request was sent
+    private:internal static bool hasRequestSent(auto arg) {
+        return arg.typeCode() == NT_HASH && arg.hasKey("request_sent");
     }
 
     #! Internal: checks if a method can be retried after request submission
@@ -12516,6 +12594,49 @@ printf("%d connection(s) migrated\n", migrated);
     */
     int getMaxResponseBodySize() {
         return opts.max_response_body_size;
+    }
+
+    #! Lowers the highest maximum size of a response body that the manager uses, and the current one to it
+    /** After this call, the \c max_response_body_size option of a request (see @ref HttpClientRequestOptions) with a
+        higher value, or with 0 (no limit), gives the limit set here; a \c max_response_body_size option of the manager
+        that is higher, or not set, is lowered at once.  The limit applies to each request made after the call, also on
+        connections that are open already.  A limit is only ever lowered: a call with a higher value than the current
+        limit changes nothing, and there is no way to raise or remove a limit.
+
+        The code that made a manager can use this to keep its bound when it gives the manager, or a client that uses it,
+        to other code.  Every code that has the manager can lower the limit, for all users of the manager.
+
+        A copy of the manager (see @ref copyWithTlsOptions()) has its limit too.
+
+        @param limit the limit in bytes, which must be positive
+
+        @par Example:
+        @code{.py}
+# response bodies of at most 10 MiB, whatever a request asks for
+mgr.limitMaxResponseBodySize(10 * 1024 * 1024);
+        @endcode
+
+        @throw HTTPCLIENT-OPTION-ERROR \a limit is not positive
+
+        @see @ref getMaxResponseBodySizeLimit()
+
+        @since HttpClientIo 1.57
+    */
+    limitMaxResponseBodySize(int limit) {
+        AutoLock al(body_size_lock);
+        int new_limit = http_client_lower_body_size_limit(limit, body_size_limit);
+        # the maximum first: a request that sees the limit finds a maximum that is not higher
+        opts.max_response_body_size = http_client_limit_body_size(opts.max_response_body_size, new_limit);
+        body_size_limit = new_limit;
+    }
+
+    #! Returns the highest maximum size of a response body that the manager uses; 0 means any
+    /** @return the limit set with @ref limitMaxResponseBodySize(), or 0
+
+        @since HttpClientIo 1.57
+    */
+    int getMaxResponseBodySizeLimit() {
+        return body_size_limit;
     }
 
     #! Returns @ref True if GET requests can have a body

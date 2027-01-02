@@ -44,6 +44,7 @@ public class QgetTest inherits QUnit::Test {
         addTestCase("HTTP error responses", \httpErrors());
         addTestCase("redirects", \redirects());
         addTestCase("connection errors", \connectionErrors());
+        addTestCase("help uses dynamic scheme discovery without transfer modules", \schemeTest());
         addTestCase("invalid arguments", \invalidArguments());
         addTestCase("no-clobber", \noClobber());
         addTestCase("timeouts", \timeouts());
@@ -220,6 +221,17 @@ public class QgetTest inherits QUnit::Test {
         hash<auto> result = runQget(tmp.path, sprintf("http://127.0.0.1:%d/x", refused.port));
         assertEq(4, result.rc);
         assertRegex("✘ ", result.err);
+    }
+
+    schemeTest() {
+        TmpDir tmp("qget-schemes-");
+        string handler = normalize_dir(get_script_dir() + "/QgetScheme.qm");
+        hash<auto> res = runQget(tmp.path, "--help --no-color",
+            "QORE_FILE_LOCATION_HANDLERS=" + shellQuote(handler) + " ");
+        assertEq(0, res.rc, res.err);
+        assertEq("", res.err);
+        assertRegex("URL SCHEMES\\n  conn, connection, data, file, ftp, ftps, http, https, qgettest, rest, rests, sftp\\n",
+            res.out);
     }
 
     invalidArguments() {

@@ -74,6 +74,7 @@ public class MailgunDeleteMailingListMemberResponseDataType inherits HashDataTyp
 
     constructor() {
         addQoreFields(Fields);
+        setDefaultOtherFieldType(AbstractDataProviderTypeMap."auto");
     }
 }
 
@@ -121,18 +122,13 @@ public class MailgunDeleteMailingListMemberDataProvider inherits MailgunDataProv
     #! Makes a request and returns the response
     private auto doRequestImpl(auto req, *hash<auto> request_options) {
         string list_address = req.list_address.value ?? req.list_address;
-        if (!list_address.val()) {
-            throw "MAILGUN-ERROR", "list_address is required";
-        }
 
         string member_address = req.member_address;
-        if (!member_address.val()) {
-            throw "MAILGUN-ERROR", "member_address is required";
-        }
 
         @debug(log(LoggerLevel::DEBUG, "doRequestImpl: deleting a member from list %s", list_address));
 
-        string path = sprintf("%s/lists/%s/members/%s", ApiV3, list_address, member_address);
+        string path = sprintf("%s/lists/%s/members/%s", ApiV3,
+            addressSegment(list_address), addressSegment(member_address));
         hash<auto> response = doDelete(path);
 
         @debug(log(LoggerLevel::DEBUG, "doRequestImpl: response keys: %y", keys response));

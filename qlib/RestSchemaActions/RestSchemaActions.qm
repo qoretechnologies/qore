@@ -28,9 +28,9 @@
 # don't use "$" for vars, members, and methods, assume local variable scope
 %modern
 
-%requires(reexport) DataProvider >= 3.79
+%requires(reexport) DataProvider >= 3.80
 %requires(reexport) RestSchemaDataProvider >= 2.15
-%requires(reexport) OpenApi3 >= 1.25
+%requires(reexport) OpenApi3 >= 1.29
 %requires(reexport) RestClient >= 2.32
 %requires RestClientIo >= 1.19
 %requires FileLocationHandler
@@ -42,7 +42,7 @@
 module RestSchemaActions {
     # the module registers process-wide functionality (data provider factories, types, apps or callbacks)
     domains = "PROCESS_CONTROL";
-    version = "1.20";
+    version = "1.22";
     desc = "user module for registering data provider app actions from REST schemas";
     author = "Qore Technologies <info@qoretechnologies.com>";
     url = "https://qore.org";
@@ -504,6 +504,16 @@ module RestSchemaActions {
 */
 
 /** @page restschemaactionsrelnotes Release Notes
+
+    @section restschemaactionsv1_22 RestSchemaActions v1.22
+    - the import of a document decodes percent-encoded text in a \c "$ref" and in the pointer of a repair, as the module
+      OpenApi3 does; a \c "%" in a name is written \c "%25"
+
+    @section restschemaactionsv1_21 RestSchemaActions v1.21
+    - added @ref RestSchemaActions::RestSchemaActionSetOptionInfo::lazy_request_types "lazy_request_types" and
+      @ref RestSchemaActions::RestSchemaActionSet::LazyTypes "RestSchemaActionSet::LazyTypes": a set can build the
+      request type and the options of each action when they are first needed
+      (<a href="https://github.com/qoretechnologies/qore/issues/10474">issue 10474</a>)
 
     @section restschemaactionsv1_20 RestSchemaActions v1.20
     - behaviour change: a comparison with a missing value is unknown in a search of a record table, as in SQL and as in

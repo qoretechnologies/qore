@@ -1,0 +1,20 @@
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+%modern
+
+module BuiltinContextFixture {
+    version = "1.0";
+    desc = "Capture the module name while its initializer runs";
+    author = "Qore Technologies, s.r.o.";
+    license = "MIT";
+    init = sub () {
+        BuiltinContextFixture::Names = (get_module_context_name(), get_module_context_name_ex());
+    };
+}
+
+public namespace BuiltinContextFixture {
+    our list<auto> Names;
+
+    public list<auto> sub loadedNames() {
+        return Names;
+    }
+}

@@ -1,0 +1,390 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+%modern
+%no-child-restrictions
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+
+%exec-class SandboxMemoryLimitResumedCallTest
+
+#! a class of the host with a destructor, which a class of the sandbox inherits
+public class ResumedCallHostBase {
+    public {
+        *Counter host_done;
+    }
+    destructor() {
+        if (host_done) {
+            host_done.dec();
+        }
+    }
+}
+
+#! a sandboxed call that is over its memory limit is stopped when it goes on after a trusted function
+/** The work after the return is a lock only, made directly in the call that goes on: new values, such as the arguments of
+    a call by name, would be charged, and the charge alone stops a call that is over its limit.
+*/
+class SandboxMemoryLimitResumedCallTest inherits QUnit::Test {
+    public {
+        const Limit = 16 * 1024 * 1024;
+
+        const Source = "
+our string held = '';
+our Mutex m();
+public sub hold(int bytes) {
+    string step = strmul('x', 1048576);
+    while (held.size() < bytes) {
+        held += step;
+    }
+}
+public sub drop() {
+    held = '';
+}
+public sub lock() {
+    m.lock();
+    m.unlock();
+}
+public sub allocate() {
+    list<int> l = (1, 2, 3);
+    l += 4;
+    m.lock();
+    m.unlock();
+}
+public class Locker {
+    public {
+        Queue q;
+        Mutex own();
+    }
+    constructor(Queue q) {
+        self.q = q;
+    }
+    destructor() {
+        own.lock();
+        own.unlock();
+        q.push(True);
+    }
+}
+our *Locker kept;
+public class CounterBase {
+    public {
+        Counter done;
+        Mutex own();
+    }
+    constructor(Counter done) {
+        self.done = done;
+    }
+    destructor() {
+        own.lock();
+        own.unlock();
+        done.dec();
+    }
+}
+public class Mixed inherits CounterBase, ResumedCallHostBase {
+    constructor(Counter done, Counter host) : CounterBase(done) {
+        host_done = host;
+    }
+    destructor() {
+        done.dec();
+    }
+}
+public Mixed sub createMixed(Counter done, Counter host) {
+    return new Mixed(done, host);
+}
+public Locker sub create(Queue q) {
+    return new Locker(q);
+}
+public sub keep(Queue q) {
+    kept = new Locker(q);
+}
+";
+    }
+
+    private {
+        SandboxManager sm;
+        *Program p;
+        #! locked by the call that goes on
+        Mutex m();
+    }
+
+    constructor() : QUnit::Test("sandbox memory limit of a call that goes on", "1.0") {
+        addTestCase("nothing between", \directTest());
+        addTestCase("a trusted function with a check", \checkTest());
+        addTestCase("a trusted function without a check", \noCheckTest());
+        addTestCase("the limit is reached in a trusted function", \insideTest());
+        addTestCase("nested trusted functions", \nestedTest());
+        addTestCase("a trusted function that ends with an exception", \exceptionTest());
+        addTestCase("below the limit again", \belowTest());
+        addTestCase("released memory pays for new values", \balanceTest());
+        addTestCase("the end of a nested call of another sandbox", \innerCallTest());
+        addTestCase("an applied context", \contextTest());
+        addTestCase("the end of an applied context", \contextEndTest());
+        addTestCase("a new call over the limit", \newCallTest());
+        addTestCase("a destructor over the limit", \destructorTest());
+        addTestCase("destructors of the sandbox and of the host in turn", \mixedDestructorTest());
+        addTestCase("a destructor in a call over the limit", \destructorInCallTest());
+        set_return_value(main());
+    }
+
+    setUp() {
+        sm = new SandboxManager();
+        p = new Program(PO_NEW_STYLE | PO_NO_CHILD_PO_RESTRICTIONS);
+        p.setSandboxManager(sm);
+        p.parse(Source, "sandboxed");
+        p.run();
+        sm.setMemoryLimit(Limit);
+    }
+
+    tearDown() {
+        delete p;
+        delete sm;
+    }
+
+    #! a cancellation point of the host's code
+    static lockHere() {
+        Mutex m();
+        m.lock();
+        m.unlock();
+    }
+
+    #! returns another sandboxed Program with a limit of its own
+    private static hash<auto> getOther() {
+        SandboxManager sm();
+        Program p(PO_NEW_STYLE | PO_NO_CHILD_PO_RESTRICTIONS);
+        p.setSandboxManager(sm);
+        p.parse(Source, "other");
+        p.run();
+        sm.setMemoryLimit(Limit);
+        return {"sm": sm, "p": p};
+    }
+
+    #! uses more memory than the limit in a governed call and then runs \a work and a lock; returns the lock's error
+    private *string run(code work, bool fill = True) {
+        *string err;
+        *string first;
+        SandboxManager::callGoverned(sub () {
+            if (fill) {
+                first = SandboxMemoryLimitResumedCallTest::getError(sub () { p.callFunction("hold", 2 * Limit); });
+            }
+            work();
+            try {
+                m.lock();
+                m.unlock();
+            } catch (hash<ExceptionInfo> ex) {
+                err = ex.err;
+            }
+        }, p);
+        if (fill) {
+            assertEq("SANDBOX-MEMORY-LIMIT", first);
+        }
+        return err;
+    }
+
+    static *string getError(code c, ...) {
+        try {
+            call_function_args(c, argv);
+        } catch (hash<ExceptionInfo> ex) {
+            return ex.err;
+        }
+        return NOTHING;
+    }
+
+    directTest() {
+        assertEq("SANDBOX-MEMORY-LIMIT", run(sub () {}));
+    }
+
+    checkTest() {
+        code host = SandboxManager::createTrustedBuildCall(\SandboxMemoryLimitResumedCallTest::lockHere());
+        assertEq("SANDBOX-MEMORY-LIMIT", run(host));
+        # and each time
+        assertEq("SANDBOX-MEMORY-LIMIT", run(sub () { host(); host(); }, False));
+    }
+
+    noCheckTest() {
+        assertEq("SANDBOX-MEMORY-LIMIT", run(SandboxManager::createTrustedBuildCall(sub () {})));
+    }
+
+    insideTest() {
+        *string err;
+        code host = SandboxManager::createTrustedBuildCall(sub () {
+            SandboxManager::callGoverned(sub () {
+                err = SandboxMemoryLimitResumedCallTest::getError(\p.callFunction(), "hold", 2 * Limit);
+            }, p);
+            SandboxMemoryLimitResumedCallTest::lockHere();
+        });
+        assertEq("SANDBOX-MEMORY-LIMIT", run(host, False));
+        assertEq("SANDBOX-MEMORY-LIMIT", err);
+    }
+
+    nestedTest() {
+        code inner = SandboxManager::createTrustedBuildCall(\SandboxMemoryLimitResumedCallTest::lockHere());
+        *string between;
+        code outer = SandboxManager::createTrustedBuildCall(sub () {
+            inner();
+            # the host's own code is charged to nobody and goes on
+            between = SandboxMemoryLimitResumedCallTest::getError(\SandboxMemoryLimitResumedCallTest::lockHere());
+        });
+        assertEq("SANDBOX-MEMORY-LIMIT", run(outer));
+        assertNothing(between);
+    }
+
+    exceptionTest() {
+        code host = SandboxManager::createTrustedBuildCall(sub () {
+            SandboxMemoryLimitResumedCallTest::lockHere();
+            throw "HOST-ERROR";
+        });
+        bool caught;
+        assertEq("SANDBOX-MEMORY-LIMIT", run(sub () {
+            try {
+                host();
+            } catch () {
+                caught = True;
+            }
+        }));
+        assertTrue(caught);
+    }
+
+    belowTest() {
+        code host = SandboxManager::createTrustedBuildCall(sub () {
+            p.callFunction("drop");
+            SandboxMemoryLimitResumedCallTest::lockHere();
+        });
+        assertNothing(run(host));
+        assertLt(Limit, sm.getMemoryUsage());
+        # also when the memory is freed after the return
+        host = SandboxManager::createTrustedBuildCall(\SandboxMemoryLimitResumedCallTest::lockHere());
+        assertNothing(run(sub () { host(); p.callFunction("drop"); }));
+    }
+
+    balanceTest() {
+        # memory that the call releases is borrowed again for new values without a look at the limit
+        code host = SandboxManager::createTrustedBuildCall(\SandboxMemoryLimitResumedCallTest::lockHere());
+        assertEq("SANDBOX-MEMORY-LIMIT", run(sub () {
+            string str = strmul("a", 300 * 1024);
+            host();
+            str = "";
+            string str2 = strmul("b", 200 * 1024);
+        }, False) ?? run(sub () {
+            host();
+        }));
+    }
+
+    innerCallTest() {
+        # code of another sandbox called in a trusted function is charged to itself
+        hash<auto> h = getOther();
+        code host = SandboxManager::createTrustedBuildCall(sub () { h.p.callFunction("lock"); });
+        assertEq("SANDBOX-MEMORY-LIMIT", run(host));
+        assertEq(0, h.sm.getMemoryRefusals());
+        # a trusted function runs the code of a sandbox, which calls the code of another one: the second one is not
+        # charged to the first, which goes on when the second one has ended
+        hash<auto> caller = getOther();
+        *string err;
+        host = SandboxManager::createTrustedBuildCall(sub () {
+            err = run(sub () { h.p.callFunction("lock"); });
+        });
+        SandboxManager::callGoverned(host, caller.p);
+        assertEq("SANDBOX-MEMORY-LIMIT", err);
+        assertEq(0, h.sm.getMemoryRefusals());
+        assertEq(0, caller.sm.getMemoryRefusals());
+    }
+
+    contextTest() {
+        CallContext ctx = SandboxManager::callGoverned(CallContext sub () { return get_call_context(); }, p);
+        p.callFunction("hold", Limit / 2);
+        # the lowered limit marks no thread
+        sm.setMemoryLimit(Limit / 4);
+        assertThrows("SANDBOX-MEMORY-LIMIT", \with_call_context(), (ctx,
+            \SandboxMemoryLimitResumedCallTest::lockHere()));
+        # the thread itself is not marked afterwards
+        assertNothing(SandboxMemoryLimitResumedCallTest::getError(\SandboxMemoryLimitResumedCallTest::lockHere()));
+        # with more memory allowed, it runs
+        sm.setMemoryLimit(Limit);
+        assertNothing(SandboxMemoryLimitResumedCallTest::getError(\with_call_context(), ctx,
+            \SandboxMemoryLimitResumedCallTest::lockHere()));
+    }
+
+    contextEndTest() {
+        # the call applies its own context: what runs in it is stopped, and so is the call when it goes on (a trusted
+        # function called by a sandbox cannot apply the sandbox's context)
+        CallContext ctx = SandboxManager::callGoverned(CallContext sub () { return get_call_context(); }, p);
+        *string in_context;
+        assertEq("SANDBOX-MEMORY-LIMIT", run(sub () {
+            # applied directly: a code reference in between is governed in a way of its own
+            try {
+                with_call_context(ctx, \SandboxMemoryLimitResumedCallTest::lockHere());
+            } catch (hash<ExceptionInfo> ex) {
+                in_context = ex.err;
+            }
+        }));
+        assertEq("SANDBOX-MEMORY-LIMIT", in_context);
+        # also when nothing in the context looks at the limit
+        assertEq("SANDBOX-MEMORY-LIMIT", run(sub () { with_call_context(ctx, sub () {}); }));
+    }
+
+    newCallTest() {
+        p.callFunction("hold", Limit / 2);
+        sm.setMemoryLimit(Limit / 4);
+        # a new call can run code that needs no memory, to release what the sandbox holds
+        assertNothing(SandboxMemoryLimitResumedCallTest::getError(\p.callFunction(), "lock"));
+        assertEq(0, sm.getMemoryRefusals());
+        # the first memory that it needs stops it
+        assertThrows("SANDBOX-MEMORY-LIMIT", \p.callFunction(), "allocate");
+        assertGt(0, sm.getMemoryRefusals());
+        p.callFunction("drop");
+        assertLt(Limit / 4, sm.getMemoryUsage());
+        assertNothing(SandboxMemoryLimitResumedCallTest::getError(\p.callFunction(), "allocate"));
+    }
+
+    destructorTest() {
+        # a destructor that only takes a lock completes in a sandbox that is over its limit
+        p.callFunction("hold", Limit / 2);
+        Queue q();
+        *object obj = p.callFunction("create", q);
+        sm.setMemoryLimit(Limit / 4);
+        delete obj;
+        assertEq(1, q.size());
+        assertEq(0, sm.getMemoryRefusals());
+        # the same for an object that the deletion of the Program destroys
+        sm.setMemoryLimit(Limit);
+        p.callFunction("keep", q);
+        sm.setMemoryLimit(Limit / 4);
+        p = NOTHING;
+        assertEq(2, q.size());
+        assertEq(0, sm.getMemoryRefusals());
+    }
+
+    mixedDestructorTest() {
+        # the destructor of the sandbox's class runs, then that of the host's class, then that of the sandbox's base
+        # class: the last one goes on with the limits of the first, which is no reason to stop it
+        p.callFunction("hold", Limit / 2);
+        Counter done(2);
+        Counter host(1);
+        *object obj = p.callFunction("createMixed", done, host);
+        sm.setMemoryLimit(Limit / 4);
+        delete obj;
+        assertEq(0, host.getCount());
+        assertEq(0, done.getCount());
+        assertEq(0, sm.getMemoryRefusals());
+    }
+
+    #! deletes an object of the sandbox in a call over its limit after \a between; returns how many destructors ran
+    private int deleteInCall(code between) {
+        p.callFunction("drop");
+        Queue q();
+        *object obj = p.callFunction("create", q);
+        assertEq("SANDBOX-MEMORY-LIMIT", run(sub () {
+            between();
+            delete obj;
+        }));
+        return q.size();
+    }
+
+    destructorInCallTest() {
+        # a trusted function that was called before makes no difference
+        int direct = deleteInCall(sub () {});
+        assertEq(direct, deleteInCall(SandboxManager::createTrustedBuildCall(sub () {})));
+        assertEq(direct, deleteInCall(SandboxManager::createTrustedBuildCall(
+            \SandboxMemoryLimitResumedCallTest::lockHere())));
+    }
+}

@@ -1,0 +1,89 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+# SPDX-License-Identifier: MIT
+
+%modern
+%no-child-restrictions
+%prepend-module-path "${SCRIPT_DIR}/../../../qlib"
+
+%requires QUnit
+%requires ml
+
+%exec-class MlTreeDepthTest
+
+#! trees with about as many levels as samples (qore#10369)
+/** Each split of this data separates one sample from the others.
+*/
+class MlTreeDepthTest inherits QUnit::Test {
+    private {
+        const Samples = 250;
+        #! of the program that makes the trees
+        const MemoryLimit = 256 * 1024 * 1024;
+        const TimeLimit = 300000;
+    }
+
+    constructor() : QUnit::Test("ml tree depth", "1.0", \ARGV) {
+        addTestCase("DecisionTree", \decisionTreeTest());
+        addTestCase("IsolationForest", \isolationForestTest());
+        set_return_value(main());
+    }
+
+    #! calls the function with the data, within the limits
+    private static list<auto> run(string source) {
+        Program p(PO_NEW_STYLE | PO_NO_CHILD_PO_RESTRICTIONS);
+        p.loadModule("ml");
+        SandboxManager sm();
+        sm.setMemoryLimit(MemoryLimit);
+        sm.setCPUTimeLimit(TimeLimit);
+        p.setSandboxManager(sm);
+        p.parse("%modern\nlist<auto> sub make(list<auto> x, list<auto> y) { " + source + " }", "sandboxed");
+        # each value is larger than all smaller ones together, so that a split takes off the largest one; the
+        # squares can be represented
+        return p.callFunction("make", (map (pow(4.0, $1),), xrange(Samples)), (map pow(4.0, $1), xrange(Samples)));
+    }
+
+    #! checks the order of the nodes and returns the number of levels below the root
+    /** A node is followed by its left child with all nodes below it, and then by the right one.
+    */
+    private int check(list<auto> nodes) {
+        int levels = 0;
+        # the nodes that are expected next, the last one first: the parent, which child, and the level
+        list<hash<auto>> expected = ({"level": 0},);
+        for (int i = 0; i < nodes.size(); ++i) {
+            hash<auto> e = pop expected;
+            if (exists e.parent && nodes[e.parent]{e.child} != i) {
+                fail(sprintf("node %d is not the %s child of node %d", i, e.child, e.parent));
+            }
+            levels = max(levels, e.level);
+            if (nodes[i].left < 0) {
+                if (nodes[i].right >= 0) {
+                    fail(sprintf("node %d has one child", i));
+                }
+                continue;
+            }
+            push expected, {"parent": i, "child": "right", "level": e.level + 1};
+            push expected, {"parent": i, "child": "left", "level": e.level + 1};
+        }
+        assertEq(0, expected.size(), "no node is missing");
+        return levels;
+    }
+
+    decisionTreeTest() {
+        list<auto> nodes = run("DecisionTree t({'task': 'regression', 'max_depth': 0, 'seed': 1}); t.fitMatrix(x, y); "
+            "return t.getTreeData();");
+        assertEq(2 * Samples - 1, nodes.size());
+        assertEq(Samples - 1, check(nodes));
+    }
+
+    isolationForestTest() {
+        list<auto> trees = run("IsolationForest f({'n_trees': 2, 'sample_size': 250, 'max_depth': 1000000, "
+            "'seed': 1}); f.fitMatrix(x); return f.getTrees();");
+        assertEq(2, trees.size());
+        foreach list<auto> nodes in (trees) {
+            assertEq(2 * Samples - 1, nodes.size());
+            # the split is a random number between the smallest and the largest value
+            assertGe(Samples / 3, check(nodes));
+        }
+    }
+}

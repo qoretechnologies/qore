@@ -129,14 +129,16 @@ public hashdecl TabularProfileOptions {
 
     #! The 1-based row holding the column names, or 0 if the sheets have none
     /** When not set, the header row of each sheet is found from its content: the first of the leading
-        @c header_search_rows rows that holds labels and has data under it (when every leading row holds labels, the
-        first label row as wide as the widest row); when set, it is used for every sheet,
+        @c header_search_rows rows that holds labels and whose next row with content is data (when every leading row
+        holds labels, the first label row as wide as the widest row; see also
+        @ref tabular_profiler_header_uncertain "Uncertain Header Rows"); when set, it is used for every sheet,
         as the user who knows the file says it: the rows with content above it are title rows, the data starts on
         the next row, and the columns are named from it; a row below the last row with content gives no data region
         and no column (the rows with content above it are still title rows); with 0, every row from the first row
-        with content is data, and no @c no_header_row finding is reported.  A header row that is set is one row:
-        no row of group names above it is found (see @ref tabular_profiler_header_rows "Headers of Two Rows"), and
-        the columns are named from its own cells only, so names merged down into it from the row above give no name
+        with content is data, and no @c no_header_row finding is reported; the finding @c header_row_uncertain is not
+        reported for a header row that is set, nor with 0.  A header row that is set is one row: no row of group names
+        above it is found (see @ref tabular_profiler_header_rows "Headers of Two Rows"), and the columns are named
+        from its own cells only, so names merged down into it from the row above give no name
 
         @since %DataProvider 3.13
     */
@@ -367,6 +369,8 @@ public hashdecl TabularWorkbookProfile {
     - \c duplicate_header: two columns have the same header
     - \c empty_header: a column has data but no header
     - \c formulas: the sheet has formulas; the detail lists the functions used
+    - \c header_row_uncertain: another row can be the header row as well; the row is the proposed header row, and the
+      detail gives the candidates (see @ref tabular_profiler_header_uncertain "Uncertain Header Rows")
     - \c hidden_sheet: the sheet is hidden
     - \c leading_zero_identifiers: a column holds digit strings with leading zeros
     - \c merged_cells_in_data: merged cells overlap the data region
@@ -415,6 +419,37 @@ public hashdecl TabularWorkbookProfile {
     are reported in @ref TabularSheetProfile::header_merged "TabularSheetProfile::header_merged", so that a reader
     can choose how group names apply.  A header row given in the
     @ref TabularProfileOptions::header_row "header_row" option is one row.
+
+    @anchor tabular_profiler_header_uncertain
+    @par Uncertain Header Rows
+    The header row is found from rows of labels.  A header can also hold years, week numbers, days or dates, as in
+    a shift plan with the columns \c "Name", \c 1, \c 2 and \c 3; such a row cannot be told from a data row with
+    certainty.  The finding \c header_row_uncertain reports it.  Only the leading
+    @ref TabularProfileOptions::header_search_rows "header_search_rows" rows are searched, and the last row with content
+    is never a candidate.
+
+    What the sheet's header row is:
+    - a row above the found header row has a cell in every column that the header row fills (the first of these
+      columns can be empty in it) and at least two cells: the found header row stays the header row and is the proposal,
+      and the row above it is only reported.
+    - the same, but all of this holds: the next row with content under the found header row is labels too, the found
+      header row has no row of group names, and a row above it holds a series of periods after a label.  The first such
+      row is the header row and the proposal, and the found one is only reported.  Numbers over an empty first cell can
+      as well be column numbers over the names, so they never take its place.
+    - no header row is found, and the first row with more than one cell holds periods: that row is only the proposal.
+      The sheet has no header row, \c no_header_row is reported too, and every row is data.
+    .
+    A row holds periods when it has labels (or an empty first cell) followed by at least two periods of one kind and
+    nothing else: numbers from 1 to 53, years from 1900 to 2100, or dates, each after the one before it (or the number 1
+    again after the end of a month or a year).  They are a series if there are at least @ref MinPeriodSeries of them in
+    equal steps, such as 1, 2, 3, or 2024, 2025, 2026, or days, weeks or months one after the other (the same day of each
+    month); 1 again counts as one step.
+
+    The finding's row is the proposed header row; its detail has the key \c rows with the 1-based rows of the
+    candidates, the proposal first and the others from the top, at most @ref MaxHeaderCandidates, and the key
+    \c count with the number of all candidates.  It has no cell values.  A row of group names is no candidate.  To
+    decide, profile the sheet again with the @ref TabularProfileOptions::header_row "header_row" option set to one of
+    the rows or to 0 for no header row; then this finding is not reported.
 
     @anchor tabular_profiler_encoding
     @par Character Encoding
@@ -549,6 +584,19 @@ public class TabularProfiler {
         #! The minimum number of period headers reported as wide period columns
         const MinPeriodColumns = 4;
 
+        #! The numbers after which a row of numbered periods can start with 1 again: months, days and weeks
+        const PeriodEnds = (12, 28, 29, 30, 31, 52, 53);
+
+        #! The minimum number of periods in equal steps for which a row takes the place of the found header row
+        /** @since %DataProvider 3.80
+        */
+        const MinPeriodSeries = 3;
+
+        #! The maximum number of rows listed by the finding \c header_row_uncertain
+        /** @since %DataProvider 3.80
+        */
+        const MaxHeaderCandidates = 5;
+
         #! Values longer than this are truncated when redacted
         const MaxRedactedLength = 24;
     }
@@ -559,10 +607,18 @@ public class TabularProfiler {
     }
 
     #! Returns the text of a cell as UTF-8 text
-    /** A binary cell is read by binaryText(); any other value is converted to UTF-8 (issue #6666)
+    /** A binary cell is read by binaryText(); any other value is converted to UTF-8 (issue #6666).  A spreadsheet stores
+        every number as a float: its text is the number with up to 15 significant digits, \c 2026 and not \c 2026.0
+        (issue #10487)
     */
     private static string cellText(auto value) {
-        return value.typeCode() == NT_BINARY ? binaryText(value) : value.toString("UTF-8");
+        switch (value.typeCode()) {
+            case NT_BINARY:
+                return binaryText(value);
+            case NT_FLOAT:
+                return DataProvider::floatToNumber(value).toString("UTF-8");
+        }
+        return value.toString("UTF-8");
     }
 
     #! Returns the text of a binary cell as UTF-8 text
@@ -1044,12 +1100,19 @@ bool line_total = TabularProfiler::isTotalsFormula("D3", "SUM(B3:C3)"); # False
 
         # the header row the caller gave (0: none), else the one found
         *int header;
+        # the rows that can be the header row, the proposal first, if it is uncertain
+        list<int> candidates = ();
         if (exists options.header_row) {
             if (options.header_row > 0) {
                 header = options.header_row - 1;
             }
         } else {
             header = findHeaderRow(types, last_row, options.header_search_rows, sheet.merged);
+            candidates = findHeaderCandidates(rows, types, last_row, options.header_search_rows, sheet.merged, header);
+            # without a header row, the proposal is only reported: a row that may be data is never taken as the header
+            if (exists header && candidates) {
+                header = candidates[0];
+            }
         }
         # the 0-based row of group names over the row of the column names, if the header has two rows; a header row
         # that the caller gave is one row
@@ -1095,6 +1158,9 @@ bool line_total = TabularProfiler::isTotalsFormula("D3", "SUM(B3:C3)"); # False
                     "detail": rv.title_rows,
                 };
             }
+            if (candidates) {
+                rv.findings += makeHeaderUncertain(candidates);
+            }
             # below every row with content: no data and no column
             if (header > last_row) {
                 return rv;
@@ -1103,6 +1169,9 @@ bool line_total = TabularProfiler::isTotalsFormula("D3", "SUM(B3:C3)"); # False
             # the caller said the sheet has none
             if (!exists options.header_row) {
                 rv.findings += <TabularProfileFinding>{"code": "no_header_row"};
+            }
+            if (candidates) {
+                rv.findings += makeHeaderUncertain(candidates);
             }
             first_data = 0;
             while (!nonEmptyCount(types[first_data])) {
@@ -1271,37 +1340,214 @@ bool line_total = TabularProfiler::isTotalsFormula("D3", "SUM(B3:C3)"); # False
             if (!exists fallback && width == widest) {
                 fallback = r;
             }
-            for (int n = r + 1; n <= last_row; ++n) {
-                if (nonEmptyCount(types[n])) {
-                    if (!isLabelRow(types[n])) {
-                        return r;
-                    }
-                    break;
-                }
+            if (hasDataBelow(types, r, last_row)) {
+                return r;
             }
         }
         return fallback;
     }
 
+    #! Returns True if the next row with content under a row is data rather than more labels
+    private static bool hasDataBelow(list<list<string>> types, int r, int last_row) {
+        for (int n = r + 1; n <= last_row; ++n) {
+            if (nonEmptyCount(types[n])) {
+                return !isLabelRow(types[n]);
+            }
+        }
+        return False;
+    }
+
+    #! Returns the 0-based rows that can be the header row, the proposal first, or none if the header row is certain
+    /** See @ref tabular_profiler_header_uncertain "Uncertain Header Rows"
+
+        @param rows the cell values by 0-based row
+        @param types the cell types by 0-based row
+        @param last_row the 0-based last row with content
+        @param search_rows the number of leading rows searched
+        @param merged the merged ranges of the sheet, 0-based
+        @param header the 0-based header row found by findHeaderRow(), if any
+    */
+    private static list<int> findHeaderCandidates(list<list<auto>> rows, list<list<string>> types, int last_row,
+            int search_rows, list<hash<TabularCellRange>> merged, *int header) {
+        if (!exists header) {
+            int limit = min(search_rows, last_row);
+            for (int r = 0; r < limit; ++r) {
+                if (nonEmptyCount(types[r]) > 1) {
+                    return isPeriodRow(rows[r], types[r]) ? (r,) : ();
+                }
+            }
+            return ();
+        }
+        # the columns that the header row fills, with the names merged down into it
+        list<int> columns = filledColumns(types, header, merged);
+        *int group = findGroupRow(rows, types, header, merged);
+        list<int> others = ();
+        for (int r = 0; r < header; ++r) {
+            if (r !== group && nonEmptyCount(types[r]) > 1
+                && !(select columns, $# && (types[r][$1] ?? "empty") == "empty")) {
+                others += r;
+            }
+        }
+        if (!others) {
+            return ();
+        }
+        int proposal = header;
+        # a header of two rows stays as it is found, with its group names
+        if (!exists group && !hasDataBelow(types, header, last_row)) {
+            # numbers over an empty first cell can as well be column numbers over the names: the found row stays
+            *int period = (select others, (types[$1][0] ?? "empty") != "empty"
+                && isPeriodRow(rows[$1], types[$1], True))[0];
+            if (exists period) {
+                proposal = period;
+            }
+        }
+        return (proposal,) + (select others + header, $1 != proposal);
+    }
+
+    #! Returns the finding for an uncertain header row
+    /** @param candidates the 0-based candidates, the proposal first
+    */
+    private static hash<TabularProfileFinding> makeHeaderUncertain(list<int> candidates) {
+        return <TabularProfileFinding>{
+            "code": "header_row_uncertain",
+            "row": candidates[0] + 1,
+            "detail": {
+                "rows": (map $1 + 1, candidates[0..MaxHeaderCandidates - 1]),
+                "count": candidates.size(),
+            },
+        };
+    }
+
+    #! Returns True if a row holds labels or an empty first cell, and then at least two rising periods of one kind
+    /** @param series if only a series counts: at least @ref MinPeriodSeries periods in equal steps
+    */
+    private static bool isPeriodRow(list<auto> row, list<string> row_types, *bool series) {
+        int last = lastNonEmptyIndex(row_types);
+        int first = 0;
+        while (first <= last && (row_types[first] == "string" || (!first && row_types[first] == "empty"))) {
+            ++first;
+        }
+        if (!first || last - first < 1) {
+            return False;
+        }
+        # a date written as text can have the day or the month first: one of the two orders has to rise
+        list<hash<auto>> periods = ();
+        for (int c = first; c <= last; ++c) {
+            *hash<auto> period = getPeriod(row[c], row_types[c]);
+            if (!period || (periods && period.kind != periods[0].kind)) {
+                return False;
+            }
+            push periods, period;
+        }
+        return isRising((map $1.key, periods), series) || isRising((map $1.alternative, periods), series);
+    }
+
+    #! Returns True if each period is after the one before it, or is 1 again after the end of a month or a year
+    /** @param series if there have to be at least @ref MinPeriodSeries periods, and the steps have to be equal: 1 after
+        the end of a month or a year is a step of 1, and dates can also each be one month after the one before
+    */
+    private static bool isRising(list<*int> order, *bool series) {
+        if (!exists order[0] || (series && order.size() < MinPeriodSeries)) {
+            return False;
+        }
+        *int first_step;
+        # each has to hold for the whole series
+        bool equal = True;
+        bool months = True;
+        for (int i = 1; i < order.size(); ++i) {
+            if (!exists order[i]) {
+                return False;
+            }
+            int step = order[i] == 1 && inlist(order[i - 1], PeriodEnds) ? 1 : order[i] - order[i - 1];
+            first_step = first_step ?? step;
+            equal = equal && step == first_step;
+            months = months && 1970-01-01Z + seconds(order[i - 1]) + 1M == 1970-01-01Z + seconds(order[i]);
+            if (step <= 0 || (series && !equal && !months)) {
+                return False;
+            }
+        }
+        return True;
+    }
+
+    #! Returns the kind of a period and the numbers that order it, or nothing if the cell is no period
+    /** @return \c kind, \c key and \c alternative: the order with the day first and with the month first if a date
+        written as text can have both (without the one that gives no month), otherwise the same number
+    */
+    private static *hash<auto> getPeriod(auto value, string type) {
+        if (type == "int") {
+            int number = value.typeCode() == NT_STRING ? trim(value).toInt() : value.toInt();
+            if (number >= 1 && number <= 53) {
+                return {"kind": "number", "key": number, "alternative": number};
+            }
+            if (number >= 1900 && number <= 2100) {
+                return {"kind": "year", "key": number, "alternative": number};
+            }
+            return;
+        }
+        if (type != "date") {
+            return;
+        }
+        if (value.typeCode() == NT_DATE) {
+            int key = getSeconds(value.format("YYYYMMDDHHmmSS"));
+            return {"kind": "date", "key": key, "alternative": key};
+        }
+        string text = trim(value);
+        if (*list<*string> parts = (text =~ x/^([0-9]{1,2})[.\/-]([0-9]{1,2})[.\/-]([0-9]{4})$/)) {
+            int first = parts[0].toInt();
+            int second = parts[1].toInt();
+            return {
+                "kind": "date",
+                "key": second >= 1 && second <= 12 ? getSeconds(sprintf("%s%02d%02d", parts[2], second, first))
+                    : NOTHING,
+                "alternative": first >= 1 && first <= 12 ? getSeconds(sprintf("%s%02d%02d", parts[2], first, second))
+                    : NOTHING,
+            };
+        }
+        # YYYY-MM-DD with an optional time
+        text =~ s/[^0-9]//g;
+        int key = getSeconds(text);
+        return {"kind": "date", "key": key, "alternative": key};
+    }
+
+    #! Returns a date and time as seconds since 1970 on one scale for all dates, without a time zone
+    /** A cell can hold a date that does not exist, such as \c 30.02.2026, so no date value is made of it
+
+        @param digits YYYYMMDD, and HHmmSS or a part of it
+    */
+    private static int getSeconds(string digits) {
+        digits = (digits + "000000").substr(0, 14);
+        int month = digits.substr(4, 2).toInt();
+        # the year starts in March, so that the leap day is its last day
+        int year = digits.substr(0, 4).toInt() - (month < 3 ? 1 : 0);
+        int days = year * 365 + year / 4 - year / 100 + year / 400 + (((month + 9) % 12) * 153 + 2) / 5
+            + digits.substr(6, 2).toInt() - 719469;
+        return ((days * 24 + digits.substr(8, 2).toInt()) * 60 + digits.substr(10, 2).toInt()) * 60
+            + digits.substr(12, 2).toInt();
+    }
+
     #! Returns the number of cells of a row with content: its non-empty cells and, if it has any, its cells that a
     #! merged cell of a row above covers, as a name merged down from a row of group names (qore#7751)
     private static int headerWidth(list<list<string>> types, int r, list<hash<TabularCellRange>> merged) {
-        int width = nonEmptyCount(types[r]);
+        return filledColumns(types, r, merged).size();
+    }
+
+    #! Returns the 0-based columns of the cells that headerWidth() counts, in order
+    private static list<int> filledColumns(list<list<string>> types, int r, list<hash<TabularCellRange>> merged) {
         # a row without cells of its own, such as a row that a banner covers, is no header row
-        if (!width) {
-            return 0;
+        if (!nonEmptyCount(types[r])) {
+            return ();
         }
+        # by column: merged ranges can overlap
+        list<auto> filled = map $1 != "empty", types[r];
         foreach hash<TabularCellRange> range in (merged) {
             if (range.first_row < r && range.last_row >= r
                 && (types[range.first_row][range.first_col] ?? "empty") != "empty") {
                 for (int c = range.first_col; c <= range.last_col; ++c) {
-                    if ((types[r][c] ?? "empty") == "empty") {
-                        ++width;
-                    }
+                    filled[c] = True;
                 }
             }
         }
-        return width;
+        return (map $#, filled, $1) ?? ();
     }
 
     #! Returns the 0-based row of group names directly above the 0-based header row, if the header has two rows

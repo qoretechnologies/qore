@@ -118,6 +118,13 @@ public class AftershipDataProviderBase inherits DataProvider::AbstractDataProvid
         Logger::LoggerWrapper::setLoggerAndGiveTo(logger, (rest,));
     }
 
+    static string pathId(string id) {
+        if (!id.val() || id == "." || id == ".." || id =~ /[\s\/\\?#%]/) {
+            throw "INVALID-REQUEST", "Expected a single nonempty AfterShip ID";
+        }
+        return encode_url(id, True);
+    }
+
     #! Makes a REST call to the Tracking API and returns the response
     private hash<auto> doTrackingCommand(string method, string path, auto body, *hash<auto> hdr) {
         return doRestCommand(method, TrackingBasePath + "/" + path, body, hdr);

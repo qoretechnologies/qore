@@ -1174,6 +1174,50 @@ DLLLOCAL bool qore_check_element_limits(ExceptionSink* xsink, const char* operat
 */
 DLLLOCAL bool qore_check_walk_limits(ExceptionSink* xsink, const char* operation, size_t parts);
 
+// documented below
+DLLLOCAL extern std::atomic<int> qore_sandbox_interrupt_count;
+
+//! The check of qore_check_walk_limits() for an operation that makes it for many containers
+/** The first check is the whole one, and it finds the word with the requests of the thread.  While that word and the
+    number of interrupts are 0, no limit and no interrupt is pending, and a later check is two loads; with any other
+    value it is the whole one again (see QoreCancelPollWords for the same test in native code).  The two loads leave
+    the count of the parts that host code has done past a limit as it is; the whole check sets it back.
+
+    An object is used by one thread only, as a local variable of the operation: the word is the thread's own while the
+    thread runs.
+*/
+class QoreWalkLimits {
+public:
+    //! Returns true if the whole check has to be made
+    DLLLOCAL bool pending() const {
+        return !bits || bits->load(std::memory_order_seq_cst)
+            || qore_sandbox_interrupt_count.load(std::memory_order_seq_cst);
+    }
+
+    //! Makes the whole check, as qore_check_walk_limits() does
+    DLLLOCAL bool check(ExceptionSink* xsink, const char* operation, size_t parts);
+
+private:
+    //! the requests of the thread (QoreThreadList::getCancelWord()); not known before the first check
+    const std::atomic<unsigned>* bits = nullptr;
+};
+
+//! Checks for a cancellation of the thread in a long operation on one value that is no cancellation point
+/** For an operation that code which cleans up on a cancelled thread uses as well, such as a regular expression match:
+    the work is counted from the first check that finds a request (cancel_thread() or that of a cancellation scope),
+    and THREAD-CANCELLED is raised only after QORE_WORK_PAST_CANCEL parts, so an operation of an ordinary size
+    completes on a cancelled thread.  It does not check the limits and the interrupt of a sandbox: that is what
+    qore_check_walk_limits() does.
+
+    @param xsink the THREAD-CANCELLED exception is raised here
+    @param operation the label of the operation in the exception
+    @param parts the work done since the last check, in the unit of qore_check_walk_limits()
+    @param work the work done since the request was found: 0 at the start of the operation
+
+    @return true if an exception was raised
+*/
+DLLLOCAL bool qore_check_work_cancel(ExceptionSink& xsink, const char* operation, size_t parts, size_t& work);
+
 //! Called when the thread has left its last sandbox call: host code that a later call runs has all its parts again
 DLLLOCAL void qore_reset_walk_past_limit();
 
@@ -2064,6 +2108,12 @@ DLLLOCAL int qore_check_background_direct_call(ExceptionSink* xsink);
     choose the modules that library code uses (see QoreModuleManager::isTrustedModulePath()).
 */
 DLLLOCAL bool qore_caller_is_untrusted();
+
+//! As qore_caller_is_untrusted(), for a builtin method that asks who called it on \a self
+/** The sandbox of the code that created \a self does not count for the call alone: a trusted caller stays trusted when
+    it calls a method of an object that sandboxed code created
+*/
+DLLLOCAL bool qore_method_caller_is_untrusted(const QoreObject& self);
 
 //! Returns true if the code running on the current thread is not trusted to choose or replace a module for the code
 //! that uses it later (qore#7745, qore#7860)
@@ -3317,6 +3367,16 @@ public:
         return managers.empty();
     }
 
+    //! Returns the sandbox that a thread of the code counts against (referenced)
+    /** The result is only for counting: it does not govern anything.  It is \a governing itself if no enclosing sandbox
+        has a thread limit, otherwise a composition, whose members are counted once each, and all or none of them
+
+        @param governing the sandbox that governs the code that starts the thread, not nullptr
+
+        May throw std::bad_alloc
+    */
+    DLLLOCAL QoreSandboxManager* threadAccountRef(QoreSandboxManager* governing) const;
+
     //! Returns true if both hold the same sandboxes, in any order
     DLLLOCAL bool same(const QoreEnclosingSandboxes& other) const;
 
@@ -3344,6 +3404,21 @@ DLLLOCAL void qore_get_enclosing_sandboxes(QoreEnclosingSandboxes& out, const Qo
 class QoreSandboxContext;
 class QoreSandboxProvenanceHelper;
 class ProgramThreadCountContextHelper;
+class QoreAccessRefusalCounts;
+
+//! Returns where the accesses refused to asynchronous operations of the calling code are counted for its thread; in a
+//! step or a callback of such an operation, those of the thread that submitted it (nullptr = not counted for a thread)
+/** The counts belong to every context that holds them and to the thread, and outlive the thread.  Can throw
+    std::bad_alloc (qore#10461)
+*/
+DLLLOCAL std::shared_ptr<QoreAccessRefusalCounts> qore_get_async_access_refusals();
+
+//! As qore_get_async_access_refusals(), for an operation that no sandbox governs: nullptr while the process has had no
+//! sandbox manager
+/** Such an operation is refused an access only by the sandbox of the code that created an object that it uses
+    (qore#10461)
+*/
+DLLLOCAL std::shared_ptr<QoreAccessRefusalCounts> qore_get_host_async_access_refusals();
 
 //! The state of a thread that the walk over the sandboxes of its calls starts from; see visit_thread_call_sandboxes()
 struct QoreThreadCallState {
@@ -3355,6 +3430,9 @@ struct QoreThreadCallState {
     const QoreSandboxContext* inherited_sandbox_context;
     const QoreProgram* call_program_context;
     size_t foreign_entries;
+    //! the number of captures applied: with more than at a mark, the inherited context was applied after it, also if it
+    //! is the same one again
+    size_t capture_depth;
 };
 
 //! Marks where a sandbox context is applied to code that still runs inside of the calls that the thread is in
@@ -3390,6 +3468,18 @@ public:
 
 //! Returns true if two contexts have the same governing sandboxes and restrictions, whatever sandboxes enclose them
 DLLLOCAL bool qore_sandbox_context_same_governing(const QoreSandboxContext& a, const QoreSandboxContext& b);
+
+//! Returns the sandbox that a thread started by a builtin method for its caller counts against (referenced)
+/** See QoreEnclosingSandboxes::threadAccountRef()
+
+    @param governing the sandbox that governs the caller, or nullptr
+    @param xsink \c MEMORY-ALLOCATION-ERROR if the memory for the result cannot be allocated
+    @param receiver the object of the method, whose own sandbox does not count, if any (see QoreProvenanceFrameSkip)
+
+    @return the manager, or nullptr if \a governing is nullptr or an exception was raised
+*/
+DLLLOCAL QoreSandboxManager* qore_sandbox_thread_account_ref(QoreSandboxManager* governing, ExceptionSink* xsink,
+    const QoreObject* receiver = nullptr);
 
 //! The sandbox managers that govern the current thread, captured to continue an operation on another thread
 /** An operation started by sandboxed code (possibly through module code running in an unsandboxed Program) and
@@ -3551,6 +3641,10 @@ public:
         copied with the governing properties: other work that runs in a copy isn't work of the operation
     */
     std::string async_owner;
+    //! where the accesses that are refused to the operation's steps and callbacks, on whatever thread they run, are
+    //! counted for the thread that submitted it (qore#10461); set by capture_async_io_sandbox_context() only, for code
+    //! that a sandbox governs or that has restrictions
+    std::shared_ptr<QoreAccessRefusalCounts> access_refusals;
     //! The functional-domain restrictions of the code that captured the context (qore_get_calling_code_restrictions())
     /** Work that the context continues on another thread (a step of a poll operation on a worker of the async I/O
         controller, a task of a pool that applies a QoreSandboxCapture) runs for that code: the restrictions replace
@@ -3918,6 +4012,10 @@ public:
 private:
     const QoreSandboxContext* old_ctx = nullptr;
     const ProgramThreadCountContextHelper* old_pgm_ctx = nullptr;
+    //! where refused accesses were counted before for the submitter of an asynchronous operation (qore#10461)
+    const std::shared_ptr<QoreAccessRefusalCounts>* old_refusals = nullptr;
+    //! the context of the operation that a QoreSubmitterScope had set (qore#10461)
+    const QoreSandboxContext* old_submitter_context = nullptr;
     bool active = false;
     //! true if the context was made the thread's sandbox context
     bool applied = false;
@@ -6152,6 +6250,33 @@ DLLLOCAL void qore_program_mark_sandboxed(QoreProgram& pgm);
 //! Returns true if the Program is sandboxed or its parse options restrict a functional domain
 DLLLOCAL bool qore_program_code_is_untrusted(const QoreProgram* pgm);
 
+//! Returns the innermost Program on the call stack of the current thread whose code is not trusted, or nullptr
+/** For limits that code must not escape by having other code act for it: what the code of a Program makes counts for
+    the innermost Program with untrusted code (see qore_program_code_is_untrusted()) that is on the stack, also below
+    trusted or module code that it called, and also if a parse or module load in another Program replaced it as the
+    current Program.  Code compiled in another Program than the one it runs in is that Program's code.
+
+    Unlike the lookup of the governing sandbox, it finds a Program that only its parse options restrict.
+
+    The code that loads library code is not found while that code is initialized, as the state that it makes belongs to
+    no caller, unless the loading code is not trusted itself: then the walk goes on to it, as the library code has its
+    sandbox.  A lift ends the effect of the barriers below it.  The code that calls a trusted build is not found while
+    the build runs.
+
+    Only what is on the stack of this thread is found: not the code that started the thread or that submitted a
+    continued operation, and not the code that created a callback, if their Program is not on the stack; their sandbox
+    is found with qore_caller_sandbox_ref().
+
+    Takes no lock and allocates nothing: it reads the data of the thread and atomic variables of the Programs, so it
+    can be called while the thread parses or holds a lock.
+
+    @param through_loads false if untrusted code that loads library code is not found either while that code is
+    initialized: for what belongs to the library code itself, which is shared by the whole process, such as its Program
+
+    @return the Program, not referenced: it is valid only while the caller runs on this stack
+*/
+DLLLOCAL const QoreProgram* qore_innermost_untrusted_program(bool through_loads = true);
+
 //! Returns true if the Program is restricted (qore_program_is_restricted()) or its parse options restrict a
 //! functional domain (qore#7737)
 /** As qore_program_code_is_untrusted(), for the rules that restrict what code may do: a Program that a trusted
@@ -6278,6 +6403,7 @@ DLLLOCAL int qore_sandbox_set_tz_path_limits(QoreSandboxManager* sm, int64 max_z
 //! the type of SandboxManager::getTimeZonePathLimits() (qore#7566)
 DLLLOCAL extern const TypedHashDecl* hashdeclSandboxTimeZonePathInfo;
 DLLLOCAL extern const TypedHashDecl* hashdeclSandboxAsyncQueueInfo;
+DLLLOCAL extern const TypedHashDecl* hashdeclSandboxAccessRefusalInfo;
 
 //! the type of SandboxManager::getCPUPeriodLimit() (qore#10150)
 DLLLOCAL extern const TypedHashDecl* hashdeclSandboxCpuPeriodInfo;
@@ -6485,6 +6611,35 @@ public:
 private:
     const QoreExceptionOriginScope* previous = nullptr;
     bool active;
+};
+
+//! Work that the library does for the submitter of an asynchronous operation where the operation's context is not
+//! applied, such as a C++ step on the async I/O thread, while it exists
+/** The exceptions are raised for the submitter (QoreExceptionOriginScope), and the refused accesses are counted for the
+    thread that submitted the operation and at the sandboxes that governed it (qore#10461).  It holds what it needs of
+    the operation, which can be released meanwhile.  Costs two tests for an operation of the host without a sandbox
+*/
+class QoreSubmitterScope {
+public:
+    /** @param ctx the operation's context, or empty
+        @param host_refusals where the refusals are counted for the thread if the context does not say it, or empty; see
+        qore_get_host_async_access_refusals()
+    */
+    DLLLOCAL QoreSubmitterScope(const std::shared_ptr<const QoreSandboxContext>& ctx,
+        const std::shared_ptr<QoreAccessRefusalCounts>& host_refusals);
+    DLLLOCAL ~QoreSubmitterScope();
+
+    DLLLOCAL QoreSubmitterScope(const QoreSubmitterScope&) = delete;
+    DLLLOCAL QoreSubmitterScope& operator=(const QoreSubmitterScope&) = delete;
+
+private:
+    QoreExceptionOriginScope origin;
+    std::shared_ptr<const QoreSandboxContext> ctx;
+    std::shared_ptr<QoreAccessRefusalCounts> refusals;
+    const std::shared_ptr<QoreAccessRefusalCounts>* old_refusals = nullptr;
+    const QoreSandboxContext* old_ctx = nullptr;
+    //! true if the fields of the thread were set, and the old ones are restored
+    bool applied = false;
 };
 
 //! Returns true and sets \a mark if an exception in \a xsink was raised by code that is sandboxed or acts for
@@ -11496,6 +11651,54 @@ public:
 
 private:
     bool doit;
+};
+
+//! Marks the frame that the default values of a closure's parameters are evaluated in, for as long as it exists
+/** The closure's call has no entry on the thread's call stack yet when they are evaluated.  The only reader is the match
+    of the frames with the entries for get_local_vars() and set_local_var_value()
+    (ProgramThreadCountContextHelper::checkFramelessCalls()), which counts the frame by this mark.
+
+    Made after the frame (ThreadFrameBoundaryHelper), and destroyed before it, by the same thread
+*/
+class ClosureDefaultFrameMark {
+public:
+    DLLLOCAL ClosureDefaultFrameMark() noexcept;
+    DLLLOCAL ~ClosureDefaultFrameMark();
+
+    ClosureDefaultFrameMark(const ClosureDefaultFrameMark&) = delete;
+    ClosureDefaultFrameMark& operator=(const ClosureDefaultFrameMark&) = delete;
+
+    //! Returns the mark of the given frame, starting with \a mark, or nullptr if it has none
+    /** @param mark the thread's newest mark, if any
+        @param tlpd the thread's data in the Program of the frame
+        @param frame the number of the frame on the stack of local variables in \a tlpd
+    */
+    DLLLOCAL static const ClosureDefaultFrameMark* find(const ClosureDefaultFrameMark* mark,
+            const ThreadLocalProgramData* tlpd, int frame) noexcept {
+        while (mark && (mark->tlpd != tlpd || mark->frame != frame)) {
+            mark = mark->prev;
+        }
+        return mark;
+    }
+
+    //! Returns the location where the code runs that calls the closure
+    DLLLOCAL const QoreProgramLocation* getCallerLocation() const noexcept {
+        return caller_loc;
+    }
+
+    //! Returns the newest entry on the thread's call stack when the frame was made; only to be compared
+    /** The entries of the calls that the default values make are newer: the frame comes after them in a walk
+    */
+    DLLLOCAL const QoreStackLocation* getCallerEntry() const noexcept {
+        return caller_entry;
+    }
+
+private:
+    const ClosureDefaultFrameMark* prev;
+    const ThreadLocalProgramData* tlpd;
+    const QoreProgramLocation* caller_loc;
+    const QoreStackLocation* caller_entry;
+    int frame;
 };
 
 //! The frame of a call of a function or a method (not of a closure) made by a fast call path

@@ -330,6 +330,7 @@ public class ConnectionSchemeCache {
             "pop3": "Pop3Client",
             "pop3s": "Pop3Client",
 
+            "redditrest": "RedditDataProvider",
             "redis": "RedisDataProvider",
             "rediss": "RedisDataProvider",
 
@@ -1770,6 +1771,41 @@ map values{$1.key} = SensitiveOptionEntries::maskValue(values{$1.key}, $1.value)
             exists $1.value.default_value;
     }
 
+    #! The options that give a file location that is read when a client of the connection is created
+    const FileLocationOptions = {
+        "swagger": True,
+        "openapi3": True,
+        "asyncapi": True,
+        "gcp_sa_json_path": True,
+    };
+
+    #! Checks the references to environment variables in a file location, without a static dependency on the module
+    private static checkLocation(string location) {
+        load_module("FileLocationHandler");
+        object check = Class::forName("FileLocationHandler").getStaticMethod("checkEnvironmentReferences");
+        check.call(location);
+    }
+
+    #! Refuses references to environment variables in the file locations for the code that gives them
+    /** They are refused here, and not only when a client is created
+    */
+    private static checkLocations(hash<auto> options) {
+        foreach auto location in (options{keys FileLocationOptions}.values()) {
+            if (location.typeCode() == NT_STRING && location.find("$") >= 0 && !env_vars_allowed()) {
+                ConnectionSchemeCache::checkLocation(location);
+            }
+        }
+    }
+
+    #! Refuses references to environment variables in an option that keeps them, for code that gets no variables
+    /** The connection class replaces the references when it uses the option
+    */
+    private static checkKeptReferences(auto value) {
+        if (value.typeCode() == NT_STRING && value.find("$") >= 0 && !env_vars_allowed()) {
+            substitute_env_vars(value);
+        }
+    }
+
     #! Checks and returns options
     /** @param conn_name The connection name, for error reporting only
         @param scheme The connection scheme name
@@ -1910,7 +1946,11 @@ map values{$1.key} = SensitiveOptionEntries::maskValue(values{$1.key}, $1.value)
                     }
                 }
                 if (info.subst_env_vars) {
-                    options{i.key} = substitute_env_vars(i.value);
+                    if (!info.keep_env_refs) {
+                        options{i.key} = substitute_env_vars(i.value);
+                    } else {
+                        ConnectionSchemeCache::checkKeptReferences(i.value);
+                    }
                 }
                 # verify against allowed values
                 if (info.allowed_values && !info.allowed_values_creatable) {
@@ -1961,6 +2001,10 @@ map values{$1.key} = SensitiveOptionEntries::maskValue(values{$1.key}, $1.value)
                         }
                     }
                 }
+            }
+            # the options of FileLocationOptions
+            if (options.swagger || options.openapi3 || options.asyncapi || options.gcp_sa_json_path) {
+                ConnectionSchemeCache::checkLocations(options);
             }
         }
         # check for required options

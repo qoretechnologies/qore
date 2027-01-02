@@ -87,6 +87,10 @@ public class ODataEntityDataProvider inherits AbstractODataEntityDataProvider {
     */
     constructor(CdsRestClient::CdsRestClientIo rest, string companyId, string name)
             : AbstractODataEntityDataProvider(rest, name) {
+        # Company IDs are unquoted OData keys, including in the sample and iterator requests.
+        if (companyId !~ /^[A-Za-z0-9_-]+$/) {
+            throw "BC-COMPANY-ERROR", "Expected a nonempty Business Central company identifier";
+        }
         self.companyId = companyId;
     }
 
@@ -188,14 +192,19 @@ public class ODataEntityDataProvider inherits AbstractODataEntityDataProvider {
 
     #! Get headers for update operation
     private hash<auto> getUpdateHeaders(string id) {
-        if (companyId) {
-            # Business Central - needs ETag
-            *string etag = getRecordEtag(id);
-            if (etag) {
-                return {"If-Match": etag};
-            }
+        # Without this condition, Dataverse can insert a missing record on PATCH.
+        if (!companyId) {
+            return {"If-Match": "*"};
         }
-        return {};
+        *string etag = getRecordEtag(id);
+        if (!etag) {
+            throw "BC-ETAG-ERROR", "Cannot change a Business Central record without its ETag";
+        }
+        return {"If-Match": etag};
+    }
+
+    private hash<auto> getDeleteHeaders(string id) {
+        return companyId ? getUpdateHeaders(id) : {};
     }
 
     #! Check if upsert resulted in insert or update

@@ -2519,7 +2519,7 @@ class SocketWarningQueueTest inherits QUnit::Test {
                     hc.setTimeout(timeout_ms);
                     BinaryOutputStream bos();
                     int start_us = clock_get_monotonic_us();
-                    assertThrows("HTTP-CLIENT-TIMEOUT", \hc.send(), (bos, NOTHING, "GET", "/stream-stall"));
+                    assertThrows("SOCKET-TIMEOUT", \hc.send(), (bos, NOTHING, "GET", "/stream-stall"));
                     *int chunk1_us = h.getStreamChunk1SentUs();
                     int deadline_margin_us = start_us + timeout_ms * 1000 - 100000;
                     if (exists chunk1_us && chunk1_us <= deadline_margin_us) {
@@ -2801,8 +2801,8 @@ class SocketWarningQueueTest inherits QUnit::Test {
             gate_b.reached.waitForZero(5s);
             gate_b.release_read.push("abort");
 
-            # Part C (B1b): upload exceeds threshold, remaining recv wait does not -> emit send only
-            # Repeat with 2x timings if host jitter lets the recv phase approach the threshold
+            # Part C (B1b): the upload exceeds the threshold, and so does the wait for the response, which lasts for the
+            # whole timeout after the last data -> emit one warning for each, and the recv time does not have the upload
             {
                 bool partc_checked = False;
                 foreach int scale in ((1, 2, 4)) {
@@ -2820,8 +2820,10 @@ class SocketWarningQueueTest inherits QUnit::Test {
                         gate_c.release_read.push("read");
                     }();
                     hc.setTimeout(to_ms);
+                    int start_us = clock_get_monotonic_us();
                     assertThrows("SOCKET-TIMEOUT", \hc.post(),
                         ("/cancel-post?id=partC-" + scale, payload, {"Content-Type": "application/octet-stream"}));
+                    int total_us = clock_get_monotonic_us() - start_us;
                     # the upload did not end before the timeout of the request: repeat with longer times; the server's
                     # read ends also when the client cancels the upload, so the bytes sent are checked as well
                     if ((gate_c.drained.waitForZero(5s) || hc.getUsageInfo().bytes_sent < payload.size())
@@ -2840,18 +2842,15 @@ class SocketWarningQueueTest inherits QUnit::Test {
                     list<hash<auto>> recv_c = select ws_c,
                         $1.type == "SOCKET-OPERATION-WARNING" && $1.operation == "recv";
                     gate_c.release_reply.push("done");
-                    if (u_c.us_recv >= lim_ms * 1000 - 50000) {
-                        if (!last_scale) {
-                            continue;
-                        }
-                        fail(sprintf("proto %s Part C: recv phase took %d us (limit %d ms)", proto, u_c.us_recv, lim_ms));
-                    }
                     assertEq(1, send_c.size(),
                         sprintf("proto %s Part C: split-phase timeout must emit 1 send warning, got: %y",
                             proto, ws_c));
-                    assertEq(0, recv_c.size(),
-                        sprintf("proto %s Part C: remaining recv wait (%d us < %d ms) must not emit recv warning, got: %y",
-                            proto, u_c.us_recv, lim_ms, ws_c));
+                    assertEq(1, recv_c.size(),
+                        sprintf("proto %s Part C: the wait for the response must emit 1 recv warning, got: %y",
+                            proto, ws_c));
+                    # the server reads the upload only after this time
+                    assertLe(total_us - up_ms * 1000, recv_c[0].us,
+                        sprintf("proto %s Part C: upload time must not be misattributed to recv, got: %y", proto, ws_c));
                     partc_checked = True;
                     break;
                 }
@@ -2864,7 +2863,8 @@ class SocketWarningQueueTest inherits QUnit::Test {
                 foreach int scale in ((1, 2, 4)) {
                     int lim_ms = 900 * scale;
                     int up_ms = 400 * scale;
-                    int to_ms = 1150 * scale;
+                    # limits the time without data: the upload's wait, and then the wait for the response
+                    int to_ms = 650 * scale;
                     bool last_scale = (scale == 4);
                     hash<auto> gate_d = h.createGate("partD-" + scale, True);
                     hc.clearStats();

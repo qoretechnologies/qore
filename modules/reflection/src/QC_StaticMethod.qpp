@@ -129,7 +129,8 @@ StaticMethod m(cls, name);
     @param cls the class for the method
     @param method the static method name
 
-    @throw UNKNOWN-METHOD cannot find a static method with the given name
+    @throw METHOD-ERROR the method was found but is not static
+    @throw UNKNOWN-METHOD no method with the given name was found
     @throw UNKNOWN-METHOD the method name contains a NUL character (since %Qore 3.0)
  */
 StaticMethod::constructor(Class[QoreReflectionClass] cls, string method) {
@@ -171,8 +172,9 @@ StaticMethod m(class_name, method_name);
     @param class_name the class name or namespace path for the method
     @param method the static method name
 
+    @throw METHOD-ERROR the method was found but is not static
     @throw UNKNOWN-CLASS cannot find a class with the given name or path, or the class name contains a NUL character (since %Qore 3.0)
-    @throw UNKNOWN-METHOD cannot find a static method with the given name
+    @throw UNKNOWN-METHOD no method with the given name was found
     @throw UNKNOWN-METHOD the method name contains a NUL character (since %Qore 3.0)
  */
 StaticMethod::constructor(string class_name, string method) {

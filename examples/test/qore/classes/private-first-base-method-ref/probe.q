@@ -116,9 +116,11 @@ sub main() {
         parse_error(ParentClasses + "X x(); code c = \\x.only();"),
         parse_error(ParentClasses + "X x(); code c = \\x.both();"),
         # a receiver with no value: a reference to the pseudo-method of the same name, also where the method is one
+%disable-warning unassigned-variable
         # of a parent class that a qcc executable stores with its classes
         try_call(string sub () { X nx; code c = \nx.val(); return sprintf("%y", c()); }),
     );
+%enable-warning unassigned-variable
     print(l.join("\n") + "\n");
 }
 

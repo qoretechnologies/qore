@@ -40,6 +40,9 @@
 #include <shared_mutex>
 #include <vector>
 
+#include <sys/types.h>
+#include <unistd.h>
+
 /** @file QoreForkHandlers.h
     The process-wide locks of the library and the fork handlers that make them usable in a child process created
     with fork(); see design/fork-handlers.md.
@@ -217,6 +220,12 @@ enum QoreForkLockRank : int {
     //! with any lock of its own held, also one at the rank of the leaf locks; no callback is called while it is held,
     //! and its holders take no other lock
     QFLR_PROCESS_END_CALLBACKS = 1090,
+    //! the table of the type accounts of the isolation domains: taken when the account of a sandbox with an isolation
+    //! domain is needed for the first time; its holders take no other lock
+    QFLR_TYPE_ACCOUNTS = 1095,
+    //! the locks of what poll operations give to other threads (see QorePollOutputLocker): taken with the lock of a
+    //! socket or of an operation held; their holders take no other lock
+    QFLR_POLL_OUTPUT = 1097,
     //! the LLVM target initialization lock (see qore_llvm_initialize_targets()): held while LLVM registers its
     //! targets, which takes no registered lock; it ranks after the leaf locks so that their holders may compile
     QFLR_LLVM_TARGET_INIT = 1100,
@@ -354,6 +363,31 @@ DLLLOCAL int qore_fork_get_tid();
 */
 DLLLOCAL unsigned qore_fork_get_generation();
 
+//! tells a process from its ancestors and from the processes that it creates with fork()
+/** The process ID alone does not: a child in a PID namespace of its own can have the ID of its parent.  The fork
+    generation alone does not tell a child that was created without the fork handlers.  A child that was created without
+    the fork handlers and has the ID of its parent is not told apart.
+*/
+struct QoreProcessIdentity {
+    //! the process ID; 0 is no process
+    pid_t pid = 0;
+    //! see qore_fork_get_generation()
+    unsigned generation = 0;
+
+    //! returns the identity of the calling process
+    DLLLOCAL static QoreProcessIdentity current() {
+        return {static_cast<pid_t>(getpid()), qore_fork_get_generation()};
+    }
+
+    DLLLOCAL bool operator==(const QoreProcessIdentity& other) const {
+        return pid == other.pid && generation == other.generation;
+    }
+
+    DLLLOCAL bool operator!=(const QoreProcessIdentity& other) const {
+        return !(*this == other);
+    }
+};
+
 struct QoreStdStreamState;
 
 //! holds the lock of a stream of the C library, so that the text written is not mixed with other output to the stream
@@ -485,10 +519,14 @@ public:
         @param mode how the lock is treated
         @param recursive true if the lock is a QoreRecursiveThreadLock
         @param conds the conditions used with the lock
+        @param attr the attributes of a lock that only its owner can release (an error-checking one), which was created
+        with them: like a recursive lock, it is initialized again in the child.  Not for a lock with QFLM_ACQUIRE
+        where the C library is musl; see complex_type_lock_attr()
     */
     DLLLOCAL QoreForkThreadLock(QoreThreadLock& l, int rank, const char* name, QoreForkLockMode mode = QFLM_ACQUIRE,
-            bool recursive = false, std::initializer_list<QoreCondition*> conds = {})
-            : QoreForkHandler(rank, name), l(l), mode(mode), recursive(recursive), conds(conds) {
+            bool recursive = false, std::initializer_list<QoreCondition*> conds = {},
+            const pthread_mutexattr_t* attr = nullptr)
+            : QoreForkHandler(rank, name), l(l), mode(mode), recursive(recursive), conds(conds), attr(attr) {
     }
 
     DLLLOCAL void prepare() noexcept override;
@@ -507,6 +545,7 @@ private:
     QoreForkLockMode mode;
     bool recursive;
     std::vector<QoreCondition*> conds;
+    const pthread_mutexattr_t* attr;
     //! true if prepare() acquired the lock; only accessed by the forking thread with the registry lock held
     bool acquired = false;
 };

@@ -1,0 +1,172 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+%modern
+%requires ../../TestConnectionCount.qm
+%requires QUnit
+
+%requires DataProvider
+%requires Logger
+%requires Mime
+%requires HttpServerUtil
+%requires HttpServer
+%requires ServiceNowRestClient
+%requires ServiceNowRestDataProvider
+%requires xml
+%requires json
+%exec-class ServiceNowActionRequests
+
+# https://www.servicenow.com/docs/r/api-reference/rest-apis/c_TableAPI.html
+class TableHandler inherits AbstractHttpRequestHandler {
+    public {
+        list<hash<auto>> calls = ();
+        string fail_method;
+        bool empty;
+        int arrivals = 0;
+    }
+
+    hash<HttpResponseInfo> handleRequest(hash<auto> cx, hash<auto> hdr, *data body) {
+        if (TestConnectionCount::foreignTcpRequest(cx)) {
+            return <HttpResponseInfo>{"code": 404};
+        }
+        ++arrivals;
+        list<string> parts = hdr.path.split("?");
+        hash<auto> query = {};
+        if (parts[1]) {
+            foreach string pair in (parts[1].split("&")) {
+                int pos = pair.find("=");
+                if (pos < 1 || query.hasKey(pair.substr(0, pos))) {
+                    return <HttpResponseInfo>{"code": 400};
+                }
+                query{pair.substr(0, pos)} = decode_url(pair.substr(pos + 1));
+            }
+        }
+        calls += {"method": hdr.method, "path": parts[0], "query": query,
+            "body": body ? parse_json(body.typeCode() == NT_BINARY ? body.toString("UTF-8") : body) : NOTHING};
+        if (hdr.method == fail_method) {
+            return answer(400, {"error": {"message": "Rejected row", "detail": "Invalid field"}, "status": "failure"});
+        }
+        if (hdr.method == "DELETE") {
+            return <HttpResponseInfo>{"code": 204};
+        }
+        return answer(hdr.method == "POST" ? 201 : 200, empty ? {} :
+            {"result": {"sys_id": "00000000000000000000000000000001", "short_description": hdr.method == "PATCH" ? "Pen" : "Paper"}});
+    }
+
+    static hash<HttpResponseInfo> answer(int status, hash<auto> payload) {
+        return <HttpResponseInfo>{"code": status,
+            "hdr": {"Content-Type": MimeTypeXmlApp, "X-Total-Count": payload.result ? "1" : "0"},
+            "body": make_xml({"response": payload})};
+    }
+}
+
+class ServiceNowActionRequests inherits QUnit::Test {
+    constructor() : Test("ServiceNow Table API requests", "1.0") {
+        foreach hash<auto> row in (
+            {"name": "create", "op": DPAT_CREATE, "method": "POST"},
+            {"name": "find-single", "op": DPAT_FIND_SINGLE, "method": "GET"},
+            {"name": "find", "op": DPAT_FIND, "method": "GET"},
+            {"name": "update", "op": DPAT_UPDATE, "method": "PATCH"},
+            {"name": "delete", "op": DPAT_DELETE, "method": "DELETE"}
+        ) {
+            foreach string table in ("incident", "u_order_1") {
+                string name = row.name + "-" + (table == "incident" ? "incident" : "record")
+                    + (row.op == DPAT_CREATE || row.op == DPAT_FIND_SINGLE ? "" : "s");
+                addTestCase(name, \exercise(), (row, table, name));
+            }
+        }
+        set_return_value(main());
+    }
+
+    exercise(hash<auto> row, string table, string name) {
+        hash<DataProviderActionInfo> action = DataProviderActionCatalog::getAppActionEx("ServiceNow", name);
+        assertEq(row.op, action.action_code);
+        assertEq("/tables/" + (table == "incident" ? table : "{table}"), action.path);
+        HttpServer server(<HttpServerOptionInfo>{"logger": new Logger("server", LoggerLevel::getLevelError())});
+        on_exit server.stop();
+        int port = server.addListener(<HttpListenerOptionInfo>{"node": "127.0.0.1", "service": 0}).port;
+        TableHandler handler();
+        server.setHandler("table", "", NOTHING, handler);
+        server.setDefaultHandler("table", handler);
+        ServiceNowRestClientIo rest({"url": "http://127.0.0.1:" + port});
+        ServiceNowTableDataProvider provider(rest, table, {
+            "read_access": True, "create_access": True, "update_access": True, "delete_access": True,
+        }, {"sys_id": {"internal_type": {"value": "string"}},
+            "short_description": {"internal_type": {"value": "string"}}});
+        hash<auto> rec = {"short_description": "Paper"};
+        code call = auto sub (*hash<auto> opts) {
+            switch (row.op) {
+                case DPAT_CREATE: return provider.createRecord(rec, opts);
+                case DPAT_FIND_SINGLE: return provider.searchSingleRecord(rec, opts);
+                case DPAT_FIND: return map $1, provider.searchRecords(rec, opts);
+                case DPAT_UPDATE: return provider.updateRecords({"short_description": "Pen"}, rec, opts);
+                case DPAT_DELETE: return provider.deleteRecords(rec, opts);
+            }
+        };
+        auto result = call(NOTHING);
+        string id = "00000000000000000000000000000001";
+        string path = "api/now/table/" + table;
+        hash<auto> expected = rec + {"sys_id": id};
+        bool mutation = row.op == DPAT_UPDATE || row.op == DPAT_DELETE;
+        # These are record operations, not request providers. Check the declared fields of each record.
+        if (mutation) {
+            assertEq(1, result);
+        } else {
+            assertEq(row.op == DPAT_FIND ? (expected,) : expected, result);
+            hash<auto> record = row.op == DPAT_FIND ? result[0] : result;
+            foreach string field in (keys expected) {
+                assertEq(expected{field}, provider.getRecordType(){field}.getType().acceptsValue(record{field}));
+            }
+        }
+        list<hash<auto>> requests = ();
+        if (row.op != DPAT_CREATE) {
+            hash<auto> query = {"sysparm_exclude_reference_link": "true"};
+            query += mutation ? {
+                "sysparm_display_value": "false", "sysparm_fields": "sys_id,short_description",
+                "sysparm_query": "short_description=Paper", "sysparm_limit": "10001",
+            } : {
+                "sysparm_query": "short_description=Paper^ORDERBYsys_id",
+                "sysparm_limit": "1000", "sysparm_offset": "0",
+            };
+            requests += {"method": "GET", "path": path, "query": query, "body": NOTHING};
+        }
+        if (row.method != "GET") {
+            requests += {"method": row.method, "path": mutation ? path + "/" + id : path, "query": {},
+                "body": mutation ? (row.op == DPAT_UPDATE ? {"short_description": "Pen"} : NOTHING) : rec};
+        }
+        assertEq(requests, handler.calls);
+
+        handler.calls = ();
+        handler.fail_method = row.method;
+        string err = {"POST": "CREATE-RECORD-ERROR", "GET": "SERVICENOW-REST-RESPONSE-ERROR",
+            "PATCH": "UPDATE-RECORDS-ERROR", "DELETE": "DELETE-RECORDS-ERROR"}{row.method};
+        assertThrows(err, "Rejected row", sub () { call(NOTHING); });
+        assertEq(requests, handler.calls);
+
+        handler.calls = ();
+        handler.fail_method = "";
+        int before = handler.arrivals;
+        assertThrows(row.op == DPAT_CREATE ? "CREATE-RECORD-ERROR" : "SEARCH-OPTION-ERROR",
+            sub () { call({"unknown_option": True}); });
+        assertEq(0, handler.calls.size());
+        assertEq(before, handler.arrivals);
+
+        if (row.method == "GET") {
+            auto limited = call({"limit": 1});
+            assertEq(result, limited);
+            hash<auto> first = requests[0];
+            first.query.sysparm_limit = "1";
+            assertEq((first,), handler.calls);
+            handler.calls = ();
+        }
+        handler.empty = True;
+        if (row.op == DPAT_CREATE) {
+            assertThrows("CREATE-RECORD-ERROR", "SERVICENOW-RECORD-CREATE-ERROR", sub () { call(NOTHING); });
+        } else {
+            assertEq(mutation ? 0 : (row.op == DPAT_FIND ? () : NOTHING), call(NOTHING));
+        }
+        assertEq((requests[0],), handler.calls, "empty selection sends no follow-up request");
+    }
+}

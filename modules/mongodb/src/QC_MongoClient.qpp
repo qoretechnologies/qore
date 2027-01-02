@@ -157,6 +157,7 @@ list<string> MongoClient::listDatabaseNames() {
 MongoDatabase db = client.getDatabase("mydb");
     @endcode
 
+    @throw MONGODB-CLIENT-ERROR the database name contains a NUL character or the driver returned no database
     @throw INVALID-ENCODING the name is not valid text in its encoding (it is converted to UTF-8 for the driver)
 */
 MongoDatabase MongoClient::getDatabase(string name) {

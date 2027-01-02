@@ -1,0 +1,528 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# test-platform: macos - fork() with channels in use, their mutexes and condition variables, and streamed HTTP responses
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+# A child process made with fork() has its own copy of each Channel of its parent.  It can read, write, close and delete
+# it, and nothing of that reaches the parent.  The threads of the parent that waited for the channel do not exist in the
+# child.  If one of them was inside a method at that moment, other than in the wait, the channel is closed in the child
+# and raises CHANNEL-ERROR.
+#
+# The streamed responses are received by poll operations that the main thread runs itself, so that no I/O thread uses the
+# channel when the child is made.
+
+%no-child-restrictions
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+%requires ../../RawHttp2TestServer.qm
+
+%exec-class ChannelForkTest
+
+#! a value that reports its deletion
+class CfValue {
+    private {
+        code action;
+    }
+
+    constructor(code action) {
+        self.action = action;
+    }
+
+    destructor() {
+        call_function(action);
+    }
+}
+
+class ChannelForkTest inherits QUnit::Test {
+    public {
+        #! the time limit for what a child reports; a child that waits for ever is killed
+        const Timeout = 60s;
+
+        #! the time limit of a wait in a child, which reports it before the parent gives up
+        const ChildTimeout = 20s;
+
+        #! the timeout of a wait that must end with it
+        const ShortTimeout = 50ms;
+
+        #! the error of a channel that a thread was using at the fork
+        const Lost = "^CHANNEL-ERROR: the Channel cannot be used: the process was forked while a thread was using the "
+            "channel; create a new Channel in the child process$";
+    }
+
+    constructor() : QUnit::Test("ChannelForkTest", "1.0", \ARGV) {
+        addTestCase("a buffered channel", \bufferedTest());
+        addTestCase("a closed channel", \closedTest());
+        addTestCase("threads of the child", \threadsTest());
+        addTestCase("a child of the child", \grandchildTest());
+        addTestCase("threads of the parent that wait", \waitersTest());
+        addTestCase("a value being handed over", \handoverTest());
+        addTestCase("channel_select() in the parent", \selectTest());
+        addTestCase("a streamed HTTP/1.1 response", \http1Test());
+        addTestCase("a streamed HTTP/2 response", \http2Test());
+        set_return_value(main());
+    }
+
+    globalSetUp() {
+        if (!Option::HAVE_FORK) {
+            testSkip("fork() is not available");
+        }
+    }
+
+    #! Creates a child with fork() that runs the code given and returns what it reported
+    private static string forkChild(code child_work) {
+        hash<PipeInfo> p = File::getPipe();
+        flush();
+        int pid = fork();
+        if (!pid) {
+            on_exit Qore::exit(0);
+            p.read.close();
+            p.write.write(runCode(child_work) + "\n");
+            p.write.close();
+            return "";
+        }
+        p.write.close();
+        string report;
+        try {
+            while (*binary b = p.read.readBinary(4096, Timeout)) {
+                report += b.toString();
+            }
+        } catch (hash<ExceptionInfo> ex) {
+            kill(pid, SIGKILL);
+            return sprintf("the child did not end: %s; reported: %y", ex.err, report);
+        }
+        return trim(report);
+    }
+
+    private static string runCode(code c) {
+        try {
+            return call_function(c) ?? "ok";
+        } catch (hash<ExceptionInfo> ex) {
+            return sprintf("%s: %s", ex.err, ex.desc);
+        }
+    }
+
+    #! Returns the values that a channel has now
+    private static list<auto> takeAll(Channel ch) {
+        list<auto> rv = ();
+        while (*hash<auto> h = ch.tryRecv()) {
+            rv += h.value;
+        }
+        return rv;
+    }
+
+    #! Returns what is wrong with a channel that a thread of the parent was using at the fork, or nothing
+    private static *string checkLost(Channel ch) {
+        list<string> errors;
+        foreach hash<auto> i in (
+            {"name": "recv", "code": sub () { ch.recv(ChildTimeout); }},
+            {"name": "send", "code": sub () { ch.send(1, ChildTimeout); }},
+            {"name": "iterator", "code": sub () { map $1, ch.iterator(); }},
+        ) {
+            string rv = runCode(i.code);
+            if (!regex(rv, Lost)) {
+                errors += sprintf("%s: %s", i.name, rv);
+            }
+        }
+        if (errors) {
+            return errors.join("; ");
+        }
+        if (!ch.isClosed() || ch.trySend(1) || ch.tryRecv() || ch.size() || !ch.empty()) {
+            return sprintf("closed: %y size: %y", ch.isClosed(), ch.size());
+        }
+        # no case can ever succeed
+        if (exists channel_select(({"channel": ch, "op": "recv"}, {"channel": ch, "op": "send", "value": 1}))) {
+            return "a case of channel_select() succeeded";
+        }
+        ch.close();
+    }
+
+    #! Returns True if a thread was inside the channel at the fork: which it is depends on the moment, and both are right
+    /** The log says which it was */
+    private static bool isLost(string label, Channel ch) {
+        bool rv = ch.isClosed();
+        printf("child: %s: %s\n", label, rv ? "a thread was inside the channel" : "no thread was inside the channel");
+        flush();
+        return rv;
+    }
+
+    #! Passes values through an open channel between threads of this process, which must all be woken
+    private static *string passValues(Channel ch) {
+        for (int i = 0; i < 4; ++i) {
+            Queue result();
+            background sub () {
+                result.push(runCode(string sub () { return ch.recv(ChildTimeout).toString(); }));
+            }();
+            ch.send(i, ChildTimeout);
+            string rv = result.get();
+            if (rv != i.toString()) {
+                return sprintf("round %d: %s", i, rv);
+            }
+        }
+    }
+
+    #! the child has its own copy of the values
+    bufferedTest() {
+        foreach int capacity in (4, -1) {
+            Channel ch(capacity);
+            map ch.send($1), (1, 2);
+            assertEq("ok", forkChild(*string sub () {
+                if (ch.size() != 2 || ch.capacity() != capacity || ch.isClosed()) {
+                    return sprintf("size: %d closed: %y", ch.size(), ch.isClosed());
+                }
+                if (ch.recv(ChildTimeout) != 1) {
+                    return "the first value is wrong";
+                }
+                ch.send(3, ChildTimeout);
+                if (!ch.trySend(4)) {
+                    return "trySend() failed";
+                }
+                *hash<auto> h = channel_select(({"channel": ch, "op": "recv"},), ChildTimeout);
+                if (h.value != 2) {
+                    return sprintf("channel_select(): %y", h);
+                }
+                ch.close();
+                list<auto> l = takeAll(ch);
+                if (l != (3, 4)) {
+                    return sprintf("values: %y", l);
+                }
+                if (exists ch.recv(ChildTimeout)) {
+                    return "a value after the end";
+                }
+                delete ch;
+            }), "capacity " + capacity);
+            assertFalse(ch.isClosed(), "the child has closed its own channel");
+            assertEq((1, 2), takeAll(ch), "the child has taken its own values");
+            ch.send(5, ChildTimeout);
+            assertEq(5, ch.recv(ChildTimeout));
+        }
+
+        # the values left are released with the channel, once in each process
+        int count = 0;
+        Channel ch(-1);
+        ch.send(new CfValue(sub () { ++count; }));
+        assertEq("1", forkChild(string sub () {
+            delete ch;
+            return count.toString();
+        }));
+        assertEq(0, count, "the value of the parent exists");
+        delete ch;
+        assertEq(1, count);
+    }
+
+    closedTest() {
+        Channel ch(2);
+        ch.send(1);
+        ch.close();
+        assertEq("ok", forkChild(*string sub () {
+            if (!ch.isClosed()) {
+                return "not closed";
+            }
+            string rv = runCode(sub () { ch.send(2, ChildTimeout); });
+            if (rv !~ /^CHANNEL-CLOSED: /) {
+                return rv;
+            }
+            list<auto> l = map $1, ch.iterator();
+            if (l != (1,)) {
+                return sprintf("values: %y", l);
+            }
+        }));
+        assertEq(1, ch.recv(ChildTimeout));
+        assertNothing(ch.recv(ChildTimeout));
+    }
+
+    #! several threads use an inherited channel first at the same time
+    threadsTest() {
+        Channel ch(1);
+        Channel sync(0);
+        assertEq("ok", forkChild(*string sub () {
+            const int Threads = 8;
+            Counter start(1);
+            for (int i = 0; i < Threads; ++i) {
+                background sub (int n) {
+                    start.waitForZero();
+                    ch.send(n, ChildTimeout);
+                }(i);
+            }
+            start.dec();
+            list<auto> l = map ch.recv(ChildTimeout), xrange(Threads);
+            if (sort(l) != (map $1, xrange(Threads))) {
+                return sprintf("values: %y", l);
+            }
+            return passValues(ch) ?? passValues(sync);
+        }));
+        assertTrue(ch.empty(), "nothing of the child is in the channel of the parent");
+        assertEq("ok", runCode(*string sub () { return passValues(sync); }), "the parent's channel works");
+    }
+
+    grandchildTest() {
+        Channel ch(-1);
+        ch.send(1);
+        assertEq("ok", forkChild(*string sub () {
+            ch.send(2);
+            string rv = forkChild(*string sub () {
+                ch.send(3);
+                list<auto> l = takeAll(ch);
+                return l == (1, 2, 3) ? passValues(ch) : sprintf("values: %y", l);
+            });
+            if (rv != "ok") {
+                return "grandchild: " + rv;
+            }
+            list<auto> l = takeAll(ch);
+            return l == (1, 2) ? NOTHING : sprintf("values: %y", l);
+        }));
+        assertEq((1,), takeAll(ch));
+    }
+
+    #! threads that wait to receive and to send take no wake-up in the child, and their deletion is not an error
+    waitersTest() {
+        Channel input(4);
+        Channel full(1);
+        full.send(0);
+        Counter begun(4);
+        Queue got();
+        for (int i = 0; i < 2; ++i) {
+            background sub () { begun.dec(); got.push(runCode(string sub () { return "got " + input.recv(); })); }();
+            background sub () { begun.dec(); got.push(runCode(string sub () { full.send(1); return "sent"; })); }();
+        }
+        begun.waitForZero();
+        assertEq("ok", forkChild(*string sub () {
+            if (*string err = isLost("receivers", input) ? checkLost(input) : passValues(input)) {
+                return "receivers: " + err;
+            }
+            if (isLost("senders", full)) {
+                if (*string err = checkLost(full)) {
+                    return "senders: " + err;
+                }
+            } else {
+                takeAll(full);
+                if (*string err = passValues(full)) {
+                    return "senders: " + err;
+                }
+            }
+            # no thread of this process waits for the channels
+            delete input;
+            delete full;
+        }));
+        # the threads of the parent go on
+        map input.send("value", ChildTimeout), xrange(2);
+        assertEq((0, 1, 1), (map full.recv(ChildTimeout), xrange(3)));
+        assertEq(("got value", "got value", "sent", "sent"), sort((map got.get(ChildTimeout), xrange(4))));
+    }
+
+    #! the value in the slot of an unbuffered channel is that of a sender that does not exist in the child
+    handoverTest() {
+        Channel ch(0);
+        Queue ended();
+        background sub () {
+            ended.push(runCode(sub () { ch.send("value"); }));
+        }();
+        # tells when the value is in the slot, without taking it
+        date end = now_us() + Timeout;
+        while (ch.empty()) {
+            if (now_us() > end) {
+                throw "TEST-TIMEOUT", "no value was sent";
+            }
+            thread_yield();
+        }
+        string rv = forkChild(string sub () {
+            if (isLost("handover", ch)) {
+                return checkLost(ch) ?? "ok";
+            }
+            if (ch.size() || !ch.empty() || ch.tryRecv()) {
+                return "a value of the parent was received";
+            }
+            string err = runCode(sub () { ch.recv(ShortTimeout); });
+            if (err !~ /^CHANNEL-TIMEOUT: /) {
+                return err;
+            }
+            if (*string failed = passValues(ch)) {
+                return failed;
+            }
+            # its value is released with it
+            delete ch;
+            return "ok";
+        });
+        assertEq("ok", rv);
+        assertEq("value", ch.recv(ChildTimeout), "the parent's channel has its value");
+        assertEq("ok", ended.get(ChildTimeout), "the parent's sender goes on");
+    }
+
+    selectTest() {
+        Channel a(1);
+        Channel b(0);
+        Counter begun(1);
+        Queue got();
+        background sub () {
+            begun.dec();
+            got.push(channel_select(({"channel": a, "op": "recv"}, {"channel": b, "op": "recv"})));
+        }();
+        begun.waitForZero();
+        assertEq("ok", forkChild(*string sub () {
+            foreach Channel ch in (a, b) {
+                if (*string err = isLost("channel_select()", ch) ? checkLost(ch) : passValues(ch)) {
+                    return err;
+                }
+            }
+            # a call of the child waits and is woken
+            Channel c(1);
+            Counter waiting(1);
+            Queue result();
+            background sub () {
+                waiting.dec();
+                result.push(channel_select(({"channel": a, "op": "recv"}, {"channel": c, "op": "recv"}), ChildTimeout));
+            }();
+            waiting.waitForZero();
+            c.send(7);
+            *hash<auto> h = result.get();
+            if (h.index != 1 || h.value != 7) {
+                return sprintf("channel_select(): %y", h);
+            }
+            # no thread of this process waits for the channels
+            delete a;
+            delete b;
+        }));
+        a.send(8, ChildTimeout);
+        hash<auto> h = got.get(ChildTimeout);
+        assertEq({"index": 0, "value": 8}, h{"index", "value"}, "the parent's call is woken");
+    }
+
+    #! Returns the body data of the values of a streamed response
+    /** @param values the values taken from the channel
+        @param ended set to True if one of them is the end of the stream
+    */
+    private static string getBody(list<auto> values, *reference<bool> ended) {
+        string rv = "";
+        foreach auto v in (values) {
+            if (v.error || v.err) {
+                throw "STREAM-ERROR", sprintf("%y", v);
+            }
+            if (exists v.body) {
+                rv += v.body.typeCode() == NT_BINARY ? v.body.toString() : v.body;
+            }
+            if (v.end_stream) {
+                ended = True;
+            }
+        }
+        return rv;
+    }
+
+    #! Runs the steps of a poll operation until \a stop returns True
+    private static runOperation(AbstractPollOperation op, code<bool()> stop) {
+        date end = now_us() + Timeout;
+        while (!stop()) {
+            if (now_us() > end) {
+                throw "TEST-TIMEOUT", sprintf("state: %s", op.getState());
+            }
+            if (*hash<SocketPollInfo> info = op.continuePoll()) {
+                Socket::poll((info,), 10ms);
+            }
+        }
+    }
+
+    #! Takes the parts of a response in a child and in the parent
+    /** @param op the operation of the client, which this thread runs
+        @param ch the channel of the response
+        @param write sends a part of the response, the last one with the end of the response
+    */
+    private checkStream(AbstractPollOperation op, Channel ch, code<nothing(string, bool)> write) {
+        string body;
+        write("first", False);
+        runOperation(op, bool sub () {
+            body += getBody(takeAll(ch));
+            return body.size() >= 5;
+        });
+        assertEq("first", body);
+
+        write("second", False);
+        runOperation(op, bool sub () { return !ch.empty(); });
+        string child = forkChild(string sub () {
+            string rv = getBody(takeAll(ch));
+            # what the parent receives later does not arrive here
+            string err = runCode(sub () { ch.recv(ShortTimeout); });
+            if (err !~ /^CHANNEL-TIMEOUT: /) {
+                return err;
+            }
+            ch.close();
+            delete ch;
+            return rv;
+        });
+        # the channel of the parent is as it was
+        assertEq(child, getBody(takeAll(ch)), "both take the same data");
+        assertEq("second", child);
+
+        # the connection is that of the parent, and the response goes on
+        write("third", True);
+        body = "";
+        bool ended = False;
+        runOperation(op, bool sub () {
+            # closed before its last values are taken, or it can be closed after them
+            ended = ended || ch.isClosed();
+            body += getBody(takeAll(ch), \ended);
+            return ended;
+        });
+        assertEq("third", body);
+    }
+
+    http1Test() {
+        Socket listener();
+        on_exit listener.close();
+        listener.bind("127.0.0.1:0");
+        listener.listen();
+        int port = listener.getSocketInfo().port;
+        AbstractHttpPollConnection conn();
+        Http1ClientPollOperationBase op(new Socket(), "127.0.0.1:" + port, "127.0.0.1", port, False, False, False,
+            conn);
+        on_exit op.abort();
+        *Socket server;
+        runOperation(op, bool sub () {
+            if (!server && listener.isDataAvailable(0)) {
+                server = listener.accept(Timeout);
+            }
+            return server && op.isReady();
+        });
+        Channel ch(-1);
+        op.submitRequestStreaming("GET", "/", NOTHING, NOTHING, ch, 1, True);
+        runOperation(op, bool sub () { return server.isDataAvailable(0); });
+        assertEq("GET", server.readHTTPHeader(Timeout).method);
+        server.send("HTTP/1.1 200 OK\r\nContent-Type: application/octet-stream\r\nTransfer-Encoding: chunked\r\n\r\n");
+        checkStream(op, ch, nothing sub (string part, bool end) {
+            server.send(sprintf("%x\r\n%s\r\n%s", part.size(), part, end ? "0\r\n\r\n" : ""));
+        });
+    }
+
+    http2Test() {
+        Socket listener();
+        on_exit listener.close();
+        listener.bind("127.0.0.1:0");
+        listener.listen();
+        int port = listener.getSocketInfo().port;
+        AbstractHttpPollConnection conn();
+        Http2ClientPollOperationBase op(new Socket(), "127.0.0.1:" + port, "127.0.0.1", port, False, False, conn);
+        on_exit op.abort();
+        *Socket sock;
+        *RawHttp2Connection server;
+        runOperation(op, bool sub () {
+            if (!sock && listener.isDataAvailable(0)) {
+                sock = listener.accept(Timeout);
+            }
+            if (!server && sock && sock.isDataAvailable(0)) {
+                server = new RawHttp2Connection(sock);
+                server.handshake(Timeout);
+            }
+            return op.isReady();
+        });
+        Channel ch(-1);
+        int id = op.submitRequestStreaming("GET", "/", NOTHING, NOTHING, ch, 100, True);
+        hash<auto> f;
+        do {
+            runOperation(op, bool sub () { return sock.isDataAvailable(0); });
+            f = server.readFrame(Timeout);
+        } while (f.type != FrameHeaders);
+        assertEq(id, f.stream_id);
+        server.respondHeaders(id, "application/octet-stream");
+        checkStream(op, ch, nothing sub (string part, bool end) {
+            server.sendFrame(FrameData, end ? FlagEndStream : 0, id, binary(part));
+        });
+    }
+}

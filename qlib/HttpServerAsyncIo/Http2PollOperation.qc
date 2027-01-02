@@ -378,6 +378,10 @@ int js_stream = h2op.pushResource("/app.js", {"content-type": "application/javas
 # Send the main HTML response
 h2op.startSendResponse(200, {"content-type": "text/html"}, html_body);
         @endcode
+
+        @throw HTTP2-ERROR no request stream ID is available for the push promise
+
+        @throw HTTP2-STATE-ERROR the operation is outside the request-ready and sending states
     */
     int pushResource(string path, *hash<auto> headers) {
         string state = getH2State();
@@ -452,6 +456,8 @@ if (push_resource) {
         @param body response body (optional)
 
         @note This must be called after the request is ready (goalReached() returns True)
+
+        @throw HTTP2-ERROR no request stream ID is available for the response
     */
     startSendResponse(int status_code, *hash<auto> headers, *data body) {
         auto request = getOutput();
@@ -480,6 +486,8 @@ if (push_resource) {
         of this operation in an I/O controller while it sends the response, so that the timeout bounds the time
         without progress instead of the time of the whole response; without the bounds, the timeout covers the whole
         response.
+
+        @throw HTTP2-ERROR no request stream ID is available for the response
     */
     startSendResponse(int status_code, *hash<auto> headers, InputStream body, *int chunk_size) {
         auto request = getOutput();

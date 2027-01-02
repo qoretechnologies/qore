@@ -43,7 +43,7 @@ struct FlatTree {
     std::vector<double> classes;     //!< sorted unique class labels (classification)
     int total_samples = 0;           //!< total training samples (for importance normalization)
 
-    //! Build the tree via recursive CART splitting
+    //! Build the tree by CART splitting
     /** @param X feature matrix (n_samples x n_features)
         @param y target vector
         @param max_depth maximum tree depth (0 = unlimited)
@@ -62,6 +62,16 @@ struct FlatTree {
         const std::vector<int>* feature_subset = nullptr,
         const std::vector<int>* sample_indices = nullptr,
         int data_has_nan = -1);
+
+    //! the bytes that fit() can need for the tree itself, or SIZE_MAX if there is no such size
+    /** @param rows the number of samples
+        @param max_depth maximum tree depth (0 = unlimited)
+        @param n_classes the number of classes; 0 for regression
+    */
+    static size_t getFitBytes(size_t rows, int max_depth, size_t n_classes);
+
+    //! the bytes that the tree has
+    size_t getBytes() const;
 
     //! Predict the value for a single row (class label or regression value)
     double predict(const Eigen::RowVectorXd& x) const;
@@ -83,12 +93,13 @@ private:
     //! whether the data of the current fit has a value that is not a number (set by fit())
     bool fit_has_nan = false;
 
-    //! Recursive node builder
-    int buildNode(const Eigen::MatrixXd& X, const Eigen::VectorXd& y,
-        const std::vector<int>& indices, int depth, int max_depth,
+    //! Makes the nodes: each node before its children, and the left child with all below it before the right one
+    /** @param all_indices the samples of the root */
+    void buildNodes(const Eigen::MatrixXd& X, const Eigen::VectorXd& y,
+        std::vector<int>&& all_indices, int max_depth,
         int min_samples_split, int min_samples_leaf,
         const std::string& criterion, const std::string& task,
-        std::mt19937& rng, const std::vector<int>* feature_subset);
+        const std::vector<int>* feature_subset);
 
     //! Compute impurity for a set of target values
     static double computeImpurity(const Eigen::VectorXd& y,

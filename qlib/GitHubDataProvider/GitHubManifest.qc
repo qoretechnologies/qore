@@ -1204,7 +1204,7 @@ public class GitHubManifest {
                     "q": <RestSchemaFieldOverlayInfo>{
                         "display_name": "Query",
                         "short_desc": "The search query, in GitHub's search syntax",
-                        "example_value": "repo:qoretechnologies/qorus is:open label:bug",
+                        "example_value": "repo:qoretechnologies/qore is:open label:bug",
                         "preselected": True,
                     },
                 },

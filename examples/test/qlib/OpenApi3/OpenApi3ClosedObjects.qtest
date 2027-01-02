@@ -1,0 +1,293 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+
+# Copyright 2026 Qore Technologies, s.r.o.
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+
+%requires QUnit
+%requires OpenApi3
+%requires json
+
+%exec-class OpenApi3ClosedObjectsTest
+
+#! An object is checked for properties that its schema does not declare by one rule in all places (qore#10467)
+public class OpenApi3ClosedObjectsTest inherits QUnit::Test {
+    private {
+        const Text = {"type": "string"};
+        const Object = {"type": "object"};
+        const Closed = {"additionalProperties": False};
+        const A = Object + {"properties": {"a": Text}};
+        const B = Object + {"properties": {"b": Text}};
+        const Number = Object + {"properties": {"a": {"type": "integer"}}};
+
+        #! The value of most rows: the schemas declare "a", and no one declares "z"
+        const Value = {"a": "x", "z": 1};
+
+        const Both = {"a": "x", "b": "y"};
+
+        #! Which values with an undeclared property are accepted
+        const Nowhere = {};
+        const Received = {"received response": True};
+        const Everywhere = {"sent request": True, "sent response": True, "received request": True,
+            "received response": True};
+
+        #! The name, the schema, where the value is accepted, if the data type accepts it, and the value if not Value
+        const Rows = (
+            # an object
+            ("object", A, Received, False),
+            ("closed object", A + Closed, Nowhere, False),
+            ("open object", A + {"additionalProperties": True}, Everywhere, True),
+            ("closed object without properties", Object + Closed, Nowhere, False),
+            ("closed object in a property", Object + {"properties": {"o": A + Closed}}, Nowhere, False, {"o": Value}),
+            ("object in a property", Object + {"properties": {"o": A}}, Received, False, {"o": Value}),
+            ("closed object in a list", Object + {"properties": {"l": {"type": "array", "items": A + Closed}}}, Nowhere,
+                False, {"l": (Value,)}),
+            ("properties without a type", {"properties": {"a": Text}} + Closed, Nowhere, False),
+            ("closed object that can be null", A + Closed + {"type": ("object", "null")}, Nowhere, False),
+
+            # an alternative; its data type accepts only declared properties
+            ("closed in a oneOf", {"oneOf": (A + Closed, Number)}, Nowhere, False),
+            ("closed in an anyOf", {"anyOf": (A + Closed, Number)}, Nowhere, False),
+            ("not closed in a oneOf", {"oneOf": (A, Number)}, Everywhere, False),
+            ("not closed in an anyOf", {"anyOf": (A, Number)}, Everywhere, False),
+            ("closed in a oneOf in a property", Object + {"properties": {"o": {"oneOf": (A + Closed, Number)}}},
+                Nowhere, False, {"o": Value}),
+            # the alternative does not know the names beside it
+            ("closed beside the declaration of the property", Object + {"properties": {"z": {"type": "integer"}},
+                "oneOf": (A + Closed, Number)}, Nowhere, False),
+
+            # a member of an allOf: the names of all members and of the schema itself are known together
+            ("closed member of an allOf", {"allOf": (A + Closed, B)}, Nowhere, False),
+            ("closed last member of an allOf", {"allOf": (B, A + Closed)}, Nowhere, False),
+            ("closed beside an allOf", B + Closed + {"allOf": (A,)}, Nowhere, False),
+            ("closed member of an open schema", B + {"additionalProperties": True, "allOf": (A + Closed,)}, Nowhere,
+                False),
+            ("closed member of a member of an allOf", {"allOf": ({"allOf": (A + Closed,)}, B)}, Nowhere, False),
+            ("no closed member of an allOf", {"allOf": (A, B)}, Everywhere, True),
+            ("property of another member", {"allOf": (A + Closed, B)}, Everywhere, True, {"a": "x", "b": "y"}),
+            ("property of the other one of two closed members", {"allOf": (A + Closed, B + Closed)}, Everywhere, True,
+                {"a": "x", "b": "y"}),
+            ("property of the schema itself", B + Closed + {"allOf": (A + Closed,)}, Everywhere, True,
+                {"a": "x", "b": "y"}),
+        );
+
+        #! The name, two declarations of the property "o", and where these values are accepted
+        /** The values are an object with the declared names, and one with "z", which no schema declares
+        */
+        const NestedRows = (
+            ("first closed", A + Closed, B, Both, Nowhere),
+            ("last closed", A, B + Closed, Both, Nowhere),
+            ("both closed", A + Closed, B + Closed, Both, Nowhere),
+            ("none closed", A, B, Both, Received),
+            ("first closed without properties", Object + Closed, A, {"a": "x"}, Nowhere),
+            ("last closed without properties", A, Object + Closed, {"a": "x"}, Nowhere),
+            ("closed without a type", A, Closed, {"a": "x"}, Nowhere),
+            ("reference to a closed schema", B, {"$ref": "#/components/schemas/c"}, Both, Nowhere),
+            ("reference to an object, and a closed one", {"$ref": "#/components/schemas/b"}, A + Closed, Both, Nowhere),
+            ("first has a schema for others", A + {"additionalProperties": Text}, B, Both, Nowhere),
+            ("last has a schema for others", A, B + {"additionalProperties": Text}, Both, Nowhere),
+            ("only a schema for others", A, Object + {"additionalProperties": Text}, {"a": "x"}, Nowhere),
+            ("one allows others", A, B + {"additionalProperties": True}, Both, Everywhere),
+            ("only a name that is required", A + Closed, B + {"required": ("z",)}, NOTHING, Nowhere),
+            ("only a name that is required, last closed", B + {"required": ("z",)}, A + Closed, NOTHING, Nowhere),
+        );
+
+        #! The schema, the value and the error of a value to send
+        const Errors = (
+            (A + Closed, Value, "Property \"z\" is not valid for object \"v\", as its schema has "
+                "\"additionalProperties: false\"; valid properties: [\"a\"]"),
+            (Object + Closed, {"z": 1}, "Property \"z\" is not valid for object \"v\", as its schema has "
+                "\"additionalProperties: false\"; valid properties: []"),
+            ({"oneOf": (Number, A + Closed)}, Value, "POST /a: value for \"v\" does not match any of the oneOf schemas; "
+                "alternative 2: Property \"z\" is not valid for object \"v\", as its schema has "
+                "\"additionalProperties: false\"; valid properties: [\"a\"]"),
+            ({"anyOf": (A + Closed, Number)}, Value, "POST /a: value for \"v\" does not match any of the anyOf schemas; "
+                "alternative 1: Property \"z\" is not valid for object \"v\", as its schema has "
+                "\"additionalProperties: false\"; valid properties: [\"a\"]"),
+            # no value is given
+            ({"oneOf": (Number, Object + {"properties": {"a": {"type": "boolean"}}})}, Value,
+                "POST /a: value for \"v\" does not match any of the oneOf schemas"),
+            ({"oneOf": (Number, {"type": "array", "items": A + Closed})}, (Value,),
+                "POST /a: property \"v\" does not satisfy oneOf; alternative 2: Property \"z\" is not valid"),
+        );
+
+        #! The name, the schema of the values of a map, and a value that it accepts and one that it refuses
+        const MapRows = (
+            ("text", Text, "x", A),
+            ("integer", {"type": "integer"}, 1, "x"),
+            ("object", A + {"required": ("a",)}, {"a": "x"}, {}),
+            ("map", Object + {"additionalProperties": {"type": "integer"}}, {"q": 1}, {"q": "x"}),
+            ("reference", {"$ref": "#/components/schemas/n"}, {"a": 1}, {"a": "x"}),
+            ("text or null", {"type": ("string", "null")}, NOTHING, A),
+        );
+    }
+
+    constructor() : Test("OpenApi3ClosedObjectsTest", "1.0", \ARGV) {
+        addTestCase("undeclared properties", \rowsTest());
+        addTestCase("errors", \errorsTest());
+        addTestCase("values of a map", \mapTest());
+        addTestCase("object declared twice", \nestedTest());
+        addTestCase("other keywords", \keywordsTest());
+        set_return_value(main());
+    }
+
+    rowsTest() {
+        foreach list<auto> row in (Rows) {
+            OpenApi3Schema schema = load(row[1]);
+            auto value = row[4] ?? Value;
+            hash<string, bool> accepted = {};
+            foreach bool send in (True, False) {
+                foreach bool request in (True, False) {
+                    if (!getError(schema, send, request, value)) {
+                        accepted{(send ? "sent " : "received ") + (request ? "request" : "response")} = True;
+                    }
+                }
+            }
+            assertEq(row[2], accepted, row[0]);
+            bool typed = True;
+            try {
+                schema.components.schemas.a.getDataType(True).acceptsValue(value);
+            } catch (hash<ExceptionInfo> ex) {
+                assertEq("TYPE-VALUE-ERROR", ex.err, row[0]);
+                typed = False;
+            }
+            assertEq(row[3], typed, row[0] + ": data type");
+        }
+    }
+
+    errorsTest() {
+        foreach list<auto> row in (Errors) {
+            *string error = getError(load(row[0]), True, True, row[1]);
+            assertEq(row[2], (error ?? "").substr(0, row[2].size()), row[2]);
+        }
+    }
+
+    #! Two members of an "allOf" declare the same object: the names of both are known together
+    nestedTest() {
+        foreach list<auto> row in (NestedRows) {
+            hash<auto> first = Object + {"properties": {"o": row[1]}};
+            hash<auto> last = Object + {"properties": {"o": row[2]}};
+            OpenApi3Schema schema = load({"allOf": (first, last)});
+            OpenApi3Schema deep = load({"allOf": (
+                Object + {"properties": {"q": Object + {"properties": {"p": first}}}},
+                Object + {"properties": {"q": Object + {"properties": {"p": last}}}},
+            )});
+            hash<auto> bad = (row[3] ?? {}) + {"z": 1};
+            foreach bool send in (True, False) {
+                foreach bool request in (True, False) {
+                    string direction = (send ? "sent " : "received ") + (request ? "request" : "response");
+                    bool accepted = row[4]{direction} ?? False;
+                    assertEq(accepted, !getError(schema, send, request, {"o": bad}), row[0]);
+                    assertEq(accepted, !getError(deep, send, request, {"q": {"p": {"o": bad}}}), row[0] + ", deep");
+                    if (row[3]) {
+                        assertEq(NOTHING, getError(schema, send, request, {"o": row[3]}), row[0]);
+                        assertEq(NOTHING, getError(deep, send, request, {"q": {"p": {"o": row[3]}}}),
+                            row[0] + ", deep");
+                    }
+                }
+            }
+            # the schemas that are referred to stay as they are
+            hash<auto> value = {"b": "y", "z": 1};
+            schema.components.schemas.b.check(False, False, "/a", "POST", "v", \value);
+            value = Both;
+            try {
+                schema.components.schemas.c.check(True, True, "/a", "POST", "v", \value);
+                fail(row[0]);
+            } catch (hash<ExceptionInfo> ex) {
+                assertEq("SCHEMA-VALIDATION-ERROR", ex.err, row[0]);
+            }
+        }
+
+        AbstractDataProviderType type = load({"allOf": (Object + {"properties": {"o": A}}, Object + {"properties": {
+            "o": B + Closed}})}).components.schemas.a.getDataType(True);
+        assertEq({"o": Both}, type.acceptsValue({"o": Both}));
+        assertThrows("TYPE-VALUE-ERROR", \type.acceptsValue(), {"o": Both + {"z": 1}});
+    }
+
+    mapTest() {
+        foreach list<auto> row in (MapRows) {
+            # with and without a type
+            foreach hash<auto> base in (Object, {}) {
+                string label = sprintf("%s, %y", row[0], base);
+                OpenApi3Schema schema = load(base + {"additionalProperties": row[1]});
+                foreach bool send in (True, False) {
+                    assertEq(NOTHING, getError(schema, send, send, {"k": row[2]}), label);
+                    *string error = getError(schema, send, send, {"k": row[3]});
+                    assertEq(True, error.val(), label);
+                    # the error names the key of the map
+                    assertEq(True, (error ?? "") =~ /"k"/, label);
+                }
+            }
+            AbstractDataProviderType type = load(Object + {"additionalProperties": row[1]}).components.schemas.a
+                .getDataType(True);
+            assertEq({"k": row[2]}, type.acceptsValue({"k": row[2]}), row[0]);
+            assertEq(True, isFieldRefused(type, {"k": row[3]}), row[0]);
+        }
+
+        # a schema without a type refuses no value that is not an object
+        OpenApi3Schema untyped = load({"additionalProperties": Text});
+        map assertEq(NOTHING, getError(untyped, True, True, $1)), ("x", 1, (1,));
+
+        # null for a value that is not nullable: the check takes it as it does for a property that is not required
+        OpenApi3Schema schema = load(Object + {"additionalProperties": Text});
+        assertEq(NOTHING, getError(schema, True, True, {"k": NOTHING}));
+        assertEq(NOTHING, getError(schema, False, False, {"k": NOTHING}));
+        assertEq(True, isFieldRefused(schema.components.schemas.a.getDataType(True), {"k": NOTHING}));
+    }
+
+    #! Returns @ref True if the data type refuses the value of "k"
+    private static bool isFieldRefused(AbstractDataProviderType type, hash<auto> value) {
+        try {
+            type.acceptsValue(value);
+        } catch (hash<ExceptionInfo> ex) {
+            return ex.desc =~ /default field "k"/;
+        }
+        return False;
+    }
+
+    keywordsTest() {
+        # a received property is given to the caller as it is
+        hash<auto> value = Value;
+        OpenApi3Schema open = load(A);
+        open.components.schemas.a.check(False, False, "/a", "POST", "v", \value);
+        assertEq(Value, value);
+
+        # the schema of other properties is used in a received response, too
+        OpenApi3Schema schema = load(A + {"additionalProperties": Text});
+        assertEq(True, getError(schema, False, False, Value).val());
+        assertEq(NOTHING, getError(schema, False, False, {"a": "x", "z": "y"}));
+
+        # the patterns of names are not evaluated, so that an alternative with them does not refuse the property
+        schema = load({"oneOf": (A + Closed + {"patternProperties": {"^z$": {}}}, Number)});
+        assertEq(NOTHING, getError(schema, True, True, Value));
+
+        # a name that is required and that no schema declares: only the schema itself is refused as an error in the
+        # document, and not a closed member
+        assertThrows("INVALID-FIELD-VALUE", \load(), (A + Closed + {"required": ("b",)},));
+        schema = load({"allOf": (A + Closed, Object + {"required": ("b",)})});
+        assertEq(True, getError(schema, True, True, {"a": "x", "b": "y"}).val());
+        assertEq(True, getError(schema, True, True, {"a": "x"}).val());
+    }
+
+    #! Returns the error if a value is refused
+    private static *string getError(OpenApi3Schema schema, bool send, bool request, auto value) {
+        try {
+            schema.components.schemas.a.check(send, request, "/a", "POST", "v", \value);
+        } catch (hash<ExceptionInfo> ex) {
+            if (ex.err != "SCHEMA-VALIDATION-ERROR") {
+                rethrow;
+            }
+            return ex.desc;
+        }
+    }
+
+    private static OpenApi3Schema load(hash<auto> schema) {
+        return OpenApi3Loader::fromString(make_json({
+            "openapi": "3.1.0",
+            "info": {"title": "test", "version": "1"},
+            "paths": {},
+            "components": {"schemas": {"a": schema, "n": Number, "b": B, "c": A + Closed}},
+        }), True);
+    }
+}

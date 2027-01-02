@@ -1599,6 +1599,209 @@ string dpql = "@orders[*]." + DpqlSerializer::memberNameForKey("Unit.Price");
     private string serializeString(string value) {
         return DpqlSerializer::quoteString(value);
     }
+
+    private {
+        #! Names that must be quoted when emitted as a query alias or \c order \c by name
+        const QueryQuotedNames = {
+            "true": True,
+            "false": True,
+            "null": True,
+            "and": True,
+            "or": True,
+            "not": True,
+            "in": True,
+            "between": True,
+            "exists": True,
+            "where": True,
+            "output": True,
+            "group": True,
+            "by": True,
+            "having": True,
+            "order": True,
+            "asc": True,
+            "desc": True,
+            "limit": True,
+            "offset": True,
+            "as": True,
+        };
+    }
+
+    #! Formats an output alias or \c order \c by name as a bare identifier when safe, or a quoted string otherwise
+    /** @param name the output or field name
+        @return bare identifier or double-quoted string literal
+
+        @since %DataProvider 3.80
+    */
+    static string formatQueryName(string name) {
+        if (name =~ /\A[a-zA-Z_][a-zA-Z0-9_]*\z/ && !QueryQuotedNames{name.lwr()}) {
+            return name;
+        }
+        return DpqlSerializer::quoteString(name);
+    }
+
+    #! Serializes a @ref DataProviderQuery to canonical single-provider DPQL query text
+    /** Emits clauses in canonical order:
+        <tt>[where &lt;cond&gt;] output (* | &lt;items&gt;) [group by &lt;fields&gt;] [having &lt;cond&gt;]
+        [order by &lt;names&gt;] [limit &lt;n&gt;] [offset &lt;n&gt;]</tt>
+
+        @param query the typed query specification to serialize
+        @return canonical DPQL query text that round-trips back to an equivalent @ref DataProviderQuery
+
+        @throw DPQL-SERIALIZE-ERROR if the query has an invalid shape, negative limit/offset, empty clause list,
+        excessive expression depth/places, or unsupported joins
+
+        @since %DataProvider 3.80
+    */
+    string serializeQuery(hash<DataProviderQuery> query) {
+        # Forward-compatibility guard: joins have no text form
+        hash<auto> raw = {} + query;
+        if (raw.joins) {
+            throw "DPQL-SERIALIZE-ERROR", "queries with joins cannot be serialized to DPQL query text";
+        }
+        if (exists query.limit && query.limit < 0) {
+            throw "DPQL-SERIALIZE-ERROR", sprintf("limit must be >= 0, got %d", query.limit);
+        }
+        if (exists query.offset && query.offset < 0) {
+            throw "DPQL-SERIALIZE-ERROR", sprintf("offset must be >= 0, got %d", query.offset);
+        }
+        if (exists query.output && !query.output) {
+            throw "DPQL-SERIALIZE-ERROR", "output list cannot be empty (omit output for 'output *')";
+        }
+        if (exists query.group_by && !query.group_by) {
+            throw "DPQL-SERIALIZE-ERROR", "group_by list cannot be empty";
+        }
+        if (exists query.order_by && !query.order_by) {
+            throw "DPQL-SERIALIZE-ERROR", "order_by list cannot be empty";
+        }
+
+        list<auto> all_exprs = ();
+        if (query.where_cond) {
+            push all_exprs, query.where_cond;
+        }
+        if (query.having) {
+            push all_exprs, query.having;
+        }
+        if (query.output) {
+            foreach hash<DataProviderQueryOutput> o in (query.output) {
+                if (exists o.expression) {
+                    push all_exprs, o.expression;
+                }
+            }
+        }
+        if (all_exprs) {
+            DpqlParser::checkLevels("DPQL-SERIALIZE-ERROR", all_exprs);
+        }
+
+        list<string> clauses = ();
+
+        if (query.where_cond) {
+            push clauses, "where " + serialize(query.where_cond);
+        }
+
+        if (!exists query.output) {
+            push clauses, "output *";
+        } else {
+            list<string> out_items = ();
+            foreach hash<DataProviderQueryOutput> o in (query.output) {
+                if (!o.name.val()) {
+                    throw "DPQL-SERIALIZE-ERROR", "output field name cannot be empty";
+                }
+                if (exists o.aggregate) {
+                    if (o.aggregate == DataProviderAggregate::Count) {
+                        if (exists o.expression) {
+                            throw "DPQL-SERIALIZE-ERROR",
+                                sprintf("output %y: Count aggregate must not specify an expression", o.name);
+                        }
+                        push out_items, "count() as " + DpqlSerializer::formatQueryName(o.name);
+                    } else {
+                        if (!exists o.expression) {
+                            throw "DPQL-SERIALIZE-ERROR",
+                                sprintf("output %y: aggregate %y requires an expression", o.name, o.aggregate);
+                        }
+                        push out_items, sprintf("%s(%s) as %s", o.aggregate,
+                            serializeQueryValue(o.expression), DpqlSerializer::formatQueryName(o.name));
+                    }
+                } else {
+                    if (o.expression instanceof hash<DataProviderFieldReference>) {
+                        hash<DataProviderFieldReference> ref = cast<hash<DataProviderFieldReference>>(o.expression);
+                        if (!ref.field.val()) {
+                            throw "DPQL-SERIALIZE-ERROR",
+                                sprintf("output %y: field reference cannot be empty", o.name);
+                        }
+                        list<string> fp = AbstractDataProvider::getFieldPath(ref.field);
+                        string rendered = DpqlSerializer::fieldReference(ref.field);
+                        if (fp.size() == 1 && fp[0] == o.name) {
+                            push out_items, rendered;
+                        } else {
+                            push out_items, rendered + " as " + DpqlSerializer::formatQueryName(o.name);
+                        }
+                    } else if (o.expression instanceof hash<DataProviderExpression>) {
+                        hash<DataProviderExpression> oexp = cast<hash<DataProviderExpression>>(o.expression);
+                        string rendered = serialize(oexp);
+                        # Parenthesize prefix operators (comma-taking) and 1-arg scalar sum/avg/min/max
+                        # so round-tripping never confuses them with output item separators or query aggregates
+                        bool wrap = DpqlPrefixOperatorSpecs.hasKey(oexp.exp)
+                            || (DpqlQueryListReducerAggregates{oexp.exp} && oexp.args.size() == 1);
+                        if (wrap) {
+                            rendered = "(" + rendered + ")";
+                        }
+                        push out_items, rendered + " as " + DpqlSerializer::formatQueryName(o.name);
+                    } else {
+                        push out_items, serializeQueryValue(o.expression) + " as "
+                            + DpqlSerializer::formatQueryName(o.name);
+                    }
+                }
+            }
+            push clauses, "output " + out_items.join(", ");
+        }
+
+        if (query.group_by) {
+            list<string> gitems = ();
+            foreach hash<DataProviderFieldReference> gf in (query.group_by) {
+                if (!gf.field.val()) {
+                    throw "DPQL-SERIALIZE-ERROR", "group_by field name cannot be empty";
+                }
+                push gitems, DpqlSerializer::fieldReference(gf.field);
+            }
+            push clauses, "group by " + gitems.join(", ");
+        }
+
+        if (query.having) {
+            push clauses, "having " + serialize(query.having);
+        }
+
+        if (query.order_by) {
+            list<string> oitems = ();
+            foreach hash<DataProviderQueryOrder> ord in (query.order_by) {
+                if (!ord.name.val()) {
+                    throw "DPQL-SERIALIZE-ERROR", "order_by field name cannot be empty";
+                }
+                string item = DpqlSerializer::formatQueryName(ord.name);
+                if (ord.desc) {
+                    item += " desc";
+                }
+                push oitems, item;
+            }
+            push clauses, "order by " + oitems.join(", ");
+        }
+
+        if (exists query.limit) {
+            push clauses, sprintf("limit %d", query.limit);
+        }
+        if (exists query.offset) {
+            push clauses, sprintf("offset %d", query.offset);
+        }
+
+        return clauses.join(" ");
+    }
+
+    #! Serializes an output/aggregate expression value (field ref, expression, template ref, or literal)
+    private string serializeQueryValue(auto value) {
+        if (value instanceof hash<DataProviderExpression>) {
+            return serialize(cast<hash<DataProviderExpression>>(value));
+        }
+        return serializeArg(value, DPQL_PREC_PREFIX);
+    }
 }
 
 } # namespace DataProvider

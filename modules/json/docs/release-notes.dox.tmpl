@@ -39,6 +39,11 @@
       @ref Qore::Json::DefaultMaxReferenceBytes "DefaultMaxReferenceBytes" = 64 MiB), and \c max_depth (default
       @ref Qore::Json::DefaultMaxDepth "DefaultMaxDepth" = 256; deeper documents up to 1024 were accepted before);
       exceeding a limit raises \c CBOR-LIMIT-ERROR and a negative option raises \c CBOR-OPTION-ERROR
+    - @ref Qore::Json::jwt_decode() "jwt_decode()" has the argument \a algorithms with the signature algorithms that are
+      accepted, and the functions for JWT and JWS signatures refuse a key or a certificate in PEM format with an HMAC
+      algorithm and a key that is not an RSA key with an \c RS* algorithm; an encrypted private key is refused without
+      a question for its password at the terminal
+      (<a href="https://github.com/qoretechnologies/qore/issues/10489">issue 10489</a>)
     - @ref Qore::Json::jwt_encode() "jwt_encode()" accepts a weak reference to a hash in the \c extra key of the claims
       and of the header; it crashed the process
       (<a href="https://github.com/qoretechnologies/qore/issues/9759">issue 9759</a>)

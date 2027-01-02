@@ -236,11 +236,11 @@ nothing FtpClient::disconnect() {
     }
 }
 
-//! Returns a list of files from the FTP server in the server's long format in the current working directory or @ref nothing if the path cannot be found
+//! Returns a string containing the FTP server's long listing in the current working directory or @ref nothing if the path cannot be found
 /** @par Events:
     @ref EVENT_FTP_SEND_MESSAGE, @ref EVENT_FTP_MESSAGE_RECEIVED, @ref EVENT_PACKET_READ, @ref EVENT_PACKET_SENT
 
-    @return a list of files from the FTP server in the server's long format in the current working directory or @ref nothing if the path cannot be found
+    @return a string containing the FTP server's long listing in the current working directory or @ref nothing if the path cannot be found
 
     @par Example:
     @code{.py}
@@ -260,11 +260,11 @@ nothing FtpClient::disconnect() {
     return f->list(0, true, xsink);
 }
 
-//! Returns a list of files from the FTP server in the server's long format for the given path or @ref nothing if the path cannot be found
+//! Returns a string containing the FTP server's long listing for the given path or @ref nothing if the path cannot be found
 /**
     @param path The path or filename (or filename filter) to list (ex: \c "/tmp/file*.txt")
 
-    @return a list of files from the FTP server in the server's long format for the given path or @ref nothing if the path cannot be found
+    @return a string containing the FTP server's long listing for the given path or @ref nothing if the path cannot be found
 
     @par Events:
     @ref EVENT_FTP_SEND_MESSAGE, @ref EVENT_FTP_MESSAGE_RECEIVED, @ref EVENT_PACKET_READ, @ref EVENT_PACKET_SENT
@@ -290,8 +290,8 @@ nothing FtpClient::disconnect() {
     return f->list(path->c_str(), true, xsink);
 }
 
-//! Returns a list of file names from the FTP server in the current working directory or @ref nothing if the path cannot be found
-/** @return a list of file names from the FTP server in the current working directory or @ref nothing if the path cannot be found
+//! Returns a string containing the file names returned by the FTP server in the current working directory or @ref nothing if the path cannot be found
+/** @return a string containing the file names returned by the FTP server in the current working directory or @ref nothing if the path cannot be found
 
     @par Events:
     @ref EVENT_FTP_SEND_MESSAGE, @ref EVENT_FTP_MESSAGE_RECEIVED, @ref EVENT_PACKET_READ, @ref EVENT_PACKET_SENT
@@ -314,10 +314,10 @@ nothing FtpClient::disconnect() {
     return f->list(0, false, xsink);
 }
 
-//! Returns a list of file names from the FTP server for the given path or @ref nothing if the path cannot be found
+//! Returns a string containing the file names returned by the FTP server for the given path or @ref nothing if the path cannot be found
 /** @param path The path or filename (or filename filter) to list (ex: \c "/tmp/file*.txt")
 
-    @return a list of file names from the FTP server for the given path or @ref nothing if the path cannot be found
+    @return a string containing the file names returned by the FTP server for the given path or @ref nothing if the path cannot be found
 
     @par Events:
     @ref EVENT_FTP_SEND_MESSAGE, @ref EVENT_FTP_MESSAGE_RECEIVED, @ref EVENT_PACKET_READ, @ref EVENT_PACKET_SENT
@@ -1347,13 +1347,16 @@ binary data = ftp.getAsBinary("data.bin");
     data are read, the connection is closed, and the call raises \c FTP-RESPONSE-BODY-TOO-LARGE; the next call connects
     again.  A file that is written to a local file or to an output stream is not limited.
 
-    @param size the maximum size in bytes; 0 (the default): no limit
+    @param size the maximum size in bytes; 0 (the default): no limit; a value higher than the limit set with
+    @ref Qore::FtpClient::limitMaxResponseBodySize() "limitMaxResponseBodySize()", or 0, is that limit
 
     @throw FTP-OPTION-ERROR the size is negative; the limit is not changed
 
     @note A transfer that has already started keeps the limit that it started with
 
-    @see @ref Qore::FtpClient::getMaxResponseBodySize() "FtpClient::getMaxResponseBodySize()"
+    @see
+    - @ref Qore::FtpClient::getMaxResponseBodySize() "FtpClient::getMaxResponseBodySize()"
+    - @ref Qore::FtpClient::limitMaxResponseBodySize() "FtpClient::limitMaxResponseBodySize()"
 
     @since %Qore 3.0
 */
@@ -1370,6 +1373,48 @@ nothing FtpClient::setMaxResponseBodySize(int size) [flags=NAMED_ARGS] {
 */
 int FtpClient::getMaxResponseBodySize() [flags=CONSTANT] {
     return f->getMaxResponseBodySize();
+}
+
+//! Lowers the highest value that the maximum size of a file or a directory listing received into memory can have
+/** After this call, @ref Qore::FtpClient::setMaxResponseBodySize() "setMaxResponseBodySize()" with a higher value, or
+    with 0 (no limit), sets the limit given here; a maximum size that is higher now, or not set, is lowered at once.  A
+    limit is only ever lowered: a call with a higher value than the current limit changes nothing, and there is no way
+    to raise or remove a limit.
+
+    The code that made a client can use this to keep its bound for the client when it gives the client to other code.
+    Every code that has the client can lower the limit, for all users of the client.
+
+    @par Example:
+    @code{.py}
+# files and listings of at most 10 MiB, whatever is set later
+ftp.limitMaxResponseBodySize(10 * 1024 * 1024);
+    @endcode
+
+    @param limit the limit in bytes; it must be positive
+
+    @throw FTP-OPTION-ERROR \a limit is not positive
+
+    @note A transfer that has already started keeps the limit that it started with
+
+    @see
+    - @ref Qore::FtpClient::getMaxResponseBodySizeLimit() "FtpClient::getMaxResponseBodySizeLimit()"
+    - @ref Qore::FtpClient::setMaxResponseBodySize() "FtpClient::setMaxResponseBodySize()"
+
+    @since %Qore 3.0
+*/
+nothing FtpClient::limitMaxResponseBodySize(int limit) [flags=NAMED_ARGS] {
+    f->limitMaxResponseBodySize(limit, xsink);
+}
+
+//! Returns the highest value that the maximum size of a received file or directory listing can have
+/** @return the highest value in bytes that the maximum size can have; 0 means any value
+
+    @see @ref Qore::FtpClient::limitMaxResponseBodySize() "FtpClient::limitMaxResponseBodySize()"
+
+    @since %Qore 3.0
+*/
+int FtpClient::getMaxResponseBodySizeLimit() [flags=CONSTANT] {
+    return f->getMaxResponseBodySizeLimit();
 }
 
 //! Returns the name of the cipher for an encrypted connection or @ref nothing if an encrypted connection is not established

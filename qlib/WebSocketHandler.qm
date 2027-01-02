@@ -1688,6 +1688,8 @@ conn.stop(WSCC_PolicyViolation, "access rights changed");
         flushed first so a direct write can never overtake them.
 
         @since WebSocketHandler 2.8
+
+        @throw WEBSOCKET-CLOSING-ERROR the connection is closing and cannot send a data frame
     */
     private sendFrameLocked(binary encoded) {
         if (close_frame_queued || stop_flag) {
@@ -3772,31 +3774,7 @@ class WebSocketStreamProcessor {
                     return;
                 }
                 if (type == "close") {
-                    # the client answers the server's close frame, or it starts the close: the server answers it
-                    # (RFC 6455 section 5.5.1); either way both close frames have then been exchanged, and the
-                    # server closes the connection at once, which ends the stream (RFC 8441 section 5, RFC 9220
-                    # section 3)
-                    # the client starts the close, or answers the server's: the first close recorded is the
-                    # connection's (issue #5861)
-                    int code = frame.code ?? WSCC_NoStatusRcvd;
-                    wsc.setCloseInfo(code, frame.reason);
-                    bool answer;
-                    {
-                        AutoLock cl(close_lock);
-                        answer = !close_sent;
-                        close_sent = True;
-                    }
-                    if (!answer || !wsc.answerStreamClose(ctx, frame.code ?? WSCC_NormalClosure)) {
-                        endStream(ctx);
-                    }
-                    callGotRawMessageControl(<WsMsgInfo>{
-                        "op": WSOP_Close,
-                        "fin": True,
-                        "masked": True,
-                        "close": code,
-                        "msg": frame.reason.val() ? frame.reason : NOTHING,
-                    }, ctx);
-                    markClosedOnce();
+                    processStreamClose(ctx, frame);
                     return;
                 }
                 # the data frames that arrive after the server's close frame was sent are discarded
@@ -3817,15 +3795,7 @@ class WebSocketStreamProcessor {
                     continue;
                 }
                 if (type == "error") {
-                    logError("H2/H3 WebSocket frame-state error: %y: %y",
-                        frame.code ?? WSCC_ProtocolError,
-                        frame.reason ?? "");
-                    # the frame state closed the connection with this code, for example 1009 for a message that is
-                    # too big; the application reads it in connectionClosed() (issue #5861)
-                    wsc.setCloseInfo(frame.code ?? WSCC_ProtocolError, frame.reason);
-                    # the frame state sent its close frame: no data frame follows it (issue #6077)
-                    wsc.noteStreamCloseSent();
-                    markClosedOnce();
+                    processStreamError(frame);
                     return;
                 }
                 if (type == "text" || type == "binary") {
@@ -3927,12 +3897,7 @@ class WebSocketStreamProcessor {
                             wsc.startStreamCloseNow(WSCC_MessageTooBig, "Message too big");
                             return;
                         }
-                        # any other exception of a transform fails the connection, as the payload is the peer's: 1007
-                        # for WEBSOCKET-EXTENSION-ERROR, else 1011; the exception text is only logged (qore#8981)
-                        logError("H2/H3 WebSocket: an extension failed to process a message received; closing the "
-                            "connection: %s: %s", get_ex_pos(ex), log_get_masked_exception_summary(ex));
-                        hash<auto> fail = ws_transform_failure(ex);
-                        wsc.startStreamCloseNow(fail.code, fail.reason);
+                        closeForTransformFailure(ex);
                         return;
                     }
                     try {
@@ -3996,6 +3961,58 @@ class WebSocketStreamProcessor {
                     log_get_masked_exception_code(ex));
             }
         }
+    }
+
+    #! Handles a received close frame while @ref process_mutex is held
+    private:internal processStreamClose(AsyncSocketIo::AbstractStreamContext ctx, hash<auto> frame) {
+        # the client answers the server's close frame, or it starts the close: the server answers it
+        # (RFC 6455 section 5.5.1); either way both close frames have then been exchanged, and the
+        # server closes the connection at once, which ends the stream (RFC 8441 section 5, RFC 9220
+        # section 3)
+        # the client starts the close, or answers the server's: the first close recorded is the
+        # connection's (issue #5861)
+        int code = frame.code ?? WSCC_NoStatusRcvd;
+        wsc.setCloseInfo(code, frame.reason);
+        bool answer;
+        {
+            AutoLock cl(close_lock);
+            answer = !close_sent;
+            close_sent = True;
+        }
+        if (!answer || !wsc.answerStreamClose(ctx, frame.code ?? WSCC_NormalClosure)) {
+            endStream(ctx);
+        }
+        callGotRawMessageControl(<WsMsgInfo>{
+            "op": WSOP_Close,
+            "fin": True,
+            "masked": True,
+            "close": code,
+            "msg": frame.reason.val() ? frame.reason : NOTHING,
+        }, ctx);
+        markClosedOnce();
+    }
+
+    #! Records a frame-state error while @ref process_mutex is held
+    private:internal processStreamError(hash<auto> frame) {
+        logError("H2/H3 WebSocket frame-state error: %y: %y",
+            frame.code ?? WSCC_ProtocolError,
+            frame.reason ?? "");
+        # the frame state closed the connection with this code, for example 1009 for a message that is
+        # too big; the application reads it in connectionClosed() (issue #5861)
+        wsc.setCloseInfo(frame.code ?? WSCC_ProtocolError, frame.reason);
+        # the frame state sent its close frame: no data frame follows it (issue #6077)
+        wsc.noteStreamCloseSent();
+        markClosedOnce();
+    }
+
+    #! Closes the connection for an unhandled incoming extension error while @ref process_mutex is held
+    private:internal closeForTransformFailure(hash<ExceptionInfo> ex) {
+        # any other exception of a transform fails the connection, as the payload is the peer's: 1007
+        # for WEBSOCKET-EXTENSION-ERROR, else 1011; the exception text is only logged (qore#8981)
+        logError("H2/H3 WebSocket: an extension failed to process a message received; closing the "
+            "connection: %s: %s", get_ex_pos(ex), log_get_masked_exception_summary(ex));
+        hash<auto> fail = ws_transform_failure(ex);
+        wsc.startStreamCloseNow(fail.code, fail.reason);
     }
 
     #! Returns True if the exception ends the work of the thread: a cancellation, or the limit of a sandbox
@@ -5750,6 +5767,8 @@ handler.setCloseTimeout(2s);
         @ref WebSocketHandler::WebSocketHandler::sendOne() "WebSocketHandler::sendOne()"
         @param hdr a hash of headers in the request
         @param sock the @ref Qore::Socket "Socket" object for the dedicated connection to the client
+
+        @throw WEBSOCKET-HANDLER-ERROR the HTTP/1.1 WebSocket connection has no poll operation
     */
     bool startImpl(softstring lid, hash<auto> cx, hash<auto> hdr, Qore::Socket sock) {
         softstring cid = cx.id;
@@ -6432,6 +6451,8 @@ handler.setCloseTimeout(2s);
         @param stream_ctx the stream context of an HTTP/2 or HTTP/3 connection
         @param forced how the stream ends if the object is deleted before finishConnection() has ended it: @ref True if
         it is reset
+
+        @throw OBJECT-ALREADY-DELETED the handler was deleted while ending the connection
     */
     private:internal endAsyncConnection(*HttpServer::HttpWebSocketPollOperationHandle ws_poll_op,
             *WebSocketConnection wsc, string cid, string lid, bool server_started,

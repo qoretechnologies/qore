@@ -893,6 +893,8 @@ private:
     DLLEXPORT virtual bool abortNeedsClose() const override;
 };
 
+class qore_socket_read_http_body_ops;
+
 //! Non-blocking HTTP body reader — auto-selects Content-Length, chunked TE, or connection-close
 /** This operation reads the body of an HTTP response based on transfer parameters
     extracted from the response headers. It encapsulates the entire body-reading
@@ -958,6 +960,8 @@ private:
     BinaryNode* body = nullptr;                      //!< accumulated body (ref'd)
     BodyState body_state;
     int64_t remaining = 0;                           //!< bytes remaining for Content-Length
+
+    friend class qore_socket_read_http_body_ops;
 
     DLLEXPORT void cleanup(ExceptionSink* xsink);
     DLLEXPORT void releaseCurrentOp(ExceptionSink* xsink);

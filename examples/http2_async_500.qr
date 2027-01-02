@@ -1,6 +1,10 @@
 #!/usr/bin/env qore
 # -*- mode: qore; indent-tabs-mode: nil -*-
 
+# Request a route whose asynchronous handler sends no response and observe HTTP 500.
+# Run   qore examples/http2_async_500.qr --client
+# Needs HTTP/2 support, HttpServerAsyncIo and free local ports.
+
 /*
     Copyright (C) 2026 Qore Technologies, s.r.o., all rights reserved
 
@@ -177,7 +181,7 @@ OKKqgBjNAlYDdPhOy8O8Agk=
             "upstream-delay": "upstream-delay=i",
             "help": "h,help",
         ));
-        hash opt = g.parse3(\ARGV);
+        hash<auto> opt = g.parse3(\ARGV);
 
         if (opt.help) {
             usage();

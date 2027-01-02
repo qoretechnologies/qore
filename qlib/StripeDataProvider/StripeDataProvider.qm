@@ -31,7 +31,7 @@
 %requires Logger >= 1.12
 %requires Mime >= 1.3
 %requires(reexport) DataProvider >= 3.76
-%requires(reexport) RestSchemaActions
+%requires(reexport) RestSchemaActions >= 1.21
 %requires StripeRestClient >= 1.3
 %requires RestClientIo >= 1.43
 
@@ -40,7 +40,7 @@
 module StripeDataProvider {
     # the module registers process-wide functionality (data provider factories, types, apps or callbacks)
     domains = "PROCESS_CONTROL";
-    version = "1.9";
+    version = "1.10";
     desc = "user module providing a data provider API for Stripe";
     author = "Qore Technologies <info@qoretechnologies.com>";
     url = "https://qore.org";
@@ -413,6 +413,9 @@ module StripeDataProvider {
       upgrade, a quantity change, a trial ending and a failed payment alike.
 
     @section stripedataproviderrelnotes Release Notes
+
+    @subsection stripedataproviderv1_10 StripeDataProvider v1.10
+    - options and response types of actions are built when they are first used
 
     @subsection stripedataproviderv1_9 StripeDataProvider v1.9
     - fixed @ref StripeDataProvider::StripeBaseEventDataProvider::getEventTypesImpl() "StripeBaseEventDataProvider::getEventTypesImpl()"

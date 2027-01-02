@@ -118,6 +118,11 @@ number decimal_add(number lhs, number rhs) [flags=RET_VALUE_ONLY,NAMED_ARGS] {
     @param lhs the left operand
     @param rhs the right operand
     @since %Qore 3.0
+
+    @par Example
+    @code{.py}
+printf("%s\n", decimal_subtract(1n, 0.9n).toString());  # 0.1
+    @endcode
 */
 number decimal_subtract(number lhs, number rhs) [flags=RET_VALUE_ONLY,NAMED_ARGS] {
     return qore_decimal_op(*lhs, *rhs, '-', xsink);
@@ -129,6 +134,11 @@ number decimal_subtract(number lhs, number rhs) [flags=RET_VALUE_ONLY,NAMED_ARGS
     @param lhs the left operand
     @param rhs the right operand
     @since %Qore 3.0
+
+    @par Example
+    @code{.py}
+printf("%s\n", decimal_multiply(0.7n, 3).toString());  # 2.1
+    @endcode
 */
 number decimal_multiply(number lhs, number rhs) [flags=RET_VALUE_ONLY,NAMED_ARGS] {
     return qore_decimal_op(*lhs, *rhs, '*', xsink);
@@ -143,6 +153,11 @@ number decimal_multiply(number lhs, number rhs) [flags=RET_VALUE_ONLY,NAMED_ARGS
     @param rhs the right operand
     @throw DIVISION-BY-ZERO the divisor is zero
     @since %Qore 3.0
+
+    @par Example
+    @code{.py}
+printf("%s\n", decimal_divide(1, 8).toString());  # 0.125
+    @endcode
 */
 number decimal_divide(number lhs, number rhs) [flags=RET_VALUE_ONLY,NAMED_ARGS] {
     return qore_decimal_op(*lhs, *rhs, '/', xsink);
@@ -156,6 +171,11 @@ number decimal_divide(number lhs, number rhs) [flags=RET_VALUE_ONLY,NAMED_ARGS] 
     @param rhs the right operand
     @throw DIVISION-BY-ZERO the divisor is zero
     @since %Qore 3.0
+
+    @par Example
+    @code{.py}
+printf("%s\n", decimal_modulus(-5.5n, 2).toString());  # -1.5
+    @endcode
 */
 number decimal_modulus(number lhs, number rhs) [flags=RET_VALUE_ONLY,NAMED_ARGS] {
     return qore_decimal_op(*lhs, *rhs, '%', xsink);
@@ -174,6 +194,13 @@ number decimal_modulus(number lhs, number rhs) [flags=RET_VALUE_ONLY,NAMED_ARGS]
 
     @throw BUFFER-SIZE-ERROR the two buffer lengths differ
     @since %Qore 3.0
+
+    @par Example
+    @code{.py}
+auto cents = new buffer<int64>((150, 275));
+auto prices = try_decimal_buffer_op(cents, 0.01n, "*");
+printf("%s\n", prices[1].toString());  # 2.75
+    @endcode
 */
 auto try_decimal_buffer_op(auto lhs, auto rhs, string op) [flags=RET_VALUE_ONLY,NAMED_ARGS] {
     return qore_decimal_buffer_op(lhs, rhs, op->size() == 1 ? op->c_str()[0] : 0, xsink);
@@ -190,6 +217,11 @@ auto try_decimal_buffer_op(auto lhs, auto rhs, string op) [flags=RET_VALUE_ONLY,
 
     @throw DIVISION-BY-ZERO for a zero divisor
     @throw BUFFER-SIZE-ERROR for unequal buffer sizes
+
+    @par Example
+    @code{.py}
+printf("%s\n", try_decimal_float_op(0.1, 0.2, "+") == 0.3 ? "yes" : "no");  # yes
+    @endcode
 */
 auto try_decimal_float_op(auto lhs, auto rhs, string op) [flags=RET_VALUE_ONLY,NAMED_ARGS] {
     return qore_try_decimal_float_op(lhs, rhs, op->size() == 1 ? op->c_str()[0] : 0, xsink);
@@ -201,10 +233,10 @@ auto try_decimal_float_op(auto lhs, auto rhs, string op) [flags=RET_VALUE_ONLY,N
   *
   * @par Example:
   * @code{.py}
-  *     round(-6450, -2);  // returns  -6500
-  *     round( 6450, -3);  // returns   6000
-  *     round(-6450, -4);  // returns -10000
-  *     round( 6450, -5);  // returns      0
+  *     printf("%y\n", round(-6450, -2));  # -6500
+  *     printf("%y\n", round( 6450, -3));  # 6000
+  *     printf("%y\n", round(-6450, -4));  # -10000
+  *     printf("%y\n", round( 6450, -5));  # 0
   * @endcode
   *
   * @note a result out of the range of an int gives the largest or the smallest int
@@ -223,12 +255,12 @@ int round(softint value, int precision = 0) [flags=TOTAL,HOST_PORTABLE,NAMED_ARG
   *
   * @par Example:
   * @code{.py}
-  *     round( 6450.36481,  3);  // returns  6450.365
-  *     round(-6450.36481,  2);  // returns -6450.36
-  *     round( 6450.36481, -2);  // returns  6500.0
-  *     round(-6450.36481, -3);  // returns -6000.0
-  *     round( 6450.36481, -4);  // returns 10000.0
-  *     round(-6450.36481, -5);  // returns     0.0
+  *     printf("%y\n", round( 6450.36481,  3));  # 6450.365
+  *     printf("%y\n", round(-6450.36481,  2));  # -6450.36
+  *     printf("%y\n", round( 6450.36481, -2));  # 6500.0
+  *     printf("%y\n", round(-6450.36481, -3));  # -6000.0
+  *     printf("%y\n", round( 6450.36481, -4));  # 10000.0
+  *     printf("%y\n", round(-6450.36481, -5));  # -0.0
   * @endcode
   *
   * @note a precision above 308 or below -308 is handled as 308 or -308, the largest power of 10 that a float
@@ -260,16 +292,16 @@ float round(softfloat value, int precision = 0) [flags=PURE,NAMED_ARGS] {
   *
   * @par Example:
   * @code{.py}
-  *     // The shortest decimal string can hide a small binary approximation error.
-  *     round(1.235n, 2);  // returns 1.23n
-  *     // For exact decimal input, round integer thousandths, then divide by ten to get integer cents.
-  *     round(1235n, -1) / 10n;  // returns 124n
-  *     round( 645084.36481772n,  5);  // returns  645084.36482n
-  *     round(-645084.36481772n,  3);  // returns -645084.365n
-  *     round( 645084.36481772n, -4);  // returns  650000n
-  *     round(-645084.36481772n, -5);  // returns -600000n
-  *     round( 645084.36481772n, -6);  // returns 1000000n
-  *     round(-645084.36481772n, -7);  // returns       0n
+  *     # The shortest decimal string can hide a small binary approximation error.
+  *     printf("%y\n", round(1.235n, 2));  # 1.23
+  *     # For exact decimal input, round integer thousandths, then divide by ten to get integer cents.
+  *     printf("%y\n", round(1235n, -1) / 10n);  # 124
+  *     printf("%y\n", round( 645084.36481772n,  5));  # 645084.36482
+  *     printf("%y\n", round(-645084.36481772n,  3));  # -645084.365
+  *     printf("%y\n", round( 645084.36481772n, -4));  # 650000
+  *     printf("%y\n", round(-645084.36481772n, -5));  # -600000
+  *     printf("%y\n", round( 645084.36481772n, -6));  # 1000000
+  *     printf("%y\n", round(-645084.36481772n, -7));  # 0
   * @endcode
   *
   * @note the multiple of the power of 10 is found exactly for any precision, from the value of the number, which is
@@ -302,10 +334,10 @@ float round() [flags=RUNTIME_NOOP] {
   *
   * @par Example:
   * @code{.py}
-  *     ceil( 64501, -2);  // returns 64600
-  *     ceil(-64999, -3);  // returns -64000
-  *     ceil( 34500, -8);  // returns 100000000
-  *     ceil(-34500, -8);  // returns 0
+  *     printf("%y\n", ceil( 64501, -2));  # 64600
+  *     printf("%y\n", ceil(-64999, -3));  # -64000
+  *     printf("%y\n", ceil( 34500, -8));  # 100000000
+  *     printf("%y\n", ceil(-34500, -8));  # 0
   * @endcode
   *
   * @see floor(softint value, int precision = 0)
@@ -324,12 +356,12 @@ int ceil(int value, int precision = 0) [flags=TOTAL,HOST_PORTABLE,NAMED_ARGS] {
   *
   * @par Example:
   * @code{.py}
-  *     ceil(   357.271, 2);  // returns 357.28
-  *     ceil(  -357.271, 1);  // returns -357.2
-  *     ceil(-64599.28, -2);  // returns -64500.0
-  *     ceil( 14500.28, -4);  // returns 20000.0
-  *     ceil( 34500.28, -7);  // returns 10000000.0
-  *     ceil(-34500.28, -7);  // returns 0.0
+  *     printf("%y\n", ceil(   357.271, 2));  # 357.28
+  *     printf("%y\n", ceil(  -357.271, 1));  # -357.2
+  *     printf("%y\n", ceil(-64599.28, -2));  # -64500.0
+  *     printf("%y\n", ceil( 14500.28, -4));  # 20000.0
+  *     printf("%y\n", ceil( 34500.28, -7));  # 10000000.0
+  *     printf("%y\n", ceil(-34500.28, -7));  # -0.0
   * @endcode
   *
   * @see floor(softfloat value, int precision = 0)
@@ -359,16 +391,16 @@ float ceil(softfloat value, int precision = 0) [flags=TOTAL,NAMED_ARGS] {
   *
   * @par Example:
   * @code{.py}
-  *     // The shortest decimal string can hide a small binary approximation error.
-  *     ceil(1.24n, 2);  // returns 1.25n
-  *     // For exact decimal input, round integer thousandths, then divide by ten to get integer cents.
-  *     ceil(1240n, -1) / 10n;  // returns 124n
-  *     ceil(   357.271n, 2);  // returns 357.28n
-  *     ceil(  -357.271n, 1);  // returns -357.2n
-  *     ceil(-64599.28n, -2);  // returns -64500n
-  *     ceil( 14500n,    -4);  // returns 20000n
-  *     ceil( 34500.28n, -7);  // returns 10000000n
-  *     ceil(-34500.28n, -7);  // returns 0n
+  *     # The shortest decimal string can hide a small binary approximation error.
+  *     printf("%y\n", ceil(1.24n, 2));  # 1.25
+  *     # For exact decimal input, round integer thousandths, then divide by ten to get integer cents.
+  *     printf("%y\n", ceil(1240n, -1) / 10n);  # 124
+  *     printf("%y\n", ceil(   357.271n, 2));  # 357.28
+  *     printf("%y\n", ceil(  -357.271n, 1));  # -357.2
+  *     printf("%y\n", ceil(-64599.28n, -2));  # -64500
+  *     printf("%y\n", ceil( 14500n,    -4));  # 20000
+  *     printf("%y\n", ceil( 34500.28n, -7));  # 10000000
+  *     printf("%y\n", ceil(-34500.28n, -7));  # 0
   * @endcode
   *
   * @see floor(number value, int precision = 0)
@@ -403,10 +435,10 @@ float ceil() [flags=RUNTIME_NOOP] {
   *
   * @par Example:
   * @code{.py}
-  *     floor(-64501, -2);  // returns -64600
-  *     floor( 64999, -3);  // returns 64000
-  *     floor(-34500, -8);  // returns -100000000
-  *     floor( 34500, -8);  // returns 0
+  *     printf("%y\n", floor(-64501, -2));  # -64600
+  *     printf("%y\n", floor( 64999, -3));  # 64000
+  *     printf("%y\n", floor(-34500, -8));  # -100000000
+  *     printf("%y\n", floor( 34500, -8));  # 0
   * @endcode
   *
   * @see ceil(softint value, int precision = 0)
@@ -425,12 +457,12 @@ int floor(int value, int precision = 0) [flags=TOTAL,HOST_PORTABLE,NAMED_ARGS] {
   *
   * @par Example:
   * @code{.py}
-  *     floor(   357.271, 2);  // returns 357.27
-  *     floor(  -357.271, 1);  // returns -357.3
-  *     floor( 64599.28, -2);  // returns 64500.0
-  *     floor( 17500.28, -4);  // returns 10000.0
-  *     floor( 34500.28, -7);  // returns 0.0
-  *     floor(-34500.28, -7);  // returns -10000000.0
+  *     printf("%y\n", floor(   357.271, 2));  # 357.27
+  *     printf("%y\n", floor(  -357.271, 1));  # -357.3
+  *     printf("%y\n", floor( 64599.28, -2));  # 64500.0
+  *     printf("%y\n", floor( 17500.28, -4));  # 10000.0
+  *     printf("%y\n", floor( 34500.28, -7));  # 0.0
+  *     printf("%y\n", floor(-34500.28, -7));  # -10000000.0
   * @endcode
   *
   * @see ceil(softfloat value, int precision = 0)
@@ -460,16 +492,16 @@ float floor(softfloat value, int precision = 0) [flags=TOTAL,NAMED_ARGS] {
   *
   * @par Example:
   * @code{.py}
-  *     // The shortest decimal string can hide a small binary approximation error.
-  *     floor(1.23n, 2);  // returns 1.22n
-  *     // For exact decimal input, round integer thousandths, then divide by ten to get integer cents.
-  *     floor(1230n, -1) / 10n;  // returns 123n
-  *     floor(   357.271n, 2);  // returns 357.27n
-  *     floor(  -357.271n, 1);  // returns -357.3n
-  *     floor( 64599.28n, -2);  // returns 64500n
-  *     floor( 17500.28n, -4);  // returns 10000n
-  *     floor( 34500.28n, -7);  // returns 0n
-  *     floor(-34500.28n, -7);  // returns -10000000n
+  *     # The shortest decimal string can hide a small binary approximation error.
+  *     printf("%y\n", floor(1.23n, 2));  # 1.22
+  *     # For exact decimal input, round integer thousandths, then divide by ten to get integer cents.
+  *     printf("%y\n", floor(1230n, -1) / 10n);  # 123
+  *     printf("%y\n", floor(   357.271n, 2));  # 357.27
+  *     printf("%y\n", floor(  -357.271n, 1));  # -357.3
+  *     printf("%y\n", floor( 64599.28n, -2));  # 64500
+  *     printf("%y\n", floor( 17500.28n, -4));  # 10000
+  *     printf("%y\n", floor( 34500.28n, -7));  # 0
+  *     printf("%y\n", floor(-34500.28n, -7));  # -10000000
   * @endcode
   *
   * @see ceil(number value, int precision = 0)
@@ -1184,7 +1216,7 @@ float tanh() [flags=RUNTIME_NOOP] {
 
     @par Example:
     @code{.py}
-float x = nlog(y);
+number x = nlog(y);
     @endcode
 
     @note a negative argument gives NaN, with no exception, and zero gives negative infinity; see @ref undefined_arithmetic
@@ -1417,7 +1449,7 @@ float exp2() [flags=RUNTIME_NOOP] {
 
     @par Example:
     @code{.py}
-number x = exp1m(y);
+number x = expm1(y);
     @endcode
 
     @note a NaN argument gives NaN; see @ref undefined_arithmetic
@@ -1434,7 +1466,7 @@ number expm1(number value) [flags=TOTAL,HOST_PORTABLE,NAMED_ARGS] {
 
     @par Example:
     @code{.py}
-float x = exp1m(y);
+float x = expm1(y);
     @endcode
 
     @note a NaN argument gives NaN; see @ref undefined_arithmetic
@@ -1459,6 +1491,11 @@ float expm1() [flags=RUNTIME_NOOP] {
     \a left is greater than \a right
 
     @since %Qore 0.9.5
+
+    @par Example
+    @code{.py}
+printf("%d\n", compare(1.0, 1.001, 0.01));  # 0
+    @endcode
 */
 int compare(number left, number right, number epsilon) [flags=TOTAL,HOST_PORTABLE,NAMED_ARGS] {
     SimpleRefHolder<QoreNumberNode> v(left->doMinus(*right));

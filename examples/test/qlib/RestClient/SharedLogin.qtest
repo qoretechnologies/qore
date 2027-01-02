@@ -20,6 +20,41 @@
 
 %exec-class SharedLoginTest
 
+#! A connection whose clients can get other CA certificates than its own
+class OtherCaConnection inherits RestConnection {
+    public {
+        *hash<auto> own;
+    }
+
+    constructor(string name, string description, string url, hash<auto> attributes = {}, hash<auto> options = {})
+            : RestConnection(name, description, url, attributes, options) {
+    }
+
+    *hash<auto> getConnectionOptions(*hash<auto> rtopts) {
+        *hash<auto> rv = RestConnection::getConnectionOptions(rtopts);
+        return own ? rv - ("ssl_ca_file", "ssl_ca_path", "ssl_trust_store") + own : rv;
+    }
+}
+
+#! A connection that returns a client that it was given
+class GivenClientConnection inherits RestConnection {
+    public {
+        *object client;
+    }
+
+    constructor(string name, string description, string url, hash<auto> attributes = {}, hash<auto> options = {})
+            : RestConnection(name, description, url, attributes, options) {
+    }
+
+    private RestClient getImpl(bool connect = True, *hash<auto> rtopts) {
+        return cast<RestClient>(client);
+    }
+
+    private object getAsyncImpl(bool connect = True, *hash<auto> rtopts) {
+        return client;
+    }
+}
+
 #! A token server that accepts each refresh token once, and an API that accepts the last token
 class OneTimeServer inherits AbstractHttpRequestHandler {
     public {
@@ -264,6 +299,9 @@ public class SharedLoginTest inherits QUnit::Test {
     }
 
     private {
+        #! CA certificates that no connection of the test has
+        const OtherCa = normalize_dir(get_script_dir() + "/../../qore/classes/SSLTrustStore/other-ca.pem");
+
         #! What a borrower does with the client that it got
         const BorrowerActions = ("disconnect", "setToken", "setOAuth2Options", "setURL");
 
@@ -367,6 +405,9 @@ auto sub act(object client, string action, string url) {
             addTestCase("connection, " + name + "a renewed login is shared", \connectionTest(), io);
             addTestCase("connection, " + name + "a client certificate", \connectionCertificateTest(), io);
             addTestCase("connection, " + name + "CA certificates read for restricted code", \connectionCaTest(), io);
+            addTestCase("connection, " + name + "a client with other CA certificates", \connectionOtherCaTest(), io);
+            addTestCase("connection, " + name + "a client of a restricted class", \connectionRestrictedClassTest(),
+                io);
             addTestCase("connection, " + name + "a login that cannot be renewed", \connectionNoRenewalTest(), io);
             addTestCase("connection, " + name + "options for one client", \connectionOptionsTest(), io);
             addTestCase("connection, " + name + "a new stored login", \connectionNewLoginTest(), io);
@@ -1512,13 +1553,24 @@ object sub derive(object lent) {
         *string tmp = ENV.TMPDIR;
         string ca_file = (tmp && tmp.startsWith("/") && is_dir(tmp) ? "$TMPDIR" : "$HOME")
             + strmul("/..", 64) + dir.path + "/ca.pem";
-        foreach bool host_first in (True, False) {
+        # the options for one client that the connection does not use: the clients have its certificates also then
+        SSLTrustStore other((new SSLCertificate(ReadOnlyFile::readTextFile(OtherCa)),));
+        list<hash<auto>> rows = (
+            {"host_first": True},
+            {"host_first": False},
+            {"host_first": False, "rtopts": {"ssl_ca_file": "other.pem"}},
+            {"host_first": False, "rtopts": {"ssl_trust_store": other}},
+        );
+        foreach hash<auto> row in (rows) {
+            bool host_first = row.host_first;
             start();
             RestConnection conn = getConnection({"ssl_ca_file": ca_file});
+            # the borrower gets clients with the certificates, and not the value of the variable
+            conn.allowEnvReferences();
             Program p(PO_NEW_STYLE);
             p.parse("%requires RestClientIo
-object sub get(object conn, bool io) {
-    return io ? conn.getAsync(False) : conn.get(False);
+object sub get(object conn, bool io, *hash<auto> rtopts) {
+    return io ? conn.getAsync(False, rtopts) : conn.get(False, rtopts);
 }", "borrower");
             SandboxManager sm();
             sm.setIsolationDomain("tenant-a");
@@ -1530,8 +1582,8 @@ object sub get(object conn, bool io) {
             if (host_first) {
                 a = getFrom(conn, io);
             }
-            AbstractRestClient b = p.callFunction("get", conn, !io);
-            AbstractRestClient c = p.callFunction("get", conn, io);
+            AbstractRestClient b = p.callFunction("get", conn, !io, row.rtopts);
+            AbstractRestClient c = p.callFunction("get", conn, io, row.rtopts);
             if (!host_first) {
                 a = getFrom(conn, io);
             }
@@ -1546,6 +1598,58 @@ object sub get(object conn, bool io) {
             assertEq({"ok": True}, request(copyClient(b)));
             check(1);
         }
+    }
+
+    #! A client that has other CA certificates than the connection does not share its login
+    connectionOtherCaTest(bool io) {
+        SSLTrustStore other((new SSLCertificate(ReadOnlyFile::readTextFile(OtherCa)),));
+        foreach hash<auto> own in ({"ssl_trust_store": other}, {"ssl_ca_file": OtherCa}) {
+            start();
+            OtherCaConnection conn("shared", "test", "rest://127.0.0.1:" + port, {},
+                (getOptions() - ("url", "update_options")) + {"ssl_ca_file": "$HOME/no-such-file.pem"});
+            conn.setUpdateOptionsCode(getOptions().update_options);
+            AbstractRestClient a = getFrom(conn, io);
+            assertEq("refresh-0", getLogin(a).oauth2_refresh_token);
+            conn.own = own;
+            AbstractRestClient b = getFrom(conn, io);
+            assertEq(own, getCreationOptions(b){"ssl_trust_store", "ssl_ca_file"});
+            # the refresh token can be used only once and stays with the login of the connection
+            assertNothing(getLogin(b).oauth2_refresh_token);
+            assertEq({"ok": True}, request(a));
+            check(1);
+        }
+    }
+
+    #! No method of a restricted class gets the object of the module when a connection returns such a client
+    connectionRestrictedClassTest(bool io) {
+        start();
+        string cls = io ? "RestClientIo" : "RestClient";
+        Program p(PO_NEW_STYLE | PO_NO_PROCESS_CONTROL);
+        p.parse("%requires RestClientIo
+class Seen {
+    public {
+        static int count = 0;
+    }
+}
+class Own inherits " + cls + " {
+    constructor(hash<auto> opts) : " + cls + "(opts, " + (io ? "NOTHING" : "True") + ") {
+    }
+    private auto getSharedLoginOptions(object access) {
+        ++Seen::count;
+    }
+}
+object sub make(hash<auto> opts) {
+    return new Own(opts);
+}
+int sub seen() {
+    return Seen::count;
+}", "restricted");
+        GivenClientConnection conn("shared", "test", "rest://127.0.0.1:" + port, {},
+            (getOptions() - ("url", "update_options")) + {"ssl_ca_file": "$HOME/no-such-file.pem"});
+        conn.client = p.callFunction("make", getOptions());
+        # the client is returned as it is
+        assertEq(conn.client.uniqueHash(), getFrom(conn, io).uniqueHash());
+        assertEq(0, p.callFunction("seen"));
     }
 
     #! Clients without a token URL keep what they were given

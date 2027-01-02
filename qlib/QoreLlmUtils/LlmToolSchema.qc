@@ -260,10 +260,10 @@ public hash<auto> sub qoreTypeNameToJsonSchema(*string qore_type) {
 /** Major LLM providers restrict tool/function names to a narrow character
     set; the conservative intersection of OpenAI and Gemini is the regex
     \c "^[a-zA-Z_][a-zA-Z0-9_-]{0,63}$".  Any character outside that set
-    causes upstream HTTP 400 on every tool-enabled chat (qorus#230).
+    causes upstream HTTP 400 on every tool-enabled chat.
 
     The Qore-side caller may naturally produce names containing path
-    separators, dots, or other punctuation (Qonsole command paths, REST
+    separators, dots, or other punctuation (command paths, REST
     API actions derived from OpenAPI op IDs, MCP tool identifiers).  Use
     this helper at @ref ToolDefinition construction time so every Qore
     consumer ships compliant names without having to reinvent the

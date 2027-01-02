@@ -1989,13 +1989,15 @@ QoreHashNode* QoreException::makeExceptionObjectForReceiver(const QoreReceiverLo
 
 //! Gives the location of the exception \a e (as QoreException::getLocation() does) for code with the restricted
 //! view \a view, or \c <builtin>:-1 if the view does not see it (qore#9255)
-/** The location of an exception raised without one (at \c <builtin>:-1) is that of the first entry of its call stack
-    that has one, which the view must see as it sees the location of that entry; any other location is in the code
-    that raised the exception (QoreExceptionBase::loc_pids)
+/** The location of an exception raised without one (at \c <builtin>:-1) is that of the first non-\c CT_RETHROW entry
+    of its call stack that has one, which the view must see as it sees the location of that entry; any other location
+    is in the code that raised the exception (QoreExceptionBase::loc_pids)
 
     The view of trusted code decides if a text is that of trusted code, so it goes by the Programs alone.  The name of a
     source is the choice of who parses it, so an entry that is passed over because its file is \c <builtin> must be seen
-    as well, and so must the code that raised the exception
+    as well, and so must the code that raised the exception.  \c CT_RETHROW entries are passed over without checking
+    whether the view sees them, because a \c rethrow does not raise the error and its own entry stays in the call stack,
+    where the view hides its place.
 */
 static void qore_exception_location_for_view(const QoreException& e, QoreExceptionLocation& loc,
         QoreCallStackLocationView& view) {
@@ -2011,7 +2013,11 @@ static void qore_exception_location_for_view(const QoreException& e, QoreExcepti
             if (v.getType() != NT_HASH) {
                 continue;
             }
-            QoreValue kv = v.get<const QoreHashNode>()->getKeyValue("file");
+            const QoreHashNode* h = v.get<const QoreHashNode>();
+            if (h->getKeyValue("typecode").getAsBigInt() == CT_RETHROW) {
+                continue;
+            }
+            QoreValue kv = h->getKeyValue("file");
             if (kv.getType() != NT_STRING) {
                 continue;
             }

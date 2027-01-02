@@ -92,6 +92,12 @@ auto sub download(string url) {
             "file_url_explicit": "host data",
             "log_files": (full, full, full),
         };
+        # code that a restricting sandbox governs gets an error for each reference
+        hash<string, auto> governed = may + {
+            "subst": "ENV-SUBSTITUTION-ERROR",
+            "file_url": "ENV-SUBSTITUTION-ERROR",
+            "log_files": (empty, empty, empty),
+        };
         # code that may not read the environment sees an empty one
         hash<string, auto> may_not = may + {
             "subst": "x  y|x  y|x  y",
@@ -99,14 +105,18 @@ auto sub download(string url) {
         };
         hash<string, string> expected;
         map expected{"host_" + $1.key} = sprintf("%y", $1.value), may.pairIterator();
-        foreach hash<auto> k in (AmbientCallers::KindInfo.pairIterator()) {
+        foreach hash<auto> k in ((AmbientCallers::KindInfo + AmbientCallers::InterfaceKind).pairIterator()) {
             foreach string mode in (keys AmbientCallers::Modes) {
                 string key = replace(k.key, " ", "_") + "_" + mode;
-                foreach hash<auto> i in ((k.value.read ? may : may_not).pairIterator()) {
+                hash<string, auto> values = k.value.read ? may : may_not;
+                if (k.value.governed) {
+                    values = governed;
+                }
+                foreach hash<auto> i in (values.pairIterator()) {
                     expected{key + "_" + i.key} = sprintf("%y", i.value);
                 }
                 # the file URL "file:///data.txt" of an empty environment is not found
-                if (!k.value.read) {
+                if (!k.value.read && !k.value.governed) {
                     string ek = key + "_file_url";
                     assertNeq(expected{ek}, r{ek}, ek);
                     assertRegex("^\"[A-Z0-9-]+\"$", r{ek} ?? "", ek + ": an error");

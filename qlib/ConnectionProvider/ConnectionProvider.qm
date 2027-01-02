@@ -28,12 +28,12 @@
 
 %modern
 
-%requires(reexport) Util >= 3.13
+%requires(reexport) Util >= 3.19
 %requires Logger >= 1.12
 %requires(reexport) DataProvider >= 3.79
 %requires AsyncSocketIo
 %requires FtpClientIo >= 1.2
-%requires HttpClientIo >= 1.6
+%requires HttpClientIo >= 1.57
 %requires HttpServerUtil >= 1.16
 %requires HttpUtil
 %requires reflection
@@ -49,7 +49,7 @@ module ConnectionProvider {
     # (EMBEDDED_LOGIC); the classes and option types of the connection schemes (REFLECTION)
     domains = "NETWORK,FILESYSTEM,EXTERNAL_INFO,THREAD_INFO,EMBEDDED_LOGIC,REFLECTION,PROCESS_CONTROL,THREAD_CONTROL,"
         "THREAD_CLASS";
-    version = "3.41";
+    version = "3.43";
     desc    = "API for pluggable connection providers to Qore";
     author  = "David Nichols <david.nichols@qoretechnologies.com>";
     url     = "http://qore.org";
@@ -133,11 +133,17 @@ module ConnectionProvider {
     This module uses the \c "QORE_CONNECTION_PROVIDERS" environment variable to load connection provider
     modules.  Each connection provider module must provide two public functions with the following signatures:
     @code{.py}
+%requires ConnectionProvider
+
 # returns a ConnectionProvider::AbstractConnection object for the given identifier or throws an exception
-public ConnectionProvider::AbstractConnection sub get_mod_connection(string str) {}
+public ConnectionProvider::AbstractConnection sub get_mod_connection(string str) {
+    throw "CONNECTION-ERROR", sprintf("unknown connection %y", str);
+}
 # returns a hash keyed by connection identifiers with values as ConnectionProvider::AbstractConnection objects for all
 # connections known to the connection provider
-public *hash sub get_mod_connections() {}
+public *hash<auto> sub get_mod_connections() {
+    return;
+}
     @endcode
 
     @subsubsection connectionprovider_caller_scoped Connection Provider Modules and Restricted Callers
@@ -435,6 +441,43 @@ list<hash<DataProvider::SensitiveOptionFinding>> findings = ConnectionSchemeOpti
     See @subpage connectionproviderrelnotes "Release Notes" for the changes in each version.
 */
 /** @page connectionproviderrelnotes Release Notes
+
+    @section connectionprovider_3_43 ConnectionProvider 3.43
+    - the code that creates a connection can limit the size options of its clients with the new \c limits key of the
+      connection's configuration, whoever gives the options or holds the clients; see
+      @ref ConnectionProvider::AbstractConnection::getClientLimits() "AbstractConnection::getClientLimits()".  A
+      connection class that returns clients in its own way calls the new method
+      @ref ConnectionProvider::AbstractConnection::limitClient() "AbstractConnection::limitClient()" for them, which is
+      final, so a subclass can have no method of its own with this name
+      (<a href="https://github.com/qoretechnologies/qore/issues/10305">issue 10305</a>)
+
+    @section connectionprovider_3_42 ConnectionProvider 3.42
+    - added the \c redditrest connection scheme of the \c RedditDataProvider module
+      (<a href="https://github.com/qoretechnologies/qore/issues/5253">issue 5253</a>)
+    - a reference to an environment variable in a connection option (also in the \c swagger, \c openapi3, \c asyncapi
+      and \c gcp_sa_json_path options, which give the location of a file) or in the path of a file system connection
+      raises \c ENV-SUBSTITUTION-ERROR if a restricting sandbox governs the code that creates the connection;
+      environment variables are not replaced for such code (see @ref util_env_subst_callers "the rules")
+    - added @ref ConnectionProvider::AbstractConnection::allowEnvReferences()
+      "AbstractConnection::allowEnvReferences()", with which the host permits the replacement for the file locations in
+      the options of a connection that it made (see @ref util_env_subst_grants "the permission")
+    - the certificate, key and CA location options of HTTP-based connections and the path of a file system connection
+      keep references to environment variables: the methods that return options give the text, and the values are used
+      only when the files are read; code that is only restricted from external information gets
+      \c ENV-SUBSTITUTION-ERROR for such a reference then, where it was replaced with an empty string before
+    - such a reference is replaced only in the options and in the URL that a connection is created with: one that is
+      written into the members of the connection later raises \c CONNECTION-ERROR when the connection is used, as does
+      one in a connection that an earlier version of this module serialized: create such a connection again
+    - references to environment variables in the path of a \c conn:// location of a file system connection are replaced
+      before the path is checked, so a value cannot lead outside the directory of the connection: such a location
+      raises \c LOCATION-ERROR; the location in the redirect has the values
+    - a derived class that gives the options or the path to a client itself takes them with \c bindEnvReferences() and
+      \c getBoundPath(), which make this check
+    - a connection class whose clients get these options keeps the references only if its \c keepsEnvReferences() method
+      returns @ref True, as those of %Qore's own modules do, and a class derived from
+      @ref ConnectionProvider::HttpConnection "HttpConnection" inherits; such a class reads the values for its clients
+      with \c getOptionsWithEnvValues(): a class of another module that is derived from it and gives the options to a
+      client that does not replace references must be changed so, or return @ref False
 
     @section connectionprovider_3_41 ConnectionProvider 3.41
     - added @ref ConnectionProvider::AbstractConnection::requireSandboxAccess()
@@ -1546,6 +1589,10 @@ public hashdecl FileLocationRedirect {
         percent-encodes it, and an FTP connection refuses it;
         <a href="https://github.com/qoretechnologies/qore/issues/8931">issue 8931</a>)
 
+        The \c file location handler replaces references to environment variables in the location (see
+        @ref Util::substitute_env_vars() "substitute_env_vars()"), so the location of a connection with this scheme has
+        no reference any more
+
         @note This value may contain password information; never include it in error messages or log output; use
         @ref ConnectionProvider::AbstractConnection::getSafeUrl() "AbstractConnection::getSafeUrl()" instead
     */
@@ -1578,6 +1625,19 @@ public hashdecl FileLocationRedirect {
         @since ConnectionProvider 3.1
     */
     *list<string> fixed_opts;
+
+    #! Limits of the connection's creator for size options of the target scheme's handler, by option name
+    /** The \c conn:// location handler uses the lower of an option's value and the limit, also for an option that a
+        location gives, after it was compared with \c opts; an option without a value, or with the value 0, gives the
+        limit.  AbstractConnection::getFileLocationRedirect() sets them from
+        @ref ConnectionProvider::AbstractConnection::getClientLimits() "AbstractConnection::getClientLimits()"
+        (<a href="https://github.com/qoretechnologies/qore/issues/10305">issue 10305</a>)
+
+        @note versions of the \c FileLocationHandler module before 3.30 ignore these limits
+
+        @since ConnectionProvider 3.43
+    */
+    *hash<string, int> limits;
 
     #! Options of \c fixed_opts whose value the connection keeps secret
     /** A location option with one of these names that has a value is refused whatever its value, also the

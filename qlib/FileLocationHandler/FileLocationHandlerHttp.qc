@@ -1203,7 +1203,9 @@ class HttpIoSupport {
     */
     private static string readCredentialFile(string path, string what) {
         try {
-            return ReadOnlyFile::readTextFile(path);
+            return EnvReferenceProof::readLocation(path, string sub (string p) {
+                return ReadOnlyFile::readTextFile(p);
+            });
         } catch (hash<ExceptionInfo> ex) {
             *int err = ex.arg.typeCode() == NT_INT ? ex.arg : NOTHING;
             throw ex.err, sprintf("the client %s file of the location cannot be read%s", what,
@@ -1464,6 +1466,7 @@ class HttpIoSupport {
 
         @return the output of the poll operation
 
+        @throw HTTP-IO-ERROR the request ended without a response
         @throw SOCKET-TIMEOUT no I/O event occurred within \a timeout_ms
     */
     static auto runSync(Qore::AbstractPollOperation op, int timeout_ms) {

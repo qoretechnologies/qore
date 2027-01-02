@@ -1,5 +1,10 @@
 #!/usr/bin/env qore
 # -*- mode: qore; indent-tabs-mode: nil -*-
+
+# Serve an OpenAPI description and exercise the API with a local client.
+# Run   qore examples/openapi-server.qr
+# Needs the HTTP and REST modules below and a free port. Pass a port to keep serving.
+
 #! @file openapi-server.qr example REST server whose OpenAPI 3 schema is generated from the comments in its code
 
 /*  openapi-server.qr

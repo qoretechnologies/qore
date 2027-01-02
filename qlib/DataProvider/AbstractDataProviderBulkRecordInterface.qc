@@ -485,7 +485,7 @@ public class AbstractDataProviderBulkRecordInterface {
     /** @return a hash of lists (or constant values) according to the block size; returning @ref nothing or a hash
         where the first value is an empty list (or @ref nothing) indicates that there are no more records to return
 
-        @throw INVALID-ITERATOR the iterator is not pointing at a valid element
+        A block read advances the underlying record stream and needs no current record.
 
         @note
         - This call moves the internal record pointer forward, therefore multiple calls of this methods will

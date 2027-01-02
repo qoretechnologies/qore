@@ -56,7 +56,7 @@ public class HuggingFaceSpaceDataType inherits HashDataType {
                 "display_name": "Last modified",
                 "short_desc": "Last modification timestamp",
                 "desc": "Timestamp of the last modification",
-                "type": AbstractDataProviderTypeMap."*date",
+                "type": AbstractDataProviderTypeMap."*softdate",
             },
             "private": {
                 "display_name": "Private",
@@ -117,7 +117,7 @@ public class HuggingFaceSpaceDataType inherits HashDataType {
                 "display_name": "Created at",
                 "short_desc": "Creation timestamp",
                 "desc": "Timestamp when the Space was created",
-                "type": AbstractDataProviderTypeMap."*date",
+                "type": AbstractDataProviderTypeMap."*softdate",
             },
         };
     }

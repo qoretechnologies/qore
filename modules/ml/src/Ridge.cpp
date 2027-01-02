@@ -83,7 +83,10 @@ void QoreRidge::fit(const MatrixXd& X, const VectorXd& y, ExceptionSink* xsink,
         y_proc = y_proc.array() - y_mean;
     }
 
-    // Solve (X^T X + alpha * I) beta = X^T y via LDLT decomposition
+    // Solve (X^T X + alpha * I) beta = X^T y via LDLT decomposition, which copies the matrix
+    if (mlCheckMemory(mlMatrixBytes(X_proc.cols(), X_proc.cols(), 2), "Ridge fit", xsink)) {
+        return;
+    }
     MatrixXd XtX = X_proc.transpose() * X_proc;
     XtX.diagonal().array() += alpha;
     new_coefficients = XtX.ldlt().solve(X_proc.transpose() * y_proc);
@@ -409,6 +412,10 @@ void QoreRidge::fitSparse(const SparseMatrixXd& X, const VectorXd& y, ExceptionS
     }
 
     // Form normal equations with Ridge penalty
+    // with an intercept the equations are dense
+    if (mlCheckMemory(sparseNormalBytes(X, fit_intercept), "Ridge sparse fit", xsink)) {
+        return;
+    }
     SparseMatrixXd XtX = (X.transpose() * X).pruned();
     VectorXd Xty = X.transpose() * y;
 
@@ -432,6 +439,9 @@ void QoreRidge::fitSparse(const SparseMatrixXd& X, const VectorXd& y, ExceptionS
         }
         Eigen::SparseMatrix<double> XtX_colmajor = XtX;
         Eigen::SimplicialLDLT<Eigen::SparseMatrix<double>> solver;
+        if (sparseCheckFactor(XtX_colmajor, "Ridge sparse fit", xsink)) {
+            return;
+        }
         solver.compute(XtX_colmajor);
         if (solver.info() != Eigen::Success) {
             xsink->raiseException("ML-RIDGE-ERROR", "sparse LDLT decomposition failed");

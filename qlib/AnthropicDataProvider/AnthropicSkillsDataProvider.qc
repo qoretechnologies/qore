@@ -143,6 +143,64 @@ public class AnthropicSkillIdRequestDataType inherits HashDataType {
 
 public const AnthropicSkillIdRequestDataType = new AnthropicSkillIdRequestDataType();
 
+#! A newly published version of an existing skill
+public class AnthropicSkillVersionDataType inherits HashDataType {
+    constructor() {
+        addQoreFields({
+            "id": {
+                "display_name": "Version ID",
+                "short_desc": "Unique ID of this version",
+                "desc": "Unique ID of this version",
+                "type": AbstractDataProviderTypeMap."string",
+            },
+            "type": {
+                "display_name": "Object type",
+                "short_desc": "The skill_version object type",
+                "desc": "The skill_version object type",
+                "type": AbstractDataProviderTypeMap."string",
+            },
+            "skill_id": {
+                "display_name": "Skill ID",
+                "short_desc": "ID of the skill this version belongs to",
+                "desc": "ID of the skill this version belongs to",
+                "type": AbstractDataProviderTypeMap."string",
+            },
+            "created_at": {
+                "display_name": "Created at",
+                "short_desc": "When this version was created",
+                "desc": "When this version was created",
+                "type": AbstractDataProviderTypeMap."*string",
+            },
+            "name": {
+                "display_name": "Name",
+                "short_desc": "Skill name from SKILL.md",
+                "desc": "Skill name from SKILL.md",
+                "type": AbstractDataProviderTypeMap."*string",
+            },
+            "description": {
+                "display_name": "Description",
+                "short_desc": "Skill description from SKILL.md",
+                "desc": "Skill description from SKILL.md",
+                "type": AbstractDataProviderTypeMap."*string",
+            },
+            "directory": {
+                "display_name": "Directory",
+                "short_desc": "Top-level directory of the skill",
+                "desc": "Top-level directory of the skill",
+                "type": AbstractDataProviderTypeMap."*string",
+            },
+            "version": {
+                "display_name": "Version",
+                "short_desc": "Version of the skill",
+                "desc": "Version of the skill",
+                "type": AbstractDataProviderTypeMap."*string",
+            },
+        });
+    }
+}
+
+public const AnthropicSkillVersionDataType = new AnthropicSkillVersionDataType();
+
 #! Create/update skill request type
 public class AnthropicSkillRequestDataType inherits HashDataType {
     public {
@@ -343,7 +401,7 @@ public class AnthropicSkillGetDataProvider inherits AnthropicDataProviderCommon 
     private hash<DataProviderInfo> getStaticInfoImpl() { return ProviderInfo; }
 
     private auto doRequestImpl(auto req, *hash<auto> request_options) {
-        return doRestCommand("GET", "skills/" + req.skill_id, NOTHING, SkillsBetaHeader).body;
+        return doRestCommand("GET", "skills/" + resourceId(req.skill_id), NOTHING, SkillsBetaHeader).body;
     }
 }
 
@@ -359,7 +417,7 @@ public class AnthropicSkillUpdateDataProvider inherits AnthropicDataProviderComm
         const ProviderSummaryInfo = cast<hash<DataProviderSummaryInfo>>(ProviderInfo{
             AbstractDataProvider::DataProviderSummaryInfoKeys});
         const RequestType = AnthropicUpdateSkillRequestDataType;
-        const ResponseType = AnthropicSkillResponseDataType;
+        const ResponseType = AnthropicSkillVersionDataType;
     }
 
     constructor(RestClientIo::RestClientIo rest) : AnthropicDataProviderCommon(rest) {}
@@ -372,9 +430,9 @@ public class AnthropicSkillUpdateDataProvider inherits AnthropicDataProviderComm
     /** @throw PART-ERROR the skill name contains a NUL, CR or LF character
     */
     private auto doRequestImpl(auto req, *hash<auto> request_options) {
-        string skill_id = remove req.skill_id;
+        string skill_id = resourceId(remove req.skill_id);
         string skill_md = generateSkillMd(req);
-        return doMultipartSkillUpload("PUT", "skills/" + skill_id, skill_md, req.display_title, req.name).body;
+        return doMultipartSkillUpload("POST", "skills/" + skill_id + "/versions", skill_md, NOTHING, req.name).body;
     }
 }
 
@@ -424,7 +482,7 @@ public class AnthropicSkillDeleteDataProvider inherits AnthropicDataProviderComm
     private hash<DataProviderInfo> getStaticInfoImpl() { return ProviderInfo; }
 
     private auto doRequestImpl(auto req, *hash<auto> request_options) {
-        return doRestCommand("DELETE", "skills/" + req.skill_id, NOTHING, SkillsBetaHeader).body;
+        return doRestCommand("DELETE", "skills/" + resourceId(req.skill_id), NOTHING, SkillsBetaHeader).body;
     }
 }
 }

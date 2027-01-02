@@ -26,11 +26,11 @@
 # need mime definitions
 %requires Mime >= 1.0
 %requires Util >= 3.1
-%requires(reexport) HttpServerUtil >= 1.37
+%requires(reexport) HttpServerUtil >= 1.38
 %requires FileLocationHandler
 %requires Logger >= 1.12
 %requires AsyncSocketIo >= 3.11
-%requires HttpServerAsyncIo >= 1.28
+%requires HttpServerAsyncIo >= 1.29
 
 %try-module sysconf
 %define NO_SYSCONF
@@ -44,7 +44,7 @@
 %enable-debug
 
 module HttpServer {
-    version = "1.47";
+    version = "1.48";
     desc = "HttpServer module for a multi-threaded HTTP server";
     author = "David Nichols <david@qore.org>";
     url = "http://qore.org";
@@ -591,7 +591,7 @@ const MyHttpPort = 19001;
 MyHandler myHandler();
 
 # create the http server object
-HttpServer hs(\log(), \log());
+HttpServer hs();
 
 # add our handler to the server
 hs.setHandler("my-handler", "/", MimeTypeHtml, myHandler);
@@ -609,6 +609,23 @@ log("started listener on %s", lh.desc);
     See @subpage http_relnotes "HttpServer Module Release Notes" for the changes in each version.
 */
 /** @page http_relnotes HttpServer Module Release Notes
+
+    @section http1_48 HttpServer 1.48
+    - added @ref HttpServer::HttpServerOptionInfo::max_connections "HttpServerOptionInfo::max_connections" and
+      @ref HttpServer::HttpListenerOptionInfo::max_connections "HttpListenerOptionInfo::max_connections" to bound the
+      number of open connections of a listener across HTTP/1.x, HTTP/2, WebSocket, SSE, and HTTP/3 (QUIC)
+      (<a href="https://github.com/qoretechnologies/qore/issues/10346">issue 10346</a>)
+    - @ref HttpServer::HttpServer::getListenerInfo() "getListenerInfo()",
+      @ref HttpServer::HttpServer::getListenerInfoName() "getListenerInfoName()",
+      @ref HttpServer::HttpServer::getListeners() "getListeners()", and
+      @ref HttpServer::HttpListener::getInfo() "HttpListener::getInfo()" now include \c active_connections and
+      \c max_connections (reporting the effective QUIC session limit for QUIC listeners)
+      (<a href="https://github.com/qoretechnologies/qore/issues/10346">issue 10346</a>)
+    - a request for whose path the regular expression of a handler gives no result (a \c REGEX-ERROR exception) is
+      served by another handler that matches it, also a less specific one, or by the default handler instead of ending
+      with an error, so each handler must check the access to what it serves; the new method
+      @ref HttpServer::HttpServer::handlerPathFailed() "handlerPathFailed()" is called once for each such handler and
+      logs its name
 
     @section http1_47 HttpServer 1.47
     - added @ref HttpServer::HttpServer::setLogCallback() "HttpServer::setLogCallback()": the messages of the server's
@@ -1773,6 +1790,31 @@ public hashdecl HttpServerOptionInfo {
     */
     *int max_connection_handler_threads;
 
+    #! Server-wide default maximum number of open connections per listener across all protocols
+    /** Applies to listeners whose @ref HttpListenerOptionInfo::max_connections is not set (@ref nothing).
+
+        - \c 0 (or not set, the default): no limit for HTTP/1.x and HTTP/2 connections, while HTTP/3 (QUIC) keeps its
+          own maximum of 10,000 concurrent sessions independent of TCP connections
+        - \c > \c 0: one combined limit governing all protocols served by each listener (HTTP/1.x, HTTP/2, WebSocket,
+          SSE, and a paired HTTP/3 QUIC listener created with \c enable_h3), raising or lowering the HTTP/3 session
+          limit accordingly
+        - \c < \c 0: raises \c HTTP-SERVER-INIT-ERROR when the server is created
+
+        When the limit is reached:
+        - TCP connections (plain HTTP/1.x, TLS, HTTP/2, WebSocket) are closed immediately with no HTTP 503 response
+        - HTTP/3 (QUIC) connections are closed with \c CONNECTION_REFUSED when their handshake is complete, from which
+          on they count for the limit
+
+        At most one warning is logged per listener per 60-second interval, reporting the count of refusals suppressed
+        since the previous warning.  Individual listeners can override this default via
+        @ref HttpListenerOptionInfo::max_connections (including setting \c 0 to disable a server-wide cap).
+
+        @throw HTTP-SERVER-INIT-ERROR the value is negative
+
+        @since HttpServer 1.48
+    */
+    *int max_connections;
+
     #! Maximum number of requests that wait for a handler thread if \c max_handler_threads is set
     /** Not set (the default): 16 for each handler thread, at least 1024; 0: no limit.  Without a maximum number of
         handler threads no request waits, and this option has no effect.
@@ -2354,10 +2396,11 @@ public class HttpServer inherits HttpServer::AbstractLogger {
 
         #! Gate protecting listener map and listener lifecycle operations
         /** @anchor httpserver_lock_pin
-            Every method of \c HttpServer, \c HttpListener, \c DynamicHttpHandlerList, \c ResponseAfterSendNotifier,
-            \c SseEventSourceRun, \c DedicatedConnectionHolder, and \c ExternalConnectionKeeper that takes a member
-            lock (\c lm, \c fast_routes_lock, \c response_filter_lock, \c stop_m, \c m, \c dhl) or waits/broadcasts
-            on a member \c Condition
+            Every method of \c HttpServer, \c HttpListener, \c HttpHandlerList, \c DynamicHttpHandlerList,
+            \c ResponseAfterSendNotifier, \c SseEventSourceRun, \c DedicatedConnectionHolder, and
+            \c ExternalConnectionKeeper that takes a member lock (\c lm, \c fast_routes_lock,
+            \c response_filter_lock, \c stop_m, \c m, \c dhl,
+            \c path_failure_lock) or waits/broadcasts on a member \c Condition
             (\c stop_cond, \c cond) or \c WaitGroup (\c c, \c cThreads, \c dThreads) pins the synchronization object
             in a local variable first and releases through a scope guard (\c AutoGate, \c AutoLock, \c AutoReadLock,
             \c AutoWriteLock) or through the local pin:
@@ -2442,8 +2485,14 @@ public class HttpServer inherits HttpServer::AbstractLogger {
     }
 
     private:internal {
+        #! Server-wide default maximum number of open connections per listener (0 = unlimited for TCP, 10000 for QUIC)
+        int max_connections = 0;
+
         #! starts the thread of stopNoWait() for code that runs in a sandbox
         static Priv::StopThreads server_stops(\HttpServer::serverStopThread());
+
+        #! Shared connection counters handed from addListenerIntern() to paired addQuicListenerIntern() calls, keyed by tid
+        hash<string, HttpConnectionLimit> pending_paired_conn_limit;
 
         #! The global async I/O controller, kept for the stop
         /** A server that is released only when the program ends, after the variables of the modules (when a module that
@@ -2777,6 +2826,9 @@ if (!server.acceptsHttpMethod("PROPFIND")) {
     *HandlerInfo findGlobalHandler(hash<auto> hdr, *reference<string> root_path) {
         int score = 0;
         *HandlerInfo hi = handlers.findHandler(hdr, \score, False, \root_path);
+        if (handlers.path_failures) {
+            reportPathFailures(handlers);
+        }
         # the full path searches the dynamic handlers too, unless a permanent handler matched the path, and a dynamic
         # handler takes the request from a permanent one that matched less or from the default handler: a request that
         # one could serve is left to the full path (qore#9063)
@@ -2787,6 +2839,21 @@ if (!server.acceptsHttpMethod("PROPFIND")) {
             hi = defaultHandler;
         }
         return hi;
+    }
+
+    #! Calls handlerPathFailed() for each handler of the list that is not reported yet
+    /** @param list the handlers of the server or of a listener; its lock must not be held
+    */
+    reportPathFailures(HttpHandlerList list) {
+        foreach HandlerInfo hi in (list.takePathFailures()) {
+            try {
+                handlerPathFailed(hi.name, hi.obj);
+            } catch (hash<ExceptionInfo> ex) {
+                # the error is not that of the request
+                logErrorIntern("handler %y: the report about its path failed: %s: %s", hi.name, get_ex_pos(ex),
+                    log_get_masked_exception_summary(ex));
+            }
+        }
     }
 
     #! Returns the calls of the server that its listeners use internally (qore#7011)
@@ -2942,11 +3009,17 @@ if (!server.acceptsHttpMethod("PROPFIND")) {
             return;
         }
         hi = handlers.findHandler(hdr, \score, False, \root_path);
+        if (handlers.path_failures) {
+            reportPathFailures(handlers);
+        }
         # the dynamic handlers are searched only if there are any: a server without them does not take their lock and
         # pass the references of the call for each request (qore#5759); a dynamic handler that is set while this
         # request runs serves the requests that read it as set
         if (score < 3 && dhandlers.handlers) {
             *HandlerInfo dhi = dhandlers.findHandler(hdr, \score, \dhh, \root_path);
+            if (dhandlers.path_failures) {
+                reportPathFailures(dhandlers);
+            }
             if (dhi) {
                 hi = dhi;
             }
@@ -3732,6 +3805,7 @@ server.setCompressionLevels({"br": 4, "zstd": 3});
             "request_body_min_rate_window": opts.request_body_min_rate_window,
             "request_body_timeout": opts.request_body_timeout,
             "max_connection_handler_threads": opts.max_connection_handler_threads,
+            "max_connections": opts.max_connections,
             # the listener's handlers and its setting for the handlers of the server: given before the listener
             # receives a request (qore#7690)
             "handler_info": opts.handler_info,
@@ -3750,6 +3824,18 @@ server.setCompressionLevels({"br": 4, "zstd": 3});
         http_listener.setServerCalls(HttpServer::getListenerServerCalls());
         # its requests share the QUIC socket of its sessions: their handlers get a socket of their own (qore#6953)
         http_listener.setQuicListener();
+        # Paired QUIC listeners with max_connections > 0 share the TCP listener's connection counter;
+        # when max_connections == 0 (or standalone QUIC), QUIC gets its own independent counter (10,000 cap)
+        *HttpConnectionLimit conn_limit;
+        {
+            Gate lm_pin = lm;
+            AutoGate ag(lm_pin);
+            conn_limit = remove pending_paired_conn_limit{string(gettid())};
+        }
+        if (!conn_limit) {
+            conn_limit = HttpConnectionLimit::create(opts.max_connections ?? max_connections);
+        }
+        http_listener.setConnectionLimit(conn_limit);
         # Increment listener counter; decremented by HttpListener::listenerStopped()
         # when the listener is stopped/deleted (on_error handles setup failures)
         # pinned for the scope: see @ref httpserver_lock_pin
@@ -3788,6 +3874,13 @@ server.setCompressionLevels({"br": 4, "zstd": 3});
         # Register with the async I/O controller
         if (!asyncIo) {
             throw "HTTP3-ERROR", "async I/O controller not initialized";
+        }
+        *hash<auto> loan_calls = HttpServer::dispatchLoanCallsFor(self);
+        if (loan_calls.register_conn_limit) {
+            loan_calls.register_conn_limit(udp_sock, conn_limit);
+        }
+        on_error if (loan_calls.unregister_conn_limit) {
+            loan_calls.unregister_conn_limit(udp_sock);
         }
         asyncIo.addQuicListener(udp_sock, asyncTarget, opts.cert, opts.key, http_listener,
             opts.ssl_verify_flags, opts.ssl_accept_all_certs, opts.get_remote_certs,
@@ -3876,6 +3969,10 @@ server.setCompressionLevels({"br": 4, "zstd": 3});
         - \c proto: the protocol used; either \c "http" or \c "https" for secure listeners
         - \c id: the listener ID
         - \c bind: the bind specification used
+        - \c active_connections: the live count of open connections on the listener (shared across TCP and a paired
+          QUIC listener when \c max_connections > 0; counted independently when \c 0)
+        - \c max_connections: the maximum number of open connections allowed on the listener (\c 0 for unlimited on TCP
+          listeners, or the effective QUIC session limit such as \c 10000 when unset on QUIC listeners)
 
         @throw INVALID-LISTENER-ERROR invalid listener ID
      */
@@ -3911,6 +4008,10 @@ server.setCompressionLevels({"br": 4, "zstd": 3});
         - \c proto: the protocol used; either \c "http" or \c "https" for secure listeners
         - \c id: the listener ID
         - \c bind: the bind specification used
+        - \c active_connections: the live count of open connections on the listener (shared across TCP and a paired
+          QUIC listener when \c max_connections > 0; counted independently when \c 0)
+        - \c max_connections: the maximum number of open connections allowed on the listener (\c 0 for unlimited on TCP
+          listeners, or the effective QUIC session limit such as \c 10000 when unset on QUIC listeners)
 
         @throw INVALID-LISTENER-ERROR invalid listener name or bind ID
      */
@@ -6639,7 +6740,12 @@ server.setCompressionLevels({"br": 4, "zstd": 3});
     }
 
     #! sets a request handler according to the arguments given
-    /** @throw REGEX-COMPILATION-ERROR the handler path is a regular expression that is not valid; it is compiled
+    /** Each handler checks the access to what it serves: it must not rely on the path of another handler to keep
+        requests away from it, as a request goes to the other handlers if the regular expression of a path gives no
+        result for it (see handlerPathFailed()).  For a path that protects something, use a literal path or an
+        expression without nested repetition.
+
+        @throw REGEX-COMPILATION-ERROR the handler path is a regular expression that is not valid; it is compiled
         here, not when a request is matched
         @throw SETHANDLER-ERROR a handler with this name already exists
     */
@@ -6649,7 +6755,12 @@ server.setCompressionLevels({"br": 4, "zstd": 3});
     }
 
     #! sets a request handler according to the arguments given
-    /** @throw REGEX-COMPILATION-ERROR the handler path is a regular expression that is not valid; it is compiled
+    /** Each handler checks the access to what it serves: it must not rely on the path of another handler to keep
+        requests away from it, as a request goes to the other handlers if the regular expression of a path gives no
+        result for it (see handlerPathFailed()).  For a path that protects something, use a literal path or an
+        expression without nested repetition.
+
+        @throw REGEX-COMPILATION-ERROR the handler path is a regular expression that is not valid; it is compiled
         here, not when a request is matched
         @throw SETHANDLER-ERROR a handler with this name already exists
     */
@@ -6665,7 +6776,12 @@ server.setCompressionLevels({"br": 4, "zstd": 3});
     }
 
     #! sets a dynamic request handler according to the arguments given
-    /** @throw REGEX-COMPILATION-ERROR the handler path is a regular expression that is not valid; it is compiled
+    /** Each handler checks the access to what it serves: it must not rely on the path of another handler to keep
+        requests away from it, as a request goes to the other handlers if the regular expression of a path gives no
+        result for it (see handlerPathFailed()).  For a path that protects something, use a literal path or an
+        expression without nested repetition.
+
+        @throw REGEX-COMPILATION-ERROR the handler path is a regular expression that is not valid; it is compiled
         here, not when a request is matched
         @throw SETHANDLER-ERROR a handler with this name already exists
     */
@@ -6675,7 +6791,12 @@ server.setCompressionLevels({"br": 4, "zstd": 3});
     }
 
     #! sets a dynamic request handler according to the arguments given
-    /** @throw REGEX-COMPILATION-ERROR the handler path is a regular expression that is not valid; it is compiled
+    /** Each handler checks the access to what it serves: it must not rely on the path of another handler to keep
+        requests away from it, as a request goes to the other handlers if the regular expression of a path gives no
+        result for it (see handlerPathFailed()).  For a path that protects something, use a literal path or an
+        expression without nested repetition.
+
+        @throw REGEX-COMPILATION-ERROR the handler path is a regular expression that is not valid; it is compiled
         here, not when a request is matched
         @throw SETHANDLER-ERROR a handler with this name already exists
     */
@@ -7113,6 +7234,28 @@ http.setListenerLogOptionsID(0, HttpServer::LLO_RECV_HEADERS | HttpServer::LLO_S
         } catch () {
             # a logging failure is not the server's (see above)
         }
+    }
+
+    #! Called when the regular expression of a handler's path gave no result for the path of a request
+    /** The regular expression engine ends a match that exceeds a limit of the engine or of the expression with a
+        \c REGEX-ERROR exception.  The handler does not get such a request: the search goes on with the other handlers
+        and the default handler.  So a handler must not rely on the path expression of another handler to keep requests
+        away from it: each handler checks the access to what it serves.  For a path that protects something, use a
+        literal path or an expression without nested repetition.
+
+        The method is called once for each handler that is set, for the first such request, in the thread that searches
+        for the handler.  This can be a thread that serves other connections as well, so the method must not wait.  It
+        logs an error with the name of the handler; a subclass can reimplement it to tell the owner of the handler.
+        An exception is logged and does not end the request.
+
+        @param name the name of the handler
+        @param handler the handler
+
+        @since %HttpServer 1.48
+    */
+    handlerPathFailed(string name, HttpServer::AbstractHttpRequestHandler handler) {
+        logErrorIntern("handler %y: the regular expression of its path gave no result for a request: the handler does "
+            "not get requests for which this happens; this is logged once", name);
     }
 
     #! called to log error information to the registered error log code
@@ -8558,6 +8701,11 @@ printf("/ready answered %d requests; %d took the normal path because a cell was 
         if ((opts.max_header_size ?? 0) < 0) {
             throw "HTTP-SERVER-INIT-ERROR", sprintf("max_header_size (%d) must not be negative", opts.max_header_size);
         }
+        if (exists opts.max_connections && opts.max_connections < 0) {
+            throw "HTTP-SERVER-INIT-ERROR", sprintf("option \"max_connections\" must not be negative; got %d",
+                opts.max_connections);
+        }
+        max_connections = opts.max_connections ?? 0;
         max_decoded_body_size = opts.max_decoded_body_size ?? 0;
         enable_h3 = opts.enable_h3 ?? True;
         alt_svc_max_age = opts.alt_svc_max_age ?? 3600;
@@ -9001,6 +9149,9 @@ printf("/ready answered %d requests; %d took the normal path because a cell was 
             # the requests read from the sockets accepted from the listener give their fields as the server's option
             # says (qore#6851)
             l.setHttpFieldsAtTopLevel(http_fields_at_top_level);
+            int eff_max_connections = info.max_connections ?? max_connections;
+            HttpConnectionLimit conn_limit = HttpConnectionLimit::create(eff_max_connections);
+            l.setConnectionLimit(conn_limit);
             l.setServerStopWaitGroup(c_pin);
             l.setStopCodeThreads(stop_code_threads);
 
@@ -9080,6 +9231,8 @@ printf("/ready answered %d requests; %d took the normal path because a cell was 
                         "request_body_timeout": info.request_body_timeout,
                         # and the same limit of the handler threads of a connection
                         "max_connection_handler_threads": info.max_connection_handler_threads,
+                        # and the same connection limit option
+                        "max_connections": info.max_connections,
                         # and the same client certificate options (qore#7261)
                         "get_remote_certs": info.get_remote_certs,
                         "ssl_verify_flags": info.ssl_verify_flags,
@@ -9101,7 +9254,17 @@ printf("/ready answered %d requests; %d took the normal path because a cell was 
                         quic_opts.additional_info = info.additional_info;
                     }
                     # the public method, which a subclass can override; the caller's network domain was checked
-                    hash<auto> quic_info = addQuicListener(quic_opts, linfo.port);
+                    string tid_key = string(gettid());
+                    if (eff_max_connections > 0) {
+                        pending_paired_conn_limit{tid_key} = conn_limit;
+                    }
+                    hash<auto> quic_info;
+                    {
+                        on_exit if (eff_max_connections > 0) {
+                            remove pending_paired_conn_limit{tid_key};
+                        }
+                        quic_info = addQuicListener(quic_opts, linfo.port);
+                    }
                     quic_port_map{id} = quic_info.port;
                     quic_alt_svc_max_age{id} = quic_info.alt_svc_max_age;
                     quic_listener_map{id} = quic_info.id;
@@ -9221,6 +9384,13 @@ printf("/ready answered %d requests; %d took the normal path because a cell was 
             # Done AFTER QUIC + Alt-Svc setup so the first TCP response already
             # carries the Alt-Svc header (see comment above).
             try {
+                *hash<auto> loan_calls = HttpServer::dispatchLoanCallsFor(self);
+                if (loan_calls.register_conn_limit) {
+                    loan_calls.register_conn_limit(l, conn_limit);
+                }
+                on_error if (loan_calls.unregister_conn_limit) {
+                    loan_calls.unregister_conn_limit(l);
+                }
                 asyncIo.addListener(l, asyncTarget, l.isSsl(), l.getSslCertificateObject(),
                     l.getSslPrivateKeyObject(), l.getHttpVersion(), l.getSslVerifyFlags(),
                     l.getSslAcceptAllCerts(), l.getGetRemoteCerts(), l.getMaxRequestBodySize(), l);
@@ -13573,6 +13743,10 @@ printf("/ready answered %d requests; %d took the normal path because a cell was 
             throw "HTTPSERVER-ADDLISTENER-ERROR", sprintf("listener option \"max_connection_handler_threads\" must "
                 "not be negative; got %d", info.max_connection_handler_threads);
         }
+        if (exists info.max_connections && info.max_connections < 0) {
+            throw "HTTPSERVER-ADDLISTENER-ERROR", sprintf("listener option \"max_connections\" must not be negative; "
+                "got %d", info.max_connections);
+        }
     }
 
     #! Applies the listener's bound, minimum send rate and warning log to an HTTP/2 or HTTP/3 SSE stream that its
@@ -14032,6 +14206,9 @@ public class HttpListener inherits Qore::Socket, HttpServer::HttpListenerInterfa
             the server's own header information of the request
         */
         bool quic;
+
+        #! Shared connection counter for this listener (and its paired QUIC listener, if any)
+        *HttpConnectionLimit conn_limit;
     }
 
     public {
@@ -14466,7 +14643,11 @@ public class HttpListener inherits Qore::Socket, HttpServer::HttpListenerInterfa
     }
 
     *HandlerInfo findHandler(hash<auto> hdr, reference<int> score, bool finalv = False, *reference<string> root_path) {
-        return handlers.findHandler(hdr, \score, finalv, \root_path);
+        *HandlerInfo hi = handlers.findHandler(hdr, \score, finalv, \root_path);
+        if (handlers.path_failures) {
+            serv.reportPathFailures(handlers);
+        }
+        return hi;
     }
 
     bool hasHandlers() {
@@ -15160,6 +15341,13 @@ public class HttpListener inherits Qore::Socket, HttpServer::HttpListenerInterfa
         return opts.key;
     }
 
+    #! Returns information about this listener
+    /** @return a hash with listener details including \c name, socket info keys, \c proto, \c id, \c bind,
+        \c get_remote_certs, \c ssl_verify_flags, \c ssl_accept_all_certs, \c active_connections (shared across TCP
+        and a paired QUIC listener when \c max_connections > 0; counted independently when \c 0), and
+        \c max_connections (\c 0 for unlimited on TCP listeners, or the effective QUIC session limit such as \c 10000
+        when unset on QUIC listeners)
+    */
     hash<auto> getInfo() {
         return {
             "name": name,
@@ -15170,8 +15358,21 @@ public class HttpListener inherits Qore::Socket, HttpServer::HttpListenerInterfa
             "get_remote_certs": get_remote_certs,
             "ssl_verify_flags": getSslVerifyModeList(),
             "ssl_accept_all_certs": ssl_accept_all_certs,
+            "active_connections": conn_limit ? conn_limit.getActiveCount() : 0,
+            "max_connections": conn_limit
+                ? (quic ? conn_limit.getEffectiveQuicMaxConnections() : conn_limit.getMaxConnections())
+                : (opts.max_connections ?? 0),
          };
     }
+
+    #! @cond nodoc
+    # only called by the server that creates the listener: attaches the shared connection counter once
+    final setConnectionLimit(HttpConnectionLimit lim) {
+        if (!conn_limit) {
+            conn_limit = lim;
+        }
+    }
+    #! @endcond
 
     private setupSslIntern() {
         if (!opts.key) {
@@ -23219,6 +23420,9 @@ class HandlerInfo {
         #! True if the handler decides for each request whether it reads the body itself, decided when the handler is
         #! set from its class (see DeferredRequestBody::handlerDecides())
         bool decides_body;
+        #! True if it was reported that the regular expression engine gave up on the path of a request (see
+        #! HttpHandlerList::takePathFailures())
+        bool path_failure_reported;
     }
 
     #! Creates the object from the parameters
@@ -23251,6 +23455,8 @@ class HandlerInfo {
     }
 
     #! called when matching a request; returns a code giving the match level; 0 = no match, 1 = only the Content-Type matches, 2 = special header matches, 3 = URL matches
+    /** @throw REGEX-ERROR the regular expression engine gave up on the path: it is not known if the path matches
+    */
     int matchRequest(hash<auto> hdr, int score) {
         if (path_re && hdr.path && path_re.match(hdr.path)) {
             return 3;
@@ -23288,6 +23494,36 @@ class HttpHandlerList {
     public {
         hash<string, HandlerInfo> handlers;
         TreeMap treeMap();
+        #! True if a search found a handler whose path failed and that was not reported
+        bool path_failures;
+    }
+
+    private {
+        #! for the report of the handlers whose path failed; no other lock is taken and no code is called with it
+        Mutex path_failure_lock();
+        #! the handlers to report
+        *list<HandlerInfo> path_failure_list;
+    }
+
+    #! Notes a handler whose path failed, once for each handler
+    private notePathFailure(HandlerInfo hi) {
+        # pinned for the scope: see @ref httpserver_lock_pin
+        Mutex lock_pin = path_failure_lock;
+        AutoLock al(lock_pin);
+        if (!hi.path_failure_reported) {
+            hi.path_failure_reported = True;
+            push path_failure_list, hi;
+            path_failures = True;
+        }
+    }
+
+    #! Returns the handlers whose path failed, each of them in one call only; call it without the lock of the list
+    list<HandlerInfo> takePathFailures() {
+        # pinned for the scope: see @ref httpserver_lock_pin
+        Mutex lock_pin = path_failure_lock;
+        AutoLock al(lock_pin);
+        path_failures = False;
+        return remove path_failure_list ?? ();
     }
 
     /*
@@ -23414,18 +23650,43 @@ class HttpHandlerList {
 
         # the values of the hash, in its order: a list is cheaper to make than the iterator object of the hash, and
         # this runs for each request whose path is no key of the tree map (qore#5759)
-        foreach HandlerInfo hi in (handlers.values()) {
-            int scr = hi.matchRequest(hdr, score);
-            #printf("findHandler() path: %s ct: %y %y score: %d (regex: %y)\n", hdr.path, hdr."content-type", hi.name,
-            #    scr, hi.isregex);
-            if (scr > score) {
-                rv = hi;
-                score = scr;
-                if (scr == 3)
-                    break;
+        list<HandlerInfo> todo = handlers.values();
+        int searched = 0;
+        # read for each handler, which costs more through the reference
+        int best = score;
+        while (True) {
+            # one block for the whole search, as it costs more than the work for a handler
+            try {
+                foreach HandlerInfo hi in (todo) {
+                    ++searched;
+                    int scr = hi.matchRequest(hdr, best);
+                    #printf("findHandler() path: %s ct: %y %y score: %d (regex: %y)\n", hdr.path, hdr."content-type",
+                    #    hi.name, scr, hi.isregex);
+                    if (scr > best) {
+                        rv = hi;
+                        best = scr;
+                        if (scr == 3) {
+                            break;
+                        }
+                    }
+                }
+                score = best;
+                return rv;
+            } catch (hash<ExceptionInfo> ex) {
+                # every other error, such as the end of a canceled thread or a limit of the caller, ends the request
+                if (ex.err != "REGEX-ERROR") {
+                    rethrow;
+                }
             }
+            # it is not known if the path of the last handler matches: it does not get the request, also not for its
+            # headers, and the search goes on after it
+            HandlerInfo failed = todo[searched - 1];
+            if (!failed.path_failure_reported) {
+                notePathFailure(failed);
+            }
+            splice todo, 0, searched;
+            searched = 0;
         }
-        return rv;
     }
 
     bool empty() {

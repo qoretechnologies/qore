@@ -23,6 +23,7 @@
 */
 
 %requires qore >= 2.0
+%requires Util >= 3.19
 %modern
 
 %requires(reexport) Mime >= 1.3
@@ -32,7 +33,7 @@
 %requires GcpAuth >= 1.7
 
 module GoogleCloudStorageRestClient {
-    version = "1.6";
+    version = "1.7";
     desc = "user module for calling Google Cloud Storage REST services";
     author = "Qore Technologies <info@qoretechnologies.com>";
     url = "https://qore.org";
@@ -126,6 +127,11 @@ printf("%d object(s)\n", resp.body.items.size());
     \c restclient_options; neither has an opt-out (see @ref gcpauthintro "GcpAuth").
 
     @section GoogleCloudStorageRestClientRelnotes Release Notes
+
+    @subsection GoogleCloudStorageRestClientv1_7 GoogleCloudStorageRestClient v1.7
+    - a reference to an environment variable in the \c gcp_sa_json_path option of a connection is replaced for code
+      that a restricting sandbox governs only if the host permitted it for the connection
+      (see @ref util_env_subst_grants "the permission")
 
     @subsection GoogleCloudStorageRestClientv1_6 GoogleCloudStorageRestClient v1.6
     - @ref GoogleCloudStorageRestConnection now implements
@@ -493,9 +499,13 @@ public class GoogleCloudStorageRestConnection inherits RestClient::RestConnectio
         # read from the provider rather than listed here, so an option added there keeps working
         hash<auto> supported = Class::forName("GoogleCloudStorageDataProvider::GoogleCloudStorageDataProviderBase")
             .getConstant("ConstructorOptions").getValue();
-        return create_object("GoogleCloudStorageDataProvider",
-            (constructor_options ?? {}) + src.getConnectionOptions(){keys supported}
-                + {"restclient": getAsync(False)});
+        *hash<auto> own = src.getConnectionOptions(){keys supported};
+        # for the location of the connection only, not for one that the caller gives
+        *EnvReferenceGrant env_grant = has_env_permission && own.gcp_sa_json_path.val()
+            ? grantEnvReferences()
+            : NOTHING;
+        return create_object("GoogleCloudStorageDataProvider", (constructor_options ?? {}) + own
+            + {"restclient": getAsync(False)});
     }
 
     #! Returns a GCP access token for this connection's credential and access level
@@ -514,17 +524,22 @@ public class GoogleCloudStorageRestConnection inherits RestClient::RestConnectio
         }
         # the credential file is read from the connection's options: for restricted code that was lent the
         # connection, from its creator's (qore#7327)
-        AbstractConnection src = getLentTargetSource();
-        if (src.opts.gcp_access_token.val()) {
-            return src.opts.gcp_access_token;
+        *hash<auto> given = bindEnvReferences(getLentTargetSource().opts);
+        if (given.gcp_access_token.val()) {
+            return given.gcp_access_token;
         }
         # the token exchange takes the trust options and a setting that turns verification on, which a pinned
-        # connection always has (qore#8723); getClientCreationOptions() carries resolved ssl_trust_store for
-        # ssl_ca_cert_data and FileLocationHandler ssl_ca_file locations as well as plain ssl_ca_file paths; like the
-        # credential file and the proxy, they are taken from the object that is used for the calling code
-        return GcpAuth::getAccessToken(src.opts.gcp_sa_json_path, gcsScopes(src.opts.gcp_storage_access),
-            src.opts{("proxy",)}, RestClient::rest_credential_tls_options(
-                cast<RestClient::AbstractRestConnection>(src).getClientCreationOptions()));
+        # connection always has (qore#8723), with the CA certificates of ssl_ca_cert_data and of a location as a trust
+        # store; like the credential file and the proxy, they are those of the object that is used for the calling code
+        *hash<auto> token_tls = RestClient::rest_credential_tls_options(getCaTrustClientOptions(given, True));
+        hash<auto> proxy = given{("proxy",)};
+        list<string> scopes = gcsScopes(given.gcp_storage_access);
+        *EnvReferenceGrant env_grant = has_env_permission ? grantEnvReferences() : NOTHING;
+        return env_grant && given.gcp_sa_json_path.val()
+            ? EnvReferenceProof::readGranted(given.gcp_sa_json_path, string sub (string location) {
+                return GcpAuth::getAccessToken(location, scopes, proxy, token_tls);
+            })
+            : GcpAuth::getAccessToken(given.gcp_sa_json_path, scopes, proxy, token_tls);
     }
 
     #! Verifies the connection with an authenticated Google Cloud Storage metadata request
@@ -590,8 +605,12 @@ public class GoogleCloudStorageRestConnection inherits RestClient::RestConnectio
         load_module("GoogleCloudStorageDataProvider");
         hash<auto> supported = Class::forName("GoogleCloudStorageDataProvider::GoogleCloudStorageDataProviderBase")
             .getConstant("ConstructorOptions").getValue();
+        *hash<auto> own = src.getConnectionOptions(){keys supported};
+        *EnvReferenceGrant env_grant = has_env_permission && own.gcp_sa_json_path.val()
+            ? grantEnvReferences()
+            : NOTHING;
         return create_object("GoogleCloudStorageDataProvider::GoogleCloudStorageFileLocationHandler",
-            src.getConnectionOptions(){keys supported} + {"restclient": getAsync(False)});
+            own + {"restclient": getAsync(False)});
     }
 
     private GoogleCloudStorageRestClient getImpl(bool connect = True, *hash<auto> rtopts) {

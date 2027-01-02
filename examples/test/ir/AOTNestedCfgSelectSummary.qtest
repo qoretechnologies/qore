@@ -49,6 +49,7 @@ string provider_path = root + "/provider.qr";
 string consumer_path = root + "/consumer.qr";
 string combined_path = root + "/combined.qr";
 string provider_code = "%modern
+%disable-warning unassigned-variable
 # the unassigned values are deliberate: their run-time handling is tested
 %no-strict-parse-errors
 
@@ -84,6 +85,7 @@ int sub unsafeUnassignedArm(int value) {
 }
 ";
 string consumer_code = "%modern
+%disable-warning unassigned-variable
 
 int sub main() {
     bool unassigned_rejected = False;

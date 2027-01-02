@@ -313,8 +313,15 @@ public class GitLabCreateCommitDataProvider inherits DataProvider::AbstractDataP
             throw "GITLAB-CREATE-COMMIT-ERROR", "the \"id\" option is required; it names the project to "
                 "commit to";
         }
-        if (!args.allow_empty && !exists args.actions) {
+        if (!args.allow_empty && !args.actions) {
             throw "INVALID-REQUEST", "actions are required unless allow_empty is true";
+        }
+        if (!id.isEncodingValid()) {
+            throw "GITLAB-CREATE-COMMIT-ERROR", sprintf("project identifier is not valid in its encoding (%s)",
+                id.encoding());
+        }
+        if (id == "." || id == ".." || id.find(chr(0)) >= 0) {
+            throw "GITLAB-CREATE-COMMIT-ERROR", sprintf("invalid project identifier %y", id);
         }
         # the project is escaped here, exactly as the generated actions escape their path variables: GitLab
         # identifies a project by a numeric ID or by its path, and the path has to survive as one path

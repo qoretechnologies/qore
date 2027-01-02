@@ -78,6 +78,7 @@ public class MailgunRouteDataType inherits HashDataType {
     #! Creates the type
     constructor() {
         addQoreFields(Fields);
+        setDefaultOtherFieldType(AbstractDataProviderTypeMap."auto");
     }
 }
 

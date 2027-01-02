@@ -28,18 +28,18 @@
 # make sure we have the required qore version
 %requires qore >= 2.0
 
-%requires Util >= 3.11
+%requires Util >= 3.19
 %requires(reexport) FtpPollerUtil >= 1.1
 %requires ProducerClose >= 1.2
 %requires(reexport) DataProvider >= 3.76
 %requires Logger >= 1.12
 %requires FileLocationHandler >= 3.0
-%requires HttpClientIo >= 1.6
+%requires HttpClientIo >= 1.57
 
 module FtpPoller {
     # the module registers process-wide functionality (data provider factories, types, apps or callbacks)
     domains = "PROCESS_CONTROL,THREAD_CONTROL";
-    version = "2.15";
+    version = "2.16";
     desc = "user module providing FTP polling functionality";
     author = "Alzhan Turlybekov <alzhan.turlybekov@qoretechnologies.com>";
     url = "http://qore.org";
@@ -280,6 +280,10 @@ poller.waitStop();
 
     @section ftppollerrelnotes FtpPoller Module Release Notes
 
+    @section ftppollerv2_16 Version 2.16
+    - the \c ssl_ca_file option can be a reference to an environment variable without any other text; code that gets no
+      environment variables is refused with an \c ENV-SUBSTITUTION-ERROR exception
+
     @section ftppollerv2_15 Version 2.15
     - a running event source takes over a changed connection with
       @ref DataProvider::AbstractDataProvider::updateConnectionObjects() "updateConnectionObjects()"
@@ -419,10 +423,8 @@ poller.waitStop();
       the poller only for each poll; before, the thread kept the poller, and itself, alive
     - declares the \c THREAD_CONTROL domain in its module header, so that its threads start for a caller restricted with
       @ref Qore::PO_NO_THREAD_CONTROL "PO_NO_THREAD_CONTROL" and run under the caller's sandbox
-      (<a href="https://github.com/qoretechnologies/qorus/issues/867">qorus issue 867</a>)
     - without the \c "start_thread" option, the \c start_thread capability of the thread that creates the poller is
       used, as a host sets it for the code it runs with @ref Qore::Thread::ThreadCapabilityScope "ThreadCapabilityScope"
-      (<a href="https://github.com/qoretechnologies/qorus/issues/867">qorus issue 867</a>)
     - a failed setup of a new FTP connection given with
       @ref FtpPoller::FtpPoller::updateOptions() "FtpPoller::updateOptions()" is retried after the \c "error_delay"
       option's delay, and the login directory, user and URL of the previous connection are not kept for the new
@@ -1078,7 +1080,9 @@ public class FtpPoller {
         *bool ssl_verify_cert = nconf.ssl_verify_cert;
         if (nconf.ssl_ca_file.typeCode() == NT_STRING && nconf.ssl_ca_file.val()) {
             # the file is the creator's input, as the local directory is (qore#7806)
-            FileLocationHandler::checkCallerLocation(nconf.ssl_ca_file);
+            EnvReferenceProof::readLocation(nconf.ssl_ca_file, nothing sub (string location) {
+                FileLocationHandler::checkCallerLocation(location);
+            });
         }
         # the CA certificates turn the verification on unless ssl_verify_cert is False (qore#10227)
         *SSLTrustStore ssl_trust_store = http_client_ca_trust_store(nconf{CaOptions},

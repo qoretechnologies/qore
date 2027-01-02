@@ -1013,6 +1013,8 @@ const SignalToName = (
     @param signal The signal number to process, see @ref signal_constants for possible values
     @param handler The code to execute when the signal is caught; this should accept an integer argument giving the signal number
 
+    @throw SET-SIGNAL-HANDLER-ERROR the signal number is invalid
+    @throw MISSING-FEATURE-ERROR the platform does not support signal handling
     @throw SANDBOX-REGISTRATION-ERROR code that is restricted or acts for restricted code cannot set a signal handler,
     which is process-wide (see @ref sandbox_process_wide_registries)
 
@@ -1059,6 +1061,8 @@ nothing set_signal_handler(softint signal, code handler) [dom=PROCESS;flags=NAME
 
     @param signal The signal number to process, see @ref signal_constants for possible values
 
+    @throw REMOVE-SIGNAL-HANDLER-ERROR the signal number is invalid
+    @throw MISSING-FEATURE-ERROR the platform does not support signal handling
     @throw SANDBOX-REGISTRATION-ERROR code that is restricted or acts for restricted code cannot remove a signal
     handler, which is process-wide (see @ref sandbox_process_wide_registries)
 
@@ -1511,6 +1515,11 @@ bool exists(...) [flags=CONSTANT] {
 
     @note since %Qore 3.0 a name with a NUL character names nothing, and @ref Qore::errno() "errno()"
     returns \c EINVAL
+
+    @par Example for legacy code
+    @code{.py}
+printf("%s\n", existsFunction("sqrt") ? "yes" : "no");  # yes
+    @endcode
 */
 bool existsFunction(string name) [flags=CONSTANT,DEPRECATED] {
     // the name is looked up as a C string, which would be cut at a NUL character and name something else
@@ -1587,6 +1596,11 @@ bool exists_function(code[doc] c) [flags=NOOP] {
 
     @note since %Qore 3.0 a name with a NUL character names nothing, and @ref Qore::errno() "errno()"
     returns \c EINVAL
+
+    @par Example for legacy code
+    @code{.py}
+printf("%s\n", functionType("sqrt"));  # builtin
+    @endcode
 */
 *string functionType(string name) [flags=CONSTANT,DEPRECATED] {
     // the name is looked up as a C string, which would be cut at a NUL character and name something else
@@ -1757,6 +1771,13 @@ nothing parse() [flags=RUNTIME_NOOP;dom=EMBEDDED_LOGIC,IN_MODULE] {
     @return the class name of the object passed
 
     @deprecated use get_class_name(); camel-case function names were deprecated in %Qore 0.8.12
+
+    @par Example for legacy code
+    @code{.py}
+class Invoice {
+}
+printf("%s\n", getClassName(new Invoice()));  # Invoice
+    @endcode
 */
 string getClassName(object obj) [flags=CONSTANT,DEPRECATED] {
     return new QoreStringNode(obj->getClass()->getName());
@@ -3031,6 +3052,9 @@ nothing parseURL() [flags=RUNTIME_NOOP] {
       that @ref Qore::SandboxManager::requestInterrupt() "requestInterrupt()" can terminate the entire process group.
     - Without a SandboxManager, the child stays in the current process group, so terminal signals (for example, Ctrl-C)
       are delivered to both the parent and child as usual.
+    - On a system without \c posix_spawn() (no supported platform), the child always stays in the current process group,
+      and a running command is not ended when the thread is cancelled, when the sandbox is interrupted or when its time
+      limit ends.
 
     @par Output pipe:
     The output of the command is read from a pipe whose ends are close-on-exec: a process that another thread starts
@@ -3104,6 +3128,11 @@ nothing backquote() [flags=RUNTIME_NOOP;dom=EXTERNAL_PROCESS] {
     - make_hex_string(string)
 
     @deprecated use make_base64_string(); camel-case function names were deprecated in %Qore 0.8.12
+
+    @par Example for legacy code
+    @code{.py}
+printf("%s\n", makeBase64String("fo"));  # Zm8=
+    @endcode
 */
 string makeBase64String(string str, softint maxlinelen = -1) [flags=CONSTANT,DEPRECATED] {
    QoreStringNode* rv = new QoreStringNode;
@@ -3245,6 +3274,11 @@ string make_base64_url_string(binary data) [flags=CONSTANT,NAMED_ARGS] {
     - parse_base64_string_to_string()
 
     @deprecated use parse_base64_string(); camel-case function names were deprecated in %Qore 0.8.12
+
+    @par Example for legacy code
+    @code{.py}
+printf("%s\n", parseBase64String("Zm8=").toString("UTF-8"));  # fo
+    @endcode
 */
 binary parseBase64String(string str) [flags=RET_VALUE_ONLY,DEPRECATED] {
    return str->parseBase64(xsink);
@@ -3297,6 +3331,11 @@ binary parse_base64_string(string base64_string) [flags=RET_VALUE_ONLY,NAMED_ARG
     - parse_base64_string()
 
     @deprecated use parse_base64_string_to_string(); camel-case function names were deprecated in %Qore 0.8.12
+
+    @par Example for legacy code
+    @code{.py}
+printf("%s\n", parseBase64StringToString("Zm8=", "UTF-8"));  # fo
+    @endcode
 */
 string parseBase64StringToString(string str, *string encoding) [flags=RET_VALUE_ONLY,DEPRECATED] {
    const QoreEncoding *qe = encoding ? QEM.findCreate(encoding) : QCS_DEFAULT;
@@ -3423,7 +3462,7 @@ Transform get_base64_encoder(softint max_line_length = -1) [flags=NAMED_ARGS] {
     @code{.py}
 Qore::FileInputStream inf("my-file.b64");
 Qore::TransformInputStream ts(inf, get_base64_decoder());
-binary data = ts.read(-1);
+*binary chunk = ts.read(4096);
     @endcode
 
     @return a @ref Transform object that decodes base64 data
@@ -3478,7 +3517,7 @@ Transform get_base64_url_encoder() {
     @code{.py}
 Qore::BinaryInputStream bis(binary(encoded));
 Qore::TransformInputStream ts(bis, get_base64_url_decoder());
-binary data = ts.read(-1);
+*binary chunk = ts.read(4096);
     @endcode
 
     @return a @ref Transform object that decodes base64url data
@@ -3546,6 +3585,16 @@ Transform get_base64_url_decoder() {
     @see get_module_hash()
 
     @deprecated use get_module_list(); camel-case function names were deprecated in %Qore 0.8.12
+
+    @par Example for legacy code
+    @code{.py}
+%requires json
+foreach auto info in (getModuleList()) {
+    if (info.name == "json") {
+        printf("%s\n", info.name);  # json
+    }
+}
+    @endcode
 */
 list<hash<auto>> getModuleList() [flags=DEPRECATED] {
     return QMM.getModuleList(q_get_runtime_call_program(runtime_cfg));
@@ -3659,6 +3708,12 @@ list<hash<auto>> get_module_list() {
     @since %Qore 0.8.1
 
     @deprecated use get_module_hash(); camel-case function names were deprecated in %Qore 0.8.12
+
+    @par Example for legacy code
+    @code{.py}
+%requires json
+printf("%s\n", getModuleHash().json.name);  # json
+    @endcode
 */
 hash<string, hash<auto>> getModuleHash() [flags=DEPRECATED] {
     return QMM.getModuleHash(q_get_runtime_call_program(runtime_cfg));
@@ -3730,6 +3785,12 @@ hash<string, hash<auto>> get_module_hash() {
     @note this function is not flagged with @ref CONSTANT since its value could change at runtime
 
     @deprecated use get_feature_list(); camel-case function names were deprecated in %Qore 0.8.12
+
+    @par Example for legacy code
+    @code{.py}
+%requires json
+printf("%s\n", getFeatureList().contains("json") ? "yes" : "no");  # yes
+    @endcode
 */
 list<string> getFeatureList() [flags=DEPRECATED] {
    return q_get_runtime_call_program(runtime_cfg)->getFeatureList();
@@ -3892,6 +3953,11 @@ bool has_key(object container, string key) [flags=NAMED_ARGS] {
     Furthermore this function is identical to get_byte(), except this function has a @ref RUNTIME_NOOP variant
 
     @deprecated since %Qore 0.8.4 marked as deprecated; use the get_byte() function instead
+
+    @par Example for legacy code
+    @code{.py}
+printf("%d\n", getByte("ABC", 1));  # 66
+    @endcode
 */
 *int getByte(string str, softint offset = 0) [flags=CONSTANT,DEPRECATED] {
    unsigned char* ptr = (unsigned char* )str->c_str();
@@ -3981,17 +4047,17 @@ nothing getByte() [flags=RUNTIME_NOOP,DEPRECATED] {
    return ntohs(*((unsigned short*)&ptr[offset]));
 }
 
-//! Returns the 32-bit integer value at the given 4-byte offset (the first value is at offset 0) or @ref nothing if the offset is not legal for the given data
+//! Reads a 32-bit integer starting at a byte offset
 /** This function assumes <a href="http://en.wikipedia.org/wiki/Most_significant_bit">MSB byte order</a> when retrieving the value from the data
 
     @param data the string data to process
-    @param offset the 4-byte offset of the data to retrieve (the first value is at offset 0)
+    @param offset the zero-based byte offset of the first of the four bytes to read
 
-    @return the 32-bit integer value at the given 4-byte offset (the first value is at offset 0) or @ref nothing if the offset is not legal for the given data
+    @return the 32-bit value or @ref nothing if four bytes cannot be read at that offset
 
     @par Example:
     @code{.py}
-*int val = get_word_32(str, 4); # returns the third 4-byte (32-bit) value in the string
+printf("%08x\n", get_word_32("ABCDEFGH", 1));  # 42434445 (BCDE)
     @endcode
 
     @note This function is identical to getWord32(), except this function has no @ref RUNTIME_NOOP variant
@@ -4008,17 +4074,17 @@ nothing getByte() [flags=RUNTIME_NOOP,DEPRECATED] {
    return ntohl(*((unsigned int*)&ptr[offset]));
 }
 
-//! Returns the 32-bit integer value at the given 4-byte offset (the first value is at offset 0) or @ref nothing if the offset is not legal for the given data
+//! Reads a 32-bit integer starting at a byte offset
 /** This function assumes <a href="http://en.wikipedia.org/wiki/Most_significant_bit">MSB byte order</a> when retrieving the value from the data
 
     @param data the binary data to process
-    @param offset the 4-byte offset of the data to retrieve (the first value is at offset 0)
+    @param offset the zero-based byte offset of the first of the four bytes to read
 
-    @return the 32-bit integer value at the given 4-byte offset (the first value is at offset 0) or @ref nothing if the offset is not legal for the given data
+    @return the 32-bit value or @ref nothing if four bytes cannot be read at that offset
 
     @par Example:
     @code{.py}
-*int val = get_word_32(bin, 2); # returns the third 4-byte (32-bit) value in the binary object
+printf("%08x\n", get_word_32(<4142434445464748>, 2));  # 43444546 (CDEF)
     @endcode
 
     @note This function is identical to getWord32(), except this function has no @ref RUNTIME_NOOP variant
@@ -4035,17 +4101,22 @@ nothing getByte() [flags=RUNTIME_NOOP,DEPRECATED] {
    return ntohl(*((unsigned int*)&ptr[offset]));
 }
 
-//! Returns the 32-bit integer value at the given 4-byte offset (the first value is at offset 0) or @ref nothing if the offset is not legal for the given data
+//! Reads a 32-bit integer starting at a byte offset
 /** This function assumes <a href="http://en.wikipedia.org/wiki/Most_significant_bit">MSB byte order</a> when retrieving the value from the data
 
     @param str the string data to process
-    @param offset the 4-byte offset of the data to retrieve (the first value is at offset 0)
+    @param offset the zero-based byte offset of the first of the four bytes to read
 
-    @return the 32-bit integer value at the given 4-byte offset (the first value is at offset 0) or @ref nothing if the offset is not legal for the given data
+    @return the 32-bit value or @ref nothing if four bytes cannot be read at that offset
 
     @note This function is identical to get_word_32(), except this function has a @ref RUNTIME_NOOP variant
 
     @deprecated %Qore 0.8.4 marked as deprecated; use the get_word_32() function instead
+
+    @par Example for legacy code
+    @code{.py}
+printf("%08x\n", getWord32("ABCD"));  # 41424344
+    @endcode
 */
 *int getWord32(string str, softint offset = 0) [flags=CONSTANT,DEPRECATED] {
    unsigned char* ptr = (unsigned char* )str->c_str();
@@ -4057,13 +4128,13 @@ nothing getByte() [flags=RUNTIME_NOOP,DEPRECATED] {
    return ntohl(*((unsigned int *)&ptr[offset]));
 }
 
-//! Returns the 32-bit integer value at the given 4-byte offset (the first value is at offset 0) or @ref nothing if the offset is not legal for the given data
+//! Reads a 32-bit integer starting at a byte offset
 /** This function assumes <a href="http://en.wikipedia.org/wiki/Most_significant_bit">MSB byte order</a> when retrieving the value from the data
 
     @param b the data to process
-    @param offset the 4-byte offset of the data to retrieve (the first value is at offset 0)
+    @param offset the zero-based byte offset of the first of the four bytes to read
 
-    @return the 32-bit integer value at the given 4-byte offset (the first value is at offset 0) or @ref nothing if the offset is not legal for the given data
+    @return the 32-bit value or @ref nothing if four bytes cannot be read at that offset
 
     @note This function is identical to get_word_32(), except this function has a @ref RUNTIME_NOOP variant
 
@@ -4426,6 +4497,11 @@ nothing splice() [flags=RUNTIME_NOOP] {
     - parse_hex_string()
 
     @deprecated use make_hex_string(); camel-case function names were deprecated in %Qore 0.8.12
+
+    @par Example for legacy code
+    @code{.py}
+printf("%s\n", makeHexString("Hi"));  # 4869
+    @endcode
 */
 string makeHexString(string str) [flags=CONSTANT,DEPRECATED] {
     QoreStringNode* rv = new QoreStringNode;
@@ -4515,6 +4591,11 @@ string make_hex_string(binary data) [flags=CONSTANT,NAMED_ARGS] {
     - make_hex_string()
 
     @deprecated use parse_hex_string(); camel-case function names were deprecated in %Qore 0.8.12
+
+    @par Example for legacy code
+    @code{.py}
+printf("%s\n", parseHexString("4869").toString("UTF-8"));  # Hi
+    @endcode
 */
 binary parseHexString(string hexstr) [flags=RET_VALUE_ONLY,DEPRECATED] {
    return hexstr->parseHex(xsink);
@@ -4533,7 +4614,7 @@ nothing parseHexString() [flags=RUNTIME_NOOP,DEPRECATED] {
 
     @par Example:
     @code{.py}
-binary bin = parseHexString(hex_string);
+binary bin = parse_hex_string(hex_string);
     @endcode
 
     @throw PARSE-HEX-ERROR A syntax error occurred parsing the hex string (odd number of digits, invalid hex character, etc)
@@ -5133,7 +5214,7 @@ string decode_uri_request(string uri) [flags=CONSTANT,NAMED_ARGS] {
 //! Encodes URI requests by substituting special characters in the path with percent-encoded equivalents and substituting spaces with \c "+" and \c "+" with the percent-encoded equivalent in the URI query component
 /** @par Example:
     @code{.py}
-string encoded_uri = encode_uri_request("path/to/something else?query=1+1 +2")'
+string encoded_uri = encode_uri_request("path/to/something else?query=1+1 +2");
 # results in: "path/to/something%20else?query=1%2b1+%2b2"
     @endcode
 
@@ -6068,6 +6149,12 @@ auto get_app_registry(string key) [flags=RET_VALUE_ONLY,NAMED_ARGS;dom=PROCESS] 
     - @ref Qore::Program::getCallReference()
 
     @since %Qore 0.9.4
+
+    @par Example
+    @code{.py}
+code root = get_call_reference("sqrt");
+printf("%g\n", root(81));  # 9
+    @endcode
  */
 code get_call_reference(string identifier) [flags=RET_VALUE_ONLY,NAMED_ARGS] {
     return get_call_reference_by_name(runtime_get_stack_object(), identifier, runtime_get_caller_object(), xsink);
@@ -6080,6 +6167,11 @@ code get_call_reference(string identifier) [flags=RET_VALUE_ONLY,NAMED_ARGS] {
     - @ref Qore::get_module_context_name_ex()
 
     @since %Qore 2.2.0
+
+    @par Example outside a module
+    @code{.py}
+printf("%s\n", get_module_context_name() ?? "outside a module");  # outside a module
+    @endcode
 */
 *string get_module_context_name() [flags=CONSTANT] {
     const char* str = get_module_context_name();
@@ -6116,6 +6208,15 @@ code get_call_reference(string identifier) [flags=RET_VALUE_ONLY,NAMED_ARGS] {
     - @ref Qore::get_module_context_name()
 
     @since %Qore 2.2.0
+
+    @par Example outside a module
+    @code{.py}
+try {
+    printf("%s\n", get_module_context_name_ex());
+} catch (hash ex) {
+    printf("%s\n", ex.err);  # NO-MODULE-CONTEXT
+}
+    @endcode
 */
 string get_module_context_name_ex() [flags=CONSTANT] {
     const char* str = get_module_context_name();

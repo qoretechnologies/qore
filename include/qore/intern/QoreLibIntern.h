@@ -59,6 +59,7 @@ class QoreSandboxManager;
 #endif
 
 #include "qore/intern/config.h"
+#include "qore/intern/QoreInlineMacros.h"
 
 #include <atomic>
 #include <cstdarg>
@@ -158,21 +159,6 @@ static inline bool isoctaldigit(const char x) {
     return x >= '0' && x <= '7';
 }
 
-//! for the fast path of a hot internal function, whose slow path is a separate function marked QORE_INTERN_NOINLINE
-#if defined(__GNUC__) || defined(__clang__)
-#define QORE_INTERN_ALWAYS_INLINE __attribute__((always_inline)) inline
-#define QORE_INTERN_NOINLINE __attribute__((noinline))
-#define QORE_INTERN_COLD __attribute__((cold))
-#elif defined(_MSC_VER)
-#define QORE_INTERN_ALWAYS_INLINE __forceinline
-#define QORE_INTERN_NOINLINE __declspec(noinline)
-#define QORE_INTERN_COLD
-#else
-#define QORE_INTERN_ALWAYS_INLINE inline
-#define QORE_INTERN_NOINLINE
-#define QORE_INTERN_COLD
-#endif
-
 // here we define virtual types
 #define NT_NONE             -1
 #define NT_ALL              -2
@@ -215,8 +201,9 @@ enum q_setpub_t : unsigned char {
 //! Raises an exception and returns true if user code would run while the value of an enum member is evaluated
 /** The value of an enum member is a constant expression that cannot use user code (qore#9207).  The calls that the
     parser resolves are refused when the value is resolved (QoreParseContext::user_code); the calls that are resolved
-    when the value is evaluated (a call of a function, a static method or an object method by name, and the memberGate()
-    and methodGate() methods of a user class) are refused by this check, which is made where they would enter user code
+    when the value is evaluated (a call of a function, a static method or an object method by name, the memberGate()
+    and methodGate() methods of a user class, and the initializers of the members of a hashdecl) are refused by this
+    check, which is made where they would enter user code
 
     @param xsink receives the exception
     @param what describes the call
@@ -5436,7 +5423,7 @@ DLLLOCAL QoreListNode* split_regex_intern(QoreRegex& regex, const char* str, siz
 //! splits text by a separator in the same encoding
 /** Text in a stateful encoding (ex: ISO-2022-JP) is split in UTF-8, and the pieces are converted back; if the text is
     not valid in its encoding, nullptr is returned with an exception if \a xsink is given, otherwise the text is split
-    byte by byte
+    byte by byte.  With \a xsink, nullptr is also returned with an exception if a limit of the sandbox is reached
 */
 DLLLOCAL QoreListNode* split_intern(const char* pattern, size_t pl, const char* str, size_t sl,
     const QoreEncoding* enc, bool with_separator = false, bool keep_trailing_empty = false,
@@ -5586,6 +5573,24 @@ DLLLOCAL int q_procfs_fd(int fd);
 */
 DLLLOCAL int q_procfs_at(int dirfd, const char* leaf);
 
+#ifndef _Q_WINDOWS
+//! sets \a name to the stored name of the entry of \a comp in a directory that does not distinguish case
+/** It reads the entries of the directory; returns false if there is none or the directory cannot be read
+
+    @param dirfd the directory
+    @param comp the name as given
+    @param name set to the stored name
+    @param unique if true, returns false also if it is not known for sure which entry \a comp names, for example if
+    more than one entry reaches the same file
+*/
+DLLLOCAL bool q_find_stored_entry_name(int dirfd, const std::string& comp, std::string& name, bool unique = false);
+#endif
+
+#ifdef __APPLE__
+//! reads the name of a directory entry as it is stored, without following a link; returns false if it cannot be read
+DLLLOCAL bool q_get_stored_entry_name(int dirfd, const char* leaf, std::string& name);
+#endif
+
 //! returns whether a canonical path is on a procfs file system, as q_procfs_fd() does (qore#9106)
 /** For a path that does not exist, its deepest existing ancestor answers.  The answer is for the moment only: code that
     opens the path or pins it asks the object with q_procfs_fd() or q_procfs_at()
@@ -5665,6 +5670,9 @@ struct QoreSandboxPinnedPath {
 */
 //! a flag for the mode of q_sandbox_pin_path(): the operation only queries the object, whatever access is checked
 #define QSEC_PIN_QUERY (1 << 30)
+//! a flag for the mode of a check of the file-system policy: the access is made to everything below the path as well (a
+//! rename, for example), so a path above a denied one is not permitted
+#define QSEC_PIN_TREE (1 << 29)
 
 DLLLOCAL int q_sandbox_pin_path(QoreSandboxManager& sm, const char* name, int mode, bool entry,
         QoreSandboxPinnedPath& pin, ExceptionSink* xsink, bool lookup = false);
@@ -5775,6 +5783,8 @@ DLLLOCAL qore_offset_t q_UTF16LE_get_char_len(const char* p, size_t len);
 
 DLLLOCAL int64 get_ms_zero(const QoreValue& v);
 
+//! returns true if a list or a hash has a type of its own; the types of the values in it are not looked at
+DLLLOCAL bool has_complex_type(const AbstractQoreNode* n);
 DLLLOCAL AbstractQoreNode* copy_strip_complex_types(const AbstractQoreNode* n);
 DLLLOCAL QoreValue copy_strip_complex_types(const QoreValue& n);
 //! the copy of a list or a hash, out of line, so that a loop over other values has no call for each of them

@@ -324,6 +324,13 @@ Scanner::copy() {
 //! Returns the raw byte at the current position, or -1 if at end of input.
 /** Constant time; no allocation.  Use for ASCII-anchored token detection
     (most parsers).  For codepoint-aware peek, use @ref peek().
+
+    @par Example
+    @code{.py}
+Scanner s("A9");
+printf("%d\n", s.peekByte());
+# Prints 65
+    @endcode
  */
 int Scanner::peekByte() [flags=CONSTANT] {
     return s->peekByte();
@@ -331,6 +338,14 @@ int Scanner::peekByte() [flags=CONSTANT] {
 
 //! Returns the raw byte at @a byte_offset relative to the current position.
 /** Negative offsets look backwards.  Returns -1 if out of range.
+
+    @par Example
+    @code{.py}
+Scanner s("xy");
+s.advanceByte();
+printf("%d\n", s.peekByteAt(-1));
+# Prints 120
+    @endcode
  */
 int Scanner::peekByteAt(int byte_offset) [flags=CONSTANT,NAMED_ARGS] {
     return s->peekByteAt(byte_offset);
@@ -339,6 +354,13 @@ int Scanner::peekByteAt(int byte_offset) [flags=CONSTANT,NAMED_ARGS] {
 //! Returns the codepoint at the current position, or -1 at end of input.
 /** Decodes one codepoint from the source string's encoding.
     For pure ASCII / byte-oriented scanning, @ref peekByte() is faster.
+
+    @par Example
+    @code{.py}
+Scanner s("π");
+printf("%d\n", s.peek());
+# Prints 960
+    @endcode
  */
 int Scanner::peek() [flags=RET_VALUE_ONLY] {
     return s->peek(xsink);
@@ -347,6 +369,13 @@ int Scanner::peek() [flags=RET_VALUE_ONLY] {
 //! Returns the codepoint at @a char_offset characters from the current position.
 /** O(|char_offset|) per call (must walk codepoints).  For ASCII-anchored
     tokenizers prefer @ref peekByteAt().  Returns -1 if out of range.
+
+    @par Example
+    @code{.py}
+Scanner s("π!");
+printf("%d\n", s.peekAt(1));
+# Prints 33
+    @endcode
  */
 int Scanner::peekAt(int char_offset) [flags=RET_VALUE_ONLY,NAMED_ARGS] {
     return s->peekAt(char_offset, xsink);
@@ -354,6 +383,15 @@ int Scanner::peekAt(int char_offset) [flags=RET_VALUE_ONLY,NAMED_ARGS] {
 
 //! Advances by one codepoint.  Returns @ref True if advanced, @ref False if at end.
 /** Updates line and column counters (line increments on newline).
+
+    @par Example
+    @code{.py}
+Scanner s("é!");
+if (s.advance()) {
+    printf("%d\n", s.peek());
+}
+# Prints 33
+    @endcode
  */
 bool Scanner::advance() {
     return s->advance(xsink);
@@ -362,7 +400,18 @@ bool Scanner::advance() {
 //! Advances by exactly one byte.
 /** Caller is responsible for not splitting a multi-byte codepoint.  Use
     only for ASCII-anchored advances after @ref peekByte() confirmed an
-    ASCII byte.  Returns @ref False if at end. */
+    ASCII byte.  Returns @ref False if at end.
+
+    @par Example
+    @code{.py}
+Scanner s(":42");
+if (s.peekByte() == ord(":")) {
+    s.advanceByte();
+}
+printf("%d\n", s.getBytePos());
+# Prints 1
+    @endcode
+*/
 bool Scanner::advanceByte() {
     return s->advanceByte();
 }
@@ -370,6 +419,13 @@ bool Scanner::advanceByte() {
 //! Advances by up to @a count codepoints; returns the number actually advanced.
 /** May advance fewer than @a count codepoints if end-of-input is reached or
     an encoding error occurs.
+
+    @par Example
+    @code{.py}
+Scanner s("αβ");
+printf("%d\n", s.advanceN(5));
+# Prints 2
+    @endcode
  */
 int Scanner::advanceN(int count) [flags=NAMED_ARGS] {
     return (int64)s->advanceN(count, xsink);
@@ -377,6 +433,16 @@ int Scanner::advanceN(int count) [flags=NAMED_ARGS] {
 
 //! Returns @ref True if cursor is at end of input.
 /** @return @ref True if no more input is available, @ref False otherwise.
+
+    @par Example
+    @code{.py}
+Scanner s("x");
+s.advance();
+if (s.atEnd()) {
+    printf("done\n");
+}
+# Prints done
+    @endcode
  */
 bool Scanner::atEnd() [flags=CONSTANT] {
     return s->atEnd();
@@ -384,6 +450,14 @@ bool Scanner::atEnd() [flags=CONSTANT] {
 
 //! Returns the cursor's byte position (0-based).
 /** @return the byte offset of the cursor into the source string.
+
+    @par Example
+    @code{.py}
+Scanner s("π=");
+s.advance();
+printf("%d\n", s.getBytePos());
+# Prints 2
+    @endcode
  */
 int Scanner::getBytePos() [flags=CONSTANT] {
     return s->getBytePos();
@@ -392,6 +466,14 @@ int Scanner::getBytePos() [flags=CONSTANT] {
 //! Returns the current line number (1-based).
 /** Incremented each time @ref advance(), @ref advanceByte(), or @ref match()
     crosses a newline.
+
+    @par Example
+    @code{.py}
+Scanner s("a\nb");
+s.advanceN(2);
+printf("%d\n", s.getLine());
+# Prints 2
+    @endcode
  */
 int Scanner::getLine() [flags=CONSTANT] {
     return s->getLine();
@@ -399,6 +481,14 @@ int Scanner::getLine() [flags=CONSTANT] {
 
 //! Returns the current column number (1-based, in codepoints since the start of the current line).
 /** Reset to 1 on each newline crossing.
+
+    @par Example
+    @code{.py}
+Scanner s("a\nπx");
+s.advanceN(3);
+printf("%d\n", s.getColumn());
+# Prints 2
+    @endcode
  */
 int Scanner::getColumn() [flags=CONSTANT] {
     return s->getColumn();
@@ -406,6 +496,14 @@ int Scanner::getColumn() [flags=CONSTANT] {
 
 //! Returns the number of bytes remaining from the cursor to end of input.
 /** @return the byte count from the current cursor to the end of the source string.
+
+    @par Example
+    @code{.py}
+Scanner s("xé");
+s.advance();
+printf("%d\n", s.bytesRemaining());
+# Prints 2
+    @endcode
  */
 int Scanner::bytesRemaining() [flags=CONSTANT] {
     return s->bytesRemaining();
@@ -414,6 +512,15 @@ int Scanner::bytesRemaining() [flags=CONSTANT] {
 //! Returns @ref True if the source bytes at the cursor begin with @a literal.
 /** Does not advance.  Compares raw bytes — the literal must be in the same
     byte representation as the source string.
+
+    @par Example
+    @code{.py}
+Scanner s("=> name");
+if (s.startsWith("=>")) {
+    printf("%d\n", s.getBytePos());
+}
+# Prints 0
+    @endcode
  */
 bool Scanner::startsWith(string literal) [flags=CONSTANT,NAMED_ARGS] {
     return s->startsWith(literal->c_str(), literal->size());
@@ -421,6 +528,15 @@ bool Scanner::startsWith(string literal) [flags=CONSTANT,NAMED_ARGS] {
 
 //! If the bytes at the cursor begin with @a literal, advance past it and return @ref True.
 /** Otherwise leaves cursor unchanged and returns @ref False.
+
+    @par Example
+    @code{.py}
+Scanner s("id=42");
+if (s.match("id=")) {
+    printf("%d\n", s.getBytePos());
+}
+# Prints 3
+    @endcode
  */
 bool Scanner::match(string literal) [flags=NAMED_ARGS] {
     return s->match(literal->c_str(), literal->size());
@@ -430,6 +546,13 @@ bool Scanner::match(string literal) [flags=NAMED_ARGS] {
 /** @return the substring as a new @ref string in the source's encoding,
     or @ref NOTHING if the range is out of bounds; a range of a source in the byte-order-neutral \c "UTF-16" or
     \c "UTF-32" encoding is tagged by the rule of every part of such a string (see @ref generic_unicode_string_parts)
+
+    @par Example
+    @code{.py}
+Scanner s("xπy");
+printf("%s\n", s.extractRange(1, 2));
+# Prints π
+    @endcode
  */
 *string Scanner::extractRange(int byte_offset, int byte_length) [flags=RET_VALUE_ONLY,NAMED_ARGS] {
     if (byte_offset < 0 || byte_length < 0) {
@@ -448,6 +571,14 @@ Scanner::reset() {
 
 //! Returns a fresh reference to the source string.
 /** @return the source string the scanner was constructed with.
+
+    @par Example
+    @code{.py}
+Scanner s("a+b");
+s.advance();
+printf("%s\n", s.getString());
+# Prints a+b
+    @endcode
  */
 string Scanner::getString() [flags=CONSTANT] {
     return s->getStringRefSelf();

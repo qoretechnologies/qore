@@ -160,6 +160,9 @@ public class JsonFileReadDataProvider inherits DataProvider::AbstractDataProvide
 
         # the objects that count what is read for a limit, by thread
         transient hash<string, object> counting = {};
+
+        #! The permission to replace the references in the path, if the provider was created with a grant
+        transient *EnvReferenceProof env_proof;
     }
 
     #! Creates the provider from constructor options
@@ -177,6 +180,12 @@ public class JsonFileReadDataProvider inherits DataProvider::AbstractDataProvide
         if (copts.path) {
             if (copts.stream || copts.data) {
                 error("JSON-FILE-READ-ERROR", "option `path` is mutually exclusive with `stream` and `data`");
+            }
+            # the code that creates the object may hand on the permission to replace the references in the location
+            env_proof = EnvReferenceProof::takeGranted(copts.path);
+            # a reference to an environment variable is refused for the code that creates the object
+            if (!env_proof) {
+                FileLocationHandler::checkEnvironmentReferences(copts.path);
             }
             path = copts.path;
         } else if (copts.stream) {
@@ -292,9 +301,12 @@ public class JsonFileReadDataProvider inherits DataProvider::AbstractDataProvide
             is = stream;
         } else {
             # the location is read as the creator reads it, or in the stricter mode of the code that searches
-            is = call_with_url_parse_mode_floor(creator_url_mode, Qore::InputStream sub () {
-                return FileLocationHandler::getBinaryStreamFromLocation(path);
-            });
+            code get_stream = Qore::InputStream sub (string location) {
+                return call_with_url_parse_mode_floor(creator_url_mode, Qore::InputStream sub () {
+                    return FileLocationHandler::getBinaryStreamFromLocation(location);
+                });
+            };
+            is = env_proof ? env_proof.readWith(path, get_stream) : get_stream(path);
         }
         if (kept) {
             is = new BinaryInputStream(kept.readAll(is));

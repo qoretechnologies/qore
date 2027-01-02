@@ -34,6 +34,7 @@
     - @ref non-exhaustive-switch
     - @ref non-existent-method-call
     - @ref return-value-ignored
+    - @ref unassigned-variable
     - @ref undeclared-var
     - @ref unknown-warning
     - @ref unreachable-code
@@ -235,6 +236,26 @@ NON-EXHAUSTIVE-SWITCH: switch over enum 'Color' does not handle 1 of its values 
     intentional discard, for example when calling a conversion function solely to validate its input. The
     expression still executes with normal exception propagation.
     @since %Qore 0.8.0
+
+    <hr>
+    @section unassigned-variable unassigned-variable
+    Raised in two cases where a variable read is proven at parse time to have no value (@ref nothing):
+    - a local variable with a non-optional type is read before any assignment (diagnostic ID
+      \c UNINITIALIZED-LOCAL-READ; reads that may be unassigned on some path or follow \c delete or \c remove
+      remain under the strict @ref warning-language-traps "language-traps" category, and \c exists, references with
+      <tt>\\</tt>, closures, optional types and mutating operators such as <tt>++</tt>, <tt>--</tt>, <tt>+=</tt>,
+      \c push, \c unshift and \c splice are excluded)
+    - a function started directly in another thread with @ref background "background",
+      @ref Qore::call_async() "call_async()" or @ref Qore::Thread::ThreadPool::submit() "ThreadPool::submit()"
+      reads a top-level local variable declared without @ref our "our" before assigning it (diagnostic ID
+      \c UNSHARED-TOP-LEVEL-VAR-IN-THREAD; closures share captured variables and are not affected; the check
+      inspects the function body directly without tracking callees, runtime guards, or mutating operators such as
+      <tt>++</tt> or <tt>+=</tt>, and can be silenced with <tt>%%disable-warning unassigned-variable</tt>)
+
+    This warning is included in @ref Qore::WARN_DEFAULT "WARN_DEFAULT" and @ref Qore::WARN_ALL "WARN_ALL", but
+    excluded from @ref Qore::WARN_MODULES "WARN_MODULES" so that user modules with such reads still load under
+    @ref requires "%requires" and @ref Qore::load_module() "load_module()".
+    @since %Qore 3.0
 
     <hr>
     @section undeclared-var undeclared-var

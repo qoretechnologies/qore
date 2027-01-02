@@ -120,9 +120,9 @@ nothing EncodingConversionOutputStream::close() {
 
     @par Example:
     @code{.py}
-    EncodingConversionOutputStream ecos();
-    bos.write(<6162>);
-    bos.write(<63>);
+    EncodingConversionOutputStream ecos(destUtf8Stream, "ISO-8859-2", "UTF-8");
+    ecos.write(<6162>);
+    ecos.write(<63>);
     @endcode
 
     @throw INVALID-ENCODING the data written is not valid in the source encoding (a byte sequence that is not a

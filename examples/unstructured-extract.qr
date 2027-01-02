@@ -1,5 +1,10 @@
 #!/usr/bin/env qore
 # -*- mode: qore; indent-tabs-mode: nil -*-
+
+# Extract structured data from a document through the Unstructured data provider.
+# Run   qore examples/unstructured-extract.qr DOCUMENT
+# Needs a readable document and the configured extraction service described below.
+
 #! @file unstructured-extract.qr example extracting structured data from a document with Unstructured.io
 
 /*  unstructured-extract.qr Copyright (C) 2026 Qore Technologies, s.r.o.

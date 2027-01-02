@@ -27,14 +27,14 @@
 
 %requires(reexport) DataProvider >= 3.31
 %requires(reexport) PineconeRestClient
-%requires(reexport) RestSchemaActions
-%requires OpenApi3
+%requires(reexport) RestSchemaActions >= 1.21
+%requires OpenApi3 >= 1.28
 %requires RestClientIo
 
 module PineconeDataProvider {
     # the module registers process-wide functionality (data provider factories, types, apps or callbacks)
     domains = "PROCESS_CONTROL";
-    version = "1.5";
+    version = "1.8";
     desc = "user module providing a data provider API for Pinecone vector DB";
     author = "David Nichols <david@qore.org>";
     url = "http://qore.org";
@@ -249,6 +249,10 @@ hash<auto> found = pinecone.getChildProviderEx("search-records").doRequest({
     sends on every call, so no action asks for it.
 
     @section PineconeDataProviderRelnotes Release Notes
+
+    @subsection PineconeDataProviderv1_8 PineconeDataProvider v1.8
+    - options and response types of actions are built when they are first used
+    - \c upsert-records accepts the text field named by the index and metadata alongside the required \c _id
 
     @subsection PineconeDataProviderv1_5 PineconeDataProvider v1.5
     - refreshed the 2026-07 database data schema, including dense and sparse embedding clauses for document search

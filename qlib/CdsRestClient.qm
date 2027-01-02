@@ -39,10 +39,10 @@
 %requires HttpUtil >= 1.7
 %requires(reexport) RestClient >= 2.12
 %requires(reexport) RestClientIo >= 1.3
-%requires(reexport) ConnectionProvider >= 3.19
+%requires(reexport) ConnectionProvider >= 3.43
 
 module CdsRestClient {
-    version = "2.7";
+    version = "2.8";
     desc = "user module for calling Microsoft Dynamics 365 Common Data Service REST services";
     author = "David Nichols <david@qore.org>";
     url = "https://qore.org";
@@ -147,6 +147,13 @@ printf("%Y\n", ans.body);
     does to any URL that the user gives.
 
     @section cdsrestclientrelnotes Release Notes
+
+    @subsection cdsrestclientv2_8 CdsRestClient v2.8
+    - the discovery after an OAuth2 login with a connection uses CA certificates whose location has a reference to an
+      environment variable as the clients of the connection do (see @ref util_env_subst_grants "the permission")
+    - the discovery of the environment after an OAuth2 login uses the \c max_response_body_size option of the client or
+      connection
+      (<a href="https://github.com/qoretechnologies/qore/issues/10305">issue 10305</a>)
 
     @subsection cdsrestclientv2_7 CdsRestClient v2.7
     - an error that the server reports with a text that has not the form of an error code raises
@@ -589,7 +596,8 @@ public class CdsRestClientBase {
             "data": "json",
             "token": token,
             "token_type": "Bearer",
-        } + RestClient::rest_service_tls_options({}, tls_opts, True) + tls_opts{("proxy",)});
+        } + RestClient::rest_service_tls_options({}, tls_opts, True)
+            + tls_opts{("proxy", "max_response_body_size")});
         on_exit rest.close();
 
         hash<RestClient::RestResponseInfo> resp = rest.restDoRequest("GET", DiscoveryInstancesPath,
@@ -1603,8 +1611,9 @@ public class DynamicsRestConnection inherits CdsRestConnection {
     */
     private *hash<auto> discoverInstance(string token) {
         # the discovery service is verified with the trust options of the connection (qore#9124)
-        return CdsRestClientBase::discoverInstanceOptions(token, real_opts.organization, getLogger(), real_opts,
-            getDiscoveryUrl());
+        return CdsRestClientBase::discoverInstanceOptions(token, real_opts.organization, getLogger(),
+            limitClientOptions(getCaTrustClientOptions(bindEnvReferences(real_opts), True),
+                True), getDiscoveryUrl());
     }
 
     #! Returns the URL of the discovery service, or @ref nothing for the Global Discovery Service

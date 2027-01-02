@@ -891,7 +891,25 @@ public hashdecl DataProviderActionBaseInfo {
 #! DataProvider action definition
 public hashdecl DataProviderActionInfo inherits DataProviderActionBaseInfo {
     #! Options that can be provided without a data provider
+    /** An action with @ref get_options has no options here until the catalog has built them: "no options" is known only
+        for an action without @ref get_options
+    */
     *hash<string, hash<ActionOptionInfo>> options;
+
+    #! In case the options are expensive to build, this closure can be used to set them
+    /** The closure returns the options, or @ref nothing if the action has none.  It is called when a getter returning
+        the action needs the options, and the result is published as \c options, always before the output type of the
+        action is built; see @ref dataprovider_deferred_output_types.  It cannot be combined with \c options,
+        \c message_formats or \c get_dynamic_options
+
+        A reader that may not publish what it builds gets a closure of the catalog that acts for it in place of the
+        registered one; see @ref dataprovider_reader_callbacks
+
+        @see @ref DataProviderActionCatalog::resolveActionOptions() for code that is given an action
+
+        @since %DataProvider 3.80
+    */
+    *code get_options;
 
     #! Data provider static info, useful for record-based data providers
     *hash<DataProviderInfo> data_provider_info;
@@ -1322,6 +1340,21 @@ class DataProviderBatchState {
     until the output type is resolved or the action is registered again.  Retrying a callback that fails the same way
     does not change the catalog revision.
 
+    @anchor dataprovider_deferred_options
+    An action whose options are expensive to build registers a \c get_options callback in place of \c options (since
+    %DataProvider 3.80).  Everything said here about \c get_output_type holds for it as well, with these differences:
+    - every getter that builds output types builds the options of the same actions, always before the output type; if
+      the options cannot be built, the output type of the action is not attempted
+    - the getters with \c resolve_output_type set to @ref False, checkAppActionOptions(), getTypeForActionOptions()
+      and getDataProviderForAction() build the options, and no output type; getActionProcessing() and
+      getActionBilling() build neither
+    - an action has one failure record and one time of the next retry for both callbacks; the error code is
+      \c ACTION-OUTPUT-TYPE-ERROR for both, and the description says which of the two could not be built
+    - <b>an action with \c get_options has options that are not known yet, not none:</b> getActionsNoInit() gives such
+      actions, and so do getAllActions(), searchActionRegex() and searchActionSubstr() after the callback failed; code
+      that is given an action and reads its options calls resolveActionOptions() first.  An action whose callback
+      returned nothing has neither key
+
     Callbacks run without the catalog lock held, so a callback can load provider modules.  Two threads asking for
     the same action can both call its callback; the first result is published, and both threads return it.
 
@@ -1423,12 +1456,13 @@ AbstractDataProviderType output_type = action.output_type;
     getPresentationContributionsForModule()) give a reader that may not publish what it builds (a
     reader that a sandbox governs, that may not change a process-wide registry, or whose creations record
     restrictions, also the host's code that a restricted %Program calls; see @ref dataprovider_deferred_output_types)
-    no \c get_output_type or \c get_dynamic_options callback that a registration gave: such a callback is code of the
+    no \c get_output_type, \c get_options or \c get_dynamic_options callback that a registration gave: it is code of the
     registering module, which runs with that code's rights wherever it is called.  The reader gets a copy of the
     action whose callbacks are closures of the catalog that act for their caller, under its own restrictions, when it
     calls them (qore#8882):
     - \c get_output_type returns the output type that getAppActionEx() resolves for its caller: the catalog worker
       builds it for a caller that may not publish what it builds, and a failure retained for the action is thrown
+    - \c get_options returns the options that getAppActionEx() gives its caller in the same way
     - \c get_dynamic_options sets its argument to the action that checkAppActionOptions() returns for its caller,
       with the options that the catalog worker built for a caller that may not publish what it builds
 
@@ -1475,7 +1509,8 @@ AbstractDataProviderType output_type = action.output_type;
     ends only its wait, and a registration that has started runs to its end for every reader.  A worker is used for one
     job of an application at a time: other readers of it wait on their own threads, also while a thread that no
     sandbox governs initializes the application, and a job that no reader waits for any more is not started; what it
-    would have run stays pending.  Four workers run at most: when each of them runs the registrations of another
+    would have run stays pending.  Readers that need different actions of one application are therefore served one after
+    the other.  Four workers run at most: when each of them runs the registrations of another
     application, or waits for one, further sandboxed readers and the deliveries of catalog changes wait until one of
     them has ended.  If a worker waits, directly or through others, for the thread of the reader, a thread started for
     this job runs it (since %DataProvider 3.76).  This
@@ -1502,7 +1537,8 @@ AbstractDataProviderType output_type = action.output_type;
     module initialization in the sandboxing guide).  A registration made by code that a sandbox governs (the
     sandboxed code itself, or a module that it loaded by path, also under a policy barrier), lazy or pending, runs
     when it is made, on the registering thread, as before registrations were
-    deferred, and so do the callbacks of an action that it registers (\c get_output_type, \c get_dynamic_options):
+    deferred, and so do the callbacks of an action that it registers (\c get_output_type, \c get_options,
+    \c get_dynamic_options):
     no code registered under a sandbox runs later on another thread, where it could block other tenants or trusted
     code.  For the same reason, sandboxed code cannot add a catalog change listener, restricted code cannot set a
     process-wide callback (setSchemeLookupCallback(), setGenericApiCallActionBuilder()), and code that a trusted
@@ -1514,14 +1550,16 @@ AbstractDataProviderType output_type = action.output_type;
     If a thread starts but cannot register as a worker, another worker takes the queued jobs. If none is running
     or confirmed to start, all readers queued for that worker receive the same error and can retry.
     At the pool limit, readers queue for an existing worker.  The same \c DATA-PROVIDER-LAZY-INIT-ERROR applies when a
-    reader that may not publish what it builds needs an unresolved deferred output type (\c get_output_type) from a
+    reader that may not publish what it builds needs an output type or options that are not built yet from a
     getter that returns the actions of an application or one action while it is loading a module, or from a context
     that cannot wait for a catalog worker (one that holds the catalog lock); the callback stays pending for a later
     reader (see @ref dataprovider_deferred_output_types).
     A sandboxed or restricted reader in a type build of a REST schema (DataProvider::holdsSchemaLock()) is refused
     with it as well whenever it would wait for the worker, which can need the lock of that schema; a reader that no
     sandbox governs in such a type build is refused with \c SHARED-INIT-CYCLE when another thread initializes the
-    application, whose registration can need the lock too.
+    application, whose registration can need the lock too.  Any other reader that runs registrations itself and must
+    not wait for another thread, as it is loading a module or as the wait would close a cycle, gets what is registered
+    so far: a list without the action that the other thread is registering, and no error.
     When an application's objects are being published outside the catalog mutex, concurrent writers for that
     application wait until the publication finishes, except when waiting would risk deadlock (an enclosing catalog-lock
     owner, a nested publication, or a module load context), in which case \c SANDBOX-REGISTRATION-BUSY is thrown and
@@ -1712,6 +1750,9 @@ public class DataProviderActionCatalog {
         #! The longest time, in microseconds, between two attempts of an output-type callback that failed by the
         #! catalog worker for readers that may not publish what they build
         const OutputTypeRetryMaxUs = 60000000;
+
+        #! How often a reader of an action has its options built again because the action was registered again meanwhile
+        const MaxOptionsRounds = 10;
     }
 
     private:internal static reportModuleDiagnostic(LoggerLevel level, string fmt, ...) {
@@ -1986,9 +2027,11 @@ public class DataProviderActionCatalog {
         #! Scheme map; keys are connection schemes
         static hash<string, list<hash<DataProviderActionInfo>>> smap = {};
 
-        #! Actions whose output type is resolved on demand: app -> action -> state
-        /** @ref True if the action's \c get_output_type callback has not been called yet, @ref False if it was called
-            and failed; an action leaves the map when its output type is resolved
+        #! Actions whose options or output type are resolved on demand: app -> action -> state
+        /** The options are always built before the output type, so one state is enough for both callbacks: it is that
+            of \c get_options while the action has it, and that of \c get_output_type otherwise.  @ref True if the
+            callback has not been called yet, @ref False if it was called and failed; an action leaves the map when it
+            has neither callback any more
         */
         static hash<string, hash<string, bool>> resolve_output_types = {};
 
@@ -1996,7 +2039,7 @@ public class DataProviderActionCatalog {
         /** \c attempts is the number of failures since the callback was registered or last resolved, and \c due_us is
             the time on the monotonic clock, in microseconds, from which the catalog worker attempts the callback
             again for a reader that may not publish what it builds (see resolveOutputTypes()); set and removed with the
-            failure that is retained (see recordOutputTypeFailure()), under the catalog lock
+            failure that is retained (see recordDeferredFailure()), under the catalog lock
         */
         static hash<string, hash<string, hash<auto>>> output_type_retry = {};
 
@@ -2004,6 +2047,9 @@ public class DataProviderActionCatalog {
         /** A registration of an action carrying the callback that resolved its output type is the same action
         */
         static hash<string, hash<string, code>> resolved_output_type_callbacks = {};
+
+        #! The callbacks that resolved options (\c get_options): app -> action -> callback; as for the output types
+        static hash<string, hash<string, code>> resolved_options_callbacks = {};
 
         #! The registrations of actions completed by their callbacks: app -> action -> registration
         /** A registration of an action equal to the one that its completed action came from is the same action: the
@@ -2406,8 +2452,11 @@ public class DataProviderActionCatalog {
         /** The claim that the module of an app refuses it itself is compared with it (see checkClaimant()): the module
             of a caller is known only while it is loaded or its deferred initialization runs, and the claim is also made
             later.  It stays while the app waits for its next start, whoever removed the app after the failed start; it
-            ends with an ordinary removal of the app, and with the load of the module if that fails.  A Program ID is
-            never used again, and it keeps no Program.  Maintained under the catalog lock
+            ends with an ordinary removal of the app, and with the load of the module if that fails.  Trusted code that
+            names another module in \a module_context of registerPendingApp() becomes the recorded code for that module
+            only if none is recorded, and only until the module registers the app itself while it is loaded, also with
+            an equal definition.  A registration that runs at once is recorded when it registers the app, not before.  A
+            Program ID is never used again, and it keeps no Program.  Maintained under the catalog lock
         */
         static hash<string, hash<string, int>> app_programs = {};
 
@@ -5020,9 +5069,10 @@ map log("unavailable: %s: %s", $1.identity, $1.error), qualification.getReport()
         @throw APP-ERROR missing or invalid attributes, app already registered
         @throw APP-REFUSAL-NOT-ACCEPTED \a refused_by_module is @ref True, and the caller is code whose statement in
         registerPendingApp() would not count either (a sandbox governs it or it has restrictions), or the application
-        does not belong to exactly one module, or the application belongs to a module only from an earlier registration
-        and the caller is other code than that of the %Program that made it, or the initialization of this module
-        failed, or the application is registered already (since %DataProvider 3.79)
+        does not belong to exactly one module, or the application belongs to a module only from an earlier registration,
+        or from the \a module_context of a pending one, and the caller is other code than that of the %Program that
+        registered it for the module, or the initialization of this module failed, or the application is registered
+        already (since %DataProvider 3.79)
         @throw DATA-PROVIDER-REGISTRATION-DENIED the calling code is restricted or acts for restricted code, also
         through a policy barrier or a system-policy capability, or a sandbox governs it and the registered value records
         the provenance of a sandbox or runs the code of a sandboxed Program (create it in
@@ -5111,9 +5161,7 @@ map log("unavailable: %s: %s", $1.identity, $1.error), qualification.getReport()
                         # first, as below
                         DataProviderActionCatalog::addExternalIoModuleApp(existing_app, owner.firstValue());
                         appmodmap{app.name}{owner.firstKey()} = owner.firstValue();
-                        if (!exists app_programs{app.name}{owner.firstKey()}) {
-                            DataProviderActionCatalog::setAppProgram(app.name, owner.firstKey(), pgm_id);
-                        }
+                        DataProviderActionCatalog::setAppProgram(app.name, owner.firstKey(), pgm_id);
                         string mac_name = AbstractDataProvider::GenericApiCallActionName;
                         if (app_actionmap{app.name}{mac_name}) {
                             actionmodmap{app.name}{mac_name}{owner.firstKey()} = owner.firstValue();
@@ -5164,9 +5212,10 @@ map log("unavailable: %s: %s", $1.identity, $1.error), qualification.getReport()
             }
             if (refused_by_module) {
                 DataProviderActionCatalog::checkSelfRefusal(app.name, app_owners);
-                # a registration that the module makes itself is its own; another one can only be made for a module that
-                # has the app already
-                if (!owner.firstKey().val()) {
+                # a registration that the module makes while it is loaded is its own; another one can only be made for a
+                # module that has the app already, and by the code that is recorded for it, if any
+                if (!owner.firstKey().val() || (!DataProviderActionCatalog::isOwnLoad(owner.firstKey())
+                        && exists app_programs{app.name}{owner.firstKey()})) {
                     DataProviderActionCatalog::checkClaimant(app.name, app_owners.firstKey(), pgm_id,
                         "is not registered");
                 }
@@ -6041,6 +6090,7 @@ connectToServer();
                 "action": action,
                 "completed": completed_registrations{action.app}{action.action},
                 "output_type_callback": resolved_output_type_callbacks{action.app}{action.action},
+                "options_callback": resolved_options_callbacks{action.app}{action.action},
             },
         }, owners);
     }
@@ -6088,6 +6138,10 @@ connectToServer();
         if (kept.output_type_callback && (is_new || !resolved_output_type_callbacks{app}{action})) {
             DataProviderActionCatalog::keepUntilUnlocked(resolved_output_type_callbacks{app}{action});
             resolved_output_type_callbacks{app}{action} = kept.output_type_callback;
+        }
+        if (kept.options_callback && (is_new || !resolved_options_callbacks{app}{action})) {
+            DataProviderActionCatalog::keepUntilUnlocked(resolved_options_callbacks{app}{action});
+            resolved_options_callbacks{app}{action} = kept.options_callback;
         }
         # it belongs to each of the modules that registered it
         foreach hash<auto> i in (kept.owners.pairIterator()) {
@@ -6202,6 +6256,7 @@ connectToServer();
         remove resolve_output_types{name};
         # what is removed is released when lck is released (see keepUntilUnlocked())
         DataProviderActionCatalog::keepUntilUnlocked(remove resolved_output_type_callbacks{name});
+        DataProviderActionCatalog::keepUntilUnlocked(remove resolved_options_callbacks{name});
         DataProviderActionCatalog::keepUntilUnlocked(remove completed_registrations{name});
         DataProviderActionCatalog::removeOptionsGenerations(name);
         DataProviderActionCatalog::removeExternalIoModuleApp(name);
@@ -6705,6 +6760,14 @@ connectToServer();
             throw "ACTION-ERROR", sprintf("action has both \"output_type\" and \"get_output_type\"; path: %y",
                 action.path);
         }
+        if (exists action.get_options) {
+            foreach string key in (("options", "message_formats", "get_dynamic_options")) {
+                if (exists action{key}) {
+                    throw "ACTION-ERROR", sprintf("action %s/%s has both \"get_options\" and %y", action.app,
+                        action.action, key);
+                }
+            }
+        }
         if (action.output_data_type == DPAD_CREATE_OUTPUT) {
             if (action.action_code != DPAT_CREATE) {
                 throw "ACTION-ERROR", sprintf("action %s/%s has output data type %y, which is only valid for create "
@@ -6789,7 +6852,22 @@ connectToServer();
         bool callbacks_ran = !lazy_worker_start || governed;
         if (callbacks_ran) {
             hash<DataProviderActionInfo> given = action;
-            if (has_get_output_type) {
+            # the options are always built before the output type (see resolve_output_types): the output type is not
+            # built if they cannot be, and the failure is that of the options
+            if (*code get_options = action.get_options) {
+                output_type_failure = DataProviderActionCatalog::runForFailure(sub () {
+                    *hash<string, hash<ActionOptionInfo>> options = get_options();
+                    if (exists options) {
+                        action.options = options;
+                    }
+                });
+                if (!output_type_failure) {
+                    remove action.get_options;
+                } else if (governed) {
+                    throw output_type_failure.err, output_type_failure.desc, output_type_failure.arg;
+                }
+            }
+            if (has_get_output_type && !output_type_failure) {
                 if (*code get_output_type = action.get_output_type) {
                     # retained under the catalog lock: copied as plain data here, without it, and the original
                     # released (see runForFailure()); code that a sandbox governs gets it as plain data too, as every
@@ -6814,6 +6892,7 @@ connectToServer();
                 # as for the output type above
                 options_failure = DataProviderActionCatalog::runForFailure(sub () {
                     get_dynamic_options(\built);
+                    DataProviderActionCatalog::checkNoDeferredOptions(built);
                 });
                 if (!options_failure) {
                     # an output-type callback that the options callback added runs now as well (qore#9018)
@@ -6856,6 +6935,18 @@ connectToServer();
             "completed_registration": completed_registration,
             "output_type_added": output_type_added,
         };
+    }
+
+    #! Checks that a \c get_dynamic_options callback added no \c get_options callback to the action
+    /** The callback completes the options: no reader would build those that such a callback defers
+
+        @throw ACTION-ERROR the action has a \c get_options callback
+    */
+    private:internal static checkNoDeferredOptions(hash<DataProviderActionInfo> action) {
+        if (action.get_options) {
+            throw "ACTION-ERROR", sprintf("the \"get_dynamic_options\" callback of action %y of application %y added a "
+                "\"get_options\" callback; it must set \"options\"", action.action, action.app);
+        }
     }
 
     #! Checks if a \c get_dynamic_options callback added an output-type callback to the action that it completed
@@ -6923,9 +7014,20 @@ connectToServer();
             }
         } else if (completed) {
             if ((exists action.get_dynamic_options && !exists act.get_dynamic_options)
-                    || (entry.has_get_output_type && !exists act.get_output_type)) {
+                    || (entry.has_get_output_type && !exists act.get_output_type)
+                    || (exists action.get_options && !exists act.get_options)) {
                 current = completed;
             }
+        }
+        # the same for deferred options as for a deferred output type below
+        if (registered.get_options && act.get_options != registered.get_options
+                && registered.get_options == resolved_options_callbacks{action.app}{action.action}) {
+            remove registered.get_options;
+            if (current.get_options == resolved_options_callbacks{action.app}{action.action}) {
+                remove current.get_options;
+                current.options = act.options;
+            }
+            registered.options = current.options;
         }
         # the definition of an action whose deferred output type was resolved carries the callback that
         # resolved it, and is the same action
@@ -6957,6 +7059,8 @@ connectToServer();
             bool publish = entry.completed_registration && trusted_run;
             entry.publish_output_type = publish && !entry.output_type_failure && act.get_output_type
                 && !action.get_output_type;
+            # also if the output type could not be built after them
+            entry.publish_deferred_options = publish && act.get_options && !action.get_options;
             entry.publish_options = publish && !entry.options_failure && act.get_dynamic_options
                 && !action.get_dynamic_options;
             return entry;
@@ -6978,7 +7082,8 @@ connectToServer();
     */
     private:internal static *hash<DataProviderActionInfo> getActionPublication(
             hash<DataProviderPreparedActionInfo> entry) {
-        if (entry.kind != "duplicate" || entry.publish_output_type || entry.publish_options) {
+        if (entry.kind != "duplicate" || entry.publish_output_type || entry.publish_options
+                || entry.publish_deferred_options) {
             return entry.action;
         }
     }
@@ -6997,20 +7102,21 @@ connectToServer();
         hash<DataProviderActionInfo> action = entry.action;
         DataProviderActionCatalog::recordActionRegistration(action);
         if (entry.kind == "replace") {
-            DataProviderActionCatalog::replaceAction(app, entry.key, action, entry.has_get_output_type);
+            DataProviderActionCatalog::replaceAction(app, entry.key, action,
+                entry.has_get_output_type || exists action.get_options);
             DataProviderActionCatalog::setCompletedRegistration(action.app, action.action,
                 entry.completed_registration);
             DataProviderActionCatalog::retainRegistrationFailures(action, entry.output_type_failure,
-                entry.options_failure);
+                entry.options_failure, exists action.get_options);
             return;
         }
         if (entry.kind == "duplicate") {
             DataProviderActionCatalog::storeDuplicateAction(entry, owner);
             return;
         }
-        # before the action: a reader that finds the action without lck also finds that its output type is to be built.
-        # The code that builds it takes lck, so it sees both
-        if (entry.has_get_output_type) {
+        # before the action: a reader that finds the action without lck also finds that its output type or its options
+        # are to be built.  The code that builds them takes lck, so it sees both
+        if (entry.has_get_output_type || exists action.get_options) {
             resolve_output_types{action.app}{action.action} = True;
         }
         top_actionmap{entry.key} = action;
@@ -7034,7 +7140,7 @@ connectToServer();
         }
         DataProviderActionCatalog::clearSuccessfulInitializationState(action.app, action.action);
         DataProviderActionCatalog::retainRegistrationFailures(action, entry.output_type_failure,
-            entry.options_failure);
+            entry.options_failure, exists action.get_options);
     }
 
     #! Stores a registration equal to the action registered (see checkActionDestination()); lck is held
@@ -7053,22 +7159,30 @@ connectToServer();
             }
         }
         DataProviderActionCatalog::addActionContributor(action, owner);
+        # before a failure of the output type is retained, as the state of the action is that of its options until then
+        if (entry.publish_deferred_options) {
+            DataProviderActionCatalog::publishDeferredValue(action.app, action.action, "options", act.get_options,
+                action.options, True);
+            act = app_actionmap{action.app}{action.action};
+        }
         # the failure of a callback of the registered action that ran again now is retained as for its first
         # registration, replacing the failure retained before, without a new catalog revision if it failed the
         # same way; if it did not fail now, its retained failure is gone, and it is resolved again when a
         # reader needs it, so that no reader gets the action without its output type and without an error
         if (entry.trusted_run) {
             DataProviderActionCatalog::clearSuccessfulInitializationState(action.app, action.action,
-                entry.output_type_failure && act.get_output_type);
+                entry.output_type_failure && (act.get_output_type || act.get_options));
             if (entry.output_type_failure || entry.options_failure) {
+                # the failure is the one of the callback that ran for this registration, not of the one that the
+                # registered action still has
                 DataProviderActionCatalog::retainRegistrationFailures(act, entry.output_type_failure,
-                    entry.options_failure);
+                    entry.options_failure, exists action.get_options);
             }
         }
         # what the callbacks of this registration built was published with it (see getActionPublication())
         if (entry.publish_output_type) {
-            DataProviderActionCatalog::publishOutputType(action.app, action.action, act.get_output_type,
-                action.output_type, True);
+            DataProviderActionCatalog::publishDeferredValue(action.app, action.action, "output_type",
+                act.get_output_type, action.output_type, True);
         }
         if (entry.publish_options) {
             hash<DataProviderActionInfo> current_action = app_actionmap{action.app}{action.action};
@@ -7081,7 +7195,8 @@ connectToServer();
             }
             DataProviderActionCatalog::publishDynamicOptions(action.app, action.action, current_action, info, True);
         }
-        if (entry.trusted_run && !entry.output_type_failure && app_actionmap{action.app}{action.action}.get_output_type
+        if (entry.trusted_run && !entry.output_type_failure
+                && DataProviderActionCatalog::hasDeferredValue(action.app, action.action, False)
                 && resolve_output_types{action.app}{action.action} === False) {
             resolve_output_types{action.app}{action.action} = True;
         }
@@ -7104,13 +7219,18 @@ connectToServer();
         again when it needs what they build, as a deferred callback that failed; a reader that may not (see
         mayPublishBuiltValue()) gets the failure instead, as there is no catalog worker to call them for it, rather
         than a \c DATA-PROVIDER-LAZY-INIT-ERROR that hides it
+
+        @param get_options_failed if \a output_type_failure is the failure of the \c get_options callback, which runs
+        first; nothing is retained for it if the action registered has its options
     */
     private:internal static retainRegistrationFailures(hash<DataProviderActionInfo> action,
-            *hash<ExceptionInfo> output_type_failure, *hash<ExceptionInfo> options_failure) {
+            *hash<ExceptionInfo> output_type_failure, *hash<ExceptionInfo> options_failure,
+            bool get_options_failed) {
         # the failures were copied as plain data when the callbacks failed, before the catalog lock was taken
-        if (output_type_failure && action.get_output_type) {
-            DataProviderActionCatalog::recordOutputTypeFailure(action.app, action.action, action.get_output_type,
-                output_type_failure, True);
+        string member = get_options_failed ? "options" : "output_type";
+        if (output_type_failure && action{"get_" + member}) {
+            DataProviderActionCatalog::recordDeferredFailure(action.app, action.action, member,
+                action{"get_" + member}, output_type_failure, True);
         }
         if (options_failure && action.get_dynamic_options) {
             DataProviderActionCatalog::retainOptionsFailure(action.app, action.action,
@@ -7312,7 +7432,7 @@ connectToServer();
 
     #! Replaces an action that a stopped run of the lazy registration running now registered; lck is held
     private:internal static replaceAction(hash<DataProviderAppInfo> app, string key, hash<DataProviderActionInfo> action,
-            bool has_get_output_type) {
+            bool has_deferred) {
         DataProviderActionCatalog::keepUntilUnlocked(top_actionmap{key});
         DataProviderActionCatalog::keepUntilUnlocked(app_actionmap{action.app}{action.action});
         top_actionmap{key} = action;
@@ -7324,8 +7444,9 @@ connectToServer();
                 smap{app.scheme};
         }
         DataProviderActionCatalog::keepUntilUnlocked(remove resolved_output_type_callbacks{action.app}{action.action});
+        DataProviderActionCatalog::keepUntilUnlocked(remove resolved_options_callbacks{action.app}{action.action});
         DataProviderActionCatalog::keepUntilUnlocked(remove completed_registrations{action.app}{action.action});
-        if (has_get_output_type) {
+        if (has_deferred) {
             resolve_output_types{action.app}{action.action} = True;
         } else {
             remove resolve_output_types{action.app}{action.action};
@@ -7539,7 +7660,8 @@ foreach string app in (DataProviderActionCatalog::getAppNamesNoInit()) {
             throw "ACTION-ERROR", DataProviderActionCatalog::missingAction(app, action,
                 (map $1.action, ProviderIndexUtil::tryGetActionSummariesForApp(app) ?? ()));
         }
-        hash<DataProviderActionInfo> action_info = DataProviderActionCatalog::getAppActionEx(app, action, False);
+        hash<DataProviderActionInfo> action_info = DataProviderActionCatalog::getAppActionIntern(app, action, False,
+            False);
         return DataProviderActionCatalog::mergeProcessing(app_info.processing, action_info.processing);
     }
 
@@ -7567,7 +7689,8 @@ foreach string app in (DataProviderActionCatalog::getAppNamesNoInit()) {
             throw "ACTION-ERROR", DataProviderActionCatalog::missingAction(app, action,
                 (map $1.action, ProviderIndexUtil::tryGetActionSummariesForApp(app) ?? ()));
         }
-        hash<DataProviderActionInfo> action_info = DataProviderActionCatalog::getAppActionEx(app, action, False);
+        hash<DataProviderActionInfo> action_info = DataProviderActionCatalog::getAppActionIntern(app, action, False,
+            False);
         return DataProviderActionCatalog::mergeBilling(app_info.billing, action_info.billing);
     }
 
@@ -7707,6 +7830,9 @@ foreach string app in (DataProviderActionCatalog::getAppNamesNoInit()) {
     }
 
     #! Returns @ref True if the application is already registered or has pending/running deferred initialization
+    /** This includes an application that is not registered itself while the pending registration of a single action of
+        it runs
+    */
     private:internal static bool isAppKnownLocally(string app) {
         bool needs_lock = !lck.lockOwner();
         if (needs_lock) {
@@ -8166,12 +8292,28 @@ if (SandboxManager::isRestricted()) {
     }
 
     #! Records the Program whose code registers an app for a module; see @ref app_programs; the catalog lock is held
+    /** What is recorded already is replaced only by a registration that is made while the module itself is loaded: in
+        any other one, including a deferred initialization, the caller can be other code that named the module
+    */
     private:internal static setAppProgram(string app, string module_path, int pgm_id) {
+        if (exists app_programs{app}{module_path} && !DataProviderActionCatalog::isOwnLoad(module_path)) {
+            return;
+        }
         # the catalog itself makes a registration that is detached from a sandbox (see registerApp()): the code that
         # registers the app is not known here, so it is not recorded; what is recorded for the module already stays
         if (pgm_id && pgm_id != get_caller_program_id(0)) {
             app_programs{app}{module_path} = pgm_id;
         }
+    }
+
+    #! Returns @ref True if the registration in progress is made while the given module itself is loaded
+    /** As in registrationOwner(), a deferred initialization that runs during a load is no load of its own module; one
+        that runs at once is, if its registration was made in the load (see runRegistrationNow())
+    */
+    private:internal static bool isOwnLoad(*string module_path) {
+        *string load_ctx = get_module_context_path();
+        return exists load_ctx && load_ctx === module_path
+            && (_mod_init_own_load || !exists _mod_init_ctx || load_ctx != _mod_init_load_ctx);
     }
 
     #! Forgets which code registered an app for a module; the catalog lock is held
@@ -8561,8 +8703,9 @@ if (SandboxManager::isRestricted()) {
 
         # complete the app's deferred initialization: a pending app, its pending actions and its lazy actions
         DataProviderActionCatalog::initApp(app);
-        if (resolve_output_type && exists resolve_output_types{app}) {
-            DataProviderActionCatalog::resolveOutputTypes(app, NOTHING, True);
+        if (exists resolve_output_types{app} && (resolve_output_type
+                || DataProviderActionCatalog::hasDeferredOptions(app))) {
+            DataProviderActionCatalog::resolveOutputTypes(app, NOTHING, True, NOTHING, NOTHING, !resolve_output_type);
         }
         return DataProviderActionCatalog::readerActions(app_actionmap{app}.values());
     }
@@ -8573,6 +8716,11 @@ if (SandboxManager::isRestricted()) {
         (see registerPendingApp() and registerPendingAppAction()) are intentionally omitted so callers can overlay
         current authoritative metadata on an approximate provider index without paying the cost of loading modules,
         resolving output types, or retaining provider schemas.
+
+        <b>The options of an action can be not known yet:</b> an action with \c get_options has no \c options, which does
+        not mean that it takes none.  A reader of the options gives the action to resolveActionOptions() first, or reads
+        the actions with getActions(), which builds only the options with \a resolve_output_type @ref False (since
+        %DataProvider 3.80; see @ref dataprovider_deferred_options).
 
         @param app the exact data-provider application identifier
         @return currently registered actions, or @ref nothing when none are registered
@@ -8625,8 +8773,9 @@ if (SandboxManager::isRestricted()) {
 
         # complete the app's deferred initialization: a pending app, its pending actions and its lazy actions
         DataProviderActionCatalog::initNamedApp(app);
-        if (resolve_output_type && exists resolve_output_types{app}) {
-            DataProviderActionCatalog::resolveOutputTypes(app, NOTHING, True);
+        if (exists resolve_output_types{app} && (resolve_output_type
+                || DataProviderActionCatalog::hasDeferredOptions(app))) {
+            DataProviderActionCatalog::resolveOutputTypes(app, NOTHING, True, NOTHING, NOTHING, !resolve_output_type);
         }
         if (*list<hash<DataProviderActionInfo>> rv = app_actionmap{app}.values()) {
             return DataProviderActionCatalog::readerActions(rv);
@@ -8686,10 +8835,38 @@ if (SandboxManager::isRestricted()) {
         # complete the deferred initialization of the action: a pending app, the pending action and the app's lazy
         # actions
         DataProviderActionCatalog::initAppAction(app, action);
-        if (resolve_output_type && exists resolve_output_types{app}{action}) {
-            DataProviderActionCatalog::resolveOutputTypes(app, action, True);
+        return DataProviderActionCatalog::readerAction(DataProviderActionCatalog::resolveAction(app, action,
+            resolve_output_type, True));
+    }
+
+    # process-wide registry getter (qore#8245)
+    #! Returns an action as it is registered, with its deferred values built for a reader of this action
+    /** An action that is registered again while its options are built is built again: a reader never gets an action
+        whose options are not known (with its \c get_options callback) in place of one that has none.
+
+        @param resolve_options @ref False for a caller that reads neither the options nor the output type
+
+        @return the action, or @ref nothing if it is not registered
+
+        @throw ACTION-OUTPUT-TYPE-ERROR the options or the output type cannot be built, or the action was registered
+        again each of the @ref MaxOptionsRounds times that its options were built
+    */
+    private:internal static *hash<DataProviderActionInfo> resolveAction(string app, string action,
+            bool resolve_output_type, bool resolve_options) {
+        for (int i = 0; i < MaxOptionsRounds; ++i) {
+            if (exists resolve_output_types{app}{action} && (resolve_output_type
+                    || (resolve_options && DataProviderActionCatalog::hasDeferredOptions(app, action)))) {
+                DataProviderActionCatalog::resolveOutputTypes(app, action, True, NOTHING, NOTHING,
+                    !resolve_output_type);
+            }
+            # read once: the action that is checked is the one returned
+            *hash<DataProviderActionInfo> rv = app_actionmap{app}{action};
+            if (!resolve_options || !rv.get_options) {
+                return rv;
+            }
         }
-        return DataProviderActionCatalog::readerAction(app_actionmap{app}{action});
+        throw "ACTION-OUTPUT-TYPE-ERROR", sprintf("the options of action %y of application %y cannot be built: the "
+            "action was registered again each of the %d times that they were built", action, app, MaxOptionsRounds);
     }
 
     # process-wide registry getter (qore#8245)
@@ -8718,6 +8895,15 @@ if (SandboxManager::isRestricted()) {
     */
     static hash<DataProviderActionInfo> getAppActionEx(string app, string action,
             bool resolve_output_type = True) {
+        return DataProviderActionCatalog::getAppActionIntern(app, action, resolve_output_type, True);
+    }
+
+    # process-wide registry getter (qore#8245)
+    #! Returns a registered action as getAppActionEx(), also without building its deferred options
+    /** @param resolve_options @ref False for a caller that reads neither the options nor the output type
+    */
+    private:internal static hash<DataProviderActionInfo> getAppActionIntern(string app, string action,
+            bool resolve_output_type, bool resolve_options) {
         # a sandboxed caller's lookup of an app that is not loaded is answered from the provider index (qore#9062)
         if (DataProviderActionCatalog::answerFromIndex(app)) {
             if (*hash<DataProviderActionInfo> rv = DataProviderActionCatalog::getIndexedAction(app, action)) {
@@ -8733,15 +8919,13 @@ if (SandboxManager::isRestricted()) {
         # complete the deferred initialization of the action: a pending app, the pending action and the app's lazy
         # actions
         DataProviderActionCatalog::initAppAction(app, action);
-        if (resolve_output_type && exists resolve_output_types{app}{action}) {
-            DataProviderActionCatalog::resolveOutputTypes(app, action, True);
+        if (*hash<DataProviderActionInfo> rv = DataProviderActionCatalog::resolveAction(app, action,
+                resolve_output_type, resolve_options)) {
+            return DataProviderActionCatalog::readerAction(rv);
         }
         *hash<string, hash<DataProviderActionInfo>> actionmap = app_actionmap{app};
         if (!actionmap) {
             throw "APP-ACTION-ERROR", sprintf("application %y is not registered", app);
-        }
-        if (*hash<DataProviderActionInfo> rv = actionmap{action}) {
-            return DataProviderActionCatalog::readerAction(rv);
         }
         throw "ACTION-ERROR", DataProviderActionCatalog::missingAction(app, action,
             keys actionmap);
@@ -8957,6 +9141,8 @@ if (SandboxManager::isRestricted()) {
                 "a data provider class", action.action, action.app, action.cls);
         }
         hash<auto> constructor_opts;
+        # an action whose options have not been built (ex: one of getActionsNoInit()) names its constructor options too
+        action = DataProviderActionCatalog::resolveActionOptions(action);
         map constructor_opts{$1.key} = remove options{$1.key}, action.options.pairIterator(),
             $1.value.loc == "constructor" && options.hasKey($1.key);
         return cls.newObject(constructor_opts);
@@ -9686,6 +9872,7 @@ if (SandboxManager::isRestricted()) {
         # own error wins, and an error that a destructor raises when it releases the exception is its own
         try {
             get_dynamic_options(\info);
+            DataProviderActionCatalog::checkNoDeferredOptions(info);
         } catch (hash<ExceptionInfo> ex) {
             # retainOptionsFailure() raises nothing; the call itself can raise STACK-LIMIT-EXCEEDED, which does not
             # replace the caller's error (the exception holds no value of the caller, so its release raises nothing)
@@ -9892,7 +10079,7 @@ if (SandboxManager::isRestricted()) {
         }
         *hash<ExceptionInfo> rv = options_failures{app}{action};
         options_failures{app}{action} = retained;
-        # when the catalog worker calls the callback again, as for an output type (see recordOutputTypeFailure())
+        # when the catalog worker calls the callback again, as for an output type (see recordDeferredFailure())
         int attempts = (options_retry{app}{action}.attempts ?? 0) + 1;
         options_retry{app}{action} = {
             "attempts": attempts,
@@ -9919,6 +10106,44 @@ if (SandboxManager::isRestricted()) {
         }
     }
 
+    # process-wide registry getter (qore#8245)
+    #! Returns the given action with its options, building them if they are deferred
+    /** An action with a \c get_options callback has no \c options yet, which does not mean that it has none: code
+        that is given an action and reads its options calls this method first.  The options are those of the action
+        registered with the same name, as the getters give them to the caller; the callback in \a action is called only
+        if no such action is registered and the caller may publish what it builds.
+
+        @param action the action; one without a \c get_options callback is returned as it is
+
+        @return the action with its options and without the callback
+
+        @throw ACTION-ERROR the options are deferred, no such action is registered, and the caller is not trusted code
+        @throw ACTION-OUTPUT-TYPE-ERROR the options cannot be built
+
+        @since %DataProvider 3.80
+    */
+    static hash<DataProviderActionInfo> resolveActionOptions(hash<DataProviderActionInfo> action) {
+        *code get_options = action.get_options;
+        if (!get_options) {
+            return action;
+        }
+        *hash<string, hash<ActionOptionInfo>> options;
+        if (*hash<DataProviderActionInfo> registered = DataProviderActionCatalog::getAppAction(action.app,
+                action.action, False)) {
+            options = registered.options;
+        } else if (DataProviderActionCatalog::mayPublishBuiltValue()) {
+            options = get_options();
+        } else {
+            throw "ACTION-ERROR", sprintf("the options of action %y of application %y have not been built, and no such "
+                "action is registered", action.action, action.app);
+        }
+        if (exists options) {
+            action.options = options;
+        }
+        remove action.get_options;
+        return action;
+    }
+
     #! Returns a data type for the action options
     static *AbstractDataProviderType getTypeForActionOptions(hash<auto> action) {
         return getTypeForActionOptions(getAppActionEx(action.app, action.action, False));
@@ -9934,6 +10159,7 @@ if (SandboxManager::isRestricted()) {
         @since DataProvider 3.11 the type has a field for each option; it had no fields
     */
     static *AbstractDataProviderType getTypeForActionOptions(hash<DataProviderActionInfo> action) {
+        action = DataProviderActionCatalog::resolveActionOptions(action);
         if (!action.options) {
             return;
         }
@@ -10060,6 +10286,8 @@ if (SandboxManager::isRestricted()) {
         @param retry_failed @ref True if a callback that failed before is attempted again; by default when
         @p scoped is @ref True
         @param only_keys the \c "app/action" keys of the only actions attempted (a job of the catalog worker)
+        @param options_only @ref True to build only deferred options (\c get_options), for a caller that needs no output
+        types; otherwise both are built, the options of each action first, and its output type only if they could be
 
         @throw ACTION-OUTPUT-TYPE-ERROR (only if @p scoped is @ref True) the output type of an action in scope cannot
         be built; the exception argument is the list of the failures (hash<DataProviderInitializationFailureInfo>)
@@ -10070,7 +10298,7 @@ if (SandboxManager::isRestricted()) {
         @throw SHARED-INIT-CYCLE a job that the reader would wait for waits, directly or through others, for this thread
     */
     private:internal static resolveOutputTypes(*softlist<string> scope_apps, *string scope_action, bool scoped = False,
-            *bool retry_failed, *list<string> only_keys) {
+            *bool retry_failed, *list<string> only_keys, bool options_only = False) {
         bool own_job = DataProviderActionCatalog::takeOwnJob("output_types");
         bool retry = retry_failed ?? scoped;
         # a reader that may not publish what it builds runs no callback that trusted code registered: the catalog
@@ -10089,7 +10317,7 @@ if (SandboxManager::isRestricted()) {
             # the error of a reader that no catalog worker serves now, which gets the retained failures instead
             *hash<ExceptionInfo> no_worker;
             while (*list<string> unattempted = (map $1, DataProviderActionCatalog::getUnattemptedOutputTypes(
-                    scope_apps, scope_action, scoped, \retries), !attempted_keys{$1})) {
+                    scope_apps, scope_action, scoped, \retries, options_only), !attempted_keys{$1})) {
                 DataProviderActionCatalog::checkFork();
                 # the worker could need the module that this thread is loading (see initPending())
                 if (get_module_context_path()) {
@@ -10114,7 +10342,8 @@ if (SandboxManager::isRestricted()) {
                 # only the keys that this reader's job attempted count: a job that it waited for can end without
                 # attempting its keys (its worker ended), and they are attempted again in the next round
                 try {
-                    map attempted_keys{$1} = True, DataProviderActionCatalog::resolveOutputTypesOnWorker(unattempted);
+                    map attempted_keys{$1} = True, DataProviderActionCatalog::resolveOutputTypesOnWorker(unattempted,
+                        options_only);
                 } catch (hash<ExceptionInfo> ex) {
                     # only retries of callbacks whose failures are retained, which no catalog worker can attempt
                     # (there is none, the workers were stopped, also while the retry was queued, or one could not
@@ -10132,7 +10361,7 @@ if (SandboxManager::isRestricted()) {
             if (no_worker && scoped) {
                 hash<string, bool> now_retries;
                 if (map $1, DataProviderActionCatalog::getUnattemptedOutputTypes(scope_apps, scope_action, scoped,
-                        \now_retries), !now_retries{$1}) {
+                        \now_retries, options_only), !now_retries{$1}) {
                     throw no_worker.err, no_worker.desc;
                 }
             }
@@ -10140,7 +10369,7 @@ if (SandboxManager::isRestricted()) {
             # failure, also of a callback that failed for another reader while it waited
             if (scoped) {
                 if (list<hash<DataProviderInitializationFailureInfo>> failures
-                        = DataProviderActionCatalog::getOutputTypeFailures(scope_apps, scope_action)) {
+                        = DataProviderActionCatalog::getOutputTypeFailures(scope_apps, scope_action, options_only)) {
                     DataProviderActionCatalog::throwOutputTypeFailures(failures);
                 }
             }
@@ -10180,15 +10409,20 @@ if (SandboxManager::isRestricted()) {
                             continue;
                         }
                         attempted{key} = True;
-                        *code get_output_type = app_actionmap{i.key}{j.key}.get_output_type;
-                        if (!get_output_type || !top_actionmap{key}) {
+                        if (!top_actionmap{key}) {
                             continue;
                         }
-                        pending += {
-                            "app": i.key,
-                            "action": j.key,
-                            "get_output_type": get_output_type,
-                        };
+                        # one item for each callback, the options first
+                        foreach string member in (options_only ? ("options",) : ("options", "output_type")) {
+                            if (*code callback = app_actionmap{i.key}{j.key}{"get_" + member}) {
+                                pending += {
+                                    "app": i.key,
+                                    "action": j.key,
+                                    "member": member,
+                                    "callback": callback,
+                                };
+                            }
+                        }
                     }
                 }
             }
@@ -10243,7 +10477,13 @@ if (SandboxManager::isRestricted()) {
                 remove _dp_pub_batch_cleanups;
                 _dp_pub_batch_id = use_pub_batch ? (_dp_pub_batch_seq = (_dp_pub_batch_seq ?? 0) + 1) : 0;
                 *string batch_app;
+                # the key of the last action whose options could not be built: its output type is not built either
+                *string failed_options;
                 foreach hash<auto> item in (pending) {
+                    if (item.member == "output_type" && exists failed_options
+                            && failed_options == item.app + "/" + item.action) {
+                        continue;
+                    }
                     if (use_pub_batch) {
                         if (exists batch_app && batch_app != item.app) {
                             DataProviderActionCatalog::runPublicationBatchCleanups();
@@ -10258,13 +10498,24 @@ if (SandboxManager::isRestricted()) {
                     # recorded under the catalog lock: copied as plain data here, without it, and the original
                     # released (see runForFailure()) (qore#9682)
                     if (*hash<ExceptionInfo> ex = DataProviderActionCatalog::runForFailure(sub () {
-                            item.output_type = item.get_output_type();
+                            # a value of another type is a failure of this callback
+                            code callback = item.callback;
+                            if (item.member == "options") {
+                                *hash<string, hash<ActionOptionInfo>> options = callback();
+                                item.value = options;
+                            } else {
+                                *AbstractDataProviderType output_type = callback();
+                                item.value = output_type;
+                            }
                             if (use_pub_batch && _dp_pub_batch) {
                                 item.deferred_pub = _dp_pub_batch;
                             }
                         })) {
                         item.ex = ex;
                         item.ex_plain = True;
+                        if (item.member == "options") {
+                            failed_options = item.app + "/" + item.action;
+                        }
                         # in the results before the cleanups, which run code
                         results += item;
                         if (use_pub_batch) {
@@ -10287,7 +10538,7 @@ if (SandboxManager::isRestricted()) {
             }
             foreach hash<auto> ai in (app_indices.pairIterator()) {
                 list<int> idxs = ai.value;
-                # one output type with no deferred values is published by publishOutputType() below
+                # one output type with no deferred values is published by publishDeferredValue() below
                 if (idxs.size() == 1 && !results[idxs[0]].deferred_pub) {
                     continue;
                 }
@@ -10358,6 +10609,7 @@ if (SandboxManager::isRestricted()) {
         interrupt or limit of the reader ends only its wait)
 
         @param pending_keys the \c "app/action" keys of the actions whose callbacks have not been attempted
+        @param options_only @ref True if only the options are built
 
         @throw DATA-PROVIDER-LAZY-INIT-ERROR there is no catalog worker
         @throw DATA-PROVIDER-LAZY-WORKER-STOPPED the catalog worker ended before it attempted the callbacks
@@ -10365,10 +10617,11 @@ if (SandboxManager::isRestricted()) {
 
         @return the keys that the job of this reader attempted; not those that it waited for
     */
-    private:internal static list<string> resolveOutputTypesOnWorker(list<string> pending_keys) {
+    private:internal static list<string> resolveOutputTypesOnWorker(list<string> pending_keys, bool options_only) {
         # a hash of any values: a literal of only bool values would be narrowed to hash<string, bool>
         hash<auto> job;
         job.output_types = True;
+        job.options_only = options_only;
         job.output_keys = pending_keys;
         # queues a job only for the keys that no other job attempts (see runOnWorker())
         list<string> own = DataProviderActionCatalog::runOnWorker(job) ?? ();
@@ -10519,10 +10772,12 @@ if (SandboxManager::isRestricted()) {
             failures = map DataProviderActionCatalog::getGeneralFailure($1), failures;
         }
         hash<DataProviderInitializationFailureInfo> failure = failures[0];
-        throw "ACTION-OUTPUT-TYPE-ERROR", sprintf("the output type of action %y of application %y cannot be "
-            "built: %s: %s%s", failure.action, failure.app, failure.error, failure.description,
+        # while the action has the callback of its options, the failure is that of the options
+        throw "ACTION-OUTPUT-TYPE-ERROR", sprintf("the %s of action %y of application %y cannot be "
+            "built: %s: %s%s", app_actionmap{failure.app}{failure.action}.get_options ? "options" : "output type",
+            failure.action, failure.app, failure.error, failure.description,
             failures.size() > 1
-                ? sprintf(" (the output types of %d other action(s) cannot be built either: %y)",
+                ? sprintf(" (the options or output types of %d other action(s) cannot be built either: %y)",
                     failures.size() - 1, (map $1.app + "/" + $1.action, failures[1..]))
                 : ""), failures;
     }
@@ -10537,7 +10792,8 @@ if (SandboxManager::isRestricted()) {
         @param retries set to the keys returned that are retries of callbacks that failed
     */
     private:internal static *list<string> getUnattemptedOutputTypes(*softlist<string> scope_apps,
-            *string scope_action, bool scoped = False, *reference<hash<string, bool>> retries) {
+            *string scope_action, bool scoped = False, *reference<hash<string, bool>> retries,
+            bool options_only = False) {
         list<string> rv = ();
         retries = {};
         DataProviderCatalogLock al(lck, \DataProviderActionCatalog::deliverCatalogChanges());
@@ -10551,7 +10807,7 @@ if (SandboxManager::isRestricted()) {
                 }
                 string key = i.key + "/" + j.key;
                 if ((j.value || (scoped && DataProviderActionCatalog::isOutputTypeRetryDue(i.key, j.key)))
-                        && app_actionmap{i.key}{j.key}.get_output_type && top_actionmap{key}) {
+                        && DataProviderActionCatalog::hasDeferredValue(i.key, j.key, options_only)) {
                     rv += key;
                     if (!j.value) {
                         retries{key} = True;
@@ -10588,7 +10844,7 @@ if (SandboxManager::isRestricted()) {
     #! Returns the retained failures of the output-type callbacks in scope that failed and have not been attempted
     #! again since
     private:internal static list<hash<DataProviderInitializationFailureInfo>> getOutputTypeFailures(
-            *softlist<string> scope_apps, *string scope_action) {
+            *softlist<string> scope_apps, *string scope_action, bool options_only = False) {
         list<hash<DataProviderInitializationFailureInfo>> rv = ();
         DataProviderCatalogLock al(lck, \DataProviderActionCatalog::deliverCatalogChanges());
         foreach hash<auto> i in (resolve_output_types.pairIterator()) {
@@ -10599,13 +10855,29 @@ if (SandboxManager::isRestricted()) {
                 if (scope_action && j.key != scope_action) {
                     continue;
                 }
-                if (!j.value && app_actionmap{i.key}{j.key}.get_output_type && top_actionmap{i.key + "/" + j.key}
+                if (!j.value && DataProviderActionCatalog::hasDeferredValue(i.key, j.key, options_only)
                         && initialization_failure_map{i.key}{j.key}) {
                     rv += initialization_failure_map{i.key}{j.key};
                 }
             }
         }
         return rv;
+    }
+
+    #! Returns @ref True if an action in the catalog has a callback that has not built its value yet
+    /** @param options_only @ref True to look only at \c get_options
+    */
+    private:internal static bool hasDeferredValue(string app, string action, bool options_only) {
+        *hash<DataProviderActionInfo> info = app_actionmap{app}{action};
+        return (info.get_options || (!options_only && info.get_output_type)) && top_actionmap{app + "/" + action};
+    }
+
+    #! Returns @ref True if the options of an action, or of any action of an application, have not been built yet
+    private:internal static bool hasDeferredOptions(string app, *string action) {
+        if (exists action) {
+            return exists app_actionmap{app}{action}.get_options;
+        }
+        return exists (map True, app_actionmap{app}.iterator(), $1.get_options)[0];
     }
 
     #! Describes the actions whose output types resolveOutputTypes() resolves, for an error message
@@ -10852,8 +11124,8 @@ if (SandboxManager::isRestricted()) {
                     continue;
                 }
                 state.results[idx].included = True;
-                if (exists state.results[idx].output_type) {
-                    push values, state.results[idx].output_type;
+                if (exists state.results[idx].value) {
+                    push values, state.results[idx].value;
                 }
                 # the values deferred by the callback are published with the batch: a commit stores its value in a
                 # shared object, and the output type need not reach it
@@ -10894,12 +11166,12 @@ if (SandboxManager::isRestricted()) {
         }
     }
 
-    #! Returns @ref True if the action of a resolved output type is the one whose callback ran; lck is held
+    #! Returns @ref True if the action of a value built is the one whose callback ran; lck is held
     private:internal static bool outputTypeCurrent(hash<auto> item) {
         string key = item.app + "/" + item.action;
         *hash<DataProviderActionInfo> top_action = top_actionmap{key};
         *hash<DataProviderActionInfo> app_action = app_actionmap{item.app}{item.action};
-        return top_action && app_action && top_action.get_output_type == item.get_output_type;
+        return top_action && app_action && top_action{"get_" + item.member} == item.callback;
     }
 
     #! Returns the commits of the deferred values of the given results that were published and stored
@@ -10928,70 +11200,94 @@ if (SandboxManager::isRestricted()) {
         item.stored = True;
         if (!item.ex) {
             try {
-                DataProviderActionCatalog::publishOutputType(item.app, item.action, item.get_output_type,
-                    item.output_type, batch_published && (item.included ?? False));
+                DataProviderActionCatalog::publishDeferredValue(item.app, item.action, item.member, item.callback,
+                    item.value, batch_published && (item.included ?? False));
             } catch (hash<ExceptionInfo> ex) {
                 item.ex = ex;
             }
         }
         if (item.ex) {
             if (*hash<DataProviderInitializationFailureInfo> failure
-                    = DataProviderActionCatalog::recordOutputTypeFailure(item.app, item.action,
-                        item.get_output_type, item.ex, item.ex_plain ?? False)) {
+                    = DataProviderActionCatalog::recordDeferredFailure(item.app, item.action, item.member,
+                        item.callback, item.ex, item.ex_plain ?? False)) {
                 return (failure,);
             }
         }
         return ();
     }
 
-    #! Publishes a resolved output type; the catalog lock must be held
+    #! Publishes the options or the output type that a callback built; the catalog lock must be held
     /** Nothing is published into an action that was resolved, removed or replaced while its callback ran.
+
+        @param member \c "options" or \c "output_type"
+        @param callback the \c get_options or \c get_output_type callback that built the value
     */
-    private:internal static publishOutputType(string app, string action, code get_output_type,
-            *AbstractDataProviderType output_type, bool already_published = False) {
+    private:internal static publishDeferredValue(string app, string action, string member, code callback, auto value,
+            bool already_published = False) {
         DataProviderActionCatalog::waitForPublication(app);
         string key = app + "/" + action;
+        string getter = "get_" + member;
         *hash<DataProviderActionInfo> top_action = top_actionmap{key};
         *hash<DataProviderActionInfo> app_action = app_actionmap{app}{action};
-        if (!top_action || !app_action || top_action.get_output_type != get_output_type) {
+        if (!top_action || !app_action || top_action{getter} != callback) {
             return;
         }
-        if (exists output_type && !already_published) {
-            DataProviderActionCatalog::publishForCatalog(app, output_type);
+        if (exists value && !already_published) {
+            DataProviderActionCatalog::publishForCatalog(app, value);
         }
         # the stores are made as a whole: a stop of the thread is raised after them
-        defer_thread_cancel(\DataProviderActionCatalog::storePublishedOutputType(), app, action, get_output_type,
-            output_type, top_action, app_action);
+        defer_thread_cancel(\DataProviderActionCatalog::storePublishedValue(), app, action, member, callback, value,
+            top_action, app_action);
     }
 
-    #! Stores the output type that publishOutputType() published in the action; lck is held
+    #! Stores the value that publishDeferredValue() published in the action; lck is held
     /** Runs with the cancellation of the thread deferred, and runs no code of a caller
+
+        @param member \c "options" or \c "output_type"
+        @param callback the callback that built the value
     */
-    private:internal static storePublishedOutputType(string app, string action, code get_output_type,
-            *AbstractDataProviderType output_type, hash<DataProviderActionInfo> top_action,
-            hash<DataProviderActionInfo> app_action) {
+    private:internal static storePublishedValue(string app, string action, string member, code callback, auto value,
+            hash<DataProviderActionInfo> top_action, hash<DataProviderActionInfo> app_action) {
         string key = app + "/" + action;
-        top_action.output_type = output_type;
-        app_action.output_type = output_type;
-        remove top_action.get_output_type;
-        remove app_action.get_output_type;
+        string getter = "get_" + member;
+        # an action without a value has no such member, as when it is registered without one
+        if (exists value) {
+            top_action{member} = value;
+            app_action{member} = value;
+        }
+        remove top_action{getter};
+        remove app_action{getter};
         DataProviderActionCatalog::keepUntilUnlocked(top_actionmap{key});
         DataProviderActionCatalog::keepUntilUnlocked(app_actionmap{app}{action});
         top_actionmap{key} = top_action;
         app_actionmap{app}{action} = app_action;
-        remove resolve_output_types{app}{action};
-        if (!resolve_output_types{app}) {
-            remove resolve_output_types{app};
-        }
         # not a callback that the options callback added: it is not part of a registration of the action, which is
         # compared with the callback that the action was registered with (qore#9018)
         *hash<DataProviderActionInfo> completed = completed_registrations{app}{action};
-        if (!completed || completed.get_output_type == get_output_type) {
-            DataProviderActionCatalog::keepUntilUnlocked(resolved_output_type_callbacks{app}{action});
-            resolved_output_type_callbacks{app}{action} = get_output_type;
+        if (!completed || completed{getter} == callback) {
+            if (member == "options") {
+                DataProviderActionCatalog::keepUntilUnlocked(resolved_options_callbacks{app}{action});
+                resolved_options_callbacks{app}{action} = callback;
+            } else {
+                DataProviderActionCatalog::keepUntilUnlocked(resolved_output_type_callbacks{app}{action});
+                resolved_output_type_callbacks{app}{action} = callback;
+            }
         }
         ++catalog_revision;
         DataProviderActionCatalog::replaceSchemeAction(app_action);
+        # the state of the action is that of its options while they have not been built, also if they were refused in
+        # the publication that stores the output type
+        if (app_action.get_options) {
+            return;
+        }
+        if (app_action.get_output_type) {
+            resolve_output_types{app}{action} = True;
+        } else {
+            remove resolve_output_types{app}{action};
+            if (!resolve_output_types{app}) {
+                remove resolve_output_types{app};
+            }
+        }
         # a failure retained from an earlier attempt no longer applies
         DataProviderActionCatalog::clearSuccessfulInitializationState(app, action);
     }
@@ -11072,11 +11368,9 @@ if (SandboxManager::isRestricted()) {
         }
     }
 
-    #! Retains the failure of an output-type callback; the catalog lock must be held
-    /** @param app registered application name
-        @param action registered action name
-        @param get_output_type callback whose identity is checked against the current registration
-        @param ex exception raised while resolving or publishing the output type
+    #! Retains the failure of a \c get_options or \c get_output_type callback; the catalog lock must be held
+    /** @param member \c "options" or \c "output_type"
+        @param callback the callback that failed, or whose value was refused
         @param plain @ref True if \a ex was copied as plain data already (see
         DataProviderSandboxState::toPlainFailure()), before the catalog lock was taken: the failure of a callback is; a
         failure that the catalog raises under its lock (a refused publication) is copied here
@@ -11084,10 +11378,10 @@ if (SandboxManager::isRestricted()) {
         @return the failure retained, or @ref nothing if the action was resolved, removed or replaced while its
         callback ran, in which case the failure no longer describes the action
     */
-    private:internal static *hash<DataProviderInitializationFailureInfo> recordOutputTypeFailure(string app, string action,
-            code get_output_type, hash<ExceptionInfo> ex, bool plain = False) {
+    private:internal static *hash<DataProviderInitializationFailureInfo> recordDeferredFailure(string app,
+            string action, string member, code callback, hash<ExceptionInfo> ex, bool plain = False) {
         *hash<DataProviderActionInfo> app_action = app_actionmap{app}{action};
-        if (!app_action || app_action.get_output_type != get_output_type) {
+        if (!app_action || app_action{"get_" + member} != callback) {
             return;
         }
         *list<string> owners = actionmodmap{app}{action} ? sort(keys actionmodmap{app}{action}) : NOTHING;
@@ -11274,6 +11568,7 @@ if (SandboxManager::isRestricted()) {
         DataProviderActionCatalog::setOptionsGeneration(app, action, False);
         DataProviderActionCatalog::keepUntilUnlocked(remove completed_registrations{app}{action});
         DataProviderActionCatalog::keepUntilUnlocked(remove resolved_output_type_callbacks{app}{action});
+        DataProviderActionCatalog::keepUntilUnlocked(remove resolved_options_callbacks{app}{action});
         remove resolve_output_types{app}{action};
         if (!resolve_output_types{app}) {
             remove resolve_output_types{app};
@@ -11325,6 +11620,7 @@ if (SandboxManager::isRestricted()) {
         remove resolve_output_types{name};
         # what is removed is released when lck is released (see keepUntilUnlocked())
         DataProviderActionCatalog::keepUntilUnlocked(remove resolved_output_type_callbacks{name});
+        DataProviderActionCatalog::keepUntilUnlocked(remove resolved_options_callbacks{name});
         DataProviderActionCatalog::keepUntilUnlocked(remove completed_registrations{name});
         DataProviderActionCatalog::removeOptionsGenerations(name);
         DataProviderActionCatalog::removeExternalIoModuleApp(name);
@@ -11477,7 +11773,7 @@ if (SandboxManager::isRestricted()) {
     /** @param app the application name
         @param action the action name, if any
         @param keep_failure keeps the failure retained for the action: a failure retained again replaces it, so that
-        a retry that fails the same way changes no catalog revision (see recordOutputTypeFailure())
+        a retry that fails the same way changes no catalog revision (see recordDeferredFailure())
     */
     private:internal static clearSuccessfulInitializationState(string app,
             *string action, bool keep_failure = False) {
@@ -12367,21 +12663,23 @@ if (SandboxManager::isRestricted()) {
     private:internal static bool waitForInit(string app) {
         int tid = gettid();
         string tkey = tid.toString();
-        Counter wait_for;
+        *Counter wait_for;
+        # removing the entry cannot fail; set before the wait is recorded, so that no entry can stay
+        on_exit if (wait_for) {
+            remove init_waits{tkey};
+        }
         {
             AutoLock al(init_lck);
             *hash<auto> owner = init_owners{app};
             if (!owner || owner.tid == tid || DataProviderActionCatalog::initWaitCycle(app, tid)) {
                 return False;
             }
+            wait_for = owner.done;
             init_waits{tkey} = app;
 %ifdef QoreDebug
             init_wait_cond.broadcast();
 %endif
-            wait_for = owner.done;
         }
-        # removing the entry cannot fail
-        on_exit remove init_waits{tkey};
         wait_for.waitForZero();
         return True;
     }
@@ -12433,7 +12731,7 @@ if (SandboxManager::isRestricted()) {
             return "the delivery of catalog changes";
         }
         if (job.output_types) {
-            return sprintf("the output types of actions %y", job.output_keys);
+            return sprintf("the %s of actions %y", job.options_only ? "options" : "output types", job.output_keys);
         }
         if (job.static_init) {
             return "the static initialization of the data provider module";
@@ -12932,7 +13230,8 @@ if (SandboxManager::isRestricted()) {
             if (job.output_types) {
                 Priv::_own_job = "output_types";
                 # a callback that failed is attempted again if its retry is due (see resolveOutputTypes())
-                DataProviderActionCatalog::resolveOutputTypes(NOTHING, NOTHING, False, True, job.output_keys);
+                DataProviderActionCatalog::resolveOutputTypes(NOTHING, NOTHING, False, True, job.output_keys,
+                    job.options_only ?? False);
             } else if (job.static_init) {
                 Priv::_own_job = "static_init";
                 # on the worker, the initializers run on this thread (see runStaticInitOnWorker())
@@ -13241,6 +13540,7 @@ if (SandboxManager::isRestricted()) {
         never pending, so a stop that ends it is raised to the registrant, and it is not restored
     */
     private:internal static runRegistrationNow(hash<auto> h) {
+        h.own_load = DataProviderActionCatalog::isOwnLoad(h.module_context);
         DataProviderActionCatalog::runInitNow(sub () {
             DataProviderActionCatalog::doInit(h, True);
         });
@@ -13297,7 +13597,7 @@ if (SandboxManager::isRestricted()) {
 
     #! Returns an action as the getters give it to the current thread; see @ref dataprovider_reader_callbacks
     private:internal static *hash<DataProviderActionInfo> readerAction(*hash<DataProviderActionInfo> action) {
-        if ((!action.get_output_type && !action.get_dynamic_options)
+        if ((!action.get_output_type && !action.get_dynamic_options && !action.get_options)
                 || !DataProviderActionCatalog::readsActingCallbacks()) {
             return action;
         }
@@ -13325,14 +13625,20 @@ if (SandboxManager::isRestricted()) {
 
     #! Returns a copy of an action whose callbacks are replaced by closures of the catalog that act for their caller
     /** The closures call no code that the action's registration gave: the \c get_output_type closure returns the
-        output type that getAppActionEx() resolves for its caller, and the \c get_dynamic_options closure sets its
-        argument to the action with the options that checkAppActionOptions() builds for its caller; both follow the
-        catalog's routing and the rules of the code that calls them, when it calls them, and the restrictions of the
-        reader that they were created for, which they record (qore#8882)
+        output type that getAppActionEx() resolves for its caller, the \c get_options closure the options in the same
+        way, and the \c get_dynamic_options closure sets its argument to the action with the options that
+        checkAppActionOptions() builds for its caller; all follow the catalog's routing and the rules of the code that
+        calls them, when it calls them, and the restrictions of the reader that they were created for, which they record
+        (qore#8882)
     */
     private:internal static hash<DataProviderActionInfo> actingAction(hash<DataProviderActionInfo> action) {
         string app = action.app;
         string name = action.action;
+        if (action.get_options) {
+            action.get_options = *hash<string, hash<ActionOptionInfo>> sub () {
+                return DataProviderActionCatalog::getAppActionEx(app, name, False).options;
+            };
+        }
         if (action.get_output_type) {
             action.get_output_type = *AbstractDataProviderType sub () {
                 return DataProviderActionCatalog::getAppActionEx(app, name).output_type;
@@ -13931,7 +14237,11 @@ if (SandboxManager::isRestricted()) {
         int tid = gettid();
         string tkey = tid.toString();
         while (True) {
-            Counter wait_for;
+            *Counter wait_for;
+            # removing the entry cannot fail; set before the wait is recorded, so that no entry can stay
+            on_exit if (wait_for) {
+                remove init_waits{tkey};
+            }
             {
                 AutoLock al(init_lck);
                 *hash<auto> owner = init_owners{app};
@@ -13954,14 +14264,12 @@ if (SandboxManager::isRestricted()) {
                         "while another thread initializes it: the initialization can need the lock of the schema, "
                         "which this thread holds", app);
                 }
+                wait_for = owner.done;
                 init_waits{tkey} = app;
 %ifdef QoreDebug
                 init_wait_cond.broadcast();
 %endif
-                wait_for = owner.done;
             }
-            # removing the entry cannot fail
-            on_exit remove init_waits{tkey};
             wait_for.waitForZero();
         }
     }
@@ -14643,6 +14951,7 @@ if (SandboxManager::isRestricted()) {
         *string save_owner = _mod_init_owner;
         *string save_load = _mod_init_load_ctx;
         *string save_name = _mod_init_name;
+        *bool save_own_load = _mod_init_own_load;
         *int save_reg = _lazy_reg_id;
         *bool save_deferred = _trusted_deferred_init;
         *hash<auto> save_app = _app_init;
@@ -14652,6 +14961,7 @@ if (SandboxManager::isRestricted()) {
             _mod_init_owner = save_owner;
             _mod_init_load_ctx = save_load;
             _mod_init_name = save_name;
+            _mod_init_own_load = save_own_load;
             _lazy_reg_id = save_reg;
             _trusted_deferred_init = save_deferred;
         }
@@ -14673,6 +14983,8 @@ if (SandboxManager::isRestricted()) {
         # capture the module load context in effect here, so that a module loaded by the
         # closure below can be told apart from this one and own what it registers itself
         _mod_init_load_ctx = get_module_context_path();
+        # set only for a registration that runs at once
+        _mod_init_own_load = h.own_load;
         # the action definitions that the initializer builds can name their owner for its registrations (see
         # DataProvider::runRegistrationScope()); the record ends with the initializer
         if (h.registered) {
@@ -14719,9 +15031,13 @@ hashdecl DataProviderPreparedActionInfo {
     string key;
     #! @ref True if the action keeps a deferred output type (\c get_output_type)
     bool has_get_output_type = False;
+    #! for a duplicate: @ref True if the options that its \c get_options callback built are published into the action
+    #! registered
+    bool publish_deferred_options = False;
     #! @ref True if the callbacks of the action ran at registration, on the registering thread
     bool callbacks_ran = False;
-    #! the exception of a \c get_output_type callback that ran at registration and failed, which is retained
+    #! the exception of a \c get_options or \c get_output_type callback that ran at registration and failed, which is
+    #! retained: that of \c get_options if the action still has it, as the output type is built only after the options
     *hash<ExceptionInfo> output_type_failure;
     #! the exception of a \c get_dynamic_options callback that ran at registration and failed, which is retained
     *hash<ExceptionInfo> options_failure;
@@ -14766,6 +15082,8 @@ hashdecl DataProviderKeptActionInfo {
     *hash<DataProviderActionInfo> completed;
     #! the callback that gave the output type of the action
     *code output_type_callback;
+    #! the callback that gave the options of the action (\c get_options)
+    *code options_callback;
     #! the modules that registered the action: path -> name
     hash<string, string> owners = {};
 }
@@ -14775,6 +15093,10 @@ thread_local *string _mod_init_ctx;
 thread_local *string _mod_init_owner;
 #! The module load context in effect when the deferred initialization in progress was started
 thread_local *string _mod_init_load_ctx;
+#! @ref True if the initialization in progress runs at once, in the load of the module that it belongs to
+/** See DataProviderActionCatalog::isOwnLoad()
+*/
+thread_local *bool _mod_init_own_load;
 #! The name of the module that made the lazy action registration in progress
 thread_local *string _mod_init_name;
 

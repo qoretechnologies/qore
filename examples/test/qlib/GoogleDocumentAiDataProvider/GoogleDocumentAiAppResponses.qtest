@@ -1,0 +1,625 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# test-platform: macos - connections to a loopback test server
+
+/*  GoogleDocumentAiAppResponses.qtest Copyright 2026 Qore Technologies, s.r.o.
+
+    Permission is hereby granted, free of charge, to any person obtaining a
+    copy of this software and associated documentation files (the "Software"),
+    to deal in the Software without restriction, including without limitation
+    the rights to use, copy, modify, merge, publish, distribute, sublicense,
+    and/or sell copies of the Software, and to permit persons to whom the
+    Software is furnished to do so, subject to the following conditions:
+
+    The above copyright notice and this permission notice shall be included in
+    all copies or substantial portions of the Software.
+
+    THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+    IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+    FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+    AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+    LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING
+    FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
+    DEALINGS IN THE SOFTWARE.
+*/
+
+%modern
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires ../../LiveProviderTest.qm
+%requires ../../TestConnectionCount.qm
+%requires QUnit
+%requires ../../LiveProviderTest.qm
+%requires GoogleDocumentAiDataProvider
+%requires HttpServer
+%requires HttpServerUtil
+%requires Logger
+%requires json
+
+%exec-class GoogleDocumentAiAppResponsesTest
+
+class DocAiRecorderHandler inherits AbstractHttpRequestHandler {
+    public {
+        Mutex mutex();
+        list<hash<auto>> calls = ();
+        hash<auto> response = {};
+    }
+
+    hash<HttpResponseInfo> handleRequest(hash<auto> cx, hash<auto> hdr, *data body) {
+        if (TestConnectionCount::foreignTcpRequest(cx)) {
+            return <HttpResponseInfo>{"code": 404};
+        }
+        AutoLock lock(mutex);
+        string raw = cx.raw_path ?? hdr.path;
+        if (raw == "/token") {
+            return makeResponse({"Content-Type": "application/json"}, 200,
+                make_json({"access_token": "docai-app-responses-token", "expires_in": 3600, "token_type": "Bearer"}));
+        }
+        string path = raw;
+        hash<string, string> query = {};
+        int qpos = index(raw, "?");
+        if (qpos >= 0) {
+            path = substr(raw, 0, qpos);
+            string qs = substr(raw, qpos + 1);
+            foreach string pair in (qs.split("&")) {
+                if (!pair.val()) {
+                    continue;
+                }
+                int eq = index(pair, "=");
+                if (eq >= 0) {
+                    query{decode_url(substr(pair, 0, eq))} = decode_url(substr(pair, eq + 1));
+                } else {
+                    query{decode_url(pair)} = "";
+                }
+            }
+        }
+        auto parsed_body;
+        if (body.val()) {
+            string bstr = body.typeCode() == NT_BINARY ? body.toString("utf-8") : string(body);
+            try {
+                parsed_body = parse_json(bstr);
+            } catch () {
+                parsed_body = bstr;
+            }
+        }
+        push calls, {
+            "method": hdr.method,
+            "path": path,
+            "raw_path": raw,
+            "query": query,
+            "body": parsed_body,
+            "headers": hdr,
+        };
+        return makeResponse({"Content-Type": "application/json"}, 200, make_json(response));
+    }
+
+    reset(hash<auto> resp = {}) {
+        AutoLock lock(mutex);
+        calls = ();
+        response = resp;
+    }
+}
+
+public class GoogleDocumentAiAppResponsesTest inherits QUnit::Test {
+    private {
+        HttpServer server;
+        DocAiRecorderHandler handler();
+        string endpoint;
+        string credentials;
+        GoogleDocumentAiRestConnection connection;
+        AbstractDataProvider root;
+        const Project = "fixture-project";
+        const Region = "us";
+        const Base = "projects/fixture-project/locations/us";
+        const ProcId = "proc-1";
+        const VerId = "ver-1";
+        const EvalId = "eval-1";
+        const OpId = "op-1";
+        const SchemaId = "schema-1";
+        const SchemaVerId = "sv-1";
+    }
+
+    constructor() : Test("GoogleDocumentAiAppResponses", "1.0") {
+        addTestCase("locations and processor types", \locationsAndProcessorTypesTests());
+        addTestCase("processors lifecycle and default version", \processorsTests());
+        addTestCase("processor versions, batch, and evaluations", \processorVersionsAndEvaluationsTests());
+        addTestCase("operations list, get, and cancel", \operationsTests());
+        addTestCase("schemas and schema versions", \schemasTests());
+        addTestCase("beta dataset and version import actions", \betaDatasetTests());
+        addTestCase("remaining reference data kinds", \referenceDataTests());
+        set_return_value(main());
+    }
+
+    globalSetUp() {
+        server = new HttpServer(<HttpServerOptionInfo>{
+            "logger": new Logger::Logger("docai-app-responses", Logger::LoggerLevel::ERROR),
+        });
+        server.setDefaultHandler("fixture", handler);
+        endpoint = sprintf("http://127.0.0.1:%d",
+            server.addListener(<HttpListenerOptionInfo>{"node": "127.0.0.1", "service": 0}).port);
+        credentials = tmp_location() + "/qore-docai-app-" + get_random_string(16) + ".json";
+        File file();
+        file.open2(credentials, O_CREAT | O_EXCL | O_WRONLY, 0600);
+        file.write(make_json({
+            "type": "authorized_user",
+            "client_id": "fixture-client",
+            "client_secret": "fixture-secret",
+            "refresh_token": "fixture-refresh",
+            "token_uri": endpoint + "/token",
+            "quota_project_id": "fixture-quota",
+        }));
+        file.close();
+        connection = new GoogleDocumentAiRestConnection({
+            "name": "docai-app-responses",
+            "url": endpoint,
+            "opts": {
+                "gcp_project_id": Project,
+                "gcp_region": Region,
+                "gcp_sa_json_path": credentials,
+            },
+        });
+        root = connection.getDataProvider();
+    }
+
+    globalTearDown() {
+        delete server;
+        if (is_file(credentials)) {
+            unlink(credentials);
+        }
+        GcpAuth::clearTokenCache();
+    }
+
+    private AbstractDataProvider action(string name) {
+        return root.getChildProvider(name);
+    }
+
+    private hash<auto> last() {
+        return handler.calls[-1];
+    }
+
+    locationsAndProcessorTypesTests() {
+        # list-locations
+        handler.reset({"locations": ({"name": Base, "locationId": Region},)});
+        auto res = action("list-locations").doRequest({"pageSize": 10});
+        assertEq("GET", last().method);
+        assertEq("/v1/projects/" + Project + "/locations", last().path);
+        assertEq("10", last().query.pageSize);
+        assertEq(Region, res.locations[0].locationId);
+
+        # get-location
+        handler.reset({"name": Base, "locationId": Region});
+        res = action("get-location").doRequest({});
+        assertEq("GET", last().method);
+        assertEq("/v1/" + Base, last().path);
+        assertEq(Base, res.name);
+
+        # list-processor-types
+        handler.reset({"processorTypes": ({"name": Base + "/processorTypes/INVOICE_PROCESSOR",
+            "type": "INVOICE_PROCESSOR"},)});
+        res = action("list-processor-types").doRequest({"pageSize": 25});
+        assertEq("GET", last().method);
+        assertEq("/v1/" + Base + "/processorTypes", last().path);
+        assertEq("25", last().query.pageSize);
+        assertEq("INVOICE_PROCESSOR", res.processorTypes[0].type);
+
+        # get-processor-type
+        handler.reset({"name": Base + "/processorTypes/INVOICE_PROCESSOR", "type": "INVOICE_PROCESSOR"});
+        res = action("get-processor-type").doRequest({"processor_type": "INVOICE_PROCESSOR"});
+        assertEq("GET", last().method);
+        assertEq("/v1/" + Base + "/processorTypes/INVOICE_PROCESSOR", last().path);
+        assertEq("INVOICE_PROCESSOR", res.type);
+    }
+
+    processorsTests() {
+        string proc_name = Base + "/processors/" + ProcId;
+
+        # list-processors
+        handler.reset({"processors": ({"name": proc_name, "displayName": "Invoices"},)});
+        auto res = action("list-processors").doRequest({"pageSize": 5});
+        assertEq("GET", last().method);
+        assertEq("/v1/" + Base + "/processors", last().path);
+        assertEq("5", last().query.pageSize);
+        assertEq(proc_name, res.processors[0].name);
+
+        # create-processor
+        handler.reset({"name": proc_name, "type": "INVOICE_PROCESSOR", "displayName": "Invoices"});
+        res = action("create-processor").doRequest({"displayName": "Invoices", "type": "INVOICE_PROCESSOR"});
+        assertEq("POST", last().method);
+        assertEq("/v1/" + Base + "/processors", last().path);
+        assertEq("Invoices", last().body.displayName);
+        assertEq("INVOICE_PROCESSOR", last().body.type);
+        assertEq(proc_name, res.name);
+
+        # enable-processor
+        handler.reset({"name": Base + "/operations/" + OpId, "done": False});
+        res = action("enable-processor").doRequest({"processor_id": ProcId});
+        assertEq("POST", last().method);
+        assertEq("/v1/" + proc_name + ":enable", last().path);
+        assertEq(Base + "/operations/" + OpId, res.name);
+
+        # disable-processor
+        handler.reset({"name": Base + "/operations/" + OpId, "done": False});
+        res = action("disable-processor").doRequest({"processor_id": ProcId});
+        assertEq("POST", last().method);
+        assertEq("/v1/" + proc_name + ":disable", last().path);
+        assertEq(Base + "/operations/" + OpId, res.name);
+
+        # set-default-version (expands short version ID to full resource name)
+        handler.reset({"name": Base + "/operations/" + OpId, "done": False});
+        res = action("set-default-version").doRequest({
+            "processor_id": ProcId,
+            "defaultProcessorVersion": VerId,
+        });
+        assertEq("POST", last().method);
+        assertEq("/v1/" + proc_name + ":setDefaultProcessorVersion", last().path);
+        assertEq(proc_name + "/processorVersions/" + VerId, last().body.defaultProcessorVersion);
+        assertEq(Base + "/operations/" + OpId, res.name);
+
+        # delete-processor
+        handler.reset({"name": Base + "/operations/" + OpId, "done": False});
+        res = action("delete-processor").doRequest({"processor_id": ProcId});
+        assertEq("DELETE", last().method);
+        assertEq("/v1/" + proc_name, last().path);
+        assertEq(Base + "/operations/" + OpId, res.name);
+    }
+
+    processorVersionsAndEvaluationsTests() {
+        string proc_name = Base + "/processors/" + ProcId;
+        string ver_name = proc_name + "/processorVersions/" + VerId;
+        string eval_name = ver_name + "/evaluations/" + EvalId;
+        string op_name = Base + "/operations/" + OpId;
+
+        # list-processor-versions
+        handler.reset({"processorVersions": ({"name": ver_name, "displayName": "v1"},)});
+        auto res = action("list-processor-versions").doRequest({"processor_id": ProcId, "pageSize": 20});
+        assertEq("GET", last().method);
+        assertEq("/v1/" + proc_name + "/processorVersions", last().path);
+        assertEq("20", last().query.pageSize);
+        assertEq(ver_name, res.processorVersions[0].name);
+
+        # train-processor-version
+        handler.reset({"name": op_name, "done": False});
+        res = action("train-processor-version").doRequest({
+            "processor_id": ProcId,
+            "processorVersion": {"displayName": "trained-v1"},
+        });
+        assertEq("POST", last().method);
+        assertEq("/v1/" + proc_name + "/processorVersions:train", last().path);
+        assertEq("trained-v1", last().body.processorVersion.displayName);
+        assertEq(op_name, res.name);
+
+        # deploy-processor-version
+        handler.reset({"name": op_name, "done": False});
+        res = action("deploy-processor-version").doRequest({
+            "processor_id": ProcId,
+            "processor_version_id": VerId,
+        });
+        assertEq("POST", last().method);
+        assertEq("/v1/" + ver_name + ":deploy", last().path);
+        assertEq(op_name, res.name);
+
+        # undeploy-processor-version
+        handler.reset({"name": op_name, "done": False});
+        res = action("undeploy-processor-version").doRequest({
+            "processor_id": ProcId,
+            "processor_version_id": VerId,
+        });
+        assertEq("POST", last().method);
+        assertEq("/v1/" + ver_name + ":undeploy", last().path);
+        assertEq(op_name, res.name);
+
+        # start-version-batch-processing
+        handler.reset({"name": op_name, "done": False});
+        res = action("start-version-batch-processing").doRequest({
+            "processor_id": ProcId,
+            "processor_version_id": VerId,
+            "inputDocuments": {"gcsPrefix": {"gcsUriPrefix": "gs://fixture-bucket/in/"}},
+            "documentOutputConfig": {"gcsOutputConfig": {"gcsUri": "gs://fixture-bucket/out/"}},
+        });
+        assertEq("POST", last().method);
+        assertEq("/v1/" + ver_name + ":batchProcess", last().path);
+        assertEq("gs://fixture-bucket/in/", last().body.inputDocuments.gcsPrefix.gcsUriPrefix);
+        assertEq(op_name, res.name);
+
+        # evaluate-processor-version
+        handler.reset({"name": op_name, "done": False});
+        res = action("evaluate-processor-version").doRequest({
+            "processor_id": ProcId,
+            "processor_version_id": VerId,
+        });
+        assertEq("POST", last().method);
+        assertEq("/v1/" + ver_name + ":evaluateProcessorVersion", last().path);
+        assertEq(op_name, res.name);
+
+        # list-evaluations
+        handler.reset({"evaluations": ({"name": eval_name},)});
+        res = action("list-evaluations").doRequest({
+            "processor_id": ProcId,
+            "processor_version_id": VerId,
+            "pageSize": 10,
+        });
+        assertEq("GET", last().method);
+        assertEq("/v1/" + ver_name + "/evaluations", last().path);
+        assertEq(eval_name, res.evaluations[0].name);
+
+        # get-evaluation
+        handler.reset({"name": eval_name});
+        res = action("get-evaluation").doRequest({
+            "processor_id": ProcId,
+            "processor_version_id": VerId,
+            "evaluation_id": EvalId,
+        });
+        assertEq("GET", last().method);
+        assertEq("/v1/" + eval_name, last().path);
+        assertEq(eval_name, res.name);
+
+        # delete-processor-version
+        handler.reset({"name": op_name, "done": False});
+        res = action("delete-processor-version").doRequest({
+            "processor_id": ProcId,
+            "processor_version_id": VerId,
+        });
+        assertEq("DELETE", last().method);
+        assertEq("/v1/" + ver_name, last().path);
+        assertEq(op_name, res.name);
+    }
+
+    operationsTests() {
+        string op_name = Base + "/operations/" + OpId;
+
+        # list-operations requires filter
+        handler.reset({"operations": ()});
+        assertThrows("GOOGLE-DOCUMENTAI-REQUEST-ERROR", "filter", sub () {
+            action("list-operations").doRequest({"filter": ""});
+        });
+        assertEq(0, handler.calls.size());
+
+        # list-operations with filter
+        handler.reset({"operations": ({"name": op_name, "done": True},)});
+        auto res = action("list-operations").doRequest({"filter": "TYPE=BATCH_PROCESS_DOCUMENTS", "pageSize": 5});
+        assertEq("GET", last().method);
+        assertEq("/v1/" + Base + "/operations", last().path);
+        assertEq("TYPE=BATCH_PROCESS_DOCUMENTS", last().query.filter);
+        assertEq(op_name, res.operations[0].name);
+
+        # get-operation
+        handler.reset({"name": op_name, "done": True, "response": {}});
+        res = action("get-operation").doRequest({"operation_id": OpId});
+        assertEq("GET", last().method);
+        assertEq("/v1/" + op_name, last().path);
+        assertTrue(res.done);
+
+        # cancel-operation
+        handler.reset({});
+        res = action("cancel-operation").doRequest({"operation_id": OpId});
+        assertEq("POST", last().method);
+        assertEq("/v1/" + op_name + ":cancel", last().path);
+        assertEq({}, res);
+    }
+
+    schemasTests() {
+        string schema_name = Base + "/schemas/" + SchemaId;
+        string sv_name = schema_name + "/schemaVersions/" + SchemaVerId;
+
+        # list-schemas
+        handler.reset({"schemas": ({"name": schema_name, "displayName": "Invoice Schema"},)});
+        auto res = action("list-schemas").doRequest({"pageSize": 10});
+        assertEq("GET", last().method);
+        assertEq("/v1/" + Base + "/schemas", last().path);
+        assertEq(schema_name, res.schemas[0].name);
+
+        # get-schema
+        handler.reset({"name": schema_name, "displayName": "Invoice Schema"});
+        res = action("get-schema").doRequest({"schema_id": SchemaId});
+        assertEq("GET", last().method);
+        assertEq("/v1/" + schema_name, last().path);
+        assertEq("Invoice Schema", res.displayName);
+
+        # create-schema
+        handler.reset({"name": schema_name, "displayName": "Invoice Schema"});
+        res = action("create-schema").doRequest({"displayName": "Invoice Schema", "labels": {"env": "test"}});
+        assertEq("POST", last().method);
+        assertEq("/v1/" + Base + "/schemas", last().path);
+        assertEq("Invoice Schema", last().body.displayName);
+        assertEq(schema_name, res.name);
+
+        # list-schema-versions
+        handler.reset({"schemaVersions": ({"name": sv_name, "displayName": "v1"},)});
+        res = action("list-schema-versions").doRequest({"schema_id": SchemaId, "pageSize": 10});
+        assertEq("GET", last().method);
+        assertEq("/v1/" + schema_name + "/schemaVersions", last().path);
+        assertEq(sv_name, res.schemaVersions[0].name);
+
+        # get-schema-version
+        handler.reset({"name": sv_name, "displayName": "v1"});
+        res = action("get-schema-version").doRequest({"schema_id": SchemaId, "schema_version_id": SchemaVerId});
+        assertEq("GET", last().method);
+        assertEq("/v1/" + sv_name, last().path);
+        assertEq(sv_name, res.name);
+
+        # create-schema-version
+        handler.reset({"name": sv_name, "displayName": "v1"});
+        res = action("create-schema-version").doRequest({
+            "schema_id": SchemaId,
+            "displayName": "v1",
+            "schema": {"displayName": "root"},
+        });
+        assertEq("POST", last().method);
+        assertEq("/v1/" + schema_name + "/schemaVersions", last().path);
+        assertEq("v1", last().body.displayName);
+        assertEq(sv_name, res.name);
+
+        # update-schema-version (injects full resource name)
+        handler.reset({"name": sv_name, "displayName": "v1-updated"});
+        res = action("update-schema-version").doRequest({
+            "schema_id": SchemaId,
+            "schema_version_id": SchemaVerId,
+            "displayName": "v1-updated",
+            "updateMask": "displayName",
+        });
+        assertEq("PATCH", last().method);
+        assertEq("/v1/" + sv_name, last().path);
+        assertEq(sv_name, last().body.name);
+        assertEq("displayName", last().query.updateMask);
+        assertEq("v1-updated", res.displayName);
+
+        # generate-schema-version
+        handler.reset({"generatedSchemaVersion": {"name": sv_name, "displayName": "generated"}});
+        res = action("generate-schema-version").doRequest({
+            "schema_id": SchemaId,
+            "gcsPrefix": {"gcsUriPrefix": "gs://fixture-bucket/samples/"},
+        });
+        assertEq("POST", last().method);
+        assertEq("/v1/" + schema_name + "/schemaVersions:generate", last().path);
+        assertEq(sv_name, res.generatedSchemaVersion.name);
+
+        # delete-schema-version
+        handler.reset({});
+        res = action("delete-schema-version").doRequest({
+            "schema_id": SchemaId,
+            "schema_version_id": SchemaVerId,
+        });
+        assertEq("DELETE", last().method);
+        assertEq("/v1/" + sv_name, last().path);
+        assertEq({}, res);
+
+        # delete-schema
+        handler.reset({});
+        res = action("delete-schema").doRequest({"schema_id": SchemaId, "force": True});
+        assertEq("DELETE", last().method);
+        assertEq("/v1/" + schema_name, last().path);
+        assertEq("true", last().query.force);
+        assertEq({}, res);
+    }
+
+    betaDatasetTests() {
+        string proc_name = Base + "/processors/" + ProcId;
+        string dataset_name = proc_name + "/dataset";
+        string op_name = Base + "/operations/" + OpId;
+
+        # beta-update-dataset rejects conflicting storage configs before transport
+        handler.reset({});
+        assertThrows("GOOGLE-DOCUMENTAI-REQUEST-ERROR", "storage configuration", sub () {
+            action("beta-update-dataset").doRequest({
+                "processor_id": ProcId,
+                "gcsManagedConfig": {"gcsPrefix": {"gcsUriPrefix": "gs://fixture-bucket/ds/"}},
+                "unmanagedDatasetConfig": {},
+            });
+        });
+        assertEq(0, handler.calls.size());
+
+        # beta-update-dataset
+        handler.reset({"name": op_name, "done": False});
+        auto res = action("beta-update-dataset").doRequest({
+            "processor_id": ProcId,
+            "gcsManagedConfig": {"gcsPrefix": {"gcsUriPrefix": "gs://fixture-bucket/ds/"}},
+            "updateMask": "gcsManagedConfig",
+        });
+        assertEq("PATCH", last().method);
+        assertEq("/v1beta3/" + dataset_name, last().path);
+        assertEq(dataset_name, last().body.name);
+        assertEq("gcsManagedConfig", last().query.updateMask);
+        assertEq(op_name, res.name);
+
+        # beta-get-dataset-schema
+        handler.reset({"name": dataset_name + "/datasetSchema", "documentSchema": {"displayName": "DS"}});
+        res = action("beta-get-dataset-schema").doRequest({
+            "processor_id": ProcId,
+            "visibleFieldsOnly": True,
+        });
+        assertEq("GET", last().method);
+        assertEq("/v1beta3/" + dataset_name + "/datasetSchema", last().path);
+        assertEq("true", last().query.visibleFieldsOnly);
+        assertEq("DS", res.documentSchema.displayName);
+
+        # beta-update-dataset-schema
+        handler.reset({"name": dataset_name + "/datasetSchema", "documentSchema": {"displayName": "DS2"}});
+        res = action("beta-update-dataset-schema").doRequest({
+            "processor_id": ProcId,
+            "documentSchema": {"displayName": "DS2"},
+            "updateMask": "documentSchema",
+        });
+        assertEq("PATCH", last().method);
+        assertEq("/v1beta3/" + dataset_name + "/datasetSchema", last().path);
+        assertEq(dataset_name + "/datasetSchema", last().body.name);
+        assertEq("DS2", res.documentSchema.displayName);
+
+        # beta-get-dataset-document
+        handler.reset({"document": {"text": "Dataset doc"}});
+        res = action("beta-get-dataset-document").doRequest({
+            "processor_id": ProcId,
+            "documentId.gcsManagedDocId.gcsUri": "gs://fixture-bucket/ds/doc1.pdf",
+        });
+        assertEq("GET", last().method);
+        assertEq("/v1beta3/" + dataset_name + ":getDocument", last().path);
+        assertEq("gs://fixture-bucket/ds/doc1.pdf", last().query."documentId.gcsManagedDocId.gcsUri");
+        assertEq("Dataset doc", res.document.text);
+
+        # beta-import-dataset-documents
+        handler.reset({"name": op_name, "done": False});
+        res = action("beta-import-dataset-documents").doRequest({
+            "processor_id": ProcId,
+            "batchDocumentsImportConfigs": ({
+                "batchInputConfig": {"gcsPrefix": {"gcsUriPrefix": "gs://fixture-bucket/import/"}},
+                "datasetSplit": "DATASET_SPLIT_TRAIN",
+            },),
+        });
+        assertEq("POST", last().method);
+        assertEq("/v1beta3/" + dataset_name + ":importDocuments", last().path);
+        assertEq(op_name, res.name);
+
+        # beta-delete-dataset-documents
+        handler.reset({"name": op_name, "done": False});
+        res = action("beta-delete-dataset-documents").doRequest({
+            "processor_id": ProcId,
+            "datasetDocuments": {"individualDocumentIds": {"documentIds": (
+                {"gcsManagedDocId": {"gcsUri": "gs://fixture-bucket/ds/doc1.pdf"}},
+            )}},
+        });
+        assertEq("POST", last().method);
+        assertEq("/v1beta3/" + dataset_name + ":batchDeleteDocuments", last().path);
+        assertEq(op_name, res.name);
+
+        # beta-import-processor-version
+        handler.reset({"name": op_name, "done": False});
+        res = action("beta-import-processor-version").doRequest({
+            "processor_id": ProcId,
+            "processorVersionSource": proc_name + "/processorVersions/" + VerId,
+        });
+        assertEq("POST", last().method);
+        assertEq("/v1beta3/" + proc_name + "/processorVersions:importProcessorVersion", last().path);
+        assertEq(op_name, res.name);
+    }
+
+    referenceDataTests() {
+        string proc_name = Base + "/processors/" + ProcId;
+        string ver_name = proc_name + "/processorVersions/" + VerId;
+        string eval_name = ver_name + "/evaluations/" + EvalId;
+        string schema_name = Base + "/schemas/" + SchemaId;
+        string sv_name = schema_name + "/schemaVersions/" + SchemaVerId;
+
+        handler.reset({"processorTypes": ({"type": "INVOICE_PROCESSOR"},)});
+        auto choices = action("create-processor").getReferenceData("processor-types");
+        assertEq(1, choices.size());
+        assertEq("INVOICE_PROCESSOR", choices[0].value);
+
+        handler.reset({"evaluations": ({"name": eval_name},)});
+        choices = action("get-evaluation").getReferenceData("evaluations", {
+            "processor_id": ProcId,
+            "processor_version_id": VerId,
+        });
+        assertEq(1, choices.size());
+        assertEq(eval_name, choices[0].value);
+
+        handler.reset({"schemas": ({"name": schema_name, "displayName": "Invoice Schema"},)});
+        choices = action("get-schema").getReferenceData("schemas");
+        assertEq(1, choices.size());
+        assertEq(schema_name, choices[0].value);
+
+        handler.reset({"schemaVersions": ({"name": sv_name, "displayName": "v1"},)});
+        choices = action("get-schema-version").getReferenceData("schema-versions", {
+            "schema_id": SchemaId,
+        });
+        assertEq(1, choices.size());
+        assertEq(sv_name, choices[0].value);
+    }
+}

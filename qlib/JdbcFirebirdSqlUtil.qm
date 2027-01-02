@@ -68,6 +68,19 @@ module JdbcFirebirdSqlUtil {
 
     @see @ref xdbcfirebirdsqlutilbaseintro for implementation information
 
+    @par Example:
+    @code{.py}
+%requires JdbcFirebirdSqlUtil
+%requires XdbcFirebirdSqlUtilBase
+
+# Parse-only example: supply an open JDBC Firebird AbstractDatasource
+sub inspect_table(AbstractDatasource ds) {
+    XdbcFirebirdSqlUtilBase::XdbcFirebirdTable table = JdbcFirebirdSqlUtil::get_table(ds, "orders");
+    XdbcFirebirdSqlUtilBase::XdbcFirebirdDatabase db = JdbcFirebirdSqlUtil::get_database(ds);
+    printf("table: %s, tables: %d\n", table.getName(), db.listTables().size());
+}
+    @endcode
+
     @section jdbcfirebird_relnotes Release Notes
 
     @subsection jdbcfirebirdsqlutilv_0_2 JdbcFirebirdSqlUtil Module v0.2

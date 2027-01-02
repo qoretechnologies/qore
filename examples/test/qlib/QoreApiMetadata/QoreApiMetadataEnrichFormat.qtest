@@ -1,0 +1,294 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+%modern
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+%requires FsUtil
+%requires QoreApiMetadata
+
+%exec-class QoreApiMetadataEnrichFormatTest
+
+public class QoreApiMetadataEnrichFormatTest inherits QUnit::Test {
+    constructor() : Test("QoreApiMetadataEnrichFormatTest", "1.0") {
+        addTestCase("DoxygenToMarkdown::convertCodeBlocks", \testConvertCodeBlocks());
+        addTestCase("DoxygenToMarkdown::protectCodeBlocks and restoreCodeBlocks", \testProtectRestoreCodeBlocks());
+        addTestCase("DoxygenToMarkdown::convertHtmlTables and htmlTableToMarkdown", \testHtmlTables());
+        addTestCase("TypeMetadata::getWildcardTypeArguments", \testGetWildcardTypeArguments());
+        addTestCase("TypeMetadata::enrichParameter and enrichMember", \testEnrichParameterAndMember());
+        addTestCase("TypeMetadata::enrichConstant", \testEnrichConstant());
+        addTestCase("TypeMetadata::enrichMethod and enrichFunction", \testEnrichMethodAndFunction());
+        addTestCase("TypeMetadata::enrichHashdecl and enrichClass", \testEnrichHashdeclAndClass());
+        addTestCase("AstMetadataExtractor::extractFromFile and QoreApiMetadata::fromSourceFile", \testExtractFromFile());
+        addTestCase("ReflectionMetadataExtractor::extractFunction", \testExtractFunction());
+
+        set_return_value(main());
+    }
+
+    testConvertCodeBlocks() {
+        string input = "Intro\n@code{.py}\n\nint x = 1;\n\n@endcode\nMiddle\n@code\nstring s = \"α\";\n@endcode\nEnd";
+        string out = QoreApiMetadata::DoxygenToMarkdown::convertCodeBlocks(input);
+        assertEq("Intro\n```qore\nint x = 1;\n```\nMiddle\n```qore\nstring s = \"α\";\n```\nEnd", out);
+
+        # Plain text and empty string are unchanged
+        assertEq("no code here", QoreApiMetadata::DoxygenToMarkdown::convertCodeBlocks("no code here"));
+        assertEq("", QoreApiMetadata::DoxygenToMarkdown::convertCodeBlocks(""));
+    }
+
+    testProtectRestoreCodeBlocks() {
+        string input = "Before ```qore\nint $1 = 2;\n``` mid `a\\1b` and `$&` after";
+        list<string> protected_blocks = ();
+        string masked = QoreApiMetadata::DoxygenToMarkdown::protectCodeBlocks(input, \protected_blocks);
+
+        assertEq(3, protected_blocks.size());
+        assertFalse(masked.find("int $1 = 2;") >= 0, "fenced code masked");
+        assertFalse(masked.find("`a\\1b`") >= 0, "first inline code masked");
+        assertFalse(masked.find("`$&`") >= 0, "second inline code masked");
+        assertTrue(masked.find("\x01PROTECTED_0\x01") >= 0);
+
+        # Round-trip restores exact text without interpreting $1, \1, or $&
+        string restored = QoreApiMetadata::DoxygenToMarkdown::restoreCodeBlocks(masked, protected_blocks);
+        assertEq(input, restored);
+
+        # Empty input / empty protected list
+        list<string> empty_blocks = ();
+        assertEq("", QoreApiMetadata::DoxygenToMarkdown::protectCodeBlocks("", \empty_blocks));
+        assertEq((), empty_blocks);
+        assertEq("plain", QoreApiMetadata::DoxygenToMarkdown::restoreCodeBlocks("plain", ()));
+    }
+
+    testHtmlTables() {
+        string html = "Before\n<table><tr><th><b>Name</b></th><th>Type</th></tr>"
+            "<tr><td><code>id</code></td><td>int</td></tr>"
+            "<tr><td>label</td><td>string</td></tr></table>\nAfter";
+        string md = QoreApiMetadata::DoxygenToMarkdown::convertHtmlTables(html);
+        assertTrue(md.find("Before") >= 0);
+        assertTrue(md.find("After") >= 0);
+        assertTrue(md.find("| Name | Type |") >= 0, "header row stripped tags");
+        assertTrue(md.find("| --- | --- |") >= 0, "separator row present");
+        assertTrue(md.find("| id | int |") >= 0, "first data row");
+        assertTrue(md.find("| label | string |") >= 0, "second data row");
+        assertFalse(md.find("<table") >= 0, "table tag removed");
+
+        # Direct htmlTableToMarkdown: empty table -> ""
+        assertEq("", QoreApiMetadata::DoxygenToMarkdown::htmlTableToMarkdown(""));
+        assertEq("", QoreApiMetadata::DoxygenToMarkdown::htmlTableToMarkdown("<tbody></tbody>"));
+
+        # Text without tables unchanged
+        assertEq("no table", QoreApiMetadata::DoxygenToMarkdown::convertHtmlTables("no table"));
+    }
+
+    testGetWildcardTypeArguments() {
+        list<hash<QoreApiMetadata::WildcardTypeArgumentInfo>> w1 =
+            QoreApiMetadata::TypeMetadata::getWildcardTypeArguments("Box<? extends int>");
+        assertEq(1, w1.size());
+        assertEq("extends", w1[0].kind);
+        assertEq("int", w1[0].bound_type);
+
+        list<hash<QoreApiMetadata::WildcardTypeArgumentInfo>> w2 =
+            QoreApiMetadata::TypeMetadata::getWildcardTypeArguments("Map<?, ? super string>");
+        assertEq(2, w2.size());
+        assertEq("unbounded", w2[0].kind);
+        assertEq("super", w2[1].kind);
+        assertEq("string", w2[1].bound_type);
+
+        # Non-wildcard type returns empty list
+        assertEq((), QoreApiMetadata::TypeMetadata::getWildcardTypeArguments("list<int>"));
+        assertEq((), QoreApiMetadata::TypeMetadata::getWildcardTypeArguments("string"));
+    }
+
+    testEnrichParameterAndMember() {
+        # Parameter with wildcard
+        hash<QoreApiMetadata::ParameterInfo> p_wild = QoreApiMetadata::TypeMetadata::enrichParameter(
+            <QoreApiMetadata::ParameterInfo>{"name": "box", "type_name": "Box<? extends string>"}
+        );
+        assertEq("Box", p_wild.type_info.base_type);
+        assertEq(1, p_wild.wildcard_type_arguments.size());
+        assertEq("extends", p_wild.wildcard_type_arguments[0].kind);
+        assertEq("string", p_wild.wildcard_type_arguments[0].bound_type);
+
+        # Parameter without wildcard
+        hash<QoreApiMetadata::ParameterInfo> p_plain = QoreApiMetadata::TypeMetadata::enrichParameter(
+            <QoreApiMetadata::ParameterInfo>{"name": "n", "type_name": "int"}
+        );
+        assertEq("int", p_plain.type_info.base_type);
+        assertEq(NOTHING, p_plain.wildcard_type_arguments);
+
+        # Member with wildcard
+        hash<QoreApiMetadata::MemberInfo> m_wild = QoreApiMetadata::TypeMetadata::enrichMember(
+            <QoreApiMetadata::MemberInfo>{"name": "items", "type_name": "list<Box<?>>"}
+        );
+        assertEq("list", m_wild.type_info.base_type);
+        assertEq(1, m_wild.wildcard_type_arguments.size());
+        assertEq("unbounded", m_wild.wildcard_type_arguments[0].kind);
+
+        # Member without wildcard
+        hash<QoreApiMetadata::MemberInfo> m_plain = QoreApiMetadata::TypeMetadata::enrichMember(
+            <QoreApiMetadata::MemberInfo>{"name": "title", "type_name": "*string"}
+        );
+        assertEq("string", m_plain.type_info.base_type);
+        assertTrue(m_plain.type_info.is_optional);
+        assertEq(NOTHING, m_plain.wildcard_type_arguments);
+    }
+
+    testEnrichConstant() {
+        # Typed constant with wildcard
+        hash<QoreApiMetadata::ConstantInfo> c_wild = QoreApiMetadata::TypeMetadata::enrichConstant(
+            <QoreApiMetadata::ConstantInfo>{"name": "C1", "type_name": "Box<? super int>"}
+        );
+        assertEq("Box", c_wild.type_info.base_type);
+        assertEq(1, c_wild.wildcard_type_arguments.size());
+        assertEq("super", c_wild.wildcard_type_arguments[0].kind);
+
+        # Typed constant without wildcard
+        hash<QoreApiMetadata::ConstantInfo> c_plain = QoreApiMetadata::TypeMetadata::enrichConstant(
+            <QoreApiMetadata::ConstantInfo>{"name": "C2", "type_name": "int"}
+        );
+        assertEq("int", c_plain.type_info.base_type);
+        assertEq(NOTHING, c_plain.wildcard_type_arguments);
+
+        # Untyped constant leaves type_info NOTHING
+        hash<QoreApiMetadata::ConstantInfo> c_none = QoreApiMetadata::TypeMetadata::enrichConstant(
+            <QoreApiMetadata::ConstantInfo>{"name": "C3"}
+        );
+        assertEq(NOTHING, c_none.type_info);
+        assertEq(NOTHING, c_none.wildcard_type_arguments);
+    }
+
+    testEnrichMethodAndFunction() {
+        # Method with wildcard return type
+        hash<QoreApiMetadata::MethodInfo> m_wild = QoreApiMetadata::TypeMetadata::enrichMethod(
+            <QoreApiMetadata::MethodInfo>{"name": "getBox", "return_type": "Box<? extends int>"}
+        );
+        assertEq("Box", m_wild.return_type_info.base_type);
+        assertEq(1, m_wild.return_wildcard_type_arguments.size());
+        assertEq("extends", m_wild.return_wildcard_type_arguments[0].kind);
+
+        # Method without return type
+        hash<QoreApiMetadata::MethodInfo> m_none = QoreApiMetadata::TypeMetadata::enrichMethod(
+            <QoreApiMetadata::MethodInfo>{"name": "reset"}
+        );
+        assertEq(NOTHING, m_none.return_type_info);
+        assertEq(NOTHING, m_none.return_wildcard_type_arguments);
+
+        # Function with wildcard return type
+        hash<QoreApiMetadata::FunctionInfo> f_wild = QoreApiMetadata::TypeMetadata::enrichFunction(
+            <QoreApiMetadata::FunctionInfo>{"name": "makeBox", "return_type": "Box<?>"}
+        );
+        assertEq("Box", f_wild.return_type_info.base_type);
+        assertEq(1, f_wild.return_wildcard_type_arguments.size());
+        assertEq("unbounded", f_wild.return_wildcard_type_arguments[0].kind);
+
+        # Function with plain return type and without return type
+        hash<QoreApiMetadata::FunctionInfo> f_plain = QoreApiMetadata::TypeMetadata::enrichFunction(
+            <QoreApiMetadata::FunctionInfo>{"name": "count", "return_type": "int"}
+        );
+        assertEq("int", f_plain.return_type_info.base_type);
+        assertEq(NOTHING, f_plain.return_wildcard_type_arguments);
+
+        hash<QoreApiMetadata::FunctionInfo> f_none = QoreApiMetadata::TypeMetadata::enrichFunction(
+            <QoreApiMetadata::FunctionInfo>{"name": "noop"}
+        );
+        assertEq(NOTHING, f_none.return_type_info);
+    }
+
+    testEnrichHashdeclAndClass() {
+        # Hashdecl with wildcard parent
+        hash<QoreApiMetadata::HashdeclInfo> h_wild = QoreApiMetadata::TypeMetadata::enrichHashdecl(
+            <QoreApiMetadata::HashdeclInfo>{"name": "ChildDecl", "parent_name": "ParentDecl<? extends string>"}
+        );
+        assertEq("ParentDecl", h_wild.parent_type_info.base_type);
+        assertEq(1, h_wild.parent_wildcard_type_arguments.size());
+        assertEq("string", h_wild.parent_wildcard_type_arguments[0].bound_type);
+
+        # Hashdecl without parent
+        hash<QoreApiMetadata::HashdeclInfo> h_none = QoreApiMetadata::TypeMetadata::enrichHashdecl(
+            <QoreApiMetadata::HashdeclInfo>{"name": "RootDecl"}
+        );
+        assertEq(NOTHING, h_none.parent_type_info);
+        assertEq(NOTHING, h_none.parent_wildcard_type_arguments);
+
+        # Class with multiple parents (one wildcard, one plain)
+        hash<QoreApiMetadata::ClassInfo> cls = QoreApiMetadata::TypeMetadata::enrichClass(
+            <QoreApiMetadata::ClassInfo>{
+                "name": "Derived",
+                "parents": ("BaseA<? super int>", "BaseB"),
+            }
+        );
+        assertEq(2, cls.parent_type_info.size());
+        assertEq("BaseA", cls.parent_type_info[0].base_type);
+        assertEq("BaseB", cls.parent_type_info[1].base_type);
+        assertEq(1, cls.parent_wildcard_type_arguments.size());
+        assertEq("super", cls.parent_wildcard_type_arguments[0].kind);
+        assertEq("int", cls.parent_wildcard_type_arguments[0].bound_type);
+
+        # Class with no parents
+        hash<QoreApiMetadata::ClassInfo> cls_none = QoreApiMetadata::TypeMetadata::enrichClass(
+            <QoreApiMetadata::ClassInfo>{"name": "Standalone"}
+        );
+        assertEq(NOTHING, cls_none.parent_type_info);
+        assertEq(NOTHING, cls_none.parent_wildcard_type_arguments);
+    }
+
+    testExtractFromFile() {
+        TmpDir tmp("qore-api-meta-");
+        string src_path = tmp.path + "/sample.q";
+        File f();
+        f.open2(src_path, O_CREAT | O_WRONLY | O_TRUNC);
+        f.write(
+            "#! Sample class doc\n"
+            "public class DemoWidget {\n"
+            "    #! Adds two numbers\n"
+            "    int add(int a, int b) { return a + b; }\n"
+            "}\n"
+            "%ifdef EXTRA_FN\n"
+            "#! Conditional helper\n"
+            "public string sub extraHelper() { return \"ok\"; }\n"
+            "%endif\n"
+        );
+        f.close();
+
+        # AstMetadataExtractor::extractFromFile without defines
+        hash<QoreApiMetadata::NamespaceInfo> ns1 =
+            QoreApiMetadata::AstMetadataExtractor::extractFromFile(src_path);
+        assertEq(1, ns1.classes.size(), "DemoWidget extracted from file");
+        assertEq("DemoWidget", ns1.classes[0].name);
+        assertEq("Sample class doc", ns1.classes[0].description);
+        assertEq(0, ns1.functions.size(), "conditional fn excluded without define");
+
+        # QoreApiMetadata::fromSourceFile with defines
+        hash<QoreApiMetadata::NamespaceInfo> ns2 =
+            QoreApiMetadata::QoreApiMetadata::fromSourceFile(src_path, {"defines": ("EXTRA_FN",)});
+        assertEq(1, ns2.classes.size(), "DemoWidget extracted via fromSourceFile");
+        assertEq("DemoWidget", ns2.classes[0].name);
+        assertEq(1, ns2.functions.size(), "conditional fn included with define");
+        assertEq("extraHelper", ns2.functions[0].name);
+
+        # Nonexistent file returns empty root cleanly
+        hash<QoreApiMetadata::NamespaceInfo> missing =
+            QoreApiMetadata::AstMetadataExtractor::extractFromFile(tmp.path + "/does-not-exist.q");
+        assertEq(0, missing.classes.size());
+        assertEq(0, missing.functions.size());
+    }
+
+    testExtractFunction() {
+        hash<QoreApiMetadata::FunctionInfo> fn =
+            QoreApiMetadata::ReflectionMetadataExtractor::extractFunction("Qore::strlen");
+        assertEq("strlen", fn.name);
+        assertEq("Qore::strlen", fn.full_name);
+        assertEq("int", fn.return_type);
+        assertGt(0, fn.params.size());
+
+        hash<QoreApiMetadata::FunctionInfo> bare =
+            QoreApiMetadata::ReflectionMetadataExtractor::extractFunction("trim");
+        assertEq("trim", bare.name);
+        assertEq("string", bare.return_type);
+
+        # Unknown function raises UNKNOWN-FUNCTION
+        assertThrows("UNKNOWN-FUNCTION", \QoreApiMetadata::ReflectionMetadataExtractor::extractFunction(),
+            ("Qore::no_such_builtin_fn_xyz",));
+    }
+}

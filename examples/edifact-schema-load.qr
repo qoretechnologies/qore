@@ -1,6 +1,10 @@
 #!/usr/bin/env qore
 # -*- mode: qore; indent-tabs-mode: nil -*-
 
+# Load the message definitions for an EDIFACT release.
+# Run   qore examples/edifact-schema-load.qr --release D01B --dir DIR
+# Needs EdifactUtil and the release files in DIR or a populated cache.
+
 # @file edifact-schema-load.qr EDIFACT directory loader example
 
 /*  edifact-schema-load.qr Copyright 2026 Qore Technologies, s.r.o.
@@ -57,7 +61,7 @@ const Opts = (
 
 sub process_command_line() {
     GetOpt g(Opts);
-    hash o = g.parse3(\ARGV);
+    hash<auto> o = g.parse3(\ARGV);
     if (o.help) {
         usage();
     }

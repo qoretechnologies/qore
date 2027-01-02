@@ -119,7 +119,7 @@ enum QoreDbgPendingHoldPoint : int {
     //! in qore_pending_placeholder_destroyed(), called by qore_type_retirement_free() through the destructor of its
     //! private data: its class object is freed, and its entry is still in the registry
     QORE_DBG_PENDING_HOLD_FREE = 0,
-    //! in qore_type_owner_released(): its last reference is released and it is marked retired, before the
+    //! in qore_type_owner_release_last(): its last reference is released and it is marked retired, before the
     //! retirement takes its own reference (qore_dbg_pending_placeholder_retiring())
     QORE_DBG_PENDING_HOLD_RETIRING = 1,
     //! in the retirement of a declaration that a pending class is bound to: the retired derived types that name it

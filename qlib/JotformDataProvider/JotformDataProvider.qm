@@ -41,7 +41,7 @@
 module JotformDataProvider {
     # the module registers process-wide functionality (data provider factories, types, apps or callbacks)
     domains = "PROCESS_CONTROL";
-    version = "1.11";
+    version = "1.12";
     desc = "User module providing a data provider API for JotForm form and submission management";
     author = "Qore Technologies <info@qoretechnologies.com>";
     url = "https://qore.org";
@@ -436,6 +436,21 @@ map printf("Submission %s: %y\n", $1.id, $1.answers),
     @endcode
 
     @section jotformdataproviderrelnotes Release Notes
+
+    @subsection jotformdataproviderv1_12 JotformDataProvider v1.12
+    - \c control_checkbox questions now use a list-of-strings field type and encode multiple selections as
+      repeated \c submission[qid][]=value pairs; structured composite field types (\c control_fullname,
+      \c control_address, \c control_phone, etc.) are optional so partial submission updates and optional fields
+      succeed
+    - paginated listings now check \c responseCode before stopping on empty \c content, raising
+      \c JOTFORM-API-ERROR on API errors
+    - \c get-forms and \c get-form-submissions now return an empty iterator with zero HTTP requests when
+      \c limit is \c 0
+    - \c update-submission now raises \c JOTFORM-UPDATE-ERROR before sending any request when a field is given
+      with @ref nothing or @ref NULL, and raises \c JOTFORM-ERROR if the form ID cannot be determined
+    - \c get-form-reports now raises \c JOTFORM-ERROR when \c formID is missing, and all form and submission path
+      IDs are validated to reject empty values, \c ".", \c "..", whitespace, and path/query delimiters before
+      sending a request
 
     @subsection jotformdataproviderv1_11 JotformDataProvider v1.11
     - @ref JotformDataProvider::JotformSubmissionDataProvider::updateRecordsImpl() "updateRecords()" now raises

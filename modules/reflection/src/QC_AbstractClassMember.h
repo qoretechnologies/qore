@@ -46,10 +46,13 @@ public:
 
     const QoreTypeInfo* receiver;
     QoreExternalTypeDeclRefs receiver_refs;
+    //! the count of \a cls, which declares the member (only local members are looked up)
+    ReflectionClassRef cls_ref;
 
     DLLLOCAL QoreReflectionClassMember(QoreProgram* pgm, const QoreClass* cls, const char* name,
             const QoreExternalMemberBase* mem, bool is_static, const QoreTypeInfo* receiver) :
-        QoreReflectionMember(pgm, name, mem), cls(cls), is_static(is_static), receiver(receiver), receiver_refs(receiver) {
+        QoreReflectionMember(pgm, name, mem), cls(cls), is_static(is_static), receiver(receiver), receiver_refs(receiver),
+        cls_ref(cls) {
     }
 
     DLLLOCAL ClassAccess getAccess() const {

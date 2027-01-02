@@ -371,6 +371,8 @@ struct HttpClientConnectionManagerBase::SandboxScan {
     QoreSandboxManager* policy;
     //! the first denial of a live connection by the sandbox, if any
     ExceptionSink refused;
+    //! true if @ref refused is a refusal of the sandbox, which counts when it is raised (see raise())
+    bool refused_access = false;
     //! true if a live connection was skipped because the sandbox denies it or cannot decide on it
     bool skipped = false;
     //! true if the sandbox allows a live connection, also one without a free stream
@@ -387,8 +389,19 @@ struct HttpClientConnectionManagerBase::SandboxScan {
     //! Clears the decisions for another scan
     DLLLOCAL void reset() {
         refused.clear();
+        refused_access = false;
         skipped = false;
         allowed = false;
+    }
+
+    //! Raises the first denial
+    DLLLOCAL void raise(ExceptionSink* xsink) {
+        assert(refused);
+        if (refused_access) {
+            qore_count_access_refusal(QoreAccessKind::Network);
+            refused_access = false;
+        }
+        xsink->assimilate(refused);
     }
 
     //! Returns true if the calling code may use the connection
@@ -397,6 +410,8 @@ struct HttpClientConnectionManagerBase::SandboxScan {
             return true;
         }
         ExceptionSink xs;
+        // another connection can be used, so nothing is refused yet
+        QoreAccessProbe probe(xs);
         if (!qore_http_client_connection_base_ops(conn).checkSandboxUse(policy, &xs)) {
             allowed = true;
             return true;
@@ -404,6 +419,7 @@ struct HttpClientConnectionManagerBase::SandboxScan {
         skipped = true;
         if (xs && !refused) {
             refused.assimilate(xs);
+            refused_access = probe.isRefused();
         } else {
             xs.clear();
         }
@@ -598,7 +614,7 @@ HttpClientConnectionBase* qore_http_manager_ops::pinConnectionImpl(HttpClientCon
         }
     }
     if (scan.refused) {
-        xsink->assimilate(scan.refused);
+        scan.raise(xsink);
     }
     return nullptr;
 }
@@ -619,9 +635,10 @@ HttpClientConnectionBase* qore_http_manager_ops::acquirePinnedImpl(HttpClientCon
                 && !pinned->isClosed() && !pinned->isDraining() && !pinned->isInvalidated()) {
             if (!scan.allows(pinned)) {
                 if (scan.refused) {
-                    xsink->assimilate(scan.refused);
+                    scan.raise(xsink);
                 } else {
-                    xsink->raiseException("NETWORK-ACCESS-DENIED", "the network sandbox of the calling code cannot "
+                    qore_raise_access_refusal(xsink, QoreAccessKind::Network,
+                        "the network sandbox of the calling code cannot "
                         "use the connection that the client is bound to with HTTPClient::setPersistent()");
                 }
                 return nullptr;
@@ -1067,11 +1084,12 @@ HttpClientConnectionBase* qore_http_manager_ops::acquireConnectionImplImpl(HttpC
                     // when the sandbox of the calling code allows none of the connections, its denial is the reason
                     // that the caller gets none; otherwise the connections it may use are busy
                     if (!scan.allowed && scan.refused) {
-                        xsink->assimilate(scan.refused);
+                        scan.raise(xsink);
                     } else if (!scan.allowed && scan.skipped) {
                         // the target is given as connection errors give it: a host that can hold credentials is
                         // masked (qore#8827)
-                        xsink->raiseException("NETWORK-ACCESS-DENIED", "the network sandbox of the calling code "
+                        qore_raise_access_refusal(xsink, QoreAccessKind::Network,
+                            "the network sandbox of the calling code "
                             "cannot use the %d connections to %s:%d, which were opened for code under another "
                             "sandbox and are still being made or lead to destinations it cannot decide on, and no "
                             "further connection can be opened (the limit is %d)", count,
@@ -2311,6 +2329,13 @@ QoreHashNode* HttpClientConnectionManagerBase::request(const char* method,
         const char* scheme, const char* host, int port, const char* path,
         const QoreHashNode* headers, const void* body, size_t body_len,
         int timeout_ms, ExceptionSink* xsink, HttpClientEventSink* event_sink, bool* submitted) {
+    return qore_http_manager_ops(this).request(method, scheme, host, port, path, headers, body, body_len, timeout_ms,
+        xsink, event_sink, submitted, false);
+}
+
+QoreHashNode* qore_http_manager_ops::request(const char* method, const char* scheme, const char* host, int port,
+        const char* path, const QoreHashNode* headers, const void* body, size_t body_len, int timeout_ms,
+        ExceptionSink* xsink, HttpClientEventSink* event_sink, bool* submitted, bool progress) {
     SocketSyncPoll::assertNotOnIoThread("HttpClientConnectionManagerBase", "request", xsink);
     if (*xsink) {
         return nullptr;
@@ -2324,14 +2349,29 @@ QoreHashNode* HttpClientConnectionManagerBase::request(const char* method,
     // requestOnceImpl())
     for (int attempt = 0; ; ++attempt) {
         bool retry = false;
-        QoreHashNode* rv = qore_http_manager_ops(this).requestOnce(method, scheme, host, port, path, headers, body, body_len, timeout_ms,
-            xsink, event_sink, !attempt ? &retry : nullptr, nullptr, submitted);
+        QoreHashNode* rv = requestOnce(method, scheme, host, port, path, headers, body, body_len, timeout_ms, xsink,
+            event_sink, !attempt ? &retry : nullptr, nullptr, submitted, progress);
         if (!retry) {
             return rv;
         }
         assert(!rv);
         xsink->clear();
     }
+}
+
+bool qore_http_client_request_read_pass(HttpClientConnectionBase* conn,
+        const std::shared_ptr<HttpClientReadPassWaiter>& waiter) {
+    assert(conn);
+    if (auto* h1 = dynamic_cast<Http1ClientConnection*>(conn)) {
+        return h1->requestReadPass(waiter);
+    }
+    if (auto* h2 = dynamic_cast<Http2ClientConnection*>(conn)) {
+        return h2->requestReadPass(waiter);
+    }
+    if (auto* h3 = dynamic_cast<Http3ClientConnection*>(conn)) {
+        return h3->requestReadPass(waiter);
+    }
+    return false;
 }
 
 namespace {
@@ -2370,7 +2410,7 @@ private:
 };
 }
 
-QoreHashNode* qore_http_manager_ops::requestOnceImpl(HttpClientConnectionManagerBase* b, const char* method, const char* scheme, const char* host, int port, const char* path, const QoreHashNode* headers, const void* body, size_t body_len, int timeout_ms, ExceptionSink* xsink, HttpClientEventSink* event_sink, bool* retry, HttpClientConnectionBase* pinned, bool* submitted) {
+QoreHashNode* qore_http_manager_ops::requestOnceImpl(HttpClientConnectionManagerBase* b, const char* method, const char* scheme, const char* host, int port, const char* path, const QoreHashNode* headers, const void* body, size_t body_len, int timeout_ms, ExceptionSink* xsink, HttpClientEventSink* event_sink, bool* retry, HttpClientConnectionBase* pinned, bool* submitted, bool progress) {
     assert(!pinned || !retry);
     // report to the caller whether the request reached a stream (see the header); not yet (qore#7247)
     if (submitted) {
@@ -2507,8 +2547,9 @@ QoreHashNode* qore_http_manager_ops::requestOnceImpl(HttpClientConnectionManager
 
     int effective_timeout = timeout_ms > 0 ? timeout_ms : b->opts_.request_timeout_ms;
     int64_t wait_start_us = event_sink ? q_get_monotonic_us() : 0;
-    QoreValue result = q_future_get_blocking(future_obj,
-        effective_timeout, xsink);
+    QoreValue result = progress
+        ? q_future_get_http_response(future_obj, effective_timeout, conn, xsink)
+        : q_future_get_blocking(future_obj, effective_timeout, xsink);
     future_obj->deref(xsink);
 
     if (*xsink) {

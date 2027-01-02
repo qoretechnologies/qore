@@ -19,6 +19,58 @@ class OtherPaths {
     }
 }
 
+#! A connection with a file in an option, whose reference to an environment variable is replaced when it is created
+class KeyConnection inherits AbstractConnection {
+    public {
+        const ConnectionScheme = <ConnectionSchemeInfo>{
+            "cls": Class::forName("KeyConnection"),
+            "schemes": {"givenpathskey": True},
+            "options": {
+                "key": <ConnectionOptionInfo>{
+                    "display_name": "Key",
+                    "short_desc": "a key file",
+                    "type": "string",
+                    "desc": "a key file",
+                    "subst_env_vars": True,
+                },
+            },
+        };
+    }
+
+    constructor(string key) : AbstractConnection({"name": "key", "display_name": "key",
+            "short_desc": "key", "desc": "key", "url": "givenpathskey://127.0.0.1:1", "opts": {"key": key}}) {
+    }
+
+    #! returns the description of the error as the calling code gets it
+    string fail(string desc) {
+        try {
+            throw "KEY-ERROR", desc;
+        } catch (hash<ExceptionInfo> ex) {
+            try {
+                throwPathError(ex);
+            } catch (hash<ExceptionInfo> ex0) {
+                return ex0.desc;
+            }
+            return ex.desc;
+        }
+    }
+
+    string getType() {
+        return "givenpathskey";
+    }
+
+    private object getImpl(bool connect = True, *hash<auto> rtopts) {
+        return self;
+    }
+
+    private setChildCapabilities() {
+    }
+
+    private hash<ConnectionSchemeInfo> getConnectionSchemeInfoImpl() {
+        return ConnectionScheme;
+    }
+}
+
 #! The base class of poll operations whose errors give the paths of a connection as they were written
 /** Poll operations of other modules inherit it, so its methods name only classes that other modules can see: the Java
     class made of such a poll operation could not be loaded otherwise
@@ -27,6 +79,7 @@ public class GivenPathsUserTest inherits QUnit::Test {
     constructor() : Test("GivenPathsUser", "1.0", \ARGV) {
         addTestCase("the methods name only classes that other modules can see", \signatureTest());
         addTestCase("only the paths of the module are accepted", \otherObjectTest());
+        addTestCase("the path of a file beside the one of an option", \siblingTest());
         set_return_value(main());
     }
 
@@ -44,6 +97,59 @@ public class GivenPathsUserTest inherits QUnit::Test {
             }
         }
         assertGt(1, count, "the types were checked");
+    }
+
+    #! an error can name a file whose name begins with the path of the option, such as the public key of a key
+    siblingTest() {
+        Program governor(PO_NEW_STYLE);
+        SandboxManager sm();
+        sm.setFilesystemDefaultPolicy(True);
+        governor.setSandboxManager(sm);
+
+        # the variable is not set, so the rest of the text is the value
+        foreach hash<auto> i in ({
+            "keys/id": {
+                "cannot read 'keys/id'": True,
+                "cannot read 'keys/id.pub'": True,
+                "keys/id.pub: no such file": True,
+                "cannot read keys/id.pem.bak": True,
+                "keys/id: 5": True,
+                # other files, and a port number
+                "cannot read keys/id2": False,
+                "cannot read keys/id-old": False,
+                "cannot read other-keys/id": False,
+                "keys/id:22 refused": False,
+            },
+            "id": {
+                "cannot read 'id'": True,
+                "cannot read 'id.pub'": True,
+                "id.pub: no such file": True,
+                # a single name can be the beginning of the name of a host, or of another word
+                "cannot connect to id.example.com": False,
+                "cannot connect to id.public.example": False,
+                "cannot connect to id.pub.example": False,
+                "cannot read id.pub.": True,
+                "cannot read id2.pub": False,
+            },
+            "/keys/id": {
+                "cannot read '/keys/id.pub'": True,
+                "cannot read /keys/id2": True,
+            },
+        }.pairIterator()) {
+            KeyConnection conn("${QORE_TEST_GIVEN_PATHS_NOT_SET}" + i.key);
+            foreach hash<auto> c in (i.value.pairIterator()) {
+                string label = sprintf("%y %y", i.key, c.key);
+                # the host gets the error as it is
+                assertEq(c.key, conn.fail(c.key), label + " host");
+                string got = SandboxManager::callGoverned(string sub () { return conn.fail(c.key); }, governor);
+                if (c.value) {
+                    assertEq(-1, got.find(i.key + "."), label);
+                    assertRegex("^the path of the .key. option: .*QORE_TEST_GIVEN_PATHS_NOT_SET", got, label);
+                } else {
+                    assertEq(c.key, got, label);
+                }
+            }
+        }
     }
 
     otherObjectTest() {

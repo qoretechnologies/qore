@@ -1,0 +1,683 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# test-platform: macos - response body limits of HTTP clients and event streams that share connections
+
+/*  RestClientIoBodySizeLimit.qtest Copyright 2026 Qore Technologies, s.r.o.
+
+    Permission is hereby granted, free of charge, to any person obtaining a
+    copy of this software and associated documentation files (the "Software"),
+    to deal in the Software without restriction, including without limitation
+    the rights to use, copy, modify, merge, publish, distribute, sublicense,
+    and/or sell copies of the Software, and to permit persons to whom the
+    Software is furnished to do so, subject to the following conditions:
+
+    The above copyright notice and this permission notice shall be included in
+    all copies or substantial portions of the Software.
+
+    THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+    IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+    FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+    AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+    LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING
+    FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
+    DEALINGS IN THE SOFTWARE.
+*/
+
+%modern
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires ../../LiveProviderTest.qm
+
+%requires QUnit
+%requires RestClientIo
+%requires DataStreamClient
+%requires DataStreamClientIo
+%requires AwsRestClient
+%requires HttpServer
+%requires HttpServerUtil
+%requires json
+
+%exec-class RestClientIoBodySizeLimitTest
+
+#! Returns a JSON string of the size given by the last path element, an event of that size, or a token response
+class SizedJsonHandler inherits AbstractHttpRequestHandler {
+    hash<HttpResponseInfo> handleRequest(hash<auto> cx, hash<auto> hdr, *data body) {
+        int size = hdr.path.split("/").last().toInt();
+        if (hdr.path =~ /redirect/) {
+            return makeResponse(302, NOTHING, {"Location": replace("/" + hdr.path, "/redirect", "")});
+        }
+        if (hdr.path =~ /token/) {
+            return makeResponse(200, make_json({
+                "access_token": "test-access",
+                "token_type": "Bearer",
+                "expires_in": 3600,
+                "extra": strmul("x", size),
+            }), {"Content-Type": "application/json"});
+        }
+        if (hdr.path =~ /events/) {
+            return makeResponse(200, "data: " + strmul("x", size) + "\n\n", {"Content-Type": "text/event-stream"});
+        }
+        if (hdr.path =~ /parts/) {
+            # two messages that are compressed separately and have the size together
+            binary part = gzip(make_json(strmul("x", size / 2 - 2)));
+            return makeResponse(200, part + part, {
+                "Content-Type": "application/json",
+                "Content-Encoding": "gzip",
+            });
+        }
+        # the quotes belong to the body
+        return makeResponse(hdr.path =~ /error/ ? 500 : 200, make_json(strmul("x", size - 2)),
+            {"Content-Type": "application/json"});
+    }
+}
+
+#! Gives the events of an observable to the test
+class EventObserver inherits DataProvider::Observer {
+    public {
+        Queue events();
+    }
+
+    update(string event_id, hash<auto> data_) {
+        events.push({"id": event_id, "data": data_});
+    }
+}
+
+#! The limit of the maximum response body size of a REST client (qore#10305)
+public class RestClientIoBodySizeLimitTest inherits QUnit::Test {
+    private {
+        #! The limit
+        const Limit = 1000;
+
+        #! A larger body
+        const Large = 100000;
+
+        const TooLarge = "HTTP-CLIENT-RESPONSE-BODY-TOO-LARGE";
+
+        HttpServer server;
+        HttpServer other_server;
+        string url;
+        string other_url;
+
+        #! All ways to make a request that receives the whole body
+        const Requests = {
+            "restDoRequest": auto sub (RestClientIo::RestClientIo rest, string path) {
+                return rest.restDoRequest("GET", path).body;
+            },
+            "restDoRequestWithOptions": auto sub (RestClientIo::RestClientIo rest, string path) {
+                return rest.restDoRequestWithOptions("GET", path, NOTHING, NOTHING, {"timeout": 30s}).body;
+            },
+            "restDoRequestWithOptions, no maximum": auto sub (RestClientIo::RestClientIo rest, string path) {
+                return rest.restDoRequestWithOptions("GET", path, NOTHING, NOTHING, {"max_response_body_size": 0})
+                    .body;
+            },
+            "restDoRequestWithOptions, higher maximum": auto sub (RestClientIo::RestClientIo rest, string path) {
+                return rest.restDoRequestWithOptions("GET", path, NOTHING, NOTHING,
+                    {"max_response_body_size": Large * 2}).body;
+            },
+            "restDoRequestWithOptions, attempt callback": auto sub (RestClientIo::RestClientIo rest, string path) {
+                Queue attempts();
+                on_exit {
+                    if (!attempts.size()) {
+                        throw "TEST-ERROR", "the attempt callback was not called";
+                    }
+                }
+                return rest.restDoRequestWithOptions("GET", path, NOTHING, NOTHING, {
+                    "attempt_callback": sub (hash<HttpClientIo::HttpClientAttemptInfo> info) { attempts.push(info); },
+                }).body;
+            },
+            "restDoRawRequest": auto sub (RestClientIo::RestClientIo rest, string path) {
+                return rest.restDoRawRequest("GET", path).body;
+            },
+            "restDoRequestAsync": auto sub (RestClientIo::RestClientIo rest, string path) {
+                return rest.restDoRequestAsync("GET", path).get(30s).body;
+            },
+            "restDoRequestAsyncWithNotifier": auto sub (RestClientIo::RestClientIo rest, string path) {
+                EventNotifier notifier();
+                return rest.restDoRequestAsyncWithNotifier("GET", path, NOTHING, NOTHING, notifier).future.get(30s)
+                    .body;
+            },
+            "restDoRequestAsync, redirected": auto sub (RestClientIo::RestClientIo rest, string path) {
+                return rest.restDoRequestAsync("GET", "/redirect" + path).get(30s).body;
+            },
+            "startPollRequest": auto sub (RestClientIo::RestClientIo rest, string path) {
+                return RestClientIoBodySizeLimitTest::runPoller(rest.startPollRequest("GET", path));
+            },
+        };
+    }
+
+    constructor() : Test("RestClientIoBodySizeLimitTest", "1.0") {
+        foreach string name in (keys Requests) {
+            addTestCase("own manager: " + name, \ownManagerTest(), name);
+            addTestCase("shared manager: " + name, \sharedManagerTest(), name);
+        }
+        addTestCase("lower maximum of a request", \lowerMaximumTest());
+        addTestCase("maximum of a shared manager", \managerMaximumTest());
+        addTestCase("lower only", \lowerOnlyTest());
+        addTestCase("event stream", \eventTest());
+        addTestCase("observed event stream", \observedEventTest());
+        addTestCase("copies", \copyTest());
+        addTestCase("clients made from another client", \derivedTest());
+        addTestCase("login of a client made from another client", \derivedLoginTest());
+        addTestCase("copies of a synchronous client", \syncCopyTest());
+        addTestCase("token request of a synchronous client", \syncTokenTest());
+        addTestCase("token request", \tokenTest());
+        addTestCase("token request of a poll operation", \tokenPollTest());
+        addTestCase("ping", \pingTest());
+        addTestCase("other clients", \otherClientsTest());
+        addTestCase("data streams: limit", \dataStreamTest(), False);
+        addTestCase("data streams: option", \dataStreamTest(), True);
+        addTestCase("message size", \messageSizeTest());
+        set_return_value(main());
+    }
+
+    globalSetUp() {
+        foreach string member in (("server", "other_server")) {
+            HttpServer srv(<HttpServerOptionInfo>{});
+            srv.setDefaultHandler("sized", new SizedJsonHandler());
+            string server_url = sprintf("http://127.0.0.1:%d", srv.addListener(<HttpListenerOptionInfo>{
+                "service": 0,
+                "node": "127.0.0.1",
+            }).port);
+            if (member == "server") {
+                server = srv;
+                url = server_url;
+            } else {
+                other_server = srv;
+                other_url = server_url;
+            }
+        }
+    }
+
+    globalTearDown() {
+        delete server;
+        delete other_server;
+    }
+
+    #! Runs a poll operation to its end, or for at most 30 s
+    static auto runPoller(AbstractPollOperation op) {
+        int deadline = clock_get_monotonic_us() + 30000000;
+        while (!op.goalReached()) {
+            *hash<SocketPollInfo> info = op.continuePoll();
+            if (op.goalReached()) {
+                break;
+            }
+            int remaining = (deadline - clock_get_monotonic_us()) / 1000;
+            if (remaining <= 0) {
+                op.abort();
+                throw "TEST-TIMEOUT", sprintf("poll operation %y did not complete", op.getGoal());
+            }
+            if (info) {
+                Socket::poll((info,), remaining);
+            }
+        }
+        return op.getOutput();
+    }
+
+    private RestClientIo::RestClientIo getClient(*HttpClientConnectionManager mgr, *hash<auto> opts) {
+        return new RestClientIo::RestClientIo({"url": url, "data": "json"} + opts, mgr);
+    }
+
+    private HttpClientConnectionManager getManager(int max_size = 0) {
+        return new HttpClientConnectionManager(<HttpClientConnectionManagerOptions>{
+            "protocol": "h1",
+            "max_response_body_size": max_size,
+        });
+    }
+
+    #! Requires that a response is refused with the given maximum
+    private assertTooLarge(int max_size, code<auto()> request, string name, string err = TooLarge) {
+        *hash<ExceptionInfo> error;
+        try {
+            request();
+        } catch (hash<ExceptionInfo> ex) {
+            error = ex;
+        }
+        assertEq(err, error.err, name + ": " + (error.desc ?? "no error"));
+        assertRegex(sprintf("\\b%d bytes", max_size), error.desc, name);
+    }
+
+    #! The limit applies to every request of a client with its own manager, also on open connections
+    ownManagerTest(string name) {
+        RestClientIo::RestClientIo rest = getClient();
+        on_exit rest.close();
+        code<auto(RestClientIo::RestClientIo, string)> request = Requests{name};
+        assertTrue(exists request(rest, "/" + Large));
+        rest.limitMaxResponseBodySize(Limit);
+        assertTrue(exists request(rest, "/" + Limit));
+        assertTooLarge(Limit, auto sub () { return request(rest, "/" + (Limit + 1)); }, name);
+        assertEq(Limit, rest.getConnectionManager().getMaxResponseBodySizeLimit());
+        # the client can still be used
+        assertTrue(exists request(rest, "/" + Limit));
+    }
+
+    #! On a shared manager the limit applies to the requests of its client only
+    sharedManagerTest(string name) {
+        HttpClientConnectionManager mgr = getManager();
+        on_exit mgr.closeAll();
+        RestClientIo::RestClientIo rest = getClient(mgr);
+        RestClientIo::RestClientIo other = getClient(mgr);
+        code<auto(RestClientIo::RestClientIo, string)> request = Requests{name};
+        rest.limitMaxResponseBodySize(Limit);
+        for (int i = 0; i < 2; ++i) {
+            # both clients use the same connection
+            assertTrue(exists request(rest, "/" + Limit), name);
+            assertTooLarge(Limit, auto sub () { return request(rest, "/" + (Limit + 1)); }, name);
+            assertTrue(exists request(other, "/" + Large), name + ": other client");
+        }
+        assertEq(0, mgr.getMaxResponseBodySizeLimit());
+        assertEq(0, other.getMaxResponseBodySizeLimit());
+    }
+
+    #! A request can have a lower maximum
+    lowerMaximumTest() {
+        HttpClientConnectionManager mgr = getManager();
+        on_exit mgr.closeAll();
+        foreach *HttpClientConnectionManager manager in ((NOTHING, mgr)) {
+            RestClientIo::RestClientIo rest = getClient(manager);
+            rest.limitMaxResponseBodySize(Limit);
+            assertTooLarge(10, auto sub () {
+                return rest.restDoRequestWithOptions("GET", "/11", NOTHING, NOTHING, {"max_response_body_size": 10});
+            }, manager ? "shared" : "own");
+        }
+    }
+
+    #! The limit of a client does not raise the maximum of a shared manager, nor its limit
+    managerMaximumTest() {
+        HttpClientConnectionManager mgr = getManager(10);
+        on_exit mgr.closeAll();
+        RestClientIo::RestClientIo rest = getClient(mgr);
+        rest.limitMaxResponseBodySize(Limit);
+        foreach string name in (keys Requests) {
+            int max_size = name =~ /maximum/ ? Limit : 10;
+            assertTooLarge(max_size, auto sub () { return Requests{name}(rest, "/" + (max_size + 1)); }, name);
+        }
+        mgr.limitMaxResponseBodySize(20);
+        assertEq(20, rest.getMaxResponseBodySizeLimit());
+        foreach string name in (keys Requests) {
+            int max_size = name =~ /maximum/ ? 20 : 10;
+            assertTooLarge(max_size, auto sub () { return Requests{name}(rest, "/" + (max_size + 1)); }, name);
+        }
+    }
+
+    #! A limit is only lowered
+    lowerOnlyTest() {
+        HttpClientConnectionManager mgr = getManager();
+        on_exit mgr.closeAll();
+        foreach *HttpClientConnectionManager manager in ((NOTHING, mgr)) {
+            RestClientIo::RestClientIo rest = getClient(manager);
+            assertEq(0, rest.getMaxResponseBodySizeLimit());
+            foreach int limit in ((0, -1)) {
+                assertThrows("HTTPCLIENT-OPTION-ERROR", \rest.limitMaxResponseBodySize(), limit);
+            }
+            assertEq(0, rest.getMaxResponseBodySizeLimit());
+            foreach hash<auto> i in (
+                {"limit": Limit, "expected": Limit},
+                {"limit": Limit * 2, "expected": Limit},
+                {"limit": 10, "expected": 10},
+                {"limit": Limit, "expected": 10},
+            ) {
+                rest.limitMaxResponseBodySize(i.limit);
+                assertEq(i.expected, rest.getMaxResponseBodySizeLimit(), sprintf("%y", i));
+            }
+        }
+    }
+
+    #! The size of an event is limited as a body is
+    eventTest() {
+        HttpClientConnectionManager mgr = getManager();
+        on_exit mgr.closeAll();
+        RestClientIo::RestClientIo other = getClient(mgr);
+        foreach *HttpClientConnectionManager manager in ((NOTHING, mgr)) {
+            RestClientIo::RestClientIo rest = getClient(manager);
+            rest.limitMaxResponseBodySize(Limit);
+            string name = manager ? "shared" : "own";
+            assertEq(100, rest.restSseReader("GET", "/events/100").readEvent(30s).data.size(), name);
+            assertTooLarge(Limit, auto sub () {
+                return rest.restSseReader("GET", "/events/" + Large).readEvent(30s);
+            }, name, "SSE-EVENT-TOO-LARGE");
+            # the response of the target of a redirect has the limit as well
+            assertEq(100, rest.restSseReader("GET", "/redirect/events/100").readEvent(30s).data.size(), name);
+            assertTooLarge(Limit, auto sub () {
+                return rest.restSseReader("GET", "/redirect/events/" + Large).readEvent(30s);
+            }, name + ", redirected", "SSE-EVENT-TOO-LARGE");
+        }
+        assertEq(Large, other.restSseReader("GET", "/events/" + Large).readEvent(30s).data.size());
+    }
+
+    #! The size of an event that an observer gets is limited too
+    observedEventTest() {
+        HttpClientConnectionManager mgr = getManager();
+        on_exit mgr.closeAll();
+        RestClientIo::RestClientIo other = getClient(mgr);
+        foreach *HttpClientConnectionManager manager in ((NOTHING, mgr)) {
+            RestClientIo::RestClientIo rest = getClient(manager);
+            rest.limitMaxResponseBodySize(Limit);
+            string name = manager ? "shared" : "own";
+            assertEq(100, observeEvent(rest, 100).size, name);
+            hash<auto> result = observeEvent(rest, Large);
+            assertNothing(result.size, name);
+            assertEq("SSE-EVENT-TOO-LARGE", result.error.err, name);
+            assertRegex(sprintf("\\b%d bytes", Limit), result.error.desc, name);
+        }
+        assertEq(Large, observeEvent(other, Large).size);
+    }
+
+    #! Observes a stream with one event of the given size
+    /** @return a hash with the \c size of the event that was received, if any, and the \c error of the stream, if any
+    */
+    private hash<auto> observeEvent(RestClientIo::RestClientIo rest, int size) {
+        HttpClientStreamingIo::SseObservable obs = rest.restObserveSse("GET", "/events/" + size, NOTHING);
+        on_exit obs.stopEvents();
+        EventObserver observer();
+        obs.registerObserver(observer);
+        obs.observersReady();
+        hash<auto> rv = {};
+        while (True) {
+            hash<auto> event = observer.events.get(60s);
+            if (event.id == HttpClientStreamingIo::EVENT_SSE_CLOSED) {
+                return rv + (event.data.error ? {"error": event.data.error} : {});
+            }
+            if (event.id == HttpClientStreamingIo::EVENT_SSE_DATA) {
+                rv.size = event.data.data.size();
+            }
+        }
+        return rv;
+    }
+
+    #! The copies of a client have its limit
+    copyTest() {
+        HttpClientConnectionManager mgr = getManager();
+        on_exit mgr.closeAll();
+        foreach *HttpClientConnectionManager manager in ((NOTHING, mgr)) {
+            RestClientIo::RestClientIo rest = getClient(manager);
+            rest.limitMaxResponseBodySize(Limit);
+            foreach string new_url in ((url + "/sub", other_url)) {
+                string name = (manager ? "shared: " : "own: ")
+                    + (new_url == other_url ? "other origin" : "same origin");
+                RestClientIo::RestClientIo copy = cast<RestClientIo::RestClientIo>(rest.copyWithUrl(new_url));
+                assertEq(Limit, copy.getMaxResponseBodySizeLimit(), name);
+                assertTooLarge(Limit, auto sub () { return copy.restDoRequest("GET", "/" + Large); }, name);
+            }
+        }
+    }
+
+    #! Returns the clients that another client can be made from, with the limit
+    private hash<string, object> getSources(HttpClientConnectionManager mgr) {
+        hash<string, object> rv;
+        rv."own manager" = getClient();
+        rv."shared manager" = getClient(mgr);
+        rv."synchronous" = new RestClient::RestClient({"url": url, "data": "json"}, True);
+        map call_object_method($1, "limitMaxResponseBodySize", Limit), rv.iterator();
+        return rv;
+    }
+
+    #! A client that names the client that it is made from has its limit
+    derivedTest() {
+        HttpClientConnectionManager mgr = getManager();
+        HttpClientConnectionManager other_mgr = getManager();
+        on_exit {
+            mgr.closeAll();
+            other_mgr.closeAll();
+        }
+        foreach hash<auto> i in (getSources(mgr).pairIterator()) {
+            foreach *HttpClientConnectionManager manager in ((NOTHING, other_mgr)) {
+                string label = sprintf("%s, %s manager", i.key, manager ? "shared" : "own");
+                RestClientIo::RestClientIo rest = getClient(manager, {
+                    "url": other_url,
+                    "max_response_body_size": Large * 2,
+                    "url_path_mask_source": i.value,
+                });
+                assertEq(Limit, rest.getMaxResponseBodySizeLimit(), label);
+                assertTooLarge(Limit, auto sub () { return rest.restDoRequest("GET", "/" + Large); }, label);
+                rest.restDoRequest("GET", "/" + Limit);
+                # a lower limit of the new client stays
+                rest.limitMaxResponseBodySize(10);
+                assertEq(10, rest.getMaxResponseBodySizeLimit(), label);
+                assertEq(Limit, i.value.getMaxResponseBodySizeLimit(), label);
+            }
+        }
+        # a client without a limit gives none
+        assertEq(0, getClient(NOTHING, {"url_path_mask_source": getClient()}).getMaxResponseBodySizeLimit());
+        assertEq(0, other_mgr.getMaxResponseBodySizeLimit());
+    }
+
+    #! The limit applies before the constructor makes a token request
+    derivedLoginTest() {
+        HttpClientConnectionManager mgr = getManager();
+        on_exit mgr.closeAll();
+        foreach hash<auto> i in (getSources(mgr).pairIterator()) {
+            code<RestClientIo::RestClientIo(int)> get = RestClientIo::RestClientIo sub (int size) {
+                return getClient(NOTHING, {
+                    "oauth2_grant_type": "client_credentials",
+                    "oauth2_client_id": "test-id",
+                    "oauth2_client_secret": "test-secret",
+                    "oauth2_token_url": other_url + "/token/" + size,
+                    "url_path_mask_source": i.value,
+                });
+            };
+            assertEq("test-access", get(1).getToken(), i.key);
+            assertTooLarge(Limit, auto sub () { return get(Large); }, i.key);
+        }
+    }
+
+    #! The copies of a synchronous client have its limit
+    syncCopyTest() {
+        RestClient::RestClient rest({"url": url, "data": "json"}, True);
+        rest.limitMaxResponseBodySize(Limit);
+        foreach string new_url in ((url + "/sub", other_url)) {
+            RestClient::RestClient copy = cast<RestClient::RestClient>(rest.copyWithUrl(new_url));
+            assertEq(Limit, copy.getMaxResponseBodySizeLimit(), new_url);
+            copy.setMaxResponseBodySize(0);
+            assertTooLarge(Limit, auto sub () { return copy.get("/" + Large); }, new_url);
+        }
+    }
+
+    #! The response of a token request of a synchronous client is limited
+    syncTokenTest() {
+        foreach string token_url in ((url, other_url)) {
+            code<RestClient::RestClient(int)> get = RestClient::RestClient sub (int size) {
+                return new RestClient::RestClient({
+                    "url": url,
+                    "data": "json",
+                    "oauth2_grant_type": "client_credentials",
+                    "oauth2_client_id": "test-id",
+                    "oauth2_client_secret": "test-secret",
+                    "oauth2_token_url": token_url + "/token/" + size,
+                }, True);
+            };
+            RestClient::RestClient rest = get(Large);
+            rest.getNewToken();
+            assertEq("test-access", rest.getToken(), token_url);
+            rest = get(Large);
+            rest.limitMaxResponseBodySize(Limit);
+            assertTooLarge(Limit, auto sub () { return rest.getNewToken(); }, token_url);
+        }
+    }
+
+    #! The response of a token request is limited too
+    tokenTest() {
+        HttpClientConnectionManager mgr = getManager();
+        on_exit mgr.closeAll();
+        foreach string token_url in ((url, other_url)) {
+            foreach *HttpClientConnectionManager manager in ((NOTHING, mgr)) {
+                string name = (manager ? "shared: " : "own: ") + (token_url == url ? "same origin" : "other origin");
+                code<RestClientIo::RestClientIo(int)> get = RestClientIo::RestClientIo sub (int size) {
+                    return getClient(manager, {
+                        "oauth2_grant_type": "client_credentials",
+                        "oauth2_client_id": "test-id",
+                        "oauth2_client_secret": "test-secret",
+                        "oauth2_token_url": token_url + "/token/" + size,
+                        "skip_login": True,
+                    });
+                };
+                RestClientIo::RestClientIo rest = get(Large);
+                rest.getNewToken();
+                assertEq("test-access", rest.getToken(), name);
+
+                rest = get(Large);
+                rest.limitMaxResponseBodySize(Limit);
+                assertTooLarge(Limit, auto sub () { return rest.getNewToken(); }, name);
+            }
+        }
+    }
+
+    #! The client that is returned for a non-blocking token request has the limit
+    tokenPollTest() {
+        HttpClientConnectionManager mgr = getManager();
+        on_exit mgr.closeAll();
+        foreach *HttpClientConnectionManager manager in ((NOTHING, mgr)) {
+            RestClientIo::RestClientIo rest = getClient(manager, {
+                "oauth2_grant_type": "client_credentials",
+                "oauth2_client_id": "test-id",
+                "oauth2_client_secret": "test-secret",
+                "oauth2_token_url": url + "/token/" + Large,
+                "skip_login": True,
+            });
+            assertEq(0, rest.startOAuth2PollRefreshToken().rcio.getMaxResponseBodySizeLimit());
+            rest.limitMaxResponseBodySize(Limit);
+            hash<auto> request = rest.startOAuth2PollRefreshToken();
+            assertEq(Limit, request.rcio.getMaxResponseBodySizeLimit());
+            assertTooLarge(Limit, auto sub () {
+                return request.rcio.restDoRawRequest("POST", request.path, request.body, request.headers);
+            }, manager ? "shared" : "own");
+        }
+    }
+
+    #! The response of a ping is limited
+    pingTest() {
+        HttpClientConnectionManager mgr = getManager();
+        on_exit mgr.closeAll();
+        foreach *HttpClientConnectionManager manager in ((NOTHING, mgr)) {
+            code<auto(RestClientIo::RestClientIo)> ping = auto sub (RestClientIo::RestClientIo rest) {
+                # the method that a ping makes its request with does not wait for a connection
+                rest.restGet("/" + Limit);
+                string path = "/" + Large;
+                *hash<auto> hdr;
+                *auto negotiate;
+                EventNotifier notifier();
+                return rest.submitPingRequestWithNotifier("GET", \path, NOTHING, \hdr, notifier, \negotiate,
+                    rest.resolveRequestTarget(<RestClient::RestRequestTarget>{"path": path}, "GET"))
+                    .future.get(30s);
+            };
+            RestClientIo::RestClientIo rest = getClient(manager);
+            assertEq(Large, ping(rest).body.size());
+            rest.limitMaxResponseBodySize(Limit);
+            assertTooLarge(Limit, auto sub () { return ping(rest); }, manager ? "shared" : "own");
+        }
+    }
+
+    #! The clients that make requests with options of their own have the limit as well
+    otherClientsTest() {
+        HttpClientConnectionManager mgr = getManager();
+        on_exit mgr.closeAll();
+        hash<string, RestClientIo::RestClientIo> clients = {
+            "DataStreamClientIo": new DataStreamClientIo({"url": url, "data": "json"}, mgr),
+            "AwsRestClientIo": new AwsRestClientIo({
+                "url": url,
+                "data": "json",
+                "aws_keyid": "test-id",
+                "aws_secret": "test-secret",
+                "aws_region": "test-1",
+                "aws_service": "test",
+            }, mgr),
+        };
+        foreach hash<auto> i in (clients.pairIterator()) {
+            assertEq(Large - 2, i.value.restDoRequest("GET", "/" + Large).body.size(), i.key);
+            i.value.limitMaxResponseBodySize(Limit);
+            foreach string name in (keys Requests) {
+                assertTooLarge(Limit, auto sub () { return Requests{name}(i.value, "/" + (Limit + 1)); },
+                    i.key + ": " + name);
+            }
+        }
+    }
+
+    #! A response that a data stream client collects has the maximum size too
+    dataStreamTest(bool option) {
+        HttpClientConnectionManager mgr = getManager(option ? Limit : 0);
+        on_exit mgr.closeAll();
+        foreach *HttpClientConnectionManager manager in ((NOTHING, mgr)) {
+            hash<auto!> opts = {"url": url, "data": "yaml", "protocol": "datastream"};
+            if (option && !manager) {
+                opts.max_response_body_size = Limit;
+            }
+            DataStreamClientIo client(opts, manager);
+            if (!option) {
+                client.limitMaxResponseBodySize(Limit);
+            }
+            hash<string, code<auto(string)>> requests = {
+                "sendRawStream()": auto sub (string path) {
+                    bool sent;
+                    return client.sendRawStream(auto sub () {
+                        if (sent) {
+                            return NOTHING;
+                        }
+                        sent = True;
+                        return "{}";
+                    }, "POST", path, 30s).body;
+                },
+                "recvDataStream()": auto sub (string path) {
+                    Queue received();
+                    client.recvDataStream(sub (auto data) { received.push(data); }, sub (*string err) {}, "GET", path,
+                        NOTHING, 30s);
+                    return received.get(30s);
+                },
+            };
+            foreach hash<auto> i in (requests.pairIterator()) {
+                string label = sprintf("%s, %s manager", i.key, manager ? "shared" : "own");
+                assertTrue(exists i.value("/" + Limit), label);
+                assertTooLarge(Limit, auto sub () { return i.value("/" + (Limit + 1)); }, label);
+                assertTooLarge(Limit, auto sub () { return i.value("/" + Large); }, label + ", large");
+            }
+            # a body that was compressed in several parts has the maximum size as a whole
+            foreach hash<auto> i in (({"size": Limit, "ok": True}, {"size": Limit + 2, "ok": False})) {
+                code<auto()> parts = auto sub () {
+                    return requests."recvDataStream()"("/parts/" + i.size);
+                };
+                string label = sprintf("parts, %s manager", manager ? "shared" : "own");
+                if (i.ok) {
+                    assertEq(Limit / 2 - 2, parts().size(), label);
+                } else {
+                    assertTooLarge(Limit, parts, label);
+                }
+            }
+            # the body of an error response
+            code<auto(string)> recv = requests."recvDataStream()";
+            string label = "error, " + (manager ? "shared" : "own");
+            assertThrows("DATASTREAM-CLIENT-RECEIVE-ERROR", recv, "/error/" + Limit, label);
+            # the status is not lost if the body is too large
+            assertThrows("DATASTREAM-CLIENT-RECEIVE-ERROR", "500", recv, "/error/" + Large, label + ", large");
+        }
+    }
+
+    #! The limit of the maximum message size of the data stream clients
+    messageSizeTest() {
+        hash<auto> opts = {"url": url, "data": "json"};
+        foreach auto client in ((new DataStreamClient(opts, True), new DataStreamClientIo(opts))) {
+            string name = client.className();
+            int initial = client.getMaxMessageSize();
+            assertGt(Limit, initial, name);
+            assertEq(0, client.getMaxMessageSizeLimit(), name);
+            foreach int limit in ((0, -1)) {
+                assertThrows("DATASTREAM-CLIENT-ERROR", \client.limitMaxMessageSize(), limit);
+            }
+            # a limit that is higher than the maximum does not change it
+            client.limitMaxMessageSize(initial + 1);
+            assertEq(initial, client.getMaxMessageSize(), name);
+            client.setMaxMessageSize(0);
+            assertEq(initial + 1, client.getMaxMessageSize(), name);
+
+            client.limitMaxMessageSize(Limit);
+            assertEq(Limit, client.getMaxMessageSize(), name);
+            foreach int size in ((0, -1, Limit + 1)) {
+                client.setMaxMessageSize(size);
+                assertEq(Limit, client.getMaxMessageSize(), sprintf("%s: %d", name, size));
+            }
+            client.setMaxMessageSize(10);
+            assertEq(10, client.getMaxMessageSize(), name);
+            client.limitMaxMessageSize(Limit * 2);
+            assertEq(Limit, client.getMaxMessageSizeLimit(), name);
+            client.setMaxMessageSize(Limit * 2);
+            assertEq(Limit, client.getMaxMessageSize(), name);
+        }
+    }
+}

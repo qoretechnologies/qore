@@ -34,6 +34,18 @@ channels:
         $ref: '#/components/messages/CompleteRequest'
       serializeRequest:
         $ref: '#/components/messages/SerializeRequest'
+      formatRequest:
+        $ref: '#/components/messages/FormatRequest'
+      formatResponse:
+        $ref: '#/components/messages/FormatResponse'
+      signatureHelpRequest:
+        $ref: '#/components/messages/SignatureHelpRequest'
+      signatureHelpResponse:
+        $ref: '#/components/messages/SignatureHelpResponse'
+      planRequest:
+        $ref: '#/components/messages/PlanRequest'
+      planResponse:
+        $ref: '#/components/messages/PlanResponse'
       pingRequest:
         $ref: '#/components/messages/PingRequest'
       sessionResponse:
@@ -103,6 +115,48 @@ operations:
     summary: Serialize DPQL expression
     messages:
       - $ref: '#/channels/dpql/messages/serializeRequest'
+
+  sendFormat:
+    action: send
+    channel:
+      $ref: '#/channels/dpql'
+    messages:
+      - $ref: '#/channels/dpql/messages/formatRequest'
+
+  receiveFormat:
+    action: receive
+    channel:
+      $ref: '#/channels/dpql'
+    messages:
+      - $ref: '#/channels/dpql/messages/formatResponse'
+
+  sendSignatureHelp:
+    action: send
+    channel:
+      $ref: '#/channels/dpql'
+    messages:
+      - $ref: '#/channels/dpql/messages/signatureHelpRequest'
+
+  receiveSignatureHelp:
+    action: receive
+    channel:
+      $ref: '#/channels/dpql'
+    messages:
+      - $ref: '#/channels/dpql/messages/signatureHelpResponse'
+
+  sendPlan:
+    action: send
+    channel:
+      $ref: '#/channels/dpql'
+    messages:
+      - $ref: '#/channels/dpql/messages/planRequest'
+
+  receivePlan:
+    action: receive
+    channel:
+      $ref: '#/channels/dpql'
+    messages:
+      - $ref: '#/channels/dpql/messages/planResponse'
 
   sendPing:
     action: send
@@ -223,6 +277,10 @@ components:
         type:
           type: string
           const: tokenize
+        kind:
+          type: string
+          enum: [condition, query]
+          default: condition
         id:
           type: string
         text:
@@ -237,6 +295,10 @@ components:
         type:
           type: string
           const: parse
+        kind:
+          type: string
+          enum: [condition, query]
+          default: condition
         id:
           type: string
         text:
@@ -251,6 +313,10 @@ components:
         type:
           type: string
           const: validate
+        kind:
+          type: string
+          enum: [condition, query]
+          default: condition
         id:
           type: string
         text:
@@ -266,6 +332,10 @@ components:
         type:
           type: string
           const: complete
+        kind:
+          type: string
+          enum: [condition, query]
+          default: condition
         id:
           type: string
         text:
@@ -278,16 +348,93 @@ components:
       type: object
       required:
         - type
-        - expression
+      oneOf:
+        - required: [expression]
+          properties:
+            kind: {const: condition}
+        - required: [kind, query]
+          properties:
+            kind: {const: query}
       properties:
+        query:
+          type: object
+          description: DataProviderQuery returned by parse in query mode
         type:
           type: string
           const: serialize
+        kind:
+          type: string
+          enum: [condition, query]
+          default: condition
         id:
           type: string
         expression:
           type: object
           description: DataProviderExpression hash
+
+    FormatPayload:
+      type: object
+      required: [type, text]
+      properties:
+        type: {const: format}
+        id: {type: string}
+        text: {type: string}
+        kind:
+          type: string
+          enum: [condition, query]
+          default: condition
+
+    FormatResponsePayload:
+      type: object
+      required: [type]
+      properties:
+        type: {const: format}
+        id: {type: string}
+        formatted: {type: string}
+        success: {type: boolean}
+
+    SignatureHelpPayload:
+      type: object
+      required: [type, text, position]
+      properties:
+        type: {const: signature-help}
+        id: {type: string}
+        text: {type: string}
+        kind:
+          type: string
+          enum: [condition, query]
+          default: condition
+        position: {type: integer}
+
+    SignatureHelpResponsePayload:
+      type: object
+      required: [type]
+      properties:
+        type: {const: signature-help}
+        id: {type: string}
+        signature: {type: object}
+
+    PlanPayload:
+      type: object
+      required: [type, text]
+      properties:
+        type: {const: plan}
+        id: {type: string}
+        text: {type: string}
+        kind: {const: query}
+        queryOptions: {type: object}
+        options: {type: object}
+
+    PlanResponsePayload:
+      type: object
+      required: [type]
+      properties:
+        type: {const: plan}
+        id: {type: string}
+        executable: {type: boolean}
+        steps: {type: array, items: {type: object}}
+        problems: {type: array, items: {type: object}}
+        warnings: {type: array, items: {type: string}}
 
     PingPayload:
       type: object
@@ -310,6 +457,11 @@ components:
         type:
           type: string
           const: session
+        features:
+          type: array
+          description: Send query requests only if this list contains query.
+          items:
+            type: string
         sessionId:
           type: string
         version:
@@ -367,6 +519,9 @@ components:
         type:
           type: string
           const: parse
+        query:
+          type: object
+          description: DataProviderQuery in query mode
         id:
           type: string
         success:
@@ -575,6 +730,30 @@ components:
       name: SerializeRequest
       payload:
         $ref: '#/components/schemas/SerializePayload'
+    FormatRequest:
+      name: FormatRequest
+      payload:
+        $ref: '#/components/schemas/FormatPayload'
+    FormatResponse:
+      name: FormatResponse
+      payload:
+        $ref: '#/components/schemas/FormatResponsePayload'
+    SignatureHelpRequest:
+      name: SignatureHelpRequest
+      payload:
+        $ref: '#/components/schemas/SignatureHelpPayload'
+    SignatureHelpResponse:
+      name: SignatureHelpResponse
+      payload:
+        $ref: '#/components/schemas/SignatureHelpResponsePayload'
+    PlanRequest:
+      name: PlanRequest
+      payload:
+        $ref: '#/components/schemas/PlanPayload'
+    PlanResponse:
+      name: PlanResponse
+      payload:
+        $ref: '#/components/schemas/PlanResponsePayload'
     PingRequest:
       name: PingRequest
       payload:

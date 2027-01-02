@@ -49,6 +49,39 @@ module DebugProgramControl {
 
     The %DebugProgramControl module provides common functionality for implementing debugger server utilities
 
+    @par Example:
+    @code{.py}
+%allow-debugger
+%requires DebugProgramControl
+
+class LocalDebugControl inherits DebugProgramControl::DebugProgramControl {
+    public {
+        list<auto> sent = ();
+    }
+
+    constructor(string name) : DebugProgramControl(name) {
+    }
+
+    public sendDataImpl(hash<auto> cx, auto data) {
+        push sent, data;
+    }
+
+    public broadcastDataImpl(auto data) {
+        push sent, data;
+    }
+}
+
+LocalDebugControl dpc("demo");
+hash<auto> cx = {"id": "c1"};
+dpc.registerConnection(cx);
+*hash<auto> resp = dpc.processCommand(cx, {"cmd": "help"});
+printf("connections: %y\n", dpc.getConnectionIds());
+printf("commands: %d\n", resp.result.size());
+dpc.unregisterConnection(cx);
+# connections: ["c1"]
+# commands: 5
+    @endcode
+
     @subsection dc_data_breakpoints Data Breakpoints
 
     A data breakpoint pauses the thread that changes a local, closure-bound, global or \c thread_local variable (the

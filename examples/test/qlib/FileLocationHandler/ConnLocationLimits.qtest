@@ -1,0 +1,184 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+# conn:// locations have at most the size limits that the creator of the connection gave (qore#10305)
+
+%modern
+%no-child-restrictions
+%allow-injection
+
+%requires ../../TestConnectionCount.qm
+%include ../../qore/classes/FtpServer.qc
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%prepend-module-path "${SCRIPT_DIR}"
+
+%requires QUnit
+%requires AsyncSocketIo
+%requires ConnectionProvider
+%requires FileLocationHandler
+%requires FileLocationTestConnectionProvider
+%requires FsUtil
+%requires FtpClientIo
+%requires HttpServer
+%requires HttpServerUtil
+%requires RestClient
+
+%exec-class ConnLocationLimitsTest
+
+#! Returns a text of the size given by the last path element
+class SizedHandler inherits AbstractHttpRequestHandler {
+    hash<HttpResponseInfo> handleRequest(hash<auto> cx, hash<auto> hdr, *data body) {
+        return makeResponse(200, strmul("x", hdr.path.split("/").last().toInt()), {"Content-Type": MimeTypeText});
+    }
+}
+
+public class ConnLocationLimitsTest inherits QUnit::Test {
+    private {
+        const Limit = 1000;
+        const Large = 100000;
+        const Opt = "max_response_body_size";
+        const TooLarge = "HTTP-CLIENT-RESPONSE-BODY-TOO-LARGE";
+        const FtpTooLarge = "FTP-RESPONSE-BODY-TOO-LARGE";
+
+        HttpServer server(<HttpServerOptionInfo>{});
+        string address;
+
+        FtpServer ftp_server(0, 0, "127.0.0.1");
+
+        #! The ways to read a location; each returns the size of the data
+        const Readers = {
+            "text": int sub (string loc) {
+                return FileLocationHandler::getTextFileFromLocation(loc).size();
+            },
+            "binary": int sub (string loc) {
+                return FileLocationHandler::getBinaryFileFromLocation(loc).size();
+            },
+            "stream": int sub (string loc) {
+                InputStream is = FileLocationHandler::getBinaryStreamFromLocation(loc);
+                int rv = 0;
+                while (*binary b = is.read(4096)) {
+                    rv += b.size();
+                }
+                return rv;
+            },
+            "poller": int sub (string loc) {
+                AbstractPollOperation op = FileLocationHandler::getIoPollerForLocation(loc);
+                while (!op.goalReached()) {
+                    if (*hash<SocketPollInfo> info = op.continuePoll()) {
+                        Socket::poll((info,), 30s);
+                    }
+                }
+                return binary(op.getOutput()).size();
+            },
+        };
+    }
+
+    constructor() : Test("ConnLocationLimitsTest", "1.0", \ARGV) {
+        server.setDefaultHandler("sized", new SizedHandler());
+        address = "127.0.0.1:" + server.addListener(<HttpListenerOptionInfo>{"node": "127.0.0.1", "service": 0}).port;
+        on_exit {
+            server.stop();
+            ftp_server.shutdown();
+            remove TestStore::conns.limited;
+        }
+        Program providers(PO_NO_CHILD_PO_RESTRICTIONS | PO_NEW_STYLE);
+        providers.setGlobalVarValue("ENV", ENV + {"QORE_CONNECTION_PROVIDERS":
+            get_script_dir() + "FileLocationTestConnectionProvider.qm"});
+        providers.loadApplyToUserModule(normalize_dir(get_script_dir() + "../../../../qlib/ConnectionProvider"),
+            True);
+
+        foreach string scheme in (("http", "rest")) {
+            foreach string name in (keys Readers) {
+                addTestCase(scheme + ": " + name, \readTest(), (scheme, name));
+            }
+        }
+        ftp_server.setFs();
+        foreach int size in ((Limit - 1, Limit, Limit + 1, Large)) {
+            File f();
+            f.open2(ftp_server.getLocalDir() + DirSep + size, O_CREAT | O_WRONLY);
+            f.write(strmul("x", size));
+            f.close();
+        }
+        map addTestCase("ftp: " + $1, \ftpReadTest(), $1), keys Readers;
+        addTestCase("options of the location", \locationOptionTest());
+        set_return_value(main());
+    }
+
+    private AbstractConnection make(string scheme, *hash<auto> opts, *hash<auto> limits = {Opt: Limit}) {
+        hash<auto!> config = {"name": "limited", "url": scheme + "://" + address};
+        config += {"opts": {} + opts} + (limits ? {"limits": limits} : {});
+        return scheme == "rest" ? new RestConnection(config) : new HttpConnection(config);
+    }
+
+    readTest(string scheme, string name) {
+        code<int(string)> read = Readers{name};
+        foreach *int given in ((NOTHING, 0, Limit - 1, Large * 2)) {
+            string label = sprintf("given %y", given);
+            hash<auto> opts = exists given ? {Opt: given} : {};
+            int limit = given == Limit - 1 ? given : Limit;
+            TestStore::conns.limited = make(scheme, opts);
+            assertEq(limit, read("conn://limited/" + limit), label);
+            if (name == "stream") {
+                # the option limits bodies that are received into memory: this stream reads the body piece by piece
+                assertEq(Large, read("conn://limited/" + Large), label);
+                continue;
+            }
+            assertThrows(TooLarge, read, "conn://limited/" + (limit + 1), label);
+            assertThrows(TooLarge, read, "conn://limited/" + Large, label);
+        }
+        TestStore::conns.limited = make(scheme, NOTHING, {});
+        assertEq(Large, read("conn://limited/" + Large), "without a limit");
+    }
+
+    private AbstractConnection makeFtp(hash<auto> opts, *int limit) {
+        hash<auto!> config = {
+            "name": "limited",
+            "url": sprintf("ftp://user:pass@127.0.0.1:%d", ftp_server.getPort()),
+        };
+        config += {"opts": {} + opts} + (limit ? {"limits": {Opt: limit}} : {});
+        return new FtpConnection(config);
+    }
+
+    ftpReadTest(string name) {
+        code<int(string)> read = Readers{name};
+        foreach *int given in ((NOTHING, 0, Limit - 1, Large * 2)) {
+            string label = sprintf("given %y", given);
+            hash<auto> opts = exists given ? {Opt: given} : {};
+            int limit = given == Limit - 1 ? given : Limit;
+            TestStore::conns.limited = makeFtp(opts, Limit);
+            assertEq(limit, read("conn://limited/" + limit), label);
+            if (name == "stream") {
+                # a file that is read as a stream is not limited
+                assertEq(Large, read("conn://limited/" + Large), label);
+                continue;
+            }
+            assertThrows(FtpTooLarge, read, "conn://limited/" + (limit + 1), label);
+            assertThrows(FtpTooLarge, read, "conn://limited/" + Large, label);
+            if (given != Limit - 1) {
+                TestStore::conns.limited = makeFtp(opts);
+                assertEq(Large, read("conn://limited/" + Large), label + ", without a limit");
+            }
+        }
+    }
+
+    locationOptionTest() {
+        code<int(string)> read = Readers.text;
+        # a location can repeat the connection's option, but the limit applies
+        TestStore::conns.limited = make("http", {Opt: Large * 2});
+        string opt = sprintf("{%s=%d}", Opt, Large * 2);
+        assertEq(Limit, read("conn://limited/" + Limit + opt));
+        assertThrows(TooLarge, read, "conn://limited/" + (Limit + 1) + opt);
+        # another value is refused as before, whatever the limit is, and the error does not tell the limit
+        foreach int value in ((0, Limit - 1, Limit, Large * 3)) {
+            try {
+                read(sprintf("conn://limited/1{%s=%d}", Opt, value));
+                fail(sprintf("the value %d was accepted", value));
+            } catch (hash<ExceptionInfo> ex) {
+                assertEq("LOCATION-ERROR", ex.err);
+                assertRegex("sets the .max_response_body_size. option", ex.desc);
+            }
+        }
+    }
+}

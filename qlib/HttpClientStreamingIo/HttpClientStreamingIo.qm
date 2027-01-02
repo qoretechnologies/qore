@@ -29,7 +29,7 @@
 %requires json
 
 module HttpClientStreamingIo {
-    version = "1.14";
+    version = "1.15";
     desc = "Application-level streaming utilities for HttpClientIo: SSE event reading, "
         "SSE observable, and stream decompression across HTTP/1.x, HTTP/2, and HTTP/3";
     author = "Qore Technologies, s.r.o.";
@@ -54,6 +54,11 @@ module HttpClientStreamingIo {
     @ref HttpClientStreamingIo::SseObservable::constructor() "SseObservable::constructor()").
 
     @section httpclientstreamingioreleasenotes Release Notes
+
+    @subsection httpclientstreamingio_v1_15 HttpClientStreamingIo v1.15
+    - if the start of a stream fails while the observers hear that it is connected, they hear of its end as well:
+      @ref HttpClientStreamingIo::EVENT_SSE_CLOSED "EVENT_SSE_CLOSED" has the \c reason \c "startup-error" and the
+      \c error, as for a REST stream
 
     @subsection httpclientstreamingio_v1_14 HttpClientStreamingIo v1.14
     - the events of an @ref HttpClientStreamingIo::SseObservable "SseObservable" belong to the code that created it: if
@@ -151,8 +156,9 @@ public namespace HttpClientStreamingIo {
 public const string EVENT_SSE_DATA = "sse-data-event";
 
 #! SSE connection closed event constant
-/** An observer should not wait in this event: if the thread that delivers it is cancelled already, the observer runs
-    with the cancellation deferred, and the wait cannot be cancelled.
+/** An observer should not wait in this event: if the thread that delivers it is cancelled already, or the sandboxed
+    code that it runs was interrupted or reached a limit, the observer runs with the cancellation deferred, and the
+    wait cannot be cancelled.
 */
 public const string EVENT_SSE_CLOSED = "sse-closed-event";
 

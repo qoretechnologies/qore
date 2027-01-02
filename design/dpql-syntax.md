@@ -6,6 +6,55 @@ language for filtering and querying data in the Qore DataProvider framework.
 For integration guidance (callback registration, session lifecycle, expression evaluation),
 see [DPQL Integration Guide](dpql-integration.md).
 
+## Queries on one provider
+
+A query requires `output`. The provider is supplied separately. For example, to find the
+five suppliers with the most late deliveries, excluding suppliers with fewer than three:
+
+```dpql
+where @status == "late"
+output @supplier, count() as late, max(@delay) as worst
+group by @supplier
+having @late >= 3
+order by late desc, supplier
+limit 5 offset 0
+```
+
+Write the clauses in the order shown. All except `output` are optional. Clause words
+remain usable as names and values. Use `output *` for all fields on ungrouped rows.
+A field with one key takes its own name. Give every other item a name with `as`.
+Names must be unique. Double quotes allow a literal name such as `"total cost"`.
+
+Group by field references. Each grouped output must be a group key or a whole aggregate.
+Without group keys, aggregates describe the whole filtered input, even when it is empty.
+`count()` counts rows. `count_values(x)`, `count_distinct(x)`, `sum(x)`, `avg(x)`,
+`min(x)` and `max(x)` ignore missing and null values. To count the elements of a list
+in each row, use `output (count @items) as size`. Likewise, `output sum(@items) as n`
+(or `output sum @items as n` where `sum` is a prefix operator) is the aggregate, while
+`output (sum(@items)) as n` (and the same for `avg`, `min` and `max`) is the per-row
+list function. Parenthesize prefix expressions that take commas. Use group keys or
+aggregate names in `having`.
+
+In `order by`, the output name wins over a source field of the same name. The default
+direction is ascending. Nulls sort last in either direction. Add a unique final key for
+repeatable pages. Both slice arguments are nonnegative integers. The offset is applied
+first. A zero limit reads no rows. Joins have no query text form.
+
+### Numeric and null rules
+
+Queries use the structured query rules, including three-valued filters. Only true rows
+survive. Missing and null keys form a single null group. An empty sum or average is null.
+Exact sums use decimal arithmetic and exact averages round to 20 significant digits,
+half away from zero. A float input promotes the sum or average to float.
+
+Comparisons with NaN are false. For grouping and distinct counts all NaNs are one value.
+For ordering and extrema NaN follows all numbers. Mixed float and decimal comparisons in
+filters use float, while grouping, distinct counts, ordering and extrema compare exact
+values. A float 0.1 and a decimal 0.1 can therefore be separate groups. SQL engines can
+differ on empty sums, NaN and numeric coercion. The planner uses source operations only
+where the provider declares compatible semantics. Otherwise it needs permission to run
+locally or refuses the query.
+
 ## Field References
 
 Field references are prefixed with `@`:

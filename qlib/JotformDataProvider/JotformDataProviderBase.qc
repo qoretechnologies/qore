@@ -153,6 +153,25 @@ public class JotformDataProviderBase inherits DataProvider::AbstractDataProvider
         Logger::LoggerWrapper::setLoggerAndGiveTo(logger, (rest,));
     }
 
+    #! Validates an identifier that is placed in a URL path segment
+    /** Refuses empty strings, \c ".", \c "..", whitespace, and path/query/fragment delimiters
+        (\c "/", <tt>\\</tt>, \c "?", \c "#", \c "%") before sending a request.
+
+        @param id the identifier value
+        @param name the option or field name for error reporting
+
+        @return the validated, URL-encoded path segment
+
+        @throw JOTFORM-ERROR if \a id is empty or contains disallowed characters
+    */
+    static string pathId(string id, string name) {
+        if (!id.val() || id == "." || id == ".." || id =~ /[\s\/\\?#%]/) {
+            throw "JOTFORM-ERROR", sprintf("invalid %s %y: must be a non-empty path segment without '.', '..', "
+                "whitespace, or path/query delimiters", name, id);
+        }
+        return encode_url(id, True);
+    }
+
     #! Makes a GET request to the JotForm API
     /** @param path the API path
         @param params optional query parameters
@@ -282,7 +301,7 @@ public class JotformDataProviderBase inherits DataProvider::AbstractDataProvider
             return;
         }
         list<hash<AllowedValueInfo>> rv = ();
-        hash<auto> response = doGet(sprintf("/form/%s/questions", formID));
+        hash<auto> response = doGet(sprintf("/form/%s/questions", pathId(formID, "formID")));
         if (response.content) {
             foreach string qid in (keys response.content) {
                 hash<auto> question = response.content{qid};
@@ -308,7 +327,7 @@ public class JotformDataProviderBase inherits DataProvider::AbstractDataProvider
             return AbstractDataProviderTypeMap."hash";
         }
 
-        hash<auto> response = doGet(sprintf("/form/%s/questions", formID));
+        hash<auto> response = doGet(sprintf("/form/%s/questions", pathId(formID, "formID")));
         if (!response.content) {
             return AbstractDataProviderTypeMap."hash";
         }
@@ -356,37 +375,37 @@ public class JotformDataProviderBase inherits DataProvider::AbstractDataProvider
             # Boolean types
             case "control_checkbox":
                 # Checkboxes can have multiple selections, return as list of strings
-                return AbstractDataProviderTypeMap."*softlist<string>";
+                return new SoftListDataType("CheckboxValues", AbstractDataProviderTypeMap."string", True);
             case "control_yesno":
                 return AbstractDataProviderTypeMap."*bool";
 
-            # Complex structured types - use proper data types with defined subfields
+            # Complex structured types - use proper data types with defined subfields (optional for partial updates)
             case "control_fullname":
-                return new JotformFullNameDataType();
+                return (new JotformFullNameDataType()).getOrNothingType();
             case "control_address":
-                return new JotformAddressDataType();
+                return (new JotformAddressDataType()).getOrNothingType();
             case "control_phone":
-                return new JotformPhoneDataType();
+                return (new JotformPhoneDataType()).getOrNothingType();
             case "control_email":
                 # Email can be simple string or structured (with confirmation)
                 # Check if confirmation is enabled
                 if (question.confirmEmail == "Yes") {
-                    return new JotformEmailDataType();
+                    return (new JotformEmailDataType()).getOrNothingType();
                 }
                 return AbstractDataProviderTypeMap."*string";
             case "control_datetime":
-                return new JotformDateTimeDataType();
+                return (new JotformDateTimeDataType()).getOrNothingType();
             case "control_birthdate":
-                return new JotformBirthDateDataType();
+                return (new JotformBirthDateDataType()).getOrNothingType();
             case "control_time":
-                return new JotformTimeDataType();
+                return (new JotformTimeDataType()).getOrNothingType();
             case "control_signature":
-                return new JotformSignatureDataType();
+                return (new JotformSignatureDataType()).getOrNothingType();
             case "control_payment":
-                return new JotformPaymentDataType();
+                return (new JotformPaymentDataType()).getOrNothingType();
             case "control_matrix":
                 # Matrix fields have dynamic structure based on form configuration
-                return new JotformMatrixDataType();
+                return (new JotformMatrixDataType()).getOrNothingType();
 
             # File uploads are typically URLs or base64 data
             case "control_fileupload":
@@ -419,7 +438,7 @@ public class JotformDataProviderBase inherits DataProvider::AbstractDataProvider
     */
     hash<auto> transformSubmissionData(hash<auto> data, string form_id) {
         # Get form questions to build field name to qid mapping
-        hash<auto> response = doGet(sprintf("/form/%s/questions", form_id));
+        hash<auto> response = doGet(sprintf("/form/%s/questions", pathId(form_id, "formID")));
         if (!response.content) {
             # No questions, return data as-is (shouldn't happen)
             return data;
@@ -495,7 +514,17 @@ public class JotformDataProviderBase inherits DataProvider::AbstractDataProvider
             list<string> parts;
             foreach string key in (keys body) {
                 auto val = body{key};
-                if (exists val) {
+                if (!exists val) {
+                    continue;
+                }
+                if (val.typeCode() == NT_LIST) {
+                    # Multi-value fields (e.g. control_checkbox) use repeated key[]=val pairs with literal brackets
+                    foreach auto item in (val) {
+                        if (exists item) {
+                            parts += sprintf("%s[]=%s", key, encode_url(string(item), True));
+                        }
+                    }
+                } else {
                     # Only encode the value, keep key brackets as literal characters
                     parts += sprintf("%s=%s", key, encode_url(string(val), True));
                 }

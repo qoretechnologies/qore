@@ -954,6 +954,7 @@ static bool i18n_catalog_dir_readable(const std::string& dir) {
     }
 
     ExceptionSink discard;
+    QoreAccessProbe probe(discard);
     bool rv = smh->checkFilesystemAccess(dir.c_str(), QSEC_READ, &discard);
     discard.clear();
     return rv;

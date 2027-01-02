@@ -32,13 +32,13 @@
 %requires(reexport) ConnectionProvider >= 3.41
 %requires QoreRagTypes
 %requires QoreAsyncJobUtils
-%requires Util >= 3.13
+%requires Util >= 3.19
 %requires json
 %requires HttpServerUtil >= 1.6
 %requires Logger >= 1.12
 
 module UnstructuredRestClient {
-    version = "1.12";
+    version = "1.13";
     desc = "user module for calling Unstructured.io document-partitioning REST services";
     author = "Qore Technologies <info@qoretechnologies.com>";
     url = "https://qore.org";
@@ -198,6 +198,10 @@ printf("%y\n", result.extracted_data[0].data);
     variables.
 
     @section UnstructuredRestClientRelnotes Release Notes
+
+    @subsection UnstructuredRestClientv1_13 UnstructuredRestClient v1.13
+    - the environment variables in a certificate or key location that the host permitted are also used for the client of
+      the platform API (see @ref util_env_subst_grants "the permission")
 
     @subsection UnstructuredRestClientv1_12 UnstructuredRestClient v1.12
     - the connection class checks a sandboxed caller with
@@ -2057,6 +2061,7 @@ public class UnstructuredRestConnection inherits RestClient::RestConnection {
             requireSandboxAccess(True);
         }
         # for restricted code that was lent the connection, from its creator's file and location options (qore#7499)
+        *EnvReferenceGrant env_grant = has_env_permission ? grantEnvReferences() : NOTHING;
         UnstructuredPlatformRestClientIo client(
             cast<UnstructuredRestConnection>(getLentTargetSource(rtopts)).getPlatformClientOptions(rtopts));
         givePathErrorsOf(client);

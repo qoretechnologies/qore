@@ -42,6 +42,7 @@
 #include <unistd.h>
 #include <memory>
 #include <new>
+#include <optional>
 #include <string>
 #include <vector>
 
@@ -847,6 +848,11 @@ mongoc_stream_t* qore_mongo_stream_initiator(
     // else is done
     if (sandboxed) {
         const char* reason = qore_mongo_driver_connection_reason(uri);
+        // the sandbox of the code that created the client refuses, too
+        std::optional<QoreAccessDeciderHelper> decider;
+        if (creation_policy) {
+            decider.emplace(**creation_policy);
+        }
         ExceptionSink gss_xsink;
         if (!reason && creation_policy) {
             reason = qore_mongo_gssapi_reason(uri, *creation_policy, true, &gss_xsink);
@@ -857,6 +863,8 @@ mongoc_stream_t* qore_mongo_stream_initiator(
         }
         gss_xsink.clear();
         if (reason) {
+            // the driver gives the refusal as its own error
+            qore_count_access_refusal(QoreAccessKind::Network);
             bson_set_error(error, MONGOC_ERROR_STREAM, MONGOC_ERROR_STREAM_CONNECT,
                 "MongoDB connection denied by sandbox: NETWORK-ACCESS-DENIED: %s", reason);
             return nullptr;
@@ -1012,6 +1020,13 @@ mongoc_stream_t* qore_mongo_stream_initiator(
         // OCSP responder checks cannot be turned off with this libmongoc version: fail closed for sandboxed code
         if (sandboxed) {
             mongoc_stream_destroy(base);
+            {
+                std::optional<QoreAccessDeciderHelper> decider;
+                if (creation_policy) {
+                    decider.emplace(**creation_policy);
+                }
+                qore_count_access_refusal(QoreAccessKind::Network);
+            }
             bson_set_error(error, MONGOC_ERROR_STREAM, MONGOC_ERROR_STREAM_CONNECT,
                 "MongoDB connection denied by sandbox: NETWORK-ACCESS-DENIED: TLS connections of sandboxed code "
                 "are not supported with libmongoc %s, with which the module cannot keep the driver from contacting "

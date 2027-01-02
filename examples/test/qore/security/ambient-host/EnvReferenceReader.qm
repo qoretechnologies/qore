@@ -1,0 +1,61 @@
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+# library code with a permission for a text, for env-reference-permission.qtest
+
+%modern
+%requires Util
+
+module EnvReferenceReader {
+    version = "1.0";
+    desc = "test: a reader that waits";
+    author = "David Nichols <david@qore.org>";
+    url = "http://qore.org";
+    license = "MIT";
+}
+
+#! Waits while it uses its text
+public class EnvReferenceReader {
+    private:internal {
+        string text;
+        transient *EnvReferenceProof env_proof;
+    }
+
+    #! takes the permission that the host grants
+    constructor(string text) {
+        self.text = text;
+        env_proof = EnvReferenceProof::takeGranted(text);
+    }
+
+    #! waits until the thread is interrupted; the exception gives the location
+    auto read() {
+        return env_proof.readWith(text, auto sub (string resolved) {
+            if (resolved == text) {
+                throw "NOT-RESOLVED";
+            }
+            try {
+                while (True) {
+                    usleep(10ms);
+                }
+            } catch (hash<ExceptionInfo> ex) {
+                # as the loaders of schemas do: this does not change the type of the exception
+                rethrow ex.err, sprintf("%s (from %y)", ex.desc, resolved);
+            }
+        });
+    }
+
+    #! uses the permission for another text and returns what the code that reads gets
+    string readOther(string other) {
+        return env_proof.readWith(other, string sub (string resolved) { return resolved; });
+    }
+
+    #! raises an exception whose argument has the location that was read
+    raise(string err) {
+        env_proof.readWith(text, sub (string resolved) {
+            if (resolved == text) {
+                throw "NOT-RESOLVED";
+            }
+            throw err, "test", {"source": 1, "path": resolved};
+        });
+    }
+}

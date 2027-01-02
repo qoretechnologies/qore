@@ -1,0 +1,20 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright 2026 Qore Technologies, s.r.o.
+
+%modern
+%no-child-restrictions
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../../qlib"
+%requires QUnit
+%requires reflection
+
+%include ReflectionKeptAfterDeletion.qc
+
+%exec-class ReflectionKeptAfterDeletionPart2
+
+#! runs part 2 of 2 of the cases of ReflectionKeptAfterDeletionBase
+class ReflectionKeptAfterDeletionPart2 inherits ReflectionKeptAfterDeletionBase {
+    constructor() : ReflectionKeptAfterDeletionBase("ReflectionKeptAfterDeletionPart2", 2) {
+    }
+}

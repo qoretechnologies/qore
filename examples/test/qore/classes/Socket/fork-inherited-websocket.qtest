@@ -1,0 +1,270 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+# test-platform: macos - fork() with HTTP/2 and HTTP/3 (QUIC) server sessions, whose connections the child goes on with
+
+/** A child process can go on with an HTTP/2 or HTTP/3 connection that its parent served: a new WebSocket stream takes
+    messages of any size there, also larger than the flow-control window of the stream.
+
+    The steps of the server's operations run on the main thread, in the parent before fork() and in the child after it,
+    so that no other thread uses the session when the process is copied.  The client stays in the parent.
+*/
+
+%no-child-restrictions
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../../qlib"
+%requires QUnit
+%requires WebSocketUtil
+%requires HttpClientIo
+%requires ../../../PendingHttp3Request.qm
+%requires ../../../RawHttp2TestClient.qm
+
+%exec-class ForkInheritedWebSocketTest
+
+#! An HTTP/2 client that sends no more data than the windows of the stream and of the connection allow
+class WindowClient inherits RawHttp2Client {
+    private {
+        #! the largest payload of a frame
+        const MaxFrame = 16384;
+
+        #! the window of each stream before any credit: the default of the protocol until the server's settings come
+        int initial_window = 65535;
+
+        #! the credit received, by stream ID; 0 is the connection
+        hash<string, int> granted = {"0": 0};
+
+        #! the data sent, by stream ID; 0 is the connection
+        hash<string, int> sent = {"0": 0};
+    }
+
+    constructor(int port) : RawHttp2Client(port, False) {
+    }
+
+    #! Returns the window that the server's settings give to each stream
+    int getInitialWindow() {
+        return initial_window;
+    }
+
+    #! Sends the data on the stream; waits for credit when a window is used up
+    sendAll(int stream_id, binary data, timeout credit_timeout) {
+        int off = 0;
+        while (off < data.size()) {
+            int size = min(min(MaxFrame, data.size() - off), getRoom(stream_id));
+            if (size <= 0) {
+                if (!readUntil(bool sub (hash<auto> f) { return getRoom(stream_id) > 0; }, credit_timeout)) {
+                    throw "TEST-ERROR", sprintf("the server closed the connection after %d bytes", off);
+                }
+                continue;
+            }
+            sendData(stream_id, data.substr(off, size));
+            sent{stream_id} += size;
+            sent{"0"} += size;
+            off += size;
+        }
+    }
+
+    private int getRoom(int stream_id) {
+        # the window of the connection does not depend on the settings
+        return min(initial_window + (granted{stream_id} ?? 0) - (sent{stream_id} ?? 0),
+            65535 + granted{"0"} - sent{"0"});
+    }
+
+    private bool handleFrame(hash<auto> f) {
+        if (f.type == FrameWindowUpdate) {
+            granted{f.stream_id} += u32val(f.payload, 0);
+        } else if (f.type == FrameSettings && !(f.flags & FlagAck)) {
+            for (int i = 0; i + 6 <= f.payload.size(); i += 6) {
+                # SETTINGS_INITIAL_WINDOW_SIZE (0x4)
+                if (((f.payload[i] << 8) | f.payload[i + 1]) == 4) {
+                    initial_window = u32val(f.payload, i + 2);
+                }
+            }
+        }
+        return RawHttp2Client::handleFrame(f);
+    }
+}
+
+#! An HTTP/3 server whose steps run on the calling thread, and its client
+class QuicServer inherits PendingRequest {
+    constructor() : PendingRequest(True, True) {
+    }
+
+    #! Has the messages of a tunnel's stream decoded
+    registerMessages(int id, Queue q) {
+        udp.registerQuicConnectStreamFrameState(session_id, id, q);
+    }
+
+    #! Runs the steps of the server until it has the next request; returns its stream ID
+    int nextRequest() {
+        run(bool sub () { return reader.goalReached(); });
+        return takeRequest().stream_id;
+    }
+
+    #! Returns a new stream of the client's connection
+    HttpClientStreamHandle getClientStream() {
+        return mgrs[0].acquireStream("https://127.0.0.1:" + port);
+    }
+}
+
+class ForkInheritedWebSocketTest inherits QUnit::Test {
+    public {
+        #! only a guard against a hang
+        const Deadline = 60s;
+
+        #! the same in the child, which reports the wait that hangs before the parent gives up
+        const ChildDeadline = 50s;
+
+        #! the same for the credit that the client waits for
+        const CreditDeadline = 40s;
+
+        #! larger than the stream window of an HTTP/2 server (1 MiB, checked below)
+        const Http2Size = 3 * 1024 * 1024;
+
+        #! larger than the stream window of an HTTP/3 server (256 KiB)
+        const Http3Size = 1024 * 1024;
+
+        #! the messages sent on the stream: the second one needs the credit of the first
+        const Messages = 2;
+    }
+
+    constructor() : QUnit::Test("ForkInheritedWebSocketTest", "1.0", \ARGV) {
+        addTestCase("a new WebSocket stream on an inherited HTTP/2 connection", \http2Test());
+        addTestCase("a new WebSocket stream on an inherited HTTP/3 connection", \http3Test());
+        set_return_value(main());
+    }
+
+    globalSetUp() {
+        if (!Option::HAVE_FORK) {
+            testSkip("fork() is not available");
+        }
+    }
+
+    #! Runs the server's code in a child process and the client's code in this one
+    /** @return what the child reports, or the error of the client
+    */
+    private static string runBoth(code<string()> server, code<nothing()> client) {
+        hash<PipeInfo> p = File::getPipe();
+        flush();
+        int pid = fork();
+        if (!pid) {
+            on_exit Qore::exit(0);
+            p.read.close();
+            string report;
+            try {
+                report = server();
+            } catch (hash<ExceptionInfo> ex) {
+                report = sprintf("%s: %s", ex.err, ex.desc);
+            }
+            p.write.write(report + "\n");
+            p.write.close();
+            return "";
+        }
+        p.write.close();
+        string report;
+        try {
+            client();
+            while (*binary b = p.read.readBinary(4096, Deadline)) {
+                report += b.toString();
+            }
+        } catch (hash<ExceptionInfo> ex) {
+            kill(pid, SIGKILL);
+            return sprintf("client: %s: %s; reported: %y", ex.err, ex.desc, report);
+        }
+        return trim(report);
+    }
+
+    #! Returns the payload of a message
+    private static binary getPayload(int size, int i) {
+        return binary(strmul(chr(ord("a") + i), size));
+    }
+
+    #! Returns what is wrong with the messages taken from the queue, or "ok"
+    /** @param run runs the steps of the server until the code given returns True
+    */
+    private static string takeMessages(Queue q, int size, code<nothing(code<bool()>)> run) {
+        for (int i = 0; i < Messages; ++i) {
+            run(bool sub () { return q.size() > 0; });
+            auto m = q.get(ChildDeadline);
+            if (m.type != "binary" || m.data != getPayload(size, i)) {
+                return sprintf("message %d: type: %y size: %y", i, m.type, m.data.size());
+            }
+        }
+        return "ok";
+    }
+
+    http2Test() {
+        Socket listener();
+        listener.bindINET("127.0.0.1", "0", True);
+        listener.listen();
+        WindowClient client(listener.getSocketInfo(False).port);
+        on_exit client.close();
+        Socket sock = listener.accept(Deadline);
+        on_exit sock.close();
+        listener.close();
+        Http2PollOperationBase op(sock, sock.startPollReadHttp2Request({"headers_only": True}), True);
+        on_exit op.abort();
+        code<nothing(code<bool()>)> run = nothing sub (code<bool()> stop) {
+            date end = now_us() + ChildDeadline;
+            while (!stop()) {
+                if (now_us() > end || op.isClosed()) {
+                    throw "TEST-TIMEOUT", sprintf("state: %s", op.getState());
+                }
+                *hash<SocketPollInfo> info = op.continuePoll();
+                if (info && !stop()) {
+                    Socket::poll((info,), 100ms);
+                }
+            }
+        };
+        # opens a stream whose messages are decoded
+        code<nothing(int, Queue)> accept = nothing sub (int id, Queue q) {
+            run(bool sub () { return op.goalReached(); });
+            auto request = op.getOutput();
+            if (request.stream_id != id) {
+                throw "TEST-ERROR", sprintf("expected a request on stream %d, got %y", id, request.stream_id);
+            }
+            op.registerStreamFrameState(id, q);
+            op.continueReading();
+        };
+        # the session of the parent has had a WebSocket stream
+        accept(client.connectWebSocket("/parent"), new Queue());
+
+        int id;
+        assertEq("ok", runBoth(string sub () {
+            Queue q();
+            # the next stream of the client
+            accept(3, q);
+            return takeMessages(q, Http2Size, run);
+        }, nothing sub () {
+            id = client.connectWebSocket("/child");
+            for (int i = 0; i < Messages; ++i) {
+                client.sendAll(id, ws_encode_message(getPayload(Http2Size, i), WSOP_Binary, True), CreditDeadline);
+            }
+        }));
+        assertEq(3, id, "the stream of the child");
+        assertGt(client.getInitialWindow(), Http2Size, "a message is larger than the window of its stream");
+    }
+
+    http3Test() {
+        if (!Option::HAVE_HTTP3) {
+            testSkip("no HTTP/3 support");
+        }
+        QuicServer server();
+        on_exit server.end();
+        # the session of the parent has had a WebSocket stream
+        hash<auto> tunnel = server.openTunnel();
+        server.registerMessages(tunnel.id, new Queue());
+
+        assertEq("ok", runBoth(string sub () {
+            Queue q();
+            server.registerMessages(server.nextRequest(), q);
+            return takeMessages(q, Http3Size, nothing sub (code<bool()> stop) { server.run(stop); });
+        }, nothing sub () {
+            HttpClientStreamHandle stream = server.getClientStream();
+            stream.startStreaming("CONNECT", "/child", {":protocol": "websocket"}, True);
+            for (int i = 0; i < Messages; ++i) {
+                # waits while the data sent before is not taken
+                stream.sendData(ws_encode_message(getPayload(Http3Size, i), WSOP_Binary, True));
+            }
+        }));
+    }
+}

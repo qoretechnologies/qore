@@ -1,0 +1,309 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+#
+# The operations of AbstractDataProvider raise an error that ends the work of the thread (see
+# AbstractDataProviderType::isCheckEnded()) as it is, and give any other error the code of the operation.
+
+%modern
+%enable-all-warnings
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires Util
+%requires QUnit
+%requires DataProvider
+
+%exec-class EndedWorkErrorsTest
+
+#! a type whose check of a value raises the error that it is given
+class ErrorType inherits QoreStringDataType {
+    private {
+        auto err;
+    }
+
+    constructor(auto err) {
+        self.err = err;
+    }
+
+    auto acceptsValue(auto value) {
+        throw err, "raised", ErrorArg;
+    }
+}
+
+#! the argument of each error
+const ErrorArg = {"detail": 1};
+
+#! a data provider whose operations raise the error that it is given
+class ErrorProvider inherits AbstractDataProvider {
+    private {
+        auto err;
+    }
+
+    constructor(auto err) {
+        self.err = err;
+    }
+
+    string getName() {
+        return "ErrorProvider";
+    }
+
+    private hash<DataProviderInfo> getStaticInfoImpl() {
+        return <DataProviderInfo>{
+            "type": "ErrorProvider",
+            "supports_request": True,
+            "supports_create": True,
+            "supports_bulk_create": True,
+            "supports_update": True,
+            "supports_delete": True,
+            "supports_child_create": True,
+            "supports_child_delete": True,
+            "supports_add_field": True,
+            "supports_update_field": True,
+            "supports_delete_field": True,
+            "supports_messages": MSG_Async,
+            "supports_search_expressions": True,
+            "expressions": AbstractDataProvider::GenericExpressions,
+        };
+    }
+
+    private *hash<string, AbstractDataField> getRecordTypeImpl(*hash<auto> search_options) {
+        return {"id": new QoreDataField("id", "the ID", IntType)};
+    }
+
+    private *AbstractDataProviderType getRequestTypeImpl() {
+        return new ErrorType(err);
+    }
+
+    #! leaves the check of the request to the operation; the default implementation checks it here as well
+    private *AbstractDataProviderType getRequestTypeWithDataImpl(auto req) {
+        return getRequestTypeImpl();
+    }
+
+    private auto doRequestImpl(auto req, *hash<auto> request_options) {
+        throw "UNREACHABLE", "the request was made";
+    }
+
+    private hash<string, hash<DataProviderMessageInfo>> getMessageTypesImpl() {
+        return {"x": getMessageInfoImpl("x")};
+    }
+
+    private hash<DataProviderMessageInfo> getMessageInfoImpl(string message_id) {
+        return <DataProviderMessageInfo>{"desc": "a message", "type": new ErrorType(err)};
+    }
+
+    private *hash<auto> createRecordImpl(hash<auto> rec, *hash<auto> create_options) {
+        throw err, "raised", ErrorArg;
+    }
+
+    private *hash<auto> createRecordsBulkImpl(hash<auto> recs, *hash<auto> create_options) {
+        throw err, "raised", ErrorArg;
+    }
+
+    private int updateRecordsImpl(hash<auto> set, *hash<auto> where_cond, *hash<auto> search_options) {
+        throw err, "raised", ErrorArg;
+    }
+
+    private bool updateSingleRecordImpl(hash<auto> set, hash<auto> where_cond, *hash<auto> search_options) {
+        throw err, "raised", ErrorArg;
+    }
+
+    private int deleteRecordsImpl(*hash<auto> where_cond, *hash<auto> search_options) {
+        throw err, "raised", ErrorArg;
+    }
+
+    private AbstractDataProvider createChildProviderImpl(string name, hash<string, AbstractDataField> fields,
+            *hash<auto> child_create_options) {
+        throw err, "raised", ErrorArg;
+    }
+
+    private deleteChildProviderImpl(string name, *hash<auto> child_delete_options) {
+        throw err, "raised", ErrorArg;
+    }
+
+    private addFieldImpl(AbstractDataField field, *hash<auto> field_add_options) {
+        throw err, "raised", ErrorArg;
+    }
+
+    private updateFieldImpl(string name, AbstractDataField field, *hash<auto> field_update_options) {
+        throw err, "raised", ErrorArg;
+    }
+
+    private deleteFieldImpl(string name, *hash<auto> field_delete_options) {
+        throw err, "raised", ErrorArg;
+    }
+
+    private *list<hash<AllowedValueInfo>> getReferenceDataImpl(string type, *hash<auto> action_opts) {
+        throw err, "raised", ErrorArg;
+    }
+
+    private *list<hash<AllowedValueInfo>> getElementReferenceDataImpl(string type, *hash<auto> action_opts) {
+        throw err, "raised", ErrorArg;
+    }
+
+    private auto getReferenceDataValueImpl(string type, *hash<auto> action_opts) {
+        throw err, "raised", ErrorArg;
+    }
+}
+
+#! a type whose check of a value is cancelled while it waits
+class WaitingType inherits QoreStringDataType {
+    private {
+        CancellationScope scope;
+    }
+
+    constructor(CancellationScope scope) {
+        self.scope = scope;
+    }
+
+    auto acceptsValue(auto value) {
+        # requested here, so that the check is always what the cancellation ends
+        scope.cancel();
+        new Queue().get(60s);
+        return value;
+    }
+}
+
+#! a data provider whose request type waits
+class WaitingProvider inherits ErrorProvider {
+    private {
+        CancellationScope scope;
+    }
+
+    constructor(CancellationScope scope) : ErrorProvider("UNUSED") {
+        self.scope = scope;
+    }
+
+    private *AbstractDataProviderType getRequestTypeImpl() {
+        return new WaitingType(scope);
+    }
+}
+
+class EndedWorkErrorsTest inherits QUnit::Test {
+    public {
+        #! the errors of AbstractDataProviderType::isCheckEnded()
+        const Ended = ("THREAD-CANCELLED", "PROGRAM-INTERRUPTED", "STACK-LIMIT-EXCEEDED", "SANDBOX-TIMEOUT",
+            "SANDBOX-MEMORY-LIMIT");
+    }
+
+    constructor() : Test("EndedWorkErrors", "1.0", \ARGV) {
+        addTestCase("the end of the work of the thread keeps its code", \endedTest());
+        addTestCase("other errors have the code of the operation", \otherTest());
+        addTestCase("a cancelled request", \cancelledTest());
+        set_return_value(main());
+    }
+
+    #! returns the operations of a provider by the code that they give to an error
+    private hash<string, hash<string, code>> getOperations(ErrorProvider dp) {
+        QoreDataField field("id", "the ID", IntType);
+        hash<DataProviderExpression> exp = <DataProviderExpression>{
+            "exp": "==",
+            "args": (<DataProviderFieldReference>{"field": "id"}, 1),
+        };
+        return {
+            "INVALID-REQUEST": {
+                "doRequest": sub () { dp.doRequest("x"); },
+            },
+            "CREATE-RECORD-ERROR": {
+                "createRecord": sub () { dp.createRecord({"id": 1}); },
+                "createRecordsBulk": sub () { dp.createRecordsBulk({"id": (1, 2)}); },
+                "createRecordsBulk (list)": sub () { dp.createRecordsBulk(({"id": 1}, {"id": 2})); },
+                "createRecordsBulk (iterator)": sub () {
+                    dp.createRecordsBulk(new HashListIterator({"id": (1, 2)}));
+                },
+                "createRecordsShape": sub () {
+                    dp.createRecordsShape({"id": (1, 2)}, DataProviderShape::HashOfLists);
+                },
+            },
+            "UPDATE-RECORDS-ERROR": {
+                "updateRecords": sub () { dp.updateRecords({"id": 2}, {"id": 1}); },
+                "updateRecords (expression)": sub () { dp.updateRecords({"id": 2}, exp); },
+                "updateSingleRecord": sub () { dp.updateSingleRecord({"id": 2}, {"id": 1}); },
+                "updateSingleRecord (expression)": sub () { dp.updateSingleRecord({"id": 2}, exp); },
+            },
+            "DELETE-RECORDS-ERROR": {
+                "deleteRecords": sub () { dp.deleteRecords({"id": 1}); },
+                "deleteRecords (expression)": sub () { dp.deleteRecords(exp); },
+            },
+            "CREATE-CHILD-PROVIDER-ERROR": {
+                "createChildProvider": sub () { dp.createChildProvider("x", {"id": field}); },
+            },
+            "DELETE-CHILD-PROVIDER-ERROR": {
+                "deleteChildProvider": sub () { dp.deleteChildProvider("x"); },
+            },
+            "ADD-FIELD-ERROR": {
+                "addField": sub () { dp.addField(field); },
+            },
+            "UPDATE-FIELD-ERROR": {
+                "updateField": sub () { dp.updateField("id", field); },
+            },
+            "DELETE-FIELD-ERROR": {
+                "deleteField": sub () { dp.deleteField("id"); },
+            },
+            "SEND-MESSAGE-ERROR": {
+                "sendMessage": sub () { dp.sendMessage("x", "y"); },
+            },
+            "REFERENCE-DATA-ERROR": {
+                "getReferenceData": sub () { dp.getReferenceData("x"); },
+                "getReferenceDataValue": sub () { dp.getReferenceDataValue("x"); },
+            },
+            "ELEMENT-REFERENCE-DATA-ERROR": {
+                "getElementReferenceData": sub () { dp.getElementReferenceData("x"); },
+            },
+        };
+    }
+
+    #! returns the error that a call raises
+    private hash<ExceptionInfo> getError(code call, string label) {
+        try {
+            call();
+        } catch (hash<ExceptionInfo> ex) {
+            return ex;
+        }
+        fail(label + ": no error was raised");
+        throw "UNREACHABLE";
+    }
+
+    endedTest() {
+        foreach string err in (Ended) {
+            assertTrue(AbstractDataProviderType::isCheckEnded(err), err);
+            # all operations are checked, so that a failure names each one that changes the error
+            list<string> changed = ();
+            foreach hash<auto> i in (getOperations(new ErrorProvider(err)).pairIterator()) {
+                foreach hash<auto> op in (i.value.pairIterator()) {
+                    hash<ExceptionInfo> ex = getError(op.value, op.key);
+                    if (ex.err !== err || ex.desc !== "raised" || ex.arg !== ErrorArg) {
+                        changed += sprintf("%s: %y: %y: %y", op.key, ex.err, ex.desc, ex.arg);
+                    }
+                }
+            }
+            assertEq((), changed, err);
+        }
+    }
+
+    otherTest() {
+        # an error code that is no string is an ordinary error as well
+        foreach auto err in ("SERVICE-ERROR", "THREAD-CANCELLED-X", 42) {
+            foreach hash<auto> i in (getOperations(new ErrorProvider(err)).pairIterator()) {
+                foreach hash<auto> op in (i.value.pairIterator()) {
+                    hash<ExceptionInfo> ex = getError(op.value, op.key);
+                    assertEq(i.key, ex.err, sprintf("%s: %y", op.key, err));
+                    assertRegex(sprintf("%s: .*raised", err), ex.desc, op.key);
+                }
+            }
+        }
+    }
+
+    #! the thread is cancelled while the request is checked
+    cancelledTest() {
+        CancellationScope scope();
+        WaitingProvider dp(scope);
+        hash<ExceptionInfo> ex;
+        {
+            # released before the checks, which the cancellation would end
+            on_exit scope.release();
+            ex = getError(sub () { dp.doRequest("x"); }, "doRequest");
+        }
+        assertEq("THREAD-CANCELLED", ex.err);
+        assertTrue(scope.isOwn(ex));
+    }
+}

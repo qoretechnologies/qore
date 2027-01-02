@@ -1225,12 +1225,11 @@ public class HttpSseStreamPollOperation inherits HttpConnectionPollOperationBase
         socket after the in-flight poll worker has returned.
 
         Why a separate method from @ref abort(): the H1 SSE handoff
-        spawns a producer thread (see
-        @c WebAppHandler::startSseDrainer in qorus) that begins pulling
+        of a server can spawn a producer thread that begins pulling
         chunks immediately after @c setupAsyncSseConnection() returns —
         before the I/O controller has issued
         @c startPollSendHttpResponse() to write the response headers.
-        For fast producers (qonsole's slash-form @c /list, for example),
+        For fast producers (one whose events are all there, for example),
         the producer can drain its queue and signal end-of-stream
         before the controller has even started the response.  Using
         @ref abort() in that path immediately closes the socket and

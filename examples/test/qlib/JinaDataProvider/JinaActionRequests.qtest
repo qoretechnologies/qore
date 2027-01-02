@@ -1,0 +1,144 @@
+#!/usr/bin/env qore
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+# SPDX-License-Identifier: MIT
+%modern
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires ../../TestConnectionCount.qm
+%requires QUnit
+%requires HttpServer
+%requires HttpServerUtil
+%requires Logger
+%requires json
+%requires DataProvider
+%requires JinaDataProvider
+%exec-class JinaActionRequests
+
+class JinaRecorder inherits AbstractHttpRequestHandler {
+    public {
+        list<hash<auto>> calls = ();
+        auto answer;
+        bool reject;
+        *string raw;
+    }
+
+    hash<HttpResponseInfo> handleRequest(hash<auto> cx, hash<auto> hdr, *data body) {
+        if (TestConnectionCount::foreignTcpRequest(cx)) {
+            return <HttpResponseInfo>{"code": 404};
+        }
+        calls += {"method": hdr.method, "path": cx.raw_path, "body": body ? parse_json(body.toString()) : NOTHING};
+        return <HttpResponseInfo>{"code": reject ? 400 : 200,
+            "hdr": {"Content-Type": !reject && raw ? "application/x-ndjson" : "application/json"},
+            "body": reject ? make_json({"detail": "fixture rejected"}) : (raw ?? make_json(answer))};
+    }
+}
+
+class JinaActionRequests inherits QUnit::Test {
+    constructor() : Test("Jina action requests", "1.0", \ARGV) {
+        HttpServer server(<HttpServerOptionInfo>{"logger": new Logger("server", LoggerLevel::getLevelError())});
+        on_exit server.stop();
+        int port = server.addListener(<HttpListenerOptionInfo>{"node": "127.0.0.1", "service": 0}).port;
+        JinaRecorder handler();
+        server.setDefaultHandler("fixture", handler);
+        JinaRestClient::JinaRestClientIo client({"apikey": "fixture", "url": "http://127.0.0.1:" + port});
+        JinaDataProvider::JinaDataProvider root(client);
+        foreach hash<auto> row in (cases()) {
+            addTestCase(row.name, \checkAction(), (root, handler, row));
+        }
+        set_return_value(main());
+    }
+
+    # Jina's OpenAPI document is checked in as jina-openapi.json.
+    # Reader, web search and deep search use separate service origins tested by JinaDataProvider.qtest.
+    private list<hash<auto>> cases() {
+        string model = "jina-embeddings-v3";
+        string batch_model = "jina-embeddings-v5-text-nano";
+        hash<auto> batch = {"batch_id": "b1", "status": "pending", "model": batch_model,
+            "created_at": "2026-01-01T10:00:00Z"};
+        hash<auto> info = {"id": model, "hugging_face_id": "jinaai/" + model, "name": "Jina Embeddings v3",
+            "created": 1730000000, "input_modalities": ("text",), "output_modalities": ("embeddings",),
+            "quantization": "fp16", "context_length": 8192, "max_output_length": 1024,
+            "pricing": {"prompt": "0", "completion": "0", "image": "0", "request": "0",
+                "input_cache_read": "0", "input_cache_write": "0"},
+            "supported_sampling_parameters": (), "supported_features": (), "description": "Embedding",
+            "datacenters": ({"country_code": "DE"},)};
+        list<hash<auto>> messages = ({"role": "user", "content": "Hello"},);
+        hash<auto> typed_info = info + {"created": gmtime(info.created)};
+        hash<auto> typed_batch = batch + {"created_at": date(batch.created_at)};
+        return (
+            {"name": "list-models", "path": "models", "result": {"data": (info,)},
+                "expected": {"data": (typed_info,)}},
+            {"name": "get-model", "path": "models/" + model, "input": {"model_id": model}, "result": info,
+                "expected": typed_info},
+            {"name": "create-embeddings", "method": "POST", "path": "embeddings",
+                "input": {"model": model, "input": ("Hello",)},
+                "result": {"model": model, "usage": {"total_tokens": 1, "prompt_tokens": 1},
+                    "data": ({"index": 0, "embedding": (0.25, 0.75)},)}},
+            {"name": "rerank", "method": "POST", "path": "rerank",
+                "input": {"model": "jina-reranker-m0", "query": "Hello", "documents": ("Hi",)},
+                "result": {"model": "jina-reranker-m0", "usage": {"total_tokens": 2},
+                    "results": ({"index": 0, "relevance_score": 0.9},)}},
+            {"name": "list-classifiers", "path": "classifiers", "result": ()},
+            {"name": "classify", "method": "POST", "path": "classify",
+                "input": {"model": model, "input": ("Hi",), "labels": ("greeting", "other")},
+                "result": {"data": ({"index": 0, "prediction": "greeting", "score": 0.9,
+                    "predictions": ({"label": "greeting", "score": 0.9},)},), "usage": {"total_tokens": 1}}},
+            {"name": "train-classifier", "method": "POST", "path": "train",
+                "input": {"model": model, "access": "private",
+                    "input": ({"text": "Hi", "label": "greeting"}, {"text": "Bye", "label": "other"})},
+                "result": {"classifier_id": "c1", "num_samples": 2}},
+            {"name": "delete-classifier", "method": "DELETE", "path": "classifiers/c1",
+                "input": {"classifier_id": "c1"}, "result": {"deleted": True}},
+            {"name": "create-batch-embeddings", "method": "POST", "path": "batch/embeddings",
+                "input": {"model": batch_model, "input": ({"custom_id": "t1", "body": {"input": "Hi"}},)},
+                "result": batch, "expected": typed_batch},
+            {"name": "list-batches", "path": "batches?limit=1", "input": {"limit": 1}, "result": (batch,),
+                "expected": (typed_batch,)},
+            {"name": "get-batch", "path": "batch/b1", "input": {"batch_id": "b1"}, "result": batch, "expected": typed_batch},
+            {"name": "cancel-batch", "method": "DELETE", "path": "batch/b1", "input": {"batch_id": "b1"},
+                "result": batch + {"status": "cancelled"}, "expected": typed_batch + {"status": "cancelled"}},
+            {"name": "download-batch-output", "path": "batch/b1/output", "input": {"batch_id": "b1"},
+                "raw": "{\"custom_id\":\"t1\",\"response\":{}}\n",
+                "result": {"records": ({"custom_id": "t1", "response": {}},)}},
+            {"name": "download-batch-errors", "path": "batch/b1/errors", "input": {"batch_id": "b1"},
+                "raw": "{\"custom_id\":\"t1\",\"error\":{\"detail\":\"invalid\"}}\n",
+                "result": {"records": ({"custom_id": "t1", "error": {"detail": "invalid"}},)}},
+            {"name": "segment-text", "method": "POST", "path": "segment",
+                "input": {"content": "Hi", "tokenizer": "cl100k_base", "return_chunks": True},
+                "result": {"num_tokens": 1, "tokenizer": "cl100k_base", "num_chunks": 1, "chunks": ("Hi",)}},
+            {"name": "chat", "method": "POST", "path": "chat/completions",
+                "input": {"model": "jina-ocr-v1", "messages": messages},
+                "body": {"model": "jina-ocr-v1", "messages": messages, "stream": False},
+                "result": {"id": "c1", "object": "chat.completion", "model": "jina-ocr-v1",
+                    "choices": ({"index": 0, "message": {"role": "assistant", "content": "Hi"},
+                        "finish_reason": "stop"},)}},
+        );
+    }
+
+    private checkAction(AbstractDataProvider root, JinaRecorder handler, hash<auto> row) {
+        AbstractDataProvider dp = root.getChildProviderEx(row.name);
+        handler.calls = ();
+        handler.reject = False;
+        handler.answer = row.result;
+        handler.raw = row.raw;
+        assertThrows("REQUEST-OPTION-ERROR", \dp.doRequest(), (row.input, {"unknown_option": True}));
+        foreach string key in ("model_id", "classifier_id", "batch_id") {
+            if (exists row.input{key}) {
+                foreach string invalid in ("   ", ".", "..") {
+                    assertThrows("INVALID-REQUEST", \dp.doRequest(), (row.input + {key: invalid},));
+                }
+            }
+        }
+        assertEq(0, handler.calls.size());
+        auto result = dp.doRequest(row.input);
+        assertEq(row.expected ?? row.result, result);
+        dp.getResponseType().acceptsValue(result);
+        assertEq(1, handler.calls.size());
+        assertEq(row.method ?? "GET", handler.calls[0].method);
+        assertEq("/v1/" + row.path, handler.calls[0].path);
+        assertEq(row.method == "POST" ? row.body ?? row.input : NOTHING, handler.calls[0].body);
+        handler.reject = True;
+        assertThrows("REST-RESPONSE-ERROR", \dp.doRequest(), (row.input,));
+        assertEq(2, handler.calls.size());
+        assertEq(handler.calls[0], handler.calls[1]);
+    }
+}

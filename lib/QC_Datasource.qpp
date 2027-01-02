@@ -64,7 +64,8 @@ static int ds_check_raw_field(const char* what, ExceptionSink* xsink) {
     if (ds_raw_setter_allowed()) {
         return 0;
     }
-    xsink->raiseException("DATASOURCE-ACCESS-DENIED", "the calling code may not choose the connection target of a "
+    qore_raise_access_refusal(xsink, QoreAccessKind::Datasource,
+        "the calling code may not choose the connection target of a "
         "datasource, so it may not set its %s; it may use only the datasources and pools that trusted code lends it",
         what);
     return -1;
@@ -83,7 +84,8 @@ static int ds_check_raw_option(const ManagedDatasource& ds, const char* option, 
     if (drv && !qore_dbi_private::get(*drv)->isDestinationOption(option)) {
         return 0;
     }
-    xsink->raiseException("DATASOURCE-ACCESS-DENIED", "the calling code may not choose the connection target of a "
+    qore_raise_access_refusal(xsink, QoreAccessKind::Datasource,
+        "the calling code may not choose the connection target of a "
         "datasource, so it may not set option '%s', which chooses the target; it may use only the datasources and "
         "pools that trusted code lends it", option);
     return -1;
@@ -771,7 +773,7 @@ hashdecl Qore::SQL::SqlMutationDecisionInfo {
     To bind %Qore data values directly in a binary format in an %SQL command, use <tt>%%v</tt> in the command string, and include the value as an argument after the string. Binding by value allows the DBI driver to take care of formatting the data properly for use in the query with the database server. When binding by value, strings do not need to be quoted, date/time values do not need special formatting, binary objects (with BLOB columns, for example) can be used directly in queries, etc.\n\n
     Here is an example:
     @code{.py}
-int rows = db.exec("insert into table (varchar_col, timestamp_col, blob_col, numeric_col) values (%v, %v, %v, %d)", string, now(), binary, 100);
+int rows = db.exec("insert into example_table (varchar_col, timestamp_col, blob_col, numeric_col) values (%v, %v, %v, %d)", text_value, now(), blob_value, 100);
     @endcode \n
     When using dynamic SQL, to insert a numeric value or a literal \c "null" in a query, use \c %%d in the command string, and include the value as an argument after the string. If the value is @ref nothing or @ref null, a literal \c "null" will be written to the string; otherwise the argument is converted to an arbitrary-precision number or integer value if necessary and written to the string. This is useful for working with \c DECIMAL (\c NUMERIC, \c NUMBER) types in a database-independent way; for example PostgreSQL servers do not do type conversions to \c DECIMAL types when a string, integer, or float is bound by value, therefore to ensure that integral decimal values can be used in a database-independent way (with \c "null" substitution when no value is bound), a valid approach is to use the \c %%d code in the command string instead of \c %%v.  However please note that \c %%v is normally preferred to keep the server-side statement cache a manageable size, in the previous example using the int(), float(), or number() functions to convert string values before binding with \c %%v may be better.\n\n
     For binding placeholders for output variables, write a unique name in the string and prefix it with a colon (ex: \c ":code"). In this case the method will return a hash of the output variables using the placeholder names as keys, but without the colon prefix. By default, a string type will be bound to the position. To bind other variable types to placeholder positions, include the type constant (see @ref sql_constants) as an argument after the command string. For BLOBs, use Binary, for CLOBs, use the string "clob" (constants will be provided in a future release). Not all DBI drivers require placeholder buffer specifications; see the documentation for the DBI driver in question for more information and examples regarding placeholder buffer specifications.
@@ -811,7 +813,7 @@ int rows = db.exec("insert into table (varchar_col, timestamp_col, blob_col, num
     @par Transactions Lost With Their Connection
     If the connection to the server is lost in a transaction, the work done in the transaction is lost with it.  The
     call that finds the loss raises the exception of the DBI driver.  After that, every call of the same thread that
-    uses the connection raises \c DATASOURCE-TRANSACTION-LOST, so that the rest of the transaction is not executed
+    works in the transaction raises \c DATASOURCE-TRANSACTION-LOST, so that the rest of the transaction is not executed
     alone with a new connection (since %Qore 3.0).  This holds for %Datasource, @ref Qore::SQL::DatasourcePool
     "DatasourcePool" and @ref Qore::SQL::SQLStatement "SQLStatement" objects:
     - \c rollback() ends the lost transaction without an error; then repeat the whole transaction
@@ -839,13 +841,17 @@ while (True) {
         do_work(db);
         break;
     } catch (hash<ExceptionInfo> ex) {
-        if (!(ex.arg.typeCode() == NT_HASH && ex.arg.transaction_lost)) {
+        # knows the error of the driver that found the loss as well
+        if (!SqlUtil::get_restart_transaction_reason(db.getDriverName(), ex)) {
             rethrow;
         }
     }
 }
     @endcode
-    The \c RestartableTransaction class of the \c SqlUtil module does the same with a limit for the number of attempts.
+    The exception that is caught here is normally that of the DBI driver, from the call that found the loss.  Drivers
+    have codes of their own for it, and not each one sets \c transaction_lost; the \c SqlUtil module knows those
+    of the oracle, pgsql and mysql drivers; with other drivers the program has to know them itself.  The
+    \c RestartableTransaction class of \c SqlUtil repeats a transaction with a limit for the number of attempts.
 
     @anchor datasource_fork
     @par Child Processes Created with fork()
@@ -1113,7 +1119,7 @@ Datasource::constructor(string description, *Qore::Thread::Queue[Queue] queue, a
 
     @par Example:
     @code{.py}
-Datasource db(("type": DSPGSQL, "user": "username", "pass": "password", "db": "database", "charset": "utf8", "host": "localhost", "port": 5432);
+Datasource db(("type": DSPGSQL, "user": "username", "pass": "password", "db": "database", "charset": "utf8", "host": "localhost", "port": 5432));
     @endcode
 
     @throw DATASOURCE-UNSUPPORTED-DATABASE DBI driver cannot be loaded, or the \c "type" key is not a valid driver name (since %Qore 3.0): a driver name has only ASCII letters, digits, \c "_" and \c "-"; such a value is not looked up, not loaded as a module and not shown in the exception
@@ -1466,7 +1472,7 @@ bool Datasource::getAutoCommit() [flags=CONSTANT] {
 
     @par Example:
     @code{.py}
-int rows = db.exec("insert into table (varchar_col, timestamp_col, blob_col, numeric_col) values (%v, %v, %v, %d)", string, now(), binary, 100);
+int rows = db.exec("insert into example_table (varchar_col, timestamp_col, blob_col, numeric_col) values (%v, %v, %v, %d)", text_value, now(), blob_value, 100);
     @endcode
 
     @throw TRANSACTION-LOCK-TIMEOUT Timeout trying to acquire the transaction lock
@@ -1497,7 +1503,7 @@ auto Datasource::exec(string sql, ...) {
 
     @par Example:
     @code{.py}
-int rows = db.vexec("insert into example_table value (%v, %v, %v)", arg_list);
+int rows = db.vexec("insert into example_table values (%v, %v, %v)", arg_list);
     @endcode
 
     @throw TRANSACTION-LOCK-TIMEOUT Timeout trying to acquire the transaction lock
@@ -1600,7 +1606,7 @@ nothing Datasource::bulkLoadEnd(bool success) {
     @par Example:
     @code{.py}
 # bind a string and a date/time value by value in a query
-hash query = db.select("select * from table where varchar_column = %v and timestamp_column > %v", string, 2007-10-11T15:31:26.289);
+hash<auto> query = db.select("select * from example_table where varchar_column = %v and timestamp_column > %v", text_value, 2007-10-11T15:31:26.289);
 if (query.firstValue())
     printf("got results\n");
     @endcode
@@ -2175,7 +2181,7 @@ nothing Datasource::setPassword(string password) [flags=NAMED_ARGS] {
 
     @par Example:
     @code{.py}
-db.setDBName(db);
+db.setDBName(database);
     @endcode
 
     @throw DATASOURCE-ERROR the value contains a NUL character (since %Qore 3.0); the database name is not shown in the exception
@@ -2357,7 +2363,7 @@ nothing Datasource::setPort(softint port = 0) [flags=NAMED_ARGS] {
 
     @par Example:
     @code{.py}
-*string db = db.getDBName();
+*string database = db.getDBName();
     @endcode
 */
 *string Datasource::getDBName() [flags=CONSTANT] {

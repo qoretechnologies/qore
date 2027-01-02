@@ -40,7 +40,7 @@
 module LinearDataProvider {
     # the module registers process-wide functionality (data provider factories, types, apps or callbacks)
     domains = "PROCESS_CONTROL";
-    version = "1.9";
+    version = "1.10";
     desc = "User module providing a data provider API for Linear issue tracking services";
     author = "Qore Technologies <info@qoretechnologies.com>";
     url = "https://qore.org";
@@ -853,6 +853,9 @@ printf("Created issue: %s\n", issue.identifier);
     @endcode
 
     @section lineardataproviderrelnotes Release Notes
+
+    @subsection lineardataproviderv1_10 LinearDataProvider v1.10
+    - the label of the webhook that a trigger registers starts with \c "Qore"
 
     @subsection lineardataproviderv1_9 LinearDataProvider v1.9
     - @ref DataProvider::AbstractDataProvider::updateConnectionObjects() "updateConnectionObjects()" of a trigger

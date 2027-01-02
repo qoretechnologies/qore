@@ -39,6 +39,13 @@
 /**
     This class is only usable by internal classes; it is not directly usable by %Qore classes.
 
+    Use the descriptor of an existing built-in object without constructing the base class.
+    @code{.py}
+sub showDescriptor(AbstractPollableIoObjectBase source) {
+    printf("descriptor %d\n", source.getPollableDescriptor());
+}
+    @endcode
+
     @since %Qore 1.12
 */
 qclass AbstractPollableIoObjectBase [ns=Qore; arg=AbstractPollableIoObjectBase* pollable; vparent=AbstractPollableIoObject; flags=registrable; values_visitor=qore_pollable_base_check_values];

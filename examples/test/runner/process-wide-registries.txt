@@ -145,6 +145,7 @@ gate - lib/thread.cpp qore_get_sandbox_visibility_intern
 gate - lib/thread.cpp qore_granted_caller_is_sandboxed
 gate - lib/thread.cpp qore_host_registry_refused  # a call that a Program lends for a sandboxed caller answers as that caller
 gate - lib/thread.cpp qore_lent_new_record_sandboxed
+gate - lib/thread.cpp qore_method_caller_is_untrusted
 gate - lib/thread.cpp qore_module_load_requester_id  # names the Program that requested a module load, for the text that a waiting thread gets (qore#9004)
 gate - lib/thread.cpp qore_module_path_chooser_is_restricted  # decides whether a file named by its path is library code for the code that names it
 gate - lib/thread.cpp qore_receiver_caller_is_restricted
@@ -422,6 +423,7 @@ getter handed-out-live:d+code qlib/DataProvider/DataProviderActionCatalog.qc Dat
 getter handed-out-live:d+code qlib/DataProvider/DataProviderActionCatalog.qc DataProviderActionCatalog::getApp
 getter handed-out-live:d+code qlib/DataProvider/DataProviderActionCatalog.qc DataProviderActionCatalog::getAppAction
 getter handed-out-live:d+code qlib/DataProvider/DataProviderActionCatalog.qc DataProviderActionCatalog::getAppActionEx
+getter handed-out-live:d+code qlib/DataProvider/DataProviderActionCatalog.qc DataProviderActionCatalog::getAppActionIntern
 getter handed-out-live:d+code qlib/DataProvider/DataProviderActionCatalog.qc DataProviderActionCatalog::getAppEx
 getter handed-out-live:d qlib/DataProvider/DataProviderActionCatalog.qc DataProviderActionCatalog::getAppFileApi app-file-apis
 reader - qlib/DataProvider/DataProviderActionCatalog.qc DataProviderActionCatalog::getCatalogChangeListenerFailures
@@ -461,9 +463,9 @@ helper - qlib/DataProvider/DataProviderActionCatalog.qc DataProviderActionCatalo
 helper - qlib/DataProvider/DataProviderActionCatalog.qc DataProviderActionCatalog::publishAppBatch
 helper - qlib/DataProvider/DataProviderActionCatalog.qc DataProviderActionCatalog::publishAppsForCatalog
 helper - qlib/DataProvider/DataProviderActionCatalog.qc DataProviderActionCatalog::publishBatchGroup
+entry handed-out-live:d+code qlib/DataProvider/DataProviderActionCatalog.qc DataProviderActionCatalog::publishDeferredValue
 entry handed-out-live:d+code qlib/DataProvider/DataProviderActionCatalog.qc DataProviderActionCatalog::publishDynamicOptions
 helper - qlib/DataProvider/DataProviderActionCatalog.qc DataProviderActionCatalog::publishForCatalog
-entry handed-out-live:d+code qlib/DataProvider/DataProviderActionCatalog.qc DataProviderActionCatalog::publishOutputType
 entry never-handed-out qlib/DataProvider/DataProviderActionCatalog.qc DataProviderActionCatalog::publishQualifiedDiscovery discovery  # needs the token that sealDiscovery() gave its caller
 helper - qlib/DataProvider/DataProviderActionCatalog.qc DataProviderActionCatalog::readerAction
 helper - qlib/DataProvider/DataProviderActionCatalog.qc DataProviderActionCatalog::readerActionHash
@@ -488,6 +490,8 @@ entry data-only qlib/DataProvider/DataProviderActionCatalog.qc DataProviderActio
 entry never-handed-out+code qlib/DataProvider/DataProviderActionCatalog.qc DataProviderActionCatalog::removeCatalogChangeListener catalog-change-listeners
 entry handed-out-live:d+code qlib/DataProvider/DataProviderActionCatalog.qc DataProviderActionCatalog::removeFailedApp
 unchecked never-handed-out qlib/DataProvider/DataProviderActionCatalog.qc DataProviderActionCatalog::reportDiscoveryFailure discovery  # needs the session that beginDiscovery() gave its caller
+getter handed-out-live:d+code qlib/DataProvider/DataProviderActionCatalog.qc DataProviderActionCatalog::resolveAction
+getter handed-out-live:d+code qlib/DataProvider/DataProviderActionCatalog.qc DataProviderActionCatalog::resolveActionOptions
 gate - qlib/DataProvider/DataProviderActionCatalog.qc DataProviderActionCatalog::resolveOutputTypes
 entry handed-out-live:d+code qlib/DataProvider/DataProviderActionCatalog.qc DataProviderActionCatalog::rollbackContributor
 gate - qlib/DataProvider/DataProviderActionCatalog.qc DataProviderActionCatalog::runInitNow
@@ -678,12 +682,14 @@ entry handed-out-live:d+code qlib/FileLocationHandler/FileLocationHandler.qc Fil
 gate - qlib/FilePoller.qm FilePollerDataProviderBase::updateConnectionObjects
 entry never-handed-out+code qlib/FireworksDataProvider/FireworksDataProvider.qc FireworksDataProvider::registerChild
 entry never-handed-out+code qlib/FsUtil.qm dbg_set_create_no_replace_hook
+entry never-handed-out+code qlib/FsUtil.qm dbg_set_replace_hook
 entry data-only qlib/GcpAuth.qm clearTokenCache
 entry never-handed-out+code qlib/GeminiDataProvider/GeminiDataProvider.qc GeminiDataProvider::registerChild
 entry never-handed-out+code qlib/GmailDataProvider/GmailMessageWatchDataProvider.qc GmailMessageWatchDataProvider::setEventTypeBuildHook
 entry never-handed-out+code qlib/GoogleCalendarDataProvider/GoogleCalendarDataProvider.qc GoogleCalendarDataProvider::deregisterChild
 entry never-handed-out+code qlib/GoogleCalendarDataProvider/GoogleCalendarDataProvider.qc GoogleCalendarDataProvider::registerChild
 entry never-handed-out+code qlib/GoogleCloudStorageDataProvider/GoogleCloudStorageDataProvider.qc GoogleCloudStorageDataProvider::registerChild
+gate - qlib/GoogleCloudStorageDataProvider/GoogleCloudStorageDataProviderBase.qc GoogleCloudStorageDataProviderBase::getCallAuthHeaders  # gives headers ahead only to its immediate caller, and only if that is not restricted
 gate - qlib/GoogleCloudStorageRestClient.qm GoogleCloudStorageRestConnection::getAccessToken
 entry data-only qlib/GoogleDataProvider/GoogleDataProviderBase.qc GoogleDataProviderBase::registerSchemaInfo
 entry never-handed-out+code qlib/GoogleDriveDataProvider/GoogleDriveDataProvider.qc GoogleDriveDataProvider::registerChild
@@ -723,6 +729,7 @@ gate - qlib/HttpClientIo/HttpClientCreatorProof.qc HttpClientOwnerIdentity::getS
 gate - qlib/HttpClientIo/HttpClientCreatorProof.qc HttpClientOwnerIdentity::hasCallersId  # if the running code has only the ID of the code that called it (qore#9992)
 gate - qlib/HttpClientIo/HttpClientCreatorProof.qc HttpClientOwnerIdentity::restricted  # if the creator was restricted code (qore#9992)
 gate - qlib/HttpClientIo/HttpClientCreatorProof.qc HttpClientOwnerScope::constructor  # only library code in a trusted build says for whom it makes a client (qore#9899)
+gate - qlib/HttpClientIo/HttpClientIo.qm ca_trust_options  # whether the caller can be code without file access
 gate - qlib/HttpClientIo/HttpClientPollOperation.qc HttpClientStreamListeners::submitRest  # follow-up listener tasks run in the kept notification's call context without inheriting the caller's expired time budget (qore#10114)
 gate - qlib/HttpClientIo/HttpClientPollOperation.qc HttpClientStreamListeners::makeCalls  # decides only which worker calls a listener of sandboxed code
 gate - qlib/HttpClientIo/HttpClientPollOperation.qc HttpClientStreamListeners::handOver  # decides only which worker makes the call that is left when a listener of the other side was registered
@@ -978,8 +985,11 @@ getter handed-out-live:d+code qlib/RestSchemaActions/RestSchemaActionCodecs.qc R
 getter handed-out-live:d+code qlib/RestSchemaActions/RestSchemaActionCodecs.qc RestSchemaActionCodecs::getCodecEx
 entry handed-out-live:d+code qlib/RestSchemaActions/RestSchemaActionCodecs.qc RestSchemaActionCodecs::registerCodec
 entry handed-out-live:d+code qlib/RestSchemaActions/RestSchemaActionCodecs.qc RestSchemaActionCodecs::registerCodecs
+getter frozen-on-publish qlib/RestSchemaActions/RestSchemaActionOperation.qc RestSchemaActionOperation::getRequestType rest-schema-types
+getter frozen-on-publish qlib/RestSchemaActions/RestSchemaActionOperation.qc RestSchemaActionOperation::getRequestValues rest-schema-types
 getter frozen-on-publish qlib/RestSchemaActions/RestSchemaActionOperation.qc RestSchemaActionOperation::getResponseType rest-schema-types
 getter frozen-on-publish qlib/RestSchemaActions/RestSchemaActionOperation.qc RestSchemaActionOperation::getResponseValues rest-schema-types
+entry frozen-on-publish qlib/RestSchemaActions/RestSchemaActionOperation.qc RestSchemaActionOperation::publishRequestValues rest-schema-types
 entry frozen-on-publish qlib/RestSchemaActions/RestSchemaActionOperation.qc RestSchemaActionOperation::publishResponseValues rest-schema-types
 entry data-only qlib/RestSchemaActions/RestSchemaActionSet.qc RestSchemaActionSet::setEagerResponseTypes
 getter frozen-on-publish qlib/RestSchemaActions/RestSchemaTableDataProvider.qc RestSchemaTableDataProvider::getRecordTypeImpl rest-schema-types
@@ -1055,6 +1065,7 @@ gate - qlib/UnstructuredRestClient.qm UnstructuredRestConnection::getPlatformCli
 gate - qlib/Util.qm check_caller_domain_access  # the domain that its caller passes
 gate - qlib/Util.qm check_creator_domain_access  # the domain that its caller passes
 gate - qlib/Util.qm util_restricted_domain_names  # the domains of a mask, for a message
+gate - qlib/Util.qm env_vars_refused
 gate - qlib/VertexAiRestClient.qm VertexAiEmbedder::encodeBatch  # gets the access token with the rights of the owner of the embedder (qore#10148)
 gate - qlib/VertexAiRestClient.qm VertexAiLlmProvider::getRequestHeaders  # gets the access token with the rights of the owner of the provider (qore#10148)
 gate - qlib/VertexAiRestClient.qm VertexCredential::constructor  # keeps the credential that its creator chose (qore#10148)

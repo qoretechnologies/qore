@@ -512,8 +512,8 @@
           "message": "Stiahnuť súbor zdroja údajov"
         },
         "app.VGFibGVhdQ.action.ZG93bmxvYWQtZGF0YXNvdXJjZQ.desc": {
-          "source": "Download the datasource file content from Tableau",
-          "message": "Stiahnuť obsah súboru zdroja údajov z Tableau"
+          "source": "Download up to 64 MiB of binary datasource content with available file metadata",
+          "message": "Stiahnuť až 64 MiB binárneho obsahu zdroja dát s dostupnými metadátami súboru"
         },
         "app.VGFibGVhdQ.action.ZG93bmxvYWQtZGF0YXNvdXJjZQ.option.ZGF0YXNvdXJjZV9pZA.display_name": {
           "source": "Datasource ID",

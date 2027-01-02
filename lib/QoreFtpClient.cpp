@@ -71,6 +71,7 @@
 
 #include "qore/intern/AsyncIoControllerPriv.h"
 #include "qore/intern/QoreIoClassesOps.h"
+#include "qore/intern/QoreSandboxMemory.h"
 #include "qore/intern/QoreSocketObjectPrivate.h"
 #include "qore/intern/qore_url_authority.h"
 
@@ -264,6 +265,8 @@ public:
         std::lock_guard<std::mutex> lck(m);
         assert(!queue);
         queue = q;
+        // the data counts for the creator of the queue, also if it arrived before (qore#10483)
+        QoreSandboxReceivedData received;
         for (BinaryNode* b : pending) {
             queue->pushAndTakeRef(b);
         }
@@ -541,6 +544,7 @@ public:
         }
         active = false;
         stream->reassignThread(xsink);
+        qore_sb_adopt_stream(stream);
         return *xsink ? -1 : 0;
     }
 
@@ -551,6 +555,7 @@ public:
             if (reassign_xsink) {
                 reassign_xsink.clear();
             }
+            qore_sb_adopt_stream(stream);
         }
     }
 
@@ -690,6 +695,16 @@ struct qore_ftp_private {
 
     //! The maximum size in bytes of a file or a listing received into memory, 0 = no limit (qore#10296)
     std::atomic<int64> max_response_body_size{0};
+
+    //! The highest value that is used of max_response_body_size, 0 = any; it is only ever lowered (qore#10305)
+    std::atomic<int64> max_response_body_size_limit{0};
+
+    //! Returns the maximum size in bytes, which is not higher than its limit; 0 = no limit
+    DLLLOCAL int64 getMaxResponseBodySize() const {
+        int64 size = max_response_body_size.load(std::memory_order_relaxed);
+        int64 limit = max_response_body_size_limit.load(std::memory_order_relaxed);
+        return limit && (!size || size > limit) ? limit : size;
+    }
 
     bool control_connected = false,
         loggedin = false,
@@ -1481,7 +1496,7 @@ struct qore_ftp_private {
                 dop = new FtpDataPollOperationPriv(dop_obj, dsock, dconnect, secure_data, recv_output_stream);
             } else {
                 dop = new FtpDataPollOperationPriv(dop_obj, dsock, dconnect, secure_data,
-                    max_response_body_size.load(std::memory_order_relaxed));
+                    getMaxResponseBodySize());
             }
         } else if (send_input_stream) {
             send_input_stream->ref();
@@ -1820,7 +1835,7 @@ struct qore_ftp_private {
                 false, recv_output_stream);
         } else {
             data_op = new FtpDataPollOperationPriv(*data_op_obj, accepted_sock,
-                false, true, max_response_body_size.load(std::memory_order_relaxed));
+                false, true, getMaxResponseBodySize());
         }
         data_op_obj->setPrivate(CID_FTPDATAPOLLOPERATION, data_op);
         FtpDataStatsGuard data_stats_guard(this, data_op);
@@ -1852,7 +1867,7 @@ struct qore_ftp_private {
         // 9. Get received data; the caller gets it only if the final reply is a success
         SimpleRefHolder<BinaryNode> received;
         if (recv_output) {
-            ValueHolder result(data_op->getOutput(), xsink);
+            ValueHolder result(qore_sb_adopted(data_op->getOutput()), xsink);
             if (result->getType() == NT_BINARY) {
                 received = result.release().get<BinaryNode>();
             } else {
@@ -1939,7 +1954,7 @@ struct qore_ftp_private {
         }
 
         // 6. Get received data
-        ValueHolder result(data_op->getOutput(), xsink);
+        ValueHolder result(qore_sb_adopted(data_op->getOutput()), xsink);
 
         // 7. Read 226 completion response
         resp = recvResponseAsyncBlocking(code, xsink);
@@ -3211,7 +3226,24 @@ int QoreFtpClient::setMaxResponseBodySize(int64 size, ExceptionSink* xsink) {
 }
 
 int64 QoreFtpClient::getMaxResponseBodySize() const {
-    return priv->max_response_body_size.load(std::memory_order_relaxed);
+    return priv->getMaxResponseBodySize();
+}
+
+int QoreFtpClient::limitMaxResponseBodySize(int64 limit, ExceptionSink* xsink) {
+    if (limit <= 0) {
+        xsink->raiseException("FTP-OPTION-ERROR", "the limit of the maximum response body size must be positive "
+            "(value passed: " QLLD ")", limit);
+        return -1;
+    }
+    int64 current = priv->max_response_body_size_limit.load(std::memory_order_relaxed);
+    while ((!current || limit < current)
+        && !priv->max_response_body_size_limit.compare_exchange_weak(current, limit, std::memory_order_relaxed)) {
+    }
+    return 0;
+}
+
+int64 QoreFtpClient::getMaxResponseBodySizeLimit() const {
+    return priv->max_response_body_size_limit.load(std::memory_order_relaxed);
 }
 
 // returns true if the control connection can only be established with a secure connection
