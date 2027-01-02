@@ -1,15 +1,21 @@
 # Async Completion Actions — Declarative I/O Building Blocks
 
-## Problem
+## Implementation status
 
-The async I/O framework dispatches stream callbacks via `cb->execValue()` on the I/O
+The action hierarchy and HTTP client examples below describe the implementation.
+The channel patterns, protocol matrix, migration plan and testing goals record
+the original proposal. Some proposed interfaces were superseded during implementation.
+
+## Original problem
+
+The async I/O framework dispatched stream callbacks via `cb->execValue()` on the I/O
 thread, running user-provided Qore closures in the performance-critical I/O path:
 
 ```
 I/O thread: handleReading() → cb->execValue() → user closure → handleResponse() → user callback
 ```
 
-This creates:
+This created:
 1. **Safety risk**: user code can block/crash the I/O thread
 2. **Trust leak**: user closures flow through module code into the I/O path
 3. **Protocol coupling**: each protocol implements its own callback dispatch
@@ -31,83 +37,39 @@ User thread: future.get() → user code [user's thread, not I/O thread]
 
 ## Completion Action Class Hierarchy
 
-```cpp
-// include/qore/intern/AsyncCompletionAction.h
+`include/qore/AsyncCompletionAction.h` defines `AbstractAsyncAction`. Implementations
+provide `execute()`, `executeError()` and `cleanup()`. The base also provides hooks
+for `complete()`, `isStreaming()` and errors with an argument (`executeErrorArg()`).
 
-//! Abstract base for completion actions executed on the I/O thread
-/** All methods are pure C++ — no execValue(), no Qore interpreter.
-    Thread safety: execute/executeError are called from the I/O thread only.
-    Actions are ref-counted via QoreReferenceCounter::ref()/deref().
-*/
-class AbstractAsyncAction : public QoreReferenceCounter {
-public:
-    //! Called when the operation produces a successful result
-    virtual void execute(QoreValue output, ExceptionSink* xsink) = 0;
+| Action | Purpose |
+|--------|---------|
+| `PromiseAction` | Resolve or reject a promise for the waiting consumer |
+| `CounterAction` | Decrement a counter on success or error |
+| `CompositeAction` | Dispatch to its child actions |
 
-    //! Called when the operation fails
-    virtual void executeError(const char* err, const char* desc,
-                              ExceptionSink* xsink) = 0;
+The internal header `include/qore/intern/AsyncCompletionAction.h` defines
+`ChannelAction`. It uses `trySend()` for values and `trySendAndClose()` for a
+terminal error hash containing `err`, `desc` and an optional `arg`. A full
+channel can discard a value or error. Consumers cannot assume lossless delivery
+under backpressure.
 
-    //! Cleanup (deref held objects)
-    virtual void cleanup(ExceptionSink* xsink) = 0;
-};
-```
+## HTTP client request APIs
 
-### Concrete Actions
-
-| Action | execute() | executeError() | Use Case |
-|--------|-----------|---------------|----------|
-| `PromiseAction` | `promise->set(output)` | `promise->setError(err, desc)` | Synchronous request() |
-| `QueueAction` | `queue->push(output)` | `queue->push(error_hash)` | Non-blocking result delivery |
-| `ChannelAction` | `channel->pushReceive(output)` | `channel->pushError(err)` | Streaming (SSE, gRPC, WS) |
-| `EventNotifierAction` | `notifier->notify()` | `notifier->notify()` | Ping, wake-only signaling |
-| `CounterAction` | `counter->dec()` | `counter->dec()` | Synchronization |
-| `CompositeAction` | executes all children | executes all children | Promise + Counter, etc. |
-
-All hold ref'd C++ pointers. No `ResolvedCallReferenceNode*`, no Qore closures.
-
-## Protocol-Independent Request APIs
-
-Replace callback-based APIs with declarative result targets:
-
-### Request/Response (unary)
+With a fresh `HttpClientStreamHandle`, `requestAsync()` returns a future.
+Use `submitAsync()` when the caller also needs the stream ID.
 
 ```qore
-# Synchronous — blocks caller's thread on Future
-Future f = stream.submitRequest("GET", "/api/users");
-hash<auto> resp = f.get(30s);
-
-# Non-blocking — result delivered to Queue
-stream.submitRequestToQueue("GET", "/api/users", result_queue);
-hash<auto> resp = result_queue.get(30s);  # on any thread
+auto pending = stream.submitAsync("GET", "/data", NOTHING, NOTHING);
+auto response = pending.future.get();
 ```
 
-### Streaming
+`submitAsyncNonBlocking()` returns the same `stream_id` and `future` fields,
+but raises `HTTPCLIENT-STATE-ERROR` if the connection is not ready.
+At the manager level `requestAsync()` returns an `HttpCancellableFuture`.
 
-```qore
-# Unidirectional (SSE, server streaming)
-Channel ch = stream.startServerStream("GET", "/events", headers);
-while (auto event = ch.receive(30s)) {
-    process(event);
-}
-
-# Bidirectional (gRPC, WebSocket, A2A, HTTP CONNECT)
-Channel ch = stream.startBidiStream("POST", "/chat", headers);
-ch.send(request_message);
-auto response = ch.receive(30s);
-ch.send(next_message);
-ch.close();
-```
-
-### Ping
-
-```qore
-# For poll operation integration — wake EventNotifier on completion
-stream.submitPing(notifier);
-```
-
-All APIs work identically for HTTP/1.1, HTTP/2, HTTP/3. Protocol differences
-are handled internally by the poll operation.
+For streaming, use `startStreaming()`, `sendData()`, `writesDone()` and
+`readData()`. See [HttpClientIo](HttpClientIo.md#streaming-mode) for timeout
+and end-of-stream handling.
 
 ## Channel Class
 
@@ -124,14 +86,14 @@ provides everything needed:
 ### I/O thread usage
 
 The I/O thread uses only non-blocking methods:
-- `trySend(output)` — push response data to user; returns false if full (backpressure)
+- `trySend(output)` — push response data to user; returns false if full (the action must handle this case)
 - `tryRecv(has_value)` — take send data from user; returns NOTHING if empty
 - `close()` — signal EOF / stream end
 
 The I/O thread **never blocks**. User threads call the blocking `send()` / `recv()`
 with timeout on their own threads.
 
-### Streaming patterns
+### Proposed streaming patterns
 
 For **server-push streams** (SSE, server-streaming gRPC): one Channel, I/O thread
 calls `trySend()`, user calls `recv()`.
@@ -142,55 +104,27 @@ one for each direction. Or a single Channel with a directional protocol envelope
 For **client-upload streams** (client-streaming gRPC, chunked POST): one Channel,
 user calls `send()`, I/O thread calls `tryRecv()` in `continuePoll`.
 
-## Changes to Http3ClientPollOperationBase
+## HTTP/3 stream dispatch
 
-### stream_callbacks → stream_actions
-
-```cpp
-// Before:
-std::unordered_map<std::string, ResolvedCallReferenceNode*> stream_callbacks;
-
-// After:
-std::unordered_map<std::string, AbstractAsyncAction*> stream_actions;
-```
-
-### handleReading dispatch
+In `lib/QC_Http3ClientPollOperationBase.qpp`, `stream_actions` maps string
+stream IDs to `AbstractAsyncAction*`. A stream has a single dispatch owner.
 
 ```cpp
-// Before:
-if (cb) {
-    ReferenceHolder<QoreListNode> args(...);
-    args->push(cb_output.release(), xsink);
-    args->push(QoreValue(), xsink);
-    ExceptionSink cb_xsink;
-    ValueHolder rv(cb->execValue(*args, &cb_xsink), &cb_xsink);  // Qore interpreter!
-    cb->deref(xsink);
-}
-
-// After:
-if (action) {
-    action->execute(output_hash, xsink);  // Pure C++ — no interpreter
-    if (is_end) {
-        action->cleanup(xsink);
-        action->deref(xsink);
-        stream_actions.erase(sid);
-    }
-}
+AbstractAsyncAction* Http3ClientPollOperationPriv::registerStream(int64_t stream_id,
+        AbstractAsyncAction* action, bool& need_cancel, ExceptionSink* xsink)
 ```
 
-### registerStream changes
+Successful registration takes the caller's reference. For responses buffered
+before registration, the method returns a separate strong reference acquired
+under `stream_lock`. The caller passes it to `dispatchBufferedResponses()`,
+which consumes that reference.
 
-```cpp
-// Before (Qore closure):
-void registerStream(int64_t stream_id, ResolvedCallReferenceNode* cb, ...);
+## Original migration targets
 
-// After (C++ action):
-void registerStream(int64_t stream_id, AbstractAsyncAction* action, ...);
-```
+The proposed replacements below are historical. The stream handle now exposes
+the future-based methods above. `callWhenReady()` remains in use.
 
-## APIs to Remove
-
-| Removed API | Replacement |
+| Original API | Proposed replacement |
 |-------------|-------------|
 | `HttpResponseCallback` typedef | N/A — no callbacks |
 | `submitAsync(method, path, headers, body, callback)` | `submitRequest()` → Future |
@@ -199,7 +133,7 @@ void registerStream(int64_t stream_id, AbstractAsyncAction* action, ...);
 | `callWhenReady(code cb)` | `waitForReadyAsync()` → Future |
 | `setCompletionHandler(code handler)` | Action-based completion |
 
-## Streaming Protocol Support
+## Proposed protocol support
 
 | Protocol | Unary Request | Server Stream | Client Stream | Bidi Stream |
 |----------|:---:|:---:|:---:|:---:|
@@ -212,9 +146,9 @@ void registerStream(int64_t stream_id, AbstractAsyncAction* action, ...);
 | A2A | Future | Channel | Channel | Channel |
 | CONNECT | — | — | — | Channel |
 
-## Implementation Phases
+## Original implementation plan
 
-### Phase 1: Foundation (this PR)
+### Phase 1: Foundation
 - `AsyncCompletionAction.h` — action class hierarchy
 - `include/qore/intern/QoreChannel.h` — EXISTING: used by ChannelAction (trySend/tryRecv for I/O thread)
 - Port `Http3ClientPollOperationBase` to use actions
@@ -236,7 +170,7 @@ void registerStream(int64_t stream_id, AbstractAsyncAction* action, ...);
 - Update RestClientIo to use Future APIs
 - Update design/async-socket-io.md
 
-## Testing
+## Test goals
 
 - All HttpClientIo tests rewritten for Future/Queue APIs
 - New Channel streaming tests (send/receive/close/EOF/backpressure/error)

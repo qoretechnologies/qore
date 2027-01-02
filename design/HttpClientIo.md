@@ -1,10 +1,10 @@
 # Unified HttpClientIo Module Design
 
-This document describes the `HttpClientIo` module that unifies HTTP/2 and HTTP/3 client I/O into a single API. Since neither protocol-specific module was ever released, the unified module is the only public API.
+This document describes the `HttpClientIo` module that unifies HTTP/1.1, HTTP/2 and HTTP/3 client I/O into a single API. Since neither protocol-specific module was ever released, the unified module is the only public API.
 
 ## Motivation
 
-`Http2ClientIo` and `Http3ClientIo` are unreleased modules with nearly identical APIs: the same constants, the same enums, the same connection manager / connection / stream handle / poll operation class hierarchy, and the same method signatures. Having two separate modules forces users to choose a protocol upfront and duplicates ~80% of the code.
+`Http2ClientIo` and `Http3ClientIo` are unreleased modules with nearly identical APIs: the same constants, the same enums, the same connection manager / connection / stream handle / poll operation class hierarchy, and the same method signatures. Having two separate modules forces users to choose a protocol upfront and duplicates about 80% of the code.
 
 A unified module:
 - Gives users a single API regardless of transport
@@ -16,27 +16,30 @@ A unified module:
 
 ```
 HttpClientIo module
-├── HttpClientConnectionManager     # auto-selects HTTP/2 or HTTP/3
-│   ├── protocol: "auto" | "h2" | "h3"
+├── HttpClientConnectionManager     # selects HTTP/1.1, HTTP/2 or HTTP/3
+│   ├── protocol: "auto" | "h1" | "h2" | "h3"
 │   └── pool of HttpClientConnection (mixed protocols OK)
-├── HttpClientConnection            # abstract base
+├── HttpClientConnection            # base class
+│   ├── Http1ClientConnection
 │   ├── Http2ClientConnection       # TCP + TLS + HTTP/2
 │   └── Http3ClientConnection       # UDP + QUIC
-├── HttpClientStreamHandle          # abstract base
+├── HttpClientStreamHandle          # base class
+│   ├── Http1ClientStreamHandle
 │   ├── Http2ClientStreamHandle
 │   └── Http3ClientStreamHandle
-└── HttpClientPollOperation         # abstract base
+└── HttpClientPollOperation         # base class
+    ├── Http1ClientPollOperation
     ├── Http2ClientPollOperation
     └── Http3ClientPollOperation
 ```
 
 ## Shared API Surface
 
-### Constants (identical across both protocols)
+### Shared defaults
 
 ```qore
-const DefaultMaxConnectionsPerHost   = 6;
-const DefaultMaxStreamsPerConnection  = 100;
+const DefaultMaxConnectionsPerHost   = 0;  # no configured limit
+const DefaultMaxStreamsPerConnection  = 0;  # peer limits still apply
 const DefaultConnectionIdleTimeout   = 60s;
 const DefaultConnectTimeout          = 30s;
 const DefaultRequestTimeout          = 60s;
@@ -44,95 +47,25 @@ const DefaultRequestTimeout          = 60s;
 
 ### Enums
 
-```qore
-public enum ConnectionState : string {
-    Connecting = "connecting",
-    Ready      = "ready",
-    Draining   = "draining",
-    Closed     = "closed",
-}
+`HttpClientIo.qm` defines numeric enums. Use the protocol maps to translate between the manager's string option and `HttpClientProtocol`.
 
-public enum StreamState : string {
-    Pending          = "pending",
-    Open             = "open",
-    HeadersReceived  = "headers_received",
-    ReceivingBody    = "receiving_body",
-    Complete         = "complete",
-    Cancelled        = "cancelled",
-    Error            = "error",
-}
-```
+| Enum | Members in numeric order starting at 0 |
+|---|---|
+| `HttpClientProtocol` | `Auto`, `H2`, `H3`, `H1` |
+| `HttpClientConnectionState` | `Connecting`, `Ready`, `Draining`, `Closed` |
+| `HttpClientStreamState` | `Pending`, `Open`, `HeadersReceived`, `ReceivingBody`, `Complete`, `Cancelled`, `Error` |
 
 ### Unified Hashdecls
 
-Response and error hashdecls are supersets of both protocol-specific versions.
+Selected fields from `qlib/HttpClientIo/HttpClientIo.qm`:
 
-```qore
-#! Unified response info
-public hashdecl HttpClientResponseInfo {
-    int status_code;
-    hash<string, string> headers;
-    *data body;
-    int stream_id;
-    #! Protocol used: "h2" or "h3"
-    string protocol;
-    #! HTTP/2-only: timing info (NOTHING for HTTP/3)
-    *hash<auto> timing;
-}
-
-#! Unified error info
-public hashdecl HttpClientErrorInfo {
-    string err;
-    string desc;
-    int stream_id;
-    #! HTTP/2-only: protocol error code (NOTHING for HTTP/3)
-    *int h2_error_code;
-}
-
-#! Connection info
-public hashdecl HttpClientConnectionInfo {
-    string host;
-    int port;
-    ConnectionState state;
-    int active_streams;
-    int max_concurrent_streams;
-    int connection_id;
-    #! Protocol used: "h2" or "h3"
-    string protocol;
-    #! HTTP/2-only: SSL info (NOTHING for HTTP/3 — QUIC is always encrypted)
-    *hash<auto> ssl;
-}
-
-#! Request options
-public hashdecl HttpClientRequestOptions {
-    #! Request timeout
-    *timeout timeout;
-    #! HTTP/2-only: stream priority weight
-    *int priority_weight;
-    #! HTTP/2-only: stream dependency
-    *int depends_on;
-    #! HTTP/2-only: exclusive dependency flag
-    *bool exclusive_dependency;
-}
-
-#! Connection manager options
-public hashdecl HttpClientConnectionManagerOptions {
-    int max_connections_per_host = DefaultMaxConnectionsPerHost;
-    int max_streams_per_connection = DefaultMaxStreamsPerConnection;
-    timeout idle_timeout = DefaultConnectionIdleTimeout;
-    timeout connect_timeout = DefaultConnectTimeout;   # bound of each connection's connect phase
-    timeout request_timeout = DefaultRequestTimeout;
-    *int ssl_verify_mode;
-    bool accept_all_certs = False;
-    *Logger::Logger logger;
-    #! Protocol selection: "auto" (default), "h2", or "h3"
-    string protocol = "auto";
-    #! HTTP/3-only: client certificate for mTLS
-    *Qore::SSLCertificate client_cert;
-    #! HTTP/3-only: client private key for mTLS
-    *Qore::SSLPrivateKey client_pk;
-}
-```
+| Type | Fields |
+|---|---|
+| `HttpClientResponseInfo` | `int status_code`, `hash<auto> headers`, `auto body`, `int stream_id`, `string protocol`, optional `timing` |
+| `HttpClientErrorInfo` | `string err`, `string desc`, optional `int stream_id` |
+| `HttpClientConnectionInfo` | `host`, `port`, `HttpClientConnectionState state`, `active_streams`, `max_concurrent_streams`, `connection_id`, `protocol`, optional boolean `ssl` |
+| `HttpClientRequestOptions` | Per-request controls include `cookies`, `max_response_body_size`, `max_redirects`, `send_once` and `attempt_callback`. Pass the timeout separately to `request()`. |
+| `HttpClientConnectionManagerOptions` | Pool limits, `idle_timeout`, `connect_timeout`, `request_timeout`, `io_timeout`, `protocol` (default `"auto"`), TLS settings and an optional `LoggerInterface` |
 
 ## Connection Manager
 
@@ -147,10 +80,10 @@ The `HttpClientConnectionManager` uses the `protocol` option to select the trans
 | `"h2"` | Force HTTP/2 (TLS ALPN for HTTPS, h2c prior knowledge for HTTP). |
 | `"h3"` | Force HTTP/3 (QUIC). Fails for `http://` URLs. |
 
-Auto-selection fallback logic:
+HTTPS auto-selection for a new race (a certificate refusal or sandbox denial ends the race):
 1. Start HTTP/3 first and give it a short stagger window.
 2. Start HTTP/2 in parallel if HTTP/3 has not connected yet.
-3. Use the first ready connection and cancel the loser.
+3. If TLS ALPN refuses HTTP/2, start HTTP/1.1 against the pending HTTP/3 attempt. Use the first ready connection and cancel the loser.
 4. Cache the successful protocol per pool key (scheme, host and port) for subsequent connections.
 5. Periodically re-probe HTTP/3 for hosts that fell back.
 
@@ -248,15 +181,18 @@ public class HttpClientConnectionManager {
     AsyncSocketIo::AsyncSocketIoController getController();
 
     #! Acquires a stream from the pool, creating a connection if necessary
-    HttpClientStreamHandle acquireStream(string url);
+    HttpClientStreamHandle acquireStream(string url, *bool non_blocking, *timeout timeout_ms,
+        *reference<bool> expired_before_wait);
 
-    #! Submits an async request with a callback
-    HttpClientStreamHandle submitRequestAsync(string url, string method, string path,
-        *hash<auto> headers, *data body, code callback);
+    #! Returns the stream handle and its future in the stream and future keys
+    hash<auto> submitRequestAsync(string url, string method, string path,
+        *hash<auto> headers, *data body, bool decode_text = True);
 
-    #! Synchronous request (blocks until response)
-    hash<HttpClientResponseInfo> request(string url, string method, string path,
-        *hash<auto> headers, *data body, *timeout request_timeout);
+    HttpCancellableFuture requestAsync(string url, string method, string path,
+        *hash<auto> headers, *data body, bool decode_text = True, *hash<HttpClientRequestOptions> options);
+
+    hash<auto> request(string url, string method, string path, *hash<auto> headers,
+        *data body, *timeout timeout_ms, bool decode_text = True, *hash<HttpClientRequestOptions> options);
 
     #! Returns pool statistics
     hash<auto> getStats();
@@ -271,110 +207,37 @@ public class HttpClientConnectionManager {
     /** @return the number of connections that were migrated
         @note Only meaningful for HTTP/3 (QUIC RFC 9000 §9). Returns 0 if no HTTP/3 connections exist.
     */
-    int migrateAll();
+    int migrateAll(*timeout migration_timeout);
 }
 ```
 
-## Connection (Abstract Base)
+## Connection (Base Class)
+
+`HttpClientConnection` inherits `HttpClientConnectionBase`. Its protocol implementations supply
+`getProtocol()` (`"h1"`, `"h2"` or `"h3"`) and `getPollOperation()`. The controller drives I/O.
+Use `waitForReady(timeout_ms)` (default 30 seconds) to wait for readiness and `canAcceptStream()`
+to check capacity. `getConnectionInfo()` returns a `hash<HttpClientConnectionInfo>`.
+
+`submitRequest(method, path, headers, body, suppress_wake, sent)` returns a hash. The optional
+`suppress_wake` flag defaults to false and `sent` is an optional boolean output reference.
+Use `cancelRequest(stream_id)` to cancel a request, `setDraining()` to stop accepting new streams
+and `close(close_timeout)` to close the connection. Only HTTP/3 implements migration.
+
+## Stream Handle (Base Class)
+
+`HttpClientStreamHandle` exposes `getStreamId()` (absent before assignment), `getState()`
+(`HttpClientStreamState`), `isDone()`, `hasError()`, `getError()` and `getConnection()`.
+Use `request()` for a synchronous response. For asynchronous requests, keep the future alive
+until the response arrives.
 
 ```qore
-public abstract class HttpClientConnection {
-    #! Returns the protocol identifier: "h2" or "h3"
-    abstract string getProtocol();
-
-    #! Returns the poll operation for async I/O integration
-    abstract AbstractPollOperation getPollOperation();
-
-    #! Returns connection info
-    abstract hash<HttpClientConnectionInfo> getConnectionInfo();
-
-    #! Returns True if the connection is ready to accept requests
-    abstract bool isReady();
-
-    #! Returns True if the connection is closed
-    abstract bool isClosed();
-
-    #! Returns True if the connection is draining (GOAWAY received)
-    abstract bool isDraining();
-
-    #! Returns True if the connection can accept another stream
-    abstract bool canAcceptStream();
-
-    #! Returns the number of active streams
-    abstract int getActiveStreamCount();
-
-    #! Returns the connection identifier
-    abstract int getConnectionId();
-
-    #! Returns the timestamp of the last I/O activity
-    abstract date getLastActivity();
-
-    #! Submits a request on this connection
-    abstract int submitRequest(string method, string path, *hash<auto> headers,
-        *data body, *code callback, *hash<auto> ctx, bool streaming = False);
-
-    #! Cancels a request
-    abstract cancelRequest(int stream_id);
-
-    #! Blocks until the connection is ready
-    abstract bool waitForReady(*timeout wait_timeout);
-
-    #! Drives the connection to ready state (sync mode)
-    abstract bool driveToReady(*timeout wait_timeout);
-
-    #! Drives one poll iteration (sync mode)
-    abstract bool drivePoll(*timeout poll_timeout);
-
-    #! Closes the connection
-    abstract close(*timeout close_timeout);
-
-    #! Marks the connection as draining
-    abstract setDraining();
-
-    #! Migrates the connection to a new network path (HTTP/3 only; no-op for HTTP/2)
-    /** @return True once the connection was migrated; False for a protocol without migration
-    */
-    bool migrate(*timeout migration_timeout) {
-        # Default no-op for HTTP/2
-        return False;
-    }
-}
+# With a fresh stream handle, choose one of these submission methods.
+Future future = stream.requestAsync("GET", "/data", NOTHING, NOTHING);
+auto response = future.get();
 ```
 
-## Stream Handle (Abstract Base)
-
-```qore
-public abstract class HttpClientStreamHandle {
-    #! Returns the stream ID, or NOTHING if not yet assigned
-    abstract *int getStreamId();
-
-    #! Returns the current stream state
-    abstract StreamState getState();
-
-    #! Returns True if the stream is complete (success or error)
-    abstract bool isDone();
-
-    #! Returns True if the stream encountered an error
-    abstract bool hasError();
-
-    #! Returns error info, or NOTHING if no error
-    abstract *hash<HttpClientErrorInfo> getError();
-
-    #! Returns the underlying connection
-    abstract HttpClientConnection getConnection();
-
-    #! Sends a synchronous request and returns the response
-    abstract hash<HttpClientResponseInfo> request(string method, string path,
-        *hash<auto> headers, *data body, *timeout request_timeout);
-
-    #! Submits an async request with a callback
-    abstract int submitAsync(string method, string path,
-        *hash<auto> headers, *data body, *code callback);
-
-    #! Cancels the request
-    abstract cancel();
-}
-```
+`stream.submitAsync(method, path, headers, body)` also exposes the stream ID. Its result has
+`stream_id` and `future` keys. `cancel()` cancels the request.
 
 ## Protocol-Specific Features
 
@@ -527,36 +390,21 @@ make full handshakes, without 0-RTT, as they would all present the same session 
 keeps 0-RTT), and a socket closed while the attempts race is never given a descriptor.  The C++ `Http3ClientConnection`
 (HTTPClient) uses the same operation, so both clients race the same way.
 
-### mTLS (HTTP/3 Only)
+### Mutual TLS
 
-Client certificates are specified in the connection manager options. For HTTP/2 connections, the standard SSL verify mode and certificate chain apply through the TLS layer. For HTTP/3, `client_cert` and `client_pk` are passed to the QUIC handshake:
+The connection manager accepts `client_cert` and `client_pk` for TLS over HTTP/1.1, HTTP/2 and
+HTTP/3. `origin_tls_credentials` binds credentials to a particular origin.
 
-```qore
-auto mgr = new HttpClientConnectionManager({
-    "client_cert": cert,   # used by HTTP/3 connections
-    "client_pk": pk,       # used by HTTP/3 connections
-    "ssl_verify_mode": SSL_VERIFY_PEER,  # used by both
-});
-```
+### Streaming Mode
 
-### Stream Priorities (HTTP/2 Only)
+The common `HttpClientStreamHandle` API includes `supportsStreaming()`, `startStreaming()`,
+`sendData()`, `writesDone()` and `readData()`. All three protocol implementations support
+streaming. For incremental uploads, set `body_streaming` to true and finish with `writesDone()`
+or `sendData(data, True)`.
 
-Stream priority parameters in `HttpClientRequestOptions` are silently ignored by HTTP/3 connections (HTTP/3 does not support stream priorities).
-
-### Streaming Mode (HTTP/2 Only)
-
-HTTP/2 supports bidirectional streaming (WebSocket, SSE) through `startStreaming()`, `sendData()`, and `readData()` on the stream handle. These methods are not available on the abstract base and must be accessed through the protocol-specific `Http2ClientStreamHandle` subclass:
-
-```qore
-HttpClientStreamHandle handle = mgr.acquireStream(url);
-if (handle instanceof Http2ClientStreamHandle) {
-    Http2ClientStreamHandle h2 = cast<Http2ClientStreamHandle>(handle);
-    h2.startStreaming("GET", "/events", headers);
-    while (auto data = h2.readData(30s)) {
-        # process streaming data
-    }
-}
-```
+A `readData(30s)` result of `NOTHING` means that the wait timed out. Continue reading until
+the stream returns an `end_stream` or `error` hash. Reading again after either terminal item
+raises `HTTPCLIENT-STREAM-CLOSED`.
 
 ## Error Handling
 
@@ -568,7 +416,7 @@ Unified error codes use a protocol-neutral prefix:
 | `HTTPCLIENT-CAPACITY-ERROR` | Max streams reached |
 | `HTTPCLIENT-TIMEOUT` | Connect/request timeout |
 | `HTTPCLIENT-CONNECT-ERROR` | Connection failed |
-| `HTTPCLIENT-ABORT` | Connection aborted |
+| `HTTPCLIENT-CANCELLED` | Stream cancelled during connection setup |
 
 Protocol-specific error codes (`HTTP2-*`, `HTTP3-*`, `QUIC-*`) are preserved in the `err` field of `HttpClientErrorInfo` when they originate from the transport layer.
 
@@ -719,40 +567,45 @@ before it goes for the claim.
 
 ### CMakeLists.txt
 
-Add to the Qore module list alongside existing modules:
+CMake registers the module with `qore_user_module("qlib/HttpClientIo")`.
 
-```cmake
-set(QORE_MODULES
-    ...
-    HttpClientIo
-    ...
-)
-```
-
-The module directory structure follows the separated module pattern:
+The module sources are distributed across these files.
 
 ```
 qlib/HttpClientIo/
-├── HttpClientIo.qm                      # Main module file with parse directives
-├── HttpClientConnectionManager.qc       # Unified connection manager
-├── HttpClientConnection.qc              # Abstract base + factory
-├── HttpClientStreamHandle.qc            # Abstract base
-├── HttpClientPollOperation.qc           # Abstract base
-├── Http2ClientConnectionImpl.qc         # HTTP/2 concrete implementation
-├── Http2ClientStreamHandleImpl.qc       # HTTP/2 stream handle
-├── Http2ClientPollOperationImpl.qc      # HTTP/2 poll operation
-├── Http3ClientConnectionImpl.qc         # HTTP/3 concrete implementation
-├── Http3ClientStreamHandleImpl.qc       # HTTP/3 stream handle
-└── Http3ClientPollOperationImpl.qc      # HTTP/3 poll operation
+├── AbstractOwnedObjects.qc
+├── CookieJar.qc
+├── Http1ClientConnectionImpl.qc
+├── Http1ClientPollOperationImpl.qc
+├── Http1ClientStreamHandleImpl.qc
+├── Http2ClientConnectionImpl.qc
+├── Http2ClientPollOperationImpl.qc
+├── Http2ClientStreamHandleImpl.qc
+├── Http3ClientConnectionImpl.qc
+├── Http3ClientPollOperationImpl.qc
+├── Http3ClientStreamHandleImpl.qc
+├── HttpBodyDecompressor.qc
+├── HttpClientCallerExemption.qc
+├── HttpClientConnection.qc
+├── HttpClientConnectionManager.qc
+├── HttpClientCreatorProof.qc
+├── HttpClientIo.qm
+├── HttpClientPollOperation.qc
+├── HttpClientRequestPollOperation.qc
+├── HttpClientResponseStream.qc
+└── HttpClientStreamHandle.qc
 ```
 
 ### Dependencies
 
 ```qore
-%requires qore >= 2.2
-%requires AsyncSocketIo
-%requires Util
-%requires(reexport) Logger
+%requires qore >= 3.0
+%requires Logger >= 1.14
+%requires AsyncSocketIo >= 3.11
+%requires HttpServerUtil >= 1.6
+%requires HttpUtil >= 1.4
+%requires Mime
+%requires Util >= 3.19
 ```
 
 ## Usage Examples
@@ -764,7 +617,7 @@ qlib/HttpClientIo/
 %requires HttpClientIo
 
 auto mgr = new HttpClientConnectionManager();
-hash<HttpClientResponseInfo> resp = mgr.request(
+hash<auto> resp = mgr.request(
     "https://api.example.com", "GET", "/data");
 printf("Status: %d, Protocol: %s\n", resp.status_code, resp.protocol);
 mgr.closeAll();
@@ -779,12 +632,10 @@ mgr.closeAll();
 # Manager uses the global AsyncSocketIoController singleton (autostop=True)
 auto mgr = new HttpClientConnectionManager({"protocol": "auto"});
 
-mgr.submitRequestAsync("https://api.example.com", "GET", "/data", NOTHING, NOTHING,
-    sub (hash<HttpClientResponseInfo> resp) {
-        printf("Got %d response via %s\n", resp.status_code, resp.protocol);
-    });
-
-# Global controller drives I/O in background
+auto pending = mgr.requestAsync("https://api.example.com", "GET", "/data");
+auto resp = pending.get();
+printf("Got %d response via %s\n", resp.status_code, resp.protocol);
+mgr.closeAll();
 ```
 
 ### Forced HTTP/3 with mTLS
@@ -799,11 +650,11 @@ auto mgr = new HttpClientConnectionManager({
     "client_pk": new SSLPrivateKey(key_pem),
 });
 
-hash<HttpClientResponseInfo> resp = mgr.request(
+hash<auto> resp = mgr.request(
     "https://secure.example.com", "POST", "/api", headers, body);
 ```
 
-## Implementation Phases
+## Original Implementation Phases
 
 1. **Create abstract base classes** — Define `HttpClientConnection`, `HttpClientStreamHandle`, `HttpClientPollOperation` with the unified interfaces above.
 2. **Refactor existing implementations** — Make `Http2ClientConnection` and `Http3ClientConnection` inherit the abstract bases. This is primarily renaming and moving code.

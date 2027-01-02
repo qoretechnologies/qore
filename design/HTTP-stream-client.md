@@ -70,7 +70,7 @@ if (resp."content-type" =~ /text\/event-stream/) {
 } else {
     # Read chunked response
     while (hash<auto> chunk = client.readHTTPChunk(30s)) {
-        if (!chunk.body) break;
+        if (!chunk.hasKey("body")) break;
         process(chunk.body);
     }
 }
@@ -90,7 +90,7 @@ The `HttpStreamClient` module provides a higher-level API that wraps `sendAndStr
 public hashdecl HTTPResponseStreamInfo {
     int status_code;           # HTTP status code
     string status_message;     # HTTP status message
-    string http_version;       # HTTP version (e.g., "HTTP/1.1")
+    string http_version;       # HTTP version (e.g., "1.1", "2", "3")
     hash<auto> headers;        # Response headers (lowercase keys)
     hash<auto> headers_raw;    # Raw headers (original case)
     *string content_type;      # Content-Type without parameters
@@ -123,7 +123,7 @@ constructor(HTTPClient http_client, hash<auto> response_info, timeout default_ti
 | `isClosed()` | Returns True if stream has been closed |
 | `setReadTimeout(timeout)` | Sets default read timeout |
 | `getReadTimeout()` | Gets current default timeout |
-| `close()` | Closes stream and the connections of the client with `HTTPClient::closeConnections()`; a persistent client stays persistent, and keeps its connection if the response was read to its end |
+| `close()` | Closes this stream. Closing an earlier stream leaves a newer stream on the same client connected. |
 
 #### sendAndStream() Function
 
@@ -386,7 +386,9 @@ The `sendAndStream()` function temporarily modifies the HTTPClient's `error_pass
 
 ### HTTP Errors
 
-Non-2xx responses are passed through (not thrown as exceptions) when using `sendAndStream()`. Check `status_code` in the response info:
+Core `HTTPClient::sendAndStream()` honors `error_passthru`. By default HTTP error responses
+raise `HTTP-CLIENT-RECEIVE-ERROR`. The `HttpStreamClient::sendAndStream()` wrapper temporarily
+enables error passthrough so the caller can inspect `status_code` and read the error body.
 
 ```qore
 hash<HttpStreamClient::HTTPResponseStreamInfo> resp = stream.getInfo();
@@ -437,7 +439,7 @@ while (!stream.isEof()) {
 | Non-SSE streaming | No (body auto-consumed) | Yes |
 | Chunked non-SSE | No | Yes |
 | Content-Length body | No | Yes |
-| Error responses | Thrown as exceptions | Passed through |
+| Error responses | Controlled by `error_passthru` | Core honors `error_passthru`. The wrapper enables it for the request. |
 
 ## Files
 

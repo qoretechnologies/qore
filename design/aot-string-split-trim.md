@@ -34,7 +34,7 @@ change how the compiler inlines the call helpers that they share with the other 
 
 A string operand (a string node, an inline short string, or an enum member whose value is a string) is handled by
 the function; any other value, a call while a Program has a debugger or with `QORE_AOT_DISABLE_PRELINKED_CALLS` set
-(`qore_aot_direct_call_mode`, whose pending check of the variable the first call makes, as the ordinary direct call
+(`qore_rt_aot_direct_call_mode`, whose pending check of the variable the first call makes, as the ordinary direct call
 does), a `trim()` target that is not a builtin variant, and a `trim()` call whose Program is not the thread's current
 Program take the ordinary call (`qore_rt_dot_eval_pseudo_method_direct_aot_consume_args()`,
 `qore_rt_call_direct_aot_consume_args()`), which takes the argument over as the caller gave it, so their results and
