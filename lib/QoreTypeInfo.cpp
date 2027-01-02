@@ -20409,3 +20409,15 @@ bool qore_arith_may_give_nothing(const QoreValue& left, const QoreTypeInfo* lti,
         && (right_hidden || QoreTypeInfo::parseReturns(rti, NT_NOTHING) != QTI_NOT_EQUAL
             || qore_parse_hash_literal_value_may_be_nothing(right));
 }
+
+const QoreTypeInfo* qore_resolve_raw_construct_type(const QoreTypeInfo* ti) {
+    if (!ti || QoreTypeInfo::getParameterizedClassType(ti)) {
+        return ti;
+    }
+    const QoreClass* qc = QoreTypeInfo::getUniqueReturnClass(ti);
+    if (!qc || !qc->hasTypeParameters() || !qore_class_private::get(*qc)->rawConstructionDefaultsToAuto()) {
+        return ti;
+    }
+    type_vec_t auto_args(qc->getTypeParameterCount(), autoTypeInfo);
+    return qc->getTypeInfo(auto_args, QoreTypeInfo::parseAcceptsReturns(ti, NT_NOTHING));
+}

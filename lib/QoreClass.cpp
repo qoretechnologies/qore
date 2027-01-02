@@ -22480,6 +22480,9 @@ int QoreMemberInfo::parseInit(const char* name, LocalVar& selfid) {
 #ifdef DEBUG
     else assert(!parseTypeInfo);
 #endif
+    if (raw_construct_decl) {
+        typeInfo = qore_resolve_raw_construct_type(typeInfo);
+    }
     refreshInitializationFilter();
 
     if (exp) {
@@ -22567,6 +22570,9 @@ int QoreVarInfo::parseInit(const char* name) {
 #ifdef DEBUG
     else assert(!parseTypeInfo);
 #endif
+    if (raw_construct_decl) {
+        typeInfo = qore_resolve_raw_construct_type(typeInfo);
+    }
     refreshInitializationFilter();
 
     val.set(typeInfo);

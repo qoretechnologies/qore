@@ -286,6 +286,7 @@ private:
     bool no_narrowing = false;          // true if declared with auto! to disable type narrowing
     bool aot_import = false;            // true for AOT placeholders resolved by link/load context
     bool aot_init_done = false;         // declaration initializer has run for this storage
+    bool raw_construct_decl = false;    // declared with raw constructor call syntax (our Cls x(...))
     bool pub;                           // is this global var public (valid and set for modules only)
     //! the flags that every write of the variable tests (VAR_FINALIZED, VAR_WATCHED), tested at once
     /** VAR_FINALIZED: the variable has already been cleared during Program destruction; set by the Program clearing
@@ -733,6 +734,15 @@ public:
             val.set(typeInfo);
         }
 
+        if (raw_construct_decl) {
+            const QoreTypeInfo* resolved = qore_resolve_raw_construct_type(typeInfo);
+            if (resolved != typeInfo) {
+                typeInfo = resolved;
+                refTypeInfo = QoreTypeInfo::getReferenceTarget(typeInfo);
+                val.set(typeInfo);
+            }
+        }
+
         // Check if this is a no-narrow marker type (disables type narrowing)
         const QoreTypeInfo* base_ti;
         if (isNoNarrowMarkerType(typeInfo, base_ti)) {
@@ -774,6 +784,10 @@ public:
 
     // only called with a new object declaration expression (ie our <class> $x())
     DLLLOCAL const char* getClassName() const;
+
+    DLLLOCAL void setRawConstructDecl() {
+        raw_construct_decl = true;
+    }
 
     DLLLOCAL bool isPublic() const {
         return pub;

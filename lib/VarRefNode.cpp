@@ -506,6 +506,7 @@ AbstractQoreNode* VarRefNode::globalMakeNewCall(QoreValue args) {
         return rv;
     }
     if (ref.var->hasTypeInfo()) {
+        ref.var->setRawConstructDecl();
         QoreParseTypeInfo* pti = ref.var->copyParseTypeInfo();
         VarRefNewObjectNode* rv = qore_make_var_ref_new(loc, takeName(), ref.var,
             make_args(loc, args), pti ? nullptr : ref.var->getTypeInfo(), pti, static_cast<qore_var_t>(type));
@@ -605,6 +606,9 @@ int VarRefDeclNode::parseInitCommon(QoreParseContext& parse_context, bool is_new
 #ifdef DEBUG
     else assert(!parseTypeInfo);
 #endif
+    if (is_new) {
+        typeInfo = qore_resolve_raw_construct_type(typeInfo);
+    }
 
     parse_context.typeInfo = typeInfo;
     return parseInitIntern(parse_context, is_new) || err ? -1 : 0;
