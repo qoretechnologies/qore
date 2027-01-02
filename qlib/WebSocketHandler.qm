@@ -763,7 +763,7 @@ public class WebSocketConnection {
         Mutex send_lock();
 
         #! Listener ID this connection belongs to
-        string lid;
+        string lid = "";
 
         #! Counter that reaches zero when the connection has ended and its handler thread has finished with it
         /** See @ref markEnded() and @ref waitForEnd()
@@ -1273,7 +1273,7 @@ conn.stop(WSCC_PolicyViolation, "access rights changed");
         self.lid = lid;
     }
 
-    #! Returns the listener ID for this connection
+    #! Returns the listener ID for this connection, or an empty string until one is assigned
     string getListenerId() {
         return lid;
     }
