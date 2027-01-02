@@ -105,8 +105,10 @@ public class OnnxProfileTools {
         @return profile summary with operator, provider, node, and session
         aggregates
 
-        @throw QORE-ONNX-TOOLS-ERROR if the file is missing, JSON support is not
-        available, or the trace cannot be parsed
+        @throw QORE-ONNX-TOOLS-ERROR if \a profile_path is empty, missing, or not
+        a regular file, or if \a top_limit is negative
+        @throw JSON-PARSE-ERROR if the profile JSON cannot be parsed
+        @throw RUNTIME-CAST-ERROR if the parsed JSON is not a list of event hashes
 
         @throw PERMISSION-DENIED the calling code is restricted from the file system (see @ref sandbox_caller_domains,
             <a href="https://github.com/qoretechnologies/qore/issues/6980">issue 6980</a>)

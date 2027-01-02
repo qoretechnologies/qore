@@ -375,9 +375,11 @@ if (!result.valid) {
         @param options optional benchmark options
         @return latency summary, per-run latency samples, model inference stats,
         and the inputs used for the run
-        @throw QORE-ONNX-TOOLS-ERROR if run counts or model input metadata are
-        invalid
-        @throw ML-ONNX-ERROR if ONNX Runtime cannot load or execute the model
+        @throw QORE-ONNX-TOOLS-ERROR if \a path is missing or not a regular file,
+        or if run counts or model input metadata are invalid
+        @throw ML-ONNX-ERROR if ONNX Runtime cannot load the model
+        @throw ML-ONNX-INFERENCE-ERROR if ONNX Runtime cannot execute the model or
+        inputs are invalid
 
         @throw PERMISSION-DENIED the calling code is restricted from the file system (see @ref sandbox_caller_domains,
             <a href="https://github.com/qoretechnologies/qore/issues/6980">issue 6980</a>)
@@ -453,7 +455,8 @@ if (!result.valid) {
         @return structured output-difference and optional latency comparison
 
         @throw QORE-ONNX-TOOLS-ERROR if paths/options are invalid
-        @throw ML-ONNX-ERROR if either model cannot load or execute
+        @throw ML-ONNX-ERROR if either model cannot be loaded
+        @throw ML-ONNX-INFERENCE-ERROR if inference fails on either model
 
         @throw PERMISSION-DENIED the calling code is restricted from the file system (see @ref sandbox_caller_domains,
             <a href="https://github.com/qoretechnologies/qore/issues/6980">issue 6980</a>)
@@ -545,6 +548,10 @@ if (!result.valid) {
     }
 
     #! Builds default single-row input values from ONNX input metadata
+    /** @param inputs ONNX input tensor metadata list
+        @return hash mapping each input tensor name to a generated default tensor value
+        @throw QORE-ONNX-TOOLS-ERROR if \a inputs is empty
+    */
     static hash<auto> buildDefaultInputs(list<hash<ML::OnnxTensorInfo>> inputs) {
         if (!inputs) {
             throw "QORE-ONNX-TOOLS-ERROR",
