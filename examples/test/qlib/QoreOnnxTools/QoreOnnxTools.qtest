@@ -22,7 +22,6 @@
     DEALINGS IN THE SOFTWARE.
 */
 
-%modern
 
 %prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
 %requires QUnit
@@ -48,6 +47,7 @@ class QoreOnnxToolsTest inherits QUnit::Test {
         addTestCase("ONNX optimization helper", \modelOptimizationTest());
         addTestCase("ONNX profile summarization", \onnxProfileSummaryTest());
         addTestCase("ONNX package creation", \onnxPackageCreationTest());
+        addTestCase("ONNX package manifest names", \manifestNameTest());
         addTestCase("qore-onnx CLI smoke", \qoreOnnxCliSmokeTest());
         addTestCase("Unsafe source package classification", \unsafePackageClassificationTest());
         set_return_value(main());
@@ -390,6 +390,26 @@ class QoreOnnxToolsTest inherits QUnit::Test {
 
         hash<auto> dep = runCliJsonWithExpectedRcs(("check-python", "--json"), (0, 1));
         assertTrue(dep.hasKey("available"));
+    }
+
+    manifestNameTest() {
+        FsUtil::TmpDir dir("qore-onnx-tools-", "");
+        string src_dir = dir.path + DirSep + "src";
+        string out_dir = dir.path + DirSep + "pkg";
+        mkdir_ex(src_dir, 0755, True);
+        mkdir_ex(out_dir, 0755, True);
+        writeBinaryFile(src_dir + DirSep + "pytorch_model.bin", <01>);
+        writeBinaryFile(out_dir + DirSep + "pytorch_model.bin", <02>);
+        foreach string name in ("", ".", "..", "a/b", "a\\b", "a.json\0", "a\0b") {
+            assertThrows("QORE-ONNX-TOOLS-ERROR", "invalid package artifact name",
+                \QoreOnnxTools::OnnxPackageTools::createPackage(), (src_dir, out_dir,
+                <QoreOnnxTools::OnnxPackageOptions>{"manifest_name": name, "force": True}), sprintf("%y", name));
+        }
+        assertEq(<02>, ReadOnlyFile::readBinaryFile(out_dir + DirSep + "pytorch_model.bin"), "nothing is written");
+        QoreOnnxTools::OnnxPackageTools::createPackage(src_dir, out_dir,
+            <QoreOnnxTools::OnnxPackageOptions>{"manifest_name": "a.json", "force": True});
+        assertEq(<01>, ReadOnlyFile::readBinaryFile(out_dir + DirSep + "pytorch_model.bin"));
+        assertTrue(is_file(out_dir + DirSep + "a.json"));
     }
 
     unsafePackageClassificationTest() {

@@ -189,4 +189,5 @@ qore-onnx quantize --method static --calibration-data calibration.json \
 
     @subsection qoreonnxtools_1_0 QoreOnnxTools Module Version 1.0
     - initial release
+    - the name of a package manifest that has a null character is refused before any file is written
 */
