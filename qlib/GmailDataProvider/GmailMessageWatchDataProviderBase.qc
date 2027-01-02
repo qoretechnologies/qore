@@ -24,7 +24,7 @@
 
 #! Contains all public definitions in the GmailDataProvider module
 public namespace GmailDataProvider {
-#! The parent class for Gmail REST APIs
+#! Shares message polling and retrieval between the Gmail message and attachment watches
 public class GmailMessageWatchDataProviderBase inherits GoogleDataProvider::GoogleDataProviderBase,
         DataProvider::AbstractOrderedWatchDataProvider {
     public {

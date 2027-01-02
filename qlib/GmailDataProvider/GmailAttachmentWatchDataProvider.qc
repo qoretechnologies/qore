@@ -27,7 +27,7 @@ public namespace GmailDataProvider {
 #! Gmail attachment matched event
 public const EVENT_ATTACHMENT_MATCHED = "ATTACHMENT-MATCHED";
 
-#! The parent class for Gmail REST APIs
+#! Raises \c ATTACHMENT-MATCHED for each attachment that matches the optional filename pattern
 public class GmailAttachmentWatchDataProvider inherits GmailMessageWatchDataProviderBase {
     public {
         #! Provider info

@@ -27,7 +27,7 @@ public namespace GmailDataProvider {
 #! Gmail email matched event
 public const EVENT_EMAIL_MATCHED = "EMAIL-MATCHED";
 
-#! The parent class for Gmail REST APIs
+#! Raises \c EMAIL-MATCHED for each matching Gmail message
 public class GmailMessageWatchDataProvider inherits GmailMessageWatchDataProviderBase {
     public {
         #! Provider info
