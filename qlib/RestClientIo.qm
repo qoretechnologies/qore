@@ -3191,7 +3191,7 @@ rest.limitMaxResponseBodySize(10 * 1024 * 1024);
 
             @see @ref getMaxResponseBodySizeLimit()
 
-            @since RestClientIo 1.46
+            @since RestClientIo 1.48
         */
         limitMaxResponseBodySize(int limit) {
             if (owns_mgr) {
@@ -3211,7 +3211,7 @@ rest.limitMaxResponseBodySize(10 * 1024 * 1024);
         /** @return the limit set with @ref limitMaxResponseBodySize(), or that of a shared connection manager if it is
             lower; 0 if there is none
 
-            @since RestClientIo 1.46
+            @since RestClientIo 1.48
         */
         int getMaxResponseBodySizeLimit() {
             int mgr_limit = mgr.getMaxResponseBodySizeLimit();
@@ -3235,7 +3235,7 @@ hash<auto> h = rest.getConnectionManager().request(rest.getUrl(), "GET", "/file"
     NOTHING, True, rest.limitRequestOptions(<HttpClientIo::HttpClientRequestOptions>{}));
             @endcode
 
-            @since RestClientIo 1.46
+            @since RestClientIo 1.48
         */
         hash<HttpClientIo::HttpClientRequestOptions> limitRequestOptions(
                 hash<HttpClientIo::HttpClientRequestOptions> opts) {
