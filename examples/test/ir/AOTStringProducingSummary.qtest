@@ -357,7 +357,8 @@ consumer_file.close();
 File combined_file();
 combined_file.open2(combined_path, O_WRONLY | O_CREAT | O_TRUNC);
 # the unassigned values are deliberate: their run-time handling is tested
-combined_file.write("%modern\n%disable-warning unassigned-variable\n%no-strict-parse-errors\n\n" + providerCode() + consumerCode() + "\nmain();\n");
+combined_file.write("%modern\n%disable-warning unassigned-variable\n%no-strict-parse-errors\n\n"
+    + providerCode() + consumerCode() + "\nmain();\n");
 combined_file.close();
 
 string ast = ExecModeHarness::run_command(sprintf("LD_LIBRARY_PATH=%s %s -b --exec-mode=ast %s",
