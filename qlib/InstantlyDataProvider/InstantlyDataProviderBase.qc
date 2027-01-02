@@ -211,7 +211,7 @@ public class InstantlyDataProviderBase inherits DataProvider::AbstractDataProvid
         @param search_options optional search settings used to determine when to stop fetching pages
 
         @return the items collected before pagination stops, including any nonmatching items on those pages.
-        If a later request fails after items have been collected, the method returns those items.
+        An error on any page propagates to the caller.
     */
     list<auto> doPaginatedGet(string path, *hash<auto> params, string data_key = "items",
             *hash<auto> where_cond, *hash<auto> search_options) {
@@ -229,16 +229,7 @@ public class InstantlyDataProviderBase inherits DataProvider::AbstractDataProvid
         hash<string, bool> seen_tokens = {};
         int page_num = 0;
         while (True) {
-            auto response;
-            try {
-                response = doGet(path, req_params);
-            } catch (hash<ExceptionInfo> ex) {
-                # If we already have items, return them; otherwise rethrow
-                if (all_items) {
-                    break;
-                }
-                rethrow;
-            }
+            auto response = doGet(path, req_params);
             if (response.typeCode() == NT_HASH) {
                 auto items = response{data_key};
                 if (items.typeCode() == NT_LIST && items.size() > 0) {
@@ -280,7 +271,7 @@ public class InstantlyDataProviderBase inherits DataProvider::AbstractDataProvid
         @param search_options optional search settings used to determine when to stop fetching pages
 
         @return the items collected before pagination stops, including any nonmatching items on those pages.
-        If a later request fails after items have been collected, the method returns those items.
+        An error on any page propagates to the caller.
     */
     list<auto> doPaginatedPost(string path, *hash<auto> body, string data_key = "items",
             *hash<auto> where_cond, *hash<auto> search_options) {
@@ -298,16 +289,7 @@ public class InstantlyDataProviderBase inherits DataProvider::AbstractDataProvid
         hash<string, bool> seen_tokens = {};
         int page_num = 0;
         while (True) {
-            auto response;
-            try {
-                response = doPost(path, req_body);
-            } catch (hash<ExceptionInfo> ex) {
-                # If we already have items, return them; otherwise rethrow
-                if (all_items) {
-                    break;
-                }
-                rethrow;
-            }
+            auto response = doPost(path, req_body);
             if (response.typeCode() == NT_HASH) {
                 auto items = response{data_key};
                 if (items.typeCode() == NT_LIST && items.size() > 0) {

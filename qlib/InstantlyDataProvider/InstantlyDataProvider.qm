@@ -2110,6 +2110,7 @@ printf("Created lead: %s\n", result.id);
     @section instantlydataproviderrelnotes Release Notes
 
     @subsection instantlydataproviderv1_9 InstantlyDataProvider v1.9
+    - Paginated GET and POST requests propagate errors on later pages instead of returning partial results.
     - @ref DataProvider::AbstractDataProvider::updateConnectionObjects() "updateConnectionObjects()" of a trigger
       raises \c UPDATE-CONNECTION-UNSUPPORTED with the reason \c "webhook", as the webhook was registered with the
       client of the start; a renewed token is taken over with
