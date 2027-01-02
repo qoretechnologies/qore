@@ -426,7 +426,9 @@ add exported functions under API 2.4.
 `q_sb_check_alloc()` and `q_sb_has_memory_limit()` (qore/QoreSandboxManager.h) add exported functions under API 2.4
 (#10368, #10369): a check of a request for memory against the limit of the sandbox, and whether there is one.  The
 inline read methods of `InputStream` call the first; a module built with the earlier headers keeps its own copies of
-them without the check, and works as before.
+them without the check, and works as before.  They call it through the inline `q_sb_check_large_alloc()`, which allows
+a size of up to `Q_SB_UNCHECKED_BYTES` (64 KiB) without a check, as trusted code can still have a few bytes to read in
+a call that is over its limit.
 
 `qore/QoreSandboxManager.h` declares the class `QoreSandboxManager` before its first use, so that the header compiles
 alone.  This changes nothing for a module.

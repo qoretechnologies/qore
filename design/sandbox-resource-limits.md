@@ -678,7 +678,8 @@ QoreSandboxChargeRecord    {charge, charged} in the private data of each piece o
   - lists: assignment to an index, `+=` and `push` when the storage grows, `a..b` as a value, a range of a list or of
     a string with `%broken-list-range`
   - `get_random_bytes()`, `pbkdf2()`, `<binary>::toHexArray()`
-  - sizes of buffers for reading: `File::readShortBinary()`, `File::startPollRead()`,
+  - sizes of buffers for reading: `File::readShortBinary()`, `File::startPollRead()`, `Socket::recv()`,
+    `InputStream::read()` and the other reads of streams (`q_sb_check_large_alloc()`, inline in the public header),
     `PipeInputStream::read()`, `StreamPipe` and `BufferedStreamReader`, and the chunk sizes for sending streams with
     `Socket`, `HTTPClient` and HTTP/3
 

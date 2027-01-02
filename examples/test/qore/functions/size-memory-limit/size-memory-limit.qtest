@@ -52,6 +52,7 @@ class SizeMemoryLimitTest inherits QUnit::Test {
         addTestCase("chunks of a stream that is sent", \chunkTest());
         addTestCase("sizes that the asynchronous I/O thread allocates", \asyncSizeTest());
         addTestCase("small results in trusted code over the limit", \overLimitTest());
+        addTestCase("small reads are counted", \smallReadsTest());
         addTestCase("the memory of the process does not grow beyond the limit", \peakTest());
         set_return_value(main());
     }
@@ -435,6 +436,12 @@ class SizeMemoryLimitTest inherits QUnit::Test {
 
     #! Trusted code that goes on in a call over its limit gets small results as usual, such as the text of an error
     overLimitTest() {
+        Socket listener();
+        listener.bindINET("127.0.0.1", "0", True);
+        listener.listen();
+        Socket client();
+        client.connect("127.0.0.1:" + listener.getSocketInfo(False).port, 5s);
+        Socket peer = listener.accept(5s);
         hash<string, code> ops = {
             "number": string sub () { return 5n.toString() + " " + (12345.67n).toString(); },
             "number in a format": string sub () { return sprintf("%y %s", 5n, 1234.5n); },
@@ -442,6 +449,18 @@ class SizeMemoryLimitTest inherits QUnit::Test {
             "formatted number": string sub () { return (12345.67n).format(2, ",", "."); },
             "nested value": string sub () { return sprintf("%N", {"a": (1, {"b": (2, 3)})}); },
             "join": string sub () { return ("a", "b").join(", "); },
+            "read": string sub () { return (new StringInputStream("abc")).read(2).toHex(); },
+            "read with a timeout": string sub () {
+                return (new StringInputStream("abc")).readWithTimeout(2, 0).toHex();
+            },
+            "read without blocking": string sub () { return (new StringInputStream("abc")).readNonBlock(2).toHex(); },
+            # a wait ends at the limit, but not in a section that no cancellation reaches
+            "receive": string sub () {
+                return defer_thread_cancel(string sub () {
+                    peer.send("abcd");
+                    return client.recv(2, 5s) + client.recvBinary(2, 5s).toHex();
+                });
+            },
             "replace": string sub () { return replace("a-b", "-", " and "); },
         };
         foreach hash<auto> i in (ops.pairIterator()) {
@@ -473,6 +492,48 @@ class SizeMemoryLimitTest inherits QUnit::Test {
             osm.setMemoryLimit(0);
             assertNothing(err, i.key);
             assertEq(expected, rv, i.key);
+        }
+    }
+
+    #! Small reads are not checked in advance, but what they give is counted: a call that keeps it ends at its limit
+    smallReadsTest() {
+        Socket listener();
+        listener.bindINET("127.0.0.1", "0", True);
+        listener.listen();
+        Socket client();
+        client.connect("127.0.0.1:" + listener.getSocketInfo(False).port, 5s);
+        Socket peer = listener.accept(5s);
+        string data = strmul("x", 1000);
+
+        foreach hash<auto> i in ({
+            "read": auto sub () { return (new StringInputStream(data)).read(1000); },
+            "readWithTimeout": auto sub () { return (new StringInputStream(data)).readWithTimeout(1000, 0); },
+            "readNonBlock": auto sub () { return (new StringInputStream(data)).readNonBlock(1000); },
+            "recv": auto sub () { peer.send(data); return client.recv(1000, 5s); },
+            "recvBinary": auto sub () { peer.send(data); return client.recvBinary(1000, 5s); },
+        }.pairIterator()) {
+            code op = i.value;
+            int count;
+            SandboxManager rsm();
+            rsm.setMemoryLimit(Limit);
+            assertThrows("SANDBOX-MEMORY-LIMIT", \getProgram(rsm).callFunction(), ("call", sub () {
+                list<auto> kept();
+                while (count < 10 * Limit / 1000) {
+                    kept += op();
+                    ++count;
+                }
+            }), i.key);
+            # within some calls of the limit
+            assertGt(Limit / 1000 / 4, count, i.key);
+            assertLt(Limit / 1000 * 2, count, i.key);
+        }
+
+        # a large size is refused before anything is received
+        foreach hash<auto> i in ({
+            "recv": auto sub () { return client.recv(Large, 5s); },
+            "recvBinary": auto sub () { return client.recvBinary(Large, 5s); },
+        }.pairIterator()) {
+            assertRefused("Socket::" + i.key + "()", i.value);
         }
     }
 

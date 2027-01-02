@@ -618,7 +618,7 @@ DLLLOCAL int64_t qore_sb_memory_limit();
 DLLLOCAL int qore_sb_check_alloc(size_t n, ExceptionSink* xsink, const char* operation);
 
 //! The largest size in bytes that qore_sb_check_large_alloc() does not check
-constexpr size_t QORE_SANDBOX_UNCHECKED_BYTES = 64 * 1024;
+constexpr size_t QORE_SANDBOX_UNCHECKED_BYTES = Q_SB_UNCHECKED_BYTES;
 
 //! Checks a request as qore_sb_check_alloc() does if it is a large one
 /** For operations that ordinary code makes with small sizes, such as joining a few strings.  A call that is over its
