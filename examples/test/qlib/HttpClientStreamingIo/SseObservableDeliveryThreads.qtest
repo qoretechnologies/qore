@@ -424,6 +424,8 @@ sub raise_in_event(string name, string event) {
         list<string> l = addStreams(p, app, n);
         map activate($1), l;
         map assertTrue(rec.waitEvents($1, 1)), l;
+        # the poll operation asks for a delivery when it begins: an event that is sent before would not add another one
+        map assertTrue(rec.waitScheduled($1), $1), l;
         return l;
     }
 
