@@ -1233,8 +1233,15 @@ class LoginRenewalStateTest inherits QUnit::Test {
                     assertTrue(waitForThreadFrames(req_tid, ("waitForLoginReplacement", "Condition::wait"), api_done));
                     release_token2.dec();
                     assertEq("token-2", token2_res.get(30s));
-                    assertEq({"body": {"auth_error": True}}, api_res.get(30s),
-                        "body auth refusal after repeated 401 is not retried again");
+                    hash<auto> res = api_res.get(30s);
+                    if (cls == "RestClientIo") {
+                        # a response that still refuses the login is an error, as a 401 response is (qore#10319)
+                        assertEq("REST-RESPONSE-ERROR", res.err,
+                            "body auth refusal after repeated 401 is not retried again");
+                    } else {
+                        assertEq({"body": {"auth_error": True}}, res,
+                            "body auth refusal after repeated 401 is not retried again");
+                    }
                 });
             assertEq(2, server.token_requests, "no extra token request after repeated 401 + body refusal");
             assertEq(("token-1", "token-2"), (map $1.token, server.requests), "at most one retry across HTTP + body");
