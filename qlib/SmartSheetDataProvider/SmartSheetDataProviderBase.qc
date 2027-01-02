@@ -157,7 +157,7 @@ public class SmartSheetDataProviderBase inherits DataProvider::AbstractDataProvi
         return doRestRequest("DELETE", url);
     }
 
-    #! Fetches all pages from a GET endpoint using offset-based pagination
+    #! Fetches all pages from a GET endpoint using page-based pagination
     /** @param path the API path
         @param result_key the key in the response containing the result list
         @param params optional query parameters
