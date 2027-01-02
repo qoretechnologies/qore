@@ -26,6 +26,8 @@
 public namespace DeelDataProvider {
 
 #! Watch for reviewed (approved/rejected) timesheets in Deel
+/** The watch uses \c updated_at and does not check whether a review caused the update.
+*/
 public class DeelWatchTimesheetReviewedDataProvider inherits DeelWatchDataProviderBase {
     public {
         #! Provider info
@@ -53,7 +55,7 @@ public class DeelWatchTimesheetReviewedDataProvider inherits DeelWatchDataProvid
         return "Watch for reviewed (approved/rejected) timesheets in Deel";
     }
 
-    #! Fetches recently reviewed timesheets since the given date (uses dateFrom API filter)
+    #! Fetches timesheets with the given date as the \c dateFrom filter
     private list<hash<auto>> fetchRecords(date since) {
         return fetchAllPages("timesheets", "timesheets",
             {"dateFrom": formatDate(since)});

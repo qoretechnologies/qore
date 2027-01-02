@@ -26,6 +26,8 @@
 public namespace DeelDataProvider {
 
 #! Watch for contract status updates in Deel
+/** The watch uses \c updated_at and does not check whether the contract status changed.
+*/
 public class DeelWatchContractStatusUpdatedDataProvider inherits DeelWatchDataProviderBase {
     public {
         #! Provider info
@@ -53,7 +55,7 @@ public class DeelWatchContractStatusUpdatedDataProvider inherits DeelWatchDataPr
         return "Watch for contract status updates in Deel";
     }
 
-    #! Fetches recently updated contracts since the given date
+    #! Fetches contracts with the given date as the \c dateFrom filter
     private list<hash<auto>> fetchRecords(date since) {
         return fetchAllPages("contracts", "contracts",
             {"dateFrom": formatDate(since), "limit": DefaultPageSize});
