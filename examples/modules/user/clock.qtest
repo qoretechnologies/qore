@@ -1,0 +1,23 @@
+#!/usr/bin/env qore
+# SPDX-License-Identifier: MIT
+%prepend-module-path "${SCRIPT_DIR}"
+%requires ClockMinutes
+%requires QUnit
+%exec-class ClockTest
+
+class ClockTest inherits QUnit::Test {
+    constructor() : Test("ClockTest", "1.0") {
+        addTestCase("minutes since midnight", \times());
+        set_return_value(main());
+    }
+
+    times() {
+        assertEq(0, ClockMinutes::parse_time("00:00"));
+        assertEq(549, ClockMinutes::parse_time("09:09"));
+        assertEq(1439, ClockMinutes::parse_time("23:59"));
+        assertEq(1440, ClockMinutes::parse_time("24:00"));
+        foreach string invalid in ("9:00", "09:60", "24:01", "25:00", "12:00\n") {
+            assertThrows("CLOCK-ERROR", "expected HH:MM", \ClockMinutes::parse_time(), (invalid,));
+        }
+    }
+}
