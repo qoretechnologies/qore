@@ -195,6 +195,7 @@ public class ServerSentEventConnection {
         @throw SSE-EVENT-ERROR the event type or ID contains a NUL, CR or LF character, or the retry value is
         negative (see @ref ServerSentEventHandler::ServerSentEventHandler::encodeMessage() "encodeMessage()"), or the
         encoded message cannot be converted to UTF-8; nothing is sent, and the stream stays open
+        @throw SSE-CLOSED if the stream has ended when the encoded message is queued
         @throw SSE-CLIENT-OVERFLOW the message would take the data held for the client over its bound; the message
         is not sent, and the client has been dropped (see
         @ref ServerSentEventHandler::ServerSentEventHandler::setSseMaxBufferSize() "ServerSentEventHandler::setSseMaxBufferSize()")
