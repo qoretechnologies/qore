@@ -162,14 +162,16 @@ reference<*T> sub make_reference<T>() {
 reference<*string> text = make_reference<string>();
 text = "value";
 text = NOTHING; # *string still accepts NOTHING
-# text = 42;   # RUNTIME-TYPE-ERROR: the target expects *string
+# text = 42;     # PARSE-TYPE-ERROR: the target expects *string
+# auto other = 42;
+# text = other;  # RUNTIME-TYPE-ERROR: the value of other is checked at run time
     @endcode
 
     Creating the reference does not assign the local or change its coercion or container-narrowing rules.
 
     The @ref reference_or_nothing_type "*reference" has special behavior when used as an argument type
     restriction.  In this case, if no value is assigned to the reference in the call, the local variable
-    can be assigned to any value in the code block, even if the called did not pass a value to the reference.
+    can be assigned a value in the code block even if the caller omitted the argument.
     This allows variables of "*reference" type to be used even without a reference assigned.
 
     Consider the following example:
