@@ -266,6 +266,8 @@ hash<LlmCompletionResult> res = complete_with_failover((
     @section qorellmutilsrelnotes QoreLlmUtils Module Release Notes
 
     @subsection qorellmutils_1_10 QoreLlmUtils Module Version 1.10
+    - @ref LlmTelemetry "LLM telemetry" now counts encoded bytes in prompts, responses and stream deltas,
+      which can raise token estimates for non-ASCII text
     - @ref QoreLlmUtils::PromptSecretProtector "PromptSecretProtector": the text behind a placeholder, as in
       <tt>password=\<credential-1\> and restart</tt>, is not looked at as part of the value any more
     - @ref QoreLlmUtils::PromptSecretProtector "PromptSecretProtector": a list in a list is one element of it in the result

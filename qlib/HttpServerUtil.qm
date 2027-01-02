@@ -155,7 +155,13 @@ module HttpServerUtil {
     @ref httputil_message_fields):
 
     @code{.py}
+%requires HttpServerUtil
+%requires HttpUtil
+
+hash<auto> hdr = {"headers": {"content-type": "application/json"}};
 *string ct = http_get_field(hdr, "content-type");
+printf("content-type: %s\n", ct);
+# content-type: application/json
     @endcode
 
     A field that a request has more than once is given as a list of its values, one for each field line.  The lines

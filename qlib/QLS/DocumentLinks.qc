@@ -100,8 +100,9 @@ public class DocumentLinks {
         @param text the document's text
 
         @return a list of hashes with \c line, \c start and \c length (the position of the argument), \c arg (the
-        argument without quotes), \c module (@ref True for a module path, which can omit the <tt>.qm</tt> extension) and
-        \c path (the absolute path that the argument refers to, which need not exist)
+        argument without quotes), \c module (@ref True for a module path and no value for an include),
+        and \c path (the absolute path that the argument refers to, which need not exist).
+        A module path can omit the <tt>.qm</tt> extension.
     */
     static list<hash<auto>> getPathDirectives(string path, string text) {
         string dir = dirname(path);

@@ -3015,7 +3015,8 @@ fail("Unexpected code executed");
      * @param a Argument 1
      * @param b Argument 2
      *
-     * @returns a != b
+     * @returns @c True if the arguments are unequal
+     * @throw TEST-FAILED-EXCEPTION if the arguments are equal
      */
     bool notEquals(auto a, auto b) {
         if (a == b) {
@@ -3396,6 +3397,7 @@ fail("Unexpected code executed");
     }
 
     #! Returns True if the keys given in the first hash match those in the second hash
+    /** A missing key in the second hash matches an expected value of @c NOTHING. */
     static bool comparePartialHash(hash<auto> expects, auto value) {
         if (value.typeCode() != NT_HASH) {
             return False;

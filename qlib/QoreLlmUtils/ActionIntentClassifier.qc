@@ -152,8 +152,7 @@ public class ActionIntentClassifier {
           and abstract language-agnostic terms
         - That how-to and status-check phrasings map to read-only even
           when they contain destructive verb words mid-sentence
-        @return prompt fragment as a raw string (no leading/trailing
-            newlines — caller controls whitespace)
+        @return prompt fragment with no leading newline and one trailing newline
     */
     public static string getPromptFragment() {
         return IntentOutputPrefix + " " + IntentReadOnly + "|"

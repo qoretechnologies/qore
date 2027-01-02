@@ -492,6 +492,9 @@ module DbDataProvider {
 
     @par Example:
     @code{.py}
+%requires DbDataProvider
+
+AbstractDatasource ds;
 DbDataProvider db(ds);
 AbstractDataProvider view = db.getChildProviderPath("views/v_open_orders");
 AbstractDataProviderRecordIterator i = view.searchRecords({"region": "EU"}, {"orderby": "id", "limit": 10});

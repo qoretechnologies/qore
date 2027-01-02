@@ -113,13 +113,22 @@ module Logger {
 
     Example:
     @code{.py}
-    Logger l("mylogger", LoggerLevel::LevelInfo);
-    LoggerAppenderFile laf("myappender", new LoggerLayoutPattern(), "/var/run/log/mylog.log");
-    l.addAppender(laf);
-    laf.open();
-    # ...
-    l.info("hello %s #%d", "world", 1);
-    l.error("the %s is not perfect", "world");
+%requires Logger
+%requires FsUtil
+
+string dir = make_tmp_dir();
+on_exit remove_tree(dir);
+
+Logger l("mylogger", LoggerLevel::LevelInfo);
+LoggerAppenderFile laf("myappender", new LoggerLayoutPattern("%m\n"), dir + "/mylog.log");
+l.addAppender(laf);
+laf.open();
+l.info("hello %s #%d", "world", 1);
+l.error("the %s is not perfect", "world");
+laf.close();
+printf("%s", File::readTextFile(dir + "/mylog.log"));
+# hello world #1
+# the world is not perfect
     @endcode
 
     @section logger_scenarios_multiple_threads Multiple Threads

@@ -221,10 +221,11 @@ public hashdecl RestSchemaRecordComparisonInfo {
 
     @section restschemaquerysyntax_connectives A Language Need Not Have Every Connective
 
-    @ref and_op is mandatory because a language with no conjunction cannot express a search at all, but
-    @ref or_op and @ref not_op are optional, and a language that does not declare one <b>cannot render it</b>:
-    the whole expression becomes residual and is evaluated client-side.  Klaviyo's \c filter argument supports
-    neither, so declaring them there would either drop half a search or send Klaviyo a query it rejects.
+    @ref and_op is mandatory because a language with no conjunction cannot express a search at all.  @ref or_op
+    defaults to \c "OR" and @ref not_op defaults to \c "NOT", so a language that does not support either connective
+    must explicitly set the respective field to @ref nothing (omitting it keeps the default and renders that
+    connective); with @ref nothing, the whole expression becomes residual and is evaluated client-side.  Klaviyo's
+    \c filter argument supports neither, so it sets both to @ref nothing explicitly.
 
     @section restschemaquerysyntax_hook Rendering the Whole Expression
 
@@ -278,13 +279,17 @@ public hashdecl RestSchemaQuerySyntaxInfo {
     #! The token joining the arguments of a logical AND
     string and_op = "AND";
 
-    #! The token joining the arguments of a logical OR, if the language has one
-    /** @see @ref restschemaquerysyntax_connectives
+    #! The token joining the arguments of a logical OR; defaults to \c "OR"
+    /** Set explicitly to @ref nothing if the language does not support \c OR (omitting it keeps the \c "OR" default).
+
+        @see @ref restschemaquerysyntax_connectives
     */
     *string or_op = "OR";
 
-    #! The token negating a sub-expression, if the language has one
-    /** @see @ref restschemaquerysyntax_connectives
+    #! The token negating a sub-expression; defaults to \c "NOT"
+    /** Set explicitly to @ref nothing if the language does not support \c NOT (omitting it keeps the \c "NOT" default).
+
+        @see @ref restschemaquerysyntax_connectives
     */
     *string not_op = "NOT";
 

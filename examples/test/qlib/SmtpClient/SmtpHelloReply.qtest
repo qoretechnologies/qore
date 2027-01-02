@@ -1,0 +1,43 @@
+#!/usr/bin/env qore
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires SmtpClient
+%requires QUnit
+%exec-class SmtpHelloReplyTest
+
+# Supply a reply code without a text field. The pipeline is never started.
+class CodeOnlyPing inherits SmtpClient::SmtpPingPollOperation {
+    constructor(SmtpClient::SmtpClient client, Socket sock) : SmtpClient::SmtpPingPollOperation(client, sock) {
+    }
+
+    hash<auto> getResult() {
+        return {"extra": {"esmtp": True, "hello_code": 250}};
+    }
+}
+
+class SmtpHelloReplyTest inherits QUnit::Test {
+    constructor() : QUnit::Test("SmtpHelloReply", "1.0") {
+        addTestCase("Before the greeting", \pendingTest());
+        addTestCase("Reply code without text", \codeOnlyTest());
+        set_return_value(main());
+    }
+
+    pendingTest() {
+        SmtpClient::SmtpClient client("unused.invalid", 25);
+        Socket sock();
+        SmtpClient::SmtpPingPollOperation ping(client, sock);
+        hash<auto> reply = ping.getHelloReply();
+        assertEq(-1, reply.HELO.code);
+        assertEq("", reply.HELO.desc);
+    }
+
+    codeOnlyTest() {
+        SmtpClient::SmtpClient client("unused.invalid", 25);
+        Socket sock();
+        CodeOnlyPing ping(client, sock);
+        hash<auto> reply = ping.getHelloReply();
+        assertEq(250, reply.EHLO.code);
+        assertEq("", reply.EHLO.desc);
+    }
+}

@@ -2014,6 +2014,8 @@ list<string> generated = replies.getColumn("generated_text").toList();
       and embed-text processors is replaced for code that a restricting sandbox governs only if the host permitted it
       when the processor was created
       (see @ref util_env_subst_grants "the permission")
+    - the helper methods that take rows, field values or a matrix from input records return empty lists and hashes for
+      no records or no fields
 
     @section dataproviderml_v1_6 DataProviderML v1.6
     - the validation errors of extracted rows keep the positions of the rows also if only some rows have an error

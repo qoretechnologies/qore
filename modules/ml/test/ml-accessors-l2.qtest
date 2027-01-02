@@ -1,0 +1,376 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# test-platform: macos - ml module native Eigen math and estimator accessors as built on macOS
+#
+# ml-accessors-l2.qtest
+#
+# Qore ml module test script for ml_l2_normalize and estimator accessors
+#
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+#
+# Permission is hereby granted, free of charge, to any person obtaining a
+# copy of this software and associated documentation files (the "Software"),
+# to deal in the Software without restriction, including without limitation
+# the rights to use, copy, modify, merge, publish, distribute, sublicense,
+# and/or sell copies of the Software, and to permit persons to whom the
+# Software is furnished to do so, subject to the following conditions:
+#
+# The above copyright notice and this permission notice shall be included in
+# all copies or substantial portions of the Software.
+#
+# THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+# IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+# FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+# AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+# LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING
+# FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
+# DEALINGS IN THE SOFTWARE.
+
+%modern
+
+%prepend-module-path "${SCRIPT_DIR}/../../../qlib"
+
+%requires QUnit
+%requires ml
+
+%exec-class MlAccessorsL2Test
+
+public class MlAccessorsL2Test inherits QUnit::Test {
+    private {
+        const Eps = 1e-6;
+        # 4 rows x 2 features:
+        #   col 0: (1, 3, 5, 7) -> mean = 4.0, pop var = 5.0, pop std = sqrt(5.0)
+        #   col 1: (10, 20, 30, 40) -> mean = 25.0, pop var = 125.0, pop std = sqrt(125.0)
+        const RegX = (
+            (1.0, 10.0),
+            (3.0, 20.0),
+            (5.0, 30.0),
+            (7.0, 40.0),
+        );
+        const RegY = (2.0, 5.0, 8.0, 11.0);
+        const ExpectedMeans = (4.0, 25.0);
+        const ExpectedPopStds = (sqrt(5.0), sqrt(125.0));
+        const ExpectedPopVars = (5.0, 125.0);
+    }
+
+    constructor() : QUnit::Test("MlAccessorsL2Test", "1.0") {
+        addTestCase("ml_l2_normalize", \mlL2NormalizeTests());
+        addTestCase("LinearRegression normalization accessors", \linearRegressionNormTests());
+        addTestCase("Ridge normalization accessors", \ridgeNormTests());
+        addTestCase("Lasso normalization accessors", \lassoNormTests());
+        addTestCase("ElasticNet normalization accessors", \elasticNetNormTests());
+        addTestCase("GradientBoostedTrees::getLearningRate", \gradientBoostedTreesTests());
+        addTestCase("Imputer::getFillValues", \imputerFillValuesTests());
+        addTestCase("LogisticRegression accessors", \logisticRegressionTests());
+        addTestCase("MinMaxScaler range accessors", \minMaxScalerTests());
+        addTestCase("PCA, StandardScaler & VarianceThreshold accessors", \pcaStandardScalerVarianceTests());
+        set_return_value(main());
+    }
+
+    private assertFloatNear(float expected, float actual, float tol = Eps, *string label) {
+        assertTrue(abs(expected - actual) <= tol,
+            sprintf("%s: expected %.10g +/- %.1e, got %.10g", label ?? "float", expected, tol, actual));
+    }
+
+    private assertListNear(list<float> expected, list<auto> actual, float tol = Eps, *string label) {
+        assertEq(expected.size(), actual.size(), sprintf("%s: size", label ?? "list"));
+        for (int i = 0; i < expected.size(); ++i) {
+            assertFloatNear(expected[i], float(actual[i]), tol, sprintf("%s[%d]", label ?? "list", i));
+        }
+    }
+
+    mlL2NormalizeTests() {
+        # Standard 3-4-5 right triangle
+        list<float> u = ml_l2_normalize((3.0, 4.0));
+        assertListNear((0.6, 0.8), u, Eps, "3-4-5");
+        assertFloatNear(1.0, u[0] * u[0] + u[1] * u[1], Eps, "unit norm");
+
+        # Negative values preserve sign
+        list<float> neg = ml_l2_normalize((-3.0, 4.0));
+        assertListNear((-0.6, 0.8), neg, Eps, "neg 3-4-5");
+
+        # 3D exact norm 3.0
+        list<float> u3 = ml_l2_normalize((1.0, 2.0, 2.0));
+        assertListNear((1.0 / 3.0, 2.0 / 3.0, 2.0 / 3.0), u3, Eps, "1-2-2");
+
+        # Single-element vectors
+        assertListNear((1.0,), ml_l2_normalize((5.0,)), Eps, "single pos");
+        assertListNear((-1.0,), ml_l2_normalize((-5.0,)), Eps, "single neg");
+
+        # Zero vector returns zeros (no NaN/Inf)
+        list<float> z = ml_l2_normalize((0.0, 0.0, 0.0));
+        assertListNear((0.0, 0.0, 0.0), z, Eps, "zero vector");
+
+        # Idempotence and positive scale invariance
+        list<float> u_again = ml_l2_normalize(u3);
+        assertListNear(u3, u_again, Eps, "idempotent");
+        list<float> scaled = ml_l2_normalize((7.0, 14.0, 14.0));
+        assertListNear(u3, scaled, Eps, "scale invariant");
+
+        # Empty vector raises ML-VECTOR-ERROR
+        assertThrows("ML-VECTOR-ERROR", \ml_l2_normalize(), ((),));
+    }
+
+    linearRegressionNormTests() {
+        # Default: normalize is False
+        LinearRegression lr_plain();
+        assertFalse(lr_plain.isNormalized());
+        assertThrows("ML-LINEAR-REGRESSION-ERROR", \lr_plain.getFeatureMeans());
+        assertThrows("ML-LINEAR-REGRESSION-ERROR", \lr_plain.getFeatureStds());
+        lr_plain.fitMatrix(RegX, RegY);
+        assertFalse(lr_plain.isNormalized());
+        assertThrows("ML-LINEAR-REGRESSION-ERROR", \lr_plain.getFeatureMeans());
+        assertThrows("ML-LINEAR-REGRESSION-ERROR", \lr_plain.getFeatureStds());
+
+        # Normalized: True before & after fit; throws before fit; returns exact means & stds after fit
+        LinearRegression lr_norm({"normalize": True});
+        assertTrue(lr_norm.isNormalized());
+        assertThrows("ML-LINEAR-REGRESSION-ERROR", \lr_norm.getFeatureMeans());
+        assertThrows("ML-LINEAR-REGRESSION-ERROR", \lr_norm.getFeatureStds());
+        lr_norm.fitMatrix(RegX, RegY);
+        assertTrue(lr_norm.isNormalized());
+        assertListNear(ExpectedMeans, lr_norm.getFeatureMeans(), Eps, "LinearRegression means");
+        assertListNear(ExpectedPopStds, lr_norm.getFeatureStds(), Eps, "LinearRegression stds");
+    }
+
+    ridgeNormTests() {
+        Ridge r_plain({"alpha": 1.0});
+        assertFalse(r_plain.isNormalized());
+        assertThrows("ML-RIDGE-ERROR", \r_plain.getFeatureMeans());
+        assertThrows("ML-RIDGE-ERROR", \r_plain.getFeatureStds());
+        r_plain.fitMatrix(RegX, RegY);
+        assertFalse(r_plain.isNormalized());
+        assertThrows("ML-RIDGE-ERROR", \r_plain.getFeatureMeans());
+        assertThrows("ML-RIDGE-ERROR", \r_plain.getFeatureStds());
+
+        Ridge r_norm({"alpha": 1.0, "normalize": True});
+        assertTrue(r_norm.isNormalized());
+        assertThrows("ML-RIDGE-ERROR", \r_norm.getFeatureMeans());
+        assertThrows("ML-RIDGE-ERROR", \r_norm.getFeatureStds());
+        r_norm.fitMatrix(RegX, RegY);
+        assertTrue(r_norm.isNormalized());
+        assertListNear(ExpectedMeans, r_norm.getFeatureMeans(), Eps, "Ridge means");
+        assertListNear(ExpectedPopStds, r_norm.getFeatureStds(), Eps, "Ridge stds");
+    }
+
+    lassoNormTests() {
+        Lasso l_plain({"alpha": 0.1});
+        assertFalse(l_plain.isNormalized());
+        assertThrows("ML-LASSO-ERROR", \l_plain.getFeatureMeans());
+        assertThrows("ML-LASSO-ERROR", \l_plain.getFeatureStds());
+        l_plain.fitMatrix(RegX, RegY);
+        assertFalse(l_plain.isNormalized());
+        assertThrows("ML-LASSO-ERROR", \l_plain.getFeatureMeans());
+        assertThrows("ML-LASSO-ERROR", \l_plain.getFeatureStds());
+
+        Lasso l_norm({"alpha": 0.1, "normalize": True});
+        assertTrue(l_norm.isNormalized());
+        assertThrows("ML-LASSO-ERROR", \l_norm.getFeatureMeans());
+        assertThrows("ML-LASSO-ERROR", \l_norm.getFeatureStds());
+        l_norm.fitMatrix(RegX, RegY);
+        assertTrue(l_norm.isNormalized());
+        assertListNear(ExpectedMeans, l_norm.getFeatureMeans(), Eps, "Lasso means");
+        assertListNear(ExpectedPopStds, l_norm.getFeatureStds(), Eps, "Lasso stds");
+    }
+
+    elasticNetNormTests() {
+        ElasticNet en_plain({"alpha": 0.1, "l1_ratio": 0.5});
+        assertFalse(en_plain.isNormalized());
+        assertThrows("ML-ELASTICNET-ERROR", \en_plain.getFeatureMeans());
+        assertThrows("ML-ELASTICNET-ERROR", \en_plain.getFeatureStds());
+        en_plain.fitMatrix(RegX, RegY);
+        assertFalse(en_plain.isNormalized());
+        assertThrows("ML-ELASTICNET-ERROR", \en_plain.getFeatureMeans());
+        assertThrows("ML-ELASTICNET-ERROR", \en_plain.getFeatureStds());
+
+        ElasticNet en_norm({"alpha": 0.1, "l1_ratio": 0.5, "normalize": True});
+        assertTrue(en_norm.isNormalized());
+        assertThrows("ML-ELASTICNET-ERROR", \en_norm.getFeatureMeans());
+        assertThrows("ML-ELASTICNET-ERROR", \en_norm.getFeatureStds());
+        en_norm.fitMatrix(RegX, RegY);
+        assertTrue(en_norm.isNormalized());
+        assertListNear(ExpectedMeans, en_norm.getFeatureMeans(), Eps, "ElasticNet means");
+        assertListNear(ExpectedPopStds, en_norm.getFeatureStds(), Eps, "ElasticNet stds");
+    }
+
+    gradientBoostedTreesTests() {
+        # Default learning_rate is 0.1
+        GradientBoostedTrees gbt_default({"task": "regression", "n_estimators": 5, "seed": 42});
+        assertFloatNear(0.1, gbt_default.getLearningRate(), Eps, "default lr");
+
+        # Custom learning_rate preserved before and after fit
+        GradientBoostedTrees gbt_custom({
+            "task": "regression",
+            "n_estimators": 5,
+            "learning_rate": 0.25,
+            "max_depth": 2,
+            "seed": 42,
+        });
+        assertFloatNear(0.25, gbt_custom.getLearningRate(), Eps, "custom lr before fit");
+        gbt_custom.fitMatrix(RegX, RegY);
+        assertFloatNear(0.25, gbt_custom.getLearningRate(), Eps, "custom lr after fit");
+
+        # Small learning_rate
+        GradientBoostedTrees gbt_small({"task": "classification", "learning_rate": 0.01, "seed": 1});
+        assertFloatNear(0.01, gbt_small.getLearningRate(), Eps, "small lr");
+    }
+
+    imputerFillValuesTests() {
+        # Unfitted throws ML-IMPUTER-ERROR
+        Imputer imp_unfitted();
+        assertThrows("ML-IMPUTER-ERROR", \imp_unfitted.getFillValues());
+
+        # Mean strategy (default): col 0 mean of (1, 3, 5) = 3.0; col 1 mean of (10, 30) = 20.0
+        Imputer imp_mean({"strategy": "mean"});
+        imp_mean.fitMatrix((
+            (1.0, 10.0),
+            (3.0, NOTHING),
+            (5.0, 30.0),
+        ));
+        assertListNear((3.0, 20.0), imp_mean.getFillValues(), Eps, "mean fill values");
+
+        # Median strategy: col 0 median of (1, 2, 100) = 2.0; col 1 median of (10, 20, 40) = 20.0
+        Imputer imp_med({"strategy": "median"});
+        imp_med.fitMatrix((
+            (1.0, 10.0),
+            (2.0, 20.0),
+            (100.0, NOTHING),
+            (NOTHING, 40.0),
+        ));
+        assertListNear((2.0, 20.0), imp_med.getFillValues(), Eps, "median fill values");
+
+        # Most frequent strategy: col 0 mode = 7.0; col 1 mode = 5.0
+        Imputer imp_freq({"strategy": "most_frequent"});
+        imp_freq.fitMatrix((
+            (7.0, 2.0),
+            (7.0, 5.0),
+            (3.0, 5.0),
+            (NOTHING, NOTHING),
+        ));
+        assertListNear((7.0, 5.0), imp_freq.getFillValues(), Eps, "most_frequent fill values");
+
+        # Constant strategy
+        Imputer imp_const({"strategy": "constant", "constant_value": -9.5});
+        imp_const.fitMatrix((
+            (1.0, NOTHING),
+            (NOTHING, 2.0),
+        ));
+        assertListNear((-9.5, -9.5), imp_const.getFillValues(), Eps, "constant fill values");
+    }
+
+    logisticRegressionTests() {
+        # Unfitted errors
+        LogisticRegression clf_unfitted();
+        assertFalse(clf_unfitted.isBinary());
+        assertThrows("ML-LOGISTIC-REGRESSION-ERROR", \clf_unfitted.getWeights());
+        assertThrows("ML-LOGISTIC-REGRESSION-ERROR", \clf_unfitted.getIntercepts());
+
+        # Binary classification: 1 weight row x 2 features, 1 intercept
+        list<list<float>> bin_x = (
+            (-3.0, -2.0),
+            (-2.0, -1.0),
+            (-1.0, -2.0),
+            (1.0, 2.0),
+            (2.0, 1.0),
+            (3.0, 2.0),
+        );
+        list<float> bin_y = (0.0, 0.0, 0.0, 1.0, 1.0, 1.0);
+        LogisticRegression clf_bin({"learning_rate": 0.1, "max_iterations": 500, "penalty": "none"});
+        clf_bin.fitMatrix(bin_x, bin_y);
+        assertTrue(clf_bin.isBinary());
+        list<list<float>> bw = clf_bin.getWeights();
+        list<float> bi = clf_bin.getIntercepts();
+        assertEq(1, bw.size());
+        assertEq(2, bw[0].size());
+        assertEq(1, bi.size());
+        assertTrue(bw[0][0] > 0.0 && bw[0][1] > 0.0, "binary weights positive along separating direction");
+
+        # fit_intercept: False -> intercept is 0.0
+        LogisticRegression clf_noint({"learning_rate": 0.1, "max_iterations": 200, "fit_intercept": False});
+        clf_noint.fitMatrix(bin_x, bin_y);
+        assertTrue(clf_noint.isBinary());
+        assertListNear((0.0,), clf_noint.getIntercepts(), Eps, "fit_intercept=False intercept");
+
+        # Multiclass classification (3 classes): isBinary() is False, 3 weight rows x 2 features, 3 intercepts
+        list<list<float>> multi_x = (
+            (-3.0, -3.0),
+            (-2.5, -2.0),
+            (0.0, 3.0),
+            (0.5, 2.5),
+            (3.0, -2.0),
+            (2.5, -3.0),
+        );
+        list<float> multi_y = (0.0, 0.0, 1.0, 1.0, 2.0, 2.0);
+        LogisticRegression clf_multi({"learning_rate": 0.1, "max_iterations": 500});
+        clf_multi.fitMatrix(multi_x, multi_y);
+        assertFalse(clf_multi.isBinary());
+        list<list<float>> mw = clf_multi.getWeights();
+        list<float> mi = clf_multi.getIntercepts();
+        assertEq(3, mw.size());
+        assertEq(2, mw[0].size());
+        assertEq(2, mw[1].size());
+        assertEq(2, mw[2].size());
+        assertEq(3, mi.size());
+    }
+
+    minMaxScalerTests() {
+        # Default range [0.0, 1.0]
+        MinMaxScaler s_def();
+        assertFloatNear(0.0, s_def.getFeatureMin(), Eps, "default feature_min");
+        assertFloatNear(1.0, s_def.getFeatureMax(), Eps, "default feature_max");
+
+        # Custom range [-1.0, 1.0] before & after fit
+        MinMaxScaler s_neg({"feature_min": -1.0, "feature_max": 1.0});
+        assertFloatNear(-1.0, s_neg.getFeatureMin(), Eps, "custom feature_min before fit");
+        assertFloatNear(1.0, s_neg.getFeatureMax(), Eps, "custom feature_max before fit");
+        list<list<float>> transformed = s_neg.fitTransformMatrix(RegX);
+        assertFloatNear(-1.0, s_neg.getFeatureMin(), Eps, "custom feature_min after fit");
+        assertFloatNear(1.0, s_neg.getFeatureMax(), Eps, "custom feature_max after fit");
+        assertFloatNear(-1.0, transformed[0][0], Eps, "min maps to feature_min");
+        assertFloatNear(1.0, transformed[3][0], Eps, "max maps to feature_max");
+
+        # Invalid range throws ML-MIN-MAX-SCALER-ERROR
+        assertThrows("ML-MIN-MAX-SCALER-ERROR", sub () { new MinMaxScaler({"feature_min": 5.0, "feature_max": 5.0}); });
+        assertThrows("ML-MIN-MAX-SCALER-ERROR", sub () { new MinMaxScaler({"feature_min": 2.0, "feature_max": 1.0}); });
+    }
+
+    pcaStandardScalerVarianceTests() {
+        # PCA::getStddev(): sample stddev (ddof=1) when scale=True, unit (1.0) when scale=False
+        PCA pca_unfitted();
+        assertThrows("ML-PCA-ERROR", \pca_unfitted.getStddev());
+
+        PCA pca_scaled({"n_components": 2, "center": True, "scale": True});
+        pca_scaled.fitMatrix(RegX);
+        assertListNear((sqrt(20.0 / 3.0), sqrt(500.0 / 3.0)), pca_scaled.getStddev(), Eps, "PCA scale=True stddev");
+
+        PCA pca_unscaled({"n_components": 2, "center": True, "scale": False});
+        pca_unscaled.fitMatrix(RegX);
+        assertListNear((1.0, 1.0), pca_unscaled.getStddev(), Eps, "PCA scale=False stddev");
+
+        # StandardScaler::getStd(): population stddev (ddof=0), constant feature clamped to 1.0
+        StandardScaler ss_unfitted();
+        assertThrows("ML-STANDARD-SCALER-ERROR", \ss_unfitted.getStd());
+
+        StandardScaler ss({"with_mean": True, "with_std": True});
+        ss.fitMatrix(RegX);
+        assertListNear(ExpectedPopStds, ss.getStd(), Eps, "StandardScaler getStd");
+
+        StandardScaler ss_const({"with_mean": True, "with_std": True});
+        ss_const.fitMatrix(((1.0, 5.0), (3.0, 5.0), (5.0, 5.0), (7.0, 5.0)));
+        assertListNear((sqrt(5.0), 1.0), ss_const.getStd(), Eps, "StandardScaler constant col std");
+
+        # VarianceThreshold::getVariances()
+        VarianceThreshold vt_unfitted();
+        assertThrows("ML-VARIANCE-THRESHOLD-ERROR", \vt_unfitted.getVariances());
+
+        list<list<float>> vt_x = (
+            (1.0, 5.0, 10.0),
+            (3.0, 5.0, 20.0),
+            (5.0, 5.0, 30.0),
+            (7.0, 5.0, 40.0),
+        );
+        VarianceThreshold vt({"threshold": 1.0});
+        vt.fitMatrix(vt_x);
+        assertListNear((5.0, 0.0, 125.0), vt.getVariances(), Eps, "VarianceThreshold getVariances");
+    }
+}

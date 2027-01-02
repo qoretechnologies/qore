@@ -41,6 +41,12 @@
     method in the thread that currently owns the stream, and the
     @ref Qore::StreamBase::reassignThread() "StreamBase::reassignThread()" method in the new thread.
 
+    Check whether a stream belongs to the calling thread.
+    @code{.py}
+BinaryInputStream input("abc");
+printf("%y\n", input.getThreadId() == gettid());  # True
+    @endcode
+
     @since %Qore 0.9
  */
 qclass StreamBase [arg=StreamBase* sb; ns=Qore; flags=noQoreValues];
@@ -57,6 +63,14 @@ StreamBase::constructor() {
 /** This method must be called from the new thread after calling the
     @ref Qore::StreamBase::unassignThread() "StreamBase::unassignThread()" method in the thread that currently owns the stream
 
+    Reclaim a released stream in the same thread and resume reading.
+    @code{.py}
+BinaryInputStream input("abc");
+input.unassignThread();
+input.reassignThread();
+printf("%d\n", input.read(2).size());  # 2
+    @endcode
+
     @throw STREAM-THREAD-ERROR thrown if called when the stream is assigned to another thread
 
     @see @ref Qore::StreamBase::unassignThread() "StreamBase::unassignThread()"
@@ -68,6 +82,13 @@ nothing StreamBase::reassignThread() {
 //! Unassigns current thread as thread used for stream manipulation
 /** This method must be called in the current thread that owns the stream before calling the
     @ref Qore::StreamBase::reassignThread() "StreamBase::reassignThread()" method in the new thread
+
+    Release the stream from its current thread before handing it off.
+    @code{.py}
+BinaryInputStream input("abc");
+input.unassignThread();
+printf("%d\n", input.getThreadId());  # -1
+    @endcode
 
     @throw STREAM-THREAD-ERROR thrown if called when the stream is assigned to another thread
 

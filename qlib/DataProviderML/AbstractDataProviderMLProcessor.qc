@@ -326,7 +326,9 @@ public class AbstractDataProviderMLProcessor inherits DataProvider::AbstractData
     }
 
     #! Converts hash-of-lists bulk output to the requested shape unless the output is already shaped
-    /** @param data optional hash-of-lists processor output
+    /** For bulk output, RowRecords keeps the hash of column lists, just like HashOfLists.
+
+        @param data optional hash-of-lists processor output
         @param shape requested output shape
         @param already_shaped if @ref True, \a data is already in its final shape and is returned unchanged
 
@@ -347,7 +349,9 @@ public class AbstractDataProviderMLProcessor inherits DataProvider::AbstractData
     }
 
     #! Converts a list of event records to the requested bulk output shape
-    /** @param records optional row-record event list
+    /** RowRecords groups the events into a hash of column lists, just like HashOfLists.
+
+        @param records optional row-record event list
         @param shape requested output shape
 
         @return the converted bulk output, or @ref NOTHING if \a records is empty
@@ -375,6 +379,9 @@ public class AbstractDataProviderMLProcessor inherits DataProvider::AbstractData
     */
     static list<hash<auto>> materializeShapeRows(auto records, DataProvider::DataProviderShape shape,
             int offset, int count) {
+        if (count == 0) {
+            return ();
+        }
         list<int> selected_indices;
         for (int row = offset; row < offset + count; ++row) {
             push selected_indices, row;
@@ -514,7 +521,7 @@ AbstractDataProviderMLProcessor::checkDerivedFieldNames("fields", ("order.price"
     */
     static hash<auto> getShapeFieldValueLists(auto records, DataProvider::DataProviderShape shape,
             list<string> fields, int count) {
-        hash<auto> field_values;
+        hash<auto> field_values = {};
         foreach string field in (fields) {
             *auto column = DataProvider::AbstractDataProcessor::getShapeColumn(records, shape, field);
             field_values{field} = exists column
@@ -553,7 +560,7 @@ AbstractDataProviderMLProcessor::checkDerivedFieldNames("fields", ("order.price"
     */
     static list<string> getShapeFieldStringValues(auto records, DataProvider::DataProviderShape shape,
             string field, int count) {
-        list<string> result;
+        list<string> result = ();
         foreach auto value in (AbstractDataProviderMLProcessor::getShapeFieldValues(
                 records, shape, field, count)) {
             push result, value.toString();
@@ -597,9 +604,9 @@ AbstractDataProviderMLProcessor::checkDerivedFieldNames("fields", ("order.price"
     */
     static list<list<float>> fieldValueListsToMatrix(hash<auto> field_values, list<string> fields,
             int offset, int count) {
-        list<list<float>> matrix;
+        list<list<float>> matrix = ();
         for (int row = offset; row < offset + count; ++row) {
-            list<float> matrix_row;
+            list<float> matrix_row = ();
             foreach string field in (fields) {
                 push matrix_row, field_values{field}[row].toFloat();
             }
@@ -616,7 +623,7 @@ AbstractDataProviderMLProcessor::checkDerivedFieldNames("fields", ("order.price"
         @since DataProviderML 1.0
     */
     static hash<auto> recordValuesFromFieldValueLists(hash<auto> field_values, list<string> fields, int row) {
-        hash<auto> record_values;
+        hash<auto> record_values = {};
         foreach string field in (fields) {
             record_values{AbstractDataProviderMLProcessor::getDerivedFieldName(field)} = field_values{field}[row];
         }

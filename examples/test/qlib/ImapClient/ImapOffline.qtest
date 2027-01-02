@@ -1,0 +1,52 @@
+#!/usr/bin/env qore
+# Copyright 2026 Qore Technologies, s.r.o.
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires ImapClient
+%requires QUnit
+%exec-class ImapOffline
+
+class ImapOffline inherits QUnit::Test {
+    constructor() : QUnit::Test("ImapOffline", "1.0") {
+        addTestCase("numbered mailbox changes", \testNumberedChanges());
+        addTestCase("nested FETCH attributes", \testFetch());
+        addTestCase("unnumbered flags update", \testFlags());
+        addTestCase("a pending request has no server bytes", \testPendingResponses());
+        set_return_value(main());
+    }
+
+    testNumberedChanges() {
+        # RFC 3501 sections 7.3 and 7.4. A mailbox can have no messages.
+        auto empty = ImapClient::ImapClient::parseIdleLine("* 0 exists");
+        assertEq("EXISTS", empty.type);
+        assertEq(0, empty.number);
+        assertEq("* 0 exists", empty.line);
+        auto removed = ImapClient::ImapClient::parseIdleLine("* 7 EXPUNGE");
+        assertEq("EXPUNGE", removed.type);
+        assertEq(7, removed.number);
+    }
+
+    testFetch() {
+        auto event = ImapClient::ImapClient::parseIdleLine("* 3 FETCH (UID 42 FLAGS (\\Seen))");
+        assertEq("FETCH", event.type);
+        assertEq(3, event.number);
+        assertEq(("*", 3, "FETCH", ("UID", 42, "FLAGS", ("\\Seen",))), event.values);
+    }
+
+    testFlags() {
+        auto event = ImapClient::ImapClient::parseIdleLine("* FLAGS (\\Seen \\Answered)");
+        assertEq("FLAGS", event.type);
+        assertNothing(event.number);
+        assertEq(("\\Seen", "\\Answered"), event.values[2]);
+    }
+
+    testPendingResponses() {
+        Socket sock();
+        ImapClient::ImapCommandPollOperation command(sock, "A1", "NOOP");
+        ImapClient::ImapIdleDonePollOperation done(sock, "A2");
+        ImapClient::ImapAppendPollOperation append(sock, "A3", "INBOX", binary("body"));
+        assertEq(binary(), command.getRawResponse());
+        assertEq(binary(), done.getRawResponse());
+        assertEq(binary(), append.getRawResponse());
+    }
+}

@@ -122,6 +122,9 @@ module MysqlSqlUtil {
     supports the generic \c "partition" @ref select_option_hash "select option" for primary and joined table
     references. The canonical name is validated against partition metadata before SQL is generated:
     @code{.py}
+%requires SqlUtil
+
+AbstractTable table;
 *list<auto> rows = table.selectRows({"partition": "p1"});
     @endcode
 

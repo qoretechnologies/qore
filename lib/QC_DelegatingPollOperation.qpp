@@ -590,6 +590,15 @@ static void init_delegating_poll_operation(QoreObject* self, const QoreObject* o
     Use this for C++ operations we don't control (SSL upgrade, send/recv, connect)
     that need completion handling.
 
+    Attach a completion callback without changing the wrapped operation.
+    @code{.py}
+DelegatingPollOperation sub reportCompletion(AbstractPollOperation op) {
+    return new DelegatingPollOperation(op, sub (hash<auto> result) {
+        printf("Completion: %y\n", result);
+    }, NOTHING);
+}
+    @endcode
+
     @since %Qore 3.0
 */
 qclass DelegatingPollOperation [
@@ -604,6 +613,13 @@ qclass DelegatingPollOperation [
     @param on_complete optional code reference called when the operation completes;
         signature: \c code<nothing(hash<SocketPollResultInfo>)>
     @param done_counter optional Counter to decrement when the operation completes
+
+    Pass a counter that already counts this operation. Completion decrements it.
+    @code{.py}
+DelegatingPollOperation sub track(AbstractPollOperation op, Counter pending) {
+    return new DelegatingPollOperation(op, NOTHING, pending);
+}
+    @endcode
 */
 DelegatingPollOperation::constructor(AbstractPollOperation<?> operation, *code on_complete, *Counter done_counter)
         [flags=NAMED_ARGS] {
@@ -650,6 +666,13 @@ string DelegatingPollOperation::getGoal() {
 
 //! Returns the current state
 /** @return the current state string from the inner operation
+
+    Log the current state alongside the goal.
+    @code{.py}
+sub showProgress(DelegatingPollOperation op) {
+    printf("%s: %s\n", op.getGoal(), op.getState());
+}
+    @endcode
 */
 string DelegatingPollOperation::getState() {
     return poll->getState();
@@ -664,6 +687,17 @@ bool DelegatingPollOperation::goalReached() {
 
 //! Continues the poll operation
 /** @return socket poll info for the next poll cycle, or @ref nothing if polling is complete
+
+    Show which events the loop should wait for next.
+    @code{.py}
+*hash<SocketPollInfo> sub nextRequest(DelegatingPollOperation op) {
+    *hash<SocketPollInfo> request = op.continuePoll();
+    if (exists request) {
+        printf("Next event mask: %d\n", request.events);
+    }
+    return request;
+}
+    @endcode
 */
 *hash<SocketPollInfo> DelegatingPollOperation::continuePoll() {
     return qore_socket_poll_op_continue_from_code(poll, xsink);
@@ -671,6 +705,15 @@ bool DelegatingPollOperation::goalReached() {
 
 //! Aborts the operation
 /** Aborts the inner poll operation.
+
+    Cancel a pending operation when the caller no longer needs its result.
+    @code{.py}
+sub cancelPending(DelegatingPollOperation op) {
+    if (!op.goalReached()) {
+        op.abort();
+    }
+}
+    @endcode
 */
 nothing DelegatingPollOperation::abort() {
     poll->abort(xsink);
@@ -678,6 +721,15 @@ nothing DelegatingPollOperation::abort() {
 
 //! Returns any output from the inner operation
 /** @return any output data from the inner operation
+
+    Read the inner result once the operation reaches its goal.
+    @code{.py}
+sub reportResult(DelegatingPollOperation op) {
+    if (op.goalReached()) {
+        printf("Result: %y\n", op.getOutput());
+    }
+}
+    @endcode
 */
 auto DelegatingPollOperation::getOutput() [flags=RET_VALUE_ONLY] {
     // the Socket of a native accept operation, directly inside this one or inside a chain of native delegating

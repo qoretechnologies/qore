@@ -1,0 +1,31 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+
+# Copyright 2026 Qore Technologies, s.r.o.
+
+%modern
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+%requires DataProvider
+%requires HttpClientDataProvider
+%requires RestClientDataProvider
+
+%exec-class ResponseUriDescriptionTest
+
+public class ResponseUriDescriptionTest inherits QUnit::Test {
+    constructor() : Test("ResponseUriDescriptionTest", "1.0") {
+        addTestCase("response-uri description uses HTTP/1.1", \responseUriDescriptionTests());
+        set_return_value(main());
+    }
+
+    responseUriDescriptionTests() {
+        string http_desc = (new HttpClientCallResponseDataType()).getFields(){"response-uri"}.getDescription();
+        assertTrue(http_desc.find("HTTP/1.1 200 OK") >= 0);
+        assertTrue(http_desc.find("HTTP/1.l") < 0);
+
+        string rest_desc = (new RestClientCallResponseDataType()).getFields(){"response-uri"}.getDescription();
+        assertTrue(rest_desc.find("HTTP/1.1 200 OK") >= 0);
+        assertTrue(rest_desc.find("HTTP/1.l") < 0);
+    }
+}

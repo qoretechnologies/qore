@@ -128,6 +128,11 @@ LazySharedMap::copy() {
     @throw SHARED-INIT-CYCLE the wait for another thread's build would close a cycle of waits of builders, also
     through the waits for the loads of modules (see @ref Qore::Thread::LazySharedValue "LazySharedValue")
     @throw SHARED-INIT-TIMEOUT the timeout ran out while another thread built the value
+
+    @code{.py}
+    LazySharedMap lengths(int sub(string name) { return name.size(); });
+    int letters = lengths.get("pear");  # builds and stores 4
+    @endcode
 */
 auto LazySharedMap::get(string key, timeout timeout_ms = 0) [flags=NAMED_ARGS] {
     ValueHolder rv(m->get(key, timeout_ms, xsink), xsink);
@@ -143,6 +148,13 @@ auto LazySharedMap::get(string key, timeout timeout_ms = 0) [flags=NAMED_ARGS] {
 /** @param key the key
 
     @return @ref True if the value of the key has been built
+
+    @code{.py}
+    LazySharedMap lengths(int sub(string name) { return name.size(); });
+    bool before = lengths.isBuilt("pear");  # False
+    int letters = lengths.get("pear");
+    bool after = lengths.isBuilt("pear");   # True
+    @endcode
 */
 bool LazySharedMap::isBuilt(string key) [flags=RET_VALUE_ONLY] {
     return m->isBuilt(key, xsink);
@@ -153,6 +165,11 @@ bool LazySharedMap::isBuilt(string key) [flags=RET_VALUE_ONLY] {
     @ref False if it is private
 
     @since %Qore 3.0
+
+    @code{.py}
+    LazySharedMap lengths(int sub(string name) { return name.size(); });
+    string scope = lengths.isProcessShared() ? "process" : "private";
+    @endcode
 */
 bool LazySharedMap::isProcessShared() [flags=RET_VALUE_ONLY] {
     return m->isProcessShared();
@@ -160,6 +177,13 @@ bool LazySharedMap::isProcessShared() [flags=RET_VALUE_ONLY] {
 
 //! Returns the number of entries: the values built and being built
 /** @return the number of entries
+
+    @code{.py}
+    LazySharedMap lengths(int sub(string name) { return name.size(); });
+    int first = lengths.get("pear");
+    int second = lengths.get("pear");
+    int entries = lengths.size();  # 1, both lookups use the same entry
+    @endcode
 */
 int LazySharedMap::size() [flags=RET_VALUE_ONLY] {
     return m->size();

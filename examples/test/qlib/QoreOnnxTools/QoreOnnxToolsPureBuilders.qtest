@@ -1,0 +1,420 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+%modern
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+%requires ml
+%requires QoreOnnxTools
+
+%exec-class QoreOnnxToolsPureBuildersTest
+
+public class QoreOnnxToolsPureBuildersTest inherits QUnit::Test {
+    constructor() : Test("QoreOnnxToolsPureBuildersTest", "1.0") {
+        addTestCase("OnnxDiagnostics::summarizeInspection", \testSummarizeInspection());
+        addTestCase("OnnxDiagnostics::summarizeValidation", \testSummarizeValidation());
+        addTestCase("OnnxDiagnostics::summarizePackage", \testSummarizePackage());
+        addTestCase("OnnxModelTools::buildDefaultInputs", \testBuildDefaultInputs());
+        addTestCase("OnnxProcessingSpecs preprocess builders", \testPreprocessSpecs());
+        addTestCase("OnnxProcessingSpecs postprocess and contract builders", \testPostprocessAndContracts());
+        addTestCase("OnnxProcessingSpecs::buildExecutionPlan", \testBuildExecutionPlan());
+
+        set_return_value(main());
+    }
+
+    testSummarizeInspection() {
+        # Dynamic axes (negative and symbolic string), unnamed tensor, and provider diagnostics
+        hash<auto> inspection = {
+            "path": "/models/my model.onnx",
+            "inputs": (
+                {"name": "input_ids", "type": "int64", "shape": (-1, 128)},
+                {"name": "", "type": "float", "shape": (1, 4)},
+            ),
+            "outputs": (
+                {"name": "logits", "type": "float", "shape": ("batch", 2)},
+            ),
+            "provider_report": {
+                "active_provider": "CPUExecutionProvider",
+                "available_providers": ("CPUExecutionProvider",),
+                "requested_providers": ("CUDAExecutionProvider",),
+                "cpu_fallback_used": True,
+                "auto_provider_selected": False,
+            },
+            "provider_diagnostics": (
+                {
+                    "name": "CUDAExecutionProvider",
+                    "required": True,
+                    "requested": True,
+                    "appended": False,
+                    "cpu_fallback": True,
+                    "error": "libcuda.so missing",
+                },
+                {
+                    "name": "CoreMLExecutionProvider",
+                    "required": False,
+                    "requested": True,
+                    "appended": False,
+                },
+            ),
+        };
+        hash<auto> diag = QoreOnnxTools::OnnxDiagnostics::summarizeInspection(inspection);
+        assertEq("onnx-inspection", diag.kind);
+        assertEq("/models/my model.onnx", diag.path);
+        assertEq(("input_ids",), diag.input_names);
+        assertEq(("logits",), diag.output_names);
+        assertEq(("input_ids",), diag.dynamic_inputs);
+        assertEq(("logits",), diag.dynamic_outputs);
+        assertTrue(diag.actionable);
+        assertEq("CPUExecutionProvider", diag.provider.active_provider);
+        assertTrue(diag.provider.cpu_fallback_used);
+        assertFalse(diag.provider.auto_provider_selected);
+        # Verify meaningful content tied to supplied inputs (without assuming counts or command order)
+        assertTrue(exists (select diag.recommended_actions, $1.find("input_ids") >= 0)[0]);
+        assertTrue(exists (select diag.recommended_actions, $1.find("logits") >= 0)[0]);
+        assertTrue(exists (select diag.recommended_actions, $1.find("CUDAExecutionProvider") >= 0 && $1.find("libcuda.so missing") >= 0)[0]);
+        assertTrue(exists (select diag.recommended_actions, $1.find("CoreMLExecutionProvider") >= 0)[0]);
+        assertTrue(diag.examples.size() > 0);
+        # Path with space is quoted in CLI examples (order-independent)
+        assertTrue(exists (select diag.examples, $1.find('"/models/my model.onnx"') >= 0)[0]);
+
+        # Static clean inspection with fallback provider summary and empty path
+        hash<auto> clean = {
+            "inputs": ({"name": "X", "type": "float", "shape": (1, 3)},),
+            "outputs": ({"name": "Y", "type": "float", "shape": (1, 1)},),
+            "info": {"active_provider": "CPUExecutionProvider"},
+            "providers": ("CPUExecutionProvider",),
+            "requested_providers": (),
+        };
+        hash<auto> clean_diag = QoreOnnxTools::OnnxDiagnostics::summarizeInspection(clean);
+        assertFalse(clean_diag.actionable);
+        assertEq((), clean_diag.dynamic_inputs);
+        assertEq((), clean_diag.dynamic_outputs);
+        assertEq((), clean_diag.recommended_actions);
+        assertEq("CPUExecutionProvider", clean_diag.provider.active_provider);
+        assertTrue(clean_diag.examples.size() > 0);
+        assertTrue(exists (select clean_diag.examples, $1.find("model.onnx") >= 0)[0]);
+    }
+
+    testSummarizeValidation() {
+        hash<auto> validation = {
+            "path": "/models/fraud.onnx",
+            "valid": False,
+            "issues": (
+                {"level": "error", "code": "bad-shape", "hint": "Fix input shape.", "example": "qore-onnx inspect /models/fraud.onnx"},
+                {"level": "error", "code": "dup-hint", "hint": "Fix input shape."},
+                {"level": "warning", "code": "dyn-axis", "hint": "Provide sample inputs."},
+                {"level": "info", "code": "note"},
+                {"level": "unknown-level", "code": "ignored"},
+            ),
+            "provider_report": {
+                "active_provider": "CPUExecutionProvider",
+                "available_providers": ("CPUExecutionProvider",),
+            },
+        };
+        hash<auto> diag = QoreOnnxTools::OnnxDiagnostics::summarizeValidation(validation);
+        assertEq("onnx-validation", diag.kind);
+        assertEq("/models/fraud.onnx", diag.path);
+        assertFalse(diag.valid);
+        assertEq({"error": 2, "warning": 1, "info": 1}, diag.issue_counts);
+        assertEq(("Fix input shape.", "Provide sample inputs."), diag.recommended_actions);
+        assertEq(("qore-onnx inspect /models/fraud.onnx",), diag.examples);
+        assertTrue(diag.actionable);
+        assertEq("CPUExecutionProvider", diag.provider.active_provider);
+
+        # Valid result with no issue examples falls back to model CLI examples
+        hash<auto> ok = {
+            "path": "/models/clean.onnx",
+            "valid": True,
+            "issues": (),
+        };
+        hash<auto> ok_diag = QoreOnnxTools::OnnxDiagnostics::summarizeValidation(ok);
+        assertTrue(ok_diag.valid);
+        assertFalse(ok_diag.actionable);
+        assertEq({"error": 0, "warning": 0, "info": 0}, ok_diag.issue_counts);
+        assertTrue(ok_diag.examples.size() > 0);
+        assertTrue(exists (select ok_diag.examples, $1.find("/models/clean.onnx") >= 0)[0]);
+        assertFalse(ok_diag.hasKey("provider"));
+    }
+
+    testSummarizePackage() {
+        # Complete executable ONNX package with no missing metadata -> actionable == False
+        hash<auto> complete = {
+            "source_path": "/src/model.onnx",
+            "output_dir": "/srv/models/churn",
+            "runtime": "onnxruntime",
+            "task": "regression",
+            "entry_artifact": "model.onnx",
+            "executable": True,
+            "safety": "safe-onnx",
+            "inputs": ({"name": "X", "type": "float", "shape": (1, 4)},),
+            "outputs": ({"name": "Y", "type": "float", "shape": (1, 1)},),
+            "preprocess": {"kind": "onnx-preprocess"},
+            "postprocess": {"kind": "onnx-postprocess"},
+            "benchmarks": {"average_ms": 1.2},
+            "golden_vectors": ({"inputs": {"X": ((1.0, 2.0, 3.0, 4.0),)}},),
+            "providers": {"active_provider": "CPUExecutionProvider"},
+            "validation": {"path": "/srv/models/churn/model.onnx", "valid": True, "issues": ()},
+        };
+        hash<auto> cdiag = QoreOnnxTools::OnnxDiagnostics::summarizePackage(complete);
+        assertEq("onnx-package", cdiag.kind);
+        assertTrue(cdiag.executable);
+        assertFalse(cdiag.actionable);
+        assertEq("onnx-preprocess", cdiag.preprocess_kind);
+        assertEq("onnx-postprocess", cdiag.postprocess_kind);
+        assertEq(("X",), cdiag.input_names);
+        assertEq(("Y",), cdiag.output_names);
+        assertEq("CPUExecutionProvider", cdiag.provider.active_provider);
+        assertTrue(cdiag.validation.valid);
+        assertTrue(cdiag.examples.size() > 0);
+        assertTrue(exists (select cdiag.examples, $1.find("/srv/models/churn/model.onnx") >= 0)[0]);
+
+        # Non-executable unsafe-pickle package missing contracts, benchmarks, golden vectors
+        hash<auto> risky = {
+            "source_path": "/src/model.pt",
+            "output_dir": "/srv/models/raw",
+            "runtime": "onnxruntime",
+            "task": "raw",
+            "executable": False,
+            "safety": "unsafe-pickle",
+            "validation": {
+                "valid": False,
+                "issues": ({"level": "error", "hint": "Export to ONNX first."},),
+            },
+        };
+        hash<auto> rdiag = QoreOnnxTools::OnnxDiagnostics::summarizePackage(risky);
+        assertFalse(rdiag.executable);
+        assertTrue(rdiag.actionable);
+        assertEq(NOTHING, rdiag.preprocess_kind);
+        assertEq(NOTHING, rdiag.postprocess_kind);
+        assertTrue(rdiag.recommended_actions.contains("Export to ONNX first."));
+        assertTrue(exists (select rdiag.recommended_actions, $1.find("Convert the package to ONNX") >= 0)[0]);
+        assertTrue(exists (select rdiag.recommended_actions, $1.find("pickle") >= 0)[0]);
+        assertTrue(exists (select rdiag.recommended_actions, $1.find("preprocessing") >= 0)[0]);
+        assertTrue(exists (select rdiag.recommended_actions, $1.find("postprocessing") >= 0)[0]);
+        assertTrue(exists (select rdiag.recommended_actions, $1.find("benchmark") >= 0)[0]);
+        assertTrue(exists (select rdiag.recommended_actions, $1.find("golden vectors") >= 0)[0]);
+    }
+
+    testBuildDefaultInputs() {
+        list<hash<ML::OnnxTensorInfo>> specs = (
+            <ML::OnnxTensorInfo>{"name": "f_mat", "type": "float", "shape": (-1, 2)},
+            <ML::OnnxTensorInfo>{"name": "d_vec", "type": "double", "shape": (3,)},
+            <ML::OnnxTensorInfo>{"name": "f16", "type": "float16", "shape": (0,)},
+            <ML::OnnxTensorInfo>{"name": "bf16", "type": "bfloat16", "shape": ()},
+            <ML::OnnxTensorInfo>{"name": "ids", "type": "int64", "shape": (-1, 3)},
+            <ML::OnnxTensorInfo>{"name": "flag", "type": "bool", "shape": (2,)},
+            <ML::OnnxTensorInfo>{"name": "text", "type": "string", "shape": (1,)},
+        );
+        hash<auto> inputs = QoreOnnxTools::OnnxModelTools::buildDefaultInputs(specs);
+        assertEq(((0.0, 0.0),), inputs.f_mat);
+        assertEq((0.0, 0.0, 0.0), inputs.d_vec);
+        assertEq((0.0,), inputs.f16);
+        assertEq(0.0, inputs.bf16);
+        assertEq(((0, 0, 0),), inputs.ids);
+        assertEq((False, False), inputs.flag);
+        assertEq(("",), inputs.text);
+
+        # Empty input list must throw QORE-ONNX-TOOLS-ERROR
+        assertThrows("QORE-ONNX-TOOLS-ERROR",
+            sub () { QoreOnnxTools::OnnxModelTools::buildDefaultInputs(()); });
+    }
+
+    testPreprocessSpecs() {
+        list<hash<auto>> tabular_in = (
+            {"name": "X", "type": "float", "shape": (-1, 4)},
+        );
+        hash<auto> reg = QoreOnnxTools::OnnxProcessingSpecs::buildStandardPreprocess(
+            "regression", tabular_in, NOTHING, NOTHING);
+        assertEq(1, reg.schema_version);
+        assertEq("onnx-preprocess", reg.kind);
+        assertEq("regression", reg.task);
+        assertEq("feature-matrix", reg.input_mode);
+        assertEq("row-major", reg.input_layout);
+        assertEq(("X",), reg.tensor_inputs);
+        assertEq({"X": "float"}, reg.input_dtypes);
+        assertEq({"X": (-1, 4)}, reg.input_shapes);
+        assertEq("reject", reg.missing_values);
+
+        # Tokenized text task via task alias ("onnx/sentence_transformer" -> "embedding")
+        list<hash<auto>> tok_in = (
+            {"name": "input_ids", "type": "int64", "shape": (-1, 128)},
+            {"name": "attention_mask", "type": "int64", "shape": (-1, 128)},
+            {"name": "token_type_ids", "type": "int64", "shape": (-1, 128)},
+        );
+        hash<auto> ctx = {
+            "tokenizer": {
+                "artifact_name": "tokenizer.json",
+                "config_artifact_name": "tokenizer_config.json",
+                "model_max_length": 512,
+            },
+        };
+        hash<auto> emb = QoreOnnxTools::OnnxProcessingSpecs::buildStandardPreprocess(
+            "onnx/sentence_transformer", tok_in, NOTHING, ctx);
+        assertEq("embedding", emb.task);
+        assertEq("tokenized-text", emb.input_mode);
+        assertTrue(emb.tokenizer.required);
+        assertEq("batch", emb.tokenizer.padding);
+        assertTrue(emb.tokenizer.truncation);
+        assertEq("input_ids", emb.tokenizer.input_ids);
+        assertEq("attention_mask", emb.tokenizer.attention_mask);
+        assertEq("token_type_ids", emb.tokenizer.token_type_ids);
+        assertEq("tokenizer.json", emb.tokenizer.artifact_name);
+        assertEq("tokenizer_config.json", emb.tokenizer.config_artifact_name);
+        assertEq(512, emb.tokenizer.max_length);
+
+        # Raw task without input_ids -> tensor-hash
+        hash<auto> raw = QoreOnnxTools::OnnxProcessingSpecs::buildStandardPreprocess(
+            "raw", tabular_in, NOTHING, NOTHING);
+        assertEq("tensor-hash", raw.input_mode);
+
+        # normalizePreprocess with NOTHING returns standard; caller overrides preserved; empty core keys restored
+        assertEq(reg, QoreOnnxTools::OnnxProcessingSpecs::normalizePreprocess(
+            NOTHING, "regression", tabular_in, NOTHING, NOTHING));
+        hash<auto> merged = QoreOnnxTools::OnnxProcessingSpecs::normalizePreprocess(
+            {"schema_version": 0, "kind": "", "task": "", "missing_values": "impute"},
+            "regression", tabular_in, NOTHING, NOTHING);
+        assertEq(1, merged.schema_version);
+        assertEq("onnx-preprocess", merged.kind);
+        assertEq("regression", merged.task);
+        assertEq("impute", merged.missing_values);
+    }
+
+    testPostprocessAndContracts() {
+        # Regression
+        hash<auto> reg = QoreOnnxTools::OnnxProcessingSpecs::buildStandardPostprocess(
+            "regression", NOTHING, ({"name": "pred", "shape": (-1, 1)},), NOTHING);
+        assertEq("onnx-postprocess", reg.kind);
+        assertEq("scalar", reg.output_mode);
+        assertEq("pred", reg.output_name);
+        assertEq("pred", reg.value_output);
+
+        # Sequence classification (alias text_classification) with logits -> softmax
+        hash<auto> cls = QoreOnnxTools::OnnxProcessingSpecs::buildStandardPostprocess(
+            "text_classification", NOTHING,
+            ({"name": "label", "shape": (-1,)}, {"name": "logits", "shape": (-1, 3)}), NOTHING);
+        assertEq("sequence-classification", cls.task);
+        assertEq("classification", cls.output_mode);
+        assertEq("label", cls.label_output);
+        assertEq("logits", cls.scores_output);
+        assertEq("softmax", cls.activation);
+
+        # Embedding: rank-3 last_hidden_state -> mean pooling; rank-2 sentence_embedding -> none
+        hash<auto> emb3 = QoreOnnxTools::OnnxProcessingSpecs::buildStandardPostprocess(
+            "embedding", NOTHING, ({"name": "last_hidden_state", "shape": (-1, 128, 768)},), NOTHING);
+        assertEq("embedding", emb3.output_mode);
+        assertEq("last_hidden_state", emb3.embedding_output);
+        assertEq("mean", emb3.pooling);
+        assertFalse(emb3.normalize);
+
+        hash<auto> emb2 = QoreOnnxTools::OnnxProcessingSpecs::buildStandardPostprocess(
+            "embedding", NOTHING, ({"name": "sentence_embedding", "shape": (-1, 384)},), NOTHING);
+        assertEq("none", emb2.pooling);
+
+        # Reranker (alias cross_encoder): logits -> sigmoid, score -> none
+        hash<auto> rr_logits = QoreOnnxTools::OnnxProcessingSpecs::buildStandardPostprocess(
+            "cross_encoder", NOTHING, ({"name": "logits", "shape": (-1, 1)},), NOTHING);
+        assertEq("reranker", rr_logits.task);
+        assertEq("score", rr_logits.output_mode);
+        assertEq("sigmoid", rr_logits.activation);
+
+        hash<auto> rr_score = QoreOnnxTools::OnnxProcessingSpecs::buildStandardPostprocess(
+            "reranker", NOTHING, ({"name": "score", "shape": (-1, 1)},), NOTHING);
+        assertEq("none", rr_score.activation);
+
+        # Causal LM, token-classification, encoder-decoder, raw
+        hash<auto> lm = QoreOnnxTools::OnnxProcessingSpecs::buildStandardPostprocess(
+            "text-generation", NOTHING, ({"name": "logits", "shape": (-1, 16, 32000)},), NOTHING);
+        assertEq("causal-lm", lm.task);
+        assertEq("token-generation", lm.output_mode);
+        assertEq("auto", lm.kv_cache);
+
+        hash<auto> tok = QoreOnnxTools::OnnxProcessingSpecs::buildStandardPostprocess(
+            "token-classification", NOTHING, ({"name": "logits", "shape": (-1, 16, 9)},), NOTHING);
+        assertEq("softmax", tok.activation);
+
+        hash<auto> seq = QoreOnnxTools::OnnxProcessingSpecs::buildStandardPostprocess(
+            "seq2seq", NOTHING, ({"name": "logits", "shape": (-1, 16, 32000)},), NOTHING);
+        assertEq("encoder-decoder", seq.task);
+        assertEq("sequence", seq.output_mode);
+
+        hash<auto> raw = QoreOnnxTools::OnnxProcessingSpecs::buildStandardPostprocess(
+            "raw", NOTHING, ({"name": "out0"}, {"name": "out1"}), NOTHING);
+        assertEq("raw", raw.output_mode);
+        assertEq(("out0", "out1"), raw.output_names);
+
+        # normalizePostprocess + buildStandardContracts
+        assertEq(reg, QoreOnnxTools::OnnxProcessingSpecs::normalizePostprocess(
+            NOTHING, "regression", NOTHING, ({"name": "pred", "shape": (-1, 1)},), NOTHING));
+        hash<auto> norm_post = QoreOnnxTools::OnnxProcessingSpecs::normalizePostprocess(
+            {"schema_version": 0, "kind": "", "task": "", "normalize": True},
+            "embedding", NOTHING, ({"name": "sentence_embedding", "shape": (-1, 384)},), NOTHING);
+        assertEq(1, norm_post.schema_version);
+        assertEq("onnx-postprocess", norm_post.kind);
+        assertEq("embedding", norm_post.task);
+        assertTrue(norm_post.normalize);
+
+        hash<auto> contracts = QoreOnnxTools::OnnxProcessingSpecs::buildStandardContracts(
+            "regression", ({"name": "X", "type": "float", "shape": (-1, 2)},),
+            ({"name": "Y", "type": "float", "shape": (-1, 1)},), NOTHING);
+        assertEq("onnx-preprocess", contracts.preprocess.kind);
+        assertEq("onnx-postprocess", contracts.postprocess.kind);
+        assertEq("feature-matrix", contracts.preprocess.input_mode);
+        assertEq("scalar", contracts.postprocess.output_mode);
+    }
+
+    testBuildExecutionPlan() {
+        list<hash<auto>> inputs = ({"name": "input_ids", "type": "int64", "shape": (-1, 128)},);
+        list<hash<auto>> outputs = ({"name": "sentence_embedding", "type": "float", "shape": (-1, 384)},);
+        hash<auto> plan = QoreOnnxTools::OnnxProcessingSpecs::buildExecutionPlan({
+            "runtime": "onnxruntime",
+            "task": "sentence_embedding",
+            "artifact_name": "model.onnx",
+            "input_schema": {"tensors": inputs},
+            "output_schema": {"tensors": outputs},
+            "dynamic_axes": {"input_ids": (0,)},
+            "tokenizer": {
+                "artifact_name": "tokenizer.json",
+                "tokenizer_config_json": "tokenizer_config.json",
+            },
+            "preprocess": {"kind": "onnx-preprocess"},
+            "postprocess": {"kind": "onnx-postprocess"},
+            "config": {"batch_size": 16},
+        });
+        assertEq("onnx/embedding", plan.type);
+        assertEq("onnxruntime", plan.runtime);
+        assertEq("embedding", plan.task);
+        assertEq("model.onnx", plan.artifact_name);
+        assertEq("model.onnx", plan.entry_artifact);
+        assertTrue(plan.local_executable);
+        assertEq(("ml",), plan.requires);
+        assertEq(inputs, plan.input_tensors);
+        assertEq(outputs, plan.output_tensors);
+        assertEq({"sentence_embedding": (-1, 384)}, plan.output_shapes);
+        assertEq("tokenizer.json", plan.tokenizer.tokenizer_json);
+        assertEq("tokenizer_config.json", plan.tokenizer.config_artifact_name);
+        assertEq({"input_ids": (0,)}, plan.tensor_contract.dynamic_axes);
+        assertEq({"sentence_embedding": (-1, 384)}, plan.tensor_contract.output_shapes);
+        assertEq({"batch_size": 16}, plan.config);
+
+        # Minimal metadata-only plan + caller plan preset preservation
+        hash<auto> minimal = QoreOnnxTools::OnnxProcessingSpecs::buildExecutionPlan({});
+        assertEq("metadata-only/raw", minimal.type);
+        assertEq("metadata-only", minimal.runtime);
+        assertEq("raw", minimal.task);
+        assertFalse(minimal.local_executable);
+        assertEq((), minimal.requires);
+        assertFalse(minimal.hasKey("tensor_contract"));
+
+        hash<auto> preset = QoreOnnxTools::OnnxProcessingSpecs::buildExecutionPlan({
+            "runtime": "onnxruntime",
+            "task": "regression",
+            "plan": {"type": "custom/regression", "local_executable": False, "requires": ("custom",)},
+        });
+        assertEq("custom/regression", preset.type);
+        assertFalse(preset.local_executable);
+        assertEq(("custom",), preset.requires);
+    }
+}

@@ -5532,6 +5532,9 @@ hash<ExceptionInfo> formatToolError(hash<ExceptionInfo> ex) {
 
         @par Example:
         @code{.py}
+%requires McpServerHandler
+%requires QoreLlmUtils
+
 hash<auto> sub myTool(*hash<auto> args) {
     QoreLlmUtils::LlmCancellation token();
     *int id = McpServerHandler::addCallCancelHandler(sub (string reason) { token.cancel(reason); });

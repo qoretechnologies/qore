@@ -341,26 +341,28 @@ module FixedLengthUtil {
     Fixed length specification hash is in the form of a hash, where each hash key is the name of a record, and each value
     is a @ref fixedlengthspecrecordhash "record description hash" describing the record; see the following example:
     @code{.py}
+%requires FixedLengthUtil
+
 # the following spec is suitable for input and output
-const Specs = (
-    "header": (
-        "flow_type": ("length": 3, "type": "string", "value": "001"),
-        "record_type": ("length": 3, "type": "int", "padding_char": "0"),
-        "number_of_records": ("length": 8, "type": "int", "padding_char": "0"),
-    ),
-    "line": (
-        "flow_type": ("length": 3, "type": "string"),
-        "record_type": ("length": 3, "type": "int", "padding_char": "0"),
-        "processing_id": ("length": 10, "type": "int", "padding_char": "0"),
-        "processing_name": ("length": 10, "type": "string"),
-        "po_number": ("length": 10, "type": "int", "padding_char": "0"),
-    ),
-    "trailer": (
-        "flow_type": ("length": 3, "type": "string", "value": "003"),
-        "record_type": ("length": 3, "type": "int", "padding_char": "0"),
-        "number_of_records": ("length": 8, "type": "int", "padding_char": "0"),
-    ),
-);
+const Specs = {
+    "header": {
+        "flow_type": {"length": 3, "type": "string", "value": "001"},
+        "record_type": {"length": 3, "type": "int", "padding_char": "0"},
+        "number_of_records": {"length": 8, "type": "int", "padding_char": "0"},
+    },
+    "line": {
+        "flow_type": {"length": 3, "type": "string"},
+        "record_type": {"length": 3, "type": "int", "padding_char": "0"},
+        "processing_id": {"length": 10, "type": "int", "padding_char": "0"},
+        "processing_name": {"length": 10, "type": "string"},
+        "po_number": {"length": 10, "type": "int", "padding_char": "0"},
+    },
+    "trailer": {
+        "flow_type": {"length": 3, "type": "string", "value": "003"},
+        "record_type": {"length": 3, "type": "int", "padding_char": "0"},
+        "number_of_records": {"length": 8, "type": "int", "padding_char": "0"},
+    },
+};
     @endcode
 
     In the example above, \c "header", \c "line", and \c "trailer" are record names, and the values of each key

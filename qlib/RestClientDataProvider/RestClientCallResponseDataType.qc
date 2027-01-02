@@ -63,7 +63,7 @@ public class RestClientCallResponseDataType inherits HashDataType {
             },
             "response-uri": {
                 "type": StringType,
-                "desc": "The HTTP response URI (ex: `HTTP/1.l 200 OK`)",
+                "desc": "The HTTP response URI (ex: `HTTP/1.1 200 OK`)",
             },
             "status-code": {
                 "type": IntType,

@@ -39,6 +39,13 @@ class AbstractPollableIoObjectPlaceholder {
 
 //! This interfaces declares that the inheriting class supports a pollable file descriptor
 /** @since %Qore 1.12
+
+    Accept any pollable object when only its descriptor is needed.
+    @code{.py}
+int sub descriptor(AbstractPollableIoObject source) {
+    return source.getPollableDescriptor();
+}
+    @endcode
 */
 qclass AbstractPollableIoObject [arg=AbstractPollableIoObjectPlaceholder* pollable; ns=Qore; flags=noQoreValues];
 

@@ -190,6 +190,8 @@ smtp.sendMessage(msg);@endcode
     @subsection smtpclient_v2_12 SmtpClient 2.12
     - the environment variables in a CA certificate location that the host permitted are also used for the clients of
       polling operations and pings that sandboxed code starts (see @ref util_env_subst_grants "the permission")
+    - @ref SmtpClient::SmtpPingPollOperation::getHelloReply() "getHelloReply()" returns an empty description before the
+      greeting arrives and for a reply without text
 
     @subsection smtpclient_v2_11 SmtpClient 2.11
     - the connection class checks a sandboxed caller with
@@ -1843,6 +1845,7 @@ public class SmtpPingPollOperation inherits Qore::PollPipeline {
     }
 
     #! Returns a legacy SmtpClient hello_reply-compatible hash
+    /** Before the greeting arrives, the reply has code -1 and an empty description. */
     hash<auto> getHelloReply() {
         hash<auto> result = getResult();
         hash<auto> extra = result.extra ?? {};
@@ -1855,7 +1858,7 @@ public class SmtpPingPollOperation inherits Qore::PollPipeline {
 
     private static hash<SmtpResponseInfo> makeResponse(auto code_value, *string text) {
         int code = code_value.typeCode() == NT_INT ? code_value : -1;
-        string desc;
+        string desc = "";
         if (text.val()) {
             try {
                 desc = SmtpClient::getResponseDesc(text);

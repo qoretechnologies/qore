@@ -87,10 +87,18 @@ module FileLocationHandler {
 
     @par Example
     @code{.py}
-# every call below takes the same kind of location string, whatever the transport behind it
-string text = FileLocationHandler::getTextFileFromLocation("file:///var/data/orders.csv");
-binary data = FileLocationHandler::getBinaryFileFromLocation("sftp://user@host/outbound/orders.csv");
-FileLocationHandler::writeFileToLocation("conn://prod-s3/reports/2026-08.csv", text);
+%requires FileLocationHandler
+%requires FsUtil
+
+string dir = make_tmp_dir();
+on_exit remove_tree(dir);
+
+string loc = "file://" + dir + "/orders.csv";
+FileLocationHandler::writeFileToLocation(loc, "id,name\n1,widget\n");
+string text = FileLocationHandler::getTextFileFromLocation(loc);
+binary data = FileLocationHandler::getBinaryFileFromLocation(loc);
+printf("bytes: %d, text: %y\n", data.size(), text);
+# bytes: 17, text: "id,name\n1,widget\n"
     @endcode
 
     To register a location handler based on a scheme, call one of:

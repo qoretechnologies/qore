@@ -93,6 +93,9 @@ module OracleSqlUtilBase {
 
     For example, for the following select:
     @code{.py}
+%requires SqlUtil
+
+AbstractTable table;
 *list<auto> rows = table.selectRows({"where": {"type": "user"}, "limit": 100, "offset": 200});
     @endcode
     the following SQL is generated for Oracle with a pre 12c server:

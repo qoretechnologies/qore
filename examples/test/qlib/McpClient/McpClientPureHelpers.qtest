@@ -1,0 +1,183 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+
+/** McpClientPureHelpers.qtest Copyright 2026 Qore Technologies, s.r.o.
+
+    Permission is hereby granted, free of charge, to any person obtaining a
+    copy of this software and associated documentation files (the "Software"),
+    to deal in the Software without restriction, including without limitation
+    the rights to use, copy, modify, merge, publish, distribute, sublicense,
+    and/or sell copies of the Software, and to permit persons to whom the
+    Software is furnished to do so, subject to the following conditions:
+
+    The above copyright notice and this permission notice shall be included in
+    all copies or substantial portions of the Software.
+
+    THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+    IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+    FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+    AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+    LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING
+    FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
+    DEALINGS IN THE SOFTWARE.
+*/
+
+%modern
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+%requires McpClient
+%exec-class McpClientPureHelpersTest
+
+class TestMcpClient inherits McpClient::McpClient {
+    constructor(string url) : McpClient(url) {
+    }
+
+    hash<string, union<softstring, list<softstring>>> getDefaultHeadersForTest() {
+        return default_headers;
+    }
+
+    *code getCallbackForTest(string event) {
+        return callbacks{event};
+    }
+
+    *hash<auto> getClientCapabilitiesForTest() {
+        return client_capabilities;
+    }
+}
+
+class McpClientPureHelpersTest inherits QUnit::Test {
+    constructor() : Test("McpClientPureHelpersTest", "1.0") {
+        addTestCase("mcp_header_value_is_encoded", \testHeaderValueIsEncoded());
+        addTestCase("mcp_header_param_value", \testHeaderParamValue());
+        addTestCase("mcp_scan_header_annotations", \testScanHeaderAnnotations());
+        addTestCase("McpClient SSE transport and callbacks", \testSseStateAndCallbacks());
+        addTestCase("McpClient setDefaultHeader and removeInputCallback", \testHeadersAndRemoveCallback());
+        set_return_value(main());
+    }
+
+    private testHeaderValueIsEncoded() {
+        assertTrue(mcp_header_value_is_encoded("=?base64?aGVsbG8=?="));
+        assertTrue(mcp_header_value_is_encoded("=?base64??="));
+        assertFalse(mcp_header_value_is_encoded(""));
+        assertFalse(mcp_header_value_is_encoded("plain"));
+        assertFalse(mcp_header_value_is_encoded("=?base64?abc"));
+        assertFalse(mcp_header_value_is_encoded("abc?="));
+        assertFalse(mcp_header_value_is_encoded("=?base64?="));
+    }
+
+    private testHeaderParamValue() {
+        assertEq("hello", mcp_header_param_value("hello"));
+        assertEq("caf\u00e9", mcp_header_param_value("caf\u00e9"));
+        assertEq("", mcp_header_param_value(""));
+        assertEq("true", mcp_header_param_value(True));
+        assertEq("false", mcp_header_param_value(False));
+        assertEq("0", mcp_header_param_value(0));
+        assertEq(McpMaxSafeInteger.toString(), mcp_header_param_value(McpMaxSafeInteger));
+        assertEq(McpMinSafeInteger.toString(), mcp_header_param_value(McpMinSafeInteger));
+
+        # Out-of-range integers and unsupported types throw MCP-HEADER-ERROR
+        assertThrows("MCP-HEADER-ERROR", \mcp_header_param_value(), (McpMaxSafeInteger + 1,));
+        assertThrows("MCP-HEADER-ERROR", \mcp_header_param_value(), (McpMinSafeInteger - 1,));
+        assertThrows("MCP-HEADER-ERROR", \mcp_header_param_value(), (1.5,));
+        assertThrows("MCP-HEADER-ERROR", \mcp_header_param_value(), ({"k": "v"},));
+        assertThrows("MCP-HEADER-ERROR", \mcp_header_param_value(), (("a",),));
+        assertThrows("MCP-HEADER-ERROR", \mcp_header_param_value(), (NOTHING,));
+    }
+
+    private testScanHeaderAnnotations() {
+        assertEq((), mcp_scan_header_annotations(NOTHING));
+        assertEq((), mcp_scan_header_annotations({}));
+
+        hash<auto> schema = {
+            "type": "object",
+            "properties": {
+                "tenant_id": {
+                    "type": "string",
+                    "x-mcp-header": "X-Tenant-Id",
+                },
+                "meta": {
+                    "type": "object",
+                    "properties": {
+                        "trace_id": {
+                            "type": "string",
+                            "x-mcp-header": "X-Trace-Id",
+                        },
+                    },
+                },
+                "items": {
+                    "type": "array",
+                    "items": {
+                        "type": "object",
+                        "properties": {
+                            "nested_tag": {
+                                "type": "string",
+                                "x-mcp-header": "X-Nested-Tag",
+                            },
+                        },
+                    },
+                },
+            },
+        };
+        list<hash<auto>> found = mcp_scan_header_annotations(schema);
+        assertEq(3, found.size());
+
+        hash<string, hash<auto>> by_name = {};
+        foreach hash<auto> entry in (found) {
+            by_name{entry.name} = entry;
+        }
+        assertEq(("tenant_id",), by_name."X-Tenant-Id".path);
+        assertEq("string", by_name."X-Tenant-Id".type);
+        assertTrue(by_name."X-Tenant-Id".reachable);
+
+        assertEq(("meta", "trace_id"), by_name."X-Trace-Id".path);
+        assertEq("string", by_name."X-Trace-Id".type);
+        assertTrue(by_name."X-Trace-Id".reachable);
+
+        assertFalse(by_name."X-Nested-Tag".reachable);
+    }
+
+    private testSseStateAndCallbacks() {
+        TestMcpClient client("http://localhost:8080/mcp");
+        assertFalse(client.isHttpSseTransport());
+        assertNothing(client.getSsePostEndpoint());
+
+        # Calling with no callbacks registered is a safe no-op
+        client.onSseConnected();
+        client.onSseClosed();
+
+        int connected = 0;
+        int closed = 0;
+        client.setCallback("onConnected", sub () { ++connected; });
+        client.setCallback("onDisconnected", sub () { ++closed; });
+
+        client.onSseConnected();
+        assertEq(1, connected);
+        assertEq(0, closed);
+
+        client.onSseClosed();
+        assertEq(1, connected);
+        assertEq(1, closed);
+    }
+
+    private testHeadersAndRemoveCallback() {
+        TestMcpClient client("http://localhost:8080/mcp");
+
+        # setDefaultHeader stores and overwrites benign non-auth headers
+        client.setDefaultHeader("X-Custom-Client", "demo");
+        assertEq("demo", client.getDefaultHeadersForTest(){"X-Custom-Client"});
+        client.setDefaultHeader("X-Custom-Client", "updated");
+        assertEq("updated", client.getDefaultHeadersForTest(){"X-Custom-Client"});
+
+        # removeInputCallback removes both callback and implied client capability
+        client.setCallback("onSampling", hash<auto> sub (hash<auto> params) { return {}; });
+        assertTrue(exists client.getCallbackForTest("onSampling"));
+        assertTrue(exists client.getClientCapabilitiesForTest().sampling);
+
+        client.removeInputCallback("onSampling");
+        assertFalse(exists client.getCallbackForTest("onSampling"));
+        assertFalse(exists client.getClientCapabilitiesForTest().sampling);
+
+        # Removing an absent callback is a safe no-op
+        client.removeInputCallback("onSampling");
+    }
+}

@@ -1,0 +1,182 @@
+#!/usr/bin/env qore
+# Copyright 2026 Qore Technologies, s.r.o.
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+%requires AsyncApi
+%requires json
+%requires yaml
+%exec-class AsyncApiInlineTest
+
+class AsyncApiInlineTest inherits QUnit::Test {
+    private {
+        const Invalid = "SCHEMA-VALIDATION-ERROR";
+    }
+
+    constructor() : Test("AsyncAPI 3.0 in-memory messages", "1.0", \ARGV) {
+        addTestCase("source detection and operation IDs", \sourceTest());
+        addTestCase("document perspective and endpoint precedence", \perspectiveTest());
+        addTestCase("invalid perspective options", \invalidTest());
+        addTestCase("component and channel references", \referenceTest());
+        addTestCase("JSON media types", \mediaTest());
+        addTestCase("payload and header validation", \validationTest());
+        addTestCase("unique message selection and raw frames", \selectionTest());
+        addTestCase("message encoding and incoming validation", \encodingTest());
+        set_return_value(main());
+    }
+
+    private hash<auto> document() {
+        return {
+            "asyncapi": "3.0.0",
+            "info": {"title": "Objednávky", "version": "1"},
+            "defaultContentType": "application/json",
+            "components": {
+                "schemas": {"Order": {
+                    "type": "object", "required": ("id",), "properties": {"id": {"type": "integer"}},
+                }},
+                "messages": {"Created": {
+                    "name": "Created", "payload": {"$ref": "#/components/schemas/Order"},
+                }},
+            },
+            "channels": {"orders": {"address": "orders", "messages": {
+                "new": {"$ref": "#/components/messages/Created"},
+                "count": {"name": "Count", "payload": {"type": "integer"}},
+            }}},
+            "operations": {
+                "read": {"action": "receive", "channel": {"$ref": "#/channels/orders"}},
+                "publish": {"action": "send", "channel": {"$ref": "#/channels/orders"},
+                    "messages": ({"$ref": "#/channels/orders/messages/new"},)},
+            },
+        };
+    }
+
+    private AsyncApi3Schema schema(*string mark) {
+        hash<auto> doc = document();
+        if (exists mark) {
+            doc."x-qore-perspective" = mark;
+        }
+        return AsyncApi3Loader::fromString(make_json(doc));
+    }
+
+    private sourceTest() {
+        string json_text = " \n" + make_json(document());
+        assertEq("json", AsyncApi3Loader::detectSourceEncoding(json_text));
+        AsyncApi3Schema api = AsyncApi3Loader::fromString(json_text);
+        assertEq(("publish", "read"), sort(api.getOperationIds()));
+        string yaml_text = "\n---\nasyncapi: 3.0.0\ninfo: {title: Orders, version: '1'}\nchannels: {}\n"
+            + "servers:\n  bus: {host: bus.invalid, protocol: mqtt, pathname: /orders}\n";
+        assertEq("yaml", AsyncApi3Loader::detectSourceEncoding(yaml_text));
+        assertEq("yaml", AsyncApi3Loader::detectSourceEncoding("asyncapi: 3.0.0\n"));
+        AsyncApi3Schema empty = AsyncApi3Loader::fromString(yaml_text);
+        assertNothing(empty.getDeclaredDefaultContentType());
+        assertEq("mqtt://bus.invalid/orders", empty.getServerUrl("bus"));
+        assertNothing(empty.getServerUrl("unknown"));
+        assertNothing(api.getServerUrl(NOTHING));
+    }
+
+    private perspectiveTest() {
+        AsyncApi3Schema unmarked = schema();
+        assertNothing(unmarked.getPerspective());
+        assertEq(AsyncApiPerspective::Client, unmarked.resolveClientPerspective());
+        assertEq(AsyncApiPerspective::Server, unmarked.resolveServerPerspective(NOTHING));
+        AsyncApi3Schema client = schema("client");
+        assertEq(AsyncApiPerspective::Client, client.resolveServerPerspective(NOTHING));
+        assertEq(AsyncApiPerspective::Server, client.resolveServerPerspective(
+            AsyncApi3Schema::parsePerspective("server")));
+        AsyncApi3Schema server = schema("server");
+        assertEq(AsyncApiPerspective::Server, server.resolveClientPerspective());
+        assertEq(AsyncApiPerspective::Client, server.resolveServerPerspective(
+            AsyncApi3Schema::parsePerspective("client")));
+    }
+
+    private invalidTest() {
+        foreach auto bad in (("", "Client", " server", 1, NOTHING)) {
+            assertThrows("ASYNCAPI-OPTION-ERROR", sub () { AsyncApi3Schema::parsePerspective(bad); });
+        }
+        assertThrows("BAD-VIEW", sub () { AsyncApi3Schema::parsePerspective("both", "BAD-VIEW", "view"); });
+        assertThrows("INVALID-FIELD-VALUE", sub () { schema("both"); });
+        hash<auto> doc = document();
+        doc."x-qore-perspective" = False;
+        assertThrows("INVALID-FIELD-TYPE", sub () { AsyncApi3Loader::fromString(make_json(doc)); });
+    }
+
+    private referenceTest() {
+        AsyncApi3Schema api = schema();
+        assertEq("Created", api.resolveMessageRef("#/components/messages/Created").name);
+        assertEq("Created", api.resolveMessageRef("#/channels/orders/messages/new").name);
+        assertEq("Count", api.resolveMessageRef("#/channels/orders/messages/count").name);
+        SchemaObject order = api.resolveSchemaRef("#/components/schemas/Order");
+        assertEq("object", order.type);
+        assertEq("integer", order.getProperties().id.type);
+        assertNothing(api.resolveSchemaRef("#/components/schemas/Missing"));
+        foreach string ref in (("", "#/components/messages/Missing", "#/channels/orders/messages/Created",
+                "#/channels/other/messages/new", "#/components/schemas/Order")) {
+            assertNothing(api.resolveMessageRef(ref));
+        }
+    }
+
+    private mediaTest() {
+        foreach string ct in (("application/json", " Application/JSON ; charset=utf-8", "application/event+json")) {
+            assertTrue(MessageObject::isJsonContentType(ct), ct);
+        }
+        foreach *string ct in ((NOTHING, "", "text/plain", "application/jsonp", "event+json")) {
+            assertFalse(MessageObject::isJsonContentType(ct));
+        }
+    }
+
+    private validationTest() {
+        AsyncApi3Schema api = schema();
+        MessageObject created = api.resolveMessageRef("#/components/messages/Created");
+        auto valid = {"id": -1};
+        created.validatePayload("orders", "publish", \valid);
+        assertTrue(valid.id === -1);
+        auto missing = {};
+        assertThrows(Invalid, sub () { created.validatePayload("orders", "publish", \missing); });
+        MessageObject regional({"headers": {"type": "object",
+            "properties": {"region": {"type": "string"}}}}, api);
+        hash<auto> headers = {};
+        regional.validateHeaders("orders", "publish", \headers);
+        headers.region = 3;
+        assertThrows(Invalid, sub () { regional.validateHeaders("orders", "publish", \headers); });
+    }
+
+    private selectionTest() {
+        AsyncApi3Schema api = schema();
+        OperationObject read = api.getOperation("read");
+        hash<auto> headers = {};
+        auto frame = "{\"id\": 7}";
+        MessageObject matched = read.validateMessageAndGetSchema(\frame, \headers, True);
+        assertEq("Created", matched.name);
+        auto invalid = "{\"id\": false}";
+        assertThrows(Invalid, sub () { read.validateMessageAndGetSchema(\invalid, \headers, True); });
+        assertEq("{\"id\": false}", invalid);
+        assertEq("{\"id\": 7}", frame);
+        auto count = 0;
+        assertEq("Count", read.validateMessageAndGetSchema(\count, \headers).name);
+        OperationObject publish = api.getOperation("publish");
+        assertThrows(Invalid, sub () { publish.validateMessageAndGetSchema(\count, \headers); });
+        assertTrue(count === 0);
+        hash<auto> unconstrained = document();
+        unconstrained.channels.orders.messages = {};
+        remove unconstrained.operations.publish;
+        AsyncApi3Schema free = AsyncApi3Loader::fromString(make_json(unconstrained));
+        assertNothing(free.getOperation("read").validateMessageAndGetSchema(\count, \headers));
+        hash<auto> doc = document();
+        doc.channels.orders.messages.total = {"name": "Total", "payload": {"type": "integer"}};
+        AsyncApi3Schema ambiguous = AsyncApi3Loader::fromString(make_json(doc));
+        assertThrows(Invalid, sub () {
+            ambiguous.getOperation("read").validateMessageAndGetSchema(\count, \headers);
+        });
+    }
+
+    private encodingTest() {
+        AsyncApi3Schema api = schema();
+        assertEq("application/json", api.getDeclaredDefaultContentType());
+        assertEq("{\"id\":7}", api.serializeMessage({"id": 7}, NOTHING).toString());
+        assertEq("false", api.serializeMessage(False, "application/json; charset=utf-8").toString());
+        assertEq({"id": -2}, api.parseMessage("orders", "{\"id\":-2}", {}));
+        assertThrows(Invalid, \api.parseMessage(), ("orders", "{}", {}));
+        assertThrows("SERIALIZATION-ERROR", \api.serializeMessage(), (1, "application/x-unknown-orders"));
+        assertThrows("DESERIALIZATION-ERROR", \api.parseMessage(),
+            ("orders", "{}", {"Content-Type": "application/x-unknown-orders"}));
+    }
+}

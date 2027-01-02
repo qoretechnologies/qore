@@ -1,0 +1,38 @@
+#!/usr/bin/env qore
+# Copyright 2026 Qore Technologies, s.r.o. SPDX-License-Identifier: MIT
+
+%modern
+%prepend-module-path "${SCRIPT_DIR}/../../../qlib"
+%requires QUnit
+%requires astparser
+%exec-class AddDefineTest
+
+class AddDefineTest inherits QUnit::Test {
+    constructor() : Test("AddDefineTest", "1.0") {
+        addTestCase("Adding a symbol preserves earlier definitions on this parser alone", \branches());
+        set_return_value(main());
+    }
+
+    private int methodCount(AstParser parser) {
+        string source = "class Choice {\n    base() {}\n%ifdef FIRST_FLAG\n    first() {}\n%endif\n"
+            "%ifdef SECOND_FLAG\n    second() {}\n%endif\n}\n";
+        AstTree tree = parser.parseString(source);
+        assertEq(0, parser.getErrorCount());
+        return (select tree.getNodesInfo()[0].children, $1.type == "method_declaration").size();
+    }
+
+    private branches() {
+        AstParser parser();
+        assertEq(1, methodCount(parser));
+        parser.addDefine("FIRST_FLAG");
+        assertEq(2, methodCount(parser));
+        parser.addDefine("SECOND_FLAG");
+        assertEq(3, methodCount(parser));
+        AstParser other();
+        assertEq(1, methodCount(other));
+        other.addDefine("SECOND_FLAG");
+        assertEq(2, methodCount(other));
+        parser.setDefines(());
+        assertEq(1, methodCount(parser));
+    }
+}

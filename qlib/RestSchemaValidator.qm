@@ -66,7 +66,7 @@ module RestSchemaValidator {
     # the module's own code defers thread cancellation while it undoes the writes of a type build
     # (defer_thread_cancel())
     domains = "LOCALE_CONTROL,THREAD_CONTROL";
-    version = "2.28";
+    version = "2.29";
     desc = "RestSchemaValidator module providing an abstract REST schema validation API";
     author = "David Nichols <david.nichols@qoretechnologies.com>";
     url = "http://qore.org";
@@ -113,6 +113,9 @@ module RestSchemaValidator {
       registering it
 
     @section restschemavalidator_relnotes RestSchemaValidator Module Release Notes
+
+    @subsection restschemavalidator_2_29 RestSchemaValidator v2.29
+    - AbstractSchemaBaseValidator::checkValueType() rejects a JSON object when the expected type is integer
 
     @subsection restschemavalidator_2_28 RestSchemaValidator v2.28
     - numeric enumeration checks, schema cache hashing, and JSON value comparisons preserve full numeric precision
@@ -2310,6 +2313,7 @@ public namespace RestSchemaValidator {
             }
 
             if ((vt == NT_BOOLEAN && type != "boolean") ||
+                (vt == NT_HASH && type == "integer") ||
                 (vt == NT_INT && type != "integer") ||
                 (vt == NT_FLOAT && type != "number") ||
                 (vt == NT_STRING && (type != "string" && type != "file")) ||
