@@ -1,0 +1,40 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+%modern
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires DeepgramDataProvider
+%requires QUnit
+
+%exec-class DeepgramAudioPayloadsTest
+
+public class DeepgramAudioPayloadsTest inherits QUnit::Test {
+    constructor() : Test("DeepgramAudioPayloadsTest", "1.0") {
+        addTestCase("Encode repeated terms and preserve false and zero", \query());
+        addTestCase("Read bytes or Base64 and prefer explicit media types", \audio());
+        set_return_value(main());
+    }
+
+    query() {
+        assertEq("", DeepgramDataProviderCommon::buildQueryString(NOTHING));
+        assertEq("", DeepgramDataProviderCommon::buildQueryString({"empty": (), "missing": NOTHING}));
+        assertEq("?punctuate=false&smart_format=true&offset=0",
+            DeepgramDataProviderCommon::buildQueryString({"punctuate": False, "smart_format": True, "offset": 0}));
+        assertEq("?tag=a%2Bb%3Dc%23d%2520", DeepgramDataProviderCommon::buildQueryString({"tag": "a+b=c#d%20"}));
+        assertEq("?keywords=a%26b&keywords=c%20d",
+            DeepgramDataProviderCommon::buildQueryString({"keywords": ("a&b", "c d")}));
+    }
+
+    audio() {
+        assertEq(<00FF>, DeepgramTranscribeFileDataProvider::getAudioContent({"content": <00FF>}));
+        assertEq(<00FF>, DeepgramTranscribeFileDataProvider::getAudioContent({"content": "AP8="}));
+        assertEq(binary(), DeepgramTranscribeFileDataProvider::getAudioContent({"content": binary()}));
+        assertEq("audio/ogg", DeepgramTranscribeFileDataProvider::getAudioMimeType(
+            {"name": "a.mp3", "mime_type": "audio/ogg"}));
+        assertEq("audio/mpeg", DeepgramTranscribeFileDataProvider::getAudioMimeType(
+            {"name": "a.mp3", "mime_type": "auto"}));
+        assertEq("application/octet-stream", DeepgramTranscribeFileDataProvider::getAudioMimeType({}));
+    }
+}
