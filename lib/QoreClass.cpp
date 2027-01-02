@@ -22648,49 +22648,29 @@ int QoreVarInfo::checkOwnerReleased(const char* name, ExceptionSink* xsink) cons
     return -1;
 }
 
-namespace {
-//! A static variable whose initializer the current thread is running (qore#7876)
-/** The frames of a thread form a stack: an initializer can read other variables, whose initializers then run in the
-    same thread.  An initializer that reads its own variable reads its current value instead of running again.
-*/
-struct StaticVarInitFrame {
-    const QoreVarInfo* var;
-    StaticVarInitFrame* next;
-};
-
 //! the innermost static variable whose initializer the current thread is running
-thread_local StaticVarInitFrame* static_var_init_frames = nullptr;
+static thread_local const StaticVarInitScope* static_var_init_scopes = nullptr;
 
-//! pushes the frame of a static variable whose initializer the current thread runs, and pops it when destroyed
-class StaticVarInitScope {
-public:
-    explicit StaticVarInitScope(const QoreVarInfo* var) : frame{var, static_var_init_frames} {
-        static_var_init_frames = &frame;
-    }
+StaticVarInitScope::StaticVarInitScope(const QoreVarInfo* var) : var(var), next(static_var_init_scopes) {
+    static_var_init_scopes = this;
+}
 
-    ~StaticVarInitScope() {
-        assert(static_var_init_frames == &frame);
-        static_var_init_frames = frame.next;
-    }
+StaticVarInitScope::~StaticVarInitScope() {
+    assert(static_var_init_scopes == this);
+    static_var_init_scopes = next;
+}
 
-    StaticVarInitScope(const StaticVarInitScope&) = delete;
-    StaticVarInitScope& operator=(const StaticVarInitScope&) = delete;
-
-    //! returns true if the current thread is running the initializer of \a var
-    static bool running(const QoreVarInfo* var) {
-        for (const StaticVarInitFrame* f = static_var_init_frames; f; f = f->next) {
-            if (f->var == var) {
-                return true;
-            }
+bool StaticVarInitScope::running(const QoreVarInfo* var) {
+    for (const StaticVarInitScope* s = static_var_init_scopes; s; s = s->next) {
+        if (s->var == var) {
+            return true;
         }
-        return false;
     }
-
-private:
-    StaticVarInitFrame frame;
-};
+    return false;
+}
 
 #ifdef DEBUG
+namespace {
 //! returns true if the copy of a failed initializer's exceptions must fail (debug builds, for tests)
 bool static_var_init_fail_copy() {
     int count = static_var_init_failed_copies.load();
@@ -22707,8 +22687,8 @@ void static_var_init_hook(const QoreVarInfo* var, int phase) {
         hook(var, phase);
     }
 }
-#endif
 }
+#endif
 
 void QoreVarInfo::setInitFailure(QoreException* e) {
     if (init_failure) {

@@ -2437,6 +2437,28 @@ DLLLOCAL extern std::atomic<void (*)(const void*)> qore_static_var_copy_hook;
 DLLLOCAL extern std::atomic<void (*)(const void*, int)> qore_static_var_init_hook;
 #endif
 
+class QoreVarInfo;
+
+//! Marks a static variable while the current thread runs its initializer (qore#7876)
+/** The scopes of a thread form a stack: an initializer can read other variables, whose initializers then run in the
+    same thread.  An initializer that reads its own variable reads its current value instead of running again.
+*/
+class StaticVarInitScope {
+public:
+    DLLLOCAL explicit StaticVarInitScope(const QoreVarInfo* var);
+    DLLLOCAL ~StaticVarInitScope();
+
+    StaticVarInitScope(const StaticVarInitScope&) = delete;
+    StaticVarInitScope& operator=(const StaticVarInitScope&) = delete;
+
+    //! returns true if the current thread is running the initializer of \a var
+    DLLLOCAL static bool running(const QoreVarInfo* var);
+
+private:
+    const QoreVarInfo* var;
+    const StaticVarInitScope* next;
+};
+
 class QoreVarInfo : public QoreMemberInfoBaseAccess {
 public:
     mutable QoreVarRWLock rwl;

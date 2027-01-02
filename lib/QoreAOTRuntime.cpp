@@ -15851,6 +15851,18 @@ static int executeInitFunctions(
             ++this_round_executed;
             continue;
         }
+        // another initializer can have read the variable already, which ran its initializer (see
+        // QoreVarInfo::evalInit()): it runs once, as from source
+        if (desc.target_type == AOTCompiledInitFunc::STATIC_VAR
+                && !aotInitDescriptorNeedsExecution(desc, pgm, shadow_pgm, write_shadow)) {
+            desc_done[di] = true;
+            last_error[di].clear();
+            last_desc[di].clear();
+            last_error_pending[di] = false;
+            ++executed;
+            ++this_round_executed;
+            continue;
+        }
         if (aotInitTraceEnabled()) {
             fprintf(stderr, "[aot-init] descriptor module=%s pass=%d round=%d name=%s target=%d ns=%s item=%s\n",
                 mod_name ? mod_name : "<none>", pass, round, desc.name.c_str(),
@@ -15999,6 +16011,19 @@ static int executeInitFunctions(
                     }
                 }
             } else {
+                // an initializer that reads or assigns its own variable uses its current value, as from source: the
+                // access does not run the initializer again
+                std::optional<StaticVarInitScope> target_scope;
+                std::optional<StaticVarInitScope> shadow_scope;
+                if (desc.target_type == AOTCompiledInitFunc::STATIC_VAR) {
+                    auto [target_vi, shadow_vi] = find_static_vars(desc);
+                    if (target_vi) {
+                        target_scope.emplace(target_vi);
+                    }
+                    if (shadow_vi && shadow_vi != target_vi) {
+                        shadow_scope.emplace(shadow_vi);
+                    }
+                }
                 try {
                     raw_result = qore_aot_call_body(info->fn_ptr, info->ctx, &xsink);
                 } catch (const QoreJITException&) {
@@ -16392,7 +16417,8 @@ static int executeInitFunctions(
                 // An unfinished dependency can yield NOTHING during a retry. Once retries are exhausted,
                 // fail the script at startup even if it never reads the constant (qore#10189).  The interpreter fails
                 // a script whose static or global variable cannot be initialized, and so does this load.  A global
-                // variable has no second chance, as a read of it does not run its initializer: any error counts
+                // variable has no second chance, as a read of it does not run its initializer: any error counts.
+                // A static variable keeps its initializer, so one that waits for a symbol runs at its first read
                 const bool global_var = descriptors[di].target_type == AOTCompiledInitFunc::GLOBAL_VAR
                     || descriptors[di].target_type == AOTCompiledInitFunc::GLOBAL_VAR_CONSTRUCT;
                 if (script_load && failure_sink && !*failure_sink && (global_var || (!last_error_pending[di]
