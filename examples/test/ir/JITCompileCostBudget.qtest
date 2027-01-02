@@ -197,7 +197,8 @@ class JITCompileCostBudgetTest inherits QUnit::Test {
         # 100 statements split into parts of about 19000 LLVM instructions
         string code = getCode(100, False);
         string split_env = "QORE_JIT_SPLIT_MIN_INSTS=1000 QORE_JIT_SPLIT_TARGET_INSTS=500";
-        hash<auto> r = run(code, split_env + " QORE_JIT_MAX_LLVM_INSTRUCTIONS=1");
+        # the check of the sizes lowers all the parts; without it the split is refused before, with a part of its size
+        hash<auto> r = run(code, split_env + " QORE_JIT_MAX_LLVM_INSTRUCTIONS=1 QORE_JIT_CHECK_SIZE_REFERENCE=1");
         *list<int> skipped = skippedSizes(r);
         int largest = splitLargest(r);
         assertTrue(exists skipped, "the split is skipped with a budget of 1: " + r.trace.join("\n"));

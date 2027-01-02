@@ -883,6 +883,16 @@ DLLLOCAL BatchCalleeReturnKind qore_ir_get_fast_entry_return_kind(
 DLLLOCAL bool qore_jit_budget_check_sizes(const std::vector<uint64_t>& sizes, int opt_level, uint64_t budget,
     uint64_t& effective, bool& in_range);
 
+//! Estimates the size of \a func compiled whole that the JIT's size budget is checked on (qore#10101)
+/** Estimates from the Qore IR alone, before LLVM lowering, the effective size that
+    QoreJIT::getMaxJITLLVMInstructions() compares against: real lowered LLVM instructions plus any excess
+    exit-cleanup PHI operands (QoreIRToLLVM::ExitPhiInputsAttr).  Used by jit_split_candidate() to split clearly
+    over-budget functions on their first promotion without a wasted whole-function lowering attempt; a function whose
+    estimate does not exceed the budget is still checked after lowering as before.  The estimate is meant to be low, but
+    it is no bound: a small function can be smaller than its estimate, so it must not refuse a compile.
+*/
+DLLLOCAL size_t qore_jit_estimate_llvm_size(const QoreIRFunction& func);
+
 //! A call-reference adapter defined by a batch module (qore#5725): the fields of a QoreJITCallRefEntry but its
 //! standard entry, which QoreJIT::publishCallRefEntry() gives it
 struct QoreJITCallRefAdapter {

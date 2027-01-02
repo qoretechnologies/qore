@@ -66,6 +66,7 @@ struct QoreValueLayout;
 class QoreCallTargetCheckCache;
 class QoreIRBasicBlock;
 class QoreIRBlockReachability;
+class QoreIRAssignedValueAnalysis;
 class QoreIRInstruction;
 class QoreIRPhiInstruction;
 class AbstractQoreFunctionVariant;
@@ -466,6 +467,16 @@ public:
         size_reference_mode = v;
     }
 
+    //! Records SizeReductions::table_added_max, which only the functions of a split need (qore#10101)
+    void setCountTableAdded(bool v) {
+        count_table_added = v;
+    }
+
+    //! Estimates the size of \a func compiled whole that the JIT's size budget is checked on (qore#10101)
+    /** See qore_jit_estimate_llvm_size()
+    */
+    static size_t estimateLLVMSize(const QoreIRFunction& func);
+
     //! The prefix of the QORE_IR_OPT_STATS lines of the LLVM lowering of a function
     /** "IR-OPT-LLVM" for the code that compiles, and "IR-OPT-LLVM-REFERENCE" in the size reference mode
         (setSizeReferenceMode()), whose code is only measured and then discarded: a function with a reduction that the
@@ -487,6 +498,10 @@ public:
         //! the functions whose exits release temporaries with calls that the size reference mode releases inline
         //! (getExitCleanupPhiInputBudget())
         size_t table_exits = 0;
+        //! an upper bound on the instructions that table_exits add, as the guards of the calls that read the tables
+        //! and the frame of their slots: the lowered code without them is not larger than that of the size reference
+        //! mode (qore#10101); recorded with setCountTableAdded()
+        size_t table_added_max = 0;
         //! The reference mode inlines catch bookkeeping and checks handlers at every try scope (#6392).
         size_t catch_saved_max = 0;
 
@@ -528,6 +543,7 @@ public:
         //! adds the reductions of another lowering
         void add(const SizeReductions& r) {
             table_exits += r.table_exits;
+            table_added_max = addBound(table_added_max, r.table_added_max);
             catch_saved_max = addBound(catch_saved_max, r.catch_saved_max);
             step_events += r.step_events;
             exact_scalar_stores += r.exact_scalar_stores;
@@ -3287,6 +3303,10 @@ private:
     bool emit_debug_info = true;
     //! true when lowering the code that the JIT's size budget is measured on (see setSizeReferenceMode())
     bool size_reference_mode = false;
+    //! true to record SizeReductions::table_added_max (see setCountTableAdded())
+    bool count_table_added = false;
+    //! the calls that release the locals and iterators with a table of the cleanup frame
+    size_t table_calls = 0;
     //! the reductions of the size of the code that the lowering made (see getSizeReductions())
     SizeReductions size_reductions;
     //! true if the size reference mode would keep the inline release of \a count entries at \a edges exit edges
@@ -3783,6 +3803,22 @@ private:
     //! whether each block of the function being lowered is in a cycle (isLoweringBlockInCycle())
     std::unordered_map<const QoreIRBasicBlock*, bool> block_in_cycle;
 
+    //! Lazily-built per-function assigned-value analysis for the function currently being lowered (qore#10101)
+    /** A shared pointer, whose deleter is made where the type is complete (QoreIRToLLVM.cpp).
+        Built into a local and cached only on complete success so a cancellation or failure never caches a partial
+        result.
+    */
+    std::shared_ptr<QoreIRAssignedValueAnalysis> assigned_value_analysis;
+    const QoreIRFunction* assigned_value_analysis_func = nullptr;
+    bool assigned_value_analysis_attempted = false;
+
+    //! Returns the cached assigned-value analysis for \a func, building it on first use (nullptr if unavailable)
+    const QoreIRAssignedValueAnalysis* getAssignedValueAnalysis(const QoreIRFunction& func);
+
+    //! Convenience wrapper querying the cached assigned-value analysis for \a func
+    bool areValuesProvenAssignedAt(const QoreIRFunction& func, const QoreIRInstruction* point,
+        const std::vector<QoreIRValue>& values);
+
     // Emit qore_rt_exec_on_block_exit call to execute registered on_block_exit handlers
     void emitOnBlockExitExec(llvm::Module& module);
 
@@ -4170,7 +4206,11 @@ private:
     // collapses the flag-alloca forest that makes -O3 compile times pathological
     // on large functions.  Called once per function, after all lowering and
     // finalization is complete but before IR verification.
-    void emitLifetimeAnnotations(llvm::Function* llvm_func);
+    /** @param llvm_func the function
+        @return an upper bound on the markers that the function has because of its cleanup tables (see
+            SizeReductions::table_added_max)
+    */
+    size_t emitLifetimeAnnotations(llvm::Function* llvm_func);
 
     //! Removes the loads and stores of the scalar slots of a lowered function that cannot change what the function
     //! does (qore#8317)

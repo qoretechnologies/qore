@@ -94,6 +94,27 @@ at level 3, on against off, before and after qore#8350):
     The instructions that the slot simplification removed are added back exactly (see below), so they do not make the
     size a lower bound: only step events do.
   - A cost that no budget admits is reported as `more than 9223372036854775807`.
+  - When a module carries excess exit-cleanup PHI operands (`ExitPhiInputsAttr`, qore#8143), `QORE_JIT_TIMING`
+    reports them separately (`(includes N excess exit PHI operands)`, qore#10101) alongside the effective size and
+    module instruction count.
+- **Pre-lowering split selection:** before full lowering, `jit_split_candidate()` also estimates the size from the IR
+  (`qore_jit_estimate_llvm_size()`, qore#10101) of functions with at least
+  `QORE_JIT_SPLIT_TARGET_INSTS` IR instructions; functions already over `QORE_JIT_MAX_LLVM_INSTRUCTIONS` by this
+  estimate are split on their first promotion without a wasted whole-function lowering, while borderline functions keep
+  the post-lowering check and `retryJITCompilationSplit()` fallback. The estimate is meant to be low, but it is no
+  bound: a small function can be smaller than its estimate (147 of 54,076 functions of the modules in `qlib`, by at
+  most 364 instructions, all with fewer than 1,500 IR instructions). So it only chooses what is split; it does not
+  refuse a compile by itself.
+- **A split over the budget:** the functions of a split are lowered one after the other, and their cost is added up on
+  the way (`jit_check_split_parts()`, qore#10101): when the parts lowered so far are over the budget, the split is
+  refused without the lowering of the others and without the one in the size reference mode. The decision is that of
+  the whole split, as each part is counted with no more than its size in the size reference mode: the code as lowered
+  can be larger by shared catch helpers (`SizeReductions::catch_saved_max`), and a part that has them is not counted,
+  and by the code that the cleanup tables add (`SizeReductions::table_added_max`), which is taken off, as are the PHI
+  operands of a part with such tables. Debug builds check this for each split that is lowered in both modes
+  (`jit_check_part_bounds()`). The reported size is a lower bound (`at least N`), followed by the number of the
+  functions counted; such a refusal has no line with the sizes of the split and does not name excess exit PHI
+  operands. With `QORE_JIT_CHECK_SIZE_REFERENCE` everything is lowered and the size is exact.
 - **Arithmetic:** the costs are 128-bit integers (`qore_jit_cost_t`). They are exact for every budget and size up to
   `INT64_MAX`, the largest budget accepted, and sums saturate. The inverse is a bounded binary search.
 
@@ -213,7 +234,8 @@ function of these tests changes tier, and the times are within noise (-3.4% to +
 **Compile instructions of the generated fixtures** (callgrind with `--toggle-collect` on the JIT's compile
 functions): compiled natively (before the sum rule) and with the default budget, which keeps their split top-level
 functions on the IR tier (the lowering, the size reference lowering, the check and the other compiles of the fixture
-remain):
+remain); measured before the early refusal of a split (qore#10101), which leaves out the size reference lowering and
+most of the lowering of the first one:
 
 |!fixture|!compiled natively|!default budget
 |`ir/arith-parse-result-types/arith-result-cases.q`|228.0e9|37.5e9

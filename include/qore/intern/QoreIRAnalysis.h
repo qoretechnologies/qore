@@ -947,6 +947,121 @@ using QoreIRBoxedReturnParamQuery = std::function<bool(
     const AbstractQoreFunctionVariant*, const QoreIRInstruction*,
     int8_t&)>;
 
+//! The loads of local variables whose variable is assigned where it is loaded, in a dataflow of the assigned locals
+/** The value of a load is that of the variable at the load: an assignment of the variable between the load and the use
+    of the value does not change it, so the locals that are assigned at the use do not say that the value is assigned.
+
+    The dataflow adds each load in a block that it visits before its first pass (add()), as every local counts as
+    assigned in a block that is not visited yet, and each pass removes the loads whose variable is not assigned where
+    they are (note()).  Loads are only removed then, as locals are only removed from the sets of the blocks, so the
+    passes end; one that removes a load must be followed by another, as a store of the loaded value can be in a block
+    that was visited before.  When the passes are done, the loads that are left are those of assigned variables; a load
+    in a block that is never visited is not one of them.
+*/
+class QoreIRAssignedLoads {
+public:
+    //! Adds a load before the first pass; any other instruction is ignored
+    void add(const QoreIRInstruction* inst) {
+        if (!isLoad(inst)) {
+            return;
+        }
+        if (inst->result.id >= loads.size()) {
+            loads.resize(static_cast<size_t>(inst->result.id) + 1);
+        }
+        loads[inst->result.id] = 1;
+    }
+
+    //! Removes a load whose variable is not in the locals assigned before it; any other instruction is ignored
+    /** @return true if the load was removed: another pass is needed */
+    template <typename KnownLocals>
+    bool note(const QoreIRInstruction* inst, const KnownLocals& known_locals) {
+        if (!isLoad(inst) || !count(inst->result)) {
+            return false;
+        }
+        const LocalVar* local = static_cast<const QoreIRLocalInstruction*>(inst)->local;
+        if (local && known_locals.count(local)) {
+            return false;
+        }
+        loads[inst->result.id] = 0;
+        return true;
+    }
+
+    //! Returns true if the value is that of a load whose variable is assigned where it is loaded
+    bool count(QoreIRValue value) const {
+        return value.id < loads.size() && loads[value.id];
+    }
+
+private:
+    //! one entry for each value of the function up to the last load
+    std::vector<uint8_t> loads;
+
+    static bool isLoad(const QoreIRInstruction* inst) {
+        return (inst->opcode == QoreIROpcode::LoadLocal || inst->opcode == QoreIROpcode::LoadClosure)
+            && inst->result.isValid();
+    }
+};
+
+//! Cached per-function forward dataflow answering whether IR values are proven assigned at an instruction (qore#10101)
+/** Computes the same flow-sensitive must-assigned local bitset at every reachable block entry once per function, then
+    answers point queries in O(1) lookup plus forward intra-block cursor advance instead of rebuilding the CFG,
+    definition table, and fixed-point dataflow on every guarded hash read or initializer check.
+
+    The underlying @ref QoreIRFunction must not be mutated between build() and queries.
+*/
+class QoreIRAssignedValueAnalysis {
+public:
+    //! Computes the fixed-point assigned-local entry states for \a func
+    /** @return true on completion; false if \a func cannot be analyzed (empty, opaque AST local access, stack reserve
+        reached, or cancellation requested), leaving isValid() false
+    */
+    DLLLOCAL bool build(const QoreIRFunction& func, size_t* check_count = nullptr);
+
+    //! Returns true if build() completed successfully
+    DLLLOCAL bool isValid() const {
+        return valid;
+    }
+
+    //! Returns the IR function this analysis was built for (nullptr if invalid)
+    DLLLOCAL const QoreIRFunction* getFunction() const {
+        return func_ptr;
+    }
+
+    //! Returns true when every value in \a values is proven assigned and non-NOTHING at \a point
+    DLLLOCAL bool areValuesProvenAssignedAt(const QoreIRInstruction* point,
+        const std::vector<QoreIRValue>& values, size_t* check_count = nullptr) const;
+
+    //! Number of transfer steps executed during build() (for scaling tests)
+    DLLLOCAL uint64_t getBuildWorkUnits() const {
+        return build_work_units;
+    }
+
+    //! Number of transfer steps executed across areValuesProvenAssignedAt() queries (for scaling tests)
+    DLLLOCAL uint64_t getQueryWorkUnits() const {
+        return query_work_units;
+    }
+
+private:
+    const QoreIRFunction* func_ptr = nullptr;
+    bool valid = false;
+    size_t num_locals = 0;
+    size_t num_words = 0;
+    std::unordered_map<const LocalVar*, size_t> local_to_index;
+    std::vector<const QoreIRInstruction*> definitions;
+    std::unordered_map<const QoreIRInstruction*, std::pair<uint32_t, uint32_t>> inst_locations;
+    std::vector<uint8_t> reachable;
+    std::vector<uint64_t> block_in;
+    //! the loads whose variables are assigned where they are loaded, as the passes of build() left them
+    QoreIRAssignedLoads assigned_loads;
+    mutable uint32_t cursor_block = UINT32_MAX;
+    mutable uint32_t cursor_inst_idx = 0;
+    mutable std::vector<uint64_t> cursor_bits;
+    uint64_t build_work_units = 0;
+    mutable uint64_t query_work_units = 0;
+
+    DLLLOCAL bool transferInstruction(const QoreIRInstruction* inst, uint64_t* known_words,
+        size_t& check_count, uint64_t& work_units) const;
+};
+
 /** Proves that all values are assigned at the point immediately before an instruction.
 
     Plain locals and closure-scoped locals (top-level script variables, captured locals, and any
@@ -991,10 +1106,12 @@ bool qore_ir_hashdecl_literal_keys_prechecked(const QoreIRInstruction* initializ
            established assigned, non-boxed scalar facts for every operand
     @param checked_values the values of qore_ir_find_checked_values(): any other value remains on
            the checked path, and so does every value with nullptr
+    @param assigned_analysis optional prebuilt per-function assigned-value analysis to reuse across queries
     @return true only when runtime member value checks can be elided */
 bool qore_ir_hashdecl_literal_values_prechecked(const QoreIRFunction& func,
     const QoreIRInstruction* initializer, const TypedHashDecl* target,
-    bool operands_native_and_assigned, const std::unordered_set<uint32_t>* checked_values);
+    bool operands_native_and_assigned, const std::unordered_set<uint32_t>* checked_values,
+    const QoreIRAssignedValueAnalysis* assigned_analysis = nullptr);
 
 //! Return true when a literal contains every target member in declaration order.
 /** @param initializer candidate constant-key hash literal
