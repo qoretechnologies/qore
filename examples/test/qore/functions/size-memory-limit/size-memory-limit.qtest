@@ -482,8 +482,11 @@ class SizeMemoryLimitTest inherits QUnit::Test {
         }
         foreach string op in ("sprintf", "precision", "format", "number", "replace", "join", "random", "list",
             "range", "nested", "indent") {
-            string out = backquote(sprintf("%s %s/peak.q %s 2>&1", TestInterpreter::qore_interpreter(),
-                get_script_dir(), op));
+            # the peak is that of the whole process: a compilation in the background would add its own memory and the
+            # pages of the compiler's code (more than 10 MB), so the program is interpreted; with jemalloc (musl), the
+            # blocks that a growing text has left are given back at once
+            string out = backquote(sprintf("MALLOC_CONF=dirty_decay_ms:0,muzzy_decay_ms:0 %s --exec-mode=ir "
+                "%s/peak.q %s 2>&1", TestInterpreter::qore_interpreter(), get_script_dir(), op));
             assertRegex("^SANDBOX-MEMORY-LIMIT\n", out, op);
             *list<*string> m = (out =~ x/grown: ([0-9]+)/);
             # the result has 48 MB, the limit is 4 MB
