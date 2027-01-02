@@ -1,5 +1,7 @@
 a lazy shared value (TogetherDataProvider): set shared: True, operation shared: True, request type shared: True, actions: True; the tenant changes the request type: SANDBOX-REGISTRATION-ERROR; copies the set: shared: False, its operation shared: True; deletes the operation: SHARED-OBJECT-ERROR; deletes the set: SHARED-OBJECT-ERROR
-a lazy value of the action catalog (ExaDataProvider): set shared: True, operation shared: True, request type shared: True, actions: True; the tenant changes the request type: SANDBOX-REGISTRATION-ERROR; copies the set: shared: False, its operation shared: True; deletes the operation: SHARED-OBJECT-ERROR; deletes the set: SHARED-OBJECT-ERROR
+a lazy value of the action catalog (ExaDataProvider): set shared: True, operation shared: True, request type shared: False, actions: True; the tenant changes the request type: changed (pending: True -> True, own: True, same tenant: False); copies the set: shared: False, its operation shared: True; deletes the operation: SHARED-OBJECT-ERROR; deletes the set: SHARED-OBJECT-ERROR
+later readers of TogetherDataProvider request type: other tenant: False (still pending: False), trusted: False (still pending: False, shared: True); tenant changes kept type: SANDBOX-REGISTRATION-ERROR
+later readers of ExaDataProvider request type: other tenant: False (still pending: True), trusted: False (still pending: False, shared: True); tenant changes kept type: SANDBOX-REGISTRATION-ERROR
 the tenant builds a deferred output type: type: "HashDataType", still pending: True
 trusted code builds it: still pending: False, the type is shared: True; the tenant changes it: SANDBOX-REGISTRATION-ERROR
 trusted code uses the sets: True, True
