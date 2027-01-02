@@ -5298,6 +5298,26 @@ QoreSocketObject::QoreSocketObject(QoreSocketObject& orig, int descriptor)
     dst->setFastContext(src->getOrCreateFastContext());
 }
 
+QoreSocketObject* qore_socket_object_private::createConnected(int fd, int family, int type, int protocol) {
+    QoreSocket* sock;
+    try {
+        sock = new QoreSocket(fd, family, type, protocol, QCS_DEFAULT);
+    } catch (...) {
+        ::close(fd);
+        throw;
+    }
+    // the descriptor is born non-blocking (qore_socketpair_cloexec_nonblock()); record that so blocking calls and
+    // async I/O do not toggle O_NONBLOCK back off (qore#9151)
+    qore_socket_private::get(*sock)->fd_nonblocking.store(true, std::memory_order_relaxed);
+    // a failure here deletes the socket, which closes the descriptor
+    try {
+        return new QoreSocketObject(sock);
+    } catch (...) {
+        delete sock;
+        throw;
+    }
+}
+
 QoreSocketObject::QoreSocketObject() : priv(new my_socket_priv) {
     priv->socket->priv->async_io_route_key = getIoIdentityHash();
 }

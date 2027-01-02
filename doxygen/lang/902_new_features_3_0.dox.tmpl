@@ -571,6 +571,11 @@
     Linux and macOS, the process ID of the process at the other end of a UNIX domain socket
     (<a href="https://github.com/qoretechnologies/qore/issues/10495">issue 10495</a>).
 
+    @par Connected Socket Pairs Without a Listener
+    @ref Qore::Socket::socketpair() "Socket::socketpair()" returns two connected sockets that need no listener, port or
+    file system path and can run a TLS handshake against each other
+    (<a href="https://github.com/qoretechnologies/qore/issues/9151">issue 9151</a>).
+
     @par HTTP Server Frames With a Marker
     The HTTP server modules give a handler a @ref HttpServer::ServerFrameMarker "ServerFrameMarker" in each frame around
     its code that the handler can verify, so that it can give a context only to the server's frames (see

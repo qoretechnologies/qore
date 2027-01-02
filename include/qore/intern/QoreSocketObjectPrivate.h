@@ -97,6 +97,13 @@ public:
         priv->idle_check.finishReadPass(*so, poll_info);
     }
 
+    //! Creates a socket object that owns an open connected descriptor (Socket::socketpair(), qore#9151)
+    /** The descriptor is always owned by the library from the call on: it is closed with the socket object, and
+        closed here if the object cannot be created (out of memory, in which case the exception is thrown), so that
+        the caller never closes it
+    */
+    DLLLOCAL static QoreSocketObject* createConnected(int fd, int family, int type, int protocol);
+
     //! Returns the bytes of the socket's send buffer that the peer has not acknowledged, or 0 if unknown
     DLLLOCAL int64 getUnacknowledgedSendBytes() const;
 

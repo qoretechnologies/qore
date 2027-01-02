@@ -1,0 +1,491 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# test-platform: macos - Socket::socketpair() uses the fcntl() close-on-exec fallback without SOCK_CLOEXEC on macOS
+# Copyright 2026 Qore Technologies, s.r.o.
+
+%modern
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../../qlib"
+%requires QUnit
+%requires FsUtil
+%requires ../../../TestInterpreter.qm
+
+%exec-class SocketPairTest
+
+#! Tests Socket::socketpair(): two connected sockets that need no listener, port or file system path (qore#9151)
+public class SocketPairTest inherits QUnit::Test {
+    public {
+        #! Test certificate for localhost and 127.0.0.1, valid until 2126 (same test PKI as SocketLiveTlsVerify.qtest)
+        const GoodCert = "-----BEGIN CERTIFICATE-----
+MIIDOTCCAiGgAwIBAgIUb/hhtacVbMRFB9IjBCEsMk0fNK4wDQYJKoZIhvcNAQEL
+BQAwFzEVMBMGA1UEAwwMUW9yZSBUZXN0IENBMCAXDTI2MDkyNzE1MzA0OFoYDzIx
+MjYwOTAzMTUzMDQ4WjAUMRIwEAYDVQQDDAlsb2NhbGhvc3QwggEiMA0GCSqGSIb3
+DQEBAQUAA4IBDwAwggEKAoIBAQCV1xww09YCd0nlSlHTcSvmd2+w+iECqGYJZ0LC
+yMv/5sL8912f7vPkkPluxhC99obnLdd63B4ULzTuoN2qDfC+bV1iDezfH3wjW2Mi
+woWXacUQLsqAA/1H5bVuafOEsnYn5azqb3rVDSGDaA78dfuKMfjVgouQq0j36xct
+Qp9Sck6OEitp387lRoM0oXkC5iEvOQa+cqEV22xQsnbyj3qWQb4OSH9r3MDqkCNA
+cPXgVmXz8C8iJzROiKszGNugWm/9Wd+KqFsP7IwHP1x9R7zsMctD2utLzg8uE7PC
+xhz7QxfdRxF/Kt7AX5IEOhPKKX65lzAFMXfIMqB+DhMqer1HAgMBAAGjfjB8MBoG
+A1UdEQQTMBGCCWxvY2FsaG9zdIcEfwAAATAJBgNVHRMEAjAAMBMGA1UdJQQMMAoG
+CCsGAQUFBwMBMB0GA1UdDgQWBBRrykHXWldynutxb8kegXI2TDL/wjAfBgNVHSME
+GDAWgBQ2CBUEL5ruKIV7QY19uhPlrVqtezANBgkqhkiG9w0BAQsFAAOCAQEAICu/
+eAbP2pLfzfg2OehX2Md42ESOal0UMpXrfX5Y5FZuk7zbz4YhEUGlOTcayhkzJywt
+eO1a04VCpwhOhKMg47/d/sKaZ6s2y9kXG28nt/EtBSB1jlgyd1bETJTmqTAuLnUT
+qgZgZwmYJ+/UQJNySQQg2oi3hJsTfaK1VLe1+Eo1XwDocUsTZZy3h2hBKQgByMja
+Rwtsu7UOGp2wmXPpXcJIsX6lj/vY15f0EwbWBnUY2TN02TLQUaJmN1o4o1kOQe0H
+BruWF8zd4JEPIHXXq/5WJVF5UPDOktEsK+z4CTZmNxHPJyUrNrlKQBYNZkXIaM3M
+cT/QPnxjlFfMh4oBxA==
+-----END CERTIFICATE-----";
+
+        const GoodKey = "-----BEGIN PRIVATE KEY-----
+MIIEvQIBADANBgkqhkiG9w0BAQEFAASCBKcwggSjAgEAAoIBAQCV1xww09YCd0nl
+SlHTcSvmd2+w+iECqGYJZ0LCyMv/5sL8912f7vPkkPluxhC99obnLdd63B4ULzTu
+oN2qDfC+bV1iDezfH3wjW2MiwoWXacUQLsqAA/1H5bVuafOEsnYn5azqb3rVDSGD
+aA78dfuKMfjVgouQq0j36xctQp9Sck6OEitp387lRoM0oXkC5iEvOQa+cqEV22xQ
+snbyj3qWQb4OSH9r3MDqkCNAcPXgVmXz8C8iJzROiKszGNugWm/9Wd+KqFsP7IwH
+P1x9R7zsMctD2utLzg8uE7PCxhz7QxfdRxF/Kt7AX5IEOhPKKX65lzAFMXfIMqB+
+DhMqer1HAgMBAAECggEAEuBGbOBC1YyxgnEaXcij/ySMrX7VKcCNGiIoBuHE0TgA
+2F1RLhSsJN8ejRXmhgfIdtcPjiqsn15TDLy3L/URnuuoF/IpJPKScOHSW06mBa0N
+Zjx+xiG6hpQphv9R7iWNPPlyDxZ8ItrEngk92hAC4CXrcvo/Grp5NsIm6Uy7RWdv
+hTyoL3EWBg6dLHzEGJJprmOh4t+2o5FF3Kt3Rckaw755ALw0sFwdPEnooAjF6ZE3
+rGt4b1GvGH157gzjGwav2ORYUQtcVlfr/+aSsKe6+Jl4OzlGopXF5Gfxcthlb0Ci
+NIswH9/Jaqou0gv8yYLPcld5wuxfXhlTiCPbC2++AQKBgQDSUjHpEn4SruKDNN4g
+rwxHHc2LL7HlrQLTre37sRF6xudsOp9LL7IFImX+Z9Vscp/OyzNEsRu+dwuWyBQd
+aeU9fjKh3A49hA7aL7Wirh88KlRvYyzuL+1YJQO4Lqr1ExLk4ZZtxervcFSV53Wl
+d48gApbBDFmRESlmge65Pkbf8wKBgQC2YjIzFRwbvi9Ph+OTM2auYl8SLXaDve8g
+JDb2wHz9bVR3jonHsLsuIEDQMlzXP1pF3jjL1+y/8eOz0AQ2B4S8bqa1FLCFrfdr
+pVmFffeFtVLqHqX+Or+1Ozzyz1XwGprSFBS2O7utgA4p32ivJPjaFwj9CYV5PjVU
+uuaxwjGWXQKBgD7N0J2aqg8GLhmkBdiYrP/nhGNVwLem7Dstqu0HuQKCtsR41Oxs
+t6oU1YQcmXyi1dm4j/ypLnG3trw1ztvhrVSphJEU1yPDdXPt3z1O5YDf2wrQALC3
+mxZBJ1UuilpYccHrIzJwcXFCh9+jmFvq0dBrNX08JNrO1yAHGLQ0RpHFAoGAI3zX
+57ijz4IiEoeOcIX/5M6fURonhVrfvJFPYJPzvhwX42uIw6JPyZndAqXKCtf46L9k
+rcVF+9NFSyeeqiSsXz3okjOEZX6ENh3mXWM1Vn8BsyxjgCROSSVNprFRN3b1yQq/
+PPZCfm/8UYl3BR1cjpMM3K+NmRnRprr3SH9QxsECgYEAgTR94CDtYFnOf6fYlKrS
+LS2vudPAPnPgvnMyoXqkdMVXPFaGt2H0jZbqJNeZ4rDD+F7xKw7Bh7dobks+nTpE
+DlzqJCYj569YNnMxXATrUXWlZKA2gUadYwrQYdoIe4eI8pAa5q2BgY7PsaqyFN0q
++QCcroH4V1WH5zPROGJoPVc=
+-----END PRIVATE KEY-----";
+    }
+
+    constructor() : Test("SocketPairTest", "1.0") {
+        addTestCase("basic", \basicTest());
+        addTestCase("data both ways", \dataBothWaysTest());
+        addTestCase("close and end of file", \closeEofTest());
+        addTestCase("timeout and non-blocking", \timeoutTest());
+        addTestCase("write timeout when unread", \writeTimeoutTest());
+        addTestCase("encoding and type", \encodingTest());
+        addTestCase("tls", \tlsTest());
+        addTestCase("many pairs", \manyPairsTest());
+        addTestCase("sandbox", \sandboxTest());
+        addTestCase("sandbox deny-all policy and origin marks", \sandboxPolicyAndOriginTest());
+        addTestCase("not inherited by a program", \cloexecTest());
+        addTestCase("close-on-exec fallback without SOCK_CLOEXEC", \cloexecFallbackTest());
+        addTestCase("descriptor exhaustion", \exhaustionTest());
+        addTestCase("allocation failure", \allocationFailureTest());
+        set_return_value(main());
+    }
+
+    basicTest() {
+        list<Socket> pair = Socket::socketpair();
+        on_exit {
+            pair[0].close();
+            pair[1].close();
+        }
+        assertEq(2, pair.size());
+        assertTrue(pair[0] instanceof Socket);
+        assertTrue(pair[1] instanceof Socket);
+        assertTrue(pair[0].isOpen());
+        assertTrue(pair[1].isOpen());
+        assertFalse(pair[0].isSecure());
+        # each call makes new sockets, not connected to those of an earlier call
+        list<Socket> pair2 = Socket::socketpair();
+        on_exit {
+            pair2[0].close();
+            pair2[1].close();
+        }
+        pair[0].send("a");
+        assertFalse(pair2[1].isDataAvailable(0));
+        assertTrue(pair[1].isDataAvailable(5s));
+        assertEq("a", pair[1].recv(1, 5s));
+        # the sockets are of the UNIX family and have no address, their own or their peer's
+        foreach Socket sock in (pair) {
+            foreach hash<auto> info in (sock.getSocketInfo(), sock.getPeerInfo()) {
+                assertEq(AF_UNIX, info.family);
+                assertEq("unix", info.familystr);
+                assertEq("<anonymous unix socket>", info.address);
+            }
+        }
+    }
+
+    dataBothWaysTest() {
+        list<Socket> pair = Socket::socketpair();
+        on_exit {
+            pair[0].close();
+            pair[1].close();
+        }
+        Socket a = pair[0];
+        Socket b = pair[1];
+        assertEq(0, a.send("hello"));
+        assertEq("hello", b.recv(5, 5s));
+        assertEq(0, b.send("world"));
+        assertEq("world", a.recv(5, 5s));
+        # binary data and integers
+        a.send(<0001ff80>);
+        assertEq(<0001ff80>, b.recvBinary(4, 5s));
+        b.sendi4(-123456);
+        assertEq(-123456, a.recvi4(5s));
+        a.sendi8(1 << 40);
+        assertEq(1 << 40, b.recvi8(5s));
+        # a larger message in both directions at once
+        string big;
+        for (int i = 0; i < 2000; ++i) {
+            big += sprintf("line %d\n", i);
+        }
+        background sub () { a.send(big); }();
+        assertEq(big, b.recv(big.size(), 10s));
+    }
+
+    closeEofTest() {
+        list<Socket> pair = Socket::socketpair();
+        on_exit {
+            pair[0].close();
+            pair[1].close();
+        }
+        pair[0].send("bye");
+        pair[0].close();
+        assertFalse(pair[0].isOpen());
+        # the data sent before the close is read, then the end of file
+        assertEq("bye", pair[1].recv(3, 5s));
+        assertThrows("SOCKET-CLOSED", sub () { pair[1].recvBinary(1, 5s); });
+        # reading again after the end of file still reports it
+        assertThrows("SOCKET-CLOSED", sub () { pair[1].recvBinary(1, 5s); });
+    }
+
+    timeoutTest() {
+        list<Socket> pair = Socket::socketpair();
+        on_exit {
+            pair[0].close();
+            pair[1].close();
+        }
+        # nothing to read: the call returns when the timeout expires
+        assertThrows("SOCKET-TIMEOUT", sub () { pair[0].recv(1, 100ms); });
+        assertFalse(pair[0].isDataAvailable(0));
+        pair[1].send("x");
+        assertTrue(pair[0].isDataAvailable(5s));
+        assertTrue(pair[0].isWriteFinished(5s));
+        # Socket::poll() reports readability on the receiving end
+        list<hash<SocketPollInfo>> ready = Socket::poll((<SocketPollInfo>{"events": SOCK_POLLIN, "socket": pair[0]},),
+            5s);
+        assertEq(1, ready.size());
+        assertTrue((ready[0].events & SOCK_POLLIN) != 0);
+        assertEq("x", pair[0].recv(1, 5s));
+    }
+
+    writeTimeoutTest() {
+        list<Socket> pair = Socket::socketpair();
+        on_exit {
+            pair[0].close();
+            pair[1].close();
+        }
+        # writing more than the kernel socket buffer to an end that nobody reads must end with SOCKET-TIMEOUT
+        # (proves fd_nonblocking is set and timed writes do not block indefinitely)
+        binary chunk = binary(strmul("a", 65536));
+        bool timed_out = False;
+        try {
+            for (int i = 0; i < 512; ++i) {
+                pair[0].send2(chunk, 100ms);
+            }
+        } catch (hash<ExceptionInfo> ex) {
+            assertEq("SOCKET-TIMEOUT", ex.err);
+            timed_out = True;
+        }
+        assertTrue(timed_out, "write larger than buffer to unread peer must hit SOCKET-TIMEOUT");
+    }
+
+    encodingTest() {
+        list<Socket> pair = Socket::socketpair();
+        on_exit {
+            pair[0].close();
+            pair[1].close();
+        }
+        assertEq(get_default_encoding(), pair[0].getEncoding());
+        assertEq(get_default_encoding(), pair[1].getEncoding());
+        pair[0].setEncoding("ISO-8859-1");
+        pair[0].send("é");
+        # the other end keeps its own encoding and receives the byte unchanged
+        assertEq(get_default_encoding(), pair[1].getEncoding());
+        assertEq(<e9>, pair[1].recvBinary(1, 5s));
+    }
+
+    tlsTest() {
+        list<Socket> pair = Socket::socketpair();
+        on_exit {
+            pair[0].close();
+            pair[1].close();
+        }
+        Socket client = pair[0];
+        Socket server = pair[1];
+        server.setCertificate(new SSLCertificate(GoodCert));
+        server.setPrivateKey(new SSLPrivateKey(GoodKey));
+        Counter done(1);
+        hash<auto> result;
+        background sub () {
+            on_exit {
+                done.dec();
+            }
+            try {
+                server.upgradeServerToSSL(10s);
+                result.secure = server.isSecure();
+                result.request = server.recv(4, 10s);
+                server.send("pong");
+            } catch (hash<ExceptionInfo> ex) {
+                result.err = ex.err + ": " + ex.desc;
+            }
+        }();
+        # the pair has no host name to verify the certificate for
+        client.setSslVerifyMode(SSL_VERIFY_NONE);
+        Queue q();
+        client.setEventQueue(q);
+        client.upgradeClientToSSL(10s);
+        assertTrue(client.isSecure());
+        # the events of the socket reach its queue
+        list<int> events;
+        while (q.size()) {
+            events += q.get(1s).event;
+        }
+        assertTrue(inlist(EVENT_START_SSL, events), sprintf("events: %y", events));
+        client.send("ping");
+        assertEq("pong", client.recv(4, 10s));
+        assertEq(0, done.waitForZero(10s));
+        assertEq(NOTHING, result.err);
+        assertTrue(result.secure);
+        assertEq("ping", result.request);
+        assertTrue(client.getSSLCipherName().val());
+        assertEq(client.getSSLCipherName(), server.getSSLCipherName());
+    }
+
+    manyPairsTest() {
+        # no descriptor is held by a pair that was closed: many pairs can be made in turn
+        for (int i = 0; i < 300; ++i) {
+            list<Socket> pair = Socket::socketpair();
+            pair[0].send("x");
+            assertEq("x", pair[1].recv(1, 5s));
+            pair[0].close();
+            pair[1].close();
+        }
+    }
+
+    sandboxTest() {
+        # the class is in the network domain: a program that may not use it cannot call the method
+        Program p(PO_NO_NETWORK);
+        assertThrows("INVALID-METHOD", "functional domain: NETWORK",
+            \p.parse(), ("sub f() { Socket::socketpair(); }", "sandbox"));
+        # a program that may use the network can
+        Program p2(PO_NO_FILESYSTEM | PO_NO_PROCESS_CONTROL);
+        p2.parse("int sub f() { return Socket::socketpair().size(); }", "allowed");
+        assertEq(2, p2.callFunction("f"));
+    }
+
+    sandboxPolicyAndOriginTest() {
+        # a SandboxManager network policy that denies all addresses still allows Socket::socketpair()
+        # because nothing outside the process is reached
+        SandboxManager deny_sm();
+        deny_sm.setNetworkDefaultPolicy(False);
+        Program p_deny(PO_NEW_STYLE);
+        p_deny.setSandboxManager(deny_sm);
+        p_deny.parse("
+%modern
+hash<auto> sub run_checks() {
+    hash<auto> res;
+    list<Socket> pair = Socket::socketpair();
+    on_exit {
+        pair[0].close();
+        pair[1].close();
+    }
+    pair[0].send('ok');
+    res.recv = pair[1].recv(2, 5s);
+    try {
+        Socket s();
+        s.connect('127.0.0.1:1', 100ms);
+        res.connect_err = 'CONNECTED';
+    } catch (hash<ExceptionInfo> ex) {
+        res.connect_err = ex.err;
+    }
+    return res;
+}
+", "deny-all-network");
+        hash<auto> res = p_deny.callFunction("run_checks");
+        assertEq("ok", res.recv);
+        assertEq("NETWORK-ACCESS-DENIED", res.connect_err);
+
+        # both ends of Socket::socketpair() created in a sandboxed program carry the same origin marks
+        # (provenance and owner) as new Socket() created in the same program
+        SandboxManager origin_sm();
+        origin_sm.setIsolationDomain("socketpair-origin-test");
+        Program p_origin(PO_NEW_STYLE);
+        p_origin.setSandboxManager(origin_sm);
+        p_origin.parse("
+%modern
+hash<auto> sub make_sockets() {
+    return {
+        'ctor': new Socket(),
+        'pair': Socket::socketpair(),
+    };
+}
+", "origin-marks");
+        hash<auto> objs = p_origin.callFunction("make_sockets");
+        on_exit {
+            objs.ctor.close();
+            objs.pair[0].close();
+            objs.pair[1].close();
+        }
+        assertThrows("SANDBOX-REGISTRATION-ERROR", "records the provenance of a sandbox",
+            \SandboxManager::checkPublishedObjects(), {"s": objs.ctor});
+        assertThrows("SANDBOX-REGISTRATION-ERROR", "records the provenance of a sandbox",
+            \SandboxManager::checkPublishedObjects(), {"s": objs.pair[0]});
+        assertThrows("SANDBOX-REGISTRATION-ERROR", "records the provenance of a sandbox",
+            \SandboxManager::checkPublishedObjects(), {"s": objs.pair[1]});
+    }
+
+    # the storage of the returned list fails to grow: the method raises MEMORY-ALLOCATION-ERROR, and the Socket objects
+    # are neither released twice nor leaked (the list owns each Socket object whatever the outcome of the push).  Runs
+    # in a child process, where the only allocation that the armed hook can reach is the one of the method
+    allocationFailureTest() {
+        if (!Option::HAVE_LIBRARY_DEBUGGING) {
+            testSkip("dbg_fail_allocation() is only in debug builds of the library");
+        }
+        string script = "%modern
+string err = 'none';
+try {
+    dbg_fail_allocation(1, 0);
+    list<Socket> p = Socket::socketpair();
+} catch (hash<ExceptionInfo> ex) {
+    err = ex.err;
+}
+dbg_fail_allocation(0, 0);
+list<Socket> q = Socket::socketpair();
+q[0].send('x');
+printf('%s %s', err, q[1].recv(1, 5s));
+q[0].close();
+q[1].close();
+";
+        TmpFile tf("socketpair-", ".q");
+        tf.file.write(script);
+        tf.file.close();
+        foreach string mode in ("ast", "ir", "jit", "tiered") {
+            int rc;
+            string out = backquote(sprintf("%s --enable-debug --exec-mode=%s %s", TestInterpreter::qore_interpreter(),
+                mode, tf.path), \rc);
+            assertEq("MEMORY-ALLOCATION-ERROR x", trim(out), mode);
+            assertEq(0, rc, mode);
+        }
+    }
+
+    cloexecTest() {
+        # a program that the process starts does not inherit the descriptors of the pair
+        if (PlatformOS != "Linux") {
+            testSkip("/proc/self/fd is Linux only");
+        }
+        list<string> child_before = trim(backquote("ls /proc/self/fd")).split("\n");
+        hash<string, bool> parent_before = map {basename($1): True}, glob("/proc/self/fd/*");
+        list<Socket> pair = Socket::socketpair();
+        list<Socket> pair2 = Socket::socketpair();
+        on_exit {
+            pair[0].close();
+            pair[1].close();
+            pair2[0].close();
+            pair2[1].close();
+        }
+        list<string> new_fds = select (map basename($1), glob("/proc/self/fd/*")), !parent_before{$1};
+        assertEq(4, new_fds.size(), "parent holds four new descriptors for the two pairs");
+        list<string> child_after = trim(backquote("ls /proc/self/fd")).split("\n");
+        assertEq(child_before.size(), child_after.size(),
+            sprintf("the listing process fd count changed from %d to %d", child_before.size(), child_after.size()));
+        foreach string fd in (new_fds) {
+            assertFalse(inlist(fd, child_after),
+                sprintf("socketpair descriptor %s must not be inherited by child process", fd));
+        }
+    }
+
+    cloexecFallbackTest() {
+        if (!Option::HAVE_LIBRARY_DEBUGGING) {
+            testSkip("requires debug build (dbg_sock_cloexec_fallback)");
+        }
+        if (PlatformOS == "Windows") {
+            testSkip("POSIX only");
+        }
+        bool old = call_function("dbg_sock_cloexec_fallback", True);
+        on_exit call_function("dbg_sock_cloexec_fallback", old);
+
+        list<string> child_before = sort(select backquote("ls /dev/fd").split("\n"), $1);
+        list<Socket> pair = Socket::socketpair();
+        on_exit {
+            pair[0].close();
+            pair[1].close();
+        }
+        # the pair works
+        pair[0].send("ping");
+        assertEq("ping", pair[1].recv(4, 5s), "fallback pair transfers data");
+        # non-blocking: recv with a short timeout raises SOCKET-TIMEOUT
+        assertThrows("SOCKET-TIMEOUT", \pair[1].recv(), (1, 50ms));
+        # close-on-exec on both ends
+        list<string> child_after = sort(select backquote("ls /dev/fd").split("\n"), $1);
+        assertEq(child_before, child_after, "fallback socketpair descriptors are not inherited");
+
+        # child process with closed stdin: neither end gets descriptor 0, 1, or 2 (qore#8540)
+        string script = "%modern
+if (Option::HAVE_LIBRARY_DEBUGGING) {
+    call_function(\"dbg_sock_cloexec_fallback\", True);
+}
+hash<string, bool> before = map {basename($1): True}, glob(\"/dev/fd/*\");
+list<Socket> pair = Socket::socketpair();
+on_exit {
+    pair[0].close();
+    pair[1].close();
+}
+list<int> new_fds = sort(map $1.toInt(), (select (map basename($1), glob(\"/dev/fd/*\")), !before{$1}));
+pair[0].send(\"ok\");
+string got = pair[1].recv(2, 5s);
+printf(\"%s %d %s\\n\", got, new_fds.size(), (map string($1), new_fds).join(\",\"));
+";
+        TmpFile tf("socketpair-fallback-", ".q");
+        tf.file.write(script);
+        tf.file.close();
+        int rc;
+        string out = trim(backquote(sprintf("%s --enable-debug %s <&-",
+            TestInterpreter::qore_interpreter(), tf.path), \rc));
+        assertEq(0, rc, sprintf("child exited %d: %y", rc, out));
+        list<string> parts = out.split(" ");
+        assertEq("ok", parts[0], "child fallback pair transferred data");
+        assertEq(2, parts[1].toInt(), sprintf("child created 2 descriptors: %y", out));
+        list<int> child_fds = map $1.toInt(), parts[2].split(",");
+        assertEq(2, child_fds.size(), sprintf("parsed 2 child fds: %y", out));
+        foreach int fd in (child_fds) {
+            assertTrue(fd >= 3, sprintf("socketpair descriptor %d must avoid 0..2 when stdin is closed", fd));
+        }
+    }
+
+    exhaustionTest() {
+        if (PlatformOS != "Linux") {
+            testSkip("ulimit of the child as on Linux");
+        }
+        # the child holds every descriptor that it can in socket pairs, until one cannot be made
+        string script = "%modern
+list<Socket> held;
+try {
+    while (True) {
+        held += Socket::socketpair();
+    }
+} catch (hash<ExceptionInfo> ex) {
+    printf(\"%s %s %d\\n\", ex.err, ex.arg, held.size() > 0 ? 1 : 0);
+}
+# the sockets are not destroyed: with no descriptor left, a destructor cannot create its event notifier
+exit(0);
+";
+        TmpFile tf("socketpair-", ".q");
+        tf.file.write(script);
+        tf.file.close();
+        string out = backquote(sprintf("ulimit -n 40; %s --enable-debug %s", TestInterpreter::qore_interpreter(), tf.path));
+        assertRegex("^SOCKET-SOCKETPAIR-ERROR (EMFILE|ENFILE|24|23) 1$", trim(out));
+    }
+}
