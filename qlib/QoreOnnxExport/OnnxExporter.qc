@@ -209,7 +209,12 @@ public class OnnxExporter {
 
     #! Exports a LinearRegression to ONNX
     /** Graph: MatMul(X, coefficients) + Add(bias)
-        If normalize was used: Sub(X, mean) -> Div(std) -> MatMul -> Add
+
+        Note: \c ML::LinearRegression::fit() transforms normalized coefficients and intercept
+        back into the original feature scale (\c modules/ml/src/LinearRegression.cpp lines
+        96-105), \c predictInternal() evaluates \c point.dot(coefficients) + intercept directly
+        (line 218), and \c getModelInfo() returns those original-scale values (lines 295-315),
+        so no \c Sub/\c Div normalization nodes are prepended even when \c isNormalized() is True.
     */
     private static binary exportLinearRegression(ML::LinearRegression lr, *string model_name) {
         if (!lr.isFitted()) {
@@ -224,27 +229,11 @@ public class OnnxExporter {
 
         list<hash<auto>> nodes();
         list<hash<auto>> initializers();
-        string current_input = "X";
-
-        # If normalized, prepend Sub(X, mean) -> Div(std)
-        if (lr.isNormalized()) {
-            list<auto> means = lr.getFeatureMeans();
-            list<auto> stds = map (float($1) == 0.0 ? 1.0 : float($1)), lr.getFeatureStds();
-            initializers += OnnxGraphBuilder::makeTensorFloat("norm_mean",
-                (n_features,), means);
-            initializers += OnnxGraphBuilder::makeTensorFloat("norm_std",
-                (n_features,), stds);
-            nodes += OnnxGraphBuilder::makeNode("Sub", (current_input, "norm_mean"),
-                ("norm_sub_out",));
-            nodes += OnnxGraphBuilder::makeNode("Div", ("norm_sub_out", "norm_std"),
-                ("norm_out",));
-            current_input = "norm_out";
-        }
 
         # MatMul(X, coefficients) — coefficients as column vector [n_features, 1]
         initializers += OnnxGraphBuilder::makeTensorFloat("coefficients",
             (n_features, 1), coeff);
-        nodes += OnnxGraphBuilder::makeNode("MatMul", (current_input, "coefficients"),
+        nodes += OnnxGraphBuilder::makeNode("MatMul", ("X", "coefficients"),
             ("matmul_out",));
 
         # Add(matmul_out, bias)

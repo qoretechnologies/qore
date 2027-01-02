@@ -2647,6 +2647,8 @@
       - binary @ref Qore::ML::DecisionTree "DecisionTree" and @ref Qore::ML::RandomForest "RandomForest" classifiers
         now emit a single positive-class weight on \c class_id \c 0 so ONNX Runtime predicts matching labels as well as
         probabilities
+      - @ref Qore::ML::LinearRegression "LinearRegression" models fitted with \c normalize: @ref True no longer
+        prepend \c Sub / \c Div normalization nodes, avoiding double-normalization of input features
 
     @section bug_fixes_3_0_sandboxing Sandboxing and Restricted Code
 

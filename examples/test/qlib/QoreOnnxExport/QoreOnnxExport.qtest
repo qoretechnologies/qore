@@ -116,6 +116,28 @@ class OnnxExportTest inherits QUnit::Test {
         assertEq(2, model.graph.node.size(), "LR should have 2 nodes");
         assertEq("MatMul", model.graph.node[0].op_type, "first node should be MatMul");
         assertEq("Add", model.graph.node[1].op_type, "second node should be Add");
+
+        # LinearRegression with normalize=True stores coefficients and intercept in original
+        # feature scale, so export must emit MatMul + Add directly without re-normalizing X
+        ML::LinearRegression lr_norm({"fit_intercept": True, "normalize": True});
+        lr_norm.fitMatrix(((1.0, 10.0), (2.0, 20.0), (3.0, 25.0), (4.0, 40.0), (5.0, 45.0)),
+            (5.0, 9.0, 11.5, 17.0, 19.5));
+        binary data_norm = QoreOnnxExport::OnnxExporter::export(lr_norm, "test_lr_norm");
+        hash<auto> model_norm = verifyOnnxBinary(data_norm, "LinearRegression-Normalize");
+        assertEq(("MatMul", "Add"), (map $1.op_type, model_norm.graph.node),
+            "normalized LR must not prepend Sub/Div");
+
+        if (ML::ml_get_capabilities().has_onnx) {
+            list<list<float>> probe = ((2.5, 22.0), (6.0, 50.0));
+            list<hash<auto>> ml_preds = lr_norm.predictMatrix(probe);
+            ML::OnnxModel om(data_norm, <ML::OnnxSessionConfig>{"providers": ()});
+            list<auto> onnx_y = om.run({"X": probe}).Y;
+            for (int r = 0; r < ml_preds.size(); ++r) {
+                float got = onnx_y[r].typeCode() == NT_LIST ? float(onnx_y[r][0]) : float(onnx_y[r]);
+                assertTrue(abs(got - ml_preds[r].prediction) < 1e-3,
+                    sprintf("LR normalize=True row=%d: onnx=%g ml=%g", r, got, ml_preds[r].prediction));
+            }
+        }
     }
 
     exportMinMaxScalerTest() {
