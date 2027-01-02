@@ -511,7 +511,7 @@ public class AsyncApiDataProviderTest inherits QUnit::Test {
     missingHeadersTest() {
         CapturingAsyncApiTransport transport();
         AsyncApiDataProvider::AsyncApiDataProvider provider({
-            "schema": {
+            "schema": make_json({
                 "asyncapi": "3.0.0",
                 "info": {"title": "Orders", "version": "1"},
                 "channels": {"orders": {"address": "/orders", "messages": {"Order": {
@@ -526,7 +526,7 @@ public class AsyncApiDataProviderTest inherits QUnit::Test {
                     "action": "receive",
                     "channel": {"$ref": "#/channels/orders"},
                 }},
-            },
+            }),
             "transport": transport,
         });
         AbstractDataProvider op_provider = provider.getChildProviderPath("orders/receiveOrder");
