@@ -752,6 +752,39 @@
     checking will be deferred to runtime.  (Global, \c thread_local, top-level, closure-captured, and
     reference-bound variables are never narrowed at parse time.)
 
+    Without this option, a variable declared \c hash<auto> or \c list<auto> has its declared type wherever it is
+    read. If it holds a more exact value, such as a typed hash, and a function has several variants that could take
+    a value of the declared type, the variant is chosen by the value when the call is made. This applies to every
+    argument with such a declared type, also to parameters, members and global variables. Two calls that cannot be
+    left to the run time are errors when the code is parsed:
+    - \c NAMED-CALL-NOT-SUPPORTED: a constructor or pseudo-method call with named arguments that the possible variants
+      have at different positions; pass the arguments by position, or use arguments that always have a value of a type
+      that only one of the variants accepts. For a variable declared \c hash<auto> or \c list<auto>, declare its exact
+      type, such as \c hash<MyHash>, if only one variant accepts it
+    - \c READONLY-RECEIVER-ERROR: a call on a read-only object with a possible variant that is not \c const, also if
+      that variant is only called for an argument without a value or for a deleted object. In that case, declare that
+      variant \c const too: arguments of another type do not help. If several variants are possible because of the types
+      of the arguments, declare all of them \c const, or use arguments whose types only a \c const variant accepts. An
+      exact type of the variable alone is not enough if a value can still select another variant
+
+    Element writes to such local variables use the inferred element type in straight-line code and defer to run-time
+    checks inside delayed or repeated constructs (loops, \c on_exit / \c on_success / \c on_error, \c catch,
+    \c context, \c summarize, \c map / \c select / \c foldl / \c foldr / streaming operators), when a right-hand side
+    mutates or references the variable, and after constructs that may have assigned or changed the variable until the
+    next plain assignment.  Declare the variable with an explicit type (such as `hash<string, int>`, \c list<int>,
+    or \c hash<MyHash>) when every parse-time error should be kept.
+
+    |!Operation after element type can have changed|!Run-time behavior
+    |`=`, list `=`, `*=`, `/=`, `++`, `--`, `unshift`, `splice`, `extract`, writes through a scalar element (`h.k.x = 1`, `h.k[0] = 1`), unknown `hashdecl` member writes|Checked at run time; incompatible values raise an error (`RUNTIME-TYPE-ERROR`, `INVALID-MEMBER`, `UNSHIFT-ERROR`, `EXTRACT-ERROR`, or `DIVISION-BY-ZERO`)
+    |`%=`, `&=`, `\|=`, `^=`, `<<=`, `>>=` on `float` or `number` elements|Passes at run time: computes with integer values and converts the result back to `float` or `number` (all other incompatible types raise `RUNTIME-TYPE-ERROR`)
+    |`-=` with a `NOTHING` right-hand side on a non-numeric element|Passes at run time with no change (non-`NOTHING` right-hand side raises `RUNTIME-TYPE-ERROR`)
+    |`+=` on a missing hash key (`*T`, except `enum` and `*list<T>`) with `NOTHING`, or with a value of a type `T` that has no default value|Passes at run time (key stays absent for `NOTHING`, or stores the value when `T` has no default); present incompatible elements raise `RUNTIME-TYPE-ERROR`
+    |`push` on a non-list element|Raises `PUSH-ERROR` under `%strict-args` / `%modern`; passes as a no-op returning `NOTHING` under `%no-strict-args`
+
+    The type is dropped for a right-hand side that changes the variable itself only for \c = and \c +=. The other
+    operators that change a value, such as \c -=, \c *=, \c push and \c splice, still check such a write with the type
+    that the variable had before.
+
     This option is provided for backwards compatibility with code that relies on the old behavior where
     container variables declared with \c auto could be assigned values of different types without parse-time
     errors.

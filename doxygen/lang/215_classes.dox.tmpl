@@ -514,6 +514,8 @@ int id = d.getId();          # OK
     Calls made through statically read-only receivers, such as @ref readonly_local_variables "read-only local variables",
     @ref readonly_function_parameters "read-only parameters", read-only closure captures, and \c self inside a const
     method, can only resolve to const methods. Calls through mutable receivers continue to use normal method resolution.
+    This includes a non-const variant of the method that is only called if an argument has no value or is a deleted
+    object: an overload for calls without a value must also be const.
 
     Const methods can be @ref synchronized_methods "synchronized" and can be @ref abstract "abstract". A concrete
     implementation of a const abstract method must also be declared const. A const method may override a non-const

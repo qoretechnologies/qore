@@ -1,0 +1,2387 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+# Comprehensive tests for declared-type reads and left-side narrowing drops of local auto containers (qore#10455)
+
+%modern
+%no-child-restrictions
+
+%requires QUnit
+
+%exec-class InferredContainerBaseTest
+
+hashdecl HD {
+    int a = 1;
+    string b = "x";
+}
+
+hashdecl HD2 {
+    int c = 2;
+}
+
+our hash<auto> g_rebound;
+our bool g_string_variant_ran;
+
+sub mutate_global() {
+    g_rebound = {"k": "now-string"};
+}
+
+sub rebind_via_ref(reference<hash<auto>> r) {
+    r = {"k": "via-ref"};
+}
+
+sub rebind_hd_to_plain_via_ref(reference<hash<auto>> r) {
+    r = {"a": 99, "b": "plain"};
+}
+
+# Overload sets for multi-variant rows (as text only)
+string sub ov_hd_auto(hash<HD> h) { return "hd:" + h.a; }
+string sub ov_hd_auto(hash<auto> h) { return "auto:" + h.size(); }
+
+string sub ov_hd_hd2(hash<HD> h) { return "hd:" + h.a; }
+string sub ov_hd_hd2(hash<HD2> h) { return "hd2:" + h.c; }
+
+int sub ov_hd_string(hash<HD> h) { return h.a; }
+int sub ov_hd_string(string s) { g_string_variant_ran = True; return s.length(); }
+
+int sub ov_diff_ret(hash<HD> h) { return h.a; }
+string sub ov_diff_ret(hash<auto> h) { return "str"; }
+
+int sub ov_t_or_nothing(hash<HD> h) { return h.a; }
+*int sub ov_t_or_nothing(hash<auto> h) { return h.size() > 1 ? h.size() : NOTHING; }
+
+string sub ov_list(list<int> l) { return "list-int"; }
+string sub ov_list(list<auto> l) { return "list-auto"; }
+
+string sub ov_opt_hd(*hash<HD> h) { return exists h ? "hd:" + h.a : "hd:nothing"; }
+string sub ov_opt_hd(*hash<auto> h) { return exists h ? "auto:" + h.size() : "auto:nothing"; }
+
+int sub take_hd_single(hash<HD> h) { return h.a; }
+
+int sub take_str_list(list<string> l) { return l.size(); }
+
+class BaseOv {
+    public {
+        string tag;
+    }
+    constructor(hash<HD> h, int x = 1) { tag = "hd"; }
+    constructor(hash<auto> h, int x = 1) { tag = "auto"; }
+
+    static string sm(hash<HD> h) { return "static-hd:" + h.a; }
+    static string sm(hash<auto> h) { return "static-auto:" + h.size(); }
+
+    string m(hash<HD> h) { return "base-hd"; }
+    string m(hash<auto> h) { return "base-auto"; }
+
+    string mc(hash<HD> h) const { return "const-hd"; }
+    string mc(string s) { return "nonconst-str"; }
+}
+
+# A hash<auto> inside a list, a hash, or a union, beside the same container of HD; a soft list takes a single HD value
+string sub ov_list_of(list<hash<HD>> l) { return "list-hd"; }
+string sub ov_list_of(list<hash<auto>> l) { return "list-auto"; }
+
+string sub ov_hash_of(hash<string, hash<HD>> h) { return "hash-hd"; }
+string sub ov_hash_of(hash<string, hash<auto>> h) { return "hash-auto"; }
+
+string sub ov_union(hash<HD> h) { return "hd:" + h.a; }
+string sub ov_union(union<hash<auto>, int> u) { return "union"; }
+
+string sub ov_list_union(list<hash<HD>> l) { return "list-hd"; }
+string sub ov_list_union(list<union<hash<auto>, int>> l) { return "list-union"; }
+
+string sub ov_softlist(softlist<hash<HD>> l) { return "softlist:" + l.size(); }
+string sub ov_softlist(hash<auto> h) { return "auto:" + h.size(); }
+
+list<auto> sub get_hash_and_int() { return ({"a": "s"}, 2); }
+
+class ChildOv inherits BaseOv {
+    constructor(hash<HD> h) : BaseOv(h) {}
+    constructor(hash<auto> h) : BaseOv(h) {}
+}
+
+# Inherited single-variant class: child defines m(hash<HD>), parent defines m(hash<auto>)
+# (also to be tested from a compiled AOT file on the declared-types base)
+class ParentAutoOnly {
+    string inh(hash<auto> h) { return "parent-auto:" + h.size(); }
+}
+
+class ChildHdOnly inherits ParentAutoOnly {
+    string inh(hash<HD> h) { return "child-hd:" + h.a; }
+}
+
+# Same-position named arguments across possible variants (goes to runtime, not refused)
+class SamePosNamed {
+    public {
+        string tag;
+    }
+    constructor(hash<HD> val, int extra = 0) { tag = sprintf("hd:%d:%d", val.a, extra); }
+    constructor(hash<auto> val, int extra = 0) { tag = sprintf("auto:%d:%d", val.size(), extra); }
+}
+
+# Two variants where caller cannot access one (private vs public)
+class AccessOv {
+    private string p(hash<HD> h) { return "priv-hd"; }
+    public string p(hash<auto> h) { return "pub-auto"; }
+}
+
+public class InferredContainerBaseTest inherits QUnit::Test {
+    constructor() : Test("InferredContainerBaseTest", "1.0", \ARGV) {
+        addTestCase("issue #10455 repros: loop comparison, on_exit, on_error, on_success, catch", \testIssueRepros());
+        addTestCase("rebinding with another element type across control flow", \testRebindingControlFlow());
+        addTestCase("rebinding in closure and read before closure capture", \testRebindingClosure());
+        addTestCase("rebinding through reference<hash<auto>>", \testRebindingReference());
+        addTestCase("rebinding inside &&, ||, ??, ?*, ?:", \testRebindingShortCircuit());
+        addTestCase("h changes between HD and plain hash: assign, +=, return, f(hash<HD>)", \testHdToPlainHash());
+        addTestCase("base-only forms: hash<auto!> mutation, remove/delete/extract, map/select/fold, l+l, slices, global, m=h, (h.k+=1)==3",
+            \testBaseOnlyForms());
+        addTestCase("multi-variant calls, diff/T/*T return types, inherited/static/named/private/ref/nothing, parser refusals",
+            \testOverloadsAndRefusals());
+        addTestCase("list assignment: the types apply after the whole right side",
+            \testListAssignment());
+        addTestCase("read-only receiver: an argument without a value, a deleted object, extra arguments",
+            \testReadOnlyReceiverNoValue());
+        addTestCase("read-only receiver: a const variant that does not accept an argument without a value",
+            \testReadOnlyReceiverRetry());
+        addTestCase("hash<auto> in a list, a hash, a union, and for a soft list: the variant of the run time",
+            \testNestedAutoHashVariants());
+        addTestCase("moved refusals group 3.1 (reads): error, line, unchanged value",
+            \testMovedRefusalsGroup31());
+        addTestCase("moved refusals group 3.2 (inside delayed/repeated constructs): error, line, unchanged value",
+            \testMovedRefusalsGroup32());
+        addTestCase("moved refusals group 3.3 (after item 4 constructs): error, line, unchanged value",
+            \testMovedRefusalsGroup33());
+        addTestCase("passing cases (3.5) match unknown-type *hash<auto> container in result and stored type",
+            \testPassingCasesMatchUnknownContainer());
+        addTestCase("still-refused parse checks: sequential rebind, untouched var, post-rebind, explicit types",
+            \testStillRefusedAndExplicitTypes());
+        addTestCase("item 4 part 1: short-circuit &&, ||, ??, ?*, select, first, and read after &&",
+            \testItem4ShortCircuitAndSelect());
+        addTestCase("item 4 part 2: constructs whose assignment runs, branch-preserved dropped state, and reads",
+            \testItem4RunningAssignments());
+        addTestCase("item 4 part 3: constructs whose assignment does not run (context, summarize, map, fold)",
+            \testItem4NonRunningAssignments());
+        set_return_value(main());
+    }
+
+    # Exact #10455 reproductions
+    testIssueRepros() {
+        # 1. Wrong comparison in ast mode inside loop & on_exit
+        list<bool> loop_res = ();
+        {
+            hash<auto> h = {"a": 3};
+            for (int i = 0; i < 2; ++i) {
+                push loop_res, h.a == 3;
+                h = {"a": 3.5};
+            }
+        }
+        assertEq((True, False), loop_res);
+
+        list<bool> exit_res = ();
+        {
+            list<auto> l = (3, 4);
+            on_exit push exit_res, l[0] == 3;
+            l = (3.5, 4.5);
+        }
+        assertEq((False,), exit_res);
+
+        list<bool> success_res = ();
+        {
+            list<auto> l = (3, 4);
+            on_success push success_res, l[0] == 3;
+            l = (3.5, 4.5);
+        }
+        assertEq((False,), success_res);
+
+        list<bool> err_res = ();
+        try {
+            list<auto> l = (3, 4);
+            on_error push err_res, l[0] == 3;
+            l = (3.5, 4.5);
+            throw "BOOM", "test";
+        } catch (hash<ExceptionInfo> ex) {
+        }
+        assertEq((False,), err_res);
+
+        # 2. Valid program refused at parse time in loop / on_exit / catch
+        {
+            hash<auto> h = {"k": True};
+            for (int i = 0; i < 2; ++i) {
+                if (i == 1) {
+                    h.k = 5;
+                }
+                h = {"k": 1};
+            }
+            assertEq(1, h.k);
+        }
+        {
+            hash<auto> h = {"k": True};
+            on_exit h.k = 5;
+            h = {"k": 1};
+        }
+        {
+            hash<auto> h = {"k": True};
+            try {
+                h = {"k": 1};
+                throw "BOOM", "test";
+            } catch () {
+                h.k = 5;
+            }
+            assertEq(5, h.k);
+        }
+        # closure defined further down in loop body + h.k = change(\h)
+        {
+            hash<auto> h = {"k": True};
+            list<code> fns = ();
+            for (int i = 0; i < 2; ++i) {
+                if (i == 1) {
+                    h.k = 5;
+                }
+                push fns, sub () { h = {"k": 1}; };
+                fns[i]();
+            }
+            assertEq(1, h.k);
+        }
+        {
+            hash<auto> h = {"k": True};
+            code<int(reference<hash<auto>>)> change = int sub (reference<hash<auto>> r) {
+                r = {"k": 1};
+                return 5;
+            };
+            h.k = change(\h);
+            assertEq(5, h.k);
+        }
+    }
+
+    # Row: rebinding with another element type: direct, if/else, while, for, do-while, switch,
+    # list assignment, foreach over existing variable, try/catch
+    testRebindingControlFlow() {
+        {
+            hash<auto> h = {"k": 1};
+            h = {"k": "str"};
+            assertEq("str", h.k);
+        }
+        {
+            hash<auto> h = {"k": 1};
+            if (True) {
+                h = {"k": "branch"};
+            } else {
+                h = {"k": 2};
+            }
+            assertEq("branch", h.k);
+        }
+        {
+            hash<auto> h = {"k": 1};
+            int i = 0;
+            list<auto> seen = ();
+            while (i < 2) {
+                push seen, h.k;
+                h = {"k": "w"};
+                ++i;
+            }
+            assertEq((1, "w"), seen);
+        }
+        {
+            hash<auto> h = {"k": 1};
+            list<auto> seen = ();
+            for (int i = 0; i < 2; ++i) {
+                push seen, h.k;
+                h = {"k": "f"};
+            }
+            assertEq((1, "f"), seen);
+        }
+        {
+            hash<auto> h = {"k": 1};
+            int i = 0;
+            list<auto> seen = ();
+            do {
+                push seen, h.k;
+                h = {"k": "dw"};
+                ++i;
+            } while (i < 2);
+            assertEq((1, "dw"), seen);
+        }
+        {
+            hash<auto> h = {"k": 1};
+            switch (1) {
+                case 1:
+                    h = {"k": "sw"};
+                    break;
+            }
+            assertEq("sw", h.k);
+        }
+        {
+            hash<auto> h = {"k": 1};
+            int dummy;
+            (h, dummy) = ({"k": "la"}, 2);
+            assertEq("la", h.k);
+        }
+        {
+            hash<auto> h = {"k": 1};
+            list<hash<auto>> items = ({"k": 1}, {"k": "fe"});
+            list<auto> seen = ();
+            foreach h in (items) {
+                push seen, h.k;
+            }
+            assertEq((1, "fe"), seen);
+        }
+        {
+            hash<auto> h = {"k": 1};
+            try {
+                h = {"k": "tc"};
+                throw "ERR", "x";
+            } catch () {
+                assertEq("tc", h.k);
+            }
+        }
+    }
+
+    # Row: rebinding in a closure + read of h assigned to hash<HD> BEFORE a closure captures h
+    testRebindingClosure() {
+        {
+            hash<auto> h = {"k": 1};
+            code mut = sub () { h = {"k": "closed"}; };
+            code rd = auto sub () { return h.k; };
+            assertEq(1, rd());
+            mut();
+            assertEq("closed", rd());
+        }
+        # Read before closure capture: first iteration reads HD, closure defined later rebinds h to plain hash,
+        # second iteration reads h BEFORE the closure capture point and must raise RUNTIME-TYPE-ERROR
+        {
+            hash<auto> h = <HD>{"a": 11, "b": "ok"};
+            *code mut;
+            list<string> errs = ();
+            for (int i = 0; i < 2; ++i) {
+                try {
+                    hash<HD> x = h;
+                    assertEq(11, x.a);
+                } catch (hash<ExceptionInfo> ex) {
+                    push errs, ex.err;
+                }
+                if (!mut) {
+                    mut = sub () { h = {"a": 12, "b": "plain"}; };
+                }
+                mut();
+            }
+            assertEq(("RUNTIME-TYPE-ERROR",), errs);
+        }
+    }
+
+    # Row: rebinding through reference<hash<auto>>
+    testRebindingReference() {
+        hash<auto> h = {"k": 1};
+        rebind_via_ref(\h);
+        assertEq("via-ref", h.k);
+    }
+
+    # Row: rebinding inside &&, ||, ??, ?*, ?:
+    testRebindingShortCircuit() {
+        {
+            hash<auto> h = {"k": 1};
+            bool ok = True && (h = {"k": "and"}).val();
+            assertTrue(ok);
+            assertEq("and", h.k);
+        }
+        {
+            hash<auto> h = {"k": 1};
+            bool ok = False || (h = {"k": "or"}).val();
+            assertTrue(ok);
+            assertEq("or", h.k);
+        }
+        {
+            hash<auto> h = {"k": 1};
+            auto v = NOTHING ?? (h = {"k": "coal"});
+            assertEq("coal", h.k);
+            assertEq("coal", v.k);
+        }
+        {
+            hash<auto> h = {"k": 1};
+            auto v = False ?* (h = {"k": "vcoal"});
+            assertEq("vcoal", h.k);
+            assertEq("vcoal", v.k);
+        }
+        {
+            hash<auto> h = {"k": 1};
+            auto v = True ? (h = {"k": "tern"}) : {"k": 0};
+            assertEq("tern", h.k);
+            assertEq("tern", v.k);
+        }
+    }
+
+    # Helper: loop returns h on iteration 0 (HD) or iteration 1 (after rebinding to plain hash)
+    private hash<HD> returnHdInLoop(int target_iter) {
+        hash<auto> h = <HD>{"a": 1, "b": "x"};
+        for (int i = 0; i < 2; ++i) {
+            if (i == target_iter) {
+                return h;
+            }
+            h = {"a": 2, "b": "plain"};
+        }
+        return <HD>{"a": 0, "b": "z"};
+    }
+
+    # Rows: h changes between HD and plain hash inside a loop (no closure around h, try/catch)
+    # -> assigned, +=, return, given to f(hash<HD>)
+    testHdToPlainHash() {
+        assertEq(1, returnHdInLoop(0).a);
+        assertThrows("RUNTIME-TYPE-ERROR", \returnHdInLoop(), (1,));
+
+        # Loop: round 0 reads HD (succeeds), end of body assigns plain hash, round 1 must raise
+        {
+            hash<auto> h = <HD>{"a": 1, "b": "x"};
+            list<string> assign_errs = ();
+            list<string> add_errs = ();
+            list<string> call_errs = ();
+            for (int i = 0; i < 2; ++i) {
+                try {
+                    hash<HD> dst = h;
+                    assertEq(1, dst.a);
+                } catch (hash<ExceptionInfo> ex) {
+                    push assign_errs, ex.err;
+                }
+                try {
+                    list<hash<HD>> l = ();
+                    l += h;
+                    assertEq(1, l[0].a);
+                } catch (hash<ExceptionInfo> ex) {
+                    push add_errs, ex.err;
+                }
+                try {
+                    int v = take_hd_single(h);
+                    assertEq(1, v);
+                } catch (hash<ExceptionInfo> ex) {
+                    push call_errs, ex.err;
+                }
+                h = {"a": 2, "b": "y"};
+            }
+            assertEq(("RUNTIME-TYPE-ERROR",), assign_errs);
+            assertEq(("RUNTIME-TYPE-ERROR",), add_errs);
+            assertEq(("RUNTIME-OVERLOAD-ERROR",), call_errs);
+        }
+    }
+
+    # Row (§5): base-only forms
+    testBaseOnlyForms() {
+        # hash<auto!> mutation (moved from now-ast)
+        {
+            hash<auto!> plain_h = {"k": 1};
+            plain_h.s = "mixed";
+            assertEq("mixed", plain_h.s);
+        }
+        # remove / delete / extract changing what h holds
+        {
+            hash<auto> h = {"k": 1};
+            remove h;
+            h = {"k": "after-remove"};
+            assertEq("after-remove", h.k);
+        }
+        {
+            hash<auto> h = {"k": 1};
+            delete h;
+            h = {"k": "after-delete"};
+            assertEq("after-delete", h.k);
+        }
+        {
+            list<auto> l = (1, 2);
+            list<auto> ex = extract l, 0, 2;
+            assertEq((1, 2), ex);
+            l = ("a", "b");
+            assertEq("a", l[0]);
+        }
+
+        # map, select, foldl/foldr over l after rebinding
+        {
+            list<auto> l = (1, 2, 3);
+            l = ("aa", "b", "ccc");
+            assertEq((2, 1, 3), map $1.length(), l);
+            assertEq(("aa", "ccc"), select l, $1.length() > 1);
+            assertEq("aa-b-ccc", foldl $1 + "-" + $2, l);
+            assertEq("ccc-b-aa", foldr $1 + "-" + $2, l);
+        }
+
+        # l + l and slices after rebinding
+        {
+            list<auto> l = (1, 2);
+            l = ("x", "y");
+            assertEq(("x", "y", "x", "y"), l + l);
+            assertEq(("y",), l[1..1]);
+        }
+
+        # global variable changed by another function
+        {
+            g_rebound = {"k": 1};
+            mutate_global();
+            assertEq("now-string", g_rebound.k);
+        }
+
+        # m = h (container copy/rebind into another variable)
+        {
+            hash<auto> h = {"k": 1};
+            hash<auto> m = h;
+            h = {"k": "changed"};
+            assertEq(1, m.k);
+            m = h;
+            assertEq("changed", m.k);
+        }
+
+        # the value of a write: (h.k += 1) == 3
+        {
+            hash<auto> h = {"k": 2};
+            assertTrue((h.k += 1) == 3);
+            h = {"k": 2.5};
+            assertFalse((h.k += 1) == 3);
+            assertEq(3.5, h.k);
+        }
+    }
+
+    # Row: calls with several possible variants, different return types, fixed-call refusal, two parser refusals
+    testOverloadsAndRefusals() {
+        # Function overloads: f(hash<HD>)/f(hash<auto>) and f(hash<HD>)/f(hash<HD2>)
+        {
+            hash<auto> h = <HD>{"a": 5, "b": "x"};
+            assertEq("hd:5", ov_hd_auto(h));
+            assertEq("hd:5", ov_hd_hd2(h));
+            h = {"a": 5};
+            assertEq("auto:1", ov_hd_auto(h));
+            h = <HD2>{"c": 9};
+            assertEq("hd2:9", ov_hd_hd2(h));
+        }
+
+        # Method, static method, constructor (including subclass), and inherited child(HD)/parent(auto)
+        {
+            hash<auto> h = <HD>{"a": 1, "b": "x"};
+            assertEq("static-hd:1", BaseOv::sm(h));
+            BaseOv b1(h);
+            assertEq("hd", b1.tag);
+            assertEq("base-hd", b1.m(h));
+            ChildOv c1(h);
+            assertEq("hd", c1.tag);
+            ChildHdOnly ch();
+            assertEq("child-hd:1", ch.inh(h));
+
+            h = {"plain": 1};
+            assertEq("static-auto:1", BaseOv::sm(h));
+            BaseOv b2(h);
+            assertEq("auto", b2.tag);
+            assertEq("base-auto", b2.m(h));
+            assertEq("parent-auto:1", ch.inh(h));
+        }
+
+        # Pseudo-methods: audited all lib/Pseudo_QC_*.qpp on c5d9189b02; no built-in pseudo-method has
+        # multiple variants choosing on a hash or list argument (all multi-variant pseudo-methods take
+        # int/softint/string/bool args), so no pseudo-method overload row exists.
+
+        # Named arguments at the SAME positions across possible variants -> goes to runtime, not refused
+        {
+            hash<auto> h = <HD>{"a": 3, "b": "x"};
+            SamePosNamed sp1(val: h, extra: 7);
+            assertEq("hd:3:7", sp1.tag);
+            h = {"k": 1, "m": 2};
+            SamePosNamed sp2(val: h, extra: 9);
+            assertEq("auto:2:9", sp2.tag);
+        }
+
+        # Call reference
+        {
+            code cr = \ov_hd_auto();
+            hash<auto> h = <HD>{"a": 4, "b": "x"};
+            assertEq("hd:4", cr(h));
+            h = {"z": 1};
+            assertEq("auto:1", cr(h));
+        }
+
+        # list<auto> with f(list<int>)/f(list<auto>)
+        {
+            list<auto> l = (1, 2);
+            assertEq("list-int", ov_list(l));
+            l = ("a", "b");
+            assertEq("list-auto", ov_list(l));
+        }
+
+        # h without a value (NOTHING) given to several variants:
+        # Both ov_opt_hd(*hash<HD>) and ov_opt_hd(*hash<auto>) accept NOTHING with equal score, equal quality,
+        # and equal parameter count (1); runtimeFindVariantImpl() (Function.cpp:6577-6584) uses strict `>`,
+        # so the first-declared variant (*hash<HD>) stays selected ("hd:nothing").
+        {
+            *hash<auto> h;
+            assertEq("hd:nothing", ov_opt_hd(h));
+            h = <HD>{"a": 6, "b": "x"};
+            assertEq("hd:6", ov_opt_hd(h));
+            h = {"plain": 1};
+            assertEq("auto:1", ov_opt_hd(h));
+        }
+
+        # Different return types (int vs string) and T / *T return types (int vs *int):
+        # int x = f(h) parses and checks at runtime
+        {
+            hash<auto> h = <HD>{"a": 42, "b": "x"};
+            list<string> diff_errs = ();
+            list<string> opt_errs = ();
+            for (int i = 0; i < 2; ++i) {
+                try {
+                    int x = ov_diff_ret(h);
+                    assertEq(42, x);
+                } catch (hash<ExceptionInfo> ex) {
+                    push diff_errs, ex.err;
+                }
+                try {
+                    int y = ov_t_or_nothing(h);
+                    assertEq(42, y);
+                } catch (hash<ExceptionInfo> ex) {
+                    push opt_errs, ex.err;
+                }
+                h = {"plain": 1};
+            }
+            assertEq(("RUNTIME-TYPE-ERROR",), diff_errs);
+            assertEq(("RUNTIME-TYPE-ERROR",), opt_errs);
+        }
+
+        # Two variants of which caller cannot access one (private hash<HD> vs public hash<auto>):
+        # canSelect() / skip_method_variant() (Function.cpp:4593, 4649, 6416) skips the inaccessible private
+        # variant during runtime search, so calling ao.p(h) directly (no closure capturing h) with HD selects
+        # the public hash<auto> variant ("pub-auto").
+        {
+            AccessOv ao();
+            hash<auto> h = <HD>{"a": 1, "b": "x"};
+            assertEq("pub-auto", ao.p(h));
+            h = {"plain": 1};
+            assertEq("pub-auto", ao.p(h));
+        }
+
+        # Value changed through a reference before the call
+        {
+            hash<auto> h = <HD>{"a": 7, "b": "x"};
+            rebind_hd_to_plain_via_ref(\h);
+            assertEq("auto:2", ov_hd_auto(h));
+        }
+
+        # Fixed call f(hash<HD>)/f(string) called DIRECTLY in a loop (not via call ref):
+        # round 0 calls ov_hd_string(h) with HD -> 8; end of body assigns plain hash;
+        # round 1 raises RUNTIME-OVERLOAD-ERROR and string variant does NOT run
+        {
+            g_string_variant_ran = False;
+            hash<auto> h = <HD>{"a": 8, "b": "x"};
+            list<string> errs = ();
+            for (int i = 0; i < 2; ++i) {
+                try {
+                    int res = ov_hd_string(h);
+                    assertEq(8, res);
+                } catch (hash<ExceptionInfo> ex) {
+                    push errs, ex.err;
+                }
+                h = {"plain": 1};
+            }
+            assertEq(("RUNTIME-OVERLOAD-ERROR",), errs);
+            assertFalse(g_string_variant_ran, "non-possible string variant must not run");
+        }
+
+        # Parser refusal 1: named arguments on constructor with disagreeing possible variants
+        # Verify diagnostic names declared type, possible variants, AND ALL ways out (positional arguments, arguments
+        # that always have a value, and the exact type of a hash<auto> variable)
+        {
+            Program p(PO_NEW_STYLE | PO_REQUIRE_TYPES | PO_STRICT_ARGS);
+            assertThrows("NAMED-CALL-NOT-SUPPORTED",
+                "(?s)hash<auto>.*constructor\\(hash<(::)?HD>.*constructor\\(hash<auto>"
+                ".*use positional arguments, or arguments that always have a value.*hash<auto>, declare its exact type",
+                \p.parse(), ("
+hashdecl HD { int a = 1; }
+class C {
+    constructor(hash<HD> first, int second = 0) {}
+    constructor(hash<auto> other, int different = 0) {}
+}
+sub f() {
+    hash<auto> h = <HD>{'a': 1};
+    C c(first: h, second: 2);
+}
+", "named-ctor-refusal"));
+        }
+
+        # Parser refusal 2: read-only receiver call when a possible variant is non-const
+        # Verify diagnostic names declared type, possible variants, AND way out (const variants)
+        {
+            Program p(PO_NEW_STYLE | PO_REQUIRE_TYPES | PO_STRICT_ARGS);
+            assertThrows("READONLY-RECEIVER-ERROR",
+                "(?s)hash<auto>.*op\\(hash<(::)?HD>.*op\\(hash<auto>.*declare all possible variants const",
+                \p.parse(), ("
+hashdecl HD { int a = 1; }
+class R {
+    string op(hash<HD> h) const { return 'c'; }
+    string op(hash<auto> h) { return 'm'; }
+    string f() const {
+        hash<auto> h = <HD>{'a': 1};
+        return self.op(h);
+    }
+}
+", "readonly-receiver-refusal"));
+        }
+
+        # Read-only receiver succeeds when non-const variant is NOT possible for hash<auto> (string);
+        # %modern ensures compiled modes compile the child Program too; call R2::f() expecting 'c'
+        {
+            Program p(PO_NEW_STYLE | PO_REQUIRE_TYPES | PO_STRICT_ARGS);
+            p.parse("
+%modern
+hashdecl HD { int a = 1; }
+class R2 {
+    string op(hash<HD> h) const { return 'c'; }
+    string op(string s) { return 'm'; }
+    string f() const {
+        hash<auto> h = <HD>{'a': 1};
+        return self.op(h);
+    }
+}
+string sub call_r2() {
+    R2 r();
+    return r.f();
+}
+", "readonly-receiver-allowed");
+            p.run();
+            assertEq("c", p.callFunction("call_r2"));
+        }
+    }
+
+    # The whole right side of a list assignment runs before the first variable is assigned
+    testListAssignment() {
+        # an element of the right side writes a key of the variable: with the value and the type from before
+        {
+            hash<auto> h = {"a": "old"};
+            string s;
+            (h, s) = ({"a": 1}, (h.a = "x"));
+            assertEq({"a": 1}, h);
+            assertEq("x", s);
+            # the new type applies after the assignment
+            h.a = 2;
+            assertEq({"a": 2}, h);
+        }
+
+        # the right side is one call that returns a list: the types of its elements are not known, and any value can
+        # be written after it
+        {
+            hash<auto> h = {"a": 1};
+            int y;
+            (h, y) = get_hash_and_int();
+            assertEq({"a": "s"}, h);
+            assertEq(2, y);
+            h.a = "t";
+            assertEq({"a": "t"}, h);
+        }
+
+        # a later element of the left side writes a key of the new value
+        {
+            hash<auto> h = {"a": "old"};
+            (h, h.a) = ({"a": 1}, 2);
+            assertEq({"a": 2}, h);
+        }
+
+        # the same variable twice: the last value stays
+        {
+            hash<auto> h = {"a": "old"};
+            (h, h) = ({"a": 1}, {"a": 2.5});
+            assertEq({"a": 2.5}, h);
+            h.a = 3.5;
+            assertEq({"a": 3.5}, h);
+        }
+    }
+
+    # Parses the class R with the given methods, and f() const with the given body
+    private assertReadOnlyRefused(string methods, string body, string label,
+            string desc = "cannot call non-const method 'op\\(") {
+        Program p(PO_NEW_STYLE | PO_REQUIRE_TYPES | PO_STRICT_ARGS);
+        assertThrows("READONLY-RECEIVER-ERROR", desc, \p.parse(),
+            (getReadOnlySource(methods, body), label), label);
+    }
+
+    private assertReadOnlyAllowed(string methods, string body, string label) {
+        Program p(PO_NEW_STYLE | PO_REQUIRE_TYPES | PO_STRICT_ARGS);
+        p.parse("%modern\n" + getReadOnlySource(methods, body), label);
+        p.run();
+        assertEq("c", p.callFunction("run"), label);
+    }
+
+    private static string getReadOnlySource(string methods, string body) {
+        return "hashdecl HD { int a = 1; }\nclass O {}\nclass R {\n" + methods
+            + "\n    string f() const { " + body + " }\n}\nstring sub run() { R r(); return r.f(); }\n";
+    }
+
+    # A variant that is not const and that a call can reach at run time is an error on a read-only receiver, also if
+    # it is reached only because an argument has no value
+    testReadOnlyReceiverNoValue() {
+        # a parameter that accepts no value, beside a const variant that needs one
+        string opt = "    string op(string s) const { return 'c'; }\n    string op(*string s) { return 'm'; }";
+        assertReadOnlyRefused(opt, "string s; return self.op(s);", "unassigned variable, *T");
+        # with "T" declared before "*T", no variant is selected at parse time, also for an argument that has a value
+        assertReadOnlyRefused(opt, "string s = 'x'; return self.op(s);", "assigned variable, T before *T");
+        # with "*T" declared first, the const variant is selected for an argument that has a value
+        string opt_first = "    string op(*string s) { return 'm'; }\n    string op(string s) const { return 'c'; }";
+        assertReadOnlyRefused(opt_first, "string s; return self.op(s);", "unassigned variable, *T before T");
+        assertReadOnlyAllowed(opt_first, "string s = 'x'; return self.op(s);", "assigned variable, *T before T");
+
+        # a parameter without a type
+        string any = "    string op(string s) const { return 'c'; }\n    string op(auto x) { return 'm'; }";
+        assertReadOnlyRefused(any, "string s; return self.op(s);", "unassigned variable, auto");
+        assertReadOnlyAllowed(any, "string s = 'x'; return self.op(s);", "assigned variable, auto");
+
+        # a member can have no value
+        assertReadOnlyRefused("    private { string m; }\n" + opt, "return self.op(m);", "member");
+
+        # the variant is found at run time for the hash<auto> argument; a second argument that certainly has a value
+        # rules out the variant that is not const, an unassigned one or an object, which can be deleted, does not
+        string second = "    string op(hash<HD> h, int i) const { return 'c'; }\n"
+            "    string op(hash<auto> h, *string s) { return 'm'; }";
+        assertReadOnlyAllowed(second, "hash<auto> h = <HD>{}; int i = 1; return self.op(h, i);", "assigned int");
+        assertReadOnlyRefused(second, "hash<auto> h = <HD>{}; int i; return self.op(h, i);", "unassigned int");
+        assertReadOnlyRefused("    string op(hash<HD> h, O o) const { return 'c'; }\n"
+            "    string op(hash<auto> h, *string s) { return 'm'; }",
+            "hash<auto> h = <HD>{}; O o(); return self.op(h, o);", "object");
+
+        # an extra argument: a variant without a parameter for it is possible only if it can have no value
+        string extra = "    string op(hash<HD> h, int i) const { return 'c'; }\n"
+            "    string op(hash<auto> h, int i) const { return 'c'; }\n"
+            "    string op(hash<auto> h) { return 'm'; }";
+        assertReadOnlyAllowed(extra, "hash<auto> h = <HD>{}; int i = 1; return self.op(h, i);", "extra, assigned");
+        assertReadOnlyRefused(extra, "hash<auto> h = <HD>{}; int i; return self.op(h, i);", "extra, unassigned");
+
+        # named arguments
+        string named = "    string op(hash<HD> h, int i) const { return 'c'; }\n"
+            "    string op(hash<auto> h, *string i) { return 'm'; }";
+        assertReadOnlyAllowed(named, "hash<auto> h = <HD>{}; int i = 1; return self.op(i: i, h: h);",
+            "named, assigned");
+
+        # HD in a list, a hash, a union, and for a soft list
+        foreach list<string> types in ((
+            ("list<hash<HD>>", "list<hash<auto>>", "(<HD>{},)"),
+            ("hash<string, hash<HD>>", "hash<string, hash<auto>>", "{'k': <HD>{}}"),
+            ("hash<HD>", "union<hash<auto>, int>", "<HD>{}"),
+            ("list<hash<HD>>", "list<union<hash<auto>, int>>", "(<HD>{},)"),
+            ("softlist<hash<HD>>", "hash<auto>", "<HD>{}"),
+        )) {
+            assertReadOnlyRefused(sprintf("    string op(%s x) { return 'm'; }\n"
+                "    string op(%s x) const { return 'c'; }", types[0], types[1]),
+                sprintf("%s v = %s; return self.op(v);", types[1], types[2]), types[0] + " beside " + types[1]);
+        }
+    }
+
+    # The const variant is selected at parse time, and another variant is called if an argument has no value
+    testReadOnlyReceiverRetry() {
+        # an extra argument
+        string extra = "    string op(string s, int i) const { return 'c'; }\n    string op(string s) { return 'm'; }";
+        # the message says what to do: declare the variant that is called without a value const too
+        assertReadOnlyRefused(extra, "int i; return self.op('x', i);", "extra argument, unassigned",
+            "instead of 'op\\(string s, int i\\)'.*; declare 'op\\(string s\\)' const too");
+        assertReadOnlyAllowed(extra, "int i = 1; return self.op('x', i);", "extra argument, assigned");
+        assertReadOnlyAllowed(extra, "return self.op('x', 1);", "extra argument, constant");
+        # the other variant is const too
+        assertReadOnlyAllowed("    string op(string s, int i) const { return 'm'; }\n"
+            "    string op(string s) const { return 'c'; }", "int i; return self.op('x', i);", "both const");
+
+        # an object can be deleted before the call
+        string obj = "    string op(O o) const { return 'c'; }\n    string op(*string s) { return 'm'; }";
+        assertReadOnlyRefused(obj, "O o(); return self.op(o);", "object",
+            "deleted object; declare 'op\\(\\*string s\\)' const too");
+        assertReadOnlyAllowed("    string op(O o) const { return 'c'; }\n    string op(string s) { return 'm'; }",
+            "O o(); return self.op(o);", "object, no variant for no value");
+
+        # a variant that accepts the type of the argument, but is not selected for it, is no reason to refuse the call
+        string any = "    string op(string s) const { return 'c'; }\n    string op(auto x) { return 'm'; }";
+        assertReadOnlyAllowed(any, "string s = 'x'; return self.op(s);", "assigned variable beside auto");
+
+        # named arguments: the variant for no value has the names too
+        string named = "    string op(string s, int i) const { return 'c'; }\n"
+            "    string op(string s, *int i) { return 'm'; }";
+        assertReadOnlyRefused(named, "int i; return self.op(i: i, s: 'x');", "named, unassigned");
+        # as for a call by position: with "T" declared before "*T", no variant is selected at parse time
+        assertReadOnlyRefused(named, "int i = 1; return self.op(i: i, s: 'x');", "named, assigned, T before *T");
+        string named_first = "    string op(string s, *int i) { return 'm'; }\n"
+            "    string op(string s, int i) const { return 'c'; }";
+        assertReadOnlyRefused(named_first, "int i; return self.op(i: i, s: 'x');", "named, unassigned, *T before T");
+        assertReadOnlyAllowed(named_first, "int i = 1; return self.op(i: i, s: 'x');",
+            "named, assigned, *T before T");
+        # the first variant is const, and the value of the hash<auto> variable can select the second one
+        string first = "    string op(hash<HD> h, int i) const { return 'c'; }\n"
+            "    string op(hash<auto> h, int i) { return 'm'; }";
+        assertReadOnlyRefused(first, "hash<auto> h = <HD>{}; return self.op(i: 1, h: h);", "named, hash<auto>");
+        # a method that no class can override: the names are bound at parse time, and the arguments are passed in the
+        # order of the parameters
+        string bound = "    final string op(string s, int i) const { return 'c'; }\n"
+            "    final string op(string x) { return 'm'; }";
+        assertReadOnlyRefused(bound, "int i; return self.op(i: i, s: 'x');", "bound names, unassigned");
+        assertReadOnlyAllowed(bound, "int i = 1; return self.op(i: i, s: 'x');", "bound names, assigned");
+    }
+
+    # A call must run the variant that the search at run time selects; a call reference always searches at run time
+    testNestedAutoHashVariants() {
+        list<hash<auto>> l = (<HD>{"a": 3},);
+        hash<string, hash<auto>> h = {"k": <HD>{"a": 3}};
+        union<hash<auto>, int> u = <HD>{"a": 3};
+        list<union<hash<auto>, int>> lu = (<HD>{"a": 3},);
+        hash<auto> s = <HD>{"a": 3};
+
+        code cr = \ov_union();
+        assertEq("hd:3", cr(u));
+        for (int i = 0; i < 2; ++i) {
+            string label = i ? "plain hash" : "HD";
+            cr = \ov_list_of();
+            assertEq(cr(l), ov_list_of(l), label + " in a list");
+            cr = \ov_hash_of();
+            assertEq(cr(h), ov_hash_of(h), label + " in a hash");
+            cr = \ov_union();
+            assertEq(cr(u), ov_union(u), label + " in a union");
+            cr = \ov_list_union();
+            assertEq(cr(lu), ov_list_union(lu), label + " in a list of a union");
+            cr = \ov_softlist();
+            assertEq(cr(s), ov_softlist(s), label + " for a soft list");
+
+            l = ({"z": 1},);
+            h = {"k": {"z": 1}};
+            u = {"z": 1};
+            lu = ({"z": 1},);
+            s = {"z": 1};
+        }
+
+        # named arguments of a constructor for a union: the possible variants give the second name another position
+        Program p(PO_NEW_STYLE | PO_REQUIRE_TYPES | PO_STRICT_ARGS);
+        assertThrows("NAMED-CALL-NOT-SUPPORTED", "constructor", \p.parse(), ("
+hashdecl HD { int a = 1; }
+class C {
+    constructor(hash<HD> first, int second = 0) {}
+    constructor(union<hash<auto>, int> other, int different = 0) {}
+}
+sub f() {
+    union<hash<auto>, int> u = <HD>{'a': 1};
+    C c(other: u, different: 2);
+}
+", "named-ctor-union-refusal"));
+    }
+
+    # Runs a moved-refusal probe inside a PO_MODERN child Program (inheriting --exec-mode) 3 times so that
+    # ast, ir, jit (with QORE_JIT_THRESHOLD=1 QORE_JIT_SYNC_COMPILE=1), and tiered (with QORE_IR_THRESHOLD=1
+    # QORE_JIT_THRESHOLD=1 QORE_JIT_SYNC_COMPILE=1) all execute the probe in the requested mode.
+    # Verifies error code, exact line number, and that the value is unchanged.
+    private assertMovedRefusal(string label, string src, int expected_line, string expected_err, auto expected_val,
+            bool modern = True) {
+        Program p = modern
+            ? new Program(PO_MODERN)
+            : new Program(PO_NEW_STYLE | PO_REQUIRE_TYPES | PO_STRICT_ARGS, True);
+        if (modern) {
+            enum<ExecMode> inherited = (new Program(PO_MODERN)).getExecMode();
+            assertEq(inherited, p.getExecMode(), label + " exec mode inherited");
+            if (ENV.QORE_EXPECT_EXEC_MODE) {
+                hash<string, enum<ExecMode>> mode_map = {
+                    "ast": EM_AST,
+                    "ir": EM_IR,
+                    "jit": EM_JIT,
+                    "tiered": EM_TIERED,
+                };
+                assertEq(mode_map{ENV.QORE_EXPECT_EXEC_MODE}, p.getExecMode(),
+                    label + " expected exec mode");
+            }
+        }
+        p.parse(src, label);
+        p.run();
+        for (int rep = 0; rep < 3; ++rep) {
+            hash<auto> r = p.callFunction("probe");
+            assertEq(expected_err, r.err, sprintf("%s (rep %d) err", label, rep));
+            assertEq(expected_line, r.line, sprintf("%s (rep %d) line", label, rep));
+            assertEq(expected_val, r.val, sprintf("%s (rep %d) val unchanged", label, rep));
+        }
+    }
+
+    # Group 3.1 moved refusals (reads): error code, exact line, and value unchanged
+    testMovedRefusalsGroup31() {
+        # list<auto> -> list<string> assignment
+        assertMovedRefusal("3.1 list<auto> to list<string> =",
+            "hash<auto> sub probe() {\n"
+            "    list<auto> l = (1, 2);\n"
+            "    try {\n"
+            "        list<string> dst = l;\n"
+            "        return {'err': 'NONE', 'line': -1, 'val': dst};\n"
+            "    } catch (hash<ExceptionInfo> ex) {\n"
+            "        return {'err': ex.err, 'line': ex.line, 'val': l};\n"
+            "    }\n"
+            "}\n",
+            4, "RUNTIME-TYPE-ERROR", (1, 2));
+
+        # list<auto> -> f(list<string>) call
+        assertMovedRefusal("3.1 list<auto> to f(list<string>) call",
+            "int sub take_sl(list<string> x) { return x.size(); }\n"
+            "hash<auto> sub probe() {\n"
+            "    list<auto> l = (1, 2);\n"
+            "    try {\n"
+            "        int n = take_sl(l);\n"
+            "        return {'err': 'NONE', 'line': -1, 'val': n};\n"
+            "    } catch (hash<ExceptionInfo> ex) {\n"
+            "        return {'err': ex.err, 'line': ex.line, 'val': l};\n"
+            "    }\n"
+            "}\n",
+            5, "RUNTIME-OVERLOAD-ERROR", (1, 2));
+
+        # list<auto> -> list<string> return
+        assertMovedRefusal("3.1 list<auto> to list<string> return",
+            "list<string> sub ret_sl(reference<auto> after) {\n"
+            "    list<auto> l = (1, 2);\n"
+            "    on_error after = l;\n"
+            "    return l;\n"
+            "}\n"
+            "hash<auto> sub probe() {\n"
+            "    auto after;\n"
+            "    try {\n"
+            "        list<string> dst = ret_sl(\\after);\n"
+            "        return {'err': 'NONE', 'line': -1, 'val': dst};\n"
+            "    } catch (hash<ExceptionInfo> ex) {\n"
+            "        return {'err': ex.err, 'line': ex.line, 'val': after};\n"
+            "    }\n"
+            "}\n",
+            4, "RUNTIME-TYPE-ERROR", (1, 2));
+
+        # hash<auto> -> hash<string, string> assignment
+        assertMovedRefusal("3.1 hash<auto> to hash<string, string> =",
+            "hash<auto> sub probe() {\n"
+            "    hash<auto> h = {'a': 1};\n"
+            "    try {\n"
+            "        hash<string, string> dst = h;\n"
+            "        return {'err': 'NONE', 'line': -1, 'val': dst};\n"
+            "    } catch (hash<ExceptionInfo> ex) {\n"
+            "        return {'err': ex.err, 'line': ex.line, 'val': h};\n"
+            "    }\n"
+            "}\n",
+            4, "RUNTIME-TYPE-ERROR", {"a": 1});
+
+        # hash<auto> -> f(hash<string, string>) call
+        assertMovedRefusal("3.1 hash<auto> to f(hash<string, string>) call",
+            "int sub take_sh(hash<string, string> x) { return x.size(); }\n"
+            "hash<auto> sub probe() {\n"
+            "    hash<auto> h = {'a': 1};\n"
+            "    try {\n"
+            "        int n = take_sh(h);\n"
+            "        return {'err': 'NONE', 'line': -1, 'val': n};\n"
+            "    } catch (hash<ExceptionInfo> ex) {\n"
+            "        return {'err': ex.err, 'line': ex.line, 'val': h};\n"
+            "    }\n"
+            "}\n",
+            5, "RUNTIME-OVERLOAD-ERROR", {"a": 1});
+
+        # hash<auto> -> hash<string, string> return
+        assertMovedRefusal("3.1 hash<auto> to hash<string, string> return",
+            "hash<string, string> sub ret_sh(reference<auto> after) {\n"
+            "    hash<auto> h = {'a': 1};\n"
+            "    on_error after = h;\n"
+            "    return h;\n"
+            "}\n"
+            "hash<auto> sub probe() {\n"
+            "    auto after;\n"
+            "    try {\n"
+            "        hash<string, string> dst = ret_sh(\\after);\n"
+            "        return {'err': 'NONE', 'line': -1, 'val': dst};\n"
+            "    } catch (hash<ExceptionInfo> ex) {\n"
+            "        return {'err': ex.err, 'line': ex.line, 'val': after};\n"
+            "    }\n"
+            "}\n",
+            4, "RUNTIME-TYPE-ERROR", {"a": 1});
+
+        # Unknown hashdecl member read through hash<auto>
+        assertMovedRefusal("3.1 unknown hashdecl member read",
+            "hashdecl HD { int a = 1; string b = 'x'; }\n"
+            "hash<auto> sub probe() {\n"
+            "    hash<auto> h = <HD>{'a': 1, 'b': 'x'};\n"
+            "    try {\n"
+            "        auto v = h.no_such_member;\n"
+            "        return {'err': 'NONE', 'line': -1, 'val': v};\n"
+            "    } catch (hash<ExceptionInfo> ex) {\n"
+            "        return {'err': ex.err, 'line': ex.line, 'val': {'a': h.a, 'b': h.b, 'size': h.size()}};\n"
+            "    }\n"
+            "}\n",
+            5, "INVALID-MEMBER", {"a": 1, "b": "x", "size": 2});
+
+        # Element read into incompatible assignment: int x = h.k
+        assertMovedRefusal("3.1 element read int x = h.k",
+            "hash<auto> sub probe() {\n"
+            "    hash<auto> h = {'k': True};\n"
+            "    try {\n"
+            "        int x = h.k;\n"
+            "        return {'err': 'NONE', 'line': -1, 'val': x};\n"
+            "    } catch (hash<ExceptionInfo> ex) {\n"
+            "        return {'err': ex.err, 'line': ex.line, 'val': h};\n"
+            "    }\n"
+            "}\n",
+            4, "RUNTIME-TYPE-ERROR", {"k": True});
+
+        # Element read into incompatible return: return h.k
+        assertMovedRefusal("3.1 element read return h.k",
+            "int sub ret_elem(reference<auto> after) {\n"
+            "    hash<auto> h = {'k': True};\n"
+            "    on_error after = h;\n"
+            "    return h.k;\n"
+            "}\n"
+            "hash<auto> sub probe() {\n"
+            "    auto after;\n"
+            "    try {\n"
+            "        int x = ret_elem(\\after);\n"
+            "        return {'err': 'NONE', 'line': -1, 'val': x};\n"
+            "    } catch (hash<ExceptionInfo> ex) {\n"
+            "        return {'err': ex.err, 'line': ex.line, 'val': after};\n"
+            "    }\n"
+            "}\n",
+            4, "RUNTIME-TYPE-ERROR", {"k": True});
+
+        # Element read into incompatible call argument: take_int(h.k)
+        assertMovedRefusal("3.1 element read call take_int(h.k)",
+            "int sub take_int(int x) { return x; }\n"
+            "hash<auto> sub probe() {\n"
+            "    hash<auto> h = {'k': True};\n"
+            "    try {\n"
+            "        int x = take_int(h.k);\n"
+            "        return {'err': 'NONE', 'line': -1, 'val': x};\n"
+            "    } catch (hash<ExceptionInfo> ex) {\n"
+            "        return {'err': ex.err, 'line': ex.line, 'val': h};\n"
+            "    }\n"
+            "}\n",
+            5, "RUNTIME-OVERLOAD-ERROR", {"k": True});
+    }
+
+    # Group 3.2 moved refusals (left sides inside delayed/repeated constructs): error, line, value unchanged
+    testMovedRefusalsGroup32() {
+        # = in a loop body
+        assertMovedRefusal("3.2 = in loop body",
+            "hash<auto> sub probe() {\n"
+            "    hash<auto> h = {'k': 1};\n"
+            "    try {\n"
+            "        for (int i = 0; i < 1; ++i) {\n"
+            "            h.k = 'bad';\n"
+            "        }\n"
+            "        return {'err': 'NONE', 'line': -1, 'val': h};\n"
+            "    } catch (hash<ExceptionInfo> ex) {\n"
+            "        return {'err': ex.err, 'line': ex.line, 'val': h};\n"
+            "    }\n"
+            "}\n",
+            5, "RUNTIME-TYPE-ERROR", {"k": 1});
+
+        # = in a loop condition
+        assertMovedRefusal("3.2 = in loop condition",
+            "hash<auto> sub probe() {\n"
+            "    hash<auto> h = {'k': 1};\n"
+            "    try {\n"
+            "        while ((h.k = 'bad').val()) {\n"
+            "            break;\n"
+            "        }\n"
+            "        return {'err': 'NONE', 'line': -1, 'val': h};\n"
+            "    } catch (hash<ExceptionInfo> ex) {\n"
+            "        return {'err': ex.err, 'line': ex.line, 'val': h};\n"
+            "    }\n"
+            "}\n",
+            4, "RUNTIME-TYPE-ERROR", {"k": 1});
+
+        # = in a for loop iterator
+        assertMovedRefusal("3.2 = in for iterator",
+            "hash<auto> sub probe() {\n"
+            "    hash<auto> h = {'k': 1};\n"
+            "    int i = 0;\n"
+            "    try {\n"
+            "        for (; i < 1; h.k = 'bad') {\n"
+            "            ++i;\n"
+            "        }\n"
+            "        return {'err': 'NONE', 'line': -1, 'val': h};\n"
+            "    } catch (hash<ExceptionInfo> ex) {\n"
+            "        return {'err': ex.err, 'line': ex.line, 'val': h};\n"
+            "    }\n"
+            "}\n",
+            5, "RUNTIME-TYPE-ERROR", {"k": 1});
+
+        # = in an exit hook (on_exit)
+        assertMovedRefusal("3.2 = in on_exit",
+            "hash<auto> sub probe() {\n"
+            "    hash<auto> h = {'k': 1};\n"
+            "    try {\n"
+            "        {\n"
+            "            on_exit h.k = 'bad';\n"
+            "        }\n"
+            "        return {'err': 'NONE', 'line': -1, 'val': h};\n"
+            "    } catch (hash<ExceptionInfo> ex) {\n"
+            "        return {'err': ex.err, 'line': ex.line, 'val': h};\n"
+            "    }\n"
+            "}\n",
+            5, "RUNTIME-TYPE-ERROR", {"k": 1});
+
+        # = in a catch block
+        assertMovedRefusal("3.2 = in catch",
+            "hash<auto> sub probe() {\n"
+            "    hash<auto> h = {'k': 1};\n"
+            "    try {\n"
+            "        try {\n"
+            "            throw 'BOOM', 'x';\n"
+            "        } catch () {\n"
+            "            h.k = 'bad';\n"
+            "        }\n"
+            "        return {'err': 'NONE', 'line': -1, 'val': h};\n"
+            "    } catch (hash<ExceptionInfo> ex) {\n"
+            "        return {'err': ex.err, 'line': ex.line, 'val': h};\n"
+            "    }\n"
+            "}\n",
+            7, "RUNTIME-TYPE-ERROR", {"k": 1});
+
+        # = in an operand of map
+        assertMovedRefusal("3.2 = in map operand",
+            "hash<auto> sub probe() {\n"
+            "    hash<auto> h = {'k': 1};\n"
+            "    try {\n"
+            "        list<auto> r = map (h.k = 'bad') + string($1), (1,);\n"
+            "        return {'err': 'NONE', 'line': -1, 'val': r};\n"
+            "    } catch (hash<ExceptionInfo> ex) {\n"
+            "        return {'err': ex.err, 'line': ex.line, 'val': h};\n"
+            "    }\n"
+            "}\n",
+            4, "RUNTIME-TYPE-ERROR", {"k": 1});
+
+        # list element write inside a loop
+        assertMovedRefusal("3.2 list element = in loop",
+            "hash<auto> sub probe() {\n"
+            "    list<auto> l = (1, 2);\n"
+            "    try {\n"
+            "        for (int i = 0; i < 1; ++i) {\n"
+            "            l[0] = 'bad';\n"
+            "        }\n"
+            "        return {'err': 'NONE', 'line': -1, 'val': l};\n"
+            "    } catch (hash<ExceptionInfo> ex) {\n"
+            "        return {'err': ex.err, 'line': ex.line, 'val': l};\n"
+            "    }\n"
+            "}\n",
+            5, "RUNTIME-TYPE-ERROR", (1, 2));
+
+        # compound operators (+= on bool, -= on string) inside a loop
+        assertMovedRefusal("3.2 += on bool in loop",
+            "hash<auto> sub probe() {\n"
+            "    hash<auto> h = {'k': True};\n"
+            "    try {\n"
+            "        for (int i = 0; i < 1; ++i) {\n"
+            "            h.k += 1;\n"
+            "        }\n"
+            "        return {'err': 'NONE', 'line': -1, 'val': h};\n"
+            "    } catch (hash<ExceptionInfo> ex) {\n"
+            "        return {'err': ex.err, 'line': ex.line, 'val': h};\n"
+            "    }\n"
+            "}\n",
+            5, "RUNTIME-TYPE-ERROR", {"k": True});
+
+        assertMovedRefusal("3.2 -= on string in loop",
+            "hash<auto> sub probe() {\n"
+            "    hash<auto> h = {'k': 's'};\n"
+            "    try {\n"
+            "        for (int i = 0; i < 1; ++i) {\n"
+            "            h.k -= 1;\n"
+            "        }\n"
+            "        return {'err': 'NONE', 'line': -1, 'val': h};\n"
+            "    } catch (hash<ExceptionInfo> ex) {\n"
+            "        return {'err': ex.err, 'line': ex.line, 'val': h};\n"
+            "    }\n"
+            "}\n",
+            5, "RUNTIME-TYPE-ERROR", {"k": "s"});
+
+        # ++ on string inside a loop
+        assertMovedRefusal("3.2 ++ on string in loop",
+            "hash<auto> sub probe() {\n"
+            "    hash<auto> h = {'k': 's'};\n"
+            "    try {\n"
+            "        for (int i = 0; i < 1; ++i) {\n"
+            "            ++h.k;\n"
+            "        }\n"
+            "        return {'err': 'NONE', 'line': -1, 'val': h};\n"
+            "    } catch (hash<ExceptionInfo> ex) {\n"
+            "        return {'err': ex.err, 'line': ex.line, 'val': h};\n"
+            "    }\n"
+            "}\n",
+            5, "RUNTIME-TYPE-ERROR", {"k": "s"});
+
+        # write to an unknown hashdecl member inside a loop
+        assertMovedRefusal("3.2 unknown hashdecl member write in loop",
+            "hashdecl HD { int a = 1; string b = 'x'; }\n"
+            "hash<auto> sub probe() {\n"
+            "    hash<auto> h = <HD>{'a': 1, 'b': 'x'};\n"
+            "    try {\n"
+            "        for (int i = 0; i < 1; ++i) {\n"
+            "            h.no_such = 1;\n"
+            "        }\n"
+            "        return {'err': 'NONE', 'line': -1, 'val': {'a': h.a, 'b': h.b, 'size': h.size()}};\n"
+            "    } catch (hash<ExceptionInfo> ex) {\n"
+            "        return {'err': ex.err, 'line': ex.line, 'val': {'a': h.a, 'b': h.b, 'size': h.size()}};\n"
+            "    }\n"
+            "}\n",
+            6, "INVALID-MEMBER", {"a": 1, "b": "x", "size": 2});
+
+        # write THROUGH a scalar element inside a loop: h.k.x = 1 and h.k[0] = 1
+        assertMovedRefusal("3.2 write through scalar element h.k.x = 1 in loop",
+            "hash<auto> sub probe() {\n"
+            "    hash<auto> h = {'k': 1};\n"
+            "    try {\n"
+            "        for (int i = 0; i < 1; ++i) {\n"
+            "            h.k.x = 1;\n"
+            "        }\n"
+            "        return {'err': 'NONE', 'line': -1, 'val': h};\n"
+            "    } catch (hash<ExceptionInfo> ex) {\n"
+            "        return {'err': ex.err, 'line': ex.line, 'val': h};\n"
+            "    }\n"
+            "}\n",
+            5, "RUNTIME-TYPE-ERROR", {"k": 1});
+
+        # Note: AST doListLValue() raises RUNTIME-TYPE-ERROR; IR/JIT LVPathStepKind::ListIndex (Variable.cpp:7358)
+        # raises LVALUE-ERROR on 463161e940 (to be checked on first multi-mode run)
+        assertMovedRefusal("3.2 write through scalar element h.k[0] = 1 in loop",
+            "hash<auto> sub probe() {\n"
+            "    hash<auto> h = {'k': 1};\n"
+            "    try {\n"
+            "        for (int i = 0; i < 1; ++i) {\n"
+            "            h.k[0] = 1;\n"
+            "        }\n"
+            "        return {'err': 'NONE', 'line': -1, 'val': h};\n"
+            "    } catch (hash<ExceptionInfo> ex) {\n"
+            "        return {'err': ex.err, 'line': ex.line, 'val': h};\n"
+            "    }\n"
+            "}\n",
+            5, "RUNTIME-TYPE-ERROR", {"k": 1});
+
+        # with the repair (Refs #10455 separate commit on declared-types library):
+        # rejected += on a missing key of type *list<T> (wrong element and NOTHING) must leave the key absent
+        assertMovedRefusal("3.2 missing *list<int> key += wrong element (with the repair)",
+            "hash<auto> sub probe() {\n"
+            "    hash<auto> h = {'a': (1, 2)};\n"
+            "    try {\n"
+            "        for (int i = 0; i < 1; ++i) {\n"
+            "            h.missing += 'bad';\n"
+            "        }\n"
+            "        return {'err': 'NONE', 'line': -1, 'val': h};\n"
+            "    } catch (hash<ExceptionInfo> ex) {\n"
+            "        return {'err': ex.err, 'line': ex.line, 'val': {'has': h.hasKey('missing'), 'h': h}};\n"
+            "    }\n"
+            "}\n",
+            5, "RUNTIME-TYPE-ERROR", {"has": False, "h": {"a": (1, 2)}});
+
+        assertMovedRefusal("3.2 missing *list<int> key += NOTHING (with the repair)",
+            "hash<auto> sub probe() {\n"
+            "    hash<auto> h = {'a': (1, 2)};\n"
+            "    try {\n"
+            "        for (int i = 0; i < 1; ++i) {\n"
+            "            h.missing += NOTHING;\n"
+            "        }\n"
+            "        return {'err': 'NONE', 'line': -1, 'val': h};\n"
+            "    } catch (hash<ExceptionInfo> ex) {\n"
+            "        return {'err': ex.err, 'line': ex.line, 'val': {'has': h.hasKey('missing'), 'h': h}};\n"
+            "    }\n"
+            "}\n",
+            5, "RUNTIME-TYPE-ERROR", {"has": False, "h": {"a": (1, 2)}});
+    }
+
+    # Group 3.3 moved refusals (wrong write after each kind of item 4 construct): error, line, value unchanged
+    testMovedRefusalsGroup33() {
+        # after try/catch
+        assertMovedRefusal("3.3 wrong write after try/catch",
+            "hash<auto> sub probe() {\n"
+            "    hash<auto> h = {'k': 1};\n"
+            "    try { h = {'k': 2}; } catch () {}\n"
+            "    try {\n"
+            "        h.k = 'bad';\n"
+            "        return {'err': 'NONE', 'line': -1, 'val': h};\n"
+            "    } catch (hash<ExceptionInfo> ex) {\n"
+            "        return {'err': ex.err, 'line': ex.line, 'val': h};\n"
+            "    }\n"
+            "}\n",
+            5, "RUNTIME-TYPE-ERROR", {"k": 2});
+
+        # after &&, ||, ??, ?*
+        assertMovedRefusal("3.3 wrong write after &&",
+            "hash<auto> sub probe() {\n"
+            "    hash<auto> h = {'k': 1};\n"
+            "    bool c = True;\n"
+            "    bool ok = c && (h = {'k': 2}).val();\n"
+            "    try {\n"
+            "        h.k = 'bad';\n"
+            "        return {'err': 'NONE', 'line': -1, 'val': ok};\n"
+            "    } catch (hash<ExceptionInfo> ex) {\n"
+            "        return {'err': ex.err, 'line': ex.line, 'val': h};\n"
+            "    }\n"
+            "}\n",
+            6, "RUNTIME-TYPE-ERROR", {"k": 2});
+
+        assertMovedRefusal("3.3 wrong write after ||",
+            "hash<auto> sub probe() {\n"
+            "    hash<auto> h = {'k': 1};\n"
+            "    bool c = False;\n"
+            "    bool ok = c || (h = {'k': 2}).val();\n"
+            "    try {\n"
+            "        h.k = 'bad';\n"
+            "        return {'err': 'NONE', 'line': -1, 'val': ok};\n"
+            "    } catch (hash<ExceptionInfo> ex) {\n"
+            "        return {'err': ex.err, 'line': ex.line, 'val': h};\n"
+            "    }\n"
+            "}\n",
+            6, "RUNTIME-TYPE-ERROR", {"k": 2});
+
+        assertMovedRefusal("3.3 wrong write after ??",
+            "hash<auto> sub probe() {\n"
+            "    hash<auto> h = {'k': 1};\n"
+            "    *int absent;\n"
+            "    auto v = absent ?? (h = {'k': 2});\n"
+            "    try {\n"
+            "        h.k = 'bad';\n"
+            "        return {'err': 'NONE', 'line': -1, 'val': v};\n"
+            "    } catch (hash<ExceptionInfo> ex) {\n"
+            "        return {'err': ex.err, 'line': ex.line, 'val': h};\n"
+            "    }\n"
+            "}\n",
+            6, "RUNTIME-TYPE-ERROR", {"k": 2});
+
+        assertMovedRefusal("3.3 wrong write after ?*",
+            "hash<auto> sub probe() {\n"
+            "    hash<auto> h = {'k': 1};\n"
+            "    bool absent = False;\n"
+            "    auto v = absent ?* (h = {'k': 2});\n"
+            "    try {\n"
+            "        h.k = 'bad';\n"
+            "        return {'err': 'NONE', 'line': -1, 'val': v};\n"
+            "    } catch (hash<ExceptionInfo> ex) {\n"
+            "        return {'err': ex.err, 'line': ex.line, 'val': h};\n"
+            "    }\n"
+            "}\n",
+            6, "RUNTIME-TYPE-ERROR", {"k": 2});
+
+        # after loops: for body, for iterator, while (changed via h.k = i, verifying parseAssignedSince on element write),
+        # do-while, foreach
+        assertMovedRefusal("3.3 wrong write after for body",
+            "hash<auto> sub probe() {\n"
+            "    hash<auto> h = {'k': 1};\n"
+            "    for (int i = 0; i < 1; ++i) { h = {'k': 2}; }\n"
+            "    try {\n"
+            "        h.k = 'bad';\n"
+            "        return {'err': 'NONE', 'line': -1, 'val': h};\n"
+            "    } catch (hash<ExceptionInfo> ex) {\n"
+            "        return {'err': ex.err, 'line': ex.line, 'val': h};\n"
+            "    }\n"
+            "}\n",
+            5, "RUNTIME-TYPE-ERROR", {"k": 2});
+
+        assertMovedRefusal("3.3 wrong write after for iterator",
+            "hash<auto> sub probe() {\n"
+            "    hash<auto> h = {'k': 1};\n"
+            "    int i = 0;\n"
+            "    for (; i < 1; h = {'k': 2}) { ++i; }\n"
+            "    try {\n"
+            "        h.k = 'bad';\n"
+            "        return {'err': 'NONE', 'line': -1, 'val': h};\n"
+            "    } catch (hash<ExceptionInfo> ex) {\n"
+            "        return {'err': ex.err, 'line': ex.line, 'val': h};\n"
+            "    }\n"
+            "}\n",
+            6, "RUNTIME-TYPE-ERROR", {"k": 2});
+
+        assertMovedRefusal("3.3 wrong write after while (element changed)",
+            "hash<auto> sub probe() {\n"
+            "    hash<auto> h = {'k': 1};\n"
+            "    int i = 0;\n"
+            "    while (i < 1) { h.k = 2; ++i; }\n"
+            "    try {\n"
+            "        h.k = 'bad';\n"
+            "        return {'err': 'NONE', 'line': -1, 'val': h};\n"
+            "    } catch (hash<ExceptionInfo> ex) {\n"
+            "        return {'err': ex.err, 'line': ex.line, 'val': h};\n"
+            "    }\n"
+            "}\n",
+            6, "RUNTIME-TYPE-ERROR", {"k": 2});
+
+        assertMovedRefusal("3.3 wrong write after do-while",
+            "hash<auto> sub probe() {\n"
+            "    hash<auto> h = {'k': 1};\n"
+            "    int i = 0;\n"
+            "    do { h = {'k': 2}; ++i; } while (i < 1);\n"
+            "    try {\n"
+            "        h.k = 'bad';\n"
+            "        return {'err': 'NONE', 'line': -1, 'val': h};\n"
+            "    } catch (hash<ExceptionInfo> ex) {\n"
+            "        return {'err': ex.err, 'line': ex.line, 'val': h};\n"
+            "    }\n"
+            "}\n",
+            6, "RUNTIME-TYPE-ERROR", {"k": 2});
+
+        assertMovedRefusal("3.3 wrong write after foreach",
+            "hash<auto> sub probe() {\n"
+            "    hash<auto> h = {'k': 1};\n"
+            "    foreach int i in ((2,)) { h = {'k': i}; }\n"
+            "    try {\n"
+            "        h.k = 'bad';\n"
+            "        return {'err': 'NONE', 'line': -1, 'val': h};\n"
+            "    } catch (hash<ExceptionInfo> ex) {\n"
+            "        return {'err': ex.err, 'line': ex.line, 'val': h};\n"
+            "    }\n"
+            "}\n",
+            5, "RUNTIME-TYPE-ERROR", {"k": 2});
+
+        # switch: wrong write in a later case after an earlier case assigned h (with break), and after switch
+        assertMovedRefusal("3.3 wrong write in switch later case",
+            "hash<auto> sub probe() {\n"
+            "    hash<auto> h = {'k': 1};\n"
+            "    try {\n"
+            "        switch (2) {\n"
+            "            case 1: h = {'k': 2}; break;\n"
+            "            case 2: h.k = 'bad'; break;\n"
+            "        }\n"
+            "        return {'err': 'NONE', 'line': -1, 'val': h};\n"
+            "    } catch (hash<ExceptionInfo> ex) {\n"
+            "        return {'err': ex.err, 'line': ex.line, 'val': h};\n"
+            "    }\n"
+            "}\n",
+            6, "RUNTIME-TYPE-ERROR", {"k": 1});
+
+        assertMovedRefusal("3.3 wrong write after switch",
+            "hash<auto> sub probe() {\n"
+            "    hash<auto> h = {'k': 1};\n"
+            "    switch (1) { case 1: h = {'k': 2}; break; default: h = {'k': 3}; break; }\n"
+            "    try {\n"
+            "        h.k = 'bad';\n"
+            "        return {'err': 'NONE', 'line': -1, 'val': h};\n"
+            "    } catch (hash<ExceptionInfo> ex) {\n"
+            "        return {'err': ex.err, 'line': ex.line, 'val': h};\n"
+            "    }\n"
+            "}\n",
+            5, "RUNTIME-TYPE-ERROR", {"k": 2});
+
+        # after inner block with on_exit / on_success / on_error
+        assertMovedRefusal("3.3 wrong write after inner-block on_exit",
+            "hash<auto> sub probe() {\n"
+            "    hash<auto> h = {'k': 1};\n"
+            "    { on_exit h = {'k': 2}; }\n"
+            "    try {\n"
+            "        h.k = 'bad';\n"
+            "        return {'err': 'NONE', 'line': -1, 'val': h};\n"
+            "    } catch (hash<ExceptionInfo> ex) {\n"
+            "        return {'err': ex.err, 'line': ex.line, 'val': h};\n"
+            "    }\n"
+            "}\n",
+            5, "RUNTIME-TYPE-ERROR", {"k": 2});
+
+        assertMovedRefusal("3.3 wrong write after inner-block on_success",
+            "hash<auto> sub probe() {\n"
+            "    hash<auto> h = {'k': 1};\n"
+            "    { on_success h = {'k': 2}; }\n"
+            "    try {\n"
+            "        h.k = 'bad';\n"
+            "        return {'err': 'NONE', 'line': -1, 'val': h};\n"
+            "    } catch (hash<ExceptionInfo> ex) {\n"
+            "        return {'err': ex.err, 'line': ex.line, 'val': h};\n"
+            "    }\n"
+            "}\n",
+            5, "RUNTIME-TYPE-ERROR", {"k": 2});
+
+        assertMovedRefusal("3.3 wrong write after inner-block on_error",
+            "hash<auto> sub probe() {\n"
+            "    hash<auto> h = {'k': 1};\n"
+            "    { on_error h = {'k': 2}; }\n"
+            "    try {\n"
+            "        h.k = 'bad';\n"
+            "        return {'err': 'NONE', 'line': -1, 'val': h};\n"
+            "    } catch (hash<ExceptionInfo> ex) {\n"
+            "        return {'err': ex.err, 'line': ex.line, 'val': h};\n"
+            "    }\n"
+            "}\n",
+            5, "RUNTIME-TYPE-ERROR", {"k": 1});
+
+        # after context & summarize
+        assertMovedRefusal("3.3 wrong write after context",
+            "hash<auto> sub probe() {\n"
+            "    hash<auto> data = {'v': (2,)};\n"
+            "    hash<auto> h = {'k': 1};\n"
+            "    context (data) { h = {'k': 2}; }\n"
+            "    try {\n"
+            "        h.k = 'bad';\n"
+            "        return {'err': 'NONE', 'line': -1, 'val': h};\n"
+            "    } catch (hash<ExceptionInfo> ex) {\n"
+            "        return {'err': ex.err, 'line': ex.line, 'val': h};\n"
+            "    }\n"
+            "}\n",
+            6, "RUNTIME-TYPE-ERROR", {"k": 2});
+
+        assertMovedRefusal("3.3 wrong write after summarize",
+            "hash<auto> sub probe() {\n"
+            "    hash<auto> data = {'g': ('a',), 'v': (2,)};\n"
+            "    hash<auto> h = {'k': 1};\n"
+            "    summarize (data) by (%g) { h = {'k': 2}; }\n"
+            "    try {\n"
+            "        h.k = 'bad';\n"
+            "        return {'err': 'NONE', 'line': -1, 'val': h};\n"
+            "    } catch (hash<ExceptionInfo> ex) {\n"
+            "        return {'err': ex.err, 'line': ex.line, 'val': h};\n"
+            "    }\n"
+            "}\n",
+            6, "RUNTIME-TYPE-ERROR", {"k": 2}, False);
+
+        # after map, hash map, select, foldl, foldr, streaming first
+        assertMovedRefusal("3.3 wrong write after map",
+            "hash<auto> sub probe() {\n"
+            "    hash<auto> h = {'k': 1};\n"
+            "    list<auto> r = map (h = {'k': 2}).size() + $1, (1,);\n"
+            "    try {\n"
+            "        h.k = 'bad';\n"
+            "        return {'err': 'NONE', 'line': -1, 'val': r};\n"
+            "    } catch (hash<ExceptionInfo> ex) {\n"
+            "        return {'err': ex.err, 'line': ex.line, 'val': h};\n"
+            "    }\n"
+            "}\n",
+            5, "RUNTIME-TYPE-ERROR", {"k": 2});
+
+        assertMovedRefusal("3.3 wrong write after hash map",
+            "hash<auto> sub probe() {\n"
+            "    hash<auto> h = {'k': 1};\n"
+            "    hash<auto> r = map {string($1): (h = {'k': 2}).size()}, (1,);\n"
+            "    try {\n"
+            "        h.k = 'bad';\n"
+            "        return {'err': 'NONE', 'line': -1, 'val': r};\n"
+            "    } catch (hash<ExceptionInfo> ex) {\n"
+            "        return {'err': ex.err, 'line': ex.line, 'val': h};\n"
+            "    }\n"
+            "}\n",
+            5, "RUNTIME-TYPE-ERROR", {"k": 2});
+
+        assertMovedRefusal("3.3 wrong write after select",
+            "hash<auto> sub probe() {\n"
+            "    hash<auto> h = {'k': 1};\n"
+            "    list<auto> r = select (1,), (h = {'k': 2}).val() && $1 > 0;\n"
+            "    try {\n"
+            "        h.k = 'bad';\n"
+            "        return {'err': 'NONE', 'line': -1, 'val': r};\n"
+            "    } catch (hash<ExceptionInfo> ex) {\n"
+            "        return {'err': ex.err, 'line': ex.line, 'val': h};\n"
+            "    }\n"
+            "}\n",
+            5, "RUNTIME-TYPE-ERROR", {"k": 2});
+
+        assertMovedRefusal("3.3 wrong write after foldl",
+            "hash<auto> sub probe() {\n"
+            "    hash<auto> h = {'k': 1};\n"
+            "    auto r = foldl (h = {'k': 2}).size() + $1 + $2, (1, 2);\n"
+            "    try {\n"
+            "        h.k = 'bad';\n"
+            "        return {'err': 'NONE', 'line': -1, 'val': r};\n"
+            "    } catch (hash<ExceptionInfo> ex) {\n"
+            "        return {'err': ex.err, 'line': ex.line, 'val': h};\n"
+            "    }\n"
+            "}\n",
+            5, "RUNTIME-TYPE-ERROR", {"k": 2});
+
+        assertMovedRefusal("3.3 wrong write after foldr",
+            "hash<auto> sub probe() {\n"
+            "    hash<auto> h = {'k': 1};\n"
+            "    auto r = foldr (h = {'k': 2}).size() + $1 + $2, (1, 2);\n"
+            "    try {\n"
+            "        h.k = 'bad';\n"
+            "        return {'err': 'NONE', 'line': -1, 'val': r};\n"
+            "    } catch (hash<ExceptionInfo> ex) {\n"
+            "        return {'err': ex.err, 'line': ex.line, 'val': h};\n"
+            "    }\n"
+            "}\n",
+            5, "RUNTIME-TYPE-ERROR", {"k": 2});
+
+        assertMovedRefusal("3.3 wrong write after streaming first",
+            "hash<auto> sub probe() {\n"
+            "    hash<auto> h = {'k': 1};\n"
+            "    auto r = (first ((h = {'k': 2}).val() && $1 > 0), (1,));\n"
+            "    try {\n"
+            "        h.k = 'bad';\n"
+            "        return {'err': 'NONE', 'line': -1, 'val': r};\n"
+            "    } catch (hash<ExceptionInfo> ex) {\n"
+            "        return {'err': ex.err, 'line': ex.line, 'val': h};\n"
+            "    }\n"
+            "}\n",
+            5, "RUNTIME-TYPE-ERROR", {"k": 2});
+    }
+
+    # Condition 1 (cuttah/qore-batches): each of the 5 passing cases in page-10455.md §3.5 produces
+    # the exact same result and stored type on an inferred hash<auto> (inside a loop) as on a container
+    # the parser knows nothing about (an *hash<auto> parameter holding the same runtime hash).
+    private hash<auto> runUnknownFloatMod(*hash<auto> h) {
+        auto r = (h.k %= 2);
+        return {"res": r, "val": h.k, "type": h.k.fullType()};
+    }
+
+    private hash<auto> runUnknownNumberMod(*hash<auto> h) {
+        auto r = (h.k %= 2);
+        return {"res": r, "val": h.k, "type": h.k.fullType()};
+    }
+
+    private hash<auto> runUnknownStringMinusNothing(*hash<auto> h) {
+        *int absent;
+        auto r = (h.k -= absent);
+        return {"res": r, "val": h.k, "type": h.k.fullType()};
+    }
+
+    private hash<auto> runUnknownMissingPlusNothing(*hash<auto> h) {
+        auto r = (h.missing += NOTHING);
+        return {"res": r, "has": h.hasKey("missing"), "val": h.missing, "type": h.missing.fullType()};
+    }
+
+    private hash<auto> runUnknownMissingPlusNothingError(*hash<auto> h) {
+        *string err;
+        try {
+            h.missing += NOTHING;
+        } catch (hash<ExceptionInfo> ex) {
+            err = ex.err;
+        }
+        return {"err": err, "has": h.hasKey("missing"), "val": h.missing};
+    }
+
+    private hash<auto> runUnknownMissingPlusCode(*hash<auto> h, code fn) {
+        auto r = (h.missing += fn);
+        return {"has": h.hasKey("missing"), "call": h.missing(), "type": h.missing.fullType(),
+            "res_type": r.fullType()};
+    }
+
+    testPassingCasesMatchUnknownContainer() {
+        # 1. %= (and integer compound ops) on float element
+        {
+            hash<auto> unk = runUnknownFloatMod({"k": 2.5});
+            hash<auto> h = {"k": 2.5};
+            auto r;
+            for (int i = 0; i < 1; ++i) {
+                r = (h.k %= 2);
+            }
+            assertEq(unk, {"res": r, "val": h.k, "type": h.k.fullType()}, "3.5 #1 float %= matches unknown container");
+            assertEq(0.0, h.k);
+            assertEq("float", h.k.fullType());
+        }
+
+        # 2. %= (and integer compound ops) on number element
+        {
+            hash<auto> unk = runUnknownNumberMod({"k": 2.5n});
+            hash<auto> h = {"k": 2.5n};
+            auto r;
+            for (int i = 0; i < 1; ++i) {
+                r = (h.k %= 2);
+            }
+            assertEq(unk, {"res": r, "val": h.k, "type": h.k.fullType()},
+                "3.5 #2 number %= matches unknown container");
+            assertEq(0n, h.k);
+            assertEq("number", h.k.fullType());
+        }
+
+        # 3. -= with NOTHING RHS on string element
+        {
+            hash<auto> unk = runUnknownStringMinusNothing({"k": "abc"});
+            hash<auto> h = {"k": "abc"};
+            *int absent;
+            auto r;
+            for (int i = 0; i < 1; ++i) {
+                r = (h.k -= absent);
+            }
+            assertEq(unk, {"res": r, "val": h.k, "type": h.k.fullType()},
+                "3.5 #3 string -= NOTHING matches unknown container");
+            assertEq("abc", h.k);
+            assertEq("string", h.k.fullType());
+        }
+
+        # 4a. += NOTHING on missing hash key of *bool
+        {
+            hash<string, *bool> src = {"k": True};
+            hash<auto> unk = runUnknownMissingPlusNothing(src);
+            hash<auto> h = src;
+            auto r;
+            for (int i = 0; i < 1; ++i) {
+                r = (h.missing += NOTHING);
+            }
+            assertEq(unk, {"res": r, "has": h.hasKey("missing"), "val": h.missing, "type": h.missing.fullType()},
+                "3.5 #4a missing *bool += NOTHING matches unknown container");
+            # += NOTHING on a missing key makes the key with no value, as with the container of unknown type
+            assertTrue(h.hasKey("missing"));
+        }
+
+        # not one of the passing cases: += NOTHING on a missing hash key of bool, which has a default value
+        {
+            hash<auto> unk = runUnknownMissingPlusNothingError({"k": True});
+            hash<auto> h = {"k": True};
+            *string err;
+            for (int i = 0; i < 1; ++i) {
+                try {
+                    h.missing += NOTHING;
+                } catch (hash<ExceptionInfo> ex) {
+                    err = ex.err;
+                }
+            }
+            assertEq("RUNTIME-TYPE-ERROR", err);
+            assertEq(unk, {"err": err, "has": h.hasKey("missing"), "val": h.missing},
+                "missing bool += NOTHING matches unknown container");
+            assertFalse(h.hasKey("missing"));
+        }
+
+        # 4b. += value on missing hash key of type with no compound default (code)
+        {
+            code fn = int sub () { return 42; };
+            hash<auto> unk = runUnknownMissingPlusCode({"k": fn}, fn);
+            hash<auto> h = {"k": fn};
+            auto r;
+            for (int i = 0; i < 1; ++i) {
+                r = (h.missing += fn);
+            }
+            assertEq(unk, {"has": h.hasKey("missing"), "call": h.missing(), "type": h.missing.fullType(),
+                "res_type": r.fullType()}, "3.5 #4b missing *code += fn matches unknown container");
+            assertTrue(h.hasKey("missing"));
+            assertEq(42, h.missing());
+        }
+
+        # 5. push on non-list element without %strict-args (ast only: %modern implies %strict-args)
+        {
+            Program p(PO_NEW_STYLE | PO_REQUIRE_TYPES, True);
+            p.parse("
+hash<auto> sub run_unknown(*hash<auto> h) {
+    auto r = (push h.k, 1);
+    return {'res': r, 'val': h.k, 'type': h.k.fullType()};
+}
+hash<auto> sub run_inferred() {
+    hash<auto> h = {'k': 1};
+    auto r;
+    for (int i = 0; i < 1; ++i) {
+        r = (push h.k, 1);
+    }
+    return {'res': r, 'val': h.k, 'type': h.k.fullType()};
+}
+", "3.5-push-no-strict-args");
+            p.run();
+            hash<auto> unk = p.callFunction("run_unknown", {"k": 1});
+            hash<auto> inf = p.callFunction("run_inferred");
+            assertEq(unk, inf, "3.5 #5 push without %strict-args matches unknown container");
+            assertNothing(inf.res);
+            assertEq(1, inf.val);
+            assertEq("integer", inf.type);
+        }
+    }
+
+    # Parse-only rows for what MUST STILL be refused at parse time:
+    # 1. Plain sequential rebind updates inferred type and keeps left-side refusal
+    # 2. A variable neither assigned nor changed inside a construct keeps left-side refusal
+    # 3. A write after the next plain assignment following a drop keeps left-side refusal
+    # 4. Explicitly typed hash<string, int> and hash<HD> keep every parse error inside a loop
+    testStillRefusedAndExplicitTypes() {
+        # 1. Plain sequential rebinding in straight-line code
+        {
+            hash<auto> h = {"k": True};
+            h = {"k": 1};
+            h.k = 2;
+            assertEq(2, h.k);
+
+            Program p(PO_MODERN);
+            assertThrows("PARSE-TYPE-ERROR",
+                "lvalue for assignment operator '=' expects type '\\*int', but right-hand side is type 'string'",
+                \p.parse(), ("
+sub f() {
+    hash<auto> h = {'k': True};
+    h = {'k': 1};
+    h.k = 'x';
+}
+", "sequential-rebind-left-side-refusal"));
+        }
+
+        # 2. Untouched variable (neither assigned nor changed) after a loop, try/catch, and &&
+        {
+            Program p(PO_MODERN);
+            assertThrows("PARSE-TYPE-ERROR",
+                "expects type '\\*int'",
+                \p.parse(), ("
+sub f() {
+    hash<auto> h = {'k': 1};
+    hash<auto> other = {'k': 1};
+    for (int i = 0; i < 1; ++i) { other = {'k': 's'}; }
+    h.k = 'bad';
+}
+", "untouched-var-after-loop"));
+        }
+        {
+            Program p(PO_MODERN);
+            assertThrows("PARSE-TYPE-ERROR",
+                "expects type '\\*int'",
+                \p.parse(), ("
+sub f() {
+    hash<auto> h = {'k': 1};
+    hash<auto> other = {'k': 1};
+    try { other = {'k': 's'}; } catch () {}
+    h.k = 'bad';
+}
+", "untouched-var-after-try"));
+        }
+        {
+            Program p(PO_MODERN);
+            assertThrows("PARSE-TYPE-ERROR",
+                "expects type '\\*int'",
+                \p.parse(), ("
+sub f(bool c) {
+    hash<auto> h = {'k': 1};
+    hash<auto> other = {'k': 1};
+    bool ok = c && (other = {'k': 's'}).val();
+    h.k = 'bad';
+}
+", "untouched-var-after-and"));
+        }
+
+        # 3. Write after the next plain assignment following a dropped state (try/catch and loop)
+        {
+            Program p(PO_MODERN);
+            assertThrows("PARSE-TYPE-ERROR",
+                "expects type '\\*int'",
+                \p.parse(), ("
+sub f() {
+    hash<auto> h = {'k': 1};
+    try { h = {'k': 's'}; } catch () {}
+    h = {'k': 1};
+    h.k = 'bad';
+}
+", "post-plain-rebind-after-try"));
+        }
+        {
+            Program p(PO_MODERN);
+            assertThrows("PARSE-TYPE-ERROR",
+                "expects type '\\*int'",
+                \p.parse(), ("
+sub f() {
+    hash<auto> h = {'k': 1};
+    for (int i = 0; i < 1; ++i) { h = {'k': 's'}; }
+    h = {'k': 1};
+    h.k = 'bad';
+}
+", "post-plain-rebind-after-loop"));
+        }
+
+        # 4. Explicitly typed hash<string, int> and hash<HD> keep every parse error inside a loop
+        {
+            Program p(PO_MODERN);
+            assertThrows("PARSE-TYPE-ERROR",
+                "expects type '\\*int'",
+                \p.parse(), ("
+sub f() {
+    hash<string, int> h = {'k': 1};
+    for (int i = 0; i < 1; ++i) {
+        h.k = 'bad';
+    }
+}
+", "explicit-complex-hash-in-loop"));
+        }
+        {
+            Program p(PO_MODERN);
+            assertThrows("PARSE-TYPE-ERROR",
+                "expects type 'int'",
+                \p.parse(), ("
+hashdecl HD { int a = 1; string b = 'x'; }
+sub f() {
+    hash<HD> h = <HD>{'a': 1, 'b': 'x'};
+    for (int i = 0; i < 1; ++i) {
+        h.a = 'bad';
+    }
+}
+", "explicit-hashdecl-type-in-loop"));
+        }
+        {
+            Program p(PO_MODERN);
+            assertThrows("PARSE-EXCEPTION",
+                "unknown member 'no_such'",
+                \p.parse(), ("
+hashdecl HD { int a = 1; string b = 'x'; }
+sub f() {
+    hash<HD> h = <HD>{'a': 1, 'b': 'x'};
+    for (int i = 0; i < 1; ++i) {
+        h.no_such = 1;
+    }
+}
+", "explicit-hashdecl-unknown-member-in-loop"));
+        }
+    }
+
+    # Helper for item 4 read-preservation row: try/catch with early return in catch
+    private int readAfterTry() {
+        hash<auto> h = {};
+        try {
+            h = <HD>{"a": 11, "b": "t"};
+        } catch () {
+            return -1;
+        }
+        hash<HD> x = h;
+        return x.a;
+    }
+
+    # Item 4 part 1: short-circuit operators (&&, ||, ??, ?*), select, streaming first, and read after &&
+    testItem4ShortCircuitAndSelect() {
+        # && (short-circuited RHS does not run, so h keeps {"k": 1})
+        {
+            hash<auto> h = {"k": 1};
+            bool cond = False;
+            bool ok = cond && (h = {"k": "and"}).val();
+            assertFalse(ok);
+            h.k = 2;
+            assertEq(2, h.k);
+        }
+
+        # || (short-circuited RHS does not run, so h keeps {"k": 1})
+        {
+            hash<auto> h = {"k": 1};
+            bool cond = True;
+            bool ok = cond || (h = {"k": "or"}).val();
+            assertTrue(ok);
+            h.k = 2;
+            assertEq(2, h.k);
+        }
+
+        # ?? (short-circuited RHS does not run, so h keeps {"k": 1})
+        {
+            hash<auto> h = {"k": 1};
+            *int present = 7;
+            auto v = present ?? (h = {"k": "coal"});
+            assertEq(7, v);
+            h.k = 2;
+            assertEq(2, h.k);
+        }
+
+        # ?* (short-circuited RHS does not run, so h keeps {"k": 1})
+        {
+            hash<auto> h = {"k": 1};
+            bool present = True;
+            auto v = present ?* (h = {"k": "vcoal"});
+            assertEq(True, v);
+            h.k = 2;
+            assertEq(2, h.k);
+        }
+
+        # select and streaming first (on empty list, operand does not run so h keeps {"k": 1})
+        list<int> empty = ();
+        {
+            hash<auto> h = {"k": 1};
+            list<auto> r = select empty, (h = {"k": "sel"}).val() && $1 > 0;
+            assertEq((), r);
+            h.k = 2;
+            assertEq(2, h.k);
+        }
+        {
+            hash<auto> h = {"k": 1};
+            auto r = (first ((h = {"k": "st"}).val() && $1 > 0), empty);
+            assertNothing(r);
+            h.k = 2;
+            assertEq(2, h.k);
+        }
+
+        # Read after && must go on parsing (page-10455.md §0 item 4)
+        {
+            hash<auto> h = {};
+            bool c = True;
+            bool entered = False;
+            if (c && (h = <HD>{"a": 13, "b": "a"}).val()) {
+                entered = True;
+                hash<HD> x = h;
+                assertEq(13, x.a);
+            }
+            assertTrue(entered);
+        }
+    }
+
+    # Item 4 part 2: constructs whose assignment runs, branch-preserved dropped state, and preserved reads
+    testItem4RunningAssignments() {
+        # try/catch (mid-try throw before a later assignment)
+        {
+            hash<auto> h = {"k": 1};
+            bool do_throw = True;
+            try {
+                h = {"k": "from-try"};
+                if (do_throw) {
+                    throw "E", "x";
+                }
+                h = {"k": 2};
+            } catch () {
+            }
+            h.k = "ok";
+            assertEq("ok", h.k);
+        }
+
+        # while with early break
+        {
+            hash<auto> h = {"k": 1};
+            int i = 0;
+            while (i < 2) {
+                h = {"k": "broke"};
+                if (i == 0) {
+                    break;
+                }
+                h = {"k": 2};
+                ++i;
+            }
+            h.k = "ok";
+            assertEq("ok", h.k);
+        }
+
+        # do-while with early break
+        {
+            hash<auto> h = {"k": 1};
+            int i = 0;
+            do {
+                h = {"k": "broke"};
+                if (i == 0) {
+                    break;
+                }
+                h = {"k": 2};
+                ++i;
+            } while (i < 2);
+            h.k = "ok";
+            assertEq("ok", h.k);
+        }
+
+        # foreach with early break
+        {
+            hash<auto> h = {"k": 1};
+            foreach int i in ((0, 1)) {
+                h = {"k": "broke"};
+                if (i == 0) {
+                    break;
+                }
+                h = {"k": 2};
+            }
+            h.k = "ok";
+            assertEq("ok", h.k);
+        }
+
+        # for with early break
+        {
+            hash<auto> h = {"k": 1};
+            for (int i = 0; i < 2; ++i) {
+                h = {"k": "broke"};
+                if (i == 0) {
+                    break;
+                }
+                h = {"k": 2};
+            }
+            h.k = "ok";
+            assertEq("ok", h.k);
+        }
+
+        # for iterator: parsed before body, runs after body
+        {
+            hash<auto> h = {"k": 1};
+            int i = 0;
+            for (; i < 1; h = {"k": "from-iter"}) {
+                ++i;
+                h = {"k": 2};
+            }
+            h.k = "ok";
+            assertEq("ok", h.k);
+        }
+
+        # switch: assignment before an early break in a case
+        {
+            hash<auto> h = {"k": 1};
+            bool early = True;
+            switch (1) {
+                case 1:
+                    if (early) {
+                        h = {"k": "early-break"};
+                        break;
+                    }
+                    h = {"k": 2};
+                    break;
+                default:
+                    h = {"k": 3};
+                    break;
+            }
+            h.k = "ok";
+            assertEq("ok", h.k);
+        }
+
+        # switch: case reached by falling through
+        {
+            hash<auto> h = {"k": 1};
+            switch (1) {
+                case 1:
+                    h = {"k": "fallthrough"};
+                case 2:
+                    h.k = "ok";
+                    break;
+            }
+            assertEq("ok", h.k);
+        }
+
+        # on_exit in an inner block (merged where written, runs at block exit after h = {"k": 2})
+        {
+            hash<auto> h = {"k": 1};
+            {
+                on_exit h = {"k": "from-exit"};
+                h = {"k": 2};
+            }
+            h.k = "ok";
+            assertEq("ok", h.k);
+        }
+
+        # on_success in an inner block
+        {
+            hash<auto> h = {"k": 1};
+            {
+                on_success h = {"k": "from-success"};
+                h = {"k": 2};
+            }
+            h.k = "ok";
+            assertEq("ok", h.k);
+        }
+
+        # on_error in an inner block
+        {
+            hash<auto> h = {"k": 1};
+            try {
+                {
+                    on_error h = {"k": "from-error"};
+                    h = {"k": 2};
+                    throw "E", "x";
+                }
+            } catch () {
+            }
+            h.k = "ok";
+            assertEq("ok", h.k);
+        }
+
+        # Dropped state preserved through if without else (page-10455.md §0 item 4):
+        # if (c) re-enables narrowing on the true branch, but the implicit false branch keeps it dropped
+        {
+            hash<auto> h = {"k": 1};
+            bool do_throw = True;
+            bool c = False;
+            try {
+                h = {"k": "s"};
+                if (do_throw) {
+                    throw "E", "x";
+                }
+                h = {"k": 1};
+            } catch () {
+            }
+            if (c) {
+                h = {"k": 1};
+            }
+            h.k = "x";
+            assertEq("x", h.k);
+        }
+
+        # Dropped state preserved through if/else when the else branch assigns (page-10455.md §0 item 4):
+        # else re-enables narrowing on its path, but the true branch keeps h dropped so the merge stays dropped
+        {
+            hash<auto> h = {"k": 1};
+            bool do_throw = True;
+            bool c = True;
+            try {
+                h = {"k": "s"};
+                if (do_throw) {
+                    throw "E", "x";
+                }
+                h = {"k": 1};
+            } catch () {
+            }
+            if (c) {
+                # h keeps dropped state on this path
+            } else {
+                h = {"k": 1};
+            }
+            h.k = "x";
+            assertEq("x", h.k);
+        }
+
+        # Preserved reads that must go on parsing (try, catch, loop with break)
+        assertEq(11, readAfterTry());
+
+        {
+            hash<auto> h = {};
+            bool caught = False;
+            try {
+                h = <HD>{"a": 12, "b": "c"};
+                throw "E", "x";
+            } catch () {
+                caught = True;
+                hash<HD> x = h;
+                assertEq(12, x.a);
+            }
+            assertTrue(caught);
+        }
+
+        {
+            hash<auto> h = <HD>{"a": 1, "b": "init"};
+            bool take_break = False;
+            for (int i = 0; i < 2; ++i) {
+                if (take_break) {
+                    h = {"a": 2, "b": "plain"};
+                    break;
+                }
+                h = <HD>{"a": 14, "b": "hd"};
+            }
+            hash<HD> x = h;
+            assertEq(14, x.a);
+        }
+    }
+
+    # Item 4 part 3: constructs whose assignment does not run (context, summarize, map, hash maps, foldl, foldr)
+    testItem4NonRunningAssignments() {
+        # context (body runs 0 times on empty data, so h keeps {"k": 1})
+        {
+            hash<auto> data = {"v": ()};
+            hash<auto> h = {"k": 1};
+            context (data) {
+                h = {"k": "ctx"};
+            }
+            h.k = 2;
+            assertEq(2, h.k);
+        }
+
+        # summarize (in independent Program without %modern / %no-summarize; body runs 0 times)
+        {
+            Program p(PO_NEW_STYLE | PO_REQUIRE_TYPES | PO_STRICT_ARGS, True);
+            p.parse("
+int sub run_summarize() {
+    hash<auto> data = {'g': (), 'v': ()};
+    hash<auto> h = {'k': 1};
+    summarize (data) by (%g) {
+        h = {'k': 'sum'};
+    }
+    h.k = 2;
+    return h.k;
+}
+", "item4-summarize");
+            p.run();
+            assertEq(2, p.callFunction("run_summarize"));
+        }
+
+        # map, map with select, hash map, hash map with select, foldl, foldr (on empty list, operands do not run)
+        list<int> empty = ();
+        {
+            hash<auto> h = {"k": 1};
+            list<auto> r = map (h = {"k": "m"}).size() + $1, empty;
+            assertEq((), r);
+            h.k = 2;
+            assertEq(2, h.k);
+        }
+        {
+            hash<auto> h = {"k": 1};
+            list<auto> r = map (h = {"k": "ms"}).size() + $1, empty, $1 > 0;
+            assertEq((), r);
+            h.k = 2;
+            assertEq(2, h.k);
+        }
+        {
+            hash<auto> h = {"k": 1};
+            hash<auto> r = map {string($1): (h = {"k": "hm"}).size()}, empty;
+            assertEq({}, r);
+            h.k = 2;
+            assertEq(2, h.k);
+        }
+        {
+            hash<auto> h = {"k": 1};
+            hash<auto> r = map {string($1): (h = {"k": "hms"}).size()}, empty, $1 > 0;
+            assertEq({}, r);
+            h.k = 2;
+            assertEq(2, h.k);
+        }
+        {
+            hash<auto> h = {"k": 1};
+            auto r = foldl (h = {"k": "fl"}).size() + $1 + $2, empty;
+            assertNothing(r);
+            h.k = 2;
+            assertEq(2, h.k);
+        }
+        {
+            hash<auto> h = {"k": 1};
+            auto r = foldr (h = {"k": "fr"}).size() + $1 + $2, empty;
+            assertNothing(r);
+            h.k = 2;
+            assertEq(2, h.k);
+        }
+    }
+}

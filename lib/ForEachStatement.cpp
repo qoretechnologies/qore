@@ -639,8 +639,18 @@ int ForEachStatement::parseInitImpl(QoreParseContext& parse_context) {
         ash.mergeAndApply();
         // break and continue leave the body before its end (qore#5937)
         ash.applyChangesSinceSave();
+        ash.dropNarrowedLValuesSinceSave();
     } else {
-        // a statement without a body has no code that could read its index
+        // a statement without a body has no code that could read its index; an existing auto loop variable may
+        // still be rebound by the loop
+        if (!err && t == NT_VARREF) {
+            VarRefNode* vrn = var.get<VarRefNode>();
+            qore_var_t vt = vrn->getType();
+            if ((vt == VT_LOCAL || vt == VT_CLOSURE || vt == VT_LOCAL_TS) && vrn->ref.id
+                    && vrn->ref.id->isAutoType()) {
+                vrn->ref.id->parseDropNarrowedLValue();
+            }
+        }
         reads_implicit_element = false;
     }
 

@@ -105,11 +105,26 @@ int QorePlusEqualsOperatorNode::parseInitImpl(QoreValue& val, QoreParseContext& 
         err = checkLValue(left, parse_context.pflag);
     }
 
+    // Track whether the RHS assigns, clears, or takes a reference to the root auto-container local of an element
+    // lvalue (qore#10455)
+    LocalVar* lhs_narrowed_lvar = qore_get_narrowed_lvalue_root_local(left);
+    const uint64_t rhs_start_seq = lhs_narrowed_lvar ? parse_get_assignment_seq() : 0;
+    const bool rhs_start_closure_use = lhs_narrowed_lvar ? lhs_narrowed_lvar->closureUse() : false;
+
     parse_context.typeInfo = nullptr;
     if (parse_init_value(right, parse_context) && !err) {
         err = -1;
     }
     const QoreTypeInfo* rightTypeInfo = parse_context.typeInfo;
+
+    if (lhs_narrowed_lvar
+            && (lhs_narrowed_lvar->parseAssignedSince(rhs_start_seq)
+                || lhs_narrowed_lvar->parseClearedSince(rhs_start_seq)
+                || (!rhs_start_closure_use && lhs_narrowed_lvar->closureUse()))) {
+        ti = nullptr;
+        lhs_narrowed_lvar->parseDropNarrowedLValue();
+        ParseNarrowedTypeScope::note();
+    }
 
     // Dereference reference types before type checking so that
     // reference<list<string>> is recognized as a list type
@@ -132,7 +147,17 @@ int QorePlusEqualsOperatorNode::parseInitImpl(QoreValue& val, QoreParseContext& 
     const QoreTypeInfo* eti = QoreTypeInfo::getReturnComplexListOrNothing(check_ti);
     if (eti) {
         if (!QoreTypeInfo::parseReturns(rightTypeInfo, NT_LIST)) {
-            if (!QoreTypeInfo::parseAccepts(eti, rightTypeInfo)) {
+            bool elem_ok = (bool)QoreTypeInfo::parseAccepts(eti, rightTypeInfo);
+            if (!elem_ok) {
+                // Read compatibility rule (qore#10455)
+                if (const QoreTypeInfo* inferred_ti = qore_get_read_inferred_type(right)) {
+                    if (QoreTypeInfo::parseAccepts(eti, inferred_ti)) {
+                        elem_ok = true;
+                        ParseNarrowedTypeScope::note();
+                    }
+                }
+            }
+            if (!elem_ok) {
                 QoreStringNode* edesc = new QoreStringNodeMaker(
                     "cannot append a value with type '%s' to a list with element type '%s'",
                     QoreTypeInfo::getName(rightTypeInfo), QoreTypeInfo::getName(eti));

@@ -123,6 +123,7 @@ int QoreLogicalAndOperatorNode::parseInitImpl(QoreValue& val, QoreParseContext& 
     ash.recordBranchAndRestore();
     ash.recordSavedAsImplicitBranch();
     ash.mergeAndApply();
+    ash.dropNarrowedLValuesSinceSave();
 
     // see if both arguments are constants, then eval immediately and substitute this node with the result
     if (!err && left.isValue() && right.isValue()) {

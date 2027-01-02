@@ -4448,7 +4448,40 @@ public:
             QoreTypeParamInstantiation* type_param_inst = nullptr,
             const type_vec_t* explicit_type_args = nullptr,
             const arg_value_vec_t* args_with_value = nullptr,
-            const QoreTypeInfo** deferred_rt = nullptr, bool allow_runtime_names = false) const;
+            const QoreTypeInfo** deferred_rt = nullptr, bool allow_runtime_names = false,
+            const type_vec_t* declared_arg_types = nullptr) const;
+
+    //! Returns true if at least one accessible named-callable variant matches \a argTypeInfo and \a argNames
+    //! without emitting parse diagnostics (qore#10455)
+    DLLLOCAL bool parseHasNamedVariantMatch(const type_vec_t& argTypeInfo, const name_vec_t& argNames,
+            const qore_class_private* class_ctx, const QoreTypeInfo* receiver_type_info = nullptr,
+            const type_vec_t* explicit_type_args = nullptr) const;
+
+    //! Collects all accessible method variants (including inherited ones) that can accept a runtime value of each
+    //! declared argument type in \a argTypeInfo (optionally bound by \a argNames for runtime-named calls, taking
+    //! into account \a args_with_value for arguments that may have no value at run time;
+    //! used by check_readonly_receiver_method_call(), qore#10455)
+    DLLLOCAL void parseCollectMatchingMethodVariants(const type_vec_t& argTypeInfo,
+            const name_vec_t* argNames, const arg_value_vec_t* args_with_value,
+            const qore_class_private* class_ctx, QoreParseOptions po,
+            std::vector<const MethodVariantBase*>& out) const;
+
+    //! Returns a variant that is not const and that a call can run although \a chosen was selected at parse time, or
+    //! nullptr if there is none (qore#10455)
+    /** At run time another variant is searched for if \a chosen does not accept an argument, which is so for an
+        argument without a value and for an object that is deleted before the call: only these arguments are looked at,
+        so that a variant that accepts the types of the arguments, but is never selected for them, is not returned
+
+        @param chosen the variant selected at parse time
+        @param argTypeInfo the types of the arguments
+        @param argNames the names of the arguments, if they are bound by name at run time, or nullptr
+        @param args_with_value the arguments whose expressions always have a value
+        @param class_ctx the class of the code that makes the call, if any
+        @param po the parse options of the call
+    */
+    DLLLOCAL const MethodVariantBase* parseFindMutableRetryVariant(const MethodVariantBase* chosen,
+            const type_vec_t& argTypeInfo, const name_vec_t* argNames, const arg_value_vec_t* args_with_value,
+            const qore_class_private* class_ctx, QoreParseOptions po) const;
 
     //! Returns the union of the return types of the variants that the arguments of a named call can be bound to by
     //! name, for a call resolved at run time by parameter name, or nullptr if it is not known
