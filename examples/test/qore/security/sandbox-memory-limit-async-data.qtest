@@ -65,6 +65,8 @@ public int sub getSize(list<auto> values) {
         *Program p;
         Socket listener();
         int port;
+        # the threads that send data: what they hold is charged to the call that starts them
+        Counter senders();
     }
 
     constructor() : QUnit::Test("sandbox memory limit of asynchronous data", "1.0") {
@@ -102,9 +104,30 @@ public int sub getSize(list<auto> values) {
         delete sm;
     }
 
+    #! starts a thread that sends data; it has no data of its own left when it is done
+    private startSender(code<nothing ()> send) {
+        senders.inc();
+        on_error senders.dec();
+        background sub () {
+            on_exit senders.dec();
+            send();
+        }();
+    }
+
+    #! waits until the senders and the I/O threads have released what they hold: it is not counted after this call
+    private waitForRelease() {
+        if (senders.waitForZero(5m)) {
+            throw "SENDER-ERROR", "a sender has not ended";
+        }
+        # an I/O thread releases an operation that has ended before it processes its next command, and this returns when
+        # each has processed one
+        AsyncIoController::cancelByKey("SandboxMemoryLimitAsyncDataTest: no operation");
+        AsyncIoController::flushCallbacks();
+    }
+
     #! answers one request
     private answer(hash<auto> headers, int chunks, int chunk_size) {
-        background sub () {
+        startSender(sub () {
             try {
                 Socket s = listener.accept(5m);
                 on_exit s.close();
@@ -122,7 +145,7 @@ public int sub getSize(list<auto> values) {
             } catch (hash<ExceptionInfo> ex) {
                 # the client has closed the connection
             }
-        }();
+        });
     }
 
     #! makes one request whose events go to the queue
@@ -132,6 +155,7 @@ public int sub getSize(list<auto> values) {
         c.setEventQueue(q, arg, True);
         c.get("/");
         c.setEventQueue();
+        waitForRelease();
     }
 
     #! gives the data to the channel or the promise with an operation of the asynchronous I/O controller
@@ -140,14 +164,14 @@ public int sub getSize(list<auto> values) {
         s.connect("127.0.0.1:" + port, 5m);
         on_exit s.close();
         Socket peer = listener.accept(5m);
-        background sub () {
+        startSender(sub () {
             try {
                 peer.send(strmul("z", Size));
                 peer.close();
             } catch (hash<ExceptionInfo> ex) {
                 # the client has closed the connection
             }
-        }();
+        });
         PollPipeline op(s);
         if (kind == "channel") {
             op.setResultChannel(target);
@@ -163,6 +187,7 @@ public int sub getSize(list<auto> values) {
         });
         hash<SocketPollResultInfo> result = done.get(5m);
         assertNothing(result.ex);
+        waitForRelease();
     }
 
     #! has the library put data in the container
