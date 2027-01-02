@@ -58,8 +58,8 @@ Box<list<int>> box;
     |@ref softstring_type "softstring"|@ref integer, @ref float, @ref number, @ref boolean, @ref string, @ref date, @ref char|@ref string|Converts the listed scalar values to @ref string
     |@ref softchar_type "softchar"|@ref char, @ref integer, @ref string|@ref char|Accepts @ref char, @ref integer, and single-codepoint @ref string values and converts them to @ref char
     |@ref softdate_type "softdate"|@ref integer, @ref float, @ref number, @ref boolean, @ref string, @ref date|@ref date|Converts the listed scalar values to @ref date
-    |@ref softlist_type "softlist"|all types|@ref list|Accepts all types; @ref nothing is returned as an empty list; a list is returned unchanged, and any other type is returned as the first element of a new list
-    |@ref softlist_complex_type "softlist<...>"|compatible non-list values, compatible lists, or @ref nothing|@ref list|Returns an empty list for @ref nothing. Checks each list element against the declared type and wraps a compatible non-list value in a one-element list
+    |@ref softlist_type "softlist"|all types|@ref list|Returns an empty list for @ref nothing or @ref null. Keeps a list unchanged and wraps any other value in a one-element list
+    |@ref softlist_complex_type "softlist<...>"|compatible non-list values, compatible lists, @ref nothing, or @ref null for <tt>softlist&lt;auto&gt;</tt>|@ref list|Returns an empty list for @ref nothing. For @ref null, <tt>softlist&lt;auto&gt;</tt> returns an empty list and <tt>softlist&lt;int&gt;</tt> rejects the value. Checks each list element against the declared type and wraps a compatible non-list value in a one-element list
     |@ref data_type "data"|@ref string or @ref binary|same as received|Restricts input to @ref string and @ref binary and returns the same type
     |@ref code_type "code"|@ref closure, @ref call_reference|same as received|Restricts values to @ref closure "closures" and @ref call_reference "call references"
     |@ref code_complex_type "code<...>"|@ref closure, @ref call_reference with compatible signature|same as received|Restricts values to @ref closure "closures" and @ref call_reference "call references" with signature matching the type arguments
@@ -970,7 +970,7 @@ class RawConstructs<T> [legacy_raw_construct] {
     }
 }
 
-RawConstructs<auto> raw_constructs = new RawConstructs(1);
+RawConstructs raw_constructs(1);         # creates RawConstructs<auto>
 RawConstructs<int> typed_constructs(1);
 # RawConstructs raw_target = typed_constructs;  # raw annotation still rejected
     @endcode
@@ -1251,7 +1251,7 @@ softdate d = "2001-10-10T20:00:05 +04:00";
 
     <b>softlist Type Restriction</b>
     |!Name|!Accepts %Qore Type(s)|!Returns %Qore Type(s)|!Description
-    |\c softlist|all data types|@ref list|Accepts all data types; @ref nothing is returned as an empty list; a list is returned unchanged, and any other type is returned as the first element of a new list
+    |\c softlist|all data types|@ref list|Returns an empty list for @ref nothing or @ref null. Keeps a list unchanged and wraps any other value in a one-element list
 
     @par Example
     @code{.py}
@@ -1266,7 +1266,7 @@ softlist sub foo(softlist l) {
 
     <b>Complex list Type Restriction</b>
     |!Name|!Accepts %Qore Type(s)|!Returns %Qore Type(s)|!Description
-    |\c softlist&lt;...&gt;|compatible non-list values, compatible lists, or @ref nothing|@ref list|Returns an empty list for @ref nothing. Checks each list element against the declared type and wraps a compatible non-list value in a one-element list
+    |\c softlist&lt;...&gt;|compatible non-list values, compatible lists, @ref nothing, or @ref null for <tt>softlist&lt;auto&gt;</tt>|@ref list|Returns an empty list for @ref nothing. For @ref null, <tt>softlist&lt;auto&gt;</tt> returns an empty list and <tt>softlist&lt;int&gt;</tt> rejects the value. Checks each list element against the declared type and wraps a compatible non-list value in a one-element list
 
     The softlist type supports one type argument in angle brackets to specify the value
     type.  This results in a list where the values must always be of the declared type (see
