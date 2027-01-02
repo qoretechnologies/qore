@@ -117,6 +117,8 @@ public class ElasticSearchBulkDataProvider inherits ElasticSearchDataProviderBas
     #! Formats the operations list as NDJSON
     /** @param operations list of operation hashes
         @return NDJSON string for the bulk request
+        @throw ELASTICSEARCH-BULK-ERROR unknown action or missing document for an index or create action
+            or an update has neither a document nor a script
 
         @note uses @ref NdjsonDataProvider::NdjsonStringWriter "NdjsonStringWriter" — backed
             by a @ref Qore::StringOutputStream "StringOutputStream" with geometric-growth

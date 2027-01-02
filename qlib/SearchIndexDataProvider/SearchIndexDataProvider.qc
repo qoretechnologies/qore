@@ -216,9 +216,11 @@ public class SearchIndexBulkUtil {
 
     #! Formats explicit bulk operation hashes as newline-delimited JSON
     /** @param operations list of operation hashes with <tt>action</tt> and optional document metadata
-        @param error_prefix error prefix to use when validation fails
+        @param error_prefix exception code thrown as supplied if validation fails
         @return NDJSON request body
-        @throw *-BULK-ERROR invalid operation or missing JSON support
+        @throw error_prefix unknown action or missing document for an index or create action
+
+        @note Deletes have no body. Updates emit a body only when <tt>doc</tt> is truthy, even with a script.
     */
     static public string formatOperations(list<hash<auto>> operations, string error_prefix) {
         NdjsonDataProvider::NdjsonStringWriter writer();
@@ -286,10 +288,10 @@ public class SearchIndexBulkUtil {
     /** @param records column-oriented record buffer from @ref DataProvider::AbstractDataProviderBulkOperation
         @param index target index
         @param action bulk action, normally <tt>index</tt>, <tt>create</tt>, <tt>update</tt>, or <tt>delete</tt>
-        @param error_prefix error prefix to use when JSON support is unavailable
+        @param error_prefix unused
         @param metadata additional per-document concurrency options
-        @return NDJSON request body
-        @throw *-BULK-ERROR missing JSON support
+        @return NDJSON request body, or an empty string for an empty buffer
+        @throw INVALID-DOCUMENT-FIELD a record contains read-only metadata
     */
     static public string formatRecordBuffer(hash<auto> records, string index, string action, string error_prefix,
             *hash<auto> metadata = NOTHING) {
