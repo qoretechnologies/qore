@@ -1984,7 +1984,7 @@ static QORE_INTERN_ALWAYS_INLINE int format_list(const QoreListNode* list, QoreS
             break;
         }
         if (foff != FMT_NONE) {
-            if (xsink && foff > 0 && qore_sb_check_large_alloc(static_cast<size_t>(foff), xsink, "string formatting")) {
+            if (xsink && qore_sb_check_indent(foff, xsink)) {
                 return -1;
             }
             str.addch(' ', foff + 2);

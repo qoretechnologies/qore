@@ -683,10 +683,12 @@ QoreSandboxChargeRecord    {charge, charged} in the private data of each piece o
     `Socket`, `HTTPClient` and HTTP/3
 
   The operations in this list check only a large size: widths and precisions above 4096, a list that grows by more
-  than 1024 entries, and all others above 64 KiB (`qore_sb_check_large_alloc()`). A call that is over its limit has
-  nothing left, so a check would refuse a few bytes as well, and trusted code could not finish its cleanup or report
-  its error (`join()` in `defer_thread_cancel()`, the indentation of a value in the report of an unhandled exception).
-  A small result is charged when it is allocated, and the next cancellation point finds the limit.
+  than 1024 entries, an indentation above 1024 bytes (`qore_sb_check_indent()`: in a deep value with one element in
+  each level nothing else is checked), and all others above 64 KiB (`qore_sb_check_large_alloc()`). A call that is
+  over its limit has nothing left, so a check would refuse a few bytes as well, and trusted code could not finish its
+  cleanup or report its error (`join()` in `defer_thread_cancel()`, the indentation of a value in the report of an
+  unhandled exception). A small result is charged when it is allocated, and the next cancellation point finds the
+  limit.
 - The storage of a `buffer<T>` is charged. The record of the charge (`QoreSandboxChargeRecord`) is in a header of one
   alignment unit in front of the elements, not in the class, whose layout binary modules have compiled in. So the
   charge follows the storage: a copy that shares it charges nothing, copy-on-write charges the new storage, and it is

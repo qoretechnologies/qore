@@ -348,10 +348,14 @@ void qore_number_private::getAsString(QoreString& str, bool round, int base,
     }
 
     // a number with a large exponent has as many digits: where there is no exception sink, one that does not fit within
-    // the sandbox memory limit is given in scientific notation, which has the same value
-    if (base == 10 && number() && getStringSize(base) > qore_sb_available()) {
-        getScientificString(str, round);
-        return;
+    // the sandbox memory limit is given in scientific notation, which has the same value; not a small one, which
+    // checkStringSize() allows as well
+    if (base == 10 && number()) {
+        const size_t size = getStringSize(base);
+        if (size > QORE_SANDBOX_UNCHECKED_BYTES && size > qore_sb_available()) {
+            getScientificString(str, round);
+            return;
+        }
     }
 
     mpfr_exp_t exp;

@@ -633,6 +633,24 @@ DLLLOCAL inline int qore_sb_check_large_alloc(size_t n, ExceptionSink* xsink, co
     return n > QORE_SANDBOX_UNCHECKED_BYTES ? qore_sb_check_alloc(n, xsink, operation) : 0;
 }
 
+//! The largest indentation in bytes that qore_sb_check_indent() does not check
+/** More than the values in the report of an exception have, which ends at 250 levels (ReportLimits::MaxDepth) */
+constexpr size_t QORE_SANDBOX_UNCHECKED_INDENT = 1024;
+
+//! Checks an indentation of a list, hash or object in a text
+/** An indentation is made for each element, and it grows with the nesting.  In a value with one element in each level
+    no other check is made before the last level is written (each level has a QoreTextWork of its own), so an
+    indentation has a much smaller bound than other sizes: what is not checked adds up to less than 1 MiB there.  The
+    size of the text does not count: the report of an exception can be larger than QORE_SANDBOX_UNCHECKED_BYTES
+
+    @return 0 or -1 as qore_sb_check_large_alloc()
+*/
+DLLLOCAL inline int qore_sb_check_indent(int indent, ExceptionSink* xsink) {
+    return indent > 0 && static_cast<size_t>(indent) > QORE_SANDBOX_UNCHECKED_INDENT
+        ? qore_sb_check_alloc(static_cast<size_t>(indent), xsink, "string formatting")
+        : 0;
+}
+
 //! Counts a refusal that the caller raises itself for the sandbox with the least memory left of its limit
 /** See QoreSandboxMemoryAccount::refusals; qore_sb_check_alloc() and qore_sb_raise_memory_limit() count their own
 */
