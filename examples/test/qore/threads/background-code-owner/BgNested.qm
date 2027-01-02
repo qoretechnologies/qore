@@ -47,9 +47,16 @@ public int sub nest() {
     return 1;
 }
 
+#! creates the queues in the calling thread, before it starts a thread; returns True
+/** A new thread cannot read a constant whose value is being created at that moment by another thread
+*/
+public bool sub ready() {
+    return Started.size() + Hold.size() + Results.size() >= 0;
+}
+
 #! starts a thread whose arguments are evaluated in it
 public int sub start(code c) {
-    return ENV.QORE_TEST_BACKGROUND_HOLD ? c() : 0;
+    return ENV.QORE_TEST_BACKGROUND_HOLD && ready() ? c() : 0;
 }
 
 #! initialized before the constant that starts the thread, which has no value yet in the import made here

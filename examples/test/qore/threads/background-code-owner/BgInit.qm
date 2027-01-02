@@ -43,9 +43,16 @@ public nothing sub wait_and_report(int v, string b) {
     report(gate(v), b, "w");
 }
 
+#! creates the queues in the calling thread, before it starts a thread; returns True
+/** A new thread cannot read a constant whose value is being created at that moment by another thread
+*/
+public bool sub ready() {
+    return Started.size() + Hold.size() + Results.size() >= 0;
+}
+
 #! calls the code
 public int sub start(code c) {
-    return c();
+    return ready() ? c() : 0;
 }
 
 #! a constant whose initializer calls a closure that starts a thread
@@ -58,7 +65,7 @@ public const CallTid = start(int sub () { return background wait_and_report(30, 
 public class Statics {
     public {
         #! the TID of the thread
-        static int tid = background BgInit::report(BgInit::gate(20), "static", {"s": 2});
+        static int tid = BgInit::ready() ? background BgInit::report(BgInit::gate(20), "static", {"s": 2}) : 0;
     }
 }
 }
