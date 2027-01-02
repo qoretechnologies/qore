@@ -451,19 +451,43 @@ audit.recordTurn(res);
     private list<hash<auto>> dispatchTools(hash<AgentContext> ctx,
             list<hash<QoreLlmUtils::ChatToolCall>> tool_calls) {
         if (parallel_dispatcher && tool_calls.size() > 1 && ctx.tool_dispatch) {
-            # Build dispatch list
+            # Build dispatch list and emit tool_dispatched events matching sequential mode
             list<hash<auto>> tc_list = ();
             foreach hash<QoreLlmUtils::ChatToolCall> tc in (tool_calls) {
+                emitEvent(<AgentEvent>{
+                    "event_type": "tool_dispatched",
+                    "strategy": "simple",
+                    "tool_name": tc.name,
+                    "tool_args": tc.arguments,
+                    "timestamp": now_us(),
+                });
                 push tc_list, {"name": tc.name, "args": tc.arguments ?? {}};
             }
             list<hash<auto>> results =
                 parallel_dispatcher.dispatchToolsParallel(tc_list, ctx.tool_dispatch);
 
-            # Add tool call IDs and reasoning signatures to results
+            # Add tool call IDs and reasoning signatures, and emit completion/error events
             for (int i = 0; i < results.size(); ++i) {
                 results[i].id = tool_calls[i].id;
                 if (tool_calls[i].thought_signature.val()) {
                     results[i].thought_signature = tool_calls[i].thought_signature;
+                }
+                if (results[i].error.val()) {
+                    emitEvent(<AgentEvent>{
+                        "event_type": "error",
+                        "strategy": "simple",
+                        "tool_name": results[i].name,
+                        "error": results[i].error,
+                        "timestamp": now_us(),
+                    });
+                } else {
+                    emitEvent(<AgentEvent>{
+                        "event_type": "tool_completed",
+                        "strategy": "simple",
+                        "tool_name": results[i].name,
+                        "tool_result": results[i].result,
+                        "timestamp": now_us(),
+                    });
                 }
             }
             return results;
