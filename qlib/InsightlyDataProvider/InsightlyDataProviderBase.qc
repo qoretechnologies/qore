@@ -446,10 +446,10 @@ public class InsightlyDataProviderBase inherits DataProvider::AbstractDataProvid
         if (search_options.top) {
             params.top = search_options.top;
         }
-        if (search_options.brief) {
+        if (exists search_options.brief) {
             params.brief = search_options.brief ? "true" : "false";
         }
-        if (search_options.count_total) {
+        if (exists search_options.count_total) {
             params.count_total = search_options.count_total ? "true" : "false";
         }
         if (search_options.field_name) {
