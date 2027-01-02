@@ -1,0 +1,134 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+
+/*  FilePollerPollCount.qtest Copyright 2026 Qore Technologies, s.r.o.
+
+    Permission is hereby granted, free of charge, to any person obtaining a
+    copy of this software and associated documentation files (the "Software"),
+    to deal in the Software without restriction, including without limitation
+    the rights to use, copy, modify, merge, publish, distribute, sublicense,
+    and/or sell copies of the Software, and to permit persons to whom the
+    Software is furnished to do so, subject to the following conditions:
+
+    The above copyright notice and this permission notice shall be included in
+    all copies or substantial portions of the Software.
+
+    THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+    IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+    FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+    AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+    LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING
+    FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
+    DEALINGS IN THE SOFTWARE.
+*/
+
+%modern
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+%requires FsUtil
+%requires FilePoller
+
+%exec-class FilePollerPollCountTest
+
+class CountingFilePoller inherits FilePoller::FilePoller {
+    public {
+        list<string> seen_files = ();
+        bool fail_on_event = False;
+        *Queue notify;
+    }
+
+    constructor(string dir, *hash<auto> opts, *Queue notify_q)
+            : FilePoller::FilePoller(dir, "^item-.*\\.txt$", opts) {
+        notify = notify_q;
+    }
+
+    singleFileEvent(hash<FilePollerFileEventInfo> event) {
+        if (fail_on_event) {
+            throw "POLLER-TEST-ERROR", "forced singleFileEvent error";
+        }
+        push seen_files, event.name;
+        unlink(event.filepath);
+        if (notify) {
+            notify.push(event.name);
+        }
+    }
+}
+
+public class FilePollerPollCountTest inherits QUnit::Test {
+    constructor() : Test("FilePollerPollCountTest", "1.0", \ARGV) {
+        addTestCase("FilePoller::getPollCount tracks inline polls and error polls",
+            \testInlinePollCount());
+        addTestCase("FilePoller::getPollCount tracks background polling and stops cleanly",
+            \testBackgroundPollCount());
+        set_return_value(main());
+    }
+
+    testInlinePollCount() {
+        TmpDir td("filepoller-pollcount-");
+        CountingFilePoller poller(td.path);
+
+        # Before any poll, count is 0
+        assertEq(0, poller.getPollCount());
+
+        # Empty directory polls return False and increment poll count
+        assertFalse(poller.runOnce());
+        assertEq(1, poller.getPollCount());
+        assertFalse(poller.runOnce());
+        assertEq(2, poller.getPollCount());
+
+        # Matching file poll returns True, fires event, and increments poll count
+        string fp = td.path + "/item-1.txt";
+        {
+            File f();
+            f.open2(fp, O_CREAT | O_WRONLY | O_TRUNC);
+            f.write("data");
+        }
+        assertTrue(poller.runOnce());
+        assertEq(3, poller.getPollCount());
+        assertEq(("item-1.txt",), poller.seen_files);
+
+        # Even if singleFileEvent() throws, pollcnt was incremented before event dispatch
+        string fp2 = td.path + "/item-2.txt";
+        {
+            File f();
+            f.open2(fp2, O_CREAT | O_WRONLY | O_TRUNC);
+            f.write("data2");
+        }
+        poller.fail_on_event = True;
+        assertThrows("POLLER-TEST-ERROR", \poller.runOnce());
+        assertEq(4, poller.getPollCount());
+    }
+
+    testBackgroundPollCount() {
+        TmpDir td("filepoller-bg-pollcount-");
+        Queue events();
+        CountingFilePoller poller(td.path, {"poll_interval": 1}, events);
+        bool started = False;
+        on_exit {
+            if (started) {
+                poller.stop();
+            }
+        }
+
+        assertEq(0, poller.getPollCount());
+
+        string fp = td.path + "/item-bg.txt";
+        {
+            File f();
+            f.open2(fp, O_CREAT | O_WRONLY | O_TRUNC);
+            f.write("bg");
+        }
+
+        poller.start();
+        started = True;
+        assertEq("item-bg.txt", events.get(5s));
+        int count_during = poller.getPollCount();
+        assertTrue(count_during >= 1, sprintf("expected poll count >= 1, got %d", count_during));
+
+        poller.stop();
+        started = False;
+        int count_after_stop = poller.getPollCount();
+        assertTrue(count_after_stop >= count_during);
+    }
+}

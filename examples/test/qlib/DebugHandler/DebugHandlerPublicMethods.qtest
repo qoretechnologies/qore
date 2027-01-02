@@ -1,0 +1,209 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+
+/*  DebugHandlerPublicMethods.qtest Copyright 2026 Qore Technologies, s.r.o.
+
+    Permission is hereby granted, free of charge, to any person obtaining a
+    copy of this software and associated documentation files (the "Software"),
+    to deal in the Software without restriction, including without limitation
+    the rights to use, copy, modify, merge, publish, distribute, sublicense,
+    and/or sell copies of the Software, and to permit persons to whom the
+    Software is furnished to do so, subject to the following conditions:
+
+    The above copyright notice and this permission notice shall be included in
+    all copies or substantial portions of the Software.
+
+    THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+    IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+    FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+    AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+    LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING
+    FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
+    DEALINGS IN THE SOFTWARE.
+*/
+
+%modern
+%allow-debugger
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+%requires DebugUtil
+%requires DebugProgramControl
+%requires DebugHandler
+%requires yaml
+
+%exec-class DebugHandlerPublicMethodsTest
+
+#! Programmable WebSocketDebugProgramControl stub for deterministic offline tests
+class StubDebugProgramControl inherits DebugHandler::WebSocketDebugProgramControl {
+    public {
+        list<hash<auto>> seen_commands = ();
+    }
+
+    constructor() : WebSocketDebugProgramControl("pkg107-stub") {
+    }
+
+    *hash<auto> processCommand(hash<auto> cx, hash<auto> receiveData) {
+        push seen_commands, {"cx": cx, "data": receiveData};
+        switch (receiveData.cmd) {
+            case "echo":
+                return {
+                    "type": DebugResponseType::Response,
+                    "uid": receiveData.uid,
+                    "cmd": "echo",
+                    "result": receiveData.arg,
+                };
+            case "silent":
+                return NOTHING;
+            case "throw-plain":
+                throw "STUB-ERROR", "plain failure", {"detail": 42};
+            case "throw-object":
+                throw "STUB-OBJECT-ERROR", "failure with unserializable arg", new Mutex();
+            case "unencodable-result":
+                return {
+                    "type": DebugResponseType::Response,
+                    "uid": receiveData.uid,
+                    "cmd": "unencodable-result",
+                    "stamp": 12345,
+                    "result": new Mutex(),
+                };
+        }
+        return NOTHING;
+    }
+}
+
+#! Recording WebSocketDebugHandler capturing sendAll() and sendOne() calls offline
+class RecordingWsDebugHandler inherits DebugHandler::WebSocketDebugHandler {
+    public {
+        list<data> broadcasted = ();
+        list<hash<auto>> sent_one = ();
+    }
+
+    constructor(DebugHandler::WebSocketDebugProgramControl dpc)
+            : DebugHandler::WebSocketDebugHandler(dpc) {
+    }
+
+    sendAll(data d) {
+        push broadcasted, d;
+    }
+
+    sendOne(softstring id, data d) {
+        push sent_one, {"id": id, "payload": d};
+    }
+}
+
+#! Custom AbstractWebSocketDebugHandler subclass testing base broadcastData() delegation
+class CustomEncodingDebugHandler inherits DebugHandler::AbstractWebSocketDebugHandler {
+    public {
+        list<data> broadcasted = ();
+    }
+
+    constructor(DebugHandler::WebSocketDebugProgramControl dpc)
+            : DebugHandler::AbstractWebSocketDebugHandler(dpc) {
+    }
+
+    public *string getContentType() {
+        return "text/plain";
+    }
+
+    string encodeData(auto d) {
+        return sprintf("CUSTOM:%y", d);
+    }
+
+    public receiveData(hash<auto> cx, string msg) {
+    }
+
+    sendAll(data d) {
+        push broadcasted, d;
+    }
+}
+
+public class DebugHandlerPublicMethodsTest inherits QUnit::Test {
+    constructor() : Test("DebugHandlerPublicMethodsTest", "1.0", \ARGV) {
+        addTestCase("AbstractWebSocketDebugHandler::broadcastData encodes and broadcasts via sendAll",
+            \testBroadcastData());
+        addTestCase("WebSocketDebugHandler::receiveData handles valid, silent, invalid, and error payloads",
+            \testReceiveData());
+        set_return_value(main());
+    }
+
+    testBroadcastData() {
+        StubDebugProgramControl dpc();
+        RecordingWsDebugHandler handler(dpc);
+
+        # Scalar, hash, and nested list/hash broadcast through YAML encoding
+        handler.broadcastData("hello");
+        handler.broadcastData({"type": "event", "seq": 1, "items": (1, 2, 3)});
+        assertEq(2, handler.broadcasted.size());
+        assertEq("hello", parse_yaml(handler.broadcasted[0]));
+        assertEq({"type": "event", "seq": 1, "items": (1, 2, 3)}, parse_yaml(handler.broadcasted[1]));
+
+        # Custom subclass of AbstractWebSocketDebugHandler delegates encoding to encodeData()
+        CustomEncodingDebugHandler custom(dpc);
+        custom.broadcastData({"k": 7});
+        assertEq(1, custom.broadcasted.size());
+        assertEq("CUSTOM:{k: 7}", custom.broadcasted[0]);
+
+        # Negative: unencodable object raises YAML-EMITTER-ERROR without calling sendAll()
+        int count_before = handler.broadcasted.size();
+        assertThrows("YAML-EMITTER-ERROR", \handler.broadcastData(), ({"bad": new Mutex()},));
+        assertEq(count_before, handler.broadcasted.size());
+    }
+
+    testReceiveData() {
+        StubDebugProgramControl dpc();
+        RecordingWsDebugHandler handler(dpc);
+        hash<auto> cx = {"id": "conn-42"};
+
+        # 1. Valid YAML command dispatches and sends YAML-encoded response to cx.id
+        handler.receiveData(cx, make_yaml({"cmd": "echo", "uid": "u1", "arg": {"x": 9}}));
+        assertEq(1, dpc.seen_commands.size());
+        assertEq(1, handler.sent_one.size());
+        assertEq("conn-42", handler.sent_one[0].id);
+        hash<auto> decoded = parse_yaml(handler.sent_one[0].payload);
+        assertEq(DebugResponseType::Response, decoded.type);
+        assertEq("u1", decoded.uid);
+        assertEq("echo", decoded.cmd);
+        assertEq({"x": 9}, decoded.result);
+
+        # 2. Command returning NOTHING sends nothing
+        handler.receiveData(cx, make_yaml({"cmd": "silent", "uid": "u2"}));
+        assertEq(1, handler.sent_one.size(), "silent command should not emit a response");
+
+        # 3. Malformed YAML produces an Error response with exception details
+        handler.receiveData(cx, "cmd: [unterminated");
+        assertEq(2, handler.sent_one.size());
+        hash<auto> parse_err = parse_yaml(handler.sent_one[1].payload);
+        assertEq(DebugResponseType::Error, parse_err.type);
+        assertTrue(parse_err.result.err.val());
+        assertTrue(parse_err.result.desc.val());
+
+        # 4. Command throwing serializable exception includes full ex in error response
+        handler.receiveData(cx, make_yaml({"cmd": "throw-plain", "uid": "u3"}));
+        assertEq(3, handler.sent_one.size());
+        hash<auto> plain_err = parse_yaml(handler.sent_one[2].payload);
+        assertEq(DebugResponseType::Error, plain_err.type);
+        assertEq("STUB-ERROR", plain_err.result.err);
+        assertEq("plain failure", plain_err.result.desc);
+        assertTrue(exists plain_err.result.ex);
+
+        # 5. Command throwing exception with unserializable arg falls back without ex
+        handler.receiveData(cx, make_yaml({"cmd": "throw-object", "uid": "u4"}));
+        assertEq(4, handler.sent_one.size());
+        hash<auto> obj_err = parse_yaml(handler.sent_one[3].payload);
+        assertEq(DebugResponseType::Error, obj_err.type);
+        assertEq("STUB-OBJECT-ERROR", obj_err.result.err);
+        assertEq("failure with unserializable arg", obj_err.result.desc);
+        assertNothing(obj_err.result.ex);
+
+        # 6. Command returning unserializable result preserves uid/cmd/stamp in Error response
+        handler.receiveData(cx, make_yaml({"cmd": "unencodable-result", "uid": "u5"}));
+        assertEq(5, handler.sent_one.size());
+        hash<auto> enc_err = parse_yaml(handler.sent_one[4].payload);
+        assertEq(DebugResponseType::Error, enc_err.type);
+        assertEq("u5", enc_err.uid);
+        assertEq("unencodable-result", enc_err.cmd);
+        assertEq(12345, enc_err.stamp);
+        assertEq("YAML-EMITTER-ERROR", enc_err.result.err);
+    }
+}
