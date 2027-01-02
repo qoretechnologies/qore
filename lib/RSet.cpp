@@ -3724,7 +3724,8 @@ bool RSetHelper::removeInvalidate(RSet* ors, int tid) {
 #ifdef DEBUG
         qore_dbg_dgc_alloc_fail_point();
 #endif
-        tr_out.insert(rovec[i]);
+        // an object is in the list once: only one whose rsection this thread did not hold was taken above
+        tr_out.push_back(rovec[i]);
         transferred = i + 1;
     }
 
@@ -4427,7 +4428,10 @@ void RSetHelper::commit() {
             ++rset_create_count;
 #endif
         }
-        rs->insert(static_cast<RObject*>(n.ptr));
+        // the scan has one node for each object, so the object is not in the set yet
+        assert(node_map.find(n.ptr) != node_map.end()
+            && &nodes[node_map.find(n.ptr)->second] == &n);
+        rs->add(static_cast<RObject*>(n.ptr));
     }
     for (const ScanNode& n : nodes) {
         if (n.kind == NodeKind::Object || !component_cyclic[n.component]

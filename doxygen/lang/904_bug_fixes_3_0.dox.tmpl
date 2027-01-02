@@ -1643,6 +1643,8 @@
     - fixed the scalability of method calls and of member, global, closure-bound and by-reference variable access
       from many threads, which serialized on per-object or process-wide locks, and redundant recursive reference
       scans, including whole-graph scans by @ref remove "remove" and @ref delete "delete" of unrelated values
+    - changes of a large cycle of objects took time that grew with the square of its size (see @ref garbage_collection
+      "deterministic garbage collection")
     - fixed get_all_thread_call_stacks() reading incomplete or deleted call stacks of other threads, which could
       crash the debugger
     - fixed get_local_vars() releasing a reference it did not own for a local variable holding a weak reference
