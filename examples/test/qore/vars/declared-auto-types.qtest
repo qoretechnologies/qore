@@ -26,8 +26,8 @@
       reads it
     - \c overload.q: calls of a function with several variants
     - \c variant-kept.q and \c variant-refused.q: calls of a method with one variant of its own and an inherited one,
-      and of a function with two variants, where the variant that the parser found takes the value and where it refuses
-      it
+      and of a function with two variants: the variant that takes the first value takes the later one too in the first
+      program, and refuses it in the second one
     - \c literal.q: hash literals, which have the type that the parser found
     - \c references.q: values read through a variable of a reference type
     - \c operators.q and \c operators-hash.q: + with lists and hashes, slices and the iterate operator

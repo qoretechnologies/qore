@@ -1,6 +1,6 @@
-variant kept: inherited integer:1 inherited integer:5
-by value: inherited integer:1 own string:"5"
-variant kept, try: inherited integer:1 inherited integer:5
-by value, try: inherited integer:1 own string:"5"
-function, variant kept: first integer:1 first integer:5
-function, by value: first integer:1 second string:"5"
+list<auto>: inherited integer:1 own string:"5"
+list<auto!>: inherited integer:1 own string:"5"
+list<auto>, try: inherited integer:1 own string:"5"
+list<auto!>, try: inherited integer:1 own string:"5"
+function, list<auto>: first integer:1 second string:"5"
+function, list<auto!>: first integer:1 second string:"5"

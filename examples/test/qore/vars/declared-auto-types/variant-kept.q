@@ -3,11 +3,11 @@
 
 # Copyright 2026 Qore Technologies, s.r.o.
 
-# a call with an element of a variable of an auto type, after the element got another type than the parser saw last, of
-# a method with one variant of its own and an inherited one, and of a function with two variants.  The parser finds the
-# variant that takes an integer: the inherited one of the method and the first one of the function.  This variant takes
-# the later value too, so the call keeps it.  In the rows "by value" the parser does not narrow the type of the
-# variable: the variant is found by the value, which gives the other one.  See ../declared-auto-types.qtest
+# a call with an element of a variable of an auto type, in a loop where the element gets another type after the call, of
+# a method with one variant of its own and an inherited one, and of a function with two variants.  The variant that takes
+# an integer accepts the later value too, but the call is not fixed to it: the type of a variable declared "list<auto>"
+# is not inferred from an assignment that another one in the loop can follow, so the variant is found by the value, as
+# with "list<auto!>", whose type is never inferred.  See ../declared-auto-types.qtest
 
 %modern
 
@@ -42,7 +42,7 @@ string sub loop_list() {
     return rv;
 }
 
-string sub loop_list_by_value() {
+string sub loop_list_not_inferred() {
     Derived o();
     list<auto!> l = (1, 2);
     string rv = "";
@@ -69,7 +69,7 @@ string sub loop_list_try() {
     return rv;
 }
 
-string sub loop_list_try_by_value() {
+string sub loop_list_try_not_inferred() {
     Derived o();
     list<auto!> l = (1, 2);
     string rv = "";
@@ -95,7 +95,7 @@ string sub loop_function() {
     return rv;
 }
 
-string sub loop_function_by_value() {
+string sub loop_function_not_inferred() {
     list<auto!> l = (1, 2);
     string rv = "";
     for (int i = 0; i < 2; ++i) {
@@ -117,9 +117,9 @@ sub row(string label, code c) {
     printf("%s: %s\n", label, trim(first));
 }
 
-row("variant kept", \loop_list());
-row("by value", \loop_list_by_value());
-row("variant kept, try", \loop_list_try());
-row("by value, try", \loop_list_try_by_value());
-row("function, variant kept", \loop_function());
-row("function, by value", \loop_function_by_value());
+row("list<auto>", \loop_list());
+row("list<auto!>", \loop_list_not_inferred());
+row("list<auto>, try", \loop_list_try());
+row("list<auto!>, try", \loop_list_try_not_inferred());
+row("function, list<auto>", \loop_function());
+row("function, list<auto!>", \loop_function_not_inferred());
