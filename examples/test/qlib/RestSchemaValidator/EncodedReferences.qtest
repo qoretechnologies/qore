@@ -1,0 +1,262 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright 2026 Qore Technologies, s.r.o.; MIT license (see COPYING.MIT).
+
+%modern
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+%requires AsyncApi
+%requires OpenApi3
+%requires Swagger
+%requires json
+%exec-class EncodedReferencesTest
+
+#! The names in the fragment of a "$ref": percent-encoding (RFC 6901 section 6), then "~1" and "~0" (section 4)
+class EncodedReferencesTest inherits QUnit::Test {
+    public {
+        #! names in a document with forms that refer to them
+        const Names = {
+            "a b": ("a%20b", "a b"),
+            "a/b": ("a~1b", "a%7E1b", "a%7e1b"),
+            "a~b": ("a~0b", "a%7E0b"),
+            # "~01" is "~1", not "/"
+            "a~1b": ("a~01b", "a%7E01b"),
+            "a%b": ("a%25b",),
+            # decoded once only
+            "a%20b": ("a%2520b",),
+            "a%25b": ("a%2525b",),
+            # not an escape
+            "100%": ("100%25", "100%"),
+            "a%zz": ("a%zz",),
+            "a+b": ("a+b", "a%2Bb"),
+            "ä": ("ä", "%C3%A4"),
+        };
+
+        #! refers to nothing: bytes that are no text
+        const Bad = "a%FFb";
+
+        const Text = {"type": "string"};
+        const Number = {"type": "integer"};
+        const Info = {"title": "references", "version": "1.0.0"};
+    }
+
+    constructor() : Test("EncodedReferencesTest", "1.0", \ARGV) {
+        addTestCase("the two functions", \functionTest());
+        addTestCase("OpenApi3", \openApi3Test());
+        addTestCase("OpenApi3: a not and a discriminator", \openApi3PlacesTest());
+        addTestCase("Swagger", \swaggerTest());
+        addTestCase("AsyncApi", \asyncApiTest());
+        addTestCase("a place in another file", \externalTest());
+        addTestCase("a whole file", \wholeFileTest());
+        addTestCase("a document that is written", \writtenTest());
+        set_return_value(main());
+    }
+
+    functionTest() {
+        foreach hash<auto> i in (Names.pairIterator()) {
+            foreach string ref in (i.value) {
+                assertEq(i.key, AbstractRestSchemaValidator::decodeReferenceToken(ref), ref);
+            }
+            assertEq(i.key, AbstractRestSchemaValidator::decodeReferenceToken(
+                AbstractRestSchemaValidator::encodeReferenceToken(i.key)), i.key);
+        }
+        assertThrows("INVALID-REFERENCE", "a%FFb", sub () {
+            AbstractRestSchemaValidator::decodeReferenceToken(Bad);
+        });
+        # no name has a NUL character; "%2500" is the text "%00"
+        foreach string ref in ("%00", "a%00b", "%%00") {
+            assertThrows("INVALID-REFERENCE", "%00", sub () {
+                AbstractRestSchemaValidator::decodeReferenceToken(ref);
+            }, NOTHING, ref);
+        }
+        assertEq("%00", AbstractRestSchemaValidator::decodeReferenceToken("%2500"));
+    }
+
+    openApi3Test() {
+        foreach hash<auto> i in (Names.pairIterator()) {
+            foreach string ref in (i.value) {
+                OpenApi3Schema doc = openApi3({
+                    "schemas": {"other": Text, i.key: Number, "alias": {"$ref": "#/components/schemas/" + ref}},
+                    "parameters": {i.key: {"name": "p", "in": "query", "schema": Number}},
+                    "responses": {i.key: {"description": "found"}},
+                    "headers": {i.key: {"schema": Number}},
+                    "requestBodies": {i.key: {"description": "found", "content": {}}},
+                });
+                assertEq("integer", doc.components.schemas.alias.type, ref);
+                assertEq("p", doc.resolveParameter("x", "#/components/parameters/" + ref, {}).name, ref);
+                assertEq("found", doc.resolveResponse("x", "#/components/responses/" + ref, {}).desc, ref);
+                assertEq("integer", doc.resolveHeader("x", "#/components/headers/" + ref, {}).schema.type, ref);
+                assertEq("found", doc.resolveRequestBody("#/components/requestBodies/" + ref).description, ref);
+            }
+        }
+        assertThrows("INVALID-REFERENCE", "a%FFb", sub () {
+            openApi3({"schemas": {"alias": {"$ref": "#/components/schemas/" + Bad}}});
+        });
+    }
+
+    openApi3PlacesTest() {
+        foreach hash<auto> i in (Names.pairIterator()) {
+            foreach string ref in (i.value) {
+                OpenApi3Schema doc = openApi3({"schemas": {
+                    i.key: Number,
+                    "it": {"not": {"$ref": "#/components/schemas/" + ref}},
+                }});
+                assertEq("SCHEMA-VALIDATION-ERROR", check(doc.components.schemas.it, 5), ref);
+                assertEq("ok", check(doc.components.schemas.it, "text"), ref);
+            }
+            # a name without a "/" is given as it is, a reference is encoded
+            hash<string, hash<auto>> kinds = {
+                i.key: {"type": "object", "properties": {"kind": Text, "n": Number}, "required": ("n",)},
+            };
+            foreach *string target in ((i.key =~ /\// ? NOTHING : i.key),
+                "#/components/schemas/" + AbstractRestSchemaValidator::encodeReferenceToken(i.key)) {
+                if (!exists target) {
+                    continue;
+                }
+                # without alternatives, the mapping alone names the schema
+                hash<auto> it = {
+                    "type": "object",
+                    "discriminator": {"propertyName": "kind", "mapping": {"k": target}},
+                };
+                OpenApi3Schema doc = openApi3({"schemas": kinds + {
+                    "it": it, "no": {"not": it}, "yes": {"not": {"not": it}},
+                }});
+                assertEq("ok", check(doc.components.schemas.it, {"kind": "k", "n": 1}), target);
+                assertEq("SCHEMA-VALIDATION-ERROR", check(doc.components.schemas.it, {"kind": "k"}), target);
+                assertEq("SCHEMA-VALIDATION-ERROR", check(doc.components.schemas.no, {"kind": "k", "n": 1}), target);
+                # a "not" that cannot be decided refuses, too, but one of a "not" accepts only what is decided
+                assertEq("ok", check(doc.components.schemas.yes, {"kind": "k", "n": 1}), target);
+                assertEq("SCHEMA-VALIDATION-ERROR", check(doc.components.schemas.yes, {"kind": "k"}), target);
+            }
+        }
+    }
+
+    swaggerTest() {
+        foreach hash<auto> i in (Names.pairIterator()) {
+            foreach string ref in (i.value) {
+                SwaggerSchema doc("", {
+                    "swagger": "2.0",
+                    "info": Info,
+                    "paths": {},
+                    "definitions": {"other": Text, i.key: Number, "alias": {"$ref": "#/definitions/" + ref}},
+                    "parameters": {i.key: {"name": "p", "in": "query", "type": "integer"}},
+                    "responses": {i.key: {"description": "found"}},
+                });
+                assertEq("integer", doc.definitions.alias.type, ref);
+                assertEq("p", doc.resolveParameter("x", "#/parameters/" + ref, {"$ref": "x"}).name, ref);
+                assertEq("found", doc.resolveResponse("x", "#/responses/" + ref, {"$ref": "x"}).desc, ref);
+            }
+        }
+    }
+
+    asyncApiTest() {
+        foreach hash<auto> i in (Names.pairIterator()) {
+            foreach string ref in (i.value) {
+                AsyncApi3Schema doc("", {
+                    "asyncapi": "3.0.0",
+                    "info": Info,
+                    "channels": {
+                        i.key: {"address": "/a", "messages": {
+                            i.key: {"payload": {"$ref": "#/components/schemas/" + ref}},
+                        }},
+                        "second": {"address": "/b", "messages": {
+                            "m": {"$ref": "#/channels/" + ref + "/messages/" + ref},
+                            "n": {"$ref": "#/components/messages/" + ref},
+                        }},
+                    },
+                    "operations": {
+                        "get": {"action": "receive", "channel": {"$ref": "#/channels/" + ref}},
+                    },
+                    "components": {
+                        "schemas": {"other": Text, i.key: Number},
+                        "messages": {i.key: {"payload": Number}},
+                    },
+                });
+                assertEq(i.key, doc.getOperation("get").channelName, ref);
+                foreach string name in ("m", "n") {
+                    assertEq("integer", doc.getChannel("second").getMessage(name).payload.type, ref + ": " + name);
+                }
+            }
+        }
+    }
+
+    externalTest() {
+        foreach hash<auto> i in (Names.pairIterator()) {
+            hash<auto> opts = {"try_import": string sub (string name) {
+                return make_json({"other": Text, i.key: Number});
+            }};
+            foreach string ref in (i.value) {
+                OpenApi3Schema doc = openApi3({"schemas": {"alias": {"$ref": "types.json#/" + ref}}}, opts);
+                assertEq("integer", doc.components.schemas.alias.type, ref);
+                SwaggerSchema old = swagger({"alias": {"$ref": "types.json#/" + ref}}, opts);
+                assertEq("integer", old.definitions.alias.type, ref);
+            }
+        }
+    }
+
+    wholeFileTest() {
+        hash<auto> opts = {"try_import": string sub (string name) {
+            return make_json(name == "types.json" ? Number : Text);
+        }};
+        foreach string ref in ("types.json", "types.json#", "types.json#/") {
+            assertEq("integer", openApi3({"schemas": {"alias": {"$ref": ref}}}, opts).components.schemas.alias.type,
+                ref);
+            assertEq("integer", swagger({"alias": {"$ref": ref}}, opts).definitions.alias.type, ref);
+        }
+        foreach string ref in ("types.json#name", "types.json#/a#b") {
+            assertThrows("INVALID-REFERENCE", ref, sub () { openApi3({"schemas": {"alias": {"$ref": ref}}}, opts); });
+            assertThrows("INVALID-REFERENCE", ref, sub () { swagger({"alias": {"$ref": ref}}, opts); });
+        }
+    }
+
+    #! What the generators write refers to the names that they wrote
+    writtenTest() {
+        foreach string name in (keys Names + ("A/b~c%d", "~1", "%2F")) {
+            # only a text that starts with a capital letter is the name of a type
+            string type = "T" + name;
+            foreach string text in (type, "*" + type, "list<" + type + ">") {
+                hash<auto> written = OpenApi3TypeMapper::mapType(text);
+                OpenApi3Schema doc = openApi3({"schemas": {"other": Text, type: Number, "alias": written}});
+                OpenApi3::SchemaObject alias = doc.components.schemas.alias;
+                assertEq("integer", (alias.type == "array" ? alias.items : alias).type, text);
+            }
+
+            AsyncApiSchemaGenerator generator(Info);
+            generator.addChannel(cast<hash<ChannelSchemaInfo>>({
+                "path": "/a",
+                "subscribe_schemas": ({"name": name, "schema": Number},),
+                "publish_schemas": ({"name": name, "schema": Text},),
+            }));
+            AsyncApi3Schema doc("", generator.generate());
+            hash<string, string> types = {};
+            foreach string id in (doc.getOperationIds()) {
+                AsyncApi::OperationObject operation = doc.getOperation(id);
+                types{operation.action} = operation.messages[0].payload.type;
+            }
+            assertEq({"send": "integer", "receive": "string"}, types, name);
+        }
+    }
+
+    private static SwaggerSchema swagger(hash<auto> definitions, *hash<auto> opts) {
+        return new SwaggerSchema("", {"swagger": "2.0", "info": Info, "paths": {}, "definitions": definitions}, opts);
+    }
+
+    private static OpenApi3Schema openApi3(hash<auto> components, *hash<auto> opts) {
+        return new OpenApi3Schema("", {
+            "openapi": "3.0.3",
+            "info": Info,
+            "paths": {},
+            "components": components,
+        }, opts);
+    }
+
+    #! returns "ok" or the error of a check of a received value
+    private static string check(OpenApi3::SchemaObject schema, auto value) {
+        try {
+            schema.check(False, False, "/c", "GET", "body", \value);
+        } catch (hash<ExceptionInfo> ex) {
+            return ex.err;
+        }
+        return "ok";
+    }
+}

@@ -202,15 +202,7 @@ class OpenApi3NotTest inherits QUnit::Test {
                 }
                 return NotSchemaRows::Valid;
             }, keys (NotSchemaRows::Places - "property of two members"));
-        # an object for an array is an element of it, but the members of a composition do not check it
-        list<string> unchecked = ();
-        foreach string place in (("in allOf", "second in allOf", "first in allOf", "member of allOf", "alternative")) {
-            foreach hash<auto> not_schema in ({"type": "array"}, {"items": {"type": "object", "required": ("a",)},
-                    "type": "array"}) {
-                push unchecked, sprintf("single object, %s, not %y, sent: ok", place, not_schema);
-            }
-        }
-        assertEq(unchecked, result.wrong);
+        assertEq((), result.wrong);
         # the check refuses some values in other places without a "not", too
         hash<string, int> sent = (map {$1: 11}, keys (NotSchemaRows::Places - "property of two members")) + {
             "beside allOf": 11, "in allOf": 11, "second in allOf": 11, "first in allOf": 6, "same schema in allOf": 11,

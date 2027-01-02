@@ -38,6 +38,7 @@ caller-code qlib/RestSchemaValidator.qm AbstractRestSchemaValidator::runLockedTy
 derived-state qlib/RestSchemaValidator.qm AbstractRestSchemaValidator::runLockedTypeBuild#2
 derived-state qlib/RestSchemaValidator.qm AbstractRestSchemaValidator::commitDeferredTypeBuildWrites
 derived-state qlib/RestSchemaValidator.qm AbstractRestSchemaValidator::undoTypeBuildWritesIntern
+derived-state qlib/RestSchemaValidator.qm AbstractRestSchemaValidator::endTypeBuildState
 caller-input qlib/RestSchemaValidator.qm AbstractRestSchemaValidator::holdTypeCacheOpaquely  # a weak reference, only in a build of the schema; a shared schema holds only shared schema objects
 derived-state qlib/RestSchemaValidator.qm AbstractRestSchemaValidator::releaseTypeCaches
 derived-state qlib/RestSchemaValidator.qm AbstractRestSchemaValidator::releaseOpaqueTypeCacheHolders

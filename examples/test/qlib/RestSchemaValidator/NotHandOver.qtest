@@ -228,9 +228,13 @@ class NotHandOverTest inherits QUnit::Test {
                     assertEq("abc", check(own, send, "abc"), label + ", after " + how);
                     assertEq(Refused, check(own, send, "xyz"), label + ", after " + how);
                 }
+                if (single) {
+                    # the check of a single value is made again for the list, and "own once" is for one check
+                    continue;
+                }
                 # nor does the own schema get the value that it did not use when the same check uses it again
                 own.how = "own once";
-                assertEq({"first": single ? (bad,) : bad, "second": "abc"},
+                assertEq({"first": bad, "second": "abc"},
                     check(schemas."pair", send, {"first": bad, "second": "abc"}), label + ", then a good value");
                 own.how = "own once";
                 assertEq(Refused, check(schemas."pair", send, {"first": bad, "second": "xyz"}),

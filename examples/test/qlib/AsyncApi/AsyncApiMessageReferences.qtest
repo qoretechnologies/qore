@@ -1,0 +1,160 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright 2026 Qore Technologies, s.r.o. SPDX-License-Identifier: MIT
+
+%modern
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+
+%requires QUnit
+%requires AsyncApi
+%requires json
+
+%exec-class AsyncApiMessageReferencesTest
+
+#! A message that is only a reference is the message that it leads to, or the document has an error
+class AsyncApiMessageReferencesTest inherits QUnit::Test {
+    private {
+        const Prefix = "#/components/messages/";
+
+        #! The message of all rows: an integer
+        const Number = {"payload": {"type": "integer"}};
+        const Text = {"payload": {"type": "string"}};
+    }
+
+    constructor() : Test("AsyncApiMessageReferencesTest", "1.0", \ARGV) {
+        addTestCase("a reference checks what its message checks", \referenceTest());
+        addTestCase("the messages keep their order", \orderTest());
+        addTestCase("a reference is the object of its message", \sameObjectTest());
+        addTestCase("a reference without a message", \missingTest());
+        addTestCase("references that lead back to themselves", \circleTest());
+        set_return_value(main());
+    }
+
+    referenceTest() {
+        hash<auto> named = {
+            "last": getRef("middle"),
+            "middle": getRef("number"),
+            "number": Number,
+            "after": getRef("number"),
+            "a/~b": Number,
+            "escaped": getRef("a~1~0b"),
+            # a name that looks like an escaped one: "~01" is "~1", not "/"
+            "a~1": Number,
+            "escapedTilde": getRef("a~01"),
+            "inChannel": {"$ref": "#/channels/later/messages/m"},
+            "overChannel": {"$ref": "#/channels/later/messages/r"},
+        };
+        hash<auto> channels = {
+            "earlier": {"messages": {"m": Number}},
+            "later": {"messages": {"m": Number, "r": getRef("last")}},
+            "with/~s": {"messages": {"m/~s": Number}},
+        };
+        list<string> refs = map Prefix + replace(replace($1, "~", "~0"), "/", "~1"), keys named;
+        refs += ("#/channels/earlier/messages/m", "#/channels/later/messages/m", "#/channels/later/messages/r",
+            "#/channels/with~1~0s/messages/m~1~0s");
+        foreach string ref in (refs) {
+            # the channel of the operation stands between the other ones
+            AsyncApi::AsyncApi3Schema api = load(named, {"earlier": channels.earlier,
+                "main": {"messages": {"x": {"$ref": ref}}}} + channels);
+            assertEq("ok", check(api, 5), ref + ": accepted");
+            assertEq("SCHEMA-VALIDATION-ERROR", check(api, "text"), ref + ": refused");
+        }
+    }
+
+    orderTest() {
+        AsyncApi::AsyncApi3Schema api = load({"r": getRef("n"), "n": Number, "t": Text},
+            {"main": {"messages": {"a": getRef("r"), "b": Text, "c": getRef("n"), "d": Number}}});
+        assertEq(("a", "b", "c", "d"), keys api.channels.main.messages);
+        assertEq(("r", "n", "t"), keys api.components.messages);
+        # the operation has the messages of its channel
+        assertEq(4, api.operations.op.messages.size());
+        # also if its name is escaped in the reference
+        api = load(NOTHING, {"with/~s": {"messages": {"a": Number, "b": Text}}}, "with~1~0s");
+        assertEq("with/~s", api.operations.op.channelName);
+        assertEq(2, api.operations.op.messages.size());
+    }
+
+    sameObjectTest() {
+        AsyncApi::AsyncApi3Schema api = load({"r": getRef("n"), "n": Number},
+            {"main": {"messages": {"a": getRef("r")}}});
+        string number = get_object_unique_hash(api.components.messages.n);
+        assertEq(number, get_object_unique_hash(api.components.messages.r));
+        assertEq(number, get_object_unique_hash(api.channels.main.messages.a));
+        # the references are resolved after the load as well
+        foreach string ref in (Prefix + "r", Prefix + "n", "#/channels/main/messages/a") {
+            assertEq(number, get_object_unique_hash(api.resolveMessageRef(ref)), ref);
+        }
+        assertEq(NOTHING, api.resolveMessageRef(Prefix + "none"));
+    }
+
+    missingTest() {
+        foreach string ref in (Prefix + "none", "#/channels/main/messages/none", "#/channels/none/messages/a",
+                "other.yaml#/message") {
+            foreach hash<auto> doc in (
+                {"channels": {"main": {"messages": {"a": {"$ref": ref}}}}},
+                {"named": {"n": Number}, "channels": {"main": {"messages": {"a": {"$ref": ref}, "b": Number}}}},
+                {"named": {"r": {"$ref": ref}}, "channels": {"main": {"messages": {"b": Number}}}},
+                {"named": {"r": {"$ref": ref}}, "channels": {"main": {"messages": {"a": getRef("r")}}}},
+            ) {
+                hash<ExceptionInfo> ex = getError(doc.named, doc.channels);
+                assertEq("INVALID-REFERENCE", ex.err, sprintf("%s (%d)", ref, $#));
+                assertTrue(ex.desc.find(ref) > 0, ex.desc);
+            }
+        }
+    }
+
+    circleTest() {
+        foreach hash<auto> doc in (
+            {"named": {"a": getRef("a")}, "way": Prefix + "a -> " + Prefix + "a"},
+            {"named": {"a": getRef("b"), "b": getRef("a")},
+                "way": Prefix + "b -> " + Prefix + "a -> " + Prefix + "b"},
+            {"named": {"a": {"$ref": "#/channels/main/messages/m"}}, "channel": getRef("a"),
+                "way": Prefix + "a -> #/channels/main/messages/m -> " + Prefix + "a"},
+        ) {
+            hash<ExceptionInfo> ex = getError(doc.named, {"main": {"messages": {"m": doc.channel ?? Number}}});
+            assertEq("INVALID-REFERENCE", ex.err, doc.way);
+            foreach string part in (doc.way.split(" -> ")) {
+                assertTrue(ex.desc.find(part) > 0, ex.desc);
+            }
+        }
+    }
+
+    private static hash<auto> getRef(string name) {
+        return {"$ref": Prefix + name};
+    }
+
+    private static AsyncApi::AsyncApi3Schema load(*hash<auto> named, hash<auto> channels,
+            string op_channel = "main") {
+        hash<auto> doc = {
+            "asyncapi": "3.0.0",
+            "defaultContentType": "application/json",
+            "info": {"title": "References", "version": "1.0.0"},
+            "channels": channels,
+            "operations": {"op": {"action": "receive", "channel": {"$ref": "#/channels/" + op_channel}}},
+        };
+        if (named) {
+            doc.components.messages = named;
+        }
+        return AsyncApi::AsyncApi3Loader::fromString(make_json(doc), True);
+    }
+
+    private hash<ExceptionInfo> getError(*hash<auto> named, hash<auto> channels) {
+        try {
+            load(named, channels);
+        } catch (hash<ExceptionInfo> ex) {
+            return ex;
+        }
+        fail(sprintf("the document was read: messages %y channels %y", named, channels));
+        throw "UNREACHABLE";
+    }
+
+    private static string check(AsyncApi::AsyncApi3Schema api, auto value) {
+        try {
+            api.validateIncomingMessage("main", \value, {});
+        } catch (hash<ExceptionInfo> ex) {
+            return ex.err;
+        }
+        return "ok";
+    }
+}

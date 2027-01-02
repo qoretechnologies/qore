@@ -30,7 +30,7 @@
 
 %requires(reexport) DataProvider >= 3.80
 %requires(reexport) RestSchemaDataProvider >= 2.15
-%requires(reexport) OpenApi3 >= 1.25
+%requires(reexport) OpenApi3 >= 1.29
 %requires(reexport) RestClient >= 2.32
 %requires RestClientIo >= 1.19
 %requires FileLocationHandler
@@ -42,7 +42,7 @@
 module RestSchemaActions {
     # the module registers process-wide functionality (data provider factories, types, apps or callbacks)
     domains = "PROCESS_CONTROL";
-    version = "1.21";
+    version = "1.22";
     desc = "user module for registering data provider app actions from REST schemas";
     author = "Qore Technologies <info@qoretechnologies.com>";
     url = "https://qore.org";
@@ -504,6 +504,10 @@ module RestSchemaActions {
 */
 
 /** @page restschemaactionsrelnotes Release Notes
+
+    @section restschemaactionsv1_22 RestSchemaActions v1.22
+    - the import of a document decodes percent-encoded text in a \c "$ref" and in the pointer of a repair, as the module
+      OpenApi3 does; a \c "%" in a name is written \c "%25"
 
     @section restschemaactionsv1_21 RestSchemaActions v1.21
     - added @ref RestSchemaActions::RestSchemaActionSetOptionInfo::lazy_request_types "lazy_request_types" and
