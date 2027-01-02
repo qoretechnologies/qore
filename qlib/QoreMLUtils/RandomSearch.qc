@@ -103,13 +103,13 @@ public class RandomSearch {
         - \c param_distributions (hash): maps parameter names to lists of candidate values to
           sample from, e.g. <tt>{"max_depth": (3, 5, 7, 10), "criterion": ("gini", "entropy")}</tt>
         - \c scorer (code): closure <tt>(list y_true, list y_pred) -&gt; float</tt> where higher is better
-        - \c n_iter (int): number of random parameter combinations to try (default: <tt>10</tt>)
+        - \c n_iter (int): number of draws with replacement (default: <tt>10</tt>)
         - \c n_folds (int): number of cross-validation folds (default: <tt>5</tt>)
         - \c shuffle (bool): whether to shuffle data before splitting (default: <tt>True</tt>)
         - \c seed (int): random seed for reproducibility (default: <tt>0</tt> = random)
         - \c stratify (bool): if <tt>True</tt>, use stratified k-fold for classification (default: <tt>False</tt>)
 
-        @throw RANDOM-SEARCH-ERROR if required options are missing
+        @throw RANDOM-SEARCH-ERROR if required options are missing or \c param_distributions is empty
     */
     constructor(hash<auto> options) {
         if (!exists options.model_factory) {
@@ -144,7 +144,8 @@ public class RandomSearch {
         - \c cv_results (list): list of hashes with \c params, \c mean_score, \c std_score,
           \c fold_scores for every parameter combination tested
 
-        @throw RANDOM-SEARCH-ERROR if data is empty
+        @throw RANDOM-SEARCH-ERROR if either input is empty or the row and target counts differ
+        @throw ML-CROSS-VALIDATOR-ERROR if ordinary cross-validation has fewer rows than folds
     */
     hash<auto> fitMatrix(list<list<float>> X, list<float> y) {
         if (!X.size() || !y.size()) {
