@@ -96,6 +96,17 @@ module AsyncApiDataProvider {
         @ref AsyncApiDataProvider::AsyncApiOperationDataProvider "AsyncApiOperationDataProvider" object where the
         message schemas can be queried and messages can be sent/received
 
+    @section asyncapi_message_headers Headers of Messages
+
+    The option \c headers of @ref DataProvider::AbstractDataProvider::sendMessage() "sendMessage()" gives the headers of
+    a message, which are checked with the \c headers schema of the message with the given ID:
+    - a message without a required header is refused, also if the transport sends no headers, as the WebSocket transport:
+      the caller can give the header, and the error names it.  A received message is not checked for missing headers if
+      its transport has none
+    - the message ID and the other options, such as \c reply_topic, are given to the transport as headers; they are checked
+      only if the schema names them
+    - a header \c message_id of the caller is sent instead of the message ID
+
     @section asyncapidataprovider_usage Usage Examples
 
     @subsection asyncapi_websocket_example WebSocket Example
@@ -160,7 +171,7 @@ AsyncApiDataProvider provider({
     @subsection asyncapidataprovider_v1_11 AsyncApiDataProvider v1.11
     - @ref DataProvider::AbstractDataProvider::sendMessage() "sendMessage()" can send a message whose \c headers schema
       allows no other headers: the message ID and options such as \c reply_topic, which the transport gets as headers,
-      are checked only if the schema names them
+      are checked only if the schema names them (see @ref asyncapi_message_headers)
     - a header \c message_id given by the caller of \c sendMessage() is sent; before, the message ID replaced it
     - \c sendMessage() accepts headers whose values all have one type, such as numbers only; it ended with
       \c RUNTIME-TYPE-ERROR
