@@ -233,7 +233,8 @@ public class AnthropicMessageCreateDataProvider inherits AnthropicDataProviderCo
             if (budget && mode == "enabled") {
                 thinking.budget_tokens = budget;
             }
-            req.thinking = thinking;
+            # An all-string request can have an inferred string value type. Merge in the nested block.
+            return req + {"thinking": thinking};
         }
         return req;
     }
