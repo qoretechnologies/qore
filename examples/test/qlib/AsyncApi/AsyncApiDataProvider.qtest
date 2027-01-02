@@ -119,6 +119,7 @@ public class AsyncApiDataProviderTest inherits QUnit::Test {
         addTestCase("multi-message union type test", \multiMessageUnionTypeTest());
         addTestCase("inherited operation message types and validation", \inheritedOperationMessagesTest());
         addTestCase("message send transport test", \messageSendTransportTest());
+        addTestCase("the headers of a sent message", \sentHeadersTest());
         addTestCase("receive operation observable transport test", \receiveObservableTransportTest());
         addTestCase("a transport without headers", \missingHeadersTest());
         addTestCase("api management endpoint test", \apiManagementEndpointTest());
@@ -470,6 +471,107 @@ public class AsyncApiDataProviderTest inherits QUnit::Test {
             ("Missing", {"id": "a1", "tags": ("x",)}, NOTHING));
         assertThrows("SEND-MESSAGE-ERROR", "TYPE-VALUE-ERROR", \opProvider.sendMessage(),
             ("Alpha", {"id": "a1", "tags": (1,)}, NOTHING));
+    }
+
+    #! Returns a provider that sends the messages with the given header schemas: message ID -> schema
+    private AbstractDataProvider getSender(CapturingAsyncApiTransport transport, hash<auto> messages,
+            string protocol = "ws") {
+        return new AsyncApiDataProvider::AsyncApiDataProvider({
+            "schema": make_json({
+                "asyncapi": "3.0.0",
+                "info": {"title": "Orders", "version": "1"},
+                "servers": {"main": {"host": "localhost", "protocol": protocol}},
+                "channels": {"orders": {"address": "/orders", "messages": map {$1.key: {
+                    "name": $1.key,
+                    "headers": $1.value,
+                    "payload": {"type": "object", "properties": {"id": {"type": "string"}}},
+                }}, messages.pairIterator()}},
+                "operations": {"sendOrder": {"action": "send", "channel": {"$ref": "#/channels/orders"}}},
+            }),
+            "transport": transport,
+        }).getChildProviderPath("orders/sendOrder");
+    }
+
+    sentHeadersTest() {
+        CapturingAsyncApiTransport transport();
+        code<hash<auto>()> sent = hash<auto> sub () { return transport.getSent().last().headers; };
+        hash<auto> msg = {"id": "a1"};
+        string error = "SEND-MESSAGE-ERROR";
+
+        # the schema does not name the message ID or the options of the transport, and allows no other headers
+        hash<auto> closed = {
+            "type": "object",
+            "properties": {"region": {"type": "string"}, "sent": {"type": "string", "format": "date"}},
+            "additionalProperties": False,
+        };
+        AbstractDataProvider op = getSender(transport, {"Order": closed});
+        op.sendMessage("Order", msg);
+        assertEq({"message_id": "Order"}, sent(), "no headers");
+        op.sendMessage("Order", msg, {"headers": {"region": "EU", "sent": 2026-01-02}, "reply_topic": "r"});
+        # the transport gets the value that was checked
+        assertEq({"region": "EU", "sent": "2026-01-02", "reply_topic": "r", "message_id": "Order"}, sent(),
+            "headers and an option");
+        int count = transport.getSent().size();
+        assertThrows(error, "other", \op.sendMessage(), ("Order", msg, {"headers": {"other": 1}}));
+        assertThrows(error, "region", \op.sendMessage(), ("Order", msg, {"headers": {"region": 1}}));
+        # a header of the caller is checked, whatever its name is
+        assertThrows(error, "message_id", \op.sendMessage(), ("Order", msg, {"headers": {"message_id": "m1"}}));
+        assertThrows(error, "reply_topic", \op.sendMessage(), ("Order", msg, {"headers": {"reply_topic": "r"}}));
+        op = getSender(transport, {"Order": closed + {"required": ("region",)}});
+        assertThrows(error, "region", \op.sendMessage(), ("Order", msg));
+        assertEq(count, transport.getSent().size(), "nothing is sent after an error");
+
+        # the schema names them
+        foreach string name in (("message_id", "Message_ID")) {
+            op = getSender(transport, {"Order": {
+                "type": "object",
+                "properties": {name: {"type": "string", "minLength": 3}, "reply_topic": {"enum": ("a", "b")}},
+                "required": (name,),
+                "additionalProperties": False,
+            }});
+            op.sendMessage("Order", msg, {"reply_topic": "a"});
+            assertEq({"reply_topic": "a", "message_id": "Order"}, sent(), name);
+            assertThrows(error, "reply_topic", \op.sendMessage(), ("Order", msg, {"reply_topic": "c"}));
+            op.sendMessage("Order", msg, {"headers": {name: "own"}});
+            assertEq({name: "own"}, sent(), name + ": a header of the caller");
+            assertThrows(error, name, \op.sendMessage(), ("Order", msg, {"headers": {name: "x"}}));
+        }
+        # a header or an option without a value is not given
+        op = getSender(transport, {"Order": closed + {"required": ("region",)}});
+        foreach string name in (("message_id", "Message_ID")) {
+            op.sendMessage("Order", msg, {"headers": {"region": "EU", name: NOTHING}, "reply_topic": NOTHING});
+            assertEq({"region": "EU", "message_id": "Order"}, sent(), name + " without a value");
+        }
+        assertThrows(error, "region", \op.sendMessage(), ("Order", msg, {"headers": {"region": NOTHING}}));
+        op = getSender(transport, {"Order": {"type": "object", "required": ("key",)}});
+        assertThrows(error, "key", \op.sendMessage(), ("Order", msg, {"key": NOTHING}));
+        op.sendMessage("Order", msg, {"headers": {"key": "k"}, "key": NOTHING});
+        assertEq({"key": "k", "message_id": "Order"}, sent(), "an option without a value keeps the header");
+
+        # the case of a name counts for this protocol
+        op = getSender(transport, {"Order": {"type": "object", "required": ("Message_ID",)}}, "kafka");
+        assertThrows(error, "Message_ID", \op.sendMessage(), ("Order", msg));
+        op.sendMessage("Order", msg, {"headers": {"Message_ID": "own"}});
+        assertEq({"Message_ID": "own", "message_id": "Order"}, sent(), "two names");
+
+        # no schema for the headers
+        op = getSender(transport, {"Order": {}});
+        op.sendMessage("Order", msg, {"headers": {"message_id": "own"}});
+        assertEq({"message_id": "own"}, sent(), "a header of the caller without a schema");
+
+        # headers with values of one type only
+        op.sendMessage("Order", msg, {"headers": {"count": 1}});
+        assertEq({"count": 1, "message_id": "Order"}, sent(), "a number");
+
+        # two messages with the same payload: the one with the given ID is checked
+        op = getSender(transport, {"Order": closed, "Cancel": closed + {"required": ("region",)}});
+        foreach string id in (("Order", "Cancel")) {
+            op.sendMessage(id, msg, {"headers": {"region": "EU"}});
+            assertEq({"region": "EU", "message_id": id}, sent(), id);
+        }
+        op.sendMessage("Order", msg);
+        assertEq({"message_id": "Order"}, sent(), "the other message requires a header");
+        assertThrows(error, "region", \op.sendMessage(), ("Cancel", msg));
     }
 
     receiveObservableTransportTest() {
