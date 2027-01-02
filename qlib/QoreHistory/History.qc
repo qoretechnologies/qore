@@ -268,7 +268,7 @@ public class History {
         @param mode the search mode: MATCH_PREFIX, MATCH_SUBSTRING, or
         MATCH_REGEX
 
-        @return a list of matching entries (newest first)
+        @return a list of matching entries (newest first), empty for an unrecognized mode
     */
     list<hash<HistoryEntry>> search(string pattern, int mode = MATCH_PREFIX) {
         list<hash<HistoryEntry>> results = ();
@@ -453,9 +453,10 @@ public class History {
         - \c !n: entry by 1-based index
         - \c !-n: entry relative to end (e.g., !-1 = last entry)
         - \c !prefix: last entry starting with prefix
-        - \c !$: last word of last command
+        - \c !$: last nonempty part of the last command after splitting on literal spaces
 
-        @param input the input string potentially containing history references
+        @param input the entire history reference, starting with <tt>!</tt>. The method does not expand
+            references embedded in a command.
 
         @return the expanded string, or NOTHING if no expansion pattern was
         recognized or the reference could not be resolved
