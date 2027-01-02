@@ -83,6 +83,7 @@ test selection and documentation checks.
    `cmake --build build --target <Module>-qmod`
 4. Run the tests for the part that you changed. For example, for the `Mime` module: `./run_tests.sh -d qlib/Mime`
 5. Update the documentation if the behavior changed.
+6. Check [design and packaging impact](DEVELOPING.md#check-design-and-packaging-impact) and report any untested targets.
 
 Indent with 4 spaces, always use braces with `if`, `for`, `while` and similar statements, declare types, and follow the
 style of the file that you are changing.

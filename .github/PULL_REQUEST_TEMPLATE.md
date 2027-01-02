@@ -10,3 +10,9 @@
 
 
 **Which tests did you add and run?**
+
+**Design and packaging impact** ([checklist](https://github.com/qoretechnologies/qore/blob/develop/DEVELOPING.md#check-design-and-packaging-impact))
+
+- [ ] Link updated design records or explain why the contract is unchanged. Check the index with
+      `python3 examples/test/cmake/test_design_index.py` when design files change.
+- [ ] List affected packages, recipe changes, checks run and targets still untested, or explain why packaging is unaffected.

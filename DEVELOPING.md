@@ -81,3 +81,52 @@ For changes to the language notes, run `python3 -I doxygen/check-release-notes.p
 If you use an assistant with the Qore documentation server, search for the public class or function
 and read the matching version's reference. Keep private code and data local. Verify generated
 examples with your own build and explain the result in your contribution.
+
+## Check design and packaging impact
+
+Use these questions before submitting a change. A documentation correction can often explain in
+one sentence why installed files and dependencies are unchanged.
+
+- [ ] **Which assumption changed?** Search [design](design/README.md) for the affected subsystem,
+  API and failure mode. Update the rationale, constraints, implementation status and paths to tests
+  with the code. Check incoming links before renaming or splitting a record. If the rule is also
+  taught in a tutorial or searchable contributor guide, check that summary against the source.
+- [ ] **Can readers find the decision?** Add or move its entry in the index. Run
+  `python3 examples/test/cmake/test_design_index.py`. The check finds missing, duplicate and stale
+  entries. Reviewers still need to compare the text with the code and tests.
+- [ ] **What changes after installation?** Compare a staged install with the previous file list.
+  Check added, moved and removed files, owning packages, build and runtime dependencies, optional
+  features, architecture restrictions, license files and upgrade paths. Include tools, headers,
+  CMake files, compiled modules, sources, API metadata and documentation.
+- [ ] **Will existing binaries load?** Check the [module ABI rule](design/module-api-version.md),
+  shared library SONAME and dependent modules. For an incompatible module API change, update the API
+  and package metadata together, identify rebuilds and document the upgrade. Run
+  `python3 examples/test/cmake/test_module_api_version.py` to compare header and deb/rpm metadata.
+- [ ] **Which recipes need the change?** Check each applicable family below, including external
+  module repositories. Link companion changes. Record the platform, architecture, checks and
+  results. If a target is unavailable, name the outstanding check for its maintainer.
+- [ ] **Does the installed package work?** On affected targets test a clean install and upgrade
+  in an isolated environment. Start outside the checkout with no build paths, import the affected
+  module and exercise a real operation. For SDK changes build and load the
+  [external example](examples/modules/README.md) against the installed SDK. Check removal for
+  stale modules and files shared with other packages.
+
+### Recipe locations and checks
+
+Use the target's own tools. Metadata checks alone cannot confirm a working installation.
+
+- **deb** — Check [debian/](debian/), including control, rules, install lists and backports,
+  and each affected module's Debian files. Build with `dpkg-buildpackage`, run `lintian` and
+  the [installed tests](debian/tests/control). See [qualification](debian/README.qualification).
+- **rpm** — Check [qore.spec-multi](qore.spec-multi), [RPM helpers](rpm/README.rst) and module
+  specs. Build with `rpmbuild`, run `rpmlint` and inspect generated requirements and provides
+  with `rpm -qp --requires` and `rpm -qp --provides` on each affected RPM.
+- **apk** — Check the target release's `alpine-qore/<release>/<package>/APKBUILD`.
+  Review `makedepends` and `depends`, run `apkbuild-lint` and build with `abuild -r`.
+- **MacPorts** — Check the port's `Portfile` under `macports-qore`, including variants and
+  dependencies. Run `port lint <port>`, install the port and run its test phase where available.
+- **Homebrew** — Check `homebrew-qore/Formula/<formula>.rb`. Run `brew audit --strict <formula>`,
+  `brew install --build-from-source <formula>` and `brew test <formula>`.
+- **FreeBSD pkg (planned)** — Track [the port](https://github.com/qoretechnologies/qore/issues/10498).
+  Once available, check the port's dependencies, options and packing list with `portlint -A`
+  and a clean `poudriere testport` build before testing installation with `pkg`.

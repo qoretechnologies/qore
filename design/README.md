@@ -28,6 +28,8 @@ Keep a short record if a decision has its own invariant, failure case or test. E
 record when the same readers need the same context. Split along distinct tasks or ownership
 boundaries and preserve incoming links. Add the document to the relevant section below.
 Keep pending ideas in [design-pending](../design-pending/) until a decision is made.
+List each Markdown file once under its topic, sorted by path within the topic, using one bullet per file.
+Run `python3 examples/test/cmake/test_design_index.py` from the repository root.
 
 ## Topics
 
@@ -190,7 +192,6 @@ Consult the owning thread, cancellation and teardown contracts before handing wo
 - [Call stack publication](call-stack-publication.md)
 - [Cooperative Cancellation for Qore](cooperative-cancellation.md)
 - [Deferred release of nested code](deferred-release.md)
-- [Bounds of the loops that release values (qore#9751)](release-loop-bounds.md)
 - [Foreign threads at the end of the process](foreign-threads-at-exit.md)
 - [Fork handlers: process-wide locks in a child created with fork()](fork-handlers.md)
 - [Inheritance of user-defined gates](gate-inheritance.md)
@@ -201,6 +202,7 @@ Consult the owning thread, cancellation and teardown contracts before handing wo
 - [Program teardown and shared-class lifetime](program-teardown-lifetime.md)
 - [Program Thread Entry and Exit Handlers](program-thread-entry-handlers.md)
 - [Program Thread Lifecycle Events](program-thread-lifecycle-events.md)
+- [Bounds of the loops that release values (qore#9751)](release-loop-bounds.md)
 - [Read-write lock: lock-free readers](rwlock-lock-free-readers.md)
 - [Indexed container deserialization ownership](serializable-indexed-container-ownership.md)
 - [Shared-Object Write Gate for Functional-Domain-Restricted Programs (qore#9015)](shared-object-write-domains.md)

@@ -57,4 +57,4 @@ done
 
 Expect three successful cases and 21 assertions per mode. If an import fails, check the module
 path, the versions in the two dependency declarations and whether qpp and qore come from
-the same installation. See the [contributor guide](../../DEVELOPING.md) for production checks.
+the same installation. See the [contributor guide](https://github.com/qoretechnologies/qore/blob/develop/DEVELOPING.md) for production checks.
