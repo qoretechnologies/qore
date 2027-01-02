@@ -36,7 +36,7 @@
 # enable all warnings
 
 module XdbcFirebirdSqlUtilBase {
-    version = "0.10";
+    version = "0.10.1";
     desc = "user module for working with Firebird DBs using xDBC drivers";
     author = "David Nichols <david@qore.org>";
     url = "http://qore.org";
@@ -243,6 +243,9 @@ table.addForeignConstraint("fk_order_lines_order", "order_id", "orders", "id", {
 */
 /** @page xdbcfirebird_relnotes Release Notes
 
+
+    @section xdbcfirebirdsqlutilbasev_0_10_1 XdbcFirebirdSqlUtilBase Module v0.10.1
+    - Making a column nullable now generates \c DROP \c NOT \c NULL instead of \c SET \c NULL.
 
     @section xdbcfirebirdsqlutilbasev_0_10 XdbcFirebirdSqlUtilBase Module v0.10
     - added support for the \c statement_time database clock expression
