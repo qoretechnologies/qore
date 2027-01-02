@@ -51,16 +51,17 @@ class QlibAllModulesLoadBase inherits QUnit::Test {
             "QLS", "QoreRepl", "DebugUtil", "DebugCmdLine", "DebugLinenoiseCmdLine", "DebugProgramControl",
             "DebugHandler", "DebugMcpServer", "VscDebugAdapter", "LineCoverage", "HttpServer", "HttpServerAsyncIo",
             "MllpUtil", "A2aServerHandler", "GraphQLHandler", "McpServerHandler", "ServerSentEventHandler",
-            "ServiceLifecycle", "UrlDownloader", "CommandLineValues",
+            "ServiceLifecycle", "UrlDownloader", "CommandLineValues", "DebugWebSocket", "Qget",
         );
 
         #! the terminal modules, which a Program without terminal I/O cannot load
         /** The debugger's program control (and DebugHandler and DebugMcpServer, which require it) and the debug
             adapter capture the process's output, and the language server's transport is the process's standard input
-            and output (members that declare TERMINAL_IO, qore#8205)
+            and output (members that declare TERMINAL_IO, qore#8205); the module
+            of the qget tool requires TerminalFormat
         */
         const TerminalModules = ("QUnit", "TerminalFormat", "DebugProgramControl", "DebugHandler", "DebugMcpServer",
-            "VscDebugAdapter", "QLS");
+            "VscDebugAdapter", "QLS", "Qget");
 
         #! known optional binary/external modules that may be absent in a minimal build;
         #! a missing module outside this set (such as a misspelled qlib %requires) fails the test
