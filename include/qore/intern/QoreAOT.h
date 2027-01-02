@@ -2160,7 +2160,7 @@ public:
     //! `.qo` in script-context mode (no module wrapper, no `.qm`).
     /**
         Enables a C/C++-style build model for multi-file Qore
-        applications (e.g. Qorus's qctl):
+        applications:
 
         ```
         qcc -c -LBUILD_DIR -o foo.qo foo.qr
@@ -2223,7 +2223,7 @@ public:
     //! Package a set of per-file `.qo` files into a
     //! `.qoa` static archive with a single `qore_qoa_register_all()`
     //! entry point, suitable for static linkage into a C++ host
-    //! (e.g. qorus-core).
+    //! (e.g. a server).
     /**
         Runs the same metadata-only aggregation as
         `compileModuleFromObjects` but emits the glue `.o` with

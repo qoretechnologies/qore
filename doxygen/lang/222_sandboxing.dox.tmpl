@@ -438,8 +438,7 @@ auto result = p.callFunction("main");
     that restricted code created, see @ref Qore::SandboxManager::isFromRestrictedProgram()
     "SandboxManager::isFromRestrictedProgram()").  When several managers govern the code together (the manager of a
     %Program and that of the code that created it, for example), the code is restricted if any of them is restricting.
-    A Qorus server, for example, gives its trusted interfaces a trusted manager and the interfaces of portable groups a
-    restricting one.  Fails closed: code whose governing sandbox cannot be resolved is restricted.
+    A server, for example, can give its own code a trusted manager and the code of its customers a restricting one.  Fails closed: code whose governing sandbox cannot be resolved is restricted.
 
     The governance of trusted code by a trusted manager is cooperative: it bounds runaway trusted code (its
     interrupts, force-termination, limits and I/O policy apply), but it does not contain it, as the code is trusted:
@@ -3568,8 +3567,7 @@ SandboxManager::checkPublishedObjects({"entry": h});
     Restricted and sandboxed code works with its own connections and their clients, and with what trusted code lends
     it: code that may not receive the host's secrets (sandboxed code, and code restricted from external information)
     gets connections by name only from the modules that resolve names for it
-    (<a href="https://github.com/qoretechnologies/qore/issues/6844">issue 6844</a>; in Qorus, the connections of its
-    own group), and the other restricted code is trusted with the host's registered connections.
+    (<a href="https://github.com/qoretechnologies/qore/issues/6844">issue 6844</a>), and the other restricted code is trusted with the host's registered connections.
 
     Lending an object gives the code that it is lent to (the borrower) everything that the object holds: a connection,
     a client, a connection manager, a data provider, and a table, database, mapper, bulk operation or schema object of
@@ -4759,9 +4757,8 @@ c();               # the host's user name: a closure that the host's code handed
     application sets before it initializes the library).  A directory added to the process-wide module path later,
     with an unquoted \c %append-module-path directive or by the embedding application, is searched for modules but
     does not hold library code: an application whose modules must be library code adds their directories before it
-    initializes the library, in \c QORE_MODULE_DIR or with the embedding API (Qorus, for example, adds
-    \c $OMQ_DIR/qlib and \c $OMQ_DIR/user/modules with \c ModuleManager::addModuleDir() before it initializes the
-    library; its own unquoted directives only repeat them as a fallback).  Code that is not trusted, and a %Program that is sandboxed
+    initializes the library, in \c QORE_MODULE_DIR or with the embedding API (\c ModuleManager::addModuleDir(),
+    called before the library is initialized).  Code that is not trusted, and a %Program that is sandboxed
     or restricted when it is parsed, cannot extend the process-wide module path: an unquoted
     \c %append-module-path directive is a parse error there (a quoted path adds a directory to the %Program's own
     module path), and the embedding API that adds directories ignores such a caller.  The source of a library module

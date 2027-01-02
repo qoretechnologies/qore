@@ -277,7 +277,7 @@ The process environment is protected by two read-write locks (`lib/SystemEnviron
 - The handler does not wait for the holders of the change lock: they run library code that can take a long time and
   can wait for other locks, among them the lock of the dynamic linker that the forking thread holds. c-ares calls
   `dlopen()` and `dlclose()` whenever it creates a channel on macOS (`ares_init_sysconfig_macos()`), and creating a
-  channel while holding the environment lock deadlocked `qorus-core` with a thread calling `fork()` (the forking
+  channel while holding the environment lock deadlocked a server with a thread calling `fork()` (the forking
   thread held the lock of the dynamic linker and the library's other locks, and waited for the environment lock;
   the thread creating the channel held the environment lock and waited in `dlclose()`; every other thread waited for
   one of the forking thread's locks).

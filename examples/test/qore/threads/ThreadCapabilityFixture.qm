@@ -27,7 +27,7 @@
 /** @section threadcapabilityfixtureintro Introduction
     Module code that uses the capabilities a host sets for the code it runs (Qore::Thread::ThreadCapabilityScope):
     it starts threads and wraps calls with the host's implementations, as a module does for a caller that gives no
-    \c start_thread or \c call_wrapper option (qorus#867).
+    \c start_thread or \c call_wrapper option.
 */
 module ThreadCapabilityFixture {
     version = "1.0";

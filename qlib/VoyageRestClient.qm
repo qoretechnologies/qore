@@ -285,8 +285,8 @@ public class VoyageRestClientBase {
         default request and connection timeouts uses one
         @ref VoyageRestClient::VoyageRestClientIo "VoyageRestClientIo", whose connection manager multiplexes
         their concurrent requests over shared HTTP/2 or HTTP/3 connections and opens a new connection when one
-        fails, instead of opening a connection (and a TLS or QUIC handshake) per embedder; Qorus, for example,
-        creates an embedder per query.
+        fails, instead of opening a connection (and a TLS or QUIC handshake) per embedder; an application
+        can create an embedder per query, for example.
 
         A client unused for @ref SharedClientIdleMs is released on a later call, closing its connections; a
         changed API key is a different account and gets its own client.  Clients are safe to share between

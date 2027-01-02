@@ -299,7 +299,7 @@ class HttpServerStopDrainTest inherits QUnit::Test {
         on_exit busy.close();
         assertEq("block", handler.entered.get(StopTimeout), "the request reaches the handler");
 
-        # the shutdown sequence of a Qorus server: stopNoWait(), then a bounded waitStop()
+        # the shutdown sequence of a server: stopNoWait(), then a bounded waitStop()
         server.stopNoWait();
         appender.waitFor("drain started");
         assertEq(-1, server.waitStop(100ms), "waitStop() times out while the request is in progress");

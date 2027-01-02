@@ -36,8 +36,8 @@
           "message": "輸入檔案的位置"
         },
         "app.Rml4ZWRMZW5ndGg.action.cmVhZA.option.cGF0aA.desc": {
-          "source": "The path to the fixed-length data; mutually exclusive with \"stream\"; resolved with a call to [FileLocationHandler::getBinaryStreamFromLocation()](https://qoretechnologies.com/manual/qorus/current/qore/modules/FileLocationHandler/html/class_file_location_handler_1_1_file_location_handler.html#a29c2338efc901a6b8f24542505e2a094)",
-          "message": "定長資料的路徑；與 \"stream\" 互斥；透過呼叫 [FileLocationHandler::getBinaryStreamFromLocation()](https://qoretechnologies.com/manual/qorus/current/qore/modules/FileLocationHandler/html/class_file_location_handler_1_1_file_location_handler.html#a29c2338efc901a6b8f24542505e2a094) 解析"
+          "source": "The path to the fixed-length data; mutually exclusive with \"stream\"; resolved with a call to [FileLocationHandler::getBinaryStreamFromLocation()](https://docs.qore.org/3.0/qore/modules/FileLocationHandler/html/class_file_location_handler_1_1_file_location_handler.html#a29c2338efc901a6b8f24542505e2a094)",
+          "message": "定長資料的路徑；與 \"stream\" 互斥；透過呼叫 [FileLocationHandler::getBinaryStreamFromLocation()](https://docs.qore.org/3.0/qore/modules/FileLocationHandler/html/class_file_location_handler_1_1_file_location_handler.html#a29c2338efc901a6b8f24542505e2a094) 解析"
         },
         "app.Rml4ZWRMZW5ndGg.action.cmVhZA.option.c3BlYw.display_name": {
           "source": "Record descriptions",
@@ -60,8 +60,8 @@
           "message": "用於日期值輸入解析的預設遮罩"
         },
         "app.Rml4ZWRMZW5ndGg.action.cmVhZA.option.ZGF0ZV9mb3JtYXQ.desc": {
-          "source": "The default date format for parsing `date` fields; see [Date Mask Format](https://qoretechnologies.com/manual/qorus/current/qore/lang/html/group__date__and__time__functions.html#date_mask) for more information on this option (ex: `DD/MM/YYYY HH:mm:SS`)",
-          "message": "用於解析 `date` 欄位的預設日期格式；有關此選項的詳細資訊，請參閱 [Date Mask Format](https://qoretechnologies.com/manual/qorus/current/qore/lang/html/group__date__and__time__functions.html#date_mask)（例如：`DD/MM/YYYY HH:mm:SS`）"
+          "source": "The default date format for parsing `date` fields; see [Date Mask Format](https://docs.qore.org/3.0/qore/lang/html/group__date__and__time__functions.html#date_mask) for more information on this option (ex: `DD/MM/YYYY HH:mm:SS`)",
+          "message": "用於解析 `date` 欄位的預設日期格式；有關此選項的詳細資訊，請參閱 [Date Mask Format](https://docs.qore.org/3.0/qore/lang/html/group__date__and__time__functions.html#date_mask)（例如：`DD/MM/YYYY HH:mm:SS`）"
         },
         "app.Rml4ZWRMZW5ndGg.action.cmVhZA.option.ZW5jb2Rpbmc.display_name": {
           "source": "Input character encoding",
@@ -180,8 +180,8 @@
           "message": "寫入輸出檔案的位置"
         },
         "app.Rml4ZWRMZW5ndGg.action.d3JpdGU.option.cGF0aA.desc": {
-          "source": "The path to the fixed-length data; mutually exclusive with \"stream\"; the output location is handled by a call to [FileLocationHandler::getOutputStreamForLocation()](https://qoretechnologies.com/manual/qorus/current/qore/modules/FileLocationHandler/html/class_file_location_handler_1_1_file_location_handler.html#a9d1ca411ea23126280b9d2e4b4b3ede9",
-          "message": "定長資料的路徑；與 \"stream\" 互斥；輸出位置透過呼叫 [FileLocationHandler::getOutputStreamForLocation()](https://qoretechnologies.com/manual/qorus/current/qore/modules/FileLocationHandler/html/class_file_location_handler_1_1_file_location_handler.html#a9d1ca411ea23126280b9d2e4b4b3ede9 處理"
+          "source": "The path to the fixed-length data; mutually exclusive with \"stream\"; the output location is handled by a call to [FileLocationHandler::getOutputStreamForLocation()](https://docs.qore.org/3.0/qore/modules/FileLocationHandler/html/class_file_location_handler_1_1_file_location_handler.html#a9d1ca411ea23126280b9d2e4b4b3ede9",
+          "message": "定長資料的路徑；與 \"stream\" 互斥；輸出位置透過呼叫 [FileLocationHandler::getOutputStreamForLocation()](https://docs.qore.org/3.0/qore/modules/FileLocationHandler/html/class_file_location_handler_1_1_file_location_handler.html#a9d1ca411ea23126280b9d2e4b4b3ede9 處理"
         },
         "app.Rml4ZWRMZW5ndGg.action.d3JpdGU.option.c3BlYw.display_name": {
           "source": "Record descriptions",
@@ -204,8 +204,8 @@
           "message": "用於日期值輸出格式化的預設遮罩"
         },
         "app.Rml4ZWRMZW5ndGg.action.d3JpdGU.option.ZGF0ZV9mb3JtYXQ.desc": {
-          "source": "The default mask for `date` value output formatting; see [Date Formatting Codes](https://qoretechnologies.com/manual/qorus/current/qore/lang/html/group__date__and__time__functions.html#date_formatting) for more information",
-          "message": "`date` 值輸出格式化的預設遮罩；有關更多資訊，請參閱 [Date Formatting Codes](https://qoretechnologies.com/manual/qorus/current/qore/lang/html/group__date__and__time__functions.html#date_formatting)"
+          "source": "The default mask for `date` value output formatting; see [Date Formatting Codes](https://docs.qore.org/3.0/qore/lang/html/group__date__and__time__functions.html#date_formatting) for more information",
+          "message": "`date` 值輸出格式化的預設遮罩；有關更多資訊，請參閱 [Date Formatting Codes](https://docs.qore.org/3.0/qore/lang/html/group__date__and__time__functions.html#date_formatting)"
         },
         "app.Rml4ZWRMZW5ndGg.action.d3JpdGU.option.ZW5jb2Rpbmc.display_name": {
           "source": "Character encoding",

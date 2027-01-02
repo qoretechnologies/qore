@@ -955,7 +955,7 @@ QoreProgram* qore_get_method_pgm_context(const QoreClass& cls, QoreSourceProgram
     if (released) {
         return nullptr;
     }
-    // No source Program and no explicit Program (e.g. a builtin/system class such as a Qorus
+    // No source Program and no explicit Program (e.g. a builtin/system class such as a host
     // UserApi/ServiceApi/JobApi imported into an interface Program): only switch into the namespace's
     // Program if it is genuinely a *different* Program than the current one.  Returning it when it is
     // the current Program makes the method-call CodeEvaluationHelper reset the active runtime parse

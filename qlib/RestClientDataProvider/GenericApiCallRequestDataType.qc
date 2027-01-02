@@ -152,7 +152,7 @@ public class GenericApiCallRequestDataType inherits HashDataType {
                 "desc": "Selects the body serialization mode and the corresponding `Content-Type` header. "
                     "Changing this field reshapes the `body` editor - selecting JSON exposes a JSON editor, "
                     "selecting Multipart form exposes a file picker, and so on.",
-                # NOT marked required at the field level - Qorus's UI bucket-sort would split it
+                # NOT marked required at the field level - the UI's grouping of required fields would split it
                 # from `body` (which can't be required because GET/DELETE often have no body).
                 # The default_value below means the form is still pre-filled with "auto".
                 "default_value": "auto",

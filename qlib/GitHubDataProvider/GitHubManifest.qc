@@ -223,7 +223,7 @@ public class GitHubManifest {
             "display_name": "Owner",
             "short_desc": "The user or organization that owns the repository",
             "desc": "The account the repository belongs to - a user or an organization.\n\n"
-                "For `qoretechnologies/qorus` this is `qoretechnologies`.",
+                "For `qoretechnologies/qore` this is `qoretechnologies`.",
             "ref_data": RefOwner,
             "supports_custom_values": True,
             "preselected": True,
@@ -236,7 +236,7 @@ public class GitHubManifest {
             "display_name": "Repository",
             "short_desc": "The name of the repository, without the owner",
             "desc": "The repository name on its own, **not** `owner/name`.\n\n"
-                "For `qoretechnologies/qorus` this is `qorus`.",
+                "For `qoretechnologies/qore` this is `qore`.",
             "ref_data": RefRepository,
             "supports_custom_values": True,
             "preselected": True,

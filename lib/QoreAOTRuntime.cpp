@@ -908,7 +908,7 @@ static bool aotVariantSignatureMatches(const AbstractQoreFunctionVariant* v,
     // between the compiled slot and the runtime variant cannot be reconciled and
     // the method is left unregistered as AOT-native (its body becomes a silent
     // no-op).  This affects every category that can carry a qualified name:
-    //   - object<class>: stub OMQ::SegmentEventQueue vs builtin Qorus::SegmentEventQueue
+    //   - object<class>: stub OMQ::SegmentEventQueue vs builtin App::SegmentEventQueue
     //   - hash<hashdecl>: compiled hash<SlaInfo> vs runtime hash<OMQ::SlaInfo>
     // Bind a fallback resolver to the current (loading) program so the
     // resolve()+isInputIdentical comparison below can run for all such types.
@@ -2400,7 +2400,7 @@ static const QoreClass* resolveAOTClassRefInProgram(QoreProgram* pgm,
         // AOT metadata is emitted from source parse, where private/internal
         // classes in the target Program are valid constructor/type targets.
         // Runtime lookup only sees public committed maps, and the current
-        // thread can be executing another Program (for example a Qorus system
+        // thread can be executing another Program (for example a system
         // service calling into shared core code), so resolve against the target
         // Program's parse namespace directly.
         const char* req_path = class_path;
@@ -12314,7 +12314,7 @@ static AOTModuleInitRunResult runAOTModuleInitForProgram(const std::string& mod_
         // and qore_program_private::lockParsing() blocks every other thread in that Program while
         // parse_tid is held.  Waiting here without a bound therefore does not stall one import, it
         // deadlocks the whole Program: every thread that has to resolve a name at runtime piles up
-        // behind the parse lock.  Seen in the field on a qorus-core instance that stopped serving
+        // behind the parse lock.  Seen in the field on a server instance that stopped serving
         // entirely -- parse_tid held by the waiter, 46 threads blocked in lockParsing(), no thread
         // populating the shadow, the HTTP listener bound but accepting nothing, and startup never
         // completing.  A previous comment here asserted this "cannot deadlock" and was "inert"

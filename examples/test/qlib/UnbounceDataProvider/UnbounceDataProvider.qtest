@@ -89,7 +89,7 @@ public class UnbounceDataProviderTest inherits QUnit::Test {
 
     #! Sets up the Unbounce client for integration tests
     private setupConnection() {
-        # Try to use a connection from Qorus if specified
+        # Try to use a configured connection if specified
         *string conn_name = LiveProvider::get("unbounce", "UNBOUNCE_CONNECTION", m_options.conn);
         if (conn_name) {
             AbstractConnection conn = LiveProvider::connection("unbounce", "UNBOUNCE_CONNECTION", m_options.conn);

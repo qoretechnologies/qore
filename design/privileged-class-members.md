@@ -35,7 +35,7 @@ class of one of them is guarded when it is in `Classes` too.
   utilities that connection classes call (`checkLentTarget()`, `checkLentNetworkTarget()`, `getLentTargetSource()`,
   `getSafeUrl()`, ...).  Calling a check gives no privilege; its state is `private:internal`.
 - `HttpServer`: its listener routing, Alt-Svc and stop state, handler lists and log mask, and its internal helper
-  methods, which no subclass in the standard modules, the binary module repositories or Qorus uses, are
+  methods, which no subclass in the standard modules, the binary module repositories or the embedding application uses, are
   `private:internal` (qore#7046); what subclasses still reach is listed.
 - `RestClient` and `AbstractTable` are listed as they are; their extension points are wide, and a review of each
   member can make more of them `private:internal`.  The helpers of `AbstractTable` that give its description objects without the check of the caller

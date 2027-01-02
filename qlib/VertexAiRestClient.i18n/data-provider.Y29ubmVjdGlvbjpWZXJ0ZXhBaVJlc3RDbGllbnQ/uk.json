@@ -96,8 +96,8 @@
           "message": "Текст файлу JSON із ключем службового облікового запису"
         },
         "connection.VmVydGV4QWlSZXN0Q2xpZW50.scheme.VmVydGV4QWlSZXN0Q29ubmVjdGlvbg.option.Z2NwX3NhX2pzb24.desc": {
-          "source": "The key of a GCP service account: the whole text of the JSON key file that Google Cloud creates for the service account, pasted here.\n\n**A connection needs one of these to sign in to Google Cloud:**\n- this option\n- `gcp_sa_json_path`, the location of the key file on the server; it is ignored if this option is set\n- a login of the server itself (Application Default Credentials)\n\nThe AI features of Qorus itself, such as AI routes, read only the key's location: a connection for them needs `gcp_sa_json_path`",
-          "message": "Ключ службового облікового запису GCP: увесь текст файлу JSON із ключем, який Google Cloud створює для службового облікового запису, вставлений сюди.\n\n**Щоб увійти до Google Cloud, з’єднанню потрібне одне з цього:**\n- цей параметр\n- `gcp_sa_json_path`, розташування файлу ключа на сервері; ігнорується, якщо цей параметр задано\n- вхід самого сервера (Application Default Credentials)\n\nФункції ШІ самого Qorus, як-от маршрути ШІ, читають лише розташування ключа: з’єднанню для них потрібен `gcp_sa_json_path`"
+          "source": "The key of a GCP service account: the whole text of the JSON key file that Google Cloud creates for the service account, pasted here.\n\n**A connection needs one of these to sign in to Google Cloud:**\n- this option\n- `gcp_sa_json_path`, the location of the key file on the server; it is ignored if this option is set\n- a login of the server itself (Application Default Credentials)",
+          "message": "Ключ службового облікового запису GCP: увесь текст файлу JSON із ключем, який Google Cloud створює для службового облікового запису, вставлений сюди.\n\n**Щоб увійти до Google Cloud, з’єднанню потрібне одне з цього:**\n- цей параметр\n- `gcp_sa_json_path`, розташування файлу ключа на сервері; ігнорується, якщо цей параметр задано\n- вхід самого сервера (Application Default Credentials)"
         },
         "connection.VmVydGV4QWlSZXN0Q2xpZW50.scheme.VmVydGV4QWlSZXN0Q29ubmVjdGlvbg.option.Z2NwX3NhX2pzb25fcGF0aA.display_name": {
           "source": "Service-account JSON location",
@@ -108,8 +108,8 @@
           "message": "Розташування файлу ключа службового облікового запису"
         },
         "connection.VmVydGV4QWlSZXN0Q2xpZW50.scheme.VmVydGV4QWlSZXN0Q29ubmVjdGlvbg.option.Z2NwX3NhX2pzb25fcGF0aA.desc": {
-          "source": "Location of a GCP service-account JSON file for JWT-bearer auth; processed with `FileLocationHandler::getTextFileFromLocation()`, so it may be a bare path or any registered scheme (ex: `file:///etc/gcp/sa.json`, `http(s)://`, `sftp://`); ignored if `gcp_sa_json` is set. Without both, the server needs a login of its own (Application Default Credentials).\n\nThe AI features of Qorus itself, such as AI routes, read the key only from this location",
-          "message": "Розташування файлу JSON службового облікового запису GCP для автентифікації JWT-bearer; обробляється за допомогою `FileLocationHandler::getTextFileFromLocation()`, тому це може бути простий шлях або будь-яка зареєстрована схема (наприклад, `file:///etc/gcp/sa.json`, `http(s)://`, `sftp://`); ігнорується, якщо задано `gcp_sa_json`. Без обох серверу потрібен власний вхід (Application Default Credentials).\n\nФункції ШІ самого Qorus, як-от маршрути ШІ, читають ключ лише з цього розташування"
+          "source": "Location of a GCP service-account JSON file for JWT-bearer auth; processed with `FileLocationHandler::getTextFileFromLocation()`, so it may be a bare path or any registered scheme (ex: `file:///etc/gcp/sa.json`, `http(s)://`, `sftp://`); ignored if `gcp_sa_json` is set. Without both, the server needs a login of its own (Application Default Credentials).",
+          "message": "Розташування файлу JSON службового облікового запису GCP для автентифікації JWT-bearer; обробляється за допомогою `FileLocationHandler::getTextFileFromLocation()`, тому це може бути простий шлях або будь-яка зареєстрована схема (наприклад, `file:///etc/gcp/sa.json`, `http(s)://`, `sftp://`); ігнорується, якщо задано `gcp_sa_json`. Без обох серверу потрібен власний вхід (Application Default Credentials)."
         }
       }
     }

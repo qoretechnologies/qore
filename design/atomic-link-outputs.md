@@ -20,7 +20,7 @@ writes it as the link proceeds. If make is killed with `SIGKILL` mid-link (the
 OOM killer, a CI timeout, `kill -9` of the process group), it cannot apply
 `.DELETE_ON_ERROR`, which only covers the signals make catches. The killed link
 left a short or empty output that was newer than its inputs, so the next
-incremental make treated it as up to date. Qorus installed a 0-byte `qwf` this
+incremental make treated it as up to date. An application installed a 0-byte executable this
 way. With the rename, a killed link leaves at most a `.partial` file, and the
 target stays older than its objects, so the next make relinks it.
 
@@ -46,8 +46,8 @@ C and C++:
   harmless: the Makefile generator records the dependencies for the target
   itself, and Ninja stores them in its log for the declared output.
 - The marker `-o <TARGET>.partial` makes the macro idempotent: a rule that
-  already contains it is left alone. Qorus's `cmake/QorusLinker.cmake` uses the
-  same marker, so the two never stack.
+  already contains it is left alone. An embedding project can use the
+  same marker to avoid stacking wrappers.
 
 ## Where It Applies
 

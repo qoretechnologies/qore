@@ -6584,7 +6584,7 @@ struct UtSocketPairs {
     }
 };
 
-//! A poll reuses its buffers: an idle I/O thread no longer allocates and clears them for each wait (qorus#820)
+//! A poll reuses its buffers: an idle I/O thread no longer allocates and clears them for each wait
 /** The poll of an I/O thread allocated and cleared a buffer for the system's events, and a hash table to combine the
     read and write events of each descriptor, for each wait: with I/O threads that wake often, the allocations cost more
     than the waits.  The buffer is now kept, and the events of a descriptor are combined in place.

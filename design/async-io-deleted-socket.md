@@ -37,7 +37,7 @@ shut down.  A profiler sample shows ~85% of the I/O thread in `refreshSocketWait
 `getReferencedPrivateData` → `ExceptionSink::raiseException`.
 
 It is reachable by an ordinary client.  A client that opens a log WebSocket with a large history
-(`Qorus-Log-History: 10000`) and disconnects immediately — while the server is still draining the history frames
+(10,000 frames) and disconnects immediately — while the server is still draining the history frames
 that `WebSocketHandler` queued and flushed through `enableDirectSend()` — leaves an operation registered on a
 connection whose backing object is then torn down.  The next log activity starts the spin.  A small history, or
 letting the drain finish before disconnecting, does not trigger it: the trigger is the disconnect during the
@@ -157,7 +157,7 @@ readable Socket, and while the I/O thread processes a step result whose `EventNo
 ## Relation to the DatasourcePool delete-in-use fix (ba2611c2)
 
 This is the same lifecycle class as `ba2611c2` ("deleting a DatasourcePool in use released its configuration
-twice"): a Qorus portable group tears down a runtime object — a pool, a connection, a socket — while another
+twice"): a host application tears down a runtime object — a pool, a connection, a socket — while another
 subsystem still holds and uses it.  `ba2611c2` fixed a double free on the DatasourcePool side; this fixes a spin
 on the AsyncIoController side when the object still in use is a socket with a registered operation.  They are
 distinct defects (double free vs. busy spin) with a common root cause (delete-while-in-use), fixed independently.

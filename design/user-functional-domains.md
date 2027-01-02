@@ -473,7 +473,7 @@ absent optional binary module in `OptionalBinaryModules`):
 
 ### qlib module audit (PO_NO_PROCESS_CONTROL, PO_NO_THREAD_CONTROL)
 
-A module declares the domains its own code uses so that a Program restricted like a Qorus interface
+A module declares the domains its own code uses so that a restricted Program
 (`PO_NO_PROCESS_CONTROL | PO_NO_THREAD_CONTROL`) can load it; before, such a Program could use these modules only if
 a less restricted Program had loaded them first (a loaded module is not checked again: `QoreUserModule::addToProgramImpl()`).
 A declaration must not turn the module's public API into a bypass, so for each module:
@@ -495,7 +495,7 @@ A declaration must not turn the module's public API into a bypass, so for each m
   `DataProviderRetryUtil::setTransportRetryDelayUnit()` already did;
 - the scheduling wrappers `AsyncSocketIoController::submitTask()`, `addTimer()` and `cancelTimer()` are not tagged:
   module code arms its own timers for restricted callers (`ir/ModuleOwnedAsync.qtest`; WebSocketClient and
-  DiscordWebSocketClient do), and for a sandboxed caller (a Qorus interface has a `SandboxManager`) the
+  DiscordWebSocketClient do), and for a sandboxed caller with a `SandboxManager` the
   `MODULE_OWNED` checks of the builtins refuse the caller's own code and timers; a Program restricted only with
   parse options has no such composition, so its closures can run on module threads (C4: kept as designed and
   documented, David 2026-11-12: parse options restrict a Program's own code, a `SandboxManager` contains it);

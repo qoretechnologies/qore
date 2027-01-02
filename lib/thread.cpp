@@ -2407,7 +2407,7 @@ public:
     //! if the method is not called through one; only with creation_receiver (qore#9565)
     const QoreCreationReference* creation_reference = nullptr;
 
-    //! a capability set of the thread, set by a ThreadCapabilityScope (qorus#867)
+    //! a capability set of the thread, set by a ThreadCapabilityScope
     struct CapabilityScope {
         //! the set (a reference), which is never changed once it is on the stack
         QoreHashNode* caps;
@@ -21936,7 +21936,7 @@ bool qore_reflection_has_module_caller(const QoreProgram* caller, const QoreProg
             // The module chain runs for this application Program: if it restricts no domain that the target user
             // module allows and allows every explicitly-allowed domain that the target allows, the modules act with
             // its privileges.  A module Program inherits the options of the Program that loaded it first, so a
-            // library module loaded before its application enabled injection (DataProvider in Qorus) lacks
+            // library module loaded before its application enabled injection (DataProvider in a host) lacks
             // explicitly-allowed domains that a module loaded afterwards has; its application has them
             if (target_po.hasAny(QoreParseOptions(PO_IN_MODULE)) && !((app_po & restricting) & ~target_po)
                     && !((target_po & positive) & ~app_po)) {
@@ -22529,7 +22529,7 @@ bool qore_trusted_build_hides_nothing() {
     }
     // any governing sandbox, not only a restricting one (qore#7737): the barrier also hides the interrupts, limits and
     // creation provenance of a trusted (governed) sandbox, which a builder run without it would attach to the
-    // process-shared value (qorus#1209); whether the value is process-shared at all follows the restricted
+    // process-shared value; whether the value is process-shared at all follows the restricted
     // classification (QoreLazySharedBase)
     if (qore_caller_sandbox_state_intern(nullptr, false)) {
         return false;

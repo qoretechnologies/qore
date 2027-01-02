@@ -726,7 +726,7 @@ enum class QoreIROpcode : uint16_t {
 
     //! Call an AOT-emitted helper function by LLVM symbol name.
     //! Used by the init-expression outlining pass (Phase 1.5 of the
-    //! Qorus AOT migration) to split a pathologically large init-expr
+    //! AOT migration) to split a pathologically large init-expr
     //! LLVM function — e.g. a `public const` bound to a 100-element
     //! hash literal — into many small helper functions plus a thin
     //! outer init that stitches their results into the aggregate.

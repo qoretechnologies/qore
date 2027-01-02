@@ -80,7 +80,7 @@ public class JsonFileReadDataProvider inherits DataProvider::AbstractDataProvide
                 "desc": "The filesystem path or location URL of the JSON file to read; mutually exclusive "
                     "with `stream` and `data`; resolved with a call to "
                     "[FileLocationHandler::getBinaryStreamFromLocation()]("
-                    "https://qoretechnologies.com/manual/qorus/current/qore/modules/FileLocationHandler/html/"
+                    "https://docs.qore.org/3.0/qore/modules/FileLocationHandler/html/"
                     "class_file_location_handler_1_1_file_location_handler.html"
                     "#a29c2338efc901a6b8f24542505e2a094)",
                 "example_value": "/tmp/data.json",

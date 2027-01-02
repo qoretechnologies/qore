@@ -45,7 +45,7 @@ void QoreSqlMutationDeclaration::doDestructor(ExceptionSink* xsink) {
     // at the hard cap of a runaway exception release a script popMutationDeclaration() is not run (it could raise and
     // extend the release without end); a builtin one (Datasource/DatasourcePool) runs no Qore code, leaves the
     // declaration stack empty, and is still run.
-    // no test reaches the hard cap here; the guard is defense in depth for a Qorus or driver caller that could
+    // no test reaches the hard cap here; the guard is defense in depth for a host or driver that could
     bool call = true;
     if (qore_exception_release_at_hard_cap()) {
         const QoreMethod* m = o->getClass()->findMethod("popMutationDeclaration");

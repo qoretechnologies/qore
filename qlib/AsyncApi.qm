@@ -675,7 +675,7 @@ wsc.setAsyncApiValidator(asyncapi, "myChannel");
 
 # Create generator with API metadata
 AsyncApiSchemaGenerator gen({
-    "title": "Qorus Event API",
+    "title": "Order Event API",
     "version": "7.2.0",
     "description": "Real-time event streaming API",
 });

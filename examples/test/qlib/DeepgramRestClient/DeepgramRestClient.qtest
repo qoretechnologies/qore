@@ -62,7 +62,7 @@ public class DeepgramRestClientTest inherits QUnit::Test {
         });
         # apikey is rewritten to an Authorization: Token header in the option the REST clients read
         assertEq("Token secret-key-123", opts.headers.Authorization);
-        # the unread default_headers option must not be used (qorus#523)
+        # the unread default_headers option must not be used
         assertEq(NOTHING, opts.default_headers);
         # apikey itself is removed from the options hash to avoid Bearer fallback
         assertEq(NOTHING, opts.apikey);

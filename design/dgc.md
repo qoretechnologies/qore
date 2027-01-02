@@ -821,7 +821,7 @@ at each rollback too, so a scan that waited for the release woke whenever the sc
 restarted beside it, and collided with it or with a third scan again. Scans of one large recursive set from
 different roots kept doing that without end: no scan completed, `RScanHelper::needScan()` never found a
 generation that had moved, and every thread doing the work that made the scans sat in `RSetHelper::RSetHelper()`.
-A qorus-core process whose HTTP server connections, listeners and logger formed one set stopped answering requests
+A server process whose HTTP server connections, listeners and logger formed one set stopped answering requests
 this way (issue #5561). 32 threads changing and scanning one set of 2,000 objects from their own members restarted
 872 times per scan and took 150 s; with the scans waiting for each other to complete, they restarted 8 times per
 scan, mostly for dereferences deciding verdicts, and took 7 s.

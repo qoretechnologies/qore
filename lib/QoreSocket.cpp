@@ -27602,7 +27602,7 @@ QoreHashNode* SocketHttp2ClientMultiplexPollOperation::continuePoll(ExceptionSin
                 // in one frame and DATA+END_STREAM in a later frame leak the first
                 // DATA chunk into recv_callback before the header callback has
                 // recorded content-type — ds_get_recv then throws
-                // DESERIALIZATION-ERROR with ct=null (see Qorus issue-1704.qtest).
+                // DESERIALIZATION-ERROR with ct=null.
                 while (std::unique_ptr<Http2StreamInfo> hdr_stream =
                         h2_session->takeStreamingHeadersReadyCopy()) {
                     ReferenceHolder<QoreHashNode> resp(new QoreHashNode(autoTypeInfo), xsink);

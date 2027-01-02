@@ -4,7 +4,7 @@ Copyright (C) 2026 Qore Technologies, s.r.o.
 
 ## Status
 
-Implemented (qorus#867, the Qore part; follows qorus#766 and qore#5943); see Decisions at the end.
+Implemented (follows qore#5943); see Decisions at the end.
 
 - the scope: `ThreadCapabilityScope` (`lib/QC_ThreadCapabilityScope.qpp`), the thread's stack of sets in
   `ThreadData::capability_scopes` (`lib/thread.cpp`: `thread_push_capability_scope()`,
@@ -18,7 +18,7 @@ Implemented (qorus#867, the Qore part; follows qorus#766 and qore#5943); see Dec
 uncontrolled APIs (a restricting manager) counts, and a Program counts if `qore_program_is_restricted()` reports it
 restricted (`qore_scope_creator_is_restricted()`, `thread_capability_call_refusal()`,
 `thread_capability_check_code()`).  The code of a Program that a trusted (governed) sandbox governs, one that allows
-uncontrolled APIs, which a host such as Qorus attaches to its trusted interfaces for their interrupts and limits,
+uncontrolled APIs, which a host attaches to its trusted interfaces for their interrupts and limits,
 sets, sees and provides capabilities as trusted code.
 
 ## Problem
@@ -27,7 +27,7 @@ Library modules that start threads or wrap callbacks for their callers take that
 (`code<int(code<nothing()>)>`) and `call_wrapper` (`code<auto(code<auto()>)>`) of `WebSocketClient`,
 `DiscordWebSocketClient`, `FilePoller`, `FtpPoller`, `ServerSentEventClient`, `ParallelToolDispatcher` and
 `ExtractionPipeline` (QoreStructuredExtraction). A host
-that runs code for an interface, such as Qorus for a service, wants the threads those modules start to be counted,
+that runs code for an interface wants the threads those modules start to be counted,
 shown and waited for as the interface's threads, and to run in the interface's context. Today every caller has to
 pass the host's implementations explicitly; a caller that does not gets untracked threads without context.
 
@@ -71,7 +71,7 @@ svc.start();
 
 `ThreadCapabilityScope::call(hash<auto> capabilities, code call, ...)` runs `call` with `capabilities` added to the
 thread's set and restores the outer set when the call returns or throws (a guard object pops the scope on every path).
-A host whose interfaces all have a `SandboxManager` (Qorus: also for unrestricted code, for interrupts and limits)
+A host whose interfaces all have a `SandboxManager` (even for unrestricted code, for interrupts and limits)
 cannot create a scope object for the interface that it calls for another one, as the caller's Program is on the stack;
 the call-bound scope is allowed there, because its set cannot outlive the host's frame: it is not in effect when control
 returns to the sandboxed caller, which can therefore neither reach nor keep nor change it.
@@ -314,9 +314,9 @@ change.
 ## Decisions
 
 - The boundary is the guard (option C, David 2026-11-14): visibility of the lookup is defence in depth only.
-- A scope object, as qorus#766 asks; a new thread starts with an empty set.
+- A scope object; a new thread starts with an empty set.
 - Attribution by the guard, and the independent form (`ThreadCapabilityScope::independent()` and the empty replacing
-  scope) for objects that belong to no interface (qorus#867, decision 1).
+  scope) for objects that belong to no interface.
 - Domain declarations widen only the parse-option domains of the module's own code, never the caller's sandbox
   (decision 4); the thread-starting library modules declare `THREAD_CONTROL`.
 - The creator of a scope decides whether a sandbox governs it, never the thread's inherited sandbox; the capability

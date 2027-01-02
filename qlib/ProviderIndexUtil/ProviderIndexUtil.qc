@@ -6201,7 +6201,7 @@ qore -l ProviderIndexUtil -e 'ProviderIndexUtil::dumpIndexYaml(NOTHING, NOTHING,
     #! Reads the index from the configured directory
     static private:internal *hash<auto> readIndex(string type, bool quiet = False) {
         # Skip silently when the index env var is not configured — this is
-        # the default in tests and non-Qorus deployments, not an error.
+        # the default in standalone deployments and tests, not an error.
         # Check the env directly to avoid tryGetIndexDir()'s WARN log.
         if (!ProviderIndexUtil::hasConfiguredIndexDirIntern()) {
             return;

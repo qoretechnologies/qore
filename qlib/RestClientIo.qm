@@ -10235,7 +10235,7 @@ hash<RestClient::RestResponseInfo> resp = client.restDoRequestWithResponseLimit(
 
             @par Example:
             @code{.py}
-rest.addSensitiveHeaders("Qorus-Token");
+rest.addSensitiveHeaders("X-Service-Id");
             @endcode
 
             @param names the header names; matched without regard to case

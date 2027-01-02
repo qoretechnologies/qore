@@ -36,7 +36,7 @@
     is armed and cancelled for a restricted caller, and a caller adding a timer with its own closure through
     AsyncSocketIoController: scheduling code is thread control (the timer methods' domain), so the probe's own
     caller, which has \c PO_NO_PROCESS_CONTROL only, adds it, while a sandboxed caller with \c PO_NO_THREAD_CONTROL,
-    and one with the options of a Qorus service, is refused; a caller restricted only by its parse options restricts
+    and one with the options of a service, is refused; a caller restricted only by its parse options restricts
     its own code only, so module code schedules its code for it.  Each case runs with the test module as source and AOT-compiled, with the AsyncSocketIo,
     WebSocketClient and DiscordWebSocketClient modules from source and (when the build has them) AOT-compiled, in
     every execution mode, against the output of the source module with the AST interpreter.

@@ -479,7 +479,7 @@ fingerprinted files is what keeps the check correct: a change to a runtime
 helper called by generated code normally changes its declaration in
 `QoreIRToLLVM.cpp`/`QoreAOT.cpp` as well. Because every fingerprinted change
 also rebuilds in-tree qmods, the identity changes exactly when in-tree artifacts
-are regenerated; artifacts built outside the tree (module-jni, Qorus, packaged
+are regenerated; artifacts built outside the tree (module-jni, applications, packaged
 modules) must be rebuilt after installing a libqore with a different identity.
 Tests compile a module for a different runtime with
 `QORE_AOT_TEST_RUNTIME_IDENTITY` (`examples/test/ir/AOTModuleContextPath.qtest`).
@@ -888,8 +888,8 @@ which it embeds, from the same list: each with the path that the module loader
 resolved against the script dir of the parse, not the file of the module that
 was loaded, which can be an AOT module in a module dir. The caller's search-path and
 sandbox context still governs provider resolution. Otherwise a private dependency
-can incorrectly collide with an unrelated host class (for example Qorus client
-classes already linked into `qctl`). `AOTDependencyNamespaces.qtest` verifies both
+can incorrectly collide with an unrelated host class (for example client
+classes already linked into the executable). `AOTDependencyNamespaces.qtest` verifies both
 representations, repeated loading, and rejection of genuine explicit-import and
 reexport conflicts. This correction does not require recompiling existing qmods.
 Failed reexports propagate their error before the consumer namespace is merged;
@@ -1479,7 +1479,7 @@ copy and no rename, so its inode and modification time are unchanged. CMake's
 own `install()` skips a file whose modification time matches the source, which
 the staged copy does not preserve, so without the comparison every install gave
 every installed module a new modification time. Anything that decides from file
-times whether a module changed, such as Qorus's provider index, then rebuilt
+times whether a module changed, such as a provider index, then rebuilt
 for nothing after every install. A symbolic link in the module's place is
 replaced like a file with other content. Either way the module is listed in
 `install_manifest.txt` the way `file(INSTALL)` lists files, without `DESTDIR`,

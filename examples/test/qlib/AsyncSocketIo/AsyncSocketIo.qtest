@@ -138,7 +138,7 @@ class InheritOwnerNonBlockingPollOp inherits Qore::AbstractPollOperation {
 # continuePoll() can block indefinitely (production: a connection-monitor ping
 # doing an OAuth2 token refresh / happy-eyeballs connect via waitForNotifier()
 # against an unreachable endpoint).  Counting it toward dispatcher "idle"
-# wedged HttpServer::stop()->flushCallbacks() forever (qorus-core shutdown
+# wedged HttpServer::stop()->flushCallbacks() forever (the server shutdown
 # deadlock).  This op's continuePoll() blocks until the test releases it.
 class FlushBlockingContinuePollOp inherits Qore::AbstractPollOperation {
     public {
@@ -1095,7 +1095,7 @@ public class AsyncSocketIoTest inherits QUnit::Test {
     }
 
     #! Fix: flushCallbacks() must return without waiting for an in-flight
-    #! (possibly forever-blocked) continuePoll() — the qorus-core
+    #! (possibly forever-blocked) continuePoll() — the server
     #! HttpServer::stop()->flushCallbacks() shutdown-deadlock scenario.
     blockedContinuePollExceptionCleanupTest() {
         assertThrows("TEST-CLEANUP", \flushCallbacksIgnoresBlockedContinuePollTest(), (True,));

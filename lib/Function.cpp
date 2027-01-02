@@ -2744,7 +2744,7 @@ QORE_INTERN_ALWAYS_INLINE void CodeEvaluationHelper::initImplTd(const QoreFuncti
     // constructor, in the CALLING context) and the variant + functional-domain (dom=...) check were
     // resolved against the CALLING Program's parse options.  Now switch to the called Program's options
     // for body execution.  This implements the cross-Program privilege model: a trusted caller (e.g. a
-    // Qorus UserApi method with privileged options) can invoke a privileged builtin (e.g.
+    // host API method with privileged options) can invoke a privileged builtin (e.g.
     // set_save_object_callback(), dom=PROCESS) on a sandboxed target Program, while the body itself still
     // runs under the called Program's options (so e.g. load_module() registers into the target with the
     // target's options).
@@ -12237,8 +12237,8 @@ bool UserVariantBase::attemptIRLowering(const char* name, bool raise_on_failure,
     // (eagerlyCompileAllFunctions()) and threshold-promotion path both gate on
     // the *program's* parse options, but a %modern program can legitimately
     // contain deprecated-format (non-%modern) functions parsed with PO_MODERN
-    // disabled — e.g. Qorus old-style ($-prefixed) workflow/step code loaded via
-    // qorus_load_library() with disableParseOptions(PO_MODERN).  The IR
+    // disabled — e.g. old-style ($-prefixed) workflow/step code loaded via
+    // a loader with disableParseOptions(PO_MODERN).  The IR
     // interpreter implements only %modern semantics; in particular it does not
     // support legacy pass-by-reference into an untyped parameter (e.g.
     // `sub f($d) { $d = ...; }` called as `f(\h.k)`), so IR-executing such a

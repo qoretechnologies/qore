@@ -174,7 +174,6 @@ module DiscordWebSocketClient {
       the token masked (<a href="https://github.com/qoretechnologies/qore/issues/7887">issue 7887</a>)
     - declares the \c THREAD_CONTROL domain in its module header, so that its threads start for a caller restricted with
       @ref Qore::PO_NO_THREAD_CONTROL "PO_NO_THREAD_CONTROL" and run under the caller's sandbox
-      (<a href="https://github.com/qoretechnologies/qorus/issues/867">qorus issue 867</a>)
     - a heartbeat is sent only on the connection whose HELLO started its heartbeat thread: a beat that was held across
       a reconnect is dropped, not sent on the new connection, whose gateway session it does not belong to
       (<a href="https://github.com/qoretechnologies/qore/issues/7106">issue 7106</a>)

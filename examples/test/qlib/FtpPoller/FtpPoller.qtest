@@ -238,7 +238,7 @@ class FtpPollerTest inherits QUnit::Test {
     }
 
     #! the polling thread holds the poller only for each poll: dropping the owner's reference destroys the poller,
-    #! whose destructor stops the thread and waits for it (qorus#867)
+    #! whose destructor stops the thread and waits for it
     private lastReferenceTest() {
         int port = getPort();
         FtpServer serv(port, m_options.verbose - 1, "127.0.0.1");
@@ -1605,7 +1605,7 @@ class FtpPollerTest inherits QUnit::Test {
     }
 
     #! without the option, a poller created in a host's capability scope starts its thread with the host's
-    #! start_thread (qorus#867)
+    #! start_thread
     private capabilityTest() {
         int port = getPort();
         FtpServer serv(port, m_options.verbose - 1, "127.0.0.1");
@@ -1641,7 +1641,7 @@ class FtpPollerTest inherits QUnit::Test {
         assertEq(1, started.size(), "outside a scope the host's start_thread is not used");
     }
 
-    #! a restricted Program that loads the module first: the module declares THREAD_CONTROL (qorus#867)
+    #! a restricted Program that loads the module first: the module declares THREAD_CONTROL
     /** The module's requirement is set when it is first loaded, so the restricted Program must load it first: the
         check runs in a child process whose main Program does not load the module
     */

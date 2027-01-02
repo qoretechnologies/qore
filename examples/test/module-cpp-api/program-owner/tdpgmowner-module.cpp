@@ -13,7 +13,7 @@
       must therefore be deleted before it
 
     The module's name begins with a lower-case letter, so it sorts after the names of the test modules, as the names
-    of most native binary modules sort after those of user modules (\c jni after \c QorusClientBase).
+    of most native binary modules sort after those of user modules (\c jni after \c ClientBase).
 
     Qore Programming Language
 

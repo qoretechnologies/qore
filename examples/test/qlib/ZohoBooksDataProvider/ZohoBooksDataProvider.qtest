@@ -229,7 +229,7 @@ public class ZohoBooksDataProviderTest inherits QUnit::Test {
         # Organization ID is always required for actions (passed per-action, not from connection)
         organizationId = m_options.org_id ?? LiveProvider::get("zohobooks", "ZOHOBOOKS_ORGANIZATION_ID");
 
-        # Try to use a connection from Qorus if specified
+        # Try to use a configured connection if specified
         *string conn_name = LiveProvider::get("zohobooks", "ZOHOBOOKS_CONNECTION", m_options.conn);
         if (conn_name) {
             if (m_options.verbose) {
@@ -273,7 +273,7 @@ public class ZohoBooksDataProviderTest inherits QUnit::Test {
         if (!client_id || !client_secret || !refresh_token || !organizationId) {
             if (m_options.verbose) {
                 printf("Missing Zoho Books credentials. Required:\n");
-                printf("  - ZOHOBOOKS_CONNECTION or -c option (Qorus connection name)\n");
+                printf("  - ZOHOBOOKS_CONNECTION or -c option (configured connection name)\n");
                 printf("Or (token-only mode):\n");
                 printf("  - ZOHOBOOKS_TOKEN or -t option (access token)\n");
                 printf("  - ZOHOBOOKS_ORGANIZATION_ID or -o option\n");

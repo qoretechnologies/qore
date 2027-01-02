@@ -477,7 +477,7 @@ class AOTIncrementalDepsTest inherits QUnit::Test {
           sibling .qo cross-resolution failed: AOT cannot deserialize value for class constant
             'ScopeAlias::AliasInfo': cannot resolve const_ref 'ScopeCat::Info'
 
-        That is the shape a Qorus incremental build stopped on after a clean shared-parse build.
+        That is the shape an incremental build stopped on after a clean shared-parse build.
         Every case below is a scoped reference resolved at parse commit: a class constant aliased
         by another class's constant, a namespace constant aliased by another namespace's, and
         both folded inside a function body instead of a constant initializer.
@@ -1210,7 +1210,7 @@ class AOTIncrementalDepsTest inherits QUnit::Test {
         return trim(run(sprintf("%s %s", env, app)));
     }
 
-    # The shape of a Qorus incremental build: one edit gave `OMQ::QonsoleReferenceScope::runAuxiliary()` a third
+    # The shape of an incremental build: one edit gave `OMQ::QonsoleReferenceScope::runAuxiliary()` a third
     # parameter and made `QorusQonsoleCore.qc` pass one, and the consumer was compiled standalone while the
     # provider's object still held the previous generation.  The manifest matches an unqualified receiver by its
     # last segment only, so a loaded class of that name is checked first -- it may be a different class the call

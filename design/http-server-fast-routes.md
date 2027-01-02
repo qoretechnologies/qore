@@ -19,7 +19,7 @@ Measured (Linux x86_64, Release build, one keep-alive connection, 3000 `GET /` r
 |fixed route answered on the I/O thread (spike)|10 - 16 us|32 - 38 us
 
 For reference, a Python socket loop serves a request in about 20 us.  The same process, split by thread, showed 93% of
-the CPU on the callback-dispatcher workers and 7% on the I/O threads (against the Qorus copy of the modules; the shape
+the CPU on the callback-dispatcher workers and 7% on the I/O threads (against the host application's copy of the modules; the shape
 is the same with the repo's).  Caveat: the baseline above ran the repo's modules interpreted from source, so an
 AOT-compiled baseline is lower than 3 ms; the I/O-thread figure does not depend on it.
 

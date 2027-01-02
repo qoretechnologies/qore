@@ -1516,7 +1516,7 @@ pipeline.append(new QoreFilterRecordsProcessor({
     @ref DataProvider::DpqlParser::isItemScopedArg() "DpqlParser::isItemScopedArg()" reports.  While they are
     evaluated, the template context holds the current item as \c item, its zero-based position in the source as
     \c index and the number of items in the source as \c size, so that a template callback that resolves
-    \c $local values from the template context (as Qorus does) gives <tt>$local:item</tt>, <tt>$local:index</tt>
+    \c $local values from the template context gives <tt>$local:item</tt>, <tt>$local:index</tt>
     and <tt>$local:size</tt>:
     - <tt>map concat($local:index, &quot;:&quot;, $local:item), \@tags</tt> - each tag with its position
     - <tt>select \@rows, $local:index < $local:size - 1</tt> - all rows but the last
@@ -5018,7 +5018,6 @@ auto v = limit.acceptsValue(NOTHING);  # NOTHING, not 20
     - the default bulk record adapter appends each field value as one column cell; a list-valued field had its
       elements concatenated into the column, and a field without a value was left out, so the columns of a block
       did not line up with its records
-      (<a href="https://github.com/qoretechnologies/qorus/issues/542">Qorus issue 542</a>)
     - optional @ref DataProvider::SoftListDataType "soft lists" preserve absent collections as NOTHING;
       collection defaults are validated item by item, while explicit NULL and missing-valued list items
       retain their element-type validation

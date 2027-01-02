@@ -900,7 +900,7 @@ public class FtpPoller {
         }
         # create hash of keys with only valid options in argument hash
         hash<auto> conf += Defaults + nconf{AllKeys};
-        # without the option, the capability of the code that the host runs, if any (qorus#867)
+        # without the option, the capability of the code that the host runs, if any
         if (!exists conf.start_thread) {
             conf.start_thread = get_thread_capability("start_thread");
         }
@@ -1054,7 +1054,7 @@ public class FtpPoller {
     constructor(hash<auto> nconf) [dom=NETWORK] {
         # create hash of keys with only valid options in argument hash
         hash<auto> conf += Defaults + nconf{AllKeys};
-        # without the option, the capability of the code that the host runs, if any (qorus#867)
+        # without the option, the capability of the code that the host runs, if any
         if (!exists conf.start_thread) {
             conf.start_thread = get_thread_capability("start_thread");
         }

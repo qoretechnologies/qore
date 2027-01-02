@@ -2533,7 +2533,7 @@ public class MailgunDataProviderTest inherits QUnit::Test {
             deleted_webhook_ids += info.ctx.id.toString();
         };
 
-        # Only register if not already registered (avoid conflicts with Qorus environment)
+        # Only register if not already registered (avoid conflicts with a host application)
         bool registered_mock = False;
         if (!DataProvider::DataProviderWebhook::hasWebhookSupport()) {
             DataProvider::DataProviderWebhook::registerWebhookApis(mockCreate, mockDelete);

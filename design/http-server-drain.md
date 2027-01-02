@@ -132,8 +132,8 @@ Tests whose expectations change:
 - `stop()` drains: it stops accepting, sends GOAWAY on HTTP/2 and HTTP/3, sends `Connection: close` on HTTP/1.1 and
   closes idle connections, waits event-driven for at most `drain_timeout` (default 5s), then tears down.
 - `stopNoWait()` starts the same drain in the background. `waitStop(t)` bounds the caller's wait: it returns -1 if
-  listeners are still running when the timeout expires, and the shutdown goes on. The Qorus shutdown (`stopNoWait()`
-  + `waitStop(t)`) keeps working unchanged, verified with a Qorus-style shutdown test.
+  listeners are still running when the timeout expires, and the shutdown goes on. The two-step shutdown (`stopNoWait()`
+  + `waitStop(t)`) keeps working unchanged, verified with a shutdown test using this sequence.
 - `stopImmediate()` is today's immediate stop (HTTP/2: GOAWAY; then abort). A separate method is used rather than a
   boolean argument, to match the existing stop()/stopNoWait()/waitStop() naming.
 - `drain_timeout` replaces `quic_drain_timeout`; the old name stays as a deprecated alias.

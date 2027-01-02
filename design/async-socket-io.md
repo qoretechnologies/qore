@@ -233,7 +233,7 @@ controller's own messages, it receives the messages of `qore_async_io_log()` (QU
 no global async I/O logger is set (`set_async_io_logger()`).
 
 Each `HttpServer` created with a logger sets it on the controller in `init()` (`setControllerLogger()`), so that an
-application that configures only its server's logger, as qorus-core does, gets these messages too.  A server created
+application that configures only its server's logger gets these messages too.  A server created
 without a logger leaves the controller's logger alone: its own logger has no appender, and the controller's messages,
 such as the exception of a callback, would be discarded instead of going to the controller's logger otherwise or to
 stderr (qore#7698).  The server records the logger it replaced, and `stop()` gives it back

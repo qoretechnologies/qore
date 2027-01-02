@@ -463,7 +463,7 @@ public class Main inherits QUnit::Test {
     }
 
     #! the event thread holds the client only by a weak reference: dropping the owner's last reference destroys the
-    #! client, whose destructor stops the thread (qorus#867)
+    #! client, whose destructor stops the thread
     lastReferenceTest() {
         TestSseHandler sse({"logger": new Logger("sse", LoggerLevel::getLevelError())});
         HttpServer server(<HttpServerOptionInfo>{
@@ -793,7 +793,7 @@ public class Main inherits QUnit::Test {
     # raising the stream's events.  The server sends an event as soon as the connection is registered, so the event
     # can reach the client while connect() is still running; the order is checked over repeated connections.
     #! without the option, a client created in a host's capability scope starts its event thread with the host's
-    #! start_thread (qorus#867); for the client and the legacy client
+    #! start_thread; for the client and the legacy client
     capabilityTest() {
         ImmediateSseHandler sse({"logger": new Logger("sse", LoggerLevel::getLevelError())});
         HttpServer server(<HttpServerOptionInfo>{

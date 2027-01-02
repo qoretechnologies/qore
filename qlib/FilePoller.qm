@@ -568,7 +568,7 @@ public class FilePoller {
         path = n_path;
         mask = n_mask;
 
-        # without the option, the capability of the code that the host runs, if any (qorus#867)
+        # without the option, the capability of the code that the host runs, if any
         *code cap = exists n_opts.start_thread ? NOTHING : get_thread_capability("start_thread");
 
         foreach hash<auto> h in (n_opts.pairIterator()) {

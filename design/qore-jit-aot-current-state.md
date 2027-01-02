@@ -993,7 +993,7 @@ symbol-equivalent to the single-object build.
 - The fixed partition count made split modules independent of the threads; it did not
   cover the objects of a batch compile (`qcc -c` with several sources), which still
   differed with the number of batch workers and between two parallel runs (7 of 262
-  objects of a Qorus batch): the IR of each `on_block_exit` handler was named from a
+  objects of an application batch): the IR of each `on_block_exit` handler was named from a
   process-wide counter, and the IR serialized into the object carries that name.  A
   handler is now named `handler_<n>@<function>`, numbered within the function it belongs
   to (`qore_ir_next_handler_name()` in `lib/QoreIRLowering.cpp`), and
