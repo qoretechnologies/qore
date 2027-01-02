@@ -23,6 +23,7 @@
 class NoopVariantWarningTest inherits QUnit::Test {
     constructor() : QUnit::Test("NoopVariantWarningTest", "1.0", \ARGV) {
         addTestCase("noop variant warning", \testWarning());
+        addTestCase("noop variant warning switch", \testWarningSwitch());
         set_return_value(main());
     }
 
@@ -38,7 +39,33 @@ class NoopVariantWarningTest inherits QUnit::Test {
         assertEq(2, (out =~ x/(CALL-WITH-TYPE-ERRORS)/g).size(), out);
         assertRegex("abs\\(\\) is a variant that returns a constant value .* and always returns the following "
             "value: 0 \\(type 'float'\\)", out);
+        assertRegex("to disable this warning, use '%disable-warning call-with-type-errors' in your code", out);
+        assertFalse(out =~ /%disable-warning invalid-operation/, out);
         # the calls return the constant values
         assertEq("0 0\n", backquote(cmd + " 2>/dev/null"));
+    }
+
+    testWarningSwitch() {
+        string expected_suffix = "; to disable this warning, use '%disable-warning call-with-type-errors' in your code";
+        foreach string call in (("my $f = abs();", "my $s = sort(1);")) {
+            # Default old-style parse with WARN_ALL emits CALL-WITH-TYPE-ERRORS naming call-with-type-errors
+            Program p1(PO_DEFAULT);
+            *hash<ExceptionInfo> w1 = p1.parse(call, "noop-switch", WARN_ALL);
+            assertEq("CALL-WITH-TYPE-ERRORS", w1.err, call);
+            assertTrue(w1.desc.endsWith(expected_suffix), sprintf("%s: %y", call, w1.desc));
+
+            # Disabling invalid-operation does NOT silence the warning
+            Program p2(PO_DEFAULT);
+            *hash<ExceptionInfo> w2 = p2.parse("%disable-warning invalid-operation\n" + call,
+                "noop-switch-wrong", WARN_ALL);
+            assertEq("CALL-WITH-TYPE-ERRORS", w2.err, call);
+            assertTrue(w2.desc.endsWith(expected_suffix), sprintf("%s: %y", call, w2.desc));
+
+            # Disabling the named switch call-with-type-errors silences the warning
+            Program p3(PO_DEFAULT);
+            *hash<ExceptionInfo> w3 = p3.parse("%disable-warning call-with-type-errors\n" + call,
+                "noop-switch-right", WARN_ALL);
+            assertNothing(w3, sprintf("%s: expected no warning, got %y", call, w3));
+        }
     }
 }
