@@ -1154,8 +1154,8 @@ Preferred alternatives:
 - Split optional features into separate modules rather than `%include`ing extra
   files conditionally.
 
-See [QoreRepl](../qlib/QoreRepl/) for a directory module with a manifest and
-separate class files.
+See [QoreRepl](../qlib/QoreRepl/) for a directory module with a `.qm` module definition
+and separate `.qc` class files.
 
 ## Tests
 

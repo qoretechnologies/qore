@@ -74,6 +74,9 @@ cmake --build build
 
 ## Make the change
 
+See the [implementation and testing guide](DEVELOPING.md) for worked module examples, coding conventions,
+test selection and documentation checks.
+
 1. Create a branch from `develop` in your fork.
 2. For a bug, write a test that fails first, then fix the bug.
 3. If you changed a module in `qlib/`, build it again, or the tests use the old version:
