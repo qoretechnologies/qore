@@ -29,8 +29,8 @@ public namespace DataProviderML {
     MSE, RMSE, MAE, R², and explained variance using the corresponding ML module
     functions.
 
-    On flush (or when the window is full), emits a single
-    RegressionMetricsEventInfo event summarizing the batch.
+    Each full window produces one RegressionMetricsEventInfo event. Flushing
+    processes a partial window with at least two records and discards a lone record.
 
 */
 public class QoreRegressionMetricsProcessor inherits AbstractDataProviderMLProcessor {
