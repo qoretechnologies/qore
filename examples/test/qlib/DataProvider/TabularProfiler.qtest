@@ -93,6 +93,9 @@ public class TabularProfilerTest inherits QUnit::Test {
         addTestCase("untyped grids from format readers", \gridFromHash());
         addTestCase("profile action base class", \profileProvider());
         addTestCase("profile action reading a location itself", \profileLocationGrid());
+        addTestCase("float formatting in header labels (#10487)", \floatHeaderLabels());
+        addTestCase("header rows with periods, dates, or rising series (#10482)", \periodHeaderRows());
+        addTestCase("header_row_uncertain when row above fills same columns (#10482)", \headerRowUncertain());
         set_return_value(main());
     }
 
@@ -1221,6 +1224,224 @@ public class TabularProfilerTest inherits QUnit::Test {
             "max_rows": 0});
         assertEq(1, prov.location_reads.size());
         assertThrows("LOCATION-ERROR", \prov.doRequest(), {"path": "file:///missing"});
+    }
+
+    #! qore#10487: float values in header labels format whole numbers without ".0" and preserve precision beyond 9 digits
+    floatHeaderLabels() {
+        # Whole-number floats, zero, -0.0, large exact float (>2^53), >9-sig-digit float, and literal "2026.0"
+        hash<TabularWorkbookGrid> grid = <TabularWorkbookGrid>{
+            "format": "xlsx",
+            "sheets": (<TabularSheetGrid>{
+                "name": "sheet",
+                "rows": (
+                    (2026.0, 0.0, -0.0, 9007199254740994.0, 1234567.891, "2026.0"),
+                    ("a", 1.0, 2.0, 3.0, 2.5, "b"),
+                ),
+            },),
+        };
+        hash<TabularSheetProfile> sheet = TabularProfiler::profile(grid,
+            <TabularProfileOptions>{"header_row": 1}).sheets[0];
+        assertEq(("2026", "0", "0", "9007199254740994", "1234567.891", "2026.0"), (map $1.header, sheet.columns));
+        # Column type inference is unchanged
+        assertEq(("string", "int", "int", "int", "number", "string"), (map $1.type, sheet.columns));
+
+        # Two-row group header with float year 2026.0 + "Plan" / "Actual"
+        hash<TabularWorkbookGrid> grouped = <TabularWorkbookGrid>{
+            "format": "xlsx",
+            "sheets": (<TabularSheetGrid>{
+                "name": "budget",
+                "rows": (
+                    (NOTHING, 2026.0, NOTHING),
+                    ("SKU", "Plan", "Actual"),
+                    ("A1", 100.0, 95.0),
+                    ("A2", 200.0, 210.0),
+                ),
+                "merged": (
+                    <TabularCellRange>{"first_row": 0, "last_row": 0, "first_col": 1, "last_col": 2},
+                ),
+            },),
+        };
+        hash<TabularSheetProfile> gsheet = TabularProfiler::profile(grouped).sheets[0];
+        assertEq(2, gsheet.header_row);
+        assertEq(<TabularRowRange>{"first": 1, "last": 2}, gsheet.header_rows);
+        assertEq(("SKU", "2026 Plan", "2026 Actual"), (map $1.header, gsheet.columns));
+    }
+
+    #! qore#10482: header rows with years, weeks, days, dates, or a rising series above text or numeric data
+    periodHeaderRows() {
+        # Days / rising series above text rows (e.g. shift schedule)
+        hash<TabularSheetProfile> days = profileOne((
+            ("Name", 1, 2, 3),
+            ("Anna", "F", "S", "N"),
+            ("Bob", "N", "F", "S"),
+        ));
+        assertEq(1, days.header_row);
+        assertEq((), days.title_rows);
+        assertEq(("Name", "1", "2", "3"), (map $1.header, days.columns));
+        assertEq(2, days.data_region.first_row);
+        assertNothing(finding(days, "header_row_uncertain"));
+
+        # Years (as floats, as in xlsx/ods) above numeric rows
+        hash<TabularSheetProfile> years = profileOne((
+            ("SKU", 2024.0, 2025.0),
+            ("A1", 10.0, 20.0),
+            ("A2", 30.0, 40.0),
+        ));
+        assertEq(1, years.header_row);
+        assertNothing(finding(years, "no_header_row"));
+        assertEq(("SKU", "2024", "2025"), (map $1.header, years.columns));
+        assertEq(("string", "int", "int"), (map $1.type, years.columns));
+
+        # Weeks (e.g. 48, 49, 50) above numeric rows
+        hash<TabularSheetProfile> weeks = profileOne((
+            ("Item", 48, 49, 50),
+            ("X", 5, 8, 12),
+            ("Y", 3, 4, 6),
+        ));
+        assertEq(1, weeks.header_row);
+        assertEq(("Item", "48", "49", "50"), (map $1.header, weeks.columns));
+
+        # Dates as headers above text and above numbers
+        hash<TabularSheetProfile> dates_text = profileOne((
+            ("Employee", 2026-01-01, 2026-01-02, 2026-01-03),
+            ("Anna", "IN", "IN", "OFF"),
+            ("Bob", "OFF", "IN", "IN"),
+        ));
+        assertEq(1, dates_text.header_row);
+        assertEq(2, dates_text.data_region.first_row);
+
+        hash<TabularSheetProfile> dates_num = profileOne((
+            ("Metric", 2026-01-01, 2026-01-02, 2026-01-03),
+            ("Visits", 100, 120, 115),
+            ("Orders", 12, 15, 14),
+        ));
+        assertEq(1, dates_num.header_row);
+        assertEq(2, dates_num.data_region.first_row);
+
+        # Years above data whose first row happens to have consecutive integers (10, 11)
+        hash<TabularSheetProfile> years_consec_data = profileOne((
+            ("SKU", 2024, 2025),
+            ("A", 10, 11),
+            ("B", 12, 18),
+        ));
+        assertEq(1, years_consec_data.header_row);
+        assertEq(2, years_consec_data.data_region.first_row);
+        assertEq(("SKU", "2024", "2025"), (map $1.header, years_consec_data.columns));
+
+        # Same with only one data row
+        hash<TabularSheetProfile> years_consec_one = profileOne((
+            ("SKU", 2024, 2025),
+            ("A", 10, 11),
+        ));
+        assertEq(1, years_consec_one.header_row);
+        assertEq(2, years_consec_one.data_region.first_row);
+
+        # Narrow key/value label row above a wider year header row stays a title row
+        hash<TabularSheetProfile> kv_above_years = profileOne((
+            ("Supplier", "ACME"),
+            ("SKU", 2024, 2025),
+            ("A", 12, 18),
+        ));
+        assertEq(2, kv_above_years.header_row);
+        assertEq((1,), kv_above_years.title_rows);
+        assertEq(("SKU", "2024", "2025"), (map $1.header, kv_above_years.columns));
+
+        # Real title row above a period header stays a title row
+        hash<TabularSheetProfile> titled = profileOne((
+            ("Annual Revenue",),
+            ("SKU", 2024, 2025, 2026),
+            ("A1", 100, 120, 150),
+            ("A2", 200, 210, 240),
+        ));
+        assertEq(2, titled.header_row);
+        assertEq((1,), titled.title_rows);
+        assertNothing(finding(titled, "header_row_uncertain"));
+
+        # Headerless sheet whose first row has numbers still reports no_header_row
+        hash<TabularSheetProfile> headerless = profileOne((
+            ("A1", 15, 42),
+            ("A2", 20, 38),
+            ("A3", 12, 55),
+        ));
+        assertNothing(headerless.header_row);
+        assertEq("no_header_row", finding(headerless, "no_header_row").code);
+
+        # Headerless sheet where every row has consecutive integers also reports no_header_row
+        hash<TabularSheetProfile> headerless_consec = profileOne((
+            ("A1", 1, 2),
+            ("A2", 3, 4),
+            ("A3", 5, 6),
+        ));
+        assertNothing(headerless_consec.header_row);
+        assertEq("no_header_row", finding(headerless_consec, "no_header_row").code);
+
+        # CSV string cells with period/date headers (e.g. from CsvUtil)
+        hash<TabularSheetProfile> csv_days = profileOne((
+            ("Name", "1", "2", "3"),
+            ("Anna", "F", "S", "N"),
+            ("Bob", "N", "F", "S"),
+        ));
+        assertEq(1, csv_days.header_row);
+        assertEq(("Name", "1", "2", "3"), (map $1.header, csv_days.columns));
+
+        hash<TabularSheetProfile> csv_years = profileOne((
+            ("SKU", "2024", "2025"),
+            ("A1", "10", "20"),
+            ("A2", "30", "40"),
+        ));
+        assertEq(1, csv_years.header_row);
+        assertEq(("SKU", "2024", "2025"), (map $1.header, csv_years.columns));
+
+        hash<TabularSheetProfile> csv_dates = profileOne((
+            ("Employee", "2026-01-01", "2026-01-02", "2026-01-03"),
+            ("Anna", "IN", "IN", "OFF"),
+        ));
+        assertEq(1, csv_dates.header_row);
+        assertEq(("Employee", "2026-01-01", "2026-01-02", "2026-01-03"), (map $1.header, csv_dates.columns));
+
+        # Explicit header_row continues to work identically
+        hash<TabularWorkbookGrid> explicit_grid = <TabularWorkbookGrid>{
+            "format": "csv",
+            "sheets": (<TabularSheetGrid>{
+                "name": "sheet",
+                "rows": (
+                    ("SKU", 2024, 2025),
+                    ("A1", 10, 20),
+                ),
+            },),
+        };
+        assertNothing(TabularProfiler::profile(explicit_grid,
+            <TabularProfileOptions>{"header_row": 0}).sheets[0].header_row);
+        assertEq(1, TabularProfiler::profile(explicit_grid,
+            <TabularProfileOptions>{"header_row": 1}).sheets[0].header_row);
+    }
+
+    #! qore#10482: a row above the chosen header that fills the same columns emits header_row_uncertain
+    headerRowUncertain() {
+        # Row of column numbers above column names
+        hash<TabularSheetProfile> col_nums = profileOne((
+            (1, 2, 3),
+            ("Name", "Qty", "Price"),
+            ("Widget", 5, 9.99),
+            ("Gadget", 3, 14.50),
+        ));
+        assertEq(2, col_nums.header_row);
+        *hash<TabularProfileFinding> unc = finding(col_nums, "header_row_uncertain");
+        assertEq("header_row_uncertain", unc.code);
+        assertEq(2, unc.row);
+        assertEq((1, 2), unc.detail);
+        # Profile still conforms to TabularWorkbookProfileDataType
+        TabularWorkbookProfileDataType.acceptsValue(TabularProfiler::profile(<TabularWorkbookGrid>{
+            "format": "csv",
+            "sheets": (<TabularSheetGrid>{
+                "name": "sheet",
+                "rows": (
+                    (1, 2, 3),
+                    ("Name", "Qty", "Price"),
+                    ("Widget", 5, 9.99),
+                ),
+            },),
+        }));
     }
 
     private hash<TabularSheetProfile> profileOne(list<list<auto>> rows) {

@@ -367,6 +367,8 @@ public hashdecl TabularWorkbookProfile {
     - \c duplicate_header: two columns have the same header
     - \c empty_header: a column has data but no header
     - \c formulas: the sheet has formulas; the detail lists the functions used
+    - \c header_row_uncertain: a row above the chosen header fills the same columns; the detail lists the candidate
+      1-based row numbers
     - \c hidden_sheet: the sheet is hidden
     - \c leading_zero_identifiers: a column holds digit strings with leading zeros
     - \c merged_cells_in_data: merged cells overlap the data region
@@ -559,10 +561,42 @@ public class TabularProfiler {
     }
 
     #! Returns the text of a cell as UTF-8 text
-    /** A binary cell is read by binaryText(); any other value is converted to UTF-8 (issue #6666)
+    /** A binary cell is read by binaryText(); whole-number floats format without \c ".0" and non-integer floats
+        preserve precision beyond 9 significant digits without trailing zeros; any other value is converted to UTF-8
+        (issues #6666, #10487)
     */
     private static string cellText(auto value) {
-        return value.typeCode() == NT_BINARY ? binaryText(value) : value.toString("UTF-8");
+        switch (value.typeCode()) {
+            case NT_BINARY:
+                return binaryText(value);
+            case NT_FLOAT: {
+                if (value.nanp() || value.infp()) {
+                    return value.toString("UTF-8");
+                }
+                if (value >= -9007199254740992.0 && value <= 9007199254740992.0 && value == value.toInt()) {
+                    return value.toInt().toString("UTF-8");
+                }
+                if (floor(value) == value && value > -1e20 && value < 1e20) {
+                    return convert_encoding(sprintf("%.0f", value), "UTF-8");
+                }
+                return convert_encoding(sprintf("%.15g", value), "UTF-8");
+            }
+            case NT_NUMBER: {
+                if (value.nanp() || value.infp()) {
+                    return value.toString("UTF-8");
+                }
+                if (value >= -9223372036854775807n && value <= 9223372036854775807n && value == value.toInt()) {
+                    return value.toInt().toString("UTF-8");
+                }
+                string rv = value.toString("UTF-8");
+                if (rv =~ /\./ && rv !~ /[eE]/) {
+                    rv =~ s/0+$//;
+                    rv =~ s/\.$//;
+                }
+                return rv;
+            }
+        }
+        return value.toString("UTF-8");
     }
 
     #! Returns the text of a binary cell as UTF-8 text
@@ -1049,7 +1083,7 @@ bool line_total = TabularProfiler::isTotalsFormula("D3", "SUM(B3:C3)"); # False
                 header = options.header_row - 1;
             }
         } else {
-            header = findHeaderRow(types, last_row, options.header_search_rows, sheet.merged);
+            header = findHeaderRow(rows, types, last_row, options.header_search_rows, sheet.merged);
         }
         # the 0-based row of group names over the row of the column names, if the header has two rows; a header row
         # that the caller gave is one row
@@ -1094,6 +1128,30 @@ bool line_total = TabularProfiler::isTotalsFormula("D3", "SUM(B3:C3)"); # False
                     "code": "title_rows",
                     "detail": rv.title_rows,
                 };
+            }
+            # if a row above the chosen header fills the same columns, flag the choice as uncertain (qore#10482)
+            if (!exists options.header_row && header <= last_row) {
+                *int hdr_first = firstNonEmptyIndex(types[header]);
+                int hdr_last = lastNonEmptyIndex(types[header]);
+                int hdr_width = headerWidth(types, header, sheet.merged);
+                list<int> uncertain = ();
+                for (int r = 0; r < first_header; ++r) {
+                    if (!nonEmptyCount(types[r])) {
+                        continue;
+                    }
+                    if (firstNonEmptyIndex(types[r]) == hdr_first && lastNonEmptyIndex(types[r]) == hdr_last
+                        && headerWidth(types, r, sheet.merged) >= hdr_width) {
+                        uncertain += r + 1;
+                    }
+                }
+                if (uncertain) {
+                    uncertain += header + 1;
+                    rv.findings += <TabularProfileFinding>{
+                        "code": "header_row_uncertain",
+                        "row": header + 1,
+                        "detail": uncertain,
+                    };
+                }
             }
             # below every row with content: no data and no column
             if (header > last_row) {
@@ -1246,12 +1304,13 @@ bool line_total = TabularProfiler::isTotalsFormula("D3", "SUM(B3:C3)"); # False
 
     #! Returns the 0-based header row, if one is found
     /** The header is the first row, among the leading rows, whose cells are all labels (text that is not a
-        number, date, or boolean), that is at least half as wide as the widest of the leading rows, and whose next
-        row with content is data rather than more labels; a key/value line such as \c "Supplier: ACME" above the
-        real header is therefore not taken as the header.  When every leading row is labels, as in a sheet of text
-        columns, the first label row as wide as the widest row is the header.
+        number, date, or boolean) or period/series headers (text together with distinct years, weeks, months, days,
+        dates, or a consecutive rising series), that is at least half as wide as the widest of the leading rows, and
+        whose next row with content is data rather than another header row; a key/value line such as
+        \c "Supplier: ACME" above the real header is therefore not taken as the header.  When every leading row is
+        labels, as in a sheet of text columns, the first label row as wide as the widest row is the header.
     */
-    private static *int findHeaderRow(list<list<string>> types, int last_row, int search_rows,
+    private static *int findHeaderRow(list<list<auto>> rows, list<list<string>> types, int last_row, int search_rows,
             list<hash<TabularCellRange>> merged) {
         int limit = search_rows < last_row ? search_rows : last_row;
         int widest = 0;
@@ -1265,15 +1324,30 @@ bool line_total = TabularProfiler::isTotalsFormula("D3", "SUM(B3:C3)"); # False
         *int fallback;
         for (int r = 0; r < limit; ++r) {
             int width = headerWidth(types, r, merged);
-            if (width < min_width || width * 2 < widest || !isLabelRow(types[r])) {
+            if (width < min_width || width * 2 < widest) {
                 continue;
             }
-            if (!exists fallback && width == widest) {
+            bool label = isLabelRow(types[r]);
+            int period = label ? 0 : periodHeaderKind(rows[r], types[r]);
+            if (!label && !period) {
+                continue;
+            }
+            if (label && !exists fallback && width == widest) {
                 fallback = r;
             }
             for (int n = r + 1; n <= last_row; ++n) {
                 if (nonEmptyCount(types[n])) {
-                    if (!isLabelRow(types[n])) {
+                    if (label) {
+                        if (!isLabelRow(types[n])
+                            && !(periodHeaderKind(rows[n], types[n]) == 2
+                                && headerWidth(types, n, merged) > width)) {
+                            return r;
+                        }
+                    } else if (period == 2) {
+                        if (periodHeaderKind(rows[n], types[n]) < 2) {
+                            return r;
+                        }
+                    } else if (!periodHeaderKind(rows[n], types[n])) {
                         return r;
                     }
                     break;
@@ -1281,6 +1355,78 @@ bool line_total = TabularProfiler::isTotalsFormula("D3", "SUM(B3:C3)"); # False
             }
         }
         return fallback;
+    }
+
+    #! Classifies a non-label row as a period/series header candidate (qore#10482)
+    /** @return 0 if not a period header, 1 for a consecutive rising integer series alongside text (days, months,
+        weeks), or 2 for a strong period header (distinct dates or strictly increasing years)
+    */
+    private static int periodHeaderKind(list<auto> row, list<string> row_types) {
+        bool has_text = False;
+        list<int> ints = ();
+        hash<string, bool> int_seen = {};
+        hash<string, bool> date_seen = {};
+        int date_count = 0;
+        for (int c = 0; c < row_types.size(); ++c) {
+            switch (row_types[c]) {
+                case "empty":
+                    break;
+                case "string":
+                    has_text = True;
+                    break;
+                case "int": {
+                    auto cell = row[c];
+                    int v = cell.typeCode() == NT_STRING ? trim(cell).toInt() : cell.toInt();
+                    string k = v.toString();
+                    if (int_seen{k}) {
+                        return 0;
+                    }
+                    int_seen{k} = True;
+                    ints += v;
+                    break;
+                }
+                case "date": {
+                    auto cell = row[c];
+                    string k = cell.typeCode() == NT_DATE
+                        ? format_date("YYYY-MM-DD HH:mm:SS.xx", cell)
+                        : trim(cellText(cell));
+                    if (date_seen{k}) {
+                        return 0;
+                    }
+                    date_seen{k} = True;
+                    ++date_count;
+                    break;
+                }
+                default:
+                    return 0;
+            }
+        }
+        if (date_count && !ints) {
+            return date_count >= 2 ? 2 : 0;
+        }
+        if (!ints || ints.size() < 2) {
+            return 0;
+        }
+        # check strictly increasing
+        bool all_years = True;
+        bool consecutive = ints[0] >= 1;
+        for (int i = 0; i < ints.size(); ++i) {
+            if (ints[i] < 1900 || ints[i] > 2100) {
+                all_years = False;
+            }
+            if (i > 0) {
+                if (ints[i] <= ints[i - 1]) {
+                    return 0;
+                }
+                if (ints[i] != ints[i - 1] + 1) {
+                    consecutive = False;
+                }
+            }
+        }
+        if (all_years) {
+            return 2;
+        }
+        return (consecutive && has_text) ? 1 : 0;
     }
 
     #! Returns the number of cells of a row with content: its non-empty cells and, if it has any, its cells that a
