@@ -1,0 +1,26 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+%modern
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+%requires UnbounceDataProvider
+
+%exec-class UnbounceOfflineHelpersTest
+
+class UnbounceOfflineHelpersTest inherits QUnit::Test {
+    constructor() : Test("UnbounceOfflineHelpersTest", "1.0", \ARGV) {
+        addTestCase("UnbounceDataProviderBase::formatDateTime", \testFormatDateTime());
+        set_return_value(main());
+    }
+
+    testFormatDateTime() {
+        assertEq("2026-07-04T12:34:56.789+00:00",
+            UnbounceDataProviderBase::formatDateTime(2026-07-04T12:34:56.789Z));
+        assertEq("2026-01-01T00:00:00.000+00:00",
+            UnbounceDataProviderBase::formatDateTime(2026-01-01T00:00:00Z));
+    }
+}

@@ -1,0 +1,32 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+%modern
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires EmpathicBuildingDataProvider
+%requires QUnit
+
+%exec-class SensorPresentationTest
+
+public class SensorPresentationTest inherits QUnit::Test {
+    constructor() : Test("SensorPresentationTest", "1.0") {
+        addTestCase("Keep milliseconds on either side of the epoch", \timestamps());
+        addTestCase("Use the identifier when unnamed and qualify a subtype only with its type", \descriptions());
+        set_return_value(main());
+    }
+
+    timestamps() {
+        assertEq(1970-01-01T00:00:00Z, EmpathicBuildingDataProviderBase::getTimestamp(0));
+        assertEq(1970-01-01T00:00:01.234Z, EmpathicBuildingDataProviderBase::getTimestamp(1234));
+        assertEq(1969-12-31T23:59:59.999Z, EmpathicBuildingDataProviderBase::getTimestamp(-1));
+    }
+
+    descriptions() {
+        assertEq("s1", EmpathicBuildingSensorDataProvider::getSensorDesc({"uuid": "s1", "subtype": "x"}));
+        assertEq('Room, type: "air" subtype: "co2", vendor: "Lab", vendor_id: "A1"',
+            EmpathicBuildingSensorDataProvider::getSensorDesc({"uuid": "s1", "name": "Room", "type": "air",
+                "subtype": "co2", "vendor": "Lab", "vendor_id": "A1"}));
+    }
+}

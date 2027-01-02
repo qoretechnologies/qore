@@ -1,0 +1,116 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+%modern
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires LinkedInOrganizationsDataProvider
+%requires QUnit
+
+%exec-class OrganizationPayloadsTest
+
+public class OrganizationPayloadsTest inherits QUnit::Test {
+    constructor() : Test("OrganizationPayloadsTest", "1.0") {
+        addTestCase("Format open and closed millisecond ranges and distinguish Rest.li values", \ranges());
+        addTestCase("Convert nested organization fields and audit stamps", \organization());
+        addTestCase("Map comments, reactions and follows without discarding zero counts", \social());
+        addTestCase("Select dimensions and preserve integer and fractional analytics", \dimensions());
+        set_return_value(main());
+    }
+
+    ranges() {
+        assertNothing(LinkedInAnalyticsDataProviderBase::timeRangeValue(NOTHING, NOTHING));
+        date start = 1970-01-01T00:00:00Z;
+        date finish = 1970-01-01T00:00:01.234Z;
+        assertEq("(start:0)", LinkedInAnalyticsDataProviderBase::timeRangeValue(start, NOTHING));
+        assertEq("(end:1234)", LinkedInAnalyticsDataProviderBase::timeRangeValue(NOTHING, finish));
+        assertEq("(start:0,end:1234)", LinkedInAnalyticsDataProviderBase::timeRangeValue(start, finish));
+        assertTrue(LinkedInOrganizationsUtil::isRestliValue("(start:0)"));
+        assertTrue(LinkedInOrganizationsUtil::isRestliValue("List(a,b)"));
+        assertFalse(LinkedInOrganizationsUtil::isRestliValue("List(a,b"));
+        assertFalse(LinkedInOrganizationsUtil::isRestliValue("prefix(x)"));
+    }
+
+    organization() {
+        hash<auto> stamp = {"actor": "company", "impersonator": "editor", "time": 1001, "other": 1};
+        hash<auto> expected = {"actor": "company", "impersonator": "editor", "time": 1970-01-01T00:00:01.001Z};
+        assertEq(expected, LinkedInOrganizationsUtil::normalizeAuditStamp(stamp));
+        assertEq({}, LinkedInOrganizationsUtil::normalizeAuditStamp("absent"));
+        hash<auto> org = LinkedInOrganizationsUtil::normalizeOrganization({
+            "id": 42, "localizedName": "Acme", "foundedOn": {"year": 1995}, "created": stamp,
+            "logoV2": {"original": {"downloadUrl": "original"}, "cropped": {"downloadUrl": "small"}},
+            "coverPhotoV2": {"original": {"downloadUrl": "full"}}, "autoCreated": False,
+            "callToAction": {"ctaType": "LEARN_MORE", "redirectUrl": "info"},
+        });
+        assertEq("42", org.id);
+        assertEq("urn:li:organization:42", org.urn);
+        assertEq("Acme", org.name);
+        assertEq(1995, org.founded_year);
+        assertEq("small", org.logo_url);
+        assertEq("full", org.cover_photo_url);
+        assertEq(expected, org.created);
+        assertFalse(org.auto_created);
+        assertEq("LEARN_MORE", org.call_to_action_type);
+        assertNothing(LinkedInOrganizationsUtil::normalizeOrganization({}).urn);
+    }
+
+    social() {
+        hash<auto> post = LinkedInOrganizationsEventExamples::getPostExample();
+        assertEq("PUBLISHED", post.lifecycle_state);
+        assertEq("PUBLIC", post.visibility);
+        assertTrue(post.commentary.val());
+        assertFalse(post.is_reshare_disabled_by_author);
+        hash<auto> comment = LinkedInOrganizationsUtil::normalizeComment(post.id, {
+            "id": 7, "commentary": {"text": "Hi"}, "parentComment": "p", "content": ("a",)});
+        assertEq("7", comment.id);
+        assertEq("Hi", comment.text);
+        assertEq("p", comment.parent_comment);
+        assertEq(("a",), comment.content);
+        assertEq({}, comment.created);
+        hash<auto> reaction = LinkedInOrganizationsUtil::normalizeReaction(post.id,
+            {"reactionType": "LIKE", "created": {"actor": "reader"}});
+        assertEq(post.id, reaction.urn);
+        assertEq("LIKE", reaction.reaction_type);
+        assertEq("reader", reaction.created.actor);
+        hash<auto> meta = LinkedInOrganizationsUtil::normalizeSocialMetadata(post.id, {
+            "reactionSummaries": {"LIKE": {"count": "2"}, "other": {"reactionType": "LOVE", "count": 3}},
+            "commentSummary": {"count": 4, "topLevelCount": 1}});
+        assertEq(post.id, meta.entity);
+        assertEq(5, meta.reaction_count);
+        assertEq(({"reaction_type": "LIKE", "count": 2}, {"reaction_type": "LOVE", "count": 3}), meta.reactions);
+        assertEq(4, meta.comment_count);
+        assertEq(1, meta.top_level_comment_count);
+        assertEq(0, LinkedInOrganizationsUtil::normalizeSocialMetadata(post.id, {}).reaction_count);
+        hash<auto> follow = LinkedInOrganizationsUtil::normalizeFollow(
+            {"followee": "page", "edgeType": "FOLLOW", "lastModifiedAt": 2000});
+        assertEq("page", follow.followee);
+        assertEq("FOLLOW", follow.edge_type);
+        assertEq(1970-01-01T00:00:02Z, follow.last_modified_at);
+        assertFalse(follow.hasKey("follower"));
+    }
+
+    dimensions() {
+        assertEq("x", LinkedInOrganizationsUtil::dimensionValue("x"));
+        assertEq("urn", LinkedInOrganizationsUtil::dimensionValue({"urn": "urn", "reaction": "LIKE"}));
+        assertEq("small", LinkedInOrganizationsUtil::dimensionValue({"urn": "", "staffRangeCount": "small"}));
+        assertEq("LIKE", LinkedInOrganizationsUtil::dimensionValue({"reaction": "LIKE"}));
+        assertNothing(LinkedInOrganizationsUtil::dimensionValue(7));
+        assertNothing(LinkedInOrganizationsUtil::dimensionValue({}));
+        hash<auto> stats = LinkedInOrganizationsUtil::normalizeAnalytics({
+            "dimension": {"type": "relation", "value": {"relationship": "direct"}},
+            "value": {"totalCount": {"long": 0, "bigDecimal": "3.5"}, "typeSpecificValue": {
+                "visitorEdgeAnalyticsValue": {"desktopCount": 0, "mobileCount": 2}}},
+            "timeIntervals": {"timeRange": {"start": 0, "end": 1000}}});
+        assertEq("direct", stats.dimension);
+        assertEq(0, stats.count);
+        assertEq(0, stats.desktop_count);
+        assertEq(2, stats.mobile_count);
+        assertEq(1970-01-01T00:00:01Z, stats.interval_end);
+        stats = LinkedInOrganizationsUtil::normalizeAnalytics({"value": {"totalCount": {"bigDecimal": "3.5"},
+            "typeSpecificValue": {"followerEdgeAnalyticsValue": {"organicValue": 2, "sponsoredValue": 1}}}});
+        assertEq("3.5", stats.count);
+        assertEq(2, stats.organic_count);
+        assertEq(1, stats.sponsored_count);
+    }
+}

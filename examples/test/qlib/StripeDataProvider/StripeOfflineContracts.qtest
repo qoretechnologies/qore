@@ -1,0 +1,74 @@
+#!/usr/bin/env qore
+%modern
+%requires QUnit
+%requires StripeDataProvider
+%exec-class StripeOfflineContracts
+
+class StripeOfflineContracts inherits QUnit::Test {
+    constructor() : Test("Stripe event contracts", "1.0") {
+        addTestCase("charge, checkout and customer events", \testCharges());
+        addTestCase("invoice and payment events", \testPayments());
+        addTestCase("subscription lifecycle events", \testSubscriptions());
+        addTestCase("unknown event IDs", \testUnknown());
+        set_return_value(main());
+    }
+
+    private checkEvent(string id, string event, string description, string kind, string prefix, hash<auto> sample) {
+        StripeEventsDataProvider events();
+        auto provider = events.getChildProvider(id);
+        assertTrue(exists provider, id);
+        assertEq(id, provider.getEventId(), id);
+        assertEq(event, provider.getStripeEventType(), id);
+        assertEq(description, provider.getEventDesc(), id);
+        auto example = provider.getExampleObject();
+        assertEq(kind, example.object, id);
+        assertTrue(example.id.startsWith(prefix), id);
+        foreach auto field in (sample.pairIterator()) {
+            assertEq(field.value, example{field.key}, id + "." + field.key);
+        }
+        example.id = "changed";
+        assertTrue(provider.getExampleObject().id.startsWith(prefix), id);
+    }
+
+    testCharges() {
+        checkEvent("charge-succeeded", "charge.succeeded", "React to a charge succeeding",
+            "charge", "ch_", {"status":"succeeded", "paid":True});
+        checkEvent("charge-refunded", "charge.refunded", "React to a charge being refunded",
+            "charge", "ch_", {"refunded":True, "amount_refunded":2000});
+        checkEvent("charge-dispute-created", "charge.dispute.created", "React to a customer disputing a charge",
+            "dispute", "dp_", {"reason":"fraudulent", "status":"warning_needs_response"});
+        checkEvent("checkout-session-completed", "checkout.session.completed",
+            "React to a customer completing Stripe Checkout", "checkout.session", "cs_",
+            {"status":"complete", "payment_status":"paid"});
+        checkEvent("customer-created", "customer.created", "React to a customer being created",
+            "customer", "cus_", {"livemode":False, "name":"Example Customer"});
+    }
+
+    testPayments() {
+        checkEvent("invoice-created", "invoice.created", "React to an invoice being created",
+            "invoice", "in_", {"status":"draft"});
+        checkEvent("invoice-payment-failed", "invoice.payment_failed", "React to an invoice payment failing",
+            "invoice", "in_", {"status":"open", "attempt_count":1});
+        checkEvent("payment-intent-succeeded", "payment_intent.succeeded", "React to a payment succeeding",
+            "payment_intent", "pi_", {"status":"succeeded", "amount_received":2000});
+        checkEvent("payment-intent-payment-failed", "payment_intent.payment_failed", "React to a payment failing",
+            "payment_intent", "pi_", {"status":"requires_payment_method"});
+        checkEvent("payment-link-created", "payment_link.created", "React to a payment link being created",
+            "payment_link", "plink_", {"active":True, "livemode":False});
+    }
+
+    testSubscriptions() {
+        checkEvent("customer-subscription-created", "customer.subscription.created",
+            "React to a subscription being created", "subscription", "sub_", {"status":"active"});
+        checkEvent("customer-subscription-updated", "customer.subscription.updated",
+            "React to a subscription changing", "subscription", "sub_", {"status":"past_due"});
+        checkEvent("customer-subscription-deleted", "customer.subscription.deleted",
+            "React to a subscription ending", "subscription", "sub_", {"status":"canceled", "ended_at":1709294400});
+    }
+
+    testUnknown() {
+        StripeEventsDataProvider events();
+        assertEq(NOTHING, events.getChildProvider("customer-subscription-canceled"));
+        assertEq(NOTHING, events.getChildProvider("charge.succeeded"));
+    }
+}

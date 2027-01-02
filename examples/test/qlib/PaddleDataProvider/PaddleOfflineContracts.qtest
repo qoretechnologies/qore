@@ -1,0 +1,137 @@
+#!/usr/bin/env qore
+%modern
+%requires QUnit
+%requires PaddleDataProvider
+%exec-class PaddleOfflineContracts
+
+class PaddleOfflineContracts inherits QUnit::Test {
+    constructor() : Test("Paddle events and pagination", "1.0") {
+        addTestCase("extract and decode the cursor once", \testCursor());
+        addTestCase("ignore lookalikes outside query parameters", \testMissing());
+        addTestCase("exclude the fragment before decoding", \testFragment());
+        addTestCase("customer and catalog changes", \testCatalog());
+        addTestCase("subscription lifecycle", \testSubscriptions());
+        addTestCase("transaction outcomes", \testTransactions());
+        addTestCase("report availability", \testReports());
+        addTestCase("unknown event IDs", \testUnknown());
+        set_return_value(main());
+    }
+
+    testCursor() {
+        assertEq("abc", PaddleRecordTables::cursorFromLink("?after=abc"));
+        assertEq("a+b&c=d%2F", PaddleRecordTables::cursorFromLink(
+            "http://example.invalid/products?status=active&after=a%2Bb%26c%3Dd%252F&sort=title"));
+        assertEq("first", PaddleRecordTables::cursorFromLink("?after=first&after=second"));
+    }
+
+    testMissing() {
+        foreach auto link in (NOTHING, "", "/products", "?after=", "?after=&sort=name", "?before=abc",
+                "/products&after=path", "?next=/other?after=nested", "/products#?after=fragment") {
+            assertEq(NOTHING, PaddleRecordTables::cursorFromLink(link), sprintf("link %y", link));
+        }
+    }
+
+    testFragment() {
+        assertEq("a#b", PaddleRecordTables::cursorFromLink("/products?after=a%23b#section"));
+        assertEq(NOTHING, PaddleRecordTables::cursorFromLink("?after=#empty"));
+    }
+
+    private hash<auto> checkEvent(string id, string event, string desc, string prefix, string status) {
+        PaddleEventsDataProvider events();
+        auto provider = events.getChildProvider(id);
+        assertTrue(exists provider, id);
+        assertEq(id, provider.getEventId(), id);
+        assertEq(event, provider.getPaddleEventType(), id);
+        assertEq(desc, provider.getEventDesc(), id);
+        auto example = provider.getExampleObject();
+        assertTrue(example.id.startsWith(prefix), id);
+        assertEq(status, example.status, id);
+        example.status = "changed";
+        auto fresh = provider.getExampleObject();
+        assertEq(status, fresh.status, id);
+        return fresh;
+    }
+
+    testCatalog() {
+        auto customer = checkEvent("customer-created", "customer.created",
+            "React to a customer being created", "ctm_", "active");
+        auto updated = checkEvent("customer-updated", "customer.updated",
+            "React to a customer's details changing", "ctm_", "active");
+        assertEq(customer.id, updated.id);
+        assertEq(False, customer.marketing_consent);
+        assertEq(True, updated.marketing_consent);
+        assertTrue(customer.email != updated.email);
+
+        auto product = checkEvent("product-created", "product.created",
+            "React to a catalog product being created", "pro_", "active");
+        auto archived = checkEvent("product-updated", "product.updated",
+            "React to a catalog product changing", "pro_", "archived");
+        assertEq(product.id, archived.id);
+        assertEq("saas", product.tax_category);
+        auto price = checkEvent("price-created", "price.created",
+            "React to a catalog price being created", "pri_", "active");
+        auto revised = checkEvent("price-updated", "price.updated",
+            "React to a catalog price changing", "pri_", "archived");
+        assertEq(product.id, price.product_id);
+        assertEq(product.id, revised.product_id);
+        assertEq("month", price.billing_cycle.interval);
+        assertEq("9900", price.unit_price.amount);
+        assertEq("10900", revised.unit_price.amount);
+    }
+
+    testSubscriptions() {
+        auto trial = checkEvent("subscription-created", "subscription.created",
+            "React to a subscription being created", "sub_", "trialing");
+        auto active = checkEvent("subscription-activated", "subscription.activated",
+            "React to a subscription becoming active", "sub_", "active");
+        assertEq(trial.id, active.id);
+        assertTrue(trial.next_billed_at != active.next_billed_at);
+        auto scheduled = checkEvent("subscription-updated", "subscription.updated",
+            "React to a subscription changing", "sub_", "active");
+        assertEq("cancel", scheduled.scheduled_change.action);
+        assertEq(NOTHING, scheduled.canceled_at);
+        auto ended = checkEvent("subscription-canceled", "subscription.canceled",
+            "React to a subscription ending", "sub_", "canceled");
+        assertEq(scheduled.scheduled_change.effective_at, ended.canceled_at);
+        auto overdue = checkEvent("subscription-past-due", "subscription.past_due",
+            "React to a subscription's payment failing", "sub_", "past_due");
+        assertEq(NOTHING, overdue.canceled_at);
+        assertEq("automatic", overdue.collection_mode);
+    }
+
+    testTransactions() {
+        auto draft = checkEvent("transaction-created", "transaction.created",
+            "React to a transaction being created", "txn_", "draft");
+        assertEq("subscription_recurring", draft.origin);
+        assertEq(NOTHING, draft.billed_at);
+        auto paid = checkEvent("transaction-completed", "transaction.completed",
+            "React to a transaction being paid in full", "txn_", "completed");
+        assertEq("11880", paid.details.totals.total);
+        assertEq(paid.currency_code, paid.details.totals.currency_code);
+        auto failed = checkEvent("transaction-payment-failed", "transaction.payment_failed",
+            "React to a payment attempt failing", "txn_", "past_due");
+        assertEq("error", failed.payments[0].status);
+        assertEq("declined", failed.payments[0].error_code);
+        assertTrue(draft.subscription_id.startsWith("sub_"));
+        assertEq("subscription_recurring", failed.origin);
+    }
+
+    testReports() {
+        auto pending = checkEvent("report-created", "report.created",
+            "React to a report being requested", "rep_", "pending");
+        auto ready = checkEvent("report-updated", "report.updated",
+            "React to a report becoming ready", "rep_", "ready");
+        assertEq(pending.id, ready.id);
+        assertEq(0, pending.rows);
+        assertEq(NOTHING, pending.expires_at);
+        assertTrue(ready.rows > 0);
+        assertTrue(exists ready.expires_at);
+    }
+
+    testUnknown() {
+        PaddleEventsDataProvider events();
+        foreach string id in ("customer.created", "subscription-past_due", "transaction-paid", "report-deleted") {
+            assertEq(NOTHING, events.getChildProvider(id), id);
+        }
+    }
+}

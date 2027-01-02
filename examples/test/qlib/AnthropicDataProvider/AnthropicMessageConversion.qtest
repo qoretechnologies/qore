@@ -1,0 +1,121 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+%modern
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires RestClientIo
+%requires AnthropicDataProvider
+%requires QUnit
+
+%exec-class AnthropicMessageConversionTest
+
+public class AnthropicMessageConversionTest inherits QUnit::Test {
+    constructor() : Test("AnthropicMessageConversionTest", "1.0") {
+        addTestCase("Conversation stores belong to individual providers", \stores());
+        addTestCase("Keep completed tools and omit an interrupted call", \conversation());
+        addTestCase("Expand only shorthand property types", \schema());
+        addTestCase("Translate thinking modes and preserve native settings", \thinking());
+        addTestCase("Convert file types and reject unsupported images", \files());
+        addTestCase("Preserve history and order multi-part messages", \messages());
+        addTestCase("Collect only text and tool blocks in original order", \output());
+        set_return_value(main());
+    }
+
+    stores() {
+        RestClientIo::RestClientIo rest({"url": "http://example.invalid"});
+        AnthropicMessageCreateDataProvider provider(rest);
+        AnthropicMessageCreateDataProvider other(rest);
+        assertNothing(provider.getConversationContextStore());
+        hash<auto> saved = {};
+        AnthropicConversationContextStoreCallbacks store(
+            *hash<auto> sub (string id) { return saved{id}; },
+            sub (string id, hash<auto> ctxt) { saved{id} = ctxt; });
+        provider.setConversationContextStore(store);
+        assertTrue(store === provider.getConversationContextStore());
+        provider.getConversationContextStore().saveContext("first", {"turn": 1});
+        assertEq({"turn": 1}, store.loadContext("first"));
+        assertNothing(other.getConversationContextStore());
+        provider.setConversationContextStore(NOTHING);
+        assertNothing(provider.getConversationContextStore());
+    }
+
+    conversation() {
+        list<auto> history = ({"role": "user", "content": "question"},);
+        hash<auto> req = {"messages": history, "system": "instructions"};
+        hash<auto> text = {"type": "text", "text": "reply"};
+        hash<auto> call = {"type": "tool_use", "name": "lookup", "input": {}};
+        assertEq(req, AnthropicMessageCreateDataProvider::getConversationContext(req, (), NOTHING));
+        hash<auto> result = AnthropicMessageCreateDataProvider::getConversationContext(
+            req, (text, call), "tool_use");
+        assertEq("instructions", result.system);
+        assertEq(2, result.messages.size());
+        assertEq(history[0], result.messages[0]);
+        assertEq({"role": "assistant", "content": (text, call)}, result.messages[1]);
+        result = AnthropicMessageCreateDataProvider::getConversationContext(
+            req, (text, call), "model_context_window_exceeded");
+        assertEq((text,), result.messages[1].content);
+        assertEq(req, AnthropicMessageCreateDataProvider::getConversationContext(
+            req, (call,), "model_context_window_exceeded"));
+        assertEq(1, req.messages.size());
+    }
+
+    schema() {
+        hash<auto> amount = {"type": "number", "description": "Order amount"};
+        hash<auto> schema = {"type": "object", "properties": {"name": "string", "amount": amount},
+            "required": ("name",)};
+        hash<auto> result = AnthropicMessageCreateDataProvider::convertSchema(schema);
+        assertEq({"name": {"type": "string"}, "amount": amount}, result.properties);
+        assertEq(("name",), result.required);
+        assertEq("string", schema.properties.name);
+        assertEq(result, AnthropicMessageCreateDataProvider::convertSchema(result));
+        assertEq({}, AnthropicMessageCreateDataProvider::convertSchema({}));
+    }
+
+    thinking() {
+        assertEq({"thinking": {"type": "adaptive"}, "model": "demo"},
+            AnthropicMessageCreateDataProvider::convertThinking({"thinking_mode": "adaptive", "model": "demo"}));
+        assertEq({"thinking": {"type": "enabled"}},
+            AnthropicMessageCreateDataProvider::convertThinking({"thinking_mode": "enabled"}));
+        hash<auto> native = {"thinking": {"type": "disabled"}};
+        assertEq(native, AnthropicMessageCreateDataProvider::convertThinking(native));
+        assertEq({}, AnthropicMessageCreateDataProvider::convertThinking({}));
+    }
+
+    files() {
+        foreach string mime in (("image/png", "image/jpeg", "image/webp", "image/gif", "application/pdf")) {
+            assertEq({"type": mime == "application/pdf" ? "document" : "image",
+                "source": {"type": "base64", "media_type": mime, "data": "YWJj"}},
+                AnthropicMessageCreateDataProvider::convertFileToContentBlock({"mime_type": mime, "content": "YWJj"}));
+        }
+        assertEq({"type": "document", "source": {"type": "base64", "media_type": "application/octet-stream",
+            "data": "YWJj"}}, AnthropicMessageCreateDataProvider::convertFileToContentBlock({"content": "YWJj"}));
+        assertThrows("ANTHROPIC-FILE-ERROR", "Unsupported image type", sub () {
+            AnthropicMessageCreateDataProvider::convertFileToContentBlock({"mime_type": "image/tiff", "content": ""});
+        });
+    }
+
+    messages() {
+        hash<auto> file = {"mime_type": "image/png", "content": "YWJj"};
+        hash<auto> block = {"type": "image", "source": {"type": "base64", "media_type": "image/png", "data": "YWJj"}};
+        hash<auto> plain = {"role": "user", "content": "start"};
+        hash<auto> prior = {"role": "assistant", "content": ({"type": "text", "text": "ok"},)};
+        list<auto> result = AnthropicMessageCreateDataProvider::convertMessages((plain, prior,
+            {"role": "user", "content": "read", "file": file}, {"role": "user", "content": "", "file": file}));
+        assertEq((plain, prior, {"role": "user", "content": ({"type": "text", "text": "read"}, block)},
+            {"role": "user", "content": (block,)}), result);
+        assertEq((), AnthropicMessageCreateDataProvider::convertMessages(()));
+    }
+
+    output() {
+        hash<auto> first = {"type": "tool_use", "id": "a", "input": {"value": 0}};
+        hash<auto> last = {"type": "tool_use", "id": "b"};
+        list<auto> blocks = (first, {"type": "text", "text": "one"}, {"type": "thinking", "text": "hidden"},
+            {"type": "text", "text": ""}, last, {"type": "text", "text": " two"});
+        assertEq("one two", AnthropicMessageCreateDataProvider::getOutputText(blocks));
+        assertEq((first, last), AnthropicMessageCreateDataProvider::getToolCalls(blocks));
+        assertNothing(AnthropicMessageCreateDataProvider::getOutputText((first,)));
+        assertNothing(AnthropicMessageCreateDataProvider::getToolCalls(()));
+    }
+}
