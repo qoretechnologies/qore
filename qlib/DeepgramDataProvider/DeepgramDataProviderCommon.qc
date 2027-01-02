@@ -112,12 +112,12 @@ public class DeepgramDataProviderCommon inherits DataProvider::AbstractDataProvi
             }
             if (p.value.typeCode() == NT_LIST) {
                 foreach auto v in (p.value) {
-                    push parts, sprintf("%s=%s", p.key, encode_url(string(v)));
+                    push parts, sprintf("%s=%s", p.key, encode_url(string(v), True));
                 }
             } else if (p.value.typeCode() == NT_BOOLEAN) {
                 push parts, sprintf("%s=%s", p.key, p.value ? "true" : "false");
             } else {
-                push parts, sprintf("%s=%s", p.key, encode_url(string(p.value)));
+                push parts, sprintf("%s=%s", p.key, encode_url(string(p.value), True));
             }
         }
         return parts ? "?" + (foldl $1 + "&" + $2, parts) : "";

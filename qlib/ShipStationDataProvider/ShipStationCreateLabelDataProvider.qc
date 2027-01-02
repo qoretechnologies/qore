@@ -196,7 +196,8 @@ public class ShipStationCreateLabelDataProvider inherits ShipStationDataProvider
     #! Returns a label request as ShipStation takes it: the ship date as @c YYYY-MM-DD
     static hash<auto> serializeLabelRequest(hash<auto> req) {
         if (req.shipDate.typeCode() == NT_DATE) {
-            req.shipDate = req.shipDate.format("YYYY-MM-DD");
+            # A date-only request hash can have an inferred date value type; merge to widen.
+            return req + {"shipDate": req.shipDate.format("YYYY-MM-DD")};
         }
         return req;
     }

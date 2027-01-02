@@ -241,8 +241,8 @@ public class BigCommerceDataProviderBase inherits DataProvider::AbstractDataProv
     */
     hash<auto> doCreateSingleV3(string path, hash<auto> body) {
         hash<auto> response = doPostV3(path, (body,));
-        if (response.data.typeCode() == NT_LIST && response.data.size() > 0) {
-            return response.data[0];
+        if (response.data.typeCode() == NT_LIST) {
+            return response.data.size() > 0 ? response.data[0] : {};
         }
         return response.data ?? {};
     }
@@ -254,8 +254,8 @@ public class BigCommerceDataProviderBase inherits DataProvider::AbstractDataProv
     */
     hash<auto> doUpdateSingleV3(string path, hash<auto> body) {
         hash<auto> response = doPutV3(path, (body,));
-        if (response.data.typeCode() == NT_LIST && response.data.size() > 0) {
-            return response.data[0];
+        if (response.data.typeCode() == NT_LIST) {
+            return response.data.size() > 0 ? response.data[0] : {};
         }
         return response.data ?? {};
     }

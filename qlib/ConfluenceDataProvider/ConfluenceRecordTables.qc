@@ -348,7 +348,9 @@ public class ConfluenceRecordTables {
         if (!value.val()) {
             return;
         }
-        *list<string> m = (value.toString() =~ x/[?&]cursor=([^&]+)/);
+        # Only the first question mark starts the query. Split before decoding so escaped
+        # ampersands and number signs remain part of the cursor.
+        *list<string> m = (value.toString() =~ x/^[^?#]*\?(?:[^&#]*&)*?cursor=([^&#]+)/);
         if (!m) {
             return;
         }

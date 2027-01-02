@@ -208,15 +208,14 @@ public class ShipStationDateType inherits AbstractDataProviderType {
     private:internal static hash<auto> convertOperator(hash<auto> op) {
         switch (op.arg.typeCode()) {
             case NT_STRING:
-                op.arg = ShipStationDateType::parse(op.arg);
-                break;
+                # An all-string operator hash can have an inferred string value type; merge to widen.
+                return op + {"arg": ShipStationDateType::parse(op.arg)};
             case NT_LIST:
-                op.arg = map $1.typeCode() == NT_STRING ? ShipStationDateType::parse($1) : $1, op.arg;
-                break;
+                return op + {"arg": (map $1.typeCode() == NT_STRING ? ShipStationDateType::parse($1) : $1, op.arg)};
             case NT_HASH:
                 # a nested operator, such as the argument of dp_op_not()
                 if (op.arg.op) {
-                    op.arg = ShipStationDateType::convertOperator(op.arg);
+                    return op + {"arg": ShipStationDateType::convertOperator(op.arg)};
                 }
                 break;
         }
