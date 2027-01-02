@@ -7943,11 +7943,10 @@ int LValueHelper::navigatePath(const LVPathStep* steps, uint32_t num_steps, bool
                         return -1;
                     }
                     if (!QoreTypeInfo::parseAcceptsReturns(typeInfo, NT_LIST)) {
-                        if (QoreTypeInfo::isRefused(typeInfo)) {
-                            return var_type_err(typeInfo, "list", vl.xsink);
-                        }
-                        vl.xsink->raiseException("LVALUE-ERROR",
-                            "cannot convert to list for index access");
+                        // the lvalue is released, so that the entries created on the way are rolled back, as
+                        // doListLValue() does
+                        var_type_err(typeInfo, "list", vl.xsink);
+                        clearPtr();
                         return -1;
                     }
                     l = vivifyList(static_cast<size_t>(idx));
