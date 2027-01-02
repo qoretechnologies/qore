@@ -356,7 +356,7 @@ public class JotformDataProviderBase inherits DataProvider::AbstractDataProvider
             # Boolean types
             case "control_checkbox":
                 # Checkboxes can have multiple selections, return as list of strings
-                return AbstractDataProviderTypeMap."*softlist<string>";
+                return new SoftListDataType(AbstractDataProviderTypeMap."string", True);
             case "control_yesno":
                 return AbstractDataProviderTypeMap."*bool";
 
