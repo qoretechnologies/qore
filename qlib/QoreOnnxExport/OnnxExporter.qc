@@ -264,17 +264,22 @@ public class OnnxExporter {
         int n_features = info.n_features;
         string name = model_name ?? "min_max_scaler";
 
-        # Compute data_range = data_max - data_min (avoid division by zero)
+        # Compute per-feature data_range and feature_width. For constant features
+        # (data_max == data_min), set data_range = 1.0 and feature_width = 0.0 so
+        # (x - data_min) / 1.0 * 0.0 + feature_min == feature_min, matching ML::MinMaxScaler.
+        float width = feature_max - feature_min;
         list<auto> data_range();
+        list<auto> feature_width();
         for (int i = 0; i < n_features; ++i) {
             float range = float(data_max[i]) - float(data_min[i]);
             if (range == 0.0) {
-                range = 1.0;
+                push data_range, 1.0;
+                push feature_width, 0.0;
+            } else {
+                push data_range, range;
+                push feature_width, width;
             }
-            push data_range, range;
         }
-
-        float feature_width = feature_max - feature_min;
 
         list<hash<auto>> nodes();
         list<hash<auto>> initializers();
@@ -291,7 +296,7 @@ public class OnnxExporter {
 
         # Mul(div_out, feature_width)
         initializers += OnnxGraphBuilder::makeTensorFloat("feature_width",
-            (1,), (feature_width,));
+            (n_features,), feature_width);
         nodes += OnnxGraphBuilder::makeNode("Mul", ("div_out", "feature_width"), ("mul_out",));
 
         # Add(mul_out, feature_min)

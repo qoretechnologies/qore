@@ -149,6 +149,27 @@ class OnnxExportTest inherits QUnit::Test {
 
         # Should have Sub + Div + Mul + Add nodes
         assertEq(4, model.graph.node.size(), "MinMaxScaler should have 4 nodes");
+
+        # Constant feature (range == 0) must map any input to feature_min matching ML::MinMaxScaler
+        ML::MinMaxScaler const_scaler({"feature_min": -1.0, "feature_max": 3.0});
+        const_scaler.fitMatrix(((0.0, 5.0), (10.0, 5.0)));
+        binary const_data = QoreOnnxExport::OnnxExporter::export(const_scaler, "test_minmax_const");
+        hash<auto> const_model = verifyOnnxBinary(const_data, "MinMaxScaler-Const");
+        assertEq(4, const_model.graph.node.size(), "MinMaxScaler constant feature keeps 4 nodes");
+
+        if (ML::ml_get_capabilities().has_onnx) {
+            list<list<float>> probe = ((0.0, 5.0), (5.0, 7.0), (10.0, -3.0));
+            list<list<float>> expected = const_scaler.transformMatrix(probe);
+            ML::OnnxModel om(const_data, <ML::OnnxSessionConfig>{"providers": ()});
+            list<auto> actual = om.run({"X": probe}).Y;
+            for (int r = 0; r < expected.size(); ++r) {
+                for (int c = 0; c < expected[r].size(); ++c) {
+                    assertTrue(abs(float(actual[r][c]) - expected[r][c]) < 1e-4,
+                        sprintf("MinMaxScaler const row=%d col=%d: onnx=%g ml=%g",
+                            r, c, float(actual[r][c]), expected[r][c]));
+                }
+            }
+        }
     }
 
     exportPCATest() {
