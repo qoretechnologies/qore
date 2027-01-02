@@ -512,8 +512,8 @@
           "message": "Завантажити файл джерела даних"
         },
         "app.VGFibGVhdQ.action.ZG93bmxvYWQtZGF0YXNvdXJjZQ.desc": {
-          "source": "Download the datasource file content from Tableau",
-          "message": "Завантажити вміст файлу джерела даних із Tableau"
+          "source": "Download up to 64 MiB of binary datasource content with available file metadata",
+          "message": "Завантажити до 64 MiB двійкових даних із джерела даних разом із доступними метаданими файлу"
         },
         "app.VGFibGVhdQ.action.ZG93bmxvYWQtZGF0YXNvdXJjZQ.option.ZGF0YXNvdXJjZV9pZA.display_name": {
           "source": "Datasource ID",

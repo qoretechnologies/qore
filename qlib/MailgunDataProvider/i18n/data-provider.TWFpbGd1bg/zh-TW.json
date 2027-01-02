@@ -795,6 +795,14 @@
           "source": "List all configured inbound email routes for processing incoming emails.",
           "message": "列出所有設定用於處理傳入電子郵件的輸入電子郵件路由。"
         },
+        "app.TWFpbGd1bg.action.bGlzdC1yb3V0ZXM.option.c2tpcA.display_name": {
+          "source": "Skip",
+          "message": "略過筆數"
+        },
+        "app.TWFpbGd1bg.action.bGlzdC1yb3V0ZXM.option.c2tpcA.short_desc": {
+          "source": "Number of routes to skip",
+          "message": "要略過的路由筆數"
+        },
         "app.TWFpbGd1bg.action.bGlzdC1yb3V0ZXM.option.bGltaXQ.display_name": {
           "source": "Limit",
           "message": "限制"

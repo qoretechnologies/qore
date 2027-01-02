@@ -447,6 +447,14 @@
           "source": "Advanced",
           "message": "Rozšířená"
         },
+        "app.VGF2aWx5.action.c2VhcmNo.option.aW5jbHVkZV9hbnN3ZXI.allowed-value.Ym9vbDp0cnVl.display_name": {
+          "source": "Yes (basic)",
+          "message": "Ano (basic)"
+        },
+        "app.VGF2aWx5.action.c2VhcmNo.option.aW5jbHVkZV9hbnN3ZXI.allowed-value.Ym9vbDpmYWxzZQ.display_name": {
+          "source": "No",
+          "message": "Ne"
+        },
         "app.VGF2aWx5.action.c2VhcmNo.option.aW5jbHVkZV9yYXdfY29udGVudA.display_name": {
           "source": "Full page text",
           "message": "Plný text stránky"
@@ -466,6 +474,14 @@
         "app.VGF2aWx5.action.c2VhcmNo.option.aW5jbHVkZV9yYXdfY29udGVudA.allowed-value.c3RyaW5nOnRleHQ.display_name": {
           "source": "Plain text",
           "message": "Prostý text"
+        },
+        "app.VGF2aWx5.action.c2VhcmNo.option.aW5jbHVkZV9yYXdfY29udGVudA.allowed-value.Ym9vbDp0cnVl.display_name": {
+          "source": "Yes (markdown)",
+          "message": "Ano (markdown)"
+        },
+        "app.VGF2aWx5.action.c2VhcmNo.option.aW5jbHVkZV9yYXdfY29udGVudA.allowed-value.Ym9vbDpmYWxzZQ.display_name": {
+          "source": "No",
+          "message": "Ne"
         },
         "app.VGF2aWx5.action.c2VhcmNo.option.Y2h1bmtzX3Blcl9zb3VyY2U.display_name": {
           "source": "Chunks per source",
@@ -506,6 +522,22 @@
         "app.VGF2aWx5.action.c2VhcmNo.option.dGltZV9yYW5nZQ.allowed-value.c3RyaW5nOnllYXI.display_name": {
           "source": "Past year",
           "message": "Poslední rok"
+        },
+        "app.VGF2aWx5.action.c2VhcmNo.option.dGltZV9yYW5nZQ.allowed-value.c3RyaW5nOmQ.display_name": {
+          "source": "Past day (d)",
+          "message": "Poslední den (d)"
+        },
+        "app.VGF2aWx5.action.c2VhcmNo.option.dGltZV9yYW5nZQ.allowed-value.c3RyaW5nOnc.display_name": {
+          "source": "Past week (w)",
+          "message": "Poslední týden (w)"
+        },
+        "app.VGF2aWx5.action.c2VhcmNo.option.dGltZV9yYW5nZQ.allowed-value.c3RyaW5nOm0.display_name": {
+          "source": "Past month (m)",
+          "message": "Poslední měsíc (m)"
+        },
+        "app.VGF2aWx5.action.c2VhcmNo.option.dGltZV9yYW5nZQ.allowed-value.c3RyaW5nOnk.display_name": {
+          "source": "Past year (y)",
+          "message": "Poslední rok (y)"
         },
         "app.VGF2aWx5.action.c2VhcmNo.option.c3RhcnRfZGF0ZQ.display_name": {
           "source": "Published since",
@@ -564,8 +596,8 @@
           "message": "Zda jsou uvedené domény povinné, nebo jen upřednostněné"
         },
         "app.VGF2aWx5.action.c2VhcmNo.option.aW5jbHVkZV9kb21haW5zX21vZGU.desc": {
-          "source": "Whether `include_domains` is a hard restriction (`filter`) or a preference Tavily weighs alongside relevance (`boost`).  A hard restriction on a small list can return nothing at all, which is usually why a domain-scoped search comes back empty.",
-          "message": "Zda je `include_domains` tvrdé omezení (`filter`), nebo preference, kterou Tavily váží spolu s relevancí (`boost`).  Tvrdé omezení na krátký seznam nemusí vrátit vůbec nic, což bývá důvod, proč hledání omezené na domény skončí prázdné."
+          "source": "Use `restrict` to search only listed domains or `prefer` to favor them. Legacy `filter` and `boost` are sent as `restrict` and `prefer`, respectively.",
+          "message": "Použijte `restrict` pro vyhledávání pouze na uvedených doménách nebo `prefer` pro jejich upřednostnění. Starší hodnoty `filter` a `boost` se odesílají jako `restrict`, respektive `prefer`."
         },
         "app.VGF2aWx5.action.c2VhcmNo.option.aW5jbHVkZV9kb21haW5zX21vZGU.allowed-value.c3RyaW5nOmZpbHRlcg.display_name": {
           "source": "Only these domains",
@@ -574,6 +606,14 @@
         "app.VGF2aWx5.action.c2VhcmNo.option.aW5jbHVkZV9kb21haW5zX21vZGU.allowed-value.c3RyaW5nOmJvb3N0.display_name": {
           "source": "Prefer these domains",
           "message": "Upřednostnit tyto domény"
+        },
+        "app.VGF2aWx5.action.c2VhcmNo.option.aW5jbHVkZV9kb21haW5zX21vZGU.allowed-value.c3RyaW5nOnJlc3RyaWN0.display_name": {
+          "source": "Restrict to listed domains",
+          "message": "Omezit na uvedené domény"
+        },
+        "app.VGF2aWx5.action.c2VhcmNo.option.aW5jbHVkZV9kb21haW5zX21vZGU.allowed-value.c3RyaW5nOnByZWZlcg.display_name": {
+          "source": "Prefer listed domains",
+          "message": "Upřednostnit uvedené domény"
         },
         "app.VGF2aWx5.action.c2VhcmNo.option.Y291bnRyeQ.display_name": {
           "source": "Country",
@@ -1347,6 +1387,42 @@
           "source": "Return each result's favicon URL, for rendering a source list.",
           "message": "Vracet adresu URL favicony každého výsledku pro zobrazení seznamu zdrojů."
         },
+        "app.VGF2aWx5.action.c2VhcmNo.option.aW5jbHVkZV9wdWJsaXNoZWRfZGF0ZQ.display_name": {
+          "source": "Include publication date",
+          "message": "Zahrnout datum publikování"
+        },
+        "app.VGF2aWx5.action.c2VhcmNo.option.aW5jbHVkZV9wdWJsaXNoZWRfZGF0ZQ.short_desc": {
+          "source": "Return the publication date when available",
+          "message": "Vrátit datum publikování, pokud je k dispozici"
+        },
+        "app.VGF2aWx5.action.c2VhcmNo.option.aW5jbHVkZV9wdWJsaXNoZWRfZGF0ZQ.desc": {
+          "source": "Include `published_date` for pages with a detectable publication date.",
+          "message": "Zahrnout `published_date` u stránek se zjistitelným datem publikování."
+        },
+        "app.VGF2aWx5.action.c2VhcmNo.option.ZmlsdGVyX2J5X3B1Ymxpc2hlZF9kYXRl.display_name": {
+          "source": "Filter by publication date",
+          "message": "Filtrovat podle data publikování"
+        },
+        "app.VGF2aWx5.action.c2VhcmNo.option.ZmlsdGVyX2J5X3B1Ymxpc2hlZF9kYXRl.short_desc": {
+          "source": "Exclude pages with no detectable publication date",
+          "message": "Vyloučit stránky bez zjistitelného data publikování"
+        },
+        "app.VGF2aWx5.action.c2VhcmNo.option.ZmlsdGVyX2J5X3B1Ymxpc2hlZF9kYXRl.desc": {
+          "source": "Apply the date filter to publication dates and omit undated pages. This also enables `include_published_date`.",
+          "message": "Použít filtr data na data publikování a vynechat stránky bez data. Tím se také zapne `include_published_date`."
+        },
+        "app.VGF2aWx5.action.c2VhcmNo.option.bWF4X2FnZV9ob3Vycw.display_name": {
+          "source": "Maximum cache age in hours",
+          "message": "Maximální stáří mezipaměti v hodinách"
+        },
+        "app.VGF2aWx5.action.c2VhcmNo.option.bWF4X2FnZV9ob3Vycw.short_desc": {
+          "source": "Limit the age of cached pages",
+          "message": "Omezit stáří stránek v mezipaměti"
+        },
+        "app.VGF2aWx5.action.c2VhcmNo.option.bWF4X2FnZV9ob3Vycw.desc": {
+          "source": "Use 1 to 720 hours, 0 to fetch live or -1 to use only cached pages.",
+          "message": "Použijte 1 až 720 hodin, 0 pro živé načtení nebo -1 pro použití pouze stránek z mezipaměti."
+        },
         "app.VGF2aWx5.action.c2VhcmNo.option.aW5jbHVkZV91c2FnZQ.display_name": {
           "source": "Credit usage",
           "message": "Spotřeba kreditů"
@@ -1364,12 +1440,12 @@
           "message": "Dny (zastaralé)"
         },
         "app.VGF2aWx5.action.c2VhcmNo.option.ZGF5cw.short_desc": {
-          "source": "Superseded by Time Range; restricts news searches to the last N days",
-          "message": "Nahrazeno Časovým rozmezím; omezuje hledání zpráv na posledních N dní"
+          "source": "Ignored legacy option",
+          "message": "Ignorovaná starší volba"
         },
         "app.VGF2aWx5.action.c2VhcmNo.option.ZGF5cw.desc": {
-          "source": "Restricts a `news` search to the last N days.\n\n**Superseded by `time_range`**, which applies to every topic; this option is still accepted so that existing flows keep working.",
-          "message": "Omezuje hledání s tématem `news` na posledních N dní.\n\n**Nahrazeno parametrem `time_range`**, který platí pro každé téma; tato volba je stále přijímána, aby stávající postupy dál fungovaly."
+          "source": "Tavily no longer lists this option. It is accepted but omitted from requests. Use `time_range` or `start_date` and `end_date`.",
+          "message": "Tavily již tuto volbu neuvádí. Je přijímána, ale v požadavcích se vynechává. Použijte `time_range` nebo `start_date` a `end_date`."
         },
         "app.VGF2aWx5.action.ZXh0cmFjdA.display_name": {
           "source": "Read pages",
@@ -1436,8 +1512,8 @@
           "message": "Podoba, ve které se text stránky vrací"
         },
         "app.VGF2aWx5.action.ZXh0cmFjdA.option.Zm9ybWF0.desc": {
-          "source": "The form the page text is returned in.  `markdown` keeps headings, lists and links; `text` is prose only; `html_tags` keeps the original tags.",
-          "message": "Podoba, ve které se text stránky vrací.  `markdown` zachová nadpisy, seznamy a odkazy; `text` dá jen souvislý text; `html_tags` zachová původní značky."
+          "source": "The form the page text is returned in.  `markdown` keeps headings, lists and links. `text` is prose only. Legacy `html_tags` is accepted but omitted from requests.",
+          "message": "Formát, ve kterém se vrací text stránky. `markdown` zachovává nadpisy, seznamy a odkazy. `text` obsahuje pouze prostý text. Starší `html_tags` je přijímáno, ale v požadavcích se vynechává."
         },
         "app.VGF2aWx5.action.ZXh0cmFjdA.option.Zm9ybWF0.allowed-value.c3RyaW5nOm1hcmtkb3du.display_name": {
           "source": "Markdown",
@@ -1498,6 +1574,18 @@
         "app.VGF2aWx5.action.ZXh0cmFjdA.option.aW5jbHVkZV9mYXZpY29u.desc": {
           "source": "Return each page's favicon URL, for rendering a source list.",
           "message": "Vracet adresu URL favicony každé stránky pro zobrazení seznamu zdrojů."
+        },
+        "app.VGF2aWx5.action.ZXh0cmFjdA.option.aW5jbHVkZV9wdWJsaXNoZWRfZGF0ZQ.display_name": {
+          "source": "Include publication date",
+          "message": "Zahrnout datum publikování"
+        },
+        "app.VGF2aWx5.action.ZXh0cmFjdA.option.aW5jbHVkZV9wdWJsaXNoZWRfZGF0ZQ.short_desc": {
+          "source": "Return the publication date when available",
+          "message": "Vrátit datum publikování, pokud je k dispozici"
+        },
+        "app.VGF2aWx5.action.ZXh0cmFjdA.option.aW5jbHVkZV9wdWJsaXNoZWRfZGF0ZQ.desc": {
+          "source": "Include `published_date` for pages with a detectable publication date.",
+          "message": "Zahrnout `published_date` u stránek se zjistitelným datem publikování."
         },
         "app.VGF2aWx5.action.ZXh0cmFjdA.option.aW5jbHVkZV91c2FnZQ.display_name": {
           "source": "Credit usage",
@@ -2106,6 +2194,18 @@
         "app.VGF2aWx5.action.Z2V0LXJlc2VhcmNo.option.cmVxdWVzdF9pZA.desc": {
           "source": "The research task to read, as returned by **Start Research** in `request_id`.\n\nThe dropdown lists the research tasks this account has started, taken from the usage log.  The log is written a few minutes after a task starts, so a task begun moments ago is not in it yet: use the `request_id` **Start Research** returned.",
           "message": "Výzkumná úloha, která se má přečíst, tak jak ji akce **Spustit výzkum** vrátila v `request_id`.\n\nRozevírací seznam ukazuje výzkumné úlohy spuštěné tímto účtem, převzaté z protokolu využití.  Protokol se zapisuje několik minut po spuštění úlohy, takže právě spuštěná úloha v něm ještě není: použijte pak `request_id`, které vrátila akce **Spustit výzkum**."
+        },
+        "app.VGF2aWx5.action.Z2V0LXJlc2VhcmNo.option.aW5jbHVkZV91c2FnZQ.display_name": {
+          "source": "Include credit usage",
+          "message": "Zahrnout spotřebu kreditů"
+        },
+        "app.VGF2aWx5.action.Z2V0LXJlc2VhcmNo.option.aW5jbHVkZV91c2FnZQ.short_desc": {
+          "source": "Return the credits used for this task",
+          "message": "Vrátit kredity spotřebované pro tuto úlohu"
+        },
+        "app.VGF2aWx5.action.Z2V0LXJlc2VhcmNo.option.aW5jbHVkZV91c2FnZQ.desc": {
+          "source": "Include credit usage in the research report.",
+          "message": "Zahrnout spotřebu kreditů do výzkumné zprávy."
         },
         "app.VGF2aWx5.action.dXNhZ2U.display_name": {
           "source": "Get credit usage",

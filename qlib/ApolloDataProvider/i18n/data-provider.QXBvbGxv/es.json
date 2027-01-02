@@ -736,8 +736,8 @@
           "message": "Dominio"
         },
         "app.QXBvbGxv.action.c2VhcmNoLWFjY291bnRz.option.ZG9tYWlu.short_desc": {
-          "source": "Filter by domain",
-          "message": "Filtrar por dominio"
+          "source": "Ignored because Apollo account search has no domain filter",
+          "message": "Se ignora porque la búsqueda de cuentas de Apollo no tiene filtro de dominio"
         },
         "app.QXBvbGxv.action.c2VhcmNoLWFjY291bnRz.option.bGltaXQ.display_name": {
           "source": "Limit",
@@ -1092,12 +1092,24 @@
           "message": "Dominios"
         },
         "app.QXBvbGxv.action.YnVsay1lbnJpY2gtb3JnYW5pemF0aW9ucw.option.ZG9tYWlucw.short_desc": {
-          "source": "List of domains to enrich",
-          "message": "Lista de dominios para enriquecer"
+          "source": "List of organization domains",
+          "message": "Lista de dominios de organizaciones"
         },
         "app.QXBvbGxv.action.YnVsay1lbnJpY2gtb3JnYW5pemF0aW9ucw.option.ZG9tYWlucw.desc": {
-          "source": "List of organization domains to enrich",
-          "message": "Lista de dominios de organizaciones para enriquecer"
+          "source": "One to ten domains to enrich. Supply domains or details.",
+          "message": "De uno a diez dominios para enriquecer. Proporciona domains o details."
+        },
+        "app.QXBvbGxv.action.YnVsay1lbnJpY2gtb3JnYW5pemF0aW9ucw.option.ZGV0YWlscw.display_name": {
+          "source": "Organization details",
+          "message": "Detalles de las organizaciones"
+        },
+        "app.QXBvbGxv.action.YnVsay1lbnJpY2gtb3JnYW5pemF0aW9ucw.option.ZGV0YWlscw.short_desc": {
+          "source": "One to ten organizations to enrich",
+          "message": "De una a diez organizaciones para enriquecer"
+        },
+        "app.QXBvbGxv.action.YnVsay1lbnJpY2gtb3JnYW5pemF0aW9ucw.option.ZGV0YWlscw.desc": {
+          "source": "Use domain, linkedin_url, name, or website. Details take precedence over domains.",
+          "message": "Usa domain, linkedin_url, name o website. El campo details tiene prioridad sobre domains."
         },
         "app.QXBvbGxv.action.c2VhcmNoLXBlb3BsZQ.display_name": {
           "source": "Search people",

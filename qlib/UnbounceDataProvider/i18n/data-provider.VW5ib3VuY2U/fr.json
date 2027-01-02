@@ -1204,8 +1204,8 @@
           "message": "Filtre de date de début"
         },
         "app.VW5ib3VuY2U.action.Y3JlYXRlLWxlYWQtZGVsZXRpb24tcmVxdWVzdA.option.ZnJvbQ.desc": {
-          "source": "Delete leads created on or after this date",
-          "message": "Supprimer les prospects créés à cette date ou après"
+          "source": "Delete leads created on or after this date. Requires `to`",
+          "message": "Supprimer les prospects créés à cette date ou après. Nécessite `to`"
         },
         "app.VW5ib3VuY2U.action.Y3JlYXRlLWxlYWQtZGVsZXRpb24tcmVxdWVzdA.option.dG8.display_name": {
           "source": "To",
@@ -1216,8 +1216,8 @@
           "message": "Filtre de date de fin"
         },
         "app.VW5ib3VuY2U.action.Y3JlYXRlLWxlYWQtZGVsZXRpb24tcmVxdWVzdA.option.dG8.desc": {
-          "source": "Delete leads created on or before this date",
-          "message": "Supprimer les prospects créés à cette date ou avant"
+          "source": "Delete leads created on or before this date. Requires `from`",
+          "message": "Supprimer les prospects créés à cette date ou avant. Nécessite `from`"
         },
         "app.VW5ib3VuY2U.action.Z2V0LXVzZXI.display_name": {
           "source": "Get user",

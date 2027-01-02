@@ -403,6 +403,18 @@
           "source": "use no content encoding",
           "message": "no utiliza codificación de contenido"
         },
+        "app.R2VuZXJpY1Jlc3Q.action.Y2FsbA.option.c2VuZF9vbmNl.display_name": {
+          "source": "Send only once",
+          "message": "Enviar una sola vez"
+        },
+        "app.R2VuZXJpY1Jlc3Q.action.Y2FsbA.option.c2VuZF9vbmNl.short_desc": {
+          "source": "Send the request at most once",
+          "message": "Enviar la solicitud como máximo una vez"
+        },
+        "app.R2VuZXJpY1Jlc3Q.action.Y2FsbA.option.c2VuZF9vbmNl.desc": {
+          "source": "If `true`, the request is sent to the server at most once: no redirect is followed, a refused login is not renewed, and nothing is sent again after an error. If the request may have reached the server and there is no complete response, the call fails with `REST-SEND-OUTCOME-UNKNOWN`. Cannot be used with `error_passthru` or `redirect_passthru`",
+          "message": "Si el valor es `true`, la solicitud se envía al servidor como máximo una vez. No se siguen redirecciones, no se reintenta un inicio de sesión rechazado y no se reenvía nada tras un error. Si la solicitud pudo llegar al servidor y no hay una respuesta completa, la llamada falla con `REST-SEND-OUTCOME-UNKNOWN`. No se puede usar con `error_passthru` ni con `redirect_passthru`"
+        },
         "app.R2VuZXJpY1Jlc3Q.action.Y2FsbA.option.b3BlbmFwaTM.display_name": {
           "source": "OpenApi 3 schema",
           "message": "Esquema OpenApi 3"

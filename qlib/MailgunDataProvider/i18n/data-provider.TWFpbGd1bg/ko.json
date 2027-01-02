@@ -795,6 +795,14 @@
           "source": "List all configured inbound email routes for processing incoming emails.",
           "message": "수신 이메일 처리를 위해 구성된 모든 인바운드 이메일 라우트를 나열합니다."
         },
+        "app.TWFpbGd1bg.action.bGlzdC1yb3V0ZXM.option.c2tpcA.display_name": {
+          "source": "Skip",
+          "message": "건너뛰기"
+        },
+        "app.TWFpbGd1bg.action.bGlzdC1yb3V0ZXM.option.c2tpcA.short_desc": {
+          "source": "Number of routes to skip",
+          "message": "건너뛸 라우트 수"
+        },
         "app.TWFpbGd1bg.action.bGlzdC1yb3V0ZXM.option.bGltaXQ.display_name": {
           "source": "Limit",
           "message": "제한"

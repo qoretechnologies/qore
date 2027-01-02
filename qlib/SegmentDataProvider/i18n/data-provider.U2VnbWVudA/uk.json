@@ -1228,24 +1228,24 @@
           "message": "Список міток"
         },
         "app.U2VnbWVudA.action.bGlzdC1sYWJlbHM.short_desc": {
-          "source": "List labels with cursor-based pagination",
-          "message": "Список міток із курсорною пагінацією"
+          "source": "List labels",
+          "message": "Список міток"
         },
         "app.U2VnbWVudA.action.bGlzdC1sYWJlbHM.desc": {
-          "source": "Retrieve a list of labels from Segment with cursor-based pagination.",
-          "message": "Отримати список міток із Segment із курсорною пагінацією."
+          "source": "Retrieve a list of labels from Segment.",
+          "message": "Отримайте список міток із Segment."
         },
         "app.U2VnbWVudA.action.bGlzdC1sYWJlbHM.option.Y291bnQ.display_name": {
           "source": "Count",
           "message": "Кількість"
         },
         "app.U2VnbWVudA.action.bGlzdC1sYWJlbHM.option.Y291bnQ.short_desc": {
-          "source": "Number of results per page",
-          "message": "Кількість результатів на сторінку"
+          "source": "Legacy page size",
+          "message": "Застарілий параметр розміру сторінки"
         },
         "app.U2VnbWVudA.action.bGlzdC1sYWJlbHM.option.Y291bnQ.desc": {
-          "source": "Number of results per page (`1`-`1000`, default: `100`)",
-          "message": "Кількість результатів на сторінку (`1`–`1000`, за замовчуванням: `100`)"
+          "source": "Legacy page size. Segment returns all labels in one response.",
+          "message": "Застарілий параметр розміру сторінки. Segment повертає всі мітки в одній відповіді."
         },
         "app.U2VnbWVudA.action.Y3JlYXRlLWxhYmVs.display_name": {
           "source": "Create label",

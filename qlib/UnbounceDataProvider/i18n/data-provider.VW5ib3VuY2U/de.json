@@ -1204,8 +1204,8 @@
           "message": "Startdatumsfilter"
         },
         "app.VW5ib3VuY2U.action.Y3JlYXRlLWxlYWQtZGVsZXRpb24tcmVxdWVzdA.option.ZnJvbQ.desc": {
-          "source": "Delete leads created on or after this date",
-          "message": "Leads löschen, die an oder nach diesem Datum erstellt wurden"
+          "source": "Delete leads created on or after this date. Requires `to`",
+          "message": "Leads löschen, die an oder nach diesem Datum erstellt wurden. Erfordert `to`"
         },
         "app.VW5ib3VuY2U.action.Y3JlYXRlLWxlYWQtZGVsZXRpb24tcmVxdWVzdA.option.dG8.display_name": {
           "source": "To",
@@ -1216,8 +1216,8 @@
           "message": "Enddatumsfilter"
         },
         "app.VW5ib3VuY2U.action.Y3JlYXRlLWxlYWQtZGVsZXRpb24tcmVxdWVzdA.option.dG8.desc": {
-          "source": "Delete leads created on or before this date",
-          "message": "Leads löschen, die an oder vor diesem Datum erstellt wurden"
+          "source": "Delete leads created on or before this date. Requires `from`",
+          "message": "Leads löschen, die an oder vor diesem Datum erstellt wurden. Erfordert `from`"
         },
         "app.VW5ib3VuY2U.action.Z2V0LXVzZXI.display_name": {
           "source": "Get user",

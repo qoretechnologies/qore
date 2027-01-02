@@ -2155,6 +2155,18 @@
           "source": "Tracking number for the return shipment",
           "message": "Número de seguimiento para el envío de devolución"
         },
+        "app.QWZ0ZXJzaGlw.action.YWRkLXJldHVybi1zaGlwbWVudA.option.bGFiZWw.display_name": {
+          "source": "Shipping label",
+          "message": "Etiqueta de envío"
+        },
+        "app.QWZ0ZXJzaGlw.action.YWRkLXJldHVybi1zaGlwbWVudA.option.bGFiZWw.short_desc": {
+          "source": "Return shipping label",
+          "message": "Etiqueta de envío para devoluciones"
+        },
+        "app.QWZ0ZXJzaGlw.action.YWRkLXJldHVybi1zaGlwbWVudA.option.bGFiZWw.desc": {
+          "source": "The shipping label object with its URL and total charge",
+          "message": "El objeto de la etiqueta de envío con su URL y el importe total"
+        },
         "app.QWZ0ZXJzaGlw.action.YWRkLXJldHVybi1zaGlwbWVudA.option.Y291cmllcl9jb2Rl.display_name": {
           "source": "Courier code",
           "message": "Código de transportista"

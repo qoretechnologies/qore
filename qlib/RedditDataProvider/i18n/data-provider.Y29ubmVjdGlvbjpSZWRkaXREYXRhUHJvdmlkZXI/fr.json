@@ -1,0 +1,33 @@
+{
+  "schema_version": 1,
+  "locales": {
+    "fr": {
+      "messages": {
+        "connection.UmVkZGl0RGF0YVByb3ZpZGVy.scheme.UmVkZGl0UmVzdENvbm5lY3Rpb24.display_name": {
+          "source": "Reddit",
+          "message": "Reddit"
+        },
+        "connection.UmVkZGl0RGF0YVByb3ZpZGVy.scheme.UmVkZGl0UmVzdENvbm5lY3Rpb24.short_desc": {
+          "source": "Connect to the Reddit Data API",
+          "message": "Se connecter à Reddit Data API"
+        },
+        "connection.UmVkZGl0RGF0YVByb3ZpZGVy.scheme.UmVkZGl0UmVzdENvbm5lY3Rpb24.desc": {
+          "source": "Authorize a registered Reddit web application with its client ID and secret. Register the exact callback URL and select only the scopes required by your actions.",
+          "message": "Autorisez une application web Reddit enregistrée avec son identifiant client et son secret client. Enregistrez l’URL de rappel exacte et sélectionnez uniquement les autorisations requises par vos actions."
+        },
+        "connection.UmVkZGl0RGF0YVByb3ZpZGVy.scheme.UmVkZGl0UmVzdENvbm5lY3Rpb24.option.dXNlcl9hZ2VudA.display_name": {
+          "source": "User agent",
+          "message": "Agent utilisateur"
+        },
+        "connection.UmVkZGl0RGF0YVByb3ZpZGVy.scheme.UmVkZGl0UmVzdENvbm5lY3Rpb24.option.dXNlcl9hZ2VudA.short_desc": {
+          "source": "Identifies the caller to Reddit",
+          "message": "Identifie l’appelant auprès de Reddit"
+        },
+        "connection.UmVkZGl0RGF0YVByb3ZpZGVy.scheme.UmVkZGl0UmVzdENvbm5lY3Rpb24.option.dXNlcl9hZ2VudA.desc": {
+          "source": "Set a descriptive User-Agent identifying your application and version.",
+          "message": "Définissez un User-Agent descriptif qui identifie votre application et sa version."
+        }
+      }
+    }
+  }
+}

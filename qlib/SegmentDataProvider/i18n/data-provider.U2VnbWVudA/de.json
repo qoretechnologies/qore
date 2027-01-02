@@ -1228,24 +1228,24 @@
           "message": "Labels auflisten"
         },
         "app.U2VnbWVudA.action.bGlzdC1sYWJlbHM.short_desc": {
-          "source": "List labels with cursor-based pagination",
-          "message": "Labels mit cursorbasierter Paginierung auflisten"
+          "source": "List labels",
+          "message": "Labels auflisten"
         },
         "app.U2VnbWVudA.action.bGlzdC1sYWJlbHM.desc": {
-          "source": "Retrieve a list of labels from Segment with cursor-based pagination.",
-          "message": "Eine Liste von Labels aus Segment mit cursorbasierter Paginierung abrufen."
+          "source": "Retrieve a list of labels from Segment.",
+          "message": "Eine Liste der Labels von Segment abrufen."
         },
         "app.U2VnbWVudA.action.bGlzdC1sYWJlbHM.option.Y291bnQ.display_name": {
           "source": "Count",
           "message": "Anzahl"
         },
         "app.U2VnbWVudA.action.bGlzdC1sYWJlbHM.option.Y291bnQ.short_desc": {
-          "source": "Number of results per page",
-          "message": "Anzahl der Ergebnisse pro Seite"
+          "source": "Legacy page size",
+          "message": "Frühere Seitengröße"
         },
         "app.U2VnbWVudA.action.bGlzdC1sYWJlbHM.option.Y291bnQ.desc": {
-          "source": "Number of results per page (`1`-`1000`, default: `100`)",
-          "message": "Anzahl der Ergebnisse pro Seite (`1`-`1000`, Standard: `100`)"
+          "source": "Legacy page size. Segment returns all labels in one response.",
+          "message": "Frühere Seitengröße. Segment gibt alle Labels in einer einzigen Antwort zurück."
         },
         "app.U2VnbWVudA.action.Y3JlYXRlLWxhYmVs.display_name": {
           "source": "Create label",

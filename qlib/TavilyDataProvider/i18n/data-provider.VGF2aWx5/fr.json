@@ -447,6 +447,14 @@
           "source": "Advanced",
           "message": "Avancée"
         },
+        "app.VGF2aWx5.action.c2VhcmNo.option.aW5jbHVkZV9hbnN3ZXI.allowed-value.Ym9vbDp0cnVl.display_name": {
+          "source": "Yes (basic)",
+          "message": "Oui (basic)"
+        },
+        "app.VGF2aWx5.action.c2VhcmNo.option.aW5jbHVkZV9hbnN3ZXI.allowed-value.Ym9vbDpmYWxzZQ.display_name": {
+          "source": "No",
+          "message": "Non"
+        },
         "app.VGF2aWx5.action.c2VhcmNo.option.aW5jbHVkZV9yYXdfY29udGVudA.display_name": {
           "source": "Full page text",
           "message": "Texte intégral de la page"
@@ -466,6 +474,14 @@
         "app.VGF2aWx5.action.c2VhcmNo.option.aW5jbHVkZV9yYXdfY29udGVudA.allowed-value.c3RyaW5nOnRleHQ.display_name": {
           "source": "Plain text",
           "message": "Texte brut"
+        },
+        "app.VGF2aWx5.action.c2VhcmNo.option.aW5jbHVkZV9yYXdfY29udGVudA.allowed-value.Ym9vbDp0cnVl.display_name": {
+          "source": "Yes (markdown)",
+          "message": "Oui (markdown)"
+        },
+        "app.VGF2aWx5.action.c2VhcmNo.option.aW5jbHVkZV9yYXdfY29udGVudA.allowed-value.Ym9vbDpmYWxzZQ.display_name": {
+          "source": "No",
+          "message": "Non"
         },
         "app.VGF2aWx5.action.c2VhcmNo.option.Y2h1bmtzX3Blcl9zb3VyY2U.display_name": {
           "source": "Chunks per source",
@@ -506,6 +522,22 @@
         "app.VGF2aWx5.action.c2VhcmNo.option.dGltZV9yYW5nZQ.allowed-value.c3RyaW5nOnllYXI.display_name": {
           "source": "Past year",
           "message": "Dernière année"
+        },
+        "app.VGF2aWx5.action.c2VhcmNo.option.dGltZV9yYW5nZQ.allowed-value.c3RyaW5nOmQ.display_name": {
+          "source": "Past day (d)",
+          "message": "Dernier jour (d)"
+        },
+        "app.VGF2aWx5.action.c2VhcmNo.option.dGltZV9yYW5nZQ.allowed-value.c3RyaW5nOnc.display_name": {
+          "source": "Past week (w)",
+          "message": "Dernière semaine (w)"
+        },
+        "app.VGF2aWx5.action.c2VhcmNo.option.dGltZV9yYW5nZQ.allowed-value.c3RyaW5nOm0.display_name": {
+          "source": "Past month (m)",
+          "message": "Dernier mois (m)"
+        },
+        "app.VGF2aWx5.action.c2VhcmNo.option.dGltZV9yYW5nZQ.allowed-value.c3RyaW5nOnk.display_name": {
+          "source": "Past year (y)",
+          "message": "Dernière année (y)"
         },
         "app.VGF2aWx5.action.c2VhcmNo.option.c3RhcnRfZGF0ZQ.display_name": {
           "source": "Published since",
@@ -564,8 +596,8 @@
           "message": "Si les domaines indiqués sont imposés ou seulement privilégiés"
         },
         "app.VGF2aWx5.action.c2VhcmNo.option.aW5jbHVkZV9kb21haW5zX21vZGU.desc": {
-          "source": "Whether `include_domains` is a hard restriction (`filter`) or a preference Tavily weighs alongside relevance (`boost`).  A hard restriction on a small list can return nothing at all, which is usually why a domain-scoped search comes back empty.",
-          "message": "Si `include_domains` est une restriction stricte (`filter`) ou une préférence que Tavily pondère avec la pertinence (`boost`).  Une restriction stricte sur une petite liste peut ne rien renvoyer du tout, ce qui explique le plus souvent qu'une recherche limitée à des domaines revienne vide."
+          "source": "Use `restrict` to search only listed domains or `prefer` to favor them. Legacy `filter` and `boost` are sent as `restrict` and `prefer`, respectively.",
+          "message": "Utilisez `restrict` pour limiter la recherche aux domaines indiqués ou `prefer` pour les privilégier. Les anciennes valeurs `filter` et `boost` sont envoyées respectivement sous la forme `restrict` et `prefer`."
         },
         "app.VGF2aWx5.action.c2VhcmNo.option.aW5jbHVkZV9kb21haW5zX21vZGU.allowed-value.c3RyaW5nOmZpbHRlcg.display_name": {
           "source": "Only these domains",
@@ -574,6 +606,14 @@
         "app.VGF2aWx5.action.c2VhcmNo.option.aW5jbHVkZV9kb21haW5zX21vZGU.allowed-value.c3RyaW5nOmJvb3N0.display_name": {
           "source": "Prefer these domains",
           "message": "Privilégier ces domaines"
+        },
+        "app.VGF2aWx5.action.c2VhcmNo.option.aW5jbHVkZV9kb21haW5zX21vZGU.allowed-value.c3RyaW5nOnJlc3RyaWN0.display_name": {
+          "source": "Restrict to listed domains",
+          "message": "Limiter aux domaines indiqués"
+        },
+        "app.VGF2aWx5.action.c2VhcmNo.option.aW5jbHVkZV9kb21haW5zX21vZGU.allowed-value.c3RyaW5nOnByZWZlcg.display_name": {
+          "source": "Prefer listed domains",
+          "message": "Privilégier les domaines indiqués"
         },
         "app.VGF2aWx5.action.c2VhcmNo.option.Y291bnRyeQ.display_name": {
           "source": "Country",
@@ -1347,6 +1387,42 @@
           "source": "Return each result's favicon URL, for rendering a source list.",
           "message": "Renvoyer l'URL du favicon de chaque résultat, pour afficher une liste de sources."
         },
+        "app.VGF2aWx5.action.c2VhcmNo.option.aW5jbHVkZV9wdWJsaXNoZWRfZGF0ZQ.display_name": {
+          "source": "Include publication date",
+          "message": "Inclure la date de publication"
+        },
+        "app.VGF2aWx5.action.c2VhcmNo.option.aW5jbHVkZV9wdWJsaXNoZWRfZGF0ZQ.short_desc": {
+          "source": "Return the publication date when available",
+          "message": "Renvoyer la date de publication si elle est disponible"
+        },
+        "app.VGF2aWx5.action.c2VhcmNo.option.aW5jbHVkZV9wdWJsaXNoZWRfZGF0ZQ.desc": {
+          "source": "Include `published_date` for pages with a detectable publication date.",
+          "message": "Inclure `published_date` pour les pages dont la date de publication peut être déterminée."
+        },
+        "app.VGF2aWx5.action.c2VhcmNo.option.ZmlsdGVyX2J5X3B1Ymxpc2hlZF9kYXRl.display_name": {
+          "source": "Filter by publication date",
+          "message": "Filtrer par date de publication"
+        },
+        "app.VGF2aWx5.action.c2VhcmNo.option.ZmlsdGVyX2J5X3B1Ymxpc2hlZF9kYXRl.short_desc": {
+          "source": "Exclude pages with no detectable publication date",
+          "message": "Exclure les pages dont la date de publication ne peut pas être déterminée"
+        },
+        "app.VGF2aWx5.action.c2VhcmNo.option.ZmlsdGVyX2J5X3B1Ymxpc2hlZF9kYXRl.desc": {
+          "source": "Apply the date filter to publication dates and omit undated pages. This also enables `include_published_date`.",
+          "message": "Appliquer le filtre de date aux dates de publication et exclure les pages non datées. Cette option active également `include_published_date`."
+        },
+        "app.VGF2aWx5.action.c2VhcmNo.option.bWF4X2FnZV9ob3Vycw.display_name": {
+          "source": "Maximum cache age in hours",
+          "message": "Âge maximal du cache en heures"
+        },
+        "app.VGF2aWx5.action.c2VhcmNo.option.bWF4X2FnZV9ob3Vycw.short_desc": {
+          "source": "Limit the age of cached pages",
+          "message": "Limiter l’âge des pages en cache"
+        },
+        "app.VGF2aWx5.action.c2VhcmNo.option.bWF4X2FnZV9ob3Vycw.desc": {
+          "source": "Use 1 to 720 hours, 0 to fetch live or -1 to use only cached pages.",
+          "message": "Indiquez une durée de 1 à 720 heures, 0 pour récupérer les pages en direct ou -1 pour utiliser uniquement les pages en cache."
+        },
         "app.VGF2aWx5.action.c2VhcmNo.option.aW5jbHVkZV91c2FnZQ.display_name": {
           "source": "Credit usage",
           "message": "Consommation de crédits"
@@ -1364,12 +1440,12 @@
           "message": "Jours (obsolète)"
         },
         "app.VGF2aWx5.action.c2VhcmNo.option.ZGF5cw.short_desc": {
-          "source": "Superseded by Time Range; restricts news searches to the last N days",
-          "message": "Remplacé par Période ; restreint les recherches d'actualité aux N derniers jours"
+          "source": "Ignored legacy option",
+          "message": "Ancienne option ignorée"
         },
         "app.VGF2aWx5.action.c2VhcmNo.option.ZGF5cw.desc": {
-          "source": "Restricts a `news` search to the last N days.\n\n**Superseded by `time_range`**, which applies to every topic; this option is still accepted so that existing flows keep working.",
-          "message": "Restreint une recherche `news` aux N derniers jours.\n\n**Remplacé par `time_range`**, qui s'applique à tous les sujets ; cette option reste acceptée pour que les flux existants continuent de fonctionner."
+          "source": "Tavily no longer lists this option. It is accepted but omitted from requests. Use `time_range` or `start_date` and `end_date`.",
+          "message": "Tavily ne répertorie plus cette option. Elle est acceptée mais omise des requêtes. Utilisez `time_range` ou associez `start_date` et `end_date`."
         },
         "app.VGF2aWx5.action.ZXh0cmFjdA.display_name": {
           "source": "Read pages",
@@ -1436,8 +1512,8 @@
           "message": "La forme sous laquelle le texte de la page est renvoyé"
         },
         "app.VGF2aWx5.action.ZXh0cmFjdA.option.Zm9ybWF0.desc": {
-          "source": "The form the page text is returned in.  `markdown` keeps headings, lists and links; `text` is prose only; `html_tags` keeps the original tags.",
-          "message": "La forme sous laquelle le texte de la page est renvoyé.  `markdown` conserve les titres, les listes et les liens ; `text` ne donne que la prose ; `html_tags` conserve les balises d'origine."
+          "source": "The form the page text is returned in.  `markdown` keeps headings, lists and links. `text` is prose only. Legacy `html_tags` is accepted but omitted from requests.",
+          "message": "Format du texte de la page renvoyé. Le format `markdown` conserve les titres, les listes et les liens. Le format `text` ne contient que du texte suivi. L’ancienne valeur `html_tags` est acceptée mais omise des requêtes."
         },
         "app.VGF2aWx5.action.ZXh0cmFjdA.option.Zm9ybWF0.allowed-value.c3RyaW5nOm1hcmtkb3du.display_name": {
           "source": "Markdown",
@@ -1498,6 +1574,18 @@
         "app.VGF2aWx5.action.ZXh0cmFjdA.option.aW5jbHVkZV9mYXZpY29u.desc": {
           "source": "Return each page's favicon URL, for rendering a source list.",
           "message": "Renvoyer l'URL du favicon de chaque page, pour afficher une liste de sources."
+        },
+        "app.VGF2aWx5.action.ZXh0cmFjdA.option.aW5jbHVkZV9wdWJsaXNoZWRfZGF0ZQ.display_name": {
+          "source": "Include publication date",
+          "message": "Inclure la date de publication"
+        },
+        "app.VGF2aWx5.action.ZXh0cmFjdA.option.aW5jbHVkZV9wdWJsaXNoZWRfZGF0ZQ.short_desc": {
+          "source": "Return the publication date when available",
+          "message": "Renvoyer la date de publication si elle est disponible"
+        },
+        "app.VGF2aWx5.action.ZXh0cmFjdA.option.aW5jbHVkZV9wdWJsaXNoZWRfZGF0ZQ.desc": {
+          "source": "Include `published_date` for pages with a detectable publication date.",
+          "message": "Inclure `published_date` pour les pages dont la date de publication peut être déterminée."
         },
         "app.VGF2aWx5.action.ZXh0cmFjdA.option.aW5jbHVkZV91c2FnZQ.display_name": {
           "source": "Credit usage",
@@ -2106,6 +2194,18 @@
         "app.VGF2aWx5.action.Z2V0LXJlc2VhcmNo.option.cmVxdWVzdF9pZA.desc": {
           "source": "The research task to read, as returned by **Start Research** in `request_id`.\n\nThe dropdown lists the research tasks this account has started, taken from the usage log.  The log is written a few minutes after a task starts, so a task begun moments ago is not in it yet: use the `request_id` **Start Research** returned.",
           "message": "La tâche de recherche à lire, telle que renvoyée par **Lancer une recherche approfondie** dans `request_id`.\n\nLa liste déroulante énumère les tâches de recherche lancées par ce compte, d'après le journal d'utilisation.  Le journal est écrit quelques minutes après le lancement d'une tâche : une tâche tout juste lancée n'y figure donc pas encore, utilisez alors le `request_id` renvoyé par **Lancer une recherche approfondie**."
+        },
+        "app.VGF2aWx5.action.Z2V0LXJlc2VhcmNo.option.aW5jbHVkZV91c2FnZQ.display_name": {
+          "source": "Include credit usage",
+          "message": "Inclure la consommation de crédits"
+        },
+        "app.VGF2aWx5.action.Z2V0LXJlc2VhcmNo.option.aW5jbHVkZV91c2FnZQ.short_desc": {
+          "source": "Return the credits used for this task",
+          "message": "Renvoyer le nombre de crédits consommés pour cette tâche"
+        },
+        "app.VGF2aWx5.action.Z2V0LXJlc2VhcmNo.option.aW5jbHVkZV91c2FnZQ.desc": {
+          "source": "Include credit usage in the research report.",
+          "message": "Inclure la consommation de crédits dans le rapport de recherche."
         },
         "app.VGF2aWx5.action.dXNhZ2U.display_name": {
           "source": "Get credit usage",

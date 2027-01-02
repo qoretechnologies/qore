@@ -1664,8 +1664,8 @@
           "message": "新しい購入レコードを作成"
         },
         "app.S2l0.action.Y3JlYXRlLXB1cmNoYXNl.desc": {
-          "source": "Create a new purchase record in Kit for e-commerce tracking",
-          "message": "Eコマース追跡のためにKitに新しい購入レコードを作成"
+          "source": "Create a purchase for e-commerce tracking. Kit requires the buyer's email, transaction ID, status, subtotal, tax, shipping, discount, total, currency, transaction time and products. For each product supply name, pid, lid, quantity, unit_price and sku.",
+          "message": "e コマース追跡用の購入を作成します。Kit では購入者のメールアドレス、取引 ID、ステータス、小計、税金、送料、割引、合計、通貨、取引時刻、および商品が必要です。各商品には name、pid、lid、quantity、unit_price、sku を指定してください。"
         },
         "app.S2l0.action.Y3JlYXRlLXB1cmNoYXNl.option.ZW1haWxfYWRkcmVzcw.display_name": {
           "source": "Email address",
@@ -1700,8 +1700,8 @@
           "message": "購入内の製品リスト"
         },
         "app.S2l0.action.Y3JlYXRlLXB1cmNoYXNl.option.cHJvZHVjdHM.desc": {
-          "source": "A list of products in the purchase, each containing product details such as `name`, `pid`, `lid`, `quantity`, and `unit_price`",
-          "message": "購入内の製品のリスト。それぞれ`name`、`pid`、`lid`、`quantity`、`unit_price`などの製品詳細を含みます"
+          "source": "A list of products in the purchase, each containing product details such as `name`, `pid`, `lid`, `quantity`, `unit_price`, and `sku`",
+          "message": "購入に含まれる商品のリスト。各項目には `name`、`pid`、`lid`、`quantity`、`unit_price`、`sku` などの商品詳細を含めます"
         },
         "app.S2l0.action.Y3JlYXRlLXB1cmNoYXNl.option.cHJvZHVjdHM.field.bGlk.display_name": {
           "source": "Line item ID",
@@ -1784,8 +1784,8 @@
           "message": "通貨コード"
         },
         "app.S2l0.action.Y3JlYXRlLXB1cmNoYXNl.option.Y3VycmVuY3k.desc": {
-          "source": "The ISO 4217 currency code for the purchase (defaults to `USD`)",
-          "message": "購入のISO 4217通貨コード（デフォルトは`USD`）"
+          "source": "The three-letter ISO 4217 currency code required by Kit",
+          "message": "Kit が必須とする 3 文字の ISO 4217 通貨コード"
         },
         "app.S2l0.action.Y3JlYXRlLXB1cmNoYXNl.option.dHJhbnNhY3Rpb25fdGltZQ.display_name": {
           "source": "Transaction time",
@@ -1796,8 +1796,8 @@
           "message": "トランザクションが発生した日時"
         },
         "app.S2l0.action.Y3JlYXRlLXB1cmNoYXNl.option.dHJhbnNhY3Rpb25fdGltZQ.desc": {
-          "source": "The timestamp when the transaction occurred",
-          "message": "トランザクションが発生した日時のタイムスタンプ"
+          "source": "The timestamp when the transaction occurred. Kit requires this field",
+          "message": "取引が発生したタイムスタンプ。Kit ではこのフィールドが必須です"
         },
         "app.S2l0.action.Y3JlYXRlLXB1cmNoYXNl.option.c3VidG90YWw.display_name": {
           "source": "Subtotal",
@@ -1808,8 +1808,8 @@
           "message": "購入小計"
         },
         "app.S2l0.action.Y3JlYXRlLXB1cmNoYXNl.option.c3VidG90YWw.desc": {
-          "source": "The subtotal amount of the purchase before tax, shipping, and discount",
-          "message": "税金、送料、割引前の購入小計額"
+          "source": "The subtotal amount of the purchase before tax, shipping, and discount. Kit requires this field",
+          "message": "税金、送料、割引を適用する前の購入の小計金額。Kit ではこのフィールドが必須です"
         },
         "app.S2l0.action.Y3JlYXRlLXB1cmNoYXNl.option.dGF4.display_name": {
           "source": "Tax",
@@ -1820,8 +1820,8 @@
           "message": "税額"
         },
         "app.S2l0.action.Y3JlYXRlLXB1cmNoYXNl.option.dGF4.desc": {
-          "source": "The tax amount applied to the purchase",
-          "message": "購入に適用された税額"
+          "source": "The tax amount applied to the purchase. Kit requires this field",
+          "message": "購入に適用された税額。Kit ではこのフィールドが必須です"
         },
         "app.S2l0.action.Y3JlYXRlLXB1cmNoYXNl.option.c2hpcHBpbmc.display_name": {
           "source": "Shipping",
@@ -1832,8 +1832,8 @@
           "message": "配送料"
         },
         "app.S2l0.action.Y3JlYXRlLXB1cmNoYXNl.option.c2hpcHBpbmc.desc": {
-          "source": "The shipping cost for the purchase",
-          "message": "購入の配送料"
+          "source": "The shipping cost for the purchase. Kit requires this field",
+          "message": "購入の送料。Kit ではこのフィールドが必須です"
         },
         "app.S2l0.action.Y3JlYXRlLXB1cmNoYXNl.option.ZGlzY291bnQ.display_name": {
           "source": "Discount",
@@ -1844,8 +1844,8 @@
           "message": "割引額"
         },
         "app.S2l0.action.Y3JlYXRlLXB1cmNoYXNl.option.ZGlzY291bnQ.desc": {
-          "source": "The discount amount applied to the purchase",
-          "message": "購入に適用された割引額"
+          "source": "The discount amount applied to the purchase. Kit requires this field",
+          "message": "購入に適用された割引額。Kit ではこのフィールドが必須です"
         },
         "app.S2l0.action.Y3JlYXRlLXB1cmNoYXNl.option.dG90YWw.display_name": {
           "source": "Total",
@@ -1856,8 +1856,8 @@
           "message": "合計額"
         },
         "app.S2l0.action.Y3JlYXRlLXB1cmNoYXNl.option.dG90YWw.desc": {
-          "source": "The total amount of the purchase",
-          "message": "購入の合計額"
+          "source": "The total amount of the purchase. Kit requires this field",
+          "message": "購入の合計金額。Kit ではこのフィールドが必須です"
         },
         "app.S2l0.action.Y3JlYXRlLXB1cmNoYXNl.option.c3RhdHVz.display_name": {
           "source": "Status",
@@ -1868,8 +1868,8 @@
           "message": "購入ステータス"
         },
         "app.S2l0.action.Y3JlYXRlLXB1cmNoYXNl.option.c3RhdHVz.desc": {
-          "source": "The current status of the purchase",
-          "message": "購入の現在のステータス"
+          "source": "The current status of the purchase. Kit requires this field",
+          "message": "購入の現在のステータス。Kit ではこのフィールドが必須です"
         },
         "app.S2l0.action.bGlzdC1wdXJjaGFzZXM.display_name": {
           "source": "List purchases",

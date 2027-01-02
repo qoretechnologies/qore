@@ -447,6 +447,14 @@
           "source": "Advanced",
           "message": "進階"
         },
+        "app.VGF2aWx5.action.c2VhcmNo.option.aW5jbHVkZV9hbnN3ZXI.allowed-value.Ym9vbDp0cnVl.display_name": {
+          "source": "Yes (basic)",
+          "message": "是 (basic)"
+        },
+        "app.VGF2aWx5.action.c2VhcmNo.option.aW5jbHVkZV9hbnN3ZXI.allowed-value.Ym9vbDpmYWxzZQ.display_name": {
+          "source": "No",
+          "message": "否"
+        },
         "app.VGF2aWx5.action.c2VhcmNo.option.aW5jbHVkZV9yYXdfY29udGVudA.display_name": {
           "source": "Full page text",
           "message": "頁面全文"
@@ -466,6 +474,14 @@
         "app.VGF2aWx5.action.c2VhcmNo.option.aW5jbHVkZV9yYXdfY29udGVudA.allowed-value.c3RyaW5nOnRleHQ.display_name": {
           "source": "Plain text",
           "message": "純文字"
+        },
+        "app.VGF2aWx5.action.c2VhcmNo.option.aW5jbHVkZV9yYXdfY29udGVudA.allowed-value.Ym9vbDp0cnVl.display_name": {
+          "source": "Yes (markdown)",
+          "message": "是 (markdown)"
+        },
+        "app.VGF2aWx5.action.c2VhcmNo.option.aW5jbHVkZV9yYXdfY29udGVudA.allowed-value.Ym9vbDpmYWxzZQ.display_name": {
+          "source": "No",
+          "message": "否"
         },
         "app.VGF2aWx5.action.c2VhcmNo.option.Y2h1bmtzX3Blcl9zb3VyY2U.display_name": {
           "source": "Chunks per source",
@@ -506,6 +522,22 @@
         "app.VGF2aWx5.action.c2VhcmNo.option.dGltZV9yYW5nZQ.allowed-value.c3RyaW5nOnllYXI.display_name": {
           "source": "Past year",
           "message": "最近一年"
+        },
+        "app.VGF2aWx5.action.c2VhcmNo.option.dGltZV9yYW5nZQ.allowed-value.c3RyaW5nOmQ.display_name": {
+          "source": "Past day (d)",
+          "message": "過去一天 (d)"
+        },
+        "app.VGF2aWx5.action.c2VhcmNo.option.dGltZV9yYW5nZQ.allowed-value.c3RyaW5nOnc.display_name": {
+          "source": "Past week (w)",
+          "message": "過去一週 (w)"
+        },
+        "app.VGF2aWx5.action.c2VhcmNo.option.dGltZV9yYW5nZQ.allowed-value.c3RyaW5nOm0.display_name": {
+          "source": "Past month (m)",
+          "message": "過去一個月 (m)"
+        },
+        "app.VGF2aWx5.action.c2VhcmNo.option.dGltZV9yYW5nZQ.allowed-value.c3RyaW5nOnk.display_name": {
+          "source": "Past year (y)",
+          "message": "過去一年 (y)"
         },
         "app.VGF2aWx5.action.c2VhcmNo.option.c3RhcnRfZGF0ZQ.display_name": {
           "source": "Published since",
@@ -564,8 +596,8 @@
           "message": "所列網域是必要條件，或只是優先採用"
         },
         "app.VGF2aWx5.action.c2VhcmNo.option.aW5jbHVkZV9kb21haW5zX21vZGU.desc": {
-          "source": "Whether `include_domains` is a hard restriction (`filter`) or a preference Tavily weighs alongside relevance (`boost`).  A hard restriction on a small list can return nothing at all, which is usually why a domain-scoped search comes back empty.",
-          "message": "`include_domains` 是硬性限制（`filter`），或是 Tavily 會與相關性一併權衡的偏好（`boost`）。對一份很短的清單施加硬性限制，可能什麼都傳不回來，這通常正是限定網域的搜尋落空的原因。"
+          "source": "Use `restrict` to search only listed domains or `prefer` to favor them. Legacy `filter` and `boost` are sent as `restrict` and `prefer`, respectively.",
+          "message": "使用 `restrict` 只搜尋清單中的網域，或使用 `prefer` 優先考量這些網域。舊版的 `filter` 與 `boost` 會分別對應傳送為 `restrict` 與 `prefer`。"
         },
         "app.VGF2aWx5.action.c2VhcmNo.option.aW5jbHVkZV9kb21haW5zX21vZGU.allowed-value.c3RyaW5nOmZpbHRlcg.display_name": {
           "source": "Only these domains",
@@ -574,6 +606,14 @@
         "app.VGF2aWx5.action.c2VhcmNo.option.aW5jbHVkZV9kb21haW5zX21vZGU.allowed-value.c3RyaW5nOmJvb3N0.display_name": {
           "source": "Prefer these domains",
           "message": "優先採用這些網域"
+        },
+        "app.VGF2aWx5.action.c2VhcmNo.option.aW5jbHVkZV9kb21haW5zX21vZGU.allowed-value.c3RyaW5nOnJlc3RyaWN0.display_name": {
+          "source": "Restrict to listed domains",
+          "message": "限制在清單中的網域"
+        },
+        "app.VGF2aWx5.action.c2VhcmNo.option.aW5jbHVkZV9kb21haW5zX21vZGU.allowed-value.c3RyaW5nOnByZWZlcg.display_name": {
+          "source": "Prefer listed domains",
+          "message": "優先考量清單中的網域"
         },
         "app.VGF2aWx5.action.c2VhcmNo.option.Y291bnRyeQ.display_name": {
           "source": "Country",
@@ -1347,6 +1387,42 @@
           "source": "Return each result's favicon URL, for rendering a source list.",
           "message": "返回每筆結果的網站圖示網址，以便呈現來源清單。"
         },
+        "app.VGF2aWx5.action.c2VhcmNo.option.aW5jbHVkZV9wdWJsaXNoZWRfZGF0ZQ.display_name": {
+          "source": "Include publication date",
+          "message": "包含發佈日期"
+        },
+        "app.VGF2aWx5.action.c2VhcmNo.option.aW5jbHVkZV9wdWJsaXNoZWRfZGF0ZQ.short_desc": {
+          "source": "Return the publication date when available",
+          "message": "有資料時回傳發佈日期"
+        },
+        "app.VGF2aWx5.action.c2VhcmNo.option.aW5jbHVkZV9wdWJsaXNoZWRfZGF0ZQ.desc": {
+          "source": "Include `published_date` for pages with a detectable publication date.",
+          "message": "為可偵測到發佈日期的頁面加入 `published_date` 欄位。"
+        },
+        "app.VGF2aWx5.action.c2VhcmNo.option.ZmlsdGVyX2J5X3B1Ymxpc2hlZF9kYXRl.display_name": {
+          "source": "Filter by publication date",
+          "message": "依發佈日期篩選"
+        },
+        "app.VGF2aWx5.action.c2VhcmNo.option.ZmlsdGVyX2J5X3B1Ymxpc2hlZF9kYXRl.short_desc": {
+          "source": "Exclude pages with no detectable publication date",
+          "message": "排除沒有可偵測發佈日期的頁面"
+        },
+        "app.VGF2aWx5.action.c2VhcmNo.option.ZmlsdGVyX2J5X3B1Ymxpc2hlZF9kYXRl.desc": {
+          "source": "Apply the date filter to publication dates and omit undated pages. This also enables `include_published_date`.",
+          "message": "將日期篩選套用到發佈日期並排除沒有日期的頁面，同時也會啟用 `include_published_date`。"
+        },
+        "app.VGF2aWx5.action.c2VhcmNo.option.bWF4X2FnZV9ob3Vycw.display_name": {
+          "source": "Maximum cache age in hours",
+          "message": "快取最長保留時數（小時）"
+        },
+        "app.VGF2aWx5.action.c2VhcmNo.option.bWF4X2FnZV9ob3Vycw.short_desc": {
+          "source": "Limit the age of cached pages",
+          "message": "限制快取頁面的有效期限"
+        },
+        "app.VGF2aWx5.action.c2VhcmNo.option.bWF4X2FnZV9ob3Vycw.desc": {
+          "source": "Use 1 to 720 hours, 0 to fetch live or -1 to use only cached pages.",
+          "message": "可設定 1 到 720 小時，0 代表即時抓取，-1 代表只使用快取頁面。"
+        },
         "app.VGF2aWx5.action.c2VhcmNo.option.aW5jbHVkZV91c2FnZQ.display_name": {
           "source": "Credit usage",
           "message": "點數用量"
@@ -1364,12 +1440,12 @@
           "message": "天數（已淘汰）"
         },
         "app.VGF2aWx5.action.c2VhcmNo.option.ZGF5cw.short_desc": {
-          "source": "Superseded by Time Range; restricts news searches to the last N days",
-          "message": "已由時間範圍取代；將新聞搜尋限制在最近 N 天"
+          "source": "Ignored legacy option",
+          "message": "已忽略的舊版選項"
         },
         "app.VGF2aWx5.action.c2VhcmNo.option.ZGF5cw.desc": {
-          "source": "Restricts a `news` search to the last N days.\n\n**Superseded by `time_range`**, which applies to every topic; this option is still accepted so that existing flows keep working.",
-          "message": "將 `news` 搜尋限制在最近 N 天。\n\n**已由 `time_range` 取代**，後者適用於所有主題；為了讓既有流程繼續運作，這個選項仍可使用。"
+          "source": "Tavily no longer lists this option. It is accepted but omitted from requests. Use `time_range` or `start_date` and `end_date`.",
+          "message": "Tavily 已不再提供此選項；雖仍接受輸入，但傳送請求時會忽略。請改用 `time_range`，或使用 `start_date` 與 `end_date`。"
         },
         "app.VGF2aWx5.action.ZXh0cmFjdA.display_name": {
           "source": "Read pages",
@@ -1436,8 +1512,8 @@
           "message": "頁面文字返回的形式"
         },
         "app.VGF2aWx5.action.ZXh0cmFjdA.option.Zm9ybWF0.desc": {
-          "source": "The form the page text is returned in.  `markdown` keeps headings, lists and links; `text` is prose only; `html_tags` keeps the original tags.",
-          "message": "頁面文字返回的形式。`markdown` 會保留標題、清單與連結；`text` 只給純敘述文字；`html_tags` 保留原始標籤。"
+          "source": "The form the page text is returned in.  `markdown` keeps headings, lists and links. `text` is prose only. Legacy `html_tags` is accepted but omitted from requests.",
+          "message": "頁面文字的回傳格式。`markdown` 會保留標題、清單與連結，`text` 則僅保留純文字。舊版 `html_tags` 雖仍接受但請求時會省略。"
         },
         "app.VGF2aWx5.action.ZXh0cmFjdA.option.Zm9ybWF0.allowed-value.c3RyaW5nOm1hcmtkb3du.display_name": {
           "source": "Markdown",
@@ -1498,6 +1574,18 @@
         "app.VGF2aWx5.action.ZXh0cmFjdA.option.aW5jbHVkZV9mYXZpY29u.desc": {
           "source": "Return each page's favicon URL, for rendering a source list.",
           "message": "返回每個頁面的網站圖示網址，以便呈現來源清單。"
+        },
+        "app.VGF2aWx5.action.ZXh0cmFjdA.option.aW5jbHVkZV9wdWJsaXNoZWRfZGF0ZQ.display_name": {
+          "source": "Include publication date",
+          "message": "包含發佈日期"
+        },
+        "app.VGF2aWx5.action.ZXh0cmFjdA.option.aW5jbHVkZV9wdWJsaXNoZWRfZGF0ZQ.short_desc": {
+          "source": "Return the publication date when available",
+          "message": "有資料時回傳發佈日期"
+        },
+        "app.VGF2aWx5.action.ZXh0cmFjdA.option.aW5jbHVkZV9wdWJsaXNoZWRfZGF0ZQ.desc": {
+          "source": "Include `published_date` for pages with a detectable publication date.",
+          "message": "為可偵測到發佈日期的頁面加入 `published_date` 欄位。"
         },
         "app.VGF2aWx5.action.ZXh0cmFjdA.option.aW5jbHVkZV91c2FnZQ.display_name": {
           "source": "Credit usage",
@@ -2106,6 +2194,18 @@
         "app.VGF2aWx5.action.Z2V0LXJlc2VhcmNo.option.cmVxdWVzdF9pZA.desc": {
           "source": "The research task to read, as returned by **Start Research** in `request_id`.\n\nThe dropdown lists the research tasks this account has started, taken from the usage log.  The log is written a few minutes after a task starts, so a task begun moments ago is not in it yet: use the `request_id` **Start Research** returned.",
           "message": "要讀取的研究工作，也就是 **啟動研究** 在 `request_id` 中返回的值。\n\n下拉式清單會列出這個帳戶已啟動的研究工作，資料取自用量紀錄。紀錄會在工作啟動數分鐘後才寫入，因此剛啟動的工作尚未出現在其中：此時請使用 **啟動研究** 返回的 `request_id`。"
+        },
+        "app.VGF2aWx5.action.Z2V0LXJlc2VhcmNo.option.aW5jbHVkZV91c2FnZQ.display_name": {
+          "source": "Include credit usage",
+          "message": "包含點數使用量"
+        },
+        "app.VGF2aWx5.action.Z2V0LXJlc2VhcmNo.option.aW5jbHVkZV91c2FnZQ.short_desc": {
+          "source": "Return the credits used for this task",
+          "message": "回傳此任務消耗的點數"
+        },
+        "app.VGF2aWx5.action.Z2V0LXJlc2VhcmNo.option.aW5jbHVkZV91c2FnZQ.desc": {
+          "source": "Include credit usage in the research report.",
+          "message": "在研究報告中包含點數使用量資訊。"
         },
         "app.VGF2aWx5.action.dXNhZ2U.display_name": {
           "source": "Get credit usage",

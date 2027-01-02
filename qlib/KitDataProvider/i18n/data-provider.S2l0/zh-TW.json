@@ -1664,8 +1664,8 @@
           "message": "建立新的購買記錄"
         },
         "app.S2l0.action.Y3JlYXRlLXB1cmNoYXNl.desc": {
-          "source": "Create a new purchase record in Kit for e-commerce tracking",
-          "message": "在 Kit 中建立新的購買記錄以進行電子商務追蹤"
+          "source": "Create a purchase for e-commerce tracking. Kit requires the buyer's email, transaction ID, status, subtotal, tax, shipping, discount, total, currency, transaction time and products. For each product supply name, pid, lid, quantity, unit_price and sku.",
+          "message": "建立用於電子商務追蹤的購買紀錄。Kit 需要買家電子郵件、交易 ID、狀態、小計、稅額、運費、折扣、總金額、幣別、交易時間與商品。每項商品皆須提供 name、pid、lid、quantity、unit_price 與 sku。"
         },
         "app.S2l0.action.Y3JlYXRlLXB1cmNoYXNl.option.ZW1haWxfYWRkcmVzcw.display_name": {
           "source": "Email address",
@@ -1700,8 +1700,8 @@
           "message": "購買項目中的產品清單"
         },
         "app.S2l0.action.Y3JlYXRlLXB1cmNoYXNl.option.cHJvZHVjdHM.desc": {
-          "source": "A list of products in the purchase, each containing product details such as `name`, `pid`, `lid`, `quantity`, and `unit_price`",
-          "message": "購買項目中的產品清單，每個產品皆包含如 `name`、`pid`、`lid`、`quantity` 和 `unit_price` 等產品詳細資訊"
+          "source": "A list of products in the purchase, each containing product details such as `name`, `pid`, `lid`, `quantity`, `unit_price`, and `sku`",
+          "message": "此次購買的商品清單，每項包含 `name`、`pid`、`lid`、`quantity`、`unit_price` 與 `sku` 等商品明細"
         },
         "app.S2l0.action.Y3JlYXRlLXB1cmNoYXNl.option.cHJvZHVjdHM.field.bGlk.display_name": {
           "source": "Line item ID",
@@ -1784,8 +1784,8 @@
           "message": "貨幣代碼"
         },
         "app.S2l0.action.Y3JlYXRlLXB1cmNoYXNl.option.Y3VycmVuY3k.desc": {
-          "source": "The ISO 4217 currency code for the purchase (defaults to `USD`)",
-          "message": "購買項目的 ISO 4217 貨幣代碼（預設為 `USD`）"
+          "source": "The three-letter ISO 4217 currency code required by Kit",
+          "message": "Kit 必填的三碼 ISO 4217 幣別代碼"
         },
         "app.S2l0.action.Y3JlYXRlLXB1cmNoYXNl.option.dHJhbnNhY3Rpb25fdGltZQ.display_name": {
           "source": "Transaction time",
@@ -1796,8 +1796,8 @@
           "message": "交易發生的時間"
         },
         "app.S2l0.action.Y3JlYXRlLXB1cmNoYXNl.option.dHJhbnNhY3Rpb25fdGltZQ.desc": {
-          "source": "The timestamp when the transaction occurred",
-          "message": "交易發生的時間戳記"
+          "source": "The timestamp when the transaction occurred. Kit requires this field",
+          "message": "交易發生的時間戳記，此為 Kit 必填欄位"
         },
         "app.S2l0.action.Y3JlYXRlLXB1cmNoYXNl.option.c3VidG90YWw.display_name": {
           "source": "Subtotal",
@@ -1808,8 +1808,8 @@
           "message": "購買小計"
         },
         "app.S2l0.action.Y3JlYXRlLXB1cmNoYXNl.option.c3VidG90YWw.desc": {
-          "source": "The subtotal amount of the purchase before tax, shipping, and discount",
-          "message": "購買項目在稅金、運費和折扣前的小計金額"
+          "source": "The subtotal amount of the purchase before tax, shipping, and discount. Kit requires this field",
+          "message": "扣除折扣並加上稅額與運費前的購買小計金額，此為 Kit 必填欄位"
         },
         "app.S2l0.action.Y3JlYXRlLXB1cmNoYXNl.option.dGF4.display_name": {
           "source": "Tax",
@@ -1820,8 +1820,8 @@
           "message": "稅額"
         },
         "app.S2l0.action.Y3JlYXRlLXB1cmNoYXNl.option.dGF4.desc": {
-          "source": "The tax amount applied to the purchase",
-          "message": "套用至購買項目的稅額"
+          "source": "The tax amount applied to the purchase. Kit requires this field",
+          "message": "此筆購買適用的稅額，此為 Kit 必填欄位"
         },
         "app.S2l0.action.Y3JlYXRlLXB1cmNoYXNl.option.c2hpcHBpbmc.display_name": {
           "source": "Shipping",
@@ -1832,8 +1832,8 @@
           "message": "運費"
         },
         "app.S2l0.action.Y3JlYXRlLXB1cmNoYXNl.option.c2hpcHBpbmc.desc": {
-          "source": "The shipping cost for the purchase",
-          "message": "購買項目的運費"
+          "source": "The shipping cost for the purchase. Kit requires this field",
+          "message": "此筆購買的運費金額，此為 Kit 必填欄位"
         },
         "app.S2l0.action.Y3JlYXRlLXB1cmNoYXNl.option.ZGlzY291bnQ.display_name": {
           "source": "Discount",
@@ -1844,8 +1844,8 @@
           "message": "折扣金額"
         },
         "app.S2l0.action.Y3JlYXRlLXB1cmNoYXNl.option.ZGlzY291bnQ.desc": {
-          "source": "The discount amount applied to the purchase",
-          "message": "套用至購買項目的折扣金額"
+          "source": "The discount amount applied to the purchase. Kit requires this field",
+          "message": "此筆購買套用的折扣金額，此為 Kit 必填欄位"
         },
         "app.S2l0.action.Y3JlYXRlLXB1cmNoYXNl.option.dG90YWw.display_name": {
           "source": "Total",
@@ -1856,8 +1856,8 @@
           "message": "總金額"
         },
         "app.S2l0.action.Y3JlYXRlLXB1cmNoYXNl.option.dG90YWw.desc": {
-          "source": "The total amount of the purchase",
-          "message": "購買項目的總金額"
+          "source": "The total amount of the purchase. Kit requires this field",
+          "message": "此筆購買的總金額，此為 Kit 必填欄位"
         },
         "app.S2l0.action.Y3JlYXRlLXB1cmNoYXNl.option.c3RhdHVz.display_name": {
           "source": "Status",
@@ -1868,8 +1868,8 @@
           "message": "購買狀態"
         },
         "app.S2l0.action.Y3JlYXRlLXB1cmNoYXNl.option.c3RhdHVz.desc": {
-          "source": "The current status of the purchase",
-          "message": "購買項目的目前狀態"
+          "source": "The current status of the purchase. Kit requires this field",
+          "message": "此筆購買目前的狀態，此為 Kit 必填欄位"
         },
         "app.S2l0.action.bGlzdC1wdXJjaGFzZXM.display_name": {
           "source": "List purchases",

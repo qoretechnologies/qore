@@ -3232,8 +3232,8 @@
           "message": "Aktualizovať existujúcu zručnosť (Beta)"
         },
         "app.QW50aHJvcGlj.action.dXBkYXRlLXNraWxs.desc": {
-          "source": "Update an existing custom skill. Requires the Skills API beta.",
-          "message": "Aktualizujte existujúcu vlastnú zručnosť. Vyžaduje beta verziu Skills API."
+          "source": "Publish a new version of a custom skill and return that version. The display title is used in the generated SKILL.md and does not rename the skill. Requires the Skills API beta.",
+          "message": "Publikovať novú verziu vlastnej zručnosti a vrátiť túto verziu. Zobrazovaný názov sa použije vo vygenerovanom súbore SKILL.md a zručnosť nepremenuje. Vyžaduje beta verziu Skills API."
         },
         "app.QW50aHJvcGlj.action.dXBkYXRlLXNraWxs.option.c2tpbGxfaWQ.display_name": {
           "source": "Skill ID",

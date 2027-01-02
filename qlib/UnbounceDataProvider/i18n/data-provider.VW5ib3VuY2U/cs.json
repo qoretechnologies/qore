@@ -1204,8 +1204,8 @@
           "message": "Filtr data od"
         },
         "app.VW5ib3VuY2U.action.Y3JlYXRlLWxlYWQtZGVsZXRpb24tcmVxdWVzdA.option.ZnJvbQ.desc": {
-          "source": "Delete leads created on or after this date",
-          "message": "Smazat zájemce vytvořené v toto datum nebo později"
+          "source": "Delete leads created on or after this date. Requires `to`",
+          "message": "Smazat leady vytvořené k tomuto datu nebo později. Vyžaduje `to`"
         },
         "app.VW5ib3VuY2U.action.Y3JlYXRlLWxlYWQtZGVsZXRpb24tcmVxdWVzdA.option.dG8.display_name": {
           "source": "To",
@@ -1216,8 +1216,8 @@
           "message": "Filtr data do"
         },
         "app.VW5ib3VuY2U.action.Y3JlYXRlLWxlYWQtZGVsZXRpb24tcmVxdWVzdA.option.dG8.desc": {
-          "source": "Delete leads created on or before this date",
-          "message": "Smazat zájemce vytvořené v toto datum nebo dříve"
+          "source": "Delete leads created on or before this date. Requires `from`",
+          "message": "Smazat leady vytvořené k tomuto datu nebo dříve. Vyžaduje `from`"
         },
         "app.VW5ib3VuY2U.action.Z2V0LXVzZXI.display_name": {
           "source": "Get user",

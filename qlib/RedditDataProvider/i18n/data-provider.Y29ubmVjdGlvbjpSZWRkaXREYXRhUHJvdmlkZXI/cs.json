@@ -1,0 +1,33 @@
+{
+  "schema_version": 1,
+  "locales": {
+    "cs": {
+      "messages": {
+        "connection.UmVkZGl0RGF0YVByb3ZpZGVy.scheme.UmVkZGl0UmVzdENvbm5lY3Rpb24.display_name": {
+          "source": "Reddit",
+          "message": "Reddit"
+        },
+        "connection.UmVkZGl0RGF0YVByb3ZpZGVy.scheme.UmVkZGl0UmVzdENvbm5lY3Rpb24.short_desc": {
+          "source": "Connect to the Reddit Data API",
+          "message": "Připojit k Reddit Data API"
+        },
+        "connection.UmVkZGl0RGF0YVByb3ZpZGVy.scheme.UmVkZGl0UmVzdENvbm5lY3Rpb24.desc": {
+          "source": "Authorize a registered Reddit web application with its client ID and secret. Register the exact callback URL and select only the scopes required by your actions.",
+          "message": "Autorizujte registrovanou webovou aplikaci Reddit pomocí jejího ID klienta a tajného klíče. Zaregistrujte přesnou zpětnou adresu URL a vyberte pouze rozsahy vyžadované vašimi akcemi."
+        },
+        "connection.UmVkZGl0RGF0YVByb3ZpZGVy.scheme.UmVkZGl0UmVzdENvbm5lY3Rpb24.option.dXNlcl9hZ2VudA.display_name": {
+          "source": "User agent",
+          "message": "User agent"
+        },
+        "connection.UmVkZGl0RGF0YVByb3ZpZGVy.scheme.UmVkZGl0UmVzdENvbm5lY3Rpb24.option.dXNlcl9hZ2VudA.short_desc": {
+          "source": "Identifies the caller to Reddit",
+          "message": "Identifikuje volajícího vůči Redditu"
+        },
+        "connection.UmVkZGl0RGF0YVByb3ZpZGVy.scheme.UmVkZGl0UmVzdENvbm5lY3Rpb24.option.dXNlcl9hZ2VudA.desc": {
+          "source": "Set a descriptive User-Agent identifying your application and version.",
+          "message": "Nastavte popisnou hlavičku User-Agent identifikující vaši aplikaci a její verzi."
+        }
+      }
+    }
+  }
+}

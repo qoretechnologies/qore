@@ -2668,8 +2668,8 @@
           "message": "注文の一覧表示と検索"
         },
         "app.U2hpcHBv.action.bGlzdC1vcmRlcnM.desc": {
-          "source": "Retrieve a list of orders from Shippo with optional filtering by creation date, shop app, or order status.",
-          "message": "Shippoから注文リストを取得します。作成日、ショップアプリ、または注文ステータスによる任意のフィルタリングが可能です。"
+          "source": "Retrieve a list of orders from Shippo with optional filtering by shop app, or order status.",
+          "message": "ショップアプリまたは注文ステータスによるオプションのフィルタリングを使用して、Shippo から注文のリストを取得します。"
         },
         "app.U2hpcHBv.action.bGlzdC1vcmRlcnM.option.b3JkZXJfc3RhdHVz.display_name": {
           "source": "Order status",

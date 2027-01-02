@@ -512,8 +512,8 @@
           "message": "下載資料來源檔案"
         },
         "app.VGFibGVhdQ.action.ZG93bmxvYWQtZGF0YXNvdXJjZQ.desc": {
-          "source": "Download the datasource file content from Tableau",
-          "message": "從 Tableau 下載資料來源檔案內容"
+          "source": "Download up to 64 MiB of binary datasource content with available file metadata",
+          "message": "下載最多 64 MiB 的二進位資料來源內容及可用的檔案中繼資料"
         },
         "app.VGFibGVhdQ.action.ZG93bmxvYWQtZGF0YXNvdXJjZQ.option.ZGF0YXNvdXJjZV9pZA.display_name": {
           "source": "Datasource ID",

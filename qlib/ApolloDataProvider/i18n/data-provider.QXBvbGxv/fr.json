@@ -736,8 +736,8 @@
           "message": "Domaine"
         },
         "app.QXBvbGxv.action.c2VhcmNoLWFjY291bnRz.option.ZG9tYWlu.short_desc": {
-          "source": "Filter by domain",
-          "message": "Filtrer par domaine"
+          "source": "Ignored because Apollo account search has no domain filter",
+          "message": "Ignoré, car la recherche de comptes Apollo ne propose aucun filtre par domaine"
         },
         "app.QXBvbGxv.action.c2VhcmNoLWFjY291bnRz.option.bGltaXQ.display_name": {
           "source": "Limit",
@@ -1092,12 +1092,24 @@
           "message": "Domaines"
         },
         "app.QXBvbGxv.action.YnVsay1lbnJpY2gtb3JnYW5pemF0aW9ucw.option.ZG9tYWlucw.short_desc": {
-          "source": "List of domains to enrich",
-          "message": "Liste des domaines à enrichir"
+          "source": "List of organization domains",
+          "message": "Liste des domaines des organisations"
         },
         "app.QXBvbGxv.action.YnVsay1lbnJpY2gtb3JnYW5pemF0aW9ucw.option.ZG9tYWlucw.desc": {
-          "source": "List of organization domains to enrich",
-          "message": "Liste des domaines d'organisation à enrichir"
+          "source": "One to ten domains to enrich. Supply domains or details.",
+          "message": "Un à dix domaines à enrichir. Renseignez domains ou details."
+        },
+        "app.QXBvbGxv.action.YnVsay1lbnJpY2gtb3JnYW5pemF0aW9ucw.option.ZGV0YWlscw.display_name": {
+          "source": "Organization details",
+          "message": "Informations sur les organisations"
+        },
+        "app.QXBvbGxv.action.YnVsay1lbnJpY2gtb3JnYW5pemF0aW9ucw.option.ZGV0YWlscw.short_desc": {
+          "source": "One to ten organizations to enrich",
+          "message": "Une à dix organisations à enrichir"
+        },
+        "app.QXBvbGxv.action.YnVsay1lbnJpY2gtb3JnYW5pemF0aW9ucw.option.ZGV0YWlscw.desc": {
+          "source": "Use domain, linkedin_url, name, or website. Details take precedence over domains.",
+          "message": "Utilisez domain, linkedin_url, name ou website. Le champ details est prioritaire sur domains."
         },
         "app.QXBvbGxv.action.c2VhcmNoLXBlb3BsZQ.display_name": {
           "source": "Search people",

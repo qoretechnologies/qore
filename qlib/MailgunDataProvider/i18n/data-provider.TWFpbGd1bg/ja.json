@@ -795,6 +795,14 @@
           "source": "List all configured inbound email routes for processing incoming emails.",
           "message": "受信メールを処理するために設定されたすべてのインバウンドメールルートを一覧表示します。"
         },
+        "app.TWFpbGd1bg.action.bGlzdC1yb3V0ZXM.option.c2tpcA.display_name": {
+          "source": "Skip",
+          "message": "スキップ"
+        },
+        "app.TWFpbGd1bg.action.bGlzdC1yb3V0ZXM.option.c2tpcA.short_desc": {
+          "source": "Number of routes to skip",
+          "message": "スキップするルート数"
+        },
         "app.TWFpbGd1bg.action.bGlzdC1yb3V0ZXM.option.bGltaXQ.display_name": {
           "source": "Limit",
           "message": "上限"

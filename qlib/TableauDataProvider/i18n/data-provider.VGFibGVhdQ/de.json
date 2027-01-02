@@ -512,8 +512,8 @@
           "message": "Datenquellendatei herunterladen"
         },
         "app.VGFibGVhdQ.action.ZG93bmxvYWQtZGF0YXNvdXJjZQ.desc": {
-          "source": "Download the datasource file content from Tableau",
-          "message": "Dateiinhalte der Datenquelle von Tableau herunterladen"
+          "source": "Download up to 64 MiB of binary datasource content with available file metadata",
+          "message": "Bis zu 64 MiB Binärdaten einer Datenquelle mit den verfügbaren Dateimetadaten herunterladen"
         },
         "app.VGFibGVhdQ.action.ZG93bmxvYWQtZGF0YXNvdXJjZQ.option.ZGF0YXNvdXJjZV9pZA.display_name": {
           "source": "Datasource ID",

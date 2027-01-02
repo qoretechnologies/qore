@@ -512,8 +512,8 @@
           "message": "Download a datasource file"
         },
         "app.VGFibGVhdQ.action.ZG93bmxvYWQtZGF0YXNvdXJjZQ.desc": {
-          "source": "Download the datasource file content from Tableau",
-          "message": "Download the datasource file content from Tableau"
+          "source": "Download up to 64 MiB of binary datasource content with available file metadata",
+          "message": "Download up to 64 MiB of binary datasource content with available file metadata"
         },
         "app.VGFibGVhdQ.action.ZG93bmxvYWQtZGF0YXNvdXJjZQ.option.ZGF0YXNvdXJjZV9pZA.display_name": {
           "source": "Datasource ID",

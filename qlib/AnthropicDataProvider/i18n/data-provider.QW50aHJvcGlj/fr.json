@@ -3232,8 +3232,8 @@
           "message": "Mettre à jour une compétence existante (Bêta)"
         },
         "app.QW50aHJvcGlj.action.dXBkYXRlLXNraWxs.desc": {
-          "source": "Update an existing custom skill. Requires the Skills API beta.",
-          "message": "Mettre à jour une compétence personnalisée existante. Nécessite la version bêta de l'API Skills."
+          "source": "Publish a new version of a custom skill and return that version. The display title is used in the generated SKILL.md and does not rename the skill. Requires the Skills API beta.",
+          "message": "Publier une nouvelle version d’une compétence personnalisée et renvoyer cette version. Le titre affiché est utilisé dans le fichier SKILL.md généré et ne modifie pas le nom de la compétence. La version bêta de Skills API est requise."
         },
         "app.QW50aHJvcGlj.action.dXBkYXRlLXNraWxs.option.c2tpbGxfaWQ.display_name": {
           "source": "Skill ID",

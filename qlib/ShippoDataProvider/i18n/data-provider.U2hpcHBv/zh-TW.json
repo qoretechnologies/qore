@@ -2668,8 +2668,8 @@
           "message": "列出並搜尋訂單"
         },
         "app.U2hpcHBv.action.bGlzdC1vcmRlcnM.desc": {
-          "source": "Retrieve a list of orders from Shippo with optional filtering by creation date, shop app, or order status.",
-          "message": "從 Shippo 擷取訂單清單，可選擇依建立日期、商店應用程式或訂單狀態進行篩選。"
+          "source": "Retrieve a list of orders from Shippo with optional filtering by shop app, or order status.",
+          "message": "從 Shippo 取得訂單清單，可選擇依商店應用程式或訂單狀態進行篩選。"
         },
         "app.U2hpcHBv.action.bGlzdC1vcmRlcnM.option.b3JkZXJfc3RhdHVz.display_name": {
           "source": "Order status",

@@ -2471,6 +2471,18 @@
           "source": "New time-to-live for the cached content (e.g., `3600s` for one hour)",
           "message": "캐시된 콘텐츠의 새 유효 기간(TTL)(예: 1시간의 경우 `3600s`)"
         },
+        "app.R2VtaW5p.action.dXBkYXRlLWNhY2hlZC1jb250ZW50.option.dXBkYXRlTWFzaw.display_name": {
+          "source": "Update mask",
+          "message": "업데이트 마스크"
+        },
+        "app.R2VtaW5p.action.dXBkYXRlLWNhY2hlZC1jb250ZW50.option.dXBkYXRlTWFzaw.short_desc": {
+          "source": "Update mask",
+          "message": "업데이트 마스크"
+        },
+        "app.R2VtaW5p.action.dXBkYXRlLWNhY2hlZC1jb250ZW50.option.dXBkYXRlTWFzaw.desc": {
+          "source": "Comma-separated fields to update, such as ttl or expireTime.",
+          "message": "ttl 또는 expireTime과 같이 업데이트할 쉼표로 구분된 필드입니다."
+        },
         "app.R2VtaW5p.action.Y3JlYXRlLWZpbGUtc2VhcmNoLXN0b3Jl.display_name": {
           "source": "Create file search store",
           "message": "파일 검색 저장소 생성"
@@ -2518,6 +2530,18 @@
         "app.R2VtaW5p.action.ZGVsZXRlLWZpbGUtc2VhcmNoLXN0b3Jl.option.ZmlsZVNlYXJjaFN0b3Jl.desc": {
           "source": "The resource name of the file search store to delete",
           "message": "삭제할 파일 검색 저장소의 리소스 이름"
+        },
+        "app.R2VtaW5p.action.ZGVsZXRlLWZpbGUtc2VhcmNoLXN0b3Jl.option.Zm9yY2U.display_name": {
+          "source": "Force deletion",
+          "message": "강제 삭제"
+        },
+        "app.R2VtaW5p.action.ZGVsZXRlLWZpbGUtc2VhcmNoLXN0b3Jl.option.Zm9yY2U.short_desc": {
+          "source": "Force deletion",
+          "message": "강제 삭제"
+        },
+        "app.R2VtaW5p.action.ZGVsZXRlLWZpbGUtc2VhcmNoLXN0b3Jl.option.Zm9yY2U.desc": {
+          "source": "Delete the store even if it contains documents. This also deletes its documents.",
+          "message": "문서가 포함되어 있더라도 저장소를 삭제합니다. 저장소의 문서도 함께 삭제됩니다."
         },
         "app.R2VtaW5p.action.aW1wb3J0LWZpbGUtdG8tc3RvcmU.display_name": {
           "source": "Import file to search store",

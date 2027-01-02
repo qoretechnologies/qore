@@ -2668,8 +2668,8 @@
           "message": "Список і пошук замовлень"
         },
         "app.U2hpcHBv.action.bGlzdC1vcmRlcnM.desc": {
-          "source": "Retrieve a list of orders from Shippo with optional filtering by creation date, shop app, or order status.",
-          "message": "Отримати список замовлень із Shippo з можливістю фільтрації за датою створення, додатком магазину або статусом замовлення."
+          "source": "Retrieve a list of orders from Shippo with optional filtering by shop app, or order status.",
+          "message": "Отримайте список замовлень із Shippo з можливістю фільтрування за застосунком магазину або статусом замовлення."
         },
         "app.U2hpcHBv.action.bGlzdC1vcmRlcnM.option.b3JkZXJfc3RhdHVz.display_name": {
           "source": "Order status",

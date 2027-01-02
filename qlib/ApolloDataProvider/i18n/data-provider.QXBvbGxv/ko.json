@@ -736,8 +736,8 @@
           "message": "도메인"
         },
         "app.QXBvbGxv.action.c2VhcmNoLWFjY291bnRz.option.ZG9tYWlu.short_desc": {
-          "source": "Filter by domain",
-          "message": "도메인으로 필터링"
+          "source": "Ignored because Apollo account search has no domain filter",
+          "message": "Apollo 계정 검색에는 도메인 필터가 없으므로 무시됩니다"
         },
         "app.QXBvbGxv.action.c2VhcmNoLWFjY291bnRz.option.bGltaXQ.display_name": {
           "source": "Limit",
@@ -1092,12 +1092,24 @@
           "message": "도메인"
         },
         "app.QXBvbGxv.action.YnVsay1lbnJpY2gtb3JnYW5pemF0aW9ucw.option.ZG9tYWlucw.short_desc": {
-          "source": "List of domains to enrich",
-          "message": "보강할 도메인 목록"
+          "source": "List of organization domains",
+          "message": "조직 도메인 목록"
         },
         "app.QXBvbGxv.action.YnVsay1lbnJpY2gtb3JnYW5pemF0aW9ucw.option.ZG9tYWlucw.desc": {
-          "source": "List of organization domains to enrich",
-          "message": "보강할 조직 도메인 목록"
+          "source": "One to ten domains to enrich. Supply domains or details.",
+          "message": "보강할 도메인 1~10개. domains 또는 details를 제공하세요."
+        },
+        "app.QXBvbGxv.action.YnVsay1lbnJpY2gtb3JnYW5pemF0aW9ucw.option.ZGV0YWlscw.display_name": {
+          "source": "Organization details",
+          "message": "조직 세부 정보"
+        },
+        "app.QXBvbGxv.action.YnVsay1lbnJpY2gtb3JnYW5pemF0aW9ucw.option.ZGV0YWlscw.short_desc": {
+          "source": "One to ten organizations to enrich",
+          "message": "보강할 조직 1~10개"
+        },
+        "app.QXBvbGxv.action.YnVsay1lbnJpY2gtb3JnYW5pemF0aW9ucw.option.ZGV0YWlscw.desc": {
+          "source": "Use domain, linkedin_url, name, or website. Details take precedence over domains.",
+          "message": "domain, linkedin_url, name 또는 website를 사용하세요. details가 domains보다 우선합니다."
         },
         "app.QXBvbGxv.action.c2VhcmNoLXBlb3BsZQ.display_name": {
           "source": "Search people",

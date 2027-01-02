@@ -1664,8 +1664,8 @@
           "message": "Створити новий запис покупки"
         },
         "app.S2l0.action.Y3JlYXRlLXB1cmNoYXNl.desc": {
-          "source": "Create a new purchase record in Kit for e-commerce tracking",
-          "message": "Створити новий запис покупки в Kit для відстеження електронної комерції"
+          "source": "Create a purchase for e-commerce tracking. Kit requires the buyer's email, transaction ID, status, subtotal, tax, shipping, discount, total, currency, transaction time and products. For each product supply name, pid, lid, quantity, unit_price and sku.",
+          "message": "Створіть запис про покупку для відстеження електронної торгівлі. Kit вимагає електронну адресу покупця, ідентифікатор транзакції, статус, проміжну суму, податок, вартість доставки, знижку, загальну суму, валюту, час транзакції та товари. Для кожного товару вкажіть name, pid, lid, quantity, unit_price і sku."
         },
         "app.S2l0.action.Y3JlYXRlLXB1cmNoYXNl.option.ZW1haWxfYWRkcmVzcw.display_name": {
           "source": "Email address",
@@ -1700,8 +1700,8 @@
           "message": "Список товарів у покупці"
         },
         "app.S2l0.action.Y3JlYXRlLXB1cmNoYXNl.option.cHJvZHVjdHM.desc": {
-          "source": "A list of products in the purchase, each containing product details such as `name`, `pid`, `lid`, `quantity`, and `unit_price`",
-          "message": "Список товарів у покупці, кожен із яких містить такі відомості про товар, як `name`, `pid`, `lid`, `quantity` та `unit_price`"
+          "source": "A list of products in the purchase, each containing product details such as `name`, `pid`, `lid`, `quantity`, `unit_price`, and `sku`",
+          "message": "Список придбаних товарів із відомостями про кожен із них, як-от `name`, `pid`, `lid`, `quantity`, `unit_price` і `sku`"
         },
         "app.S2l0.action.Y3JlYXRlLXB1cmNoYXNl.option.cHJvZHVjdHM.field.bGlk.display_name": {
           "source": "Line item ID",
@@ -1784,8 +1784,8 @@
           "message": "Код валюти"
         },
         "app.S2l0.action.Y3JlYXRlLXB1cmNoYXNl.option.Y3VycmVuY3k.desc": {
-          "source": "The ISO 4217 currency code for the purchase (defaults to `USD`)",
-          "message": "Код валюти за стандартом ISO 4217 для покупки (за замовчуванням `USD`)"
+          "source": "The three-letter ISO 4217 currency code required by Kit",
+          "message": "Трилітерний код валюти за ISO 4217, якого вимагає Kit"
         },
         "app.S2l0.action.Y3JlYXRlLXB1cmNoYXNl.option.dHJhbnNhY3Rpb25fdGltZQ.display_name": {
           "source": "Transaction time",
@@ -1796,8 +1796,8 @@
           "message": "Коли відбулася транзакція"
         },
         "app.S2l0.action.Y3JlYXRlLXB1cmNoYXNl.option.dHJhbnNhY3Rpb25fdGltZQ.desc": {
-          "source": "The timestamp when the transaction occurred",
-          "message": "Мітка часу здійснення транзакції"
+          "source": "The timestamp when the transaction occurred. Kit requires this field",
+          "message": "Часова позначка транзакції. Kit вимагає це поле"
         },
         "app.S2l0.action.Y3JlYXRlLXB1cmNoYXNl.option.c3VidG90YWw.display_name": {
           "source": "Subtotal",
@@ -1808,8 +1808,8 @@
           "message": "Проміжна сума покупки"
         },
         "app.S2l0.action.Y3JlYXRlLXB1cmNoYXNl.option.c3VidG90YWw.desc": {
-          "source": "The subtotal amount of the purchase before tax, shipping, and discount",
-          "message": "Проміжна сума покупки без урахування податків, доставки та знижки"
+          "source": "The subtotal amount of the purchase before tax, shipping, and discount. Kit requires this field",
+          "message": "Проміжна сума покупки до врахування податку, доставки та знижки. Kit вимагає це поле"
         },
         "app.S2l0.action.Y3JlYXRlLXB1cmNoYXNl.option.dGF4.display_name": {
           "source": "Tax",
@@ -1820,8 +1820,8 @@
           "message": "Сума податку"
         },
         "app.S2l0.action.Y3JlYXRlLXB1cmNoYXNl.option.dGF4.desc": {
-          "source": "The tax amount applied to the purchase",
-          "message": "Сума податку, застосована до покупки"
+          "source": "The tax amount applied to the purchase. Kit requires this field",
+          "message": "Сума податку, нарахованого на покупку. Kit вимагає це поле"
         },
         "app.S2l0.action.Y3JlYXRlLXB1cmNoYXNl.option.c2hpcHBpbmc.display_name": {
           "source": "Shipping",
@@ -1832,8 +1832,8 @@
           "message": "Вартість доставки"
         },
         "app.S2l0.action.Y3JlYXRlLXB1cmNoYXNl.option.c2hpcHBpbmc.desc": {
-          "source": "The shipping cost for the purchase",
-          "message": "Вартість доставки для покупки"
+          "source": "The shipping cost for the purchase. Kit requires this field",
+          "message": "Вартість доставки покупки. Kit вимагає це поле"
         },
         "app.S2l0.action.Y3JlYXRlLXB1cmNoYXNl.option.ZGlzY291bnQ.display_name": {
           "source": "Discount",
@@ -1844,8 +1844,8 @@
           "message": "Сума знижки"
         },
         "app.S2l0.action.Y3JlYXRlLXB1cmNoYXNl.option.ZGlzY291bnQ.desc": {
-          "source": "The discount amount applied to the purchase",
-          "message": "Сума знижки, застосована до покупки"
+          "source": "The discount amount applied to the purchase. Kit requires this field",
+          "message": "Сума знижки на покупку. Kit вимагає це поле"
         },
         "app.S2l0.action.Y3JlYXRlLXB1cmNoYXNl.option.dG90YWw.display_name": {
           "source": "Total",
@@ -1856,8 +1856,8 @@
           "message": "Загальна сума"
         },
         "app.S2l0.action.Y3JlYXRlLXB1cmNoYXNl.option.dG90YWw.desc": {
-          "source": "The total amount of the purchase",
-          "message": "Загальна сума покупки"
+          "source": "The total amount of the purchase. Kit requires this field",
+          "message": "Загальна сума покупки. Kit вимагає це поле"
         },
         "app.S2l0.action.Y3JlYXRlLXB1cmNoYXNl.option.c3RhdHVz.display_name": {
           "source": "Status",
@@ -1868,8 +1868,8 @@
           "message": "Статус покупки"
         },
         "app.S2l0.action.Y3JlYXRlLXB1cmNoYXNl.option.c3RhdHVz.desc": {
-          "source": "The current status of the purchase",
-          "message": "Поточний статус покупки"
+          "source": "The current status of the purchase. Kit requires this field",
+          "message": "Поточний статус покупки. Kit вимагає це поле"
         },
         "app.S2l0.action.bGlzdC1wdXJjaGFzZXM.display_name": {
           "source": "List purchases",

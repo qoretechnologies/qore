@@ -403,6 +403,18 @@
           "source": "use no content encoding",
           "message": "不使用內容編碼"
         },
+        "app.R2VuZXJpY1Jlc3Q.action.Y2FsbA.option.c2VuZF9vbmNl.display_name": {
+          "source": "Send only once",
+          "message": "僅傳送一次"
+        },
+        "app.R2VuZXJpY1Jlc3Q.action.Y2FsbA.option.c2VuZF9vbmNl.short_desc": {
+          "source": "Send the request at most once",
+          "message": "最多只傳送一次請求"
+        },
+        "app.R2VuZXJpY1Jlc3Q.action.Y2FsbA.option.c2VuZF9vbmNl.desc": {
+          "source": "If `true`, the request is sent to the server at most once: no redirect is followed, a refused login is not renewed, and nothing is sent again after an error. If the request may have reached the server and there is no complete response, the call fails with `REST-SEND-OUTCOME-UNKNOWN`. Cannot be used with `error_passthru` or `redirect_passthru`",
+          "message": "設為 `true` 時，請求最多只會傳送到伺服器一次：不會自動跟隨重新導向、登入遭拒時不會重新更新憑證，且發生錯誤後不會重試傳送。若請求可能已抵達伺服器但沒有完整回應，呼叫會以 `REST-SEND-OUTCOME-UNKNOWN` 失敗。不可與 `error_passthru` 或 `redirect_passthru` 並用"
+        },
         "app.R2VuZXJpY1Jlc3Q.action.Y2FsbA.option.b3BlbmFwaTM.display_name": {
           "source": "OpenApi 3 schema",
           "message": "OpenApi 3 結構描述"

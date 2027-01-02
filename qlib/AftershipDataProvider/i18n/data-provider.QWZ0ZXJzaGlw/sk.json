@@ -2155,6 +2155,18 @@
           "source": "Tracking number for the return shipment",
           "message": "Číslo sledovania pre spätnú zásielku"
         },
+        "app.QWZ0ZXJzaGlw.action.YWRkLXJldHVybi1zaGlwbWVudA.option.bGFiZWw.display_name": {
+          "source": "Shipping label",
+          "message": "Prepravný štítok"
+        },
+        "app.QWZ0ZXJzaGlw.action.YWRkLXJldHVybi1zaGlwbWVudA.option.bGFiZWw.short_desc": {
+          "source": "Return shipping label",
+          "message": "Spätný prepravný štítok"
+        },
+        "app.QWZ0ZXJzaGlw.action.YWRkLXJldHVybi1zaGlwbWVudA.option.bGFiZWw.desc": {
+          "source": "The shipping label object with its URL and total charge",
+          "message": "Objekt prepravného štítka s jeho adresou URL a celkovým poplatkom"
+        },
         "app.QWZ0ZXJzaGlw.action.YWRkLXJldHVybi1zaGlwbWVudA.option.Y291cmllcl9jb2Rl.display_name": {
           "source": "Courier code",
           "message": "Kód kuriéra"

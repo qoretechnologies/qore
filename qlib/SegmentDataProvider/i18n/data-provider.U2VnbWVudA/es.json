@@ -1228,24 +1228,24 @@
           "message": "Listar etiquetas"
         },
         "app.U2VnbWVudA.action.bGlzdC1sYWJlbHM.short_desc": {
-          "source": "List labels with cursor-based pagination",
-          "message": "Listar etiquetas con paginación basada en cursor"
+          "source": "List labels",
+          "message": "Listar etiquetas"
         },
         "app.U2VnbWVudA.action.bGlzdC1sYWJlbHM.desc": {
-          "source": "Retrieve a list of labels from Segment with cursor-based pagination.",
-          "message": "Recupera una lista de etiquetas de Segment con paginación basada en cursor."
+          "source": "Retrieve a list of labels from Segment.",
+          "message": "Obtiene una lista de etiquetas de Segment."
         },
         "app.U2VnbWVudA.action.bGlzdC1sYWJlbHM.option.Y291bnQ.display_name": {
           "source": "Count",
           "message": "Cantidad"
         },
         "app.U2VnbWVudA.action.bGlzdC1sYWJlbHM.option.Y291bnQ.short_desc": {
-          "source": "Number of results per page",
-          "message": "Número de resultados por página"
+          "source": "Legacy page size",
+          "message": "Tamaño de página de versiones anteriores"
         },
         "app.U2VnbWVudA.action.bGlzdC1sYWJlbHM.option.Y291bnQ.desc": {
-          "source": "Number of results per page (`1`-`1000`, default: `100`)",
-          "message": "Número de resultados por página (`1`-`1000`, predeterminado: `100`)"
+          "source": "Legacy page size. Segment returns all labels in one response.",
+          "message": "Tamaño de página de versiones anteriores. Segment devuelve todas las etiquetas en una sola respuesta."
         },
         "app.U2VnbWVudA.action.Y3JlYXRlLWxhYmVs.display_name": {
           "source": "Create label",

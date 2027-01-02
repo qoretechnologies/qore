@@ -1204,8 +1204,8 @@
           "message": "開始日期篩選條件"
         },
         "app.VW5ib3VuY2U.action.Y3JlYXRlLWxlYWQtZGVsZXRpb24tcmVxdWVzdA.option.ZnJvbQ.desc": {
-          "source": "Delete leads created on or after this date",
-          "message": "刪除在此日期或之後建立的潛在客戶"
+          "source": "Delete leads created on or after this date. Requires `to`",
+          "message": "刪除此日期（含）之後建立的潛在客戶。需要 `to`"
         },
         "app.VW5ib3VuY2U.action.Y3JlYXRlLWxlYWQtZGVsZXRpb24tcmVxdWVzdA.option.dG8.display_name": {
           "source": "To",
@@ -1216,8 +1216,8 @@
           "message": "結束日期篩選條件"
         },
         "app.VW5ib3VuY2U.action.Y3JlYXRlLWxlYWQtZGVsZXRpb24tcmVxdWVzdA.option.dG8.desc": {
-          "source": "Delete leads created on or before this date",
-          "message": "刪除在此日期或之前建立的潛在客戶"
+          "source": "Delete leads created on or before this date. Requires `from`",
+          "message": "刪除此日期（含）之前建立的潛在客戶。需要 `from`"
         },
         "app.VW5ib3VuY2U.action.Z2V0LXVzZXI.display_name": {
           "source": "Get user",

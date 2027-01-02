@@ -1228,24 +1228,24 @@
           "message": "Zoznam štítkov"
         },
         "app.U2VnbWVudA.action.bGlzdC1sYWJlbHM.short_desc": {
-          "source": "List labels with cursor-based pagination",
-          "message": "Zoznam štítkov s pagináciou pomocou kurzora"
+          "source": "List labels",
+          "message": "Vypísať štítky"
         },
         "app.U2VnbWVudA.action.bGlzdC1sYWJlbHM.desc": {
-          "source": "Retrieve a list of labels from Segment with cursor-based pagination.",
-          "message": "Získať zoznam štítkov zo služby Segment s pagináciou pomocou kurzora."
+          "source": "Retrieve a list of labels from Segment.",
+          "message": "Načítať zoznam štítkov zo služby Segment."
         },
         "app.U2VnbWVudA.action.bGlzdC1sYWJlbHM.option.Y291bnQ.display_name": {
           "source": "Count",
           "message": "Počet"
         },
         "app.U2VnbWVudA.action.bGlzdC1sYWJlbHM.option.Y291bnQ.short_desc": {
-          "source": "Number of results per page",
-          "message": "Počet výsledkov na stránku"
+          "source": "Legacy page size",
+          "message": "Staršia veľkosť stránky"
         },
         "app.U2VnbWVudA.action.bGlzdC1sYWJlbHM.option.Y291bnQ.desc": {
-          "source": "Number of results per page (`1`-`1000`, default: `100`)",
-          "message": "Počet výsledkov na stránku (`1`-`1000`, predvolené: `100`)"
+          "source": "Legacy page size. Segment returns all labels in one response.",
+          "message": "Staršia veľkosť stránky. Segment vracia všetky štítky v jednej odpovedi."
         },
         "app.U2VnbWVudA.action.Y3JlYXRlLWxhYmVs.display_name": {
           "source": "Create label",

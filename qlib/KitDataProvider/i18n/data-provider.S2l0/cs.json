@@ -1664,8 +1664,8 @@
           "message": "Vytvořit nový záznam o nákupu"
         },
         "app.S2l0.action.Y3JlYXRlLXB1cmNoYXNl.desc": {
-          "source": "Create a new purchase record in Kit for e-commerce tracking",
-          "message": "Vytvořit nový záznam o nákupu v Kit pro sledování e-commerce"
+          "source": "Create a purchase for e-commerce tracking. Kit requires the buyer's email, transaction ID, status, subtotal, tax, shipping, discount, total, currency, transaction time and products. For each product supply name, pid, lid, quantity, unit_price and sku.",
+          "message": "Vytvořit nákup pro sledování e-commerce. Kit vyžaduje e-mail kupujícího, ID transakce, stav, mezisoučet, daň, dopravu, slevu, celkovou částku, měnu, čas transakce a produkty. Pro každý produkt zadejte name, pid, lid, quantity, unit_price a sku."
         },
         "app.S2l0.action.Y3JlYXRlLXB1cmNoYXNl.option.ZW1haWxfYWRkcmVzcw.display_name": {
           "source": "Email address",
@@ -1700,8 +1700,8 @@
           "message": "Seznam produktů v nákupu"
         },
         "app.S2l0.action.Y3JlYXRlLXB1cmNoYXNl.option.cHJvZHVjdHM.desc": {
-          "source": "A list of products in the purchase, each containing product details such as `name`, `pid`, `lid`, `quantity`, and `unit_price`",
-          "message": "Seznam produktů v nákupu, z nichž každý obsahuje podrobnosti o produktu, jako je `name`, `pid`, `lid`, `quantity` a `unit_price`"
+          "source": "A list of products in the purchase, each containing product details such as `name`, `pid`, `lid`, `quantity`, `unit_price`, and `sku`",
+          "message": "Seznam produktů v nákupu, přičemž každý obsahuje podrobnosti o produktu, například `name`, `pid`, `lid`, `quantity`, `unit_price` a `sku`"
         },
         "app.S2l0.action.Y3JlYXRlLXB1cmNoYXNl.option.cHJvZHVjdHM.field.bGlk.display_name": {
           "source": "Line item ID",
@@ -1784,8 +1784,8 @@
           "message": "Kód měny"
         },
         "app.S2l0.action.Y3JlYXRlLXB1cmNoYXNl.option.Y3VycmVuY3k.desc": {
-          "source": "The ISO 4217 currency code for the purchase (defaults to `USD`)",
-          "message": "Kód měny ISO 4217 pro nákup (výchozí hodnota je `USD`)"
+          "source": "The three-letter ISO 4217 currency code required by Kit",
+          "message": "Třípísmenný kód měny ISO 4217 vyžadovaný službou Kit"
         },
         "app.S2l0.action.Y3JlYXRlLXB1cmNoYXNl.option.dHJhbnNhY3Rpb25fdGltZQ.display_name": {
           "source": "Transaction time",
@@ -1796,8 +1796,8 @@
           "message": "Kdy k transakci došlo"
         },
         "app.S2l0.action.Y3JlYXRlLXB1cmNoYXNl.option.dHJhbnNhY3Rpb25fdGltZQ.desc": {
-          "source": "The timestamp when the transaction occurred",
-          "message": "Časové razítko, kdy k transakci došlo"
+          "source": "The timestamp when the transaction occurred. Kit requires this field",
+          "message": "Časové razítko okamžiku uskutečnění transakce. Kit toto pole vyžaduje"
         },
         "app.S2l0.action.Y3JlYXRlLXB1cmNoYXNl.option.c3VidG90YWw.display_name": {
           "source": "Subtotal",
@@ -1808,8 +1808,8 @@
           "message": "Mezisoučet nákupu"
         },
         "app.S2l0.action.Y3JlYXRlLXB1cmNoYXNl.option.c3VidG90YWw.desc": {
-          "source": "The subtotal amount of the purchase before tax, shipping, and discount",
-          "message": "Mezisoučet nákupu před daní, dopravou a slevou"
+          "source": "The subtotal amount of the purchase before tax, shipping, and discount. Kit requires this field",
+          "message": "Mezisoučet nákupu před daní, dopravou a slevou. Kit toto pole vyžaduje"
         },
         "app.S2l0.action.Y3JlYXRlLXB1cmNoYXNl.option.dGF4.display_name": {
           "source": "Tax",
@@ -1820,8 +1820,8 @@
           "message": "Částka daně"
         },
         "app.S2l0.action.Y3JlYXRlLXB1cmNoYXNl.option.dGF4.desc": {
-          "source": "The tax amount applied to the purchase",
-          "message": "Částka daně uplatněná na nákup"
+          "source": "The tax amount applied to the purchase. Kit requires this field",
+          "message": "Částka daně uplatněná na nákup. Kit toto pole vyžaduje"
         },
         "app.S2l0.action.Y3JlYXRlLXB1cmNoYXNl.option.c2hpcHBpbmc.display_name": {
           "source": "Shipping",
@@ -1832,8 +1832,8 @@
           "message": "Cena dopravy"
         },
         "app.S2l0.action.Y3JlYXRlLXB1cmNoYXNl.option.c2hpcHBpbmc.desc": {
-          "source": "The shipping cost for the purchase",
-          "message": "Cena dopravy za nákup"
+          "source": "The shipping cost for the purchase. Kit requires this field",
+          "message": "Cena dopravy pro nákup. Kit toto pole vyžaduje"
         },
         "app.S2l0.action.Y3JlYXRlLXB1cmNoYXNl.option.ZGlzY291bnQ.display_name": {
           "source": "Discount",
@@ -1844,8 +1844,8 @@
           "message": "Částka slevy"
         },
         "app.S2l0.action.Y3JlYXRlLXB1cmNoYXNl.option.ZGlzY291bnQ.desc": {
-          "source": "The discount amount applied to the purchase",
-          "message": "Částka slevy uplatněná na nákup"
+          "source": "The discount amount applied to the purchase. Kit requires this field",
+          "message": "Částka slevy uplatněná na nákup. Kit toto pole vyžaduje"
         },
         "app.S2l0.action.Y3JlYXRlLXB1cmNoYXNl.option.dG90YWw.display_name": {
           "source": "Total",
@@ -1856,8 +1856,8 @@
           "message": "Celková částka"
         },
         "app.S2l0.action.Y3JlYXRlLXB1cmNoYXNl.option.dG90YWw.desc": {
-          "source": "The total amount of the purchase",
-          "message": "Celková částka nákupu"
+          "source": "The total amount of the purchase. Kit requires this field",
+          "message": "Celková částka nákupu. Kit toto pole vyžaduje"
         },
         "app.S2l0.action.Y3JlYXRlLXB1cmNoYXNl.option.c3RhdHVz.display_name": {
           "source": "Status",
@@ -1868,8 +1868,8 @@
           "message": "Stav nákupu"
         },
         "app.S2l0.action.Y3JlYXRlLXB1cmNoYXNl.option.c3RhdHVz.desc": {
-          "source": "The current status of the purchase",
-          "message": "Aktuální stav nákupu"
+          "source": "The current status of the purchase. Kit requires this field",
+          "message": "Aktuální stav nákupu. Kit toto pole vyžaduje"
         },
         "app.S2l0.action.bGlzdC1wdXJjaGFzZXM.display_name": {
           "source": "List purchases",

@@ -3232,8 +3232,8 @@
           "message": "Actualizar una habilidad existente (Beta)"
         },
         "app.QW50aHJvcGlj.action.dXBkYXRlLXNraWxs.desc": {
-          "source": "Update an existing custom skill. Requires the Skills API beta.",
-          "message": "Actualizar una habilidad personalizada existente. Requiere la beta de Skills API."
+          "source": "Publish a new version of a custom skill and return that version. The display title is used in the generated SKILL.md and does not rename the skill. Requires the Skills API beta.",
+          "message": "Publica una nueva versión de una habilidad personalizada y devuelve esa versión. El título visible se usa en el archivo SKILL.md generado y no cambia el nombre de la habilidad. Requiere la versión beta de Skills API."
         },
         "app.QW50aHJvcGlj.action.dXBkYXRlLXNraWxs.option.c2tpbGxfaWQ.display_name": {
           "source": "Skill ID",

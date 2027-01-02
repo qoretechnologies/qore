@@ -1399,10 +1399,6 @@
           "source": "Update an existing QR code",
           "message": "更新現有 QR 代碼"
         },
-        "app.Qml0bHk.action.dXBkYXRlLXFyLWNvZGU.desc": {
-          "source": "Update the title, destination, appearance, or archive status of a QR code",
-          "message": "更新 QR 代碼的標題、目的地、外觀或封存狀態"
-        },
         "app.Qml0bHk.action.dXBkYXRlLXFyLWNvZGU.option.cXJjb2RlX2lk.display_name": {
           "source": "QR code ID",
           "message": "QR 碼 ID"
@@ -1442,14 +1438,6 @@
         "app.Qml0bHk.action.dXBkYXRlLXFyLWNvZGU.option.ZGVzdGluYXRpb24.display_name": {
           "source": "Destination",
           "message": "目的地"
-        },
-        "app.Qml0bHk.action.dXBkYXRlLXFyLWNvZGU.option.ZGVzdGluYXRpb24.short_desc": {
-          "source": "New target URL or bitlink",
-          "message": "新目標 URL 或 Bitlink"
-        },
-        "app.Qml0bHk.action.dXBkYXRlLXFyLWNvZGU.option.ZGVzdGluYXRpb24.desc": {
-          "source": "The new destination for the QR code. Provide either `long_url` or `bitlink_id`",
-          "message": "QR 代碼的新目的地。請提供 `long_url` 或 `bitlink_id`"
         },
         "app.Qml0bHk.action.dXBkYXRlLXFyLWNvZGU.option.ZGVzdGluYXRpb24.field.Yml0bGlua19pZA.display_name": {
           "source": "Bitlink ID",
@@ -1686,6 +1674,26 @@
         "app.Qml0bHk.action.Yml0bGluay1jbGljaw.option.Z3JvdXBfZ3VpZA.desc": {
           "source": "The group GUID to watch for bitlink click events. If not provided, uses the default group",
           "message": "要監看 bitlink 點擊事件的群組 GUID。若未提供,則使用預設群組"
+        },
+        "app.Qml0bHk.action.bGlzdC1xci1jb2Rlcw.option.bGltaXQ.display_name": {
+          "source": "Limit",
+          "message": "限制數量"
+        },
+        "app.Qml0bHk.action.bGlzdC1xci1jb2Rlcw.option.bGltaXQ.short_desc": {
+          "source": "Maximum results",
+          "message": "最多結果數"
+        },
+        "app.Qml0bHk.action.dXBkYXRlLXFyLWNvZGU.desc": {
+          "source": "Update the title, appearance, tags, expiration, or archive status of a QR code",
+          "message": "更新 QR 碼的標題、外觀、標籤、到期時間或封存狀態"
+        },
+        "app.Qml0bHk.action.dXBkYXRlLXFyLWNvZGU.option.ZGVzdGluYXRpb24.short_desc": {
+          "source": "Deprecated; ignored by Bitly QR code update",
+          "message": "已棄用；Bitly QR 碼更新會忽略此選項"
+        },
+        "app.Qml0bHk.action.dXBkYXRlLXFyLWNvZGU.option.ZGVzdGluYXRpb24.desc": {
+          "source": "Bitly's `PATCH /v4/qr-codes/{qrcode_id}` endpoint does not accept `destination`; this option has no effect and is not sent (retained for compatibility with saved actions)",
+          "message": "Bitly 的 `PATCH /v4/qr-codes/{qrcode_id}` 端點不接受 `destination`；此選項沒有作用且不會傳送（保留以相容已儲存的操作）"
         }
       }
     }

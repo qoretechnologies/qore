@@ -655,37 +655,17 @@
           "source": "Owner",
           "message": "Vlastník"
         },
-        "app.Qml0YnVja2V0.type.YWN0aW9uOmNtVndiM05wZEc5eWFXVnpYM2R2Y210emNHRmpaVjl5WlhCdlgzTnNkV2RmY0c5emRBOip0ZWFtIzA1YWIwOTAzNzMxMzNiNjdhNjgwMjAwNmJjMGE1MTI0MDlkODFkZGYzMjU5NmQ2MjNhNDMyYTMyNWZjNjUwMzY.field.Y3JlYXRlZF9vbg.display_name": {
+        "app.Qml0YnVja2V0.type.YWN0aW9uOmNtVndiM05wZEc5eWFXVnpYM2R2Y210emNHRmpaVjl5WlhCdlgzTnNkV2RmY0c5emRBOip0ZWFtIzYzMTY4MDMzOGYwMDIzZTcwMjUwZDc5MjU3MDA0MTJjZGQ5ZWE1YzhlY2NkODUwYzE1OTlhOWFiMDdkZGRmYzQ.field.Y3JlYXRlZF9vbg.display_name": {
           "source": "Created on",
           "message": "Vytvorené dňa"
         },
-        "app.Qml0YnVja2V0.type.YWN0aW9uOmNtVndiM05wZEc5eWFXVnpYM2R2Y210emNHRmpaVjl5WlhCdlgzTnNkV2RmY0c5emRBOip0ZWFtIzA1YWIwOTAzNzMxMzNiNjdhNjgwMjAwNmJjMGE1MTI0MDlkODFkZGYzMjU5NmQ2MjNhNDMyYTMyNWZjNjUwMzY.field.ZGlzcGxheV9uYW1l.display_name": {
+        "app.Qml0YnVja2V0.type.YWN0aW9uOmNtVndiM05wZEc5eWFXVnpYM2R2Y210emNHRmpaVjl5WlhCdlgzTnNkV2RmY0c5emRBOip0ZWFtIzYzMTY4MDMzOGYwMDIzZTcwMjUwZDc5MjU3MDA0MTJjZGQ5ZWE1YzhlY2NkODUwYzE1OTlhOWFiMDdkZGRmYzQ.field.ZGlzcGxheV9uYW1l.display_name": {
           "source": "Display name",
           "message": "Názov zobrazenia"
         },
-        "app.Qml0YnVja2V0.type.YWN0aW9uOmNtVndiM05wZEc5eWFXVnpYM2R2Y210emNHRmpaVjl5WlhCdlgzTnNkV2RmY0c5emRBOip0ZWFtIzA1YWIwOTAzNzMxMzNiNjdhNjgwMjAwNmJjMGE1MTI0MDlkODFkZGYzMjU5NmQ2MjNhNDMyYTMyNWZjNjUwMzY.field.bGlua3M.display_name": {
+        "app.Qml0YnVja2V0.type.YWN0aW9uOmNtVndiM05wZEc5eWFXVnpYM2R2Y210emNHRmpaVjl5WlhCdlgzTnNkV2RmY0c5emRBOip0ZWFtIzYzMTY4MDMzOGYwMDIzZTcwMjUwZDc5MjU3MDA0MTJjZGQ5ZWE1YzhlY2NkODUwYzE1OTlhOWFiMDdkZGRmYzQ.field.bGlua3M.display_name": {
           "source": "Links",
           "message": "Odkazy"
-        },
-        "app.Qml0YnVja2V0.type.YWN0aW9uOmNtVndiM05wZEc5eWFXVnpYM2R2Y210emNHRmpaVjl5WlhCdlgzTnNkV2RmY0c5emRBOip0ZWFtIzA1YWIwOTAzNzMxMzNiNjdhNjgwMjAwNmJjMGE1MTI0MDlkODFkZGYzMjU5NmQ2MjNhNDMyYTMyNWZjNjUwMzY.field.bGlua3M.short_desc": {
-          "source": "Links related to an Account",
-          "message": "Odkazy súvisiace s účtom"
-        },
-        "app.Qml0YnVja2V0.type.YWN0aW9uOmNtVndiM05wZEc5eWFXVnpYM2R2Y210emNHRmpaVjl5WlhCdlgzTnNkV2RmY0c5emRBOip0ZWFtIzA1YWIwOTAzNzMxMzNiNjdhNjgwMjAwNmJjMGE1MTI0MDlkODFkZGYzMjU5NmQ2MjNhNDMyYTMyNWZjNjUwMzY.field.bGlua3M.desc": {
-          "source": "Links related to an Account.",
-          "message": "Odkazy súvisiace s účtom."
-        },
-        "app.Qml0YnVja2V0.type.YWN0aW9uOmNtVndiM05wZEc5eWFXVnpYM2R2Y210emNHRmpaVjl5WlhCdlgzTnNkV2RmY0c5emRBOiphY2NvdW50X2xpbmtzI2RmMjI2Yzc5MmIyNzAxMGU0OGY2Njc4OTEyMzY1ZmZlZWQwZjgxNTE2NGRlODFjODFhMjRhMWUxMWIyNTZkZTY.field.YXZhdGFy.display_name": {
-          "source": "Avatar",
-          "message": "Avatar"
-        },
-        "app.Qml0YnVja2V0.type.YWN0aW9uOmNtVndiM05wZEc5eWFXVnpYM2R2Y210emNHRmpaVjl5WlhCdlgzTnNkV2RmY0c5emRBOiphY2NvdW50X2xpbmtzI2RmMjI2Yzc5MmIyNzAxMGU0OGY2Njc4OTEyMzY1ZmZlZWQwZjgxNTE2NGRlODFjODFhMjRhMWUxMWIyNTZkZTY.field.YXZhdGFy.short_desc": {
-          "source": "A link to a resource related to this object",
-          "message": "Odkaz na zdroj súvisiaci s týmto objektom"
-        },
-        "app.Qml0YnVja2V0.type.YWN0aW9uOmNtVndiM05wZEc5eWFXVnpYM2R2Y210emNHRmpaVjl5WlhCdlgzTnNkV2RmY0c5emRBOiphY2NvdW50X2xpbmtzI2RmMjI2Yzc5MmIyNzAxMGU0OGY2Njc4OTEyMzY1ZmZlZWQwZjgxNTE2NGRlODFjODFhMjRhMWUxMWIyNTZkZTY.field.YXZhdGFy.desc": {
-          "source": "A link to a resource related to this object.",
-          "message": "Odkaz na zdroj súvisiaci s týmto objektom."
         },
         "app.Qml0YnVja2V0.type.YWN0aW9uOmNtVndiM05wZEc5eWFXVnpYM2R2Y210emNHRmpaVjl5WlhCdlgzTnNkV2RmY0c5emRBOipsaW5rIzA3NzhlY2Q4N2VjM2VlYjBkOWFkYTEyODljOGNiYTIxOWE5NzExNDQ4MjY1NDBjYmYyZDViZTk5MTYwZTA1ZTQ.field.aHJlZg.display_name": {
           "source": "Href",
@@ -695,71 +675,11 @@
           "source": "Name",
           "message": "Názov"
         },
-        "app.Qml0YnVja2V0.type.YWN0aW9uOmNtVndiM05wZEc5eWFXVnpYM2R2Y210emNHRmpaVjl5WlhCdlgzTnNkV2RmY0c5emRBOiphY2NvdW50X2xpbmtzI2RmMjI2Yzc5MmIyNzAxMGU0OGY2Njc4OTEyMzY1ZmZlZWQwZjgxNTE2NGRlODFjODFhMjRhMWUxMWIyNTZkZTY.field.aHRtbA.display_name": {
-          "source": "HTML",
-          "message": "HTML"
-        },
-        "app.Qml0YnVja2V0.type.YWN0aW9uOmNtVndiM05wZEc5eWFXVnpYM2R2Y210emNHRmpaVjl5WlhCdlgzTnNkV2RmY0c5emRBOiphY2NvdW50X2xpbmtzI2RmMjI2Yzc5MmIyNzAxMGU0OGY2Njc4OTEyMzY1ZmZlZWQwZjgxNTE2NGRlODFjODFhMjRhMWUxMWIyNTZkZTY.field.aHRtbA.short_desc": {
-          "source": "A link to a resource related to this object",
-          "message": "Odkaz na zdroj súvisiaci s týmto objektom"
-        },
-        "app.Qml0YnVja2V0.type.YWN0aW9uOmNtVndiM05wZEc5eWFXVnpYM2R2Y210emNHRmpaVjl5WlhCdlgzTnNkV2RmY0c5emRBOiphY2NvdW50X2xpbmtzI2RmMjI2Yzc5MmIyNzAxMGU0OGY2Njc4OTEyMzY1ZmZlZWQwZjgxNTE2NGRlODFjODFhMjRhMWUxMWIyNTZkZTY.field.aHRtbA.desc": {
-          "source": "A link to a resource related to this object.",
-          "message": "Odkaz na zdroj súvisiaci s týmto objektom."
-        },
-        "app.Qml0YnVja2V0.type.YWN0aW9uOmNtVndiM05wZEc5eWFXVnpYM2R2Y210emNHRmpaVjl5WlhCdlgzTnNkV2RmY0c5emRBOiphY2NvdW50X2xpbmtzI2RmMjI2Yzc5MmIyNzAxMGU0OGY2Njc4OTEyMzY1ZmZlZWQwZjgxNTE2NGRlODFjODFhMjRhMWUxMWIyNTZkZTY.field.bWVtYmVycw.display_name": {
-          "source": "Members",
-          "message": "Členovia"
-        },
-        "app.Qml0YnVja2V0.type.YWN0aW9uOmNtVndiM05wZEc5eWFXVnpYM2R2Y210emNHRmpaVjl5WlhCdlgzTnNkV2RmY0c5emRBOiphY2NvdW50X2xpbmtzI2RmMjI2Yzc5MmIyNzAxMGU0OGY2Njc4OTEyMzY1ZmZlZWQwZjgxNTE2NGRlODFjODFhMjRhMWUxMWIyNTZkZTY.field.bWVtYmVycw.short_desc": {
-          "source": "A link to a resource related to this object",
-          "message": "Odkaz na zdroj súvisiaci s týmto objektom"
-        },
-        "app.Qml0YnVja2V0.type.YWN0aW9uOmNtVndiM05wZEc5eWFXVnpYM2R2Y210emNHRmpaVjl5WlhCdlgzTnNkV2RmY0c5emRBOiphY2NvdW50X2xpbmtzI2RmMjI2Yzc5MmIyNzAxMGU0OGY2Njc4OTEyMzY1ZmZlZWQwZjgxNTE2NGRlODFjODFhMjRhMWUxMWIyNTZkZTY.field.bWVtYmVycw.desc": {
-          "source": "A link to a resource related to this object.",
-          "message": "Odkaz na zdroj súvisiaci s týmto objektom."
-        },
-        "app.Qml0YnVja2V0.type.YWN0aW9uOmNtVndiM05wZEc5eWFXVnpYM2R2Y210emNHRmpaVjl5WlhCdlgzTnNkV2RmY0c5emRBOiphY2NvdW50X2xpbmtzI2RmMjI2Yzc5MmIyNzAxMGU0OGY2Njc4OTEyMzY1ZmZlZWQwZjgxNTE2NGRlODFjODFhMjRhMWUxMWIyNTZkZTY.field.cHJvamVjdHM.display_name": {
-          "source": "Projects",
-          "message": "Projects"
-        },
-        "app.Qml0YnVja2V0.type.YWN0aW9uOmNtVndiM05wZEc5eWFXVnpYM2R2Y210emNHRmpaVjl5WlhCdlgzTnNkV2RmY0c5emRBOiphY2NvdW50X2xpbmtzI2RmMjI2Yzc5MmIyNzAxMGU0OGY2Njc4OTEyMzY1ZmZlZWQwZjgxNTE2NGRlODFjODFhMjRhMWUxMWIyNTZkZTY.field.cHJvamVjdHM.short_desc": {
-          "source": "A link to a resource related to this object",
-          "message": "Odkaz na zdroj súvisiaci s týmto objektom"
-        },
-        "app.Qml0YnVja2V0.type.YWN0aW9uOmNtVndiM05wZEc5eWFXVnpYM2R2Y210emNHRmpaVjl5WlhCdlgzTnNkV2RmY0c5emRBOiphY2NvdW50X2xpbmtzI2RmMjI2Yzc5MmIyNzAxMGU0OGY2Njc4OTEyMzY1ZmZlZWQwZjgxNTE2NGRlODFjODFhMjRhMWUxMWIyNTZkZTY.field.cHJvamVjdHM.desc": {
-          "source": "A link to a resource related to this object.",
-          "message": "Odkaz na zdroj súvisiaci s týmto objektom."
-        },
-        "app.Qml0YnVja2V0.type.YWN0aW9uOmNtVndiM05wZEc5eWFXVnpYM2R2Y210emNHRmpaVjl5WlhCdlgzTnNkV2RmY0c5emRBOiphY2NvdW50X2xpbmtzI2RmMjI2Yzc5MmIyNzAxMGU0OGY2Njc4OTEyMzY1ZmZlZWQwZjgxNTE2NGRlODFjODFhMjRhMWUxMWIyNTZkZTY.field.cmVwb3NpdG9yaWVz.display_name": {
-          "source": "Repositories",
-          "message": "Repozitáre"
-        },
-        "app.Qml0YnVja2V0.type.YWN0aW9uOmNtVndiM05wZEc5eWFXVnpYM2R2Y210emNHRmpaVjl5WlhCdlgzTnNkV2RmY0c5emRBOiphY2NvdW50X2xpbmtzI2RmMjI2Yzc5MmIyNzAxMGU0OGY2Njc4OTEyMzY1ZmZlZWQwZjgxNTE2NGRlODFjODFhMjRhMWUxMWIyNTZkZTY.field.cmVwb3NpdG9yaWVz.short_desc": {
-          "source": "A link to a resource related to this object",
-          "message": "Odkaz na zdroj súvisiaci s týmto objektom"
-        },
-        "app.Qml0YnVja2V0.type.YWN0aW9uOmNtVndiM05wZEc5eWFXVnpYM2R2Y210emNHRmpaVjl5WlhCdlgzTnNkV2RmY0c5emRBOiphY2NvdW50X2xpbmtzI2RmMjI2Yzc5MmIyNzAxMGU0OGY2Njc4OTEyMzY1ZmZlZWQwZjgxNTE2NGRlODFjODFhMjRhMWUxMWIyNTZkZTY.field.cmVwb3NpdG9yaWVz.desc": {
-          "source": "A link to a resource related to this object.",
-          "message": "Odkaz na zdroj súvisiaci s týmto objektom."
-        },
-        "app.Qml0YnVja2V0.type.YWN0aW9uOmNtVndiM05wZEc5eWFXVnpYM2R2Y210emNHRmpaVjl5WlhCdlgzTnNkV2RmY0c5emRBOiphY2NvdW50X2xpbmtzI2RmMjI2Yzc5MmIyNzAxMGU0OGY2Njc4OTEyMzY1ZmZlZWQwZjgxNTE2NGRlODFjODFhMjRhMWUxMWIyNTZkZTY.field.c2VsZg.display_name": {
-          "source": "Self",
-          "message": "Vlastný"
-        },
-        "app.Qml0YnVja2V0.type.YWN0aW9uOmNtVndiM05wZEc5eWFXVnpYM2R2Y210emNHRmpaVjl5WlhCdlgzTnNkV2RmY0c5emRBOiphY2NvdW50X2xpbmtzI2RmMjI2Yzc5MmIyNzAxMGU0OGY2Njc4OTEyMzY1ZmZlZWQwZjgxNTE2NGRlODFjODFhMjRhMWUxMWIyNTZkZTY.field.c2VsZg.short_desc": {
-          "source": "A link to a resource related to this object",
-          "message": "Odkaz na zdroj súvisiaci s týmto objektom"
-        },
-        "app.Qml0YnVja2V0.type.YWN0aW9uOmNtVndiM05wZEc5eWFXVnpYM2R2Y210emNHRmpaVjl5WlhCdlgzTnNkV2RmY0c5emRBOiphY2NvdW50X2xpbmtzI2RmMjI2Yzc5MmIyNzAxMGU0OGY2Njc4OTEyMzY1ZmZlZWQwZjgxNTE2NGRlODFjODFhMjRhMWUxMWIyNTZkZTY.field.c2VsZg.desc": {
-          "source": "A link to a resource related to this object.",
-          "message": "Odkaz na zdroj súvisiaci s týmto objektom."
-        },
-        "app.Qml0YnVja2V0.type.YWN0aW9uOmNtVndiM05wZEc5eWFXVnpYM2R2Y210emNHRmpaVjl5WlhCdlgzTnNkV2RmY0c5emRBOip0ZWFtIzA1YWIwOTAzNzMxMzNiNjdhNjgwMjAwNmJjMGE1MTI0MDlkODFkZGYzMjU5NmQ2MjNhNDMyYTMyNWZjNjUwMzY.field.dHlwZQ.display_name": {
+        "app.Qml0YnVja2V0.type.YWN0aW9uOmNtVndiM05wZEc5eWFXVnpYM2R2Y210emNHRmpaVjl5WlhCdlgzTnNkV2RmY0c5emRBOip0ZWFtIzYzMTY4MDMzOGYwMDIzZTcwMjUwZDc5MjU3MDA0MTJjZGQ5ZWE1YzhlY2NkODUwYzE1OTlhOWFiMDdkZGRmYzQ.field.dHlwZQ.display_name": {
           "source": "Type",
           "message": "Typ"
         },
-        "app.Qml0YnVja2V0.type.YWN0aW9uOmNtVndiM05wZEc5eWFXVnpYM2R2Y210emNHRmpaVjl5WlhCdlgzTnNkV2RmY0c5emRBOip0ZWFtIzA1YWIwOTAzNzMxMzNiNjdhNjgwMjAwNmJjMGE1MTI0MDlkODFkZGYzMjU5NmQ2MjNhNDMyYTMyNWZjNjUwMzY.field.dXVpZA.display_name": {
+        "app.Qml0YnVja2V0.type.YWN0aW9uOmNtVndiM05wZEc5eWFXVnpYM2R2Y210emNHRmpaVjl5WlhCdlgzTnNkV2RmY0c5emRBOip0ZWFtIzYzMTY4MDMzOGYwMDIzZTcwMjUwZDc5MjU3MDA0MTJjZGQ5ZWE1YzhlY2NkODUwYzE1OTlhOWFiMDdkZGRmYzQ.field.dXVpZA.display_name": {
           "source": "UUID",
           "message": "UUID"
         },
@@ -1015,45 +935,25 @@
           "source": "Owner",
           "message": "Vlastník"
         },
-        "app.Qml0YnVja2V0.type.YWN0aW9uOmNtVndiM05wZEc5eWFXVnpYM2R2Y210emNHRmpaVjl5WlhCdlgzTnNkV2RmY0hWMDoqdGVhbSMwNWFiMDkwMzczMTMzYjY3YTY4MDIwMDZiYzBhNTEyNDA5ZDgxZGRmMzI1OTZkNjIzYTQzMmEzMjVmYzY1MDM2.field.Y3JlYXRlZF9vbg.display_name": {
+        "app.Qml0YnVja2V0.type.YWN0aW9uOmNtVndiM05wZEc5eWFXVnpYM2R2Y210emNHRmpaVjl5WlhCdlgzTnNkV2RmY0hWMDoqdGVhbSM2MzE2ODAzMzhmMDAyM2U3MDI1MGQ3OTI1NzAwNDEyY2RkOWVhNWM4ZWNjZDg1MGMxNTk5YTlhYjA3ZGRkZmM0.field.Y3JlYXRlZF9vbg.display_name": {
           "source": "Created on",
           "message": "Vytvorené dňa"
         },
-        "app.Qml0YnVja2V0.type.YWN0aW9uOmNtVndiM05wZEc5eWFXVnpYM2R2Y210emNHRmpaVjl5WlhCdlgzTnNkV2RmY0hWMDoqdGVhbSMwNWFiMDkwMzczMTMzYjY3YTY4MDIwMDZiYzBhNTEyNDA5ZDgxZGRmMzI1OTZkNjIzYTQzMmEzMjVmYzY1MDM2.field.ZGlzcGxheV9uYW1l.display_name": {
+        "app.Qml0YnVja2V0.type.YWN0aW9uOmNtVndiM05wZEc5eWFXVnpYM2R2Y210emNHRmpaVjl5WlhCdlgzTnNkV2RmY0hWMDoqdGVhbSM2MzE2ODAzMzhmMDAyM2U3MDI1MGQ3OTI1NzAwNDEyY2RkOWVhNWM4ZWNjZDg1MGMxNTk5YTlhYjA3ZGRkZmM0.field.ZGlzcGxheV9uYW1l.display_name": {
           "source": "Display name",
           "message": "Názov zobrazenia"
         },
-        "app.Qml0YnVja2V0.type.YWN0aW9uOmNtVndiM05wZEc5eWFXVnpYM2R2Y210emNHRmpaVjl5WlhCdlgzTnNkV2RmY0hWMDoqdGVhbSMwNWFiMDkwMzczMTMzYjY3YTY4MDIwMDZiYzBhNTEyNDA5ZDgxZGRmMzI1OTZkNjIzYTQzMmEzMjVmYzY1MDM2.field.bGlua3M.display_name": {
+        "app.Qml0YnVja2V0.type.YWN0aW9uOmNtVndiM05wZEc5eWFXVnpYM2R2Y210emNHRmpaVjl5WlhCdlgzTnNkV2RmY0hWMDoqdGVhbSM2MzE2ODAzMzhmMDAyM2U3MDI1MGQ3OTI1NzAwNDEyY2RkOWVhNWM4ZWNjZDg1MGMxNTk5YTlhYjA3ZGRkZmM0.field.bGlua3M.display_name": {
           "source": "Links",
           "message": "Odkazy"
-        },
-        "app.Qml0YnVja2V0.type.YWN0aW9uOmNtVndiM05wZEc5eWFXVnpYM2R2Y210emNHRmpaVjl5WlhCdlgzTnNkV2RmY0hWMDoqdGVhbSMwNWFiMDkwMzczMTMzYjY3YTY4MDIwMDZiYzBhNTEyNDA5ZDgxZGRmMzI1OTZkNjIzYTQzMmEzMjVmYzY1MDM2.field.bGlua3M.short_desc": {
-          "source": "Links related to an Account",
-          "message": "Odkazy súvisiace s účtom"
-        },
-        "app.Qml0YnVja2V0.type.YWN0aW9uOmNtVndiM05wZEc5eWFXVnpYM2R2Y210emNHRmpaVjl5WlhCdlgzTnNkV2RmY0hWMDoqdGVhbSMwNWFiMDkwMzczMTMzYjY3YTY4MDIwMDZiYzBhNTEyNDA5ZDgxZGRmMzI1OTZkNjIzYTQzMmEzMjVmYzY1MDM2.field.bGlua3M.desc": {
-          "source": "Links related to an Account.",
-          "message": "Odkazy súvisiace s účtom."
-        },
-        "app.Qml0YnVja2V0.type.YWN0aW9uOmNtVndiM05wZEc5eWFXVnpYM2R2Y210emNHRmpaVjl5WlhCdlgzTnNkV2RmY0hWMDoqYWNjb3VudF9saW5rcyNkZjIyNmM3OTJiMjcwMTBlNDhmNjY3ODkxMjM2NWZmZWVkMGY4MTUxNjRkZTgxYzgxYTI0YTFlMTFiMjU2ZGU2.field.YXZhdGFy.display_name": {
-          "source": "Avatar",
-          "message": "Avatar"
         },
         "app.Qml0YnVja2V0.type.YWN0aW9uOmNtVndiM05wZEc5eWFXVnpYM2R2Y210emNHRmpaVjl5WlhCdlgzTnNkV2RmY0hWMDoqYWNjb3VudF9saW5rcyM4MzE3ODIxZWJiNDk2MDRiZjI4ZjYzOWMxODVlMDQzNmE0OWEyOTZlYmZiOWE2OTlkYzUzMjQxOGI4OTQ5ZTQ4.field.YXZhdGFy.display_name": {
           "source": "Avatar",
           "message": "Avatar"
         },
-        "app.Qml0YnVja2V0.type.YWN0aW9uOmNtVndiM05wZEc5eWFXVnpYM2R2Y210emNHRmpaVjl5WlhCdlgzTnNkV2RmY0hWMDoqYWNjb3VudF9saW5rcyNkZjIyNmM3OTJiMjcwMTBlNDhmNjY3ODkxMjM2NWZmZWVkMGY4MTUxNjRkZTgxYzgxYTI0YTFlMTFiMjU2ZGU2.field.YXZhdGFy.short_desc": {
-          "source": "A link to a resource related to this object",
-          "message": "Odkaz na zdroj súvisiaci s týmto objektom"
-        },
         "app.Qml0YnVja2V0.type.YWN0aW9uOmNtVndiM05wZEc5eWFXVnpYM2R2Y210emNHRmpaVjl5WlhCdlgzTnNkV2RmY0hWMDoqYWNjb3VudF9saW5rcyM4MzE3ODIxZWJiNDk2MDRiZjI4ZjYzOWMxODVlMDQzNmE0OWEyOTZlYmZiOWE2OTlkYzUzMjQxOGI4OTQ5ZTQ4.field.YXZhdGFy.short_desc": {
           "source": "A link to a resource related to this object",
           "message": "Odkaz na zdroj súvisiaci s týmto objektom"
-        },
-        "app.Qml0YnVja2V0.type.YWN0aW9uOmNtVndiM05wZEc5eWFXVnpYM2R2Y210emNHRmpaVjl5WlhCdlgzTnNkV2RmY0hWMDoqYWNjb3VudF9saW5rcyNkZjIyNmM3OTJiMjcwMTBlNDhmNjY3ODkxMjM2NWZmZWVkMGY4MTUxNjRkZTgxYzgxYTI0YTFlMTFiMjU2ZGU2.field.YXZhdGFy.desc": {
-          "source": "A link to a resource related to this object.",
-          "message": "Odkaz na zdroj súvisiaci s týmto objektom."
         },
         "app.Qml0YnVja2V0.type.YWN0aW9uOmNtVndiM05wZEc5eWFXVnpYM2R2Y210emNHRmpaVjl5WlhCdlgzTnNkV2RmY0hWMDoqYWNjb3VudF9saW5rcyM4MzE3ODIxZWJiNDk2MDRiZjI4ZjYzOWMxODVlMDQzNmE0OWEyOTZlYmZiOWE2OTlkYzUzMjQxOGI4OTQ5ZTQ4.field.YXZhdGFy.desc": {
           "source": "A link to a resource related to this object.",
@@ -1067,71 +967,11 @@
           "source": "Name",
           "message": "Názov"
         },
-        "app.Qml0YnVja2V0.type.YWN0aW9uOmNtVndiM05wZEc5eWFXVnpYM2R2Y210emNHRmpaVjl5WlhCdlgzTnNkV2RmY0hWMDoqYWNjb3VudF9saW5rcyNkZjIyNmM3OTJiMjcwMTBlNDhmNjY3ODkxMjM2NWZmZWVkMGY4MTUxNjRkZTgxYzgxYTI0YTFlMTFiMjU2ZGU2.field.aHRtbA.display_name": {
-          "source": "HTML",
-          "message": "HTML"
-        },
-        "app.Qml0YnVja2V0.type.YWN0aW9uOmNtVndiM05wZEc5eWFXVnpYM2R2Y210emNHRmpaVjl5WlhCdlgzTnNkV2RmY0hWMDoqYWNjb3VudF9saW5rcyNkZjIyNmM3OTJiMjcwMTBlNDhmNjY3ODkxMjM2NWZmZWVkMGY4MTUxNjRkZTgxYzgxYTI0YTFlMTFiMjU2ZGU2.field.aHRtbA.short_desc": {
-          "source": "A link to a resource related to this object",
-          "message": "Odkaz na zdroj súvisiaci s týmto objektom"
-        },
-        "app.Qml0YnVja2V0.type.YWN0aW9uOmNtVndiM05wZEc5eWFXVnpYM2R2Y210emNHRmpaVjl5WlhCdlgzTnNkV2RmY0hWMDoqYWNjb3VudF9saW5rcyNkZjIyNmM3OTJiMjcwMTBlNDhmNjY3ODkxMjM2NWZmZWVkMGY4MTUxNjRkZTgxYzgxYTI0YTFlMTFiMjU2ZGU2.field.aHRtbA.desc": {
-          "source": "A link to a resource related to this object.",
-          "message": "Odkaz na zdroj súvisiaci s týmto objektom."
-        },
-        "app.Qml0YnVja2V0.type.YWN0aW9uOmNtVndiM05wZEc5eWFXVnpYM2R2Y210emNHRmpaVjl5WlhCdlgzTnNkV2RmY0hWMDoqYWNjb3VudF9saW5rcyNkZjIyNmM3OTJiMjcwMTBlNDhmNjY3ODkxMjM2NWZmZWVkMGY4MTUxNjRkZTgxYzgxYTI0YTFlMTFiMjU2ZGU2.field.bWVtYmVycw.display_name": {
-          "source": "Members",
-          "message": "Členovia"
-        },
-        "app.Qml0YnVja2V0.type.YWN0aW9uOmNtVndiM05wZEc5eWFXVnpYM2R2Y210emNHRmpaVjl5WlhCdlgzTnNkV2RmY0hWMDoqYWNjb3VudF9saW5rcyNkZjIyNmM3OTJiMjcwMTBlNDhmNjY3ODkxMjM2NWZmZWVkMGY4MTUxNjRkZTgxYzgxYTI0YTFlMTFiMjU2ZGU2.field.bWVtYmVycw.short_desc": {
-          "source": "A link to a resource related to this object",
-          "message": "Odkaz na zdroj súvisiaci s týmto objektom"
-        },
-        "app.Qml0YnVja2V0.type.YWN0aW9uOmNtVndiM05wZEc5eWFXVnpYM2R2Y210emNHRmpaVjl5WlhCdlgzTnNkV2RmY0hWMDoqYWNjb3VudF9saW5rcyNkZjIyNmM3OTJiMjcwMTBlNDhmNjY3ODkxMjM2NWZmZWVkMGY4MTUxNjRkZTgxYzgxYTI0YTFlMTFiMjU2ZGU2.field.bWVtYmVycw.desc": {
-          "source": "A link to a resource related to this object.",
-          "message": "Odkaz na zdroj súvisiaci s týmto objektom."
-        },
-        "app.Qml0YnVja2V0.type.YWN0aW9uOmNtVndiM05wZEc5eWFXVnpYM2R2Y210emNHRmpaVjl5WlhCdlgzTnNkV2RmY0hWMDoqYWNjb3VudF9saW5rcyNkZjIyNmM3OTJiMjcwMTBlNDhmNjY3ODkxMjM2NWZmZWVkMGY4MTUxNjRkZTgxYzgxYTI0YTFlMTFiMjU2ZGU2.field.cHJvamVjdHM.display_name": {
-          "source": "Projects",
-          "message": "Projects"
-        },
-        "app.Qml0YnVja2V0.type.YWN0aW9uOmNtVndiM05wZEc5eWFXVnpYM2R2Y210emNHRmpaVjl5WlhCdlgzTnNkV2RmY0hWMDoqYWNjb3VudF9saW5rcyNkZjIyNmM3OTJiMjcwMTBlNDhmNjY3ODkxMjM2NWZmZWVkMGY4MTUxNjRkZTgxYzgxYTI0YTFlMTFiMjU2ZGU2.field.cHJvamVjdHM.short_desc": {
-          "source": "A link to a resource related to this object",
-          "message": "Odkaz na zdroj súvisiaci s týmto objektom"
-        },
-        "app.Qml0YnVja2V0.type.YWN0aW9uOmNtVndiM05wZEc5eWFXVnpYM2R2Y210emNHRmpaVjl5WlhCdlgzTnNkV2RmY0hWMDoqYWNjb3VudF9saW5rcyNkZjIyNmM3OTJiMjcwMTBlNDhmNjY3ODkxMjM2NWZmZWVkMGY4MTUxNjRkZTgxYzgxYTI0YTFlMTFiMjU2ZGU2.field.cHJvamVjdHM.desc": {
-          "source": "A link to a resource related to this object.",
-          "message": "Odkaz na zdroj súvisiaci s týmto objektom."
-        },
-        "app.Qml0YnVja2V0.type.YWN0aW9uOmNtVndiM05wZEc5eWFXVnpYM2R2Y210emNHRmpaVjl5WlhCdlgzTnNkV2RmY0hWMDoqYWNjb3VudF9saW5rcyNkZjIyNmM3OTJiMjcwMTBlNDhmNjY3ODkxMjM2NWZmZWVkMGY4MTUxNjRkZTgxYzgxYTI0YTFlMTFiMjU2ZGU2.field.cmVwb3NpdG9yaWVz.display_name": {
-          "source": "Repositories",
-          "message": "Repozitáre"
-        },
-        "app.Qml0YnVja2V0.type.YWN0aW9uOmNtVndiM05wZEc5eWFXVnpYM2R2Y210emNHRmpaVjl5WlhCdlgzTnNkV2RmY0hWMDoqYWNjb3VudF9saW5rcyNkZjIyNmM3OTJiMjcwMTBlNDhmNjY3ODkxMjM2NWZmZWVkMGY4MTUxNjRkZTgxYzgxYTI0YTFlMTFiMjU2ZGU2.field.cmVwb3NpdG9yaWVz.short_desc": {
-          "source": "A link to a resource related to this object",
-          "message": "Odkaz na zdroj súvisiaci s týmto objektom"
-        },
-        "app.Qml0YnVja2V0.type.YWN0aW9uOmNtVndiM05wZEc5eWFXVnpYM2R2Y210emNHRmpaVjl5WlhCdlgzTnNkV2RmY0hWMDoqYWNjb3VudF9saW5rcyNkZjIyNmM3OTJiMjcwMTBlNDhmNjY3ODkxMjM2NWZmZWVkMGY4MTUxNjRkZTgxYzgxYTI0YTFlMTFiMjU2ZGU2.field.cmVwb3NpdG9yaWVz.desc": {
-          "source": "A link to a resource related to this object.",
-          "message": "Odkaz na zdroj súvisiaci s týmto objektom."
-        },
-        "app.Qml0YnVja2V0.type.YWN0aW9uOmNtVndiM05wZEc5eWFXVnpYM2R2Y210emNHRmpaVjl5WlhCdlgzTnNkV2RmY0hWMDoqYWNjb3VudF9saW5rcyNkZjIyNmM3OTJiMjcwMTBlNDhmNjY3ODkxMjM2NWZmZWVkMGY4MTUxNjRkZTgxYzgxYTI0YTFlMTFiMjU2ZGU2.field.c2VsZg.display_name": {
-          "source": "Self",
-          "message": "Vlastný"
-        },
-        "app.Qml0YnVja2V0.type.YWN0aW9uOmNtVndiM05wZEc5eWFXVnpYM2R2Y210emNHRmpaVjl5WlhCdlgzTnNkV2RmY0hWMDoqYWNjb3VudF9saW5rcyNkZjIyNmM3OTJiMjcwMTBlNDhmNjY3ODkxMjM2NWZmZWVkMGY4MTUxNjRkZTgxYzgxYTI0YTFlMTFiMjU2ZGU2.field.c2VsZg.short_desc": {
-          "source": "A link to a resource related to this object",
-          "message": "Odkaz na zdroj súvisiaci s týmto objektom"
-        },
-        "app.Qml0YnVja2V0.type.YWN0aW9uOmNtVndiM05wZEc5eWFXVnpYM2R2Y210emNHRmpaVjl5WlhCdlgzTnNkV2RmY0hWMDoqYWNjb3VudF9saW5rcyNkZjIyNmM3OTJiMjcwMTBlNDhmNjY3ODkxMjM2NWZmZWVkMGY4MTUxNjRkZTgxYzgxYTI0YTFlMTFiMjU2ZGU2.field.c2VsZg.desc": {
-          "source": "A link to a resource related to this object.",
-          "message": "Odkaz na zdroj súvisiaci s týmto objektom."
-        },
-        "app.Qml0YnVja2V0.type.YWN0aW9uOmNtVndiM05wZEc5eWFXVnpYM2R2Y210emNHRmpaVjl5WlhCdlgzTnNkV2RmY0hWMDoqdGVhbSMwNWFiMDkwMzczMTMzYjY3YTY4MDIwMDZiYzBhNTEyNDA5ZDgxZGRmMzI1OTZkNjIzYTQzMmEzMjVmYzY1MDM2.field.dHlwZQ.display_name": {
+        "app.Qml0YnVja2V0.type.YWN0aW9uOmNtVndiM05wZEc5eWFXVnpYM2R2Y210emNHRmpaVjl5WlhCdlgzTnNkV2RmY0hWMDoqdGVhbSM2MzE2ODAzMzhmMDAyM2U3MDI1MGQ3OTI1NzAwNDEyY2RkOWVhNWM4ZWNjZDg1MGMxNTk5YTlhYjA3ZGRkZmM0.field.dHlwZQ.display_name": {
           "source": "Type",
           "message": "Typ"
         },
-        "app.Qml0YnVja2V0.type.YWN0aW9uOmNtVndiM05wZEc5eWFXVnpYM2R2Y210emNHRmpaVjl5WlhCdlgzTnNkV2RmY0hWMDoqdGVhbSMwNWFiMDkwMzczMTMzYjY3YTY4MDIwMDZiYzBhNTEyNDA5ZDgxZGRmMzI1OTZkNjIzYTQzMmEzMjVmYzY1MDM2.field.dXVpZA.display_name": {
+        "app.Qml0YnVja2V0.type.YWN0aW9uOmNtVndiM05wZEc5eWFXVnpYM2R2Y210emNHRmpaVjl5WlhCdlgzTnNkV2RmY0hWMDoqdGVhbSM2MzE2ODAzMzhmMDAyM2U3MDI1MGQ3OTI1NzAwNDEyY2RkOWVhNWM4ZWNjZDg1MGMxNTk5YTlhYjA3ZGRkZmM0.field.dXVpZA.display_name": {
           "source": "UUID",
           "message": "UUID"
         },
@@ -4398,6 +4238,150 @@
         "app.Qml0YnVja2V0.action.c2VhcmNoV29ya3NwYWNl.option.cGFnaW5hdGlvbg.field.bmV4dF9jdXJzb3I.display_name": {
           "source": "Next cursor",
           "message": "Ďalší kurzor"
+        },
+        "app.Qml0YnVja2V0.type.YWN0aW9uOmNtVndiM05wZEc5eWFXVnpYM2R2Y210emNHRmpaVjl5WlhCdlgzTnNkV2RmY0c5emRBOip0ZWFtX2xpbmtzIzFiMTIyYzQxMjY5NjhjYzkzMTY1YmM4MTdmM2VjZmVlNTkyYzFlN2MzODgxYmRhNTE4OGM3ZjVkYmZkOGFjNjc.field.YXZhdGFy.display_name": {
+          "source": "Avatar",
+          "message": "Avatar"
+        },
+        "app.Qml0YnVja2V0.type.YWN0aW9uOmNtVndiM05wZEc5eWFXVnpYM2R2Y210emNHRmpaVjl5WlhCdlgzTnNkV2RmY0c5emRBOip0ZWFtX2xpbmtzIzFiMTIyYzQxMjY5NjhjYzkzMTY1YmM4MTdmM2VjZmVlNTkyYzFlN2MzODgxYmRhNTE4OGM3ZjVkYmZkOGFjNjc.field.YXZhdGFy.short_desc": {
+          "source": "A link to a resource related to this object",
+          "message": "Odkaz na zdroj súvisiaci s týmto objektom"
+        },
+        "app.Qml0YnVja2V0.type.YWN0aW9uOmNtVndiM05wZEc5eWFXVnpYM2R2Y210emNHRmpaVjl5WlhCdlgzTnNkV2RmY0c5emRBOip0ZWFtX2xpbmtzIzFiMTIyYzQxMjY5NjhjYzkzMTY1YmM4MTdmM2VjZmVlNTkyYzFlN2MzODgxYmRhNTE4OGM3ZjVkYmZkOGFjNjc.field.YXZhdGFy.desc": {
+          "source": "A link to a resource related to this object.",
+          "message": "Odkaz na zdroj súvisiaci s týmto objektom."
+        },
+        "app.Qml0YnVja2V0.type.YWN0aW9uOmNtVndiM05wZEc5eWFXVnpYM2R2Y210emNHRmpaVjl5WlhCdlgzTnNkV2RmY0c5emRBOip0ZWFtX2xpbmtzIzFiMTIyYzQxMjY5NjhjYzkzMTY1YmM4MTdmM2VjZmVlNTkyYzFlN2MzODgxYmRhNTE4OGM3ZjVkYmZkOGFjNjc.field.aHRtbA.display_name": {
+          "source": "HTML",
+          "message": "HTML"
+        },
+        "app.Qml0YnVja2V0.type.YWN0aW9uOmNtVndiM05wZEc5eWFXVnpYM2R2Y210emNHRmpaVjl5WlhCdlgzTnNkV2RmY0c5emRBOip0ZWFtX2xpbmtzIzFiMTIyYzQxMjY5NjhjYzkzMTY1YmM4MTdmM2VjZmVlNTkyYzFlN2MzODgxYmRhNTE4OGM3ZjVkYmZkOGFjNjc.field.aHRtbA.short_desc": {
+          "source": "A link to a resource related to this object",
+          "message": "Odkaz na zdroj súvisiaci s týmto objektom"
+        },
+        "app.Qml0YnVja2V0.type.YWN0aW9uOmNtVndiM05wZEc5eWFXVnpYM2R2Y210emNHRmpaVjl5WlhCdlgzTnNkV2RmY0c5emRBOip0ZWFtX2xpbmtzIzFiMTIyYzQxMjY5NjhjYzkzMTY1YmM4MTdmM2VjZmVlNTkyYzFlN2MzODgxYmRhNTE4OGM3ZjVkYmZkOGFjNjc.field.aHRtbA.desc": {
+          "source": "A link to a resource related to this object.",
+          "message": "Odkaz na zdroj súvisiaci s týmto objektom."
+        },
+        "app.Qml0YnVja2V0.type.YWN0aW9uOmNtVndiM05wZEc5eWFXVnpYM2R2Y210emNHRmpaVjl5WlhCdlgzTnNkV2RmY0c5emRBOip0ZWFtX2xpbmtzIzFiMTIyYzQxMjY5NjhjYzkzMTY1YmM4MTdmM2VjZmVlNTkyYzFlN2MzODgxYmRhNTE4OGM3ZjVkYmZkOGFjNjc.field.bWVtYmVycw.display_name": {
+          "source": "Members",
+          "message": "Členovia"
+        },
+        "app.Qml0YnVja2V0.type.YWN0aW9uOmNtVndiM05wZEc5eWFXVnpYM2R2Y210emNHRmpaVjl5WlhCdlgzTnNkV2RmY0c5emRBOip0ZWFtX2xpbmtzIzFiMTIyYzQxMjY5NjhjYzkzMTY1YmM4MTdmM2VjZmVlNTkyYzFlN2MzODgxYmRhNTE4OGM3ZjVkYmZkOGFjNjc.field.bWVtYmVycw.short_desc": {
+          "source": "A link to a resource related to this object",
+          "message": "Odkaz na zdroj súvisiaci s týmto objektom"
+        },
+        "app.Qml0YnVja2V0.type.YWN0aW9uOmNtVndiM05wZEc5eWFXVnpYM2R2Y210emNHRmpaVjl5WlhCdlgzTnNkV2RmY0c5emRBOip0ZWFtX2xpbmtzIzFiMTIyYzQxMjY5NjhjYzkzMTY1YmM4MTdmM2VjZmVlNTkyYzFlN2MzODgxYmRhNTE4OGM3ZjVkYmZkOGFjNjc.field.bWVtYmVycw.desc": {
+          "source": "A link to a resource related to this object.",
+          "message": "Odkaz na zdroj súvisiaci s týmto objektom."
+        },
+        "app.Qml0YnVja2V0.type.YWN0aW9uOmNtVndiM05wZEc5eWFXVnpYM2R2Y210emNHRmpaVjl5WlhCdlgzTnNkV2RmY0c5emRBOip0ZWFtX2xpbmtzIzFiMTIyYzQxMjY5NjhjYzkzMTY1YmM4MTdmM2VjZmVlNTkyYzFlN2MzODgxYmRhNTE4OGM3ZjVkYmZkOGFjNjc.field.cHJvamVjdHM.display_name": {
+          "source": "Projects",
+          "message": "Projects"
+        },
+        "app.Qml0YnVja2V0.type.YWN0aW9uOmNtVndiM05wZEc5eWFXVnpYM2R2Y210emNHRmpaVjl5WlhCdlgzTnNkV2RmY0c5emRBOip0ZWFtX2xpbmtzIzFiMTIyYzQxMjY5NjhjYzkzMTY1YmM4MTdmM2VjZmVlNTkyYzFlN2MzODgxYmRhNTE4OGM3ZjVkYmZkOGFjNjc.field.cHJvamVjdHM.short_desc": {
+          "source": "A link to a resource related to this object",
+          "message": "Odkaz na zdroj súvisiaci s týmto objektom"
+        },
+        "app.Qml0YnVja2V0.type.YWN0aW9uOmNtVndiM05wZEc5eWFXVnpYM2R2Y210emNHRmpaVjl5WlhCdlgzTnNkV2RmY0c5emRBOip0ZWFtX2xpbmtzIzFiMTIyYzQxMjY5NjhjYzkzMTY1YmM4MTdmM2VjZmVlNTkyYzFlN2MzODgxYmRhNTE4OGM3ZjVkYmZkOGFjNjc.field.cHJvamVjdHM.desc": {
+          "source": "A link to a resource related to this object.",
+          "message": "Odkaz na zdroj súvisiaci s týmto objektom."
+        },
+        "app.Qml0YnVja2V0.type.YWN0aW9uOmNtVndiM05wZEc5eWFXVnpYM2R2Y210emNHRmpaVjl5WlhCdlgzTnNkV2RmY0c5emRBOip0ZWFtX2xpbmtzIzFiMTIyYzQxMjY5NjhjYzkzMTY1YmM4MTdmM2VjZmVlNTkyYzFlN2MzODgxYmRhNTE4OGM3ZjVkYmZkOGFjNjc.field.cmVwb3NpdG9yaWVz.display_name": {
+          "source": "Repositories",
+          "message": "Repozitáre"
+        },
+        "app.Qml0YnVja2V0.type.YWN0aW9uOmNtVndiM05wZEc5eWFXVnpYM2R2Y210emNHRmpaVjl5WlhCdlgzTnNkV2RmY0c5emRBOip0ZWFtX2xpbmtzIzFiMTIyYzQxMjY5NjhjYzkzMTY1YmM4MTdmM2VjZmVlNTkyYzFlN2MzODgxYmRhNTE4OGM3ZjVkYmZkOGFjNjc.field.cmVwb3NpdG9yaWVz.short_desc": {
+          "source": "A link to a resource related to this object",
+          "message": "Odkaz na zdroj súvisiaci s týmto objektom"
+        },
+        "app.Qml0YnVja2V0.type.YWN0aW9uOmNtVndiM05wZEc5eWFXVnpYM2R2Y210emNHRmpaVjl5WlhCdlgzTnNkV2RmY0c5emRBOip0ZWFtX2xpbmtzIzFiMTIyYzQxMjY5NjhjYzkzMTY1YmM4MTdmM2VjZmVlNTkyYzFlN2MzODgxYmRhNTE4OGM3ZjVkYmZkOGFjNjc.field.cmVwb3NpdG9yaWVz.desc": {
+          "source": "A link to a resource related to this object.",
+          "message": "Odkaz na zdroj súvisiaci s týmto objektom."
+        },
+        "app.Qml0YnVja2V0.type.YWN0aW9uOmNtVndiM05wZEc5eWFXVnpYM2R2Y210emNHRmpaVjl5WlhCdlgzTnNkV2RmY0c5emRBOip0ZWFtX2xpbmtzIzFiMTIyYzQxMjY5NjhjYzkzMTY1YmM4MTdmM2VjZmVlNTkyYzFlN2MzODgxYmRhNTE4OGM3ZjVkYmZkOGFjNjc.field.c2VsZg.display_name": {
+          "source": "Self",
+          "message": "Vlastný"
+        },
+        "app.Qml0YnVja2V0.type.YWN0aW9uOmNtVndiM05wZEc5eWFXVnpYM2R2Y210emNHRmpaVjl5WlhCdlgzTnNkV2RmY0c5emRBOip0ZWFtX2xpbmtzIzFiMTIyYzQxMjY5NjhjYzkzMTY1YmM4MTdmM2VjZmVlNTkyYzFlN2MzODgxYmRhNTE4OGM3ZjVkYmZkOGFjNjc.field.c2VsZg.short_desc": {
+          "source": "A link to a resource related to this object",
+          "message": "Odkaz na zdroj súvisiaci s týmto objektom"
+        },
+        "app.Qml0YnVja2V0.type.YWN0aW9uOmNtVndiM05wZEc5eWFXVnpYM2R2Y210emNHRmpaVjl5WlhCdlgzTnNkV2RmY0c5emRBOip0ZWFtX2xpbmtzIzFiMTIyYzQxMjY5NjhjYzkzMTY1YmM4MTdmM2VjZmVlNTkyYzFlN2MzODgxYmRhNTE4OGM3ZjVkYmZkOGFjNjc.field.c2VsZg.desc": {
+          "source": "A link to a resource related to this object.",
+          "message": "Odkaz na zdroj súvisiaci s týmto objektom."
+        },
+        "app.Qml0YnVja2V0.type.YWN0aW9uOmNtVndiM05wZEc5eWFXVnpYM2R2Y210emNHRmpaVjl5WlhCdlgzTnNkV2RmY0hWMDoqdGVhbV9saW5rcyMxYjEyMmM0MTI2OTY4Y2M5MzE2NWJjODE3ZjNlY2ZlZTU5MmMxZTdjMzg4MWJkYTUxODhjN2Y1ZGJmZDhhYzY3.field.YXZhdGFy.display_name": {
+          "source": "Avatar",
+          "message": "Avatar"
+        },
+        "app.Qml0YnVja2V0.type.YWN0aW9uOmNtVndiM05wZEc5eWFXVnpYM2R2Y210emNHRmpaVjl5WlhCdlgzTnNkV2RmY0hWMDoqdGVhbV9saW5rcyMxYjEyMmM0MTI2OTY4Y2M5MzE2NWJjODE3ZjNlY2ZlZTU5MmMxZTdjMzg4MWJkYTUxODhjN2Y1ZGJmZDhhYzY3.field.YXZhdGFy.short_desc": {
+          "source": "A link to a resource related to this object",
+          "message": "Odkaz na zdroj súvisiaci s týmto objektom"
+        },
+        "app.Qml0YnVja2V0.type.YWN0aW9uOmNtVndiM05wZEc5eWFXVnpYM2R2Y210emNHRmpaVjl5WlhCdlgzTnNkV2RmY0hWMDoqdGVhbV9saW5rcyMxYjEyMmM0MTI2OTY4Y2M5MzE2NWJjODE3ZjNlY2ZlZTU5MmMxZTdjMzg4MWJkYTUxODhjN2Y1ZGJmZDhhYzY3.field.YXZhdGFy.desc": {
+          "source": "A link to a resource related to this object.",
+          "message": "Odkaz na zdroj súvisiaci s týmto objektom."
+        },
+        "app.Qml0YnVja2V0.type.YWN0aW9uOmNtVndiM05wZEc5eWFXVnpYM2R2Y210emNHRmpaVjl5WlhCdlgzTnNkV2RmY0hWMDoqdGVhbV9saW5rcyMxYjEyMmM0MTI2OTY4Y2M5MzE2NWJjODE3ZjNlY2ZlZTU5MmMxZTdjMzg4MWJkYTUxODhjN2Y1ZGJmZDhhYzY3.field.aHRtbA.display_name": {
+          "source": "HTML",
+          "message": "HTML"
+        },
+        "app.Qml0YnVja2V0.type.YWN0aW9uOmNtVndiM05wZEc5eWFXVnpYM2R2Y210emNHRmpaVjl5WlhCdlgzTnNkV2RmY0hWMDoqdGVhbV9saW5rcyMxYjEyMmM0MTI2OTY4Y2M5MzE2NWJjODE3ZjNlY2ZlZTU5MmMxZTdjMzg4MWJkYTUxODhjN2Y1ZGJmZDhhYzY3.field.aHRtbA.short_desc": {
+          "source": "A link to a resource related to this object",
+          "message": "Odkaz na zdroj súvisiaci s týmto objektom"
+        },
+        "app.Qml0YnVja2V0.type.YWN0aW9uOmNtVndiM05wZEc5eWFXVnpYM2R2Y210emNHRmpaVjl5WlhCdlgzTnNkV2RmY0hWMDoqdGVhbV9saW5rcyMxYjEyMmM0MTI2OTY4Y2M5MzE2NWJjODE3ZjNlY2ZlZTU5MmMxZTdjMzg4MWJkYTUxODhjN2Y1ZGJmZDhhYzY3.field.aHRtbA.desc": {
+          "source": "A link to a resource related to this object.",
+          "message": "Odkaz na zdroj súvisiaci s týmto objektom."
+        },
+        "app.Qml0YnVja2V0.type.YWN0aW9uOmNtVndiM05wZEc5eWFXVnpYM2R2Y210emNHRmpaVjl5WlhCdlgzTnNkV2RmY0hWMDoqdGVhbV9saW5rcyMxYjEyMmM0MTI2OTY4Y2M5MzE2NWJjODE3ZjNlY2ZlZTU5MmMxZTdjMzg4MWJkYTUxODhjN2Y1ZGJmZDhhYzY3.field.bWVtYmVycw.display_name": {
+          "source": "Members",
+          "message": "Členovia"
+        },
+        "app.Qml0YnVja2V0.type.YWN0aW9uOmNtVndiM05wZEc5eWFXVnpYM2R2Y210emNHRmpaVjl5WlhCdlgzTnNkV2RmY0hWMDoqdGVhbV9saW5rcyMxYjEyMmM0MTI2OTY4Y2M5MzE2NWJjODE3ZjNlY2ZlZTU5MmMxZTdjMzg4MWJkYTUxODhjN2Y1ZGJmZDhhYzY3.field.bWVtYmVycw.short_desc": {
+          "source": "A link to a resource related to this object",
+          "message": "Odkaz na zdroj súvisiaci s týmto objektom"
+        },
+        "app.Qml0YnVja2V0.type.YWN0aW9uOmNtVndiM05wZEc5eWFXVnpYM2R2Y210emNHRmpaVjl5WlhCdlgzTnNkV2RmY0hWMDoqdGVhbV9saW5rcyMxYjEyMmM0MTI2OTY4Y2M5MzE2NWJjODE3ZjNlY2ZlZTU5MmMxZTdjMzg4MWJkYTUxODhjN2Y1ZGJmZDhhYzY3.field.bWVtYmVycw.desc": {
+          "source": "A link to a resource related to this object.",
+          "message": "Odkaz na zdroj súvisiaci s týmto objektom."
+        },
+        "app.Qml0YnVja2V0.type.YWN0aW9uOmNtVndiM05wZEc5eWFXVnpYM2R2Y210emNHRmpaVjl5WlhCdlgzTnNkV2RmY0hWMDoqdGVhbV9saW5rcyMxYjEyMmM0MTI2OTY4Y2M5MzE2NWJjODE3ZjNlY2ZlZTU5MmMxZTdjMzg4MWJkYTUxODhjN2Y1ZGJmZDhhYzY3.field.cHJvamVjdHM.display_name": {
+          "source": "Projects",
+          "message": "Projects"
+        },
+        "app.Qml0YnVja2V0.type.YWN0aW9uOmNtVndiM05wZEc5eWFXVnpYM2R2Y210emNHRmpaVjl5WlhCdlgzTnNkV2RmY0hWMDoqdGVhbV9saW5rcyMxYjEyMmM0MTI2OTY4Y2M5MzE2NWJjODE3ZjNlY2ZlZTU5MmMxZTdjMzg4MWJkYTUxODhjN2Y1ZGJmZDhhYzY3.field.cHJvamVjdHM.short_desc": {
+          "source": "A link to a resource related to this object",
+          "message": "Odkaz na zdroj súvisiaci s týmto objektom"
+        },
+        "app.Qml0YnVja2V0.type.YWN0aW9uOmNtVndiM05wZEc5eWFXVnpYM2R2Y210emNHRmpaVjl5WlhCdlgzTnNkV2RmY0hWMDoqdGVhbV9saW5rcyMxYjEyMmM0MTI2OTY4Y2M5MzE2NWJjODE3ZjNlY2ZlZTU5MmMxZTdjMzg4MWJkYTUxODhjN2Y1ZGJmZDhhYzY3.field.cHJvamVjdHM.desc": {
+          "source": "A link to a resource related to this object.",
+          "message": "Odkaz na zdroj súvisiaci s týmto objektom."
+        },
+        "app.Qml0YnVja2V0.type.YWN0aW9uOmNtVndiM05wZEc5eWFXVnpYM2R2Y210emNHRmpaVjl5WlhCdlgzTnNkV2RmY0hWMDoqdGVhbV9saW5rcyMxYjEyMmM0MTI2OTY4Y2M5MzE2NWJjODE3ZjNlY2ZlZTU5MmMxZTdjMzg4MWJkYTUxODhjN2Y1ZGJmZDhhYzY3.field.cmVwb3NpdG9yaWVz.display_name": {
+          "source": "Repositories",
+          "message": "Repozitáre"
+        },
+        "app.Qml0YnVja2V0.type.YWN0aW9uOmNtVndiM05wZEc5eWFXVnpYM2R2Y210emNHRmpaVjl5WlhCdlgzTnNkV2RmY0hWMDoqdGVhbV9saW5rcyMxYjEyMmM0MTI2OTY4Y2M5MzE2NWJjODE3ZjNlY2ZlZTU5MmMxZTdjMzg4MWJkYTUxODhjN2Y1ZGJmZDhhYzY3.field.cmVwb3NpdG9yaWVz.short_desc": {
+          "source": "A link to a resource related to this object",
+          "message": "Odkaz na zdroj súvisiaci s týmto objektom"
+        },
+        "app.Qml0YnVja2V0.type.YWN0aW9uOmNtVndiM05wZEc5eWFXVnpYM2R2Y210emNHRmpaVjl5WlhCdlgzTnNkV2RmY0hWMDoqdGVhbV9saW5rcyMxYjEyMmM0MTI2OTY4Y2M5MzE2NWJjODE3ZjNlY2ZlZTU5MmMxZTdjMzg4MWJkYTUxODhjN2Y1ZGJmZDhhYzY3.field.cmVwb3NpdG9yaWVz.desc": {
+          "source": "A link to a resource related to this object.",
+          "message": "Odkaz na zdroj súvisiaci s týmto objektom."
+        },
+        "app.Qml0YnVja2V0.type.YWN0aW9uOmNtVndiM05wZEc5eWFXVnpYM2R2Y210emNHRmpaVjl5WlhCdlgzTnNkV2RmY0hWMDoqdGVhbV9saW5rcyMxYjEyMmM0MTI2OTY4Y2M5MzE2NWJjODE3ZjNlY2ZlZTU5MmMxZTdjMzg4MWJkYTUxODhjN2Y1ZGJmZDhhYzY3.field.c2VsZg.display_name": {
+          "source": "Self",
+          "message": "Vlastný"
+        },
+        "app.Qml0YnVja2V0.type.YWN0aW9uOmNtVndiM05wZEc5eWFXVnpYM2R2Y210emNHRmpaVjl5WlhCdlgzTnNkV2RmY0hWMDoqdGVhbV9saW5rcyMxYjEyMmM0MTI2OTY4Y2M5MzE2NWJjODE3ZjNlY2ZlZTU5MmMxZTdjMzg4MWJkYTUxODhjN2Y1ZGJmZDhhYzY3.field.c2VsZg.short_desc": {
+          "source": "A link to a resource related to this object",
+          "message": "Odkaz na zdroj súvisiaci s týmto objektom"
+        },
+        "app.Qml0YnVja2V0.type.YWN0aW9uOmNtVndiM05wZEc5eWFXVnpYM2R2Y210emNHRmpaVjl5WlhCdlgzTnNkV2RmY0hWMDoqdGVhbV9saW5rcyMxYjEyMmM0MTI2OTY4Y2M5MzE2NWJjODE3ZjNlY2ZlZTU5MmMxZTdjMzg4MWJkYTUxODhjN2Y1ZGJmZDhhYzY3.field.c2VsZg.desc": {
+          "source": "A link to a resource related to this object.",
+          "message": "Odkaz na zdroj súvisiaci s týmto objektom."
         }
       }
     }

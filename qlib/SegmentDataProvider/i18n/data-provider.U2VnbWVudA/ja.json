@@ -1228,24 +1228,24 @@
           "message": "ラベル一覧の取得"
         },
         "app.U2VnbWVudA.action.bGlzdC1sYWJlbHM.short_desc": {
-          "source": "List labels with cursor-based pagination",
-          "message": "カーソルベースのページネーションでラベルの一覧を取得"
+          "source": "List labels",
+          "message": "ラベルを一覧表示"
         },
         "app.U2VnbWVudA.action.bGlzdC1sYWJlbHM.desc": {
-          "source": "Retrieve a list of labels from Segment with cursor-based pagination.",
-          "message": "カーソルベースのページネーションを使用してSegmentからラベルの一覧を取得します。"
+          "source": "Retrieve a list of labels from Segment.",
+          "message": "Segment からラベルのリストを取得します。"
         },
         "app.U2VnbWVudA.action.bGlzdC1sYWJlbHM.option.Y291bnQ.display_name": {
           "source": "Count",
           "message": "カウント"
         },
         "app.U2VnbWVudA.action.bGlzdC1sYWJlbHM.option.Y291bnQ.short_desc": {
-          "source": "Number of results per page",
-          "message": "1ページあたりの結果数"
+          "source": "Legacy page size",
+          "message": "レガシーページサイズ"
         },
         "app.U2VnbWVudA.action.bGlzdC1sYWJlbHM.option.Y291bnQ.desc": {
-          "source": "Number of results per page (`1`-`1000`, default: `100`)",
-          "message": "1ページあたりの結果数 (`1`〜`1000`、デフォルト: `100`)"
+          "source": "Legacy page size. Segment returns all labels in one response.",
+          "message": "レガシーページサイズ。Segment は 1 回の応答ですべてのラベルを返します。"
         },
         "app.U2VnbWVudA.action.Y3JlYXRlLWxhYmVs.display_name": {
           "source": "Create label",

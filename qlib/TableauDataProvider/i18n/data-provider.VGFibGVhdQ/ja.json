@@ -512,8 +512,8 @@
           "message": "データソースファイルをダウンロード"
         },
         "app.VGFibGVhdQ.action.ZG93bmxvYWQtZGF0YXNvdXJjZQ.desc": {
-          "source": "Download the datasource file content from Tableau",
-          "message": "Tableauからデータソースファイルコンテンツをダウンロードします"
+          "source": "Download up to 64 MiB of binary datasource content with available file metadata",
+          "message": "利用可能なファイルメタデータとともに最大 64 MiB のバイナリデータソースコンテンツをダウンロードします"
         },
         "app.VGFibGVhdQ.action.ZG93bmxvYWQtZGF0YXNvdXJjZQ.option.ZGF0YXNvdXJjZV9pZA.display_name": {
           "source": "Datasource ID",

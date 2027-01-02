@@ -1,0 +1,405 @@
+{
+  "schema_version": 1,
+  "locales": {
+    "zh-TW": {
+      "messages": {
+        "app.UmVkZGl0.display_name": {
+          "source": "Reddit",
+          "message": "Reddit"
+        },
+        "app.UmVkZGl0.short_desc": {
+          "source": "Read and publish Reddit discussions",
+          "message": "閱讀並發佈 Reddit 討論"
+        },
+        "app.UmVkZGl0.desc": {
+          "source": "Search [Reddit](https://www.reddit.com) communities and posts, read comments and inbox messages, list post flair, publish text posts and replies, or approve individual contributions.",
+          "message": "搜尋 [Reddit](https://www.reddit.com) 社群與貼文、閱讀留言與收件匣訊息、列出貼文 flair、發佈文字貼文與回覆，或核准個別內容。"
+        },
+        "app.UmVkZGl0.action.bGlzdC1uZXctcG9zdHM.display_name": {
+          "source": "List new posts",
+          "message": "列出新貼文"
+        },
+        "app.UmVkZGl0.action.bGlzdC1uZXctcG9zdHM.short_desc": {
+          "source": "List new posts",
+          "message": "列出新貼文"
+        },
+        "app.UmVkZGl0.action.bGlzdC1uZXctcG9zdHM.desc": {
+          "source": "Get one page of the newest posts in a subreddit.",
+          "message": "取得指定 subreddit 中最新貼文的一頁結果。"
+        },
+        "app.UmVkZGl0.action.bGlzdC1uZXctcG9zdHM.option.c3VicmVkZGl0.display_name": {
+          "source": "Subreddit",
+          "message": "Subreddit 看板"
+        },
+        "app.UmVkZGl0.action.bGlzdC1uZXctcG9zdHM.option.c3VicmVkZGl0.short_desc": {
+          "source": "Community name without r/",
+          "message": "不包含 r/ 的社群名稱"
+        },
+        "app.UmVkZGl0.action.bGlzdC1uZXctcG9zdHM.option.c3VicmVkZGl0.desc": {
+          "source": "Community name without r/",
+          "message": "不包含 r/ 的社群名稱"
+        },
+        "app.UmVkZGl0.action.bGlzdC1uZXctcG9zdHM.option.bGltaXQ.display_name": {
+          "source": "Limit",
+          "message": "筆數上限"
+        },
+        "app.UmVkZGl0.action.bGlzdC1uZXctcG9zdHM.option.bGltaXQ.short_desc": {
+          "source": "Maximum items to request, from 1 to 100",
+          "message": "每次請求的項目上限，範圍為 1 到 100"
+        },
+        "app.UmVkZGl0.action.bGlzdC1uZXctcG9zdHM.option.bGltaXQ.desc": {
+          "source": "Maximum items to request, from 1 to 100",
+          "message": "每次請求的項目上限，範圍為 1 到 100"
+        },
+        "app.UmVkZGl0.action.bGlzdC1uZXctcG9zdHM.option.YWZ0ZXI.display_name": {
+          "source": "After",
+          "message": "起始游標"
+        },
+        "app.UmVkZGl0.action.bGlzdC1uZXctcG9zdHM.option.YWZ0ZXI.short_desc": {
+          "source": "Cursor from the preceding page",
+          "message": "上一頁回傳的分頁游標"
+        },
+        "app.UmVkZGl0.action.bGlzdC1uZXctcG9zdHM.option.YWZ0ZXI.desc": {
+          "source": "Cursor from the preceding page",
+          "message": "上一頁回傳的分頁游標"
+        },
+        "app.UmVkZGl0.action.c2VhcmNoLXBvc3Rz.display_name": {
+          "source": "Search posts",
+          "message": "搜尋貼文"
+        },
+        "app.UmVkZGl0.action.c2VhcmNoLXBvc3Rz.short_desc": {
+          "source": "Search posts",
+          "message": "搜尋貼文"
+        },
+        "app.UmVkZGl0.action.c2VhcmNoLXBvc3Rz.desc": {
+          "source": "Search Reddit posts by query and return one page.",
+          "message": "依查詢條件搜尋 Reddit 貼文並回傳一頁結果。"
+        },
+        "app.UmVkZGl0.action.c2VhcmNoLXBvc3Rz.option.cQ.display_name": {
+          "source": "Query",
+          "message": "查詢關鍵字"
+        },
+        "app.UmVkZGl0.action.c2VhcmNoLXBvc3Rz.option.cQ.short_desc": {
+          "source": "Search terms",
+          "message": "搜尋關鍵字詞"
+        },
+        "app.UmVkZGl0.action.c2VhcmNoLXBvc3Rz.option.cQ.desc": {
+          "source": "Search terms",
+          "message": "搜尋關鍵字詞"
+        },
+        "app.UmVkZGl0.action.c2VhcmNoLXBvc3Rz.option.bGltaXQ.display_name": {
+          "source": "Limit",
+          "message": "筆數上限"
+        },
+        "app.UmVkZGl0.action.c2VhcmNoLXBvc3Rz.option.bGltaXQ.short_desc": {
+          "source": "Maximum items to request, from 1 to 100",
+          "message": "每次請求的項目上限，範圍為 1 到 100"
+        },
+        "app.UmVkZGl0.action.c2VhcmNoLXBvc3Rz.option.bGltaXQ.desc": {
+          "source": "Maximum items to request, from 1 to 100",
+          "message": "每次請求的項目上限，範圍為 1 到 100"
+        },
+        "app.UmVkZGl0.action.c2VhcmNoLXBvc3Rz.option.YWZ0ZXI.display_name": {
+          "source": "After",
+          "message": "起始游標"
+        },
+        "app.UmVkZGl0.action.c2VhcmNoLXBvc3Rz.option.YWZ0ZXI.short_desc": {
+          "source": "Cursor from the preceding page",
+          "message": "上一頁回傳的分頁游標"
+        },
+        "app.UmVkZGl0.action.c2VhcmNoLXBvc3Rz.option.YWZ0ZXI.desc": {
+          "source": "Cursor from the preceding page",
+          "message": "上一頁回傳的分頁游標"
+        },
+        "app.UmVkZGl0.action.Z2V0LXBvc3Q.display_name": {
+          "source": "Get a post",
+          "message": "取得單一貼文"
+        },
+        "app.UmVkZGl0.action.Z2V0LXBvc3Q.short_desc": {
+          "source": "Get a post",
+          "message": "取得單一貼文"
+        },
+        "app.UmVkZGl0.action.Z2V0LXBvc3Q.desc": {
+          "source": "Look up a post by fullname. Missing or deleted posts return found=false.",
+          "message": "依 fullname 查詢貼文。找不到或已刪除的貼文會回傳 found=false。"
+        },
+        "app.UmVkZGl0.action.Z2V0LXBvc3Q.option.aWQ.display_name": {
+          "source": "Post fullname",
+          "message": "貼文 fullname"
+        },
+        "app.UmVkZGl0.action.Z2V0LXBvc3Q.option.aWQ.short_desc": {
+          "source": "One post fullname starting with t3_",
+          "message": "以 t3_ 開頭的單一貼文 fullname"
+        },
+        "app.UmVkZGl0.action.Z2V0LXBvc3Q.option.aWQ.desc": {
+          "source": "One post fullname starting with t3_",
+          "message": "以 t3_ 開頭的單一貼文 fullname"
+        },
+        "app.UmVkZGl0.action.c3VibWl0LXRleHQtcG9zdA.display_name": {
+          "source": "Submit a text post",
+          "message": "發佈文字貼文"
+        },
+        "app.UmVkZGl0.action.c3VibWl0LXRleHQtcG9zdA.short_desc": {
+          "source": "Submit a text post",
+          "message": "發佈文字貼文"
+        },
+        "app.UmVkZGl0.action.c3VibWl0LXRleHQtcG9zdA.desc": {
+          "source": "Each call publishes immediately in the named subreddit. Requires submit scope.",
+          "message": "每次呼叫都會立即在指定的 subreddit 中發佈。需要 submit 權限範圍。"
+        },
+        "app.UmVkZGl0.action.c3VibWl0LXRleHQtcG9zdA.option.c3VicmVkZGl0.display_name": {
+          "source": "Subreddit",
+          "message": "Subreddit 看板"
+        },
+        "app.UmVkZGl0.action.c3VibWl0LXRleHQtcG9zdA.option.c3VicmVkZGl0.short_desc": {
+          "source": "Community name without r/",
+          "message": "不包含 r/ 的社群名稱"
+        },
+        "app.UmVkZGl0.action.c3VibWl0LXRleHQtcG9zdA.option.c3VicmVkZGl0.desc": {
+          "source": "Community name without r/",
+          "message": "不包含 r/ 的社群名稱"
+        },
+        "app.UmVkZGl0.action.c3VibWl0LXRleHQtcG9zdA.option.dGV4dA.display_name": {
+          "source": "Text",
+          "message": "文字內容"
+        },
+        "app.UmVkZGl0.action.c3VibWl0LXRleHQtcG9zdA.option.dGV4dA.short_desc": {
+          "source": "Markdown body to publish",
+          "message": "要發佈的 Markdown 本文"
+        },
+        "app.UmVkZGl0.action.c3VibWl0LXRleHQtcG9zdA.option.dGV4dA.desc": {
+          "source": "Markdown body to publish",
+          "message": "要發佈的 Markdown 本文"
+        },
+        "app.UmVkZGl0.action.c3VibWl0LXRleHQtcG9zdA.option.dGl0bGU.display_name": {
+          "source": "Title",
+          "message": "標題"
+        },
+        "app.UmVkZGl0.action.c3VibWl0LXRleHQtcG9zdA.option.dGl0bGU.short_desc": {
+          "source": "Post title",
+          "message": "貼文標題"
+        },
+        "app.UmVkZGl0.action.c3VibWl0LXRleHQtcG9zdA.option.dGl0bGU.desc": {
+          "source": "Post title",
+          "message": "貼文標題"
+        },
+        "app.UmVkZGl0.action.Z2V0LWNvbW1lbnQ.display_name": {
+          "source": "Get a comment",
+          "message": "取得單一留言"
+        },
+        "app.UmVkZGl0.action.Z2V0LWNvbW1lbnQ.short_desc": {
+          "source": "Get a comment",
+          "message": "取得單一留言"
+        },
+        "app.UmVkZGl0.action.Z2V0LWNvbW1lbnQ.desc": {
+          "source": "Look up a comment by fullname. Missing or deleted comments return found=false.",
+          "message": "依 fullname 查詢留言。找不到或已刪除的留言會回傳 found=false。"
+        },
+        "app.UmVkZGl0.action.Z2V0LWNvbW1lbnQ.option.aWQ.display_name": {
+          "source": "Comment fullname",
+          "message": "留言 fullname"
+        },
+        "app.UmVkZGl0.action.Z2V0LWNvbW1lbnQ.option.aWQ.short_desc": {
+          "source": "One comment fullname starting with t1_",
+          "message": "以 t1_ 開頭的單一留言 fullname"
+        },
+        "app.UmVkZGl0.action.Z2V0LWNvbW1lbnQ.option.aWQ.desc": {
+          "source": "One comment fullname starting with t1_",
+          "message": "以 t1_ 開頭的單一留言 fullname"
+        },
+        "app.UmVkZGl0.action.cmVwbHk.display_name": {
+          "source": "Reply to a post or comment",
+          "message": "回覆貼文或留言"
+        },
+        "app.UmVkZGl0.action.cmVwbHk.short_desc": {
+          "source": "Reply to a post or comment",
+          "message": "回覆貼文或留言"
+        },
+        "app.UmVkZGl0.action.cmVwbHk.desc": {
+          "source": "Each call publishes a comment immediately under the named post or comment. Requires submit scope.",
+          "message": "每次呼叫都會立即在指定的貼文或留言下方發佈留言。需要 submit 權限範圍。"
+        },
+        "app.UmVkZGl0.action.cmVwbHk.option.aWQ.display_name": {
+          "source": "Fullname",
+          "message": "Fullname 識別碼"
+        },
+        "app.UmVkZGl0.action.cmVwbHk.option.aWQ.short_desc": {
+          "source": "One post (t3_) or comment (t1_) fullname",
+          "message": "單一貼文 (t3_) 或留言 (t1_) 的 fullname"
+        },
+        "app.UmVkZGl0.action.cmVwbHk.option.aWQ.desc": {
+          "source": "One post (t3_) or comment (t1_) fullname",
+          "message": "單一貼文 (t3_) 或留言 (t1_) 的 fullname"
+        },
+        "app.UmVkZGl0.action.cmVwbHk.option.dGV4dA.display_name": {
+          "source": "Text",
+          "message": "文字內容"
+        },
+        "app.UmVkZGl0.action.cmVwbHk.option.dGV4dA.short_desc": {
+          "source": "Markdown body to publish",
+          "message": "要發佈的 Markdown 本文"
+        },
+        "app.UmVkZGl0.action.cmVwbHk.option.dGV4dA.desc": {
+          "source": "Markdown body to publish",
+          "message": "要發佈的 Markdown 本文"
+        },
+        "app.UmVkZGl0.action.Z2V0LXN1YnJlZGRpdA.display_name": {
+          "source": "Get a subreddit",
+          "message": "取得 subreddit 資訊"
+        },
+        "app.UmVkZGl0.action.Z2V0LXN1YnJlZGRpdA.short_desc": {
+          "source": "Get a subreddit",
+          "message": "取得 subreddit 資訊"
+        },
+        "app.UmVkZGl0.action.Z2V0LXN1YnJlZGRpdA.desc": {
+          "source": "Read community details by subreddit name.",
+          "message": "依 subreddit 名稱讀取社群詳細資訊。"
+        },
+        "app.UmVkZGl0.action.Z2V0LXN1YnJlZGRpdA.option.c3VicmVkZGl0.display_name": {
+          "source": "Subreddit",
+          "message": "Subreddit 看板"
+        },
+        "app.UmVkZGl0.action.Z2V0LXN1YnJlZGRpdA.option.c3VicmVkZGl0.short_desc": {
+          "source": "Community name without r/",
+          "message": "不包含 r/ 的社群名稱"
+        },
+        "app.UmVkZGl0.action.Z2V0LXN1YnJlZGRpdA.option.c3VicmVkZGl0.desc": {
+          "source": "Community name without r/",
+          "message": "不包含 r/ 的社群名稱"
+        },
+        "app.UmVkZGl0.action.c2VhcmNoLXN1YnJlZGRpdHM.display_name": {
+          "source": "Search subreddits",
+          "message": "搜尋 subreddit"
+        },
+        "app.UmVkZGl0.action.c2VhcmNoLXN1YnJlZGRpdHM.short_desc": {
+          "source": "Search subreddits",
+          "message": "搜尋 subreddit"
+        },
+        "app.UmVkZGl0.action.c2VhcmNoLXN1YnJlZGRpdHM.desc": {
+          "source": "Find communities matching search terms.",
+          "message": "尋找符合搜尋關鍵字的社群。"
+        },
+        "app.UmVkZGl0.action.c2VhcmNoLXN1YnJlZGRpdHM.option.cQ.display_name": {
+          "source": "Query",
+          "message": "查詢關鍵字"
+        },
+        "app.UmVkZGl0.action.c2VhcmNoLXN1YnJlZGRpdHM.option.cQ.short_desc": {
+          "source": "Search terms",
+          "message": "搜尋關鍵字詞"
+        },
+        "app.UmVkZGl0.action.c2VhcmNoLXN1YnJlZGRpdHM.option.cQ.desc": {
+          "source": "Search terms",
+          "message": "搜尋關鍵字詞"
+        },
+        "app.UmVkZGl0.action.c2VhcmNoLXN1YnJlZGRpdHM.option.bGltaXQ.display_name": {
+          "source": "Limit",
+          "message": "筆數上限"
+        },
+        "app.UmVkZGl0.action.c2VhcmNoLXN1YnJlZGRpdHM.option.bGltaXQ.short_desc": {
+          "source": "Maximum items to request, from 1 to 100",
+          "message": "每次請求的項目上限，範圍為 1 到 100"
+        },
+        "app.UmVkZGl0.action.c2VhcmNoLXN1YnJlZGRpdHM.option.bGltaXQ.desc": {
+          "source": "Maximum items to request, from 1 to 100",
+          "message": "每次請求的項目上限，範圍為 1 到 100"
+        },
+        "app.UmVkZGl0.action.c2VhcmNoLXN1YnJlZGRpdHM.option.YWZ0ZXI.display_name": {
+          "source": "After",
+          "message": "起始游標"
+        },
+        "app.UmVkZGl0.action.c2VhcmNoLXN1YnJlZGRpdHM.option.YWZ0ZXI.short_desc": {
+          "source": "Cursor from the preceding page",
+          "message": "上一頁回傳的分頁游標"
+        },
+        "app.UmVkZGl0.action.c2VhcmNoLXN1YnJlZGRpdHM.option.YWZ0ZXI.desc": {
+          "source": "Cursor from the preceding page",
+          "message": "上一頁回傳的分頁游標"
+        },
+        "app.UmVkZGl0.action.bGlzdC1pbmJveA.display_name": {
+          "source": "List inbox items",
+          "message": "列出收件匣項目"
+        },
+        "app.UmVkZGl0.action.bGlzdC1pbmJveA.short_desc": {
+          "source": "List inbox items",
+          "message": "列出收件匣項目"
+        },
+        "app.UmVkZGl0.action.bGlzdC1pbmJveA.desc": {
+          "source": "Read one inbox page with privatemessages scope.",
+          "message": "使用 privatemessages 權限範圍讀取一頁收件匣訊息。"
+        },
+        "app.UmVkZGl0.action.bGlzdC1pbmJveA.option.bGltaXQ.display_name": {
+          "source": "Limit",
+          "message": "筆數上限"
+        },
+        "app.UmVkZGl0.action.bGlzdC1pbmJveA.option.bGltaXQ.short_desc": {
+          "source": "Maximum items to request, from 1 to 100",
+          "message": "每次請求的項目上限，範圍為 1 到 100"
+        },
+        "app.UmVkZGl0.action.bGlzdC1pbmJveA.option.bGltaXQ.desc": {
+          "source": "Maximum items to request, from 1 to 100",
+          "message": "每次請求的項目上限，範圍為 1 到 100"
+        },
+        "app.UmVkZGl0.action.bGlzdC1pbmJveA.option.YWZ0ZXI.display_name": {
+          "source": "After",
+          "message": "起始游標"
+        },
+        "app.UmVkZGl0.action.bGlzdC1pbmJveA.option.YWZ0ZXI.short_desc": {
+          "source": "Cursor from the preceding page",
+          "message": "上一頁回傳的分頁游標"
+        },
+        "app.UmVkZGl0.action.bGlzdC1pbmJveA.option.YWZ0ZXI.desc": {
+          "source": "Cursor from the preceding page",
+          "message": "上一頁回傳的分頁游標"
+        },
+        "app.UmVkZGl0.action.bGlzdC1wb3N0LWZsYWly.display_name": {
+          "source": "List post flair templates",
+          "message": "列出貼文 flair 範本"
+        },
+        "app.UmVkZGl0.action.bGlzdC1wb3N0LWZsYWly.short_desc": {
+          "source": "List post flair templates",
+          "message": "列出貼文 flair 範本"
+        },
+        "app.UmVkZGl0.action.bGlzdC1wb3N0LWZsYWly.desc": {
+          "source": "List post flair available to the account in the named subreddit. Requires flair scope.",
+          "message": "列出帳戶在指定 subreddit 中可用的貼文 flair。需要 flair 權限範圍。"
+        },
+        "app.UmVkZGl0.action.bGlzdC1wb3N0LWZsYWly.option.c3VicmVkZGl0.display_name": {
+          "source": "Subreddit",
+          "message": "Subreddit 看板"
+        },
+        "app.UmVkZGl0.action.bGlzdC1wb3N0LWZsYWly.option.c3VicmVkZGl0.short_desc": {
+          "source": "Community name without r/",
+          "message": "不包含 r/ 的社群名稱"
+        },
+        "app.UmVkZGl0.action.bGlzdC1wb3N0LWZsYWly.option.c3VicmVkZGl0.desc": {
+          "source": "Community name without r/",
+          "message": "不包含 r/ 的社群名稱"
+        },
+        "app.UmVkZGl0.action.YXBwcm92ZQ.display_name": {
+          "source": "Approve a post or comment",
+          "message": "核准貼文或留言"
+        },
+        "app.UmVkZGl0.action.YXBwcm92ZQ.short_desc": {
+          "source": "Approve a post or comment",
+          "message": "核准貼文或留言"
+        },
+        "app.UmVkZGl0.action.YXBwcm92ZQ.desc": {
+          "source": "Approve one contribution, clearing its reports and restoring it if removed. Requires modposts scope and moderator rights.",
+          "message": "核准單一內容，清除其檢舉紀錄並在已移除時恢復顯示。需要 modposts 權限範圍與板主權限。"
+        },
+        "app.UmVkZGl0.action.YXBwcm92ZQ.option.aWQ.display_name": {
+          "source": "Fullname",
+          "message": "Fullname 識別碼"
+        },
+        "app.UmVkZGl0.action.YXBwcm92ZQ.option.aWQ.short_desc": {
+          "source": "One post (t3_) or comment (t1_) fullname",
+          "message": "單一貼文 (t3_) 或留言 (t1_) 的 fullname"
+        },
+        "app.UmVkZGl0.action.YXBwcm92ZQ.option.aWQ.desc": {
+          "source": "One post (t3_) or comment (t1_) fullname",
+          "message": "單一貼文 (t3_) 或留言 (t1_) 的 fullname"
+        }
+      }
+    }
+  }
+}

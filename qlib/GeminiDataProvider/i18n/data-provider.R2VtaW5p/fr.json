@@ -2471,6 +2471,18 @@
           "source": "New time-to-live for the cached content (e.g., `3600s` for one hour)",
           "message": "Nouvelle durée de vie pour le contenu mis en cache (ex. : `3600s` pour une heure)"
         },
+        "app.R2VtaW5p.action.dXBkYXRlLWNhY2hlZC1jb250ZW50.option.dXBkYXRlTWFzaw.display_name": {
+          "source": "Update mask",
+          "message": "Masque de mise à jour"
+        },
+        "app.R2VtaW5p.action.dXBkYXRlLWNhY2hlZC1jb250ZW50.option.dXBkYXRlTWFzaw.short_desc": {
+          "source": "Update mask",
+          "message": "Masque de mise à jour"
+        },
+        "app.R2VtaW5p.action.dXBkYXRlLWNhY2hlZC1jb250ZW50.option.dXBkYXRlTWFzaw.desc": {
+          "source": "Comma-separated fields to update, such as ttl or expireTime.",
+          "message": "Champs à mettre à jour séparés par des virgules, par exemple ttl ou expireTime."
+        },
         "app.R2VtaW5p.action.Y3JlYXRlLWZpbGUtc2VhcmNoLXN0b3Jl.display_name": {
           "source": "Create file search store",
           "message": "Créer un magasin de recherche de fichiers"
@@ -2518,6 +2530,18 @@
         "app.R2VtaW5p.action.ZGVsZXRlLWZpbGUtc2VhcmNoLXN0b3Jl.option.ZmlsZVNlYXJjaFN0b3Jl.desc": {
           "source": "The resource name of the file search store to delete",
           "message": "Le nom de ressource du magasin de recherche de fichiers à supprimer"
+        },
+        "app.R2VtaW5p.action.ZGVsZXRlLWZpbGUtc2VhcmNoLXN0b3Jl.option.Zm9yY2U.display_name": {
+          "source": "Force deletion",
+          "message": "Forcer la suppression"
+        },
+        "app.R2VtaW5p.action.ZGVsZXRlLWZpbGUtc2VhcmNoLXN0b3Jl.option.Zm9yY2U.short_desc": {
+          "source": "Force deletion",
+          "message": "Forcer la suppression"
+        },
+        "app.R2VtaW5p.action.ZGVsZXRlLWZpbGUtc2VhcmNoLXN0b3Jl.option.Zm9yY2U.desc": {
+          "source": "Delete the store even if it contains documents. This also deletes its documents.",
+          "message": "Supprimer le magasin de recherche de fichiers même s’il contient des documents. Les documents qu’il contient sont également supprimés."
         },
         "app.R2VtaW5p.action.aW1wb3J0LWZpbGUtdG8tc3RvcmU.display_name": {
           "source": "Import file to search store",
