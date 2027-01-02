@@ -3881,6 +3881,24 @@
       }
     }
   },
+  "RedditDataProvider": {
+    "Reddit": {
+      "order": ["list-new-posts","search-posts","get-post","submit-text-post","get-comment","reply","get-subreddit","search-subreddits","list-inbox","list-post-flair","approve"],
+      "actions": {
+        "approve": {"action_code":2,"display_name":"Approve a post or comment","groups":["Moderation"],"mutates_state":true,"options":{"id":"string:b1ce9b73915d9b01"},"output_type":"HashDataType:RedditApproval","path":"/approve","path_vars":[],"sha256":"2a3453ae03e2ed6435edcc47d188d15c5fa126ff0130dfe49624db1cfa0eadc9"},
+        "get-comment": {"action_code":2,"display_name":"Get a comment","groups":["Comments"],"mutates_state":false,"options":{"id":"string:257cf29c88359605"},"output_type":"HashDataType:RedditCommentLookup","path":"/get-comment","path_vars":[],"sha256":"b4ffea82c4cc9632cad50cbfdfe271a346a66ca496a199d1aebb297083c698ed"},
+        "get-post": {"action_code":2,"display_name":"Get a post","groups":["Posts"],"mutates_state":false,"options":{"id":"string:2786b0f81188ec6a"},"output_type":"HashDataType:RedditPostLookup","path":"/get-post","path_vars":[],"sha256":"508780560cfa87d14cb25a7e12c307ab1936d3c72dbadea4774d4d04919736bc"},
+        "get-subreddit": {"action_code":2,"display_name":"Get a subreddit","groups":["Subreddits"],"mutates_state":false,"options":{"subreddit":"string:b97ba777b60407d3"},"output_type":"HashDataType:RedditSubreddit","path":"/get-subreddit","path_vars":[],"sha256":"ac7ffeccf5d7a81b662778be79f45758749bc7bc5fa4c2870a4e60a4d2345683"},
+        "list-inbox": {"action_code":2,"display_name":"List inbox items","groups":["Messages"],"mutates_state":false,"options":{"after":"*string:e49602264acfb964","limit":"*int:c2ce5d7b87459180"},"output_type":"HashDataType:RedditInboxItemListing","path":"/list-inbox","path_vars":[],"sha256":"3ef4a0a2db9ab557e052c4acff027edf44a4b22504518e7076d726d0e1387085"},
+        "list-new-posts": {"action_code":2,"display_name":"List new posts","groups":["Posts"],"mutates_state":false,"options":{"after":"*string:e49602264acfb964","limit":"*int:c2ce5d7b87459180","subreddit":"string:b97ba777b60407d3"},"output_type":"HashDataType:RedditPostListing","path":"/list-new-posts","path_vars":[],"sha256":"bc6da0d1696b347e8990f092e5418da8b5c5add61dc884ded34d96b5cee9a336"},
+        "list-post-flair": {"action_code":2,"display_name":"List post flair templates","groups":["Flair"],"mutates_state":false,"options":{"subreddit":"string:b97ba777b60407d3"},"output_type":"HashDataType:RedditFlair","path":"/list-post-flair","path_vars":[],"sha256":"d1d306914241ec9f2472b3e30d30aed3ff22b7053293de636dc862a7abbf5ae7"},
+        "reply": {"action_code":2,"display_name":"Reply to a post or comment","groups":["Comments"],"mutates_state":true,"options":{"id":"string:b1ce9b73915d9b01","text":"string:2023d971e597fd15"},"output_type":"HashDataType:RedditPublished","path":"/reply","path_vars":[],"sha256":"e0601787b1775b6c2dd583c6d310fea7a794e6f74707ba7570ad723d2204d55c"},
+        "search-posts": {"action_code":2,"display_name":"Search posts","groups":["Posts"],"mutates_state":false,"options":{"after":"*string:e49602264acfb964","limit":"*int:c2ce5d7b87459180","q":"string:9f30ded08b82e299"},"output_type":"HashDataType:RedditPostListing","path":"/search-posts","path_vars":[],"sha256":"40a90c28b5ce06453ff041b43e5a969d3152b2b14cdfcae9e879abe3d830e5a7"},
+        "search-subreddits": {"action_code":2,"display_name":"Search subreddits","groups":["Subreddits"],"mutates_state":false,"options":{"after":"*string:e49602264acfb964","limit":"*int:c2ce5d7b87459180","q":"string:9f30ded08b82e299"},"output_type":"HashDataType:RedditSubredditListing","path":"/search-subreddits","path_vars":[],"sha256":"89eeb87e41220301417ca6be8ee444454df10c4b6993bc14bc9134535b84ec61"},
+        "submit-text-post": {"action_code":2,"display_name":"Submit a text post","groups":["Posts"],"mutates_state":true,"options":{"subreddit":"string:b97ba777b60407d3","text":"string:2023d971e597fd15","title":"string:cb638900239ebb28"},"output_type":"HashDataType:RedditPublished","path":"/submit-text-post","path_vars":[],"sha256":"000519513555a24ce6cdf00de82fb1a0f48bb0f83a620ae13fd1d401f3613cc1"}
+      }
+    }
+  },
   "RedisDataProvider": {
     "Redis": {
       "order": ["set-string","get-string","set-hash","get-hash","push-list","pop-list","publish-message"],
