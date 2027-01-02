@@ -1,0 +1,180 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# test-platform: macos - SQLite3 database driver and SchemaReverse object methods
+
+%modern
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+%requires FsUtil
+%requires SqlUtil
+%requires Sqlite3SqlUtil
+%requires Schema
+%requires SchemaReverse
+%requires Util
+
+%try-module sqlite3
+%define NoSqlite3
+%endtry
+
+%exec-class SchemaReverseObjectMethodsTest
+
+#! Subclass exposing m_export_name override to test AbstractReverseObject::exportName()
+class CustomExportTableReverse inherits SchemaReverse::TableReverse {
+    constructor(AbstractDatasource ds, string name, *string export_as, *hash<auto> opts)
+            : TableReverse(ds, name, opts) {
+        if (exists export_as) {
+            m_export_name = export_as;
+        }
+    }
+}
+
+class SchemaReverseObjectMethodsTest inherits QUnit::Test {
+    private {
+        *TmpDir tmp_dir;
+        *string db_path;
+        *Datasource ds;
+    }
+
+    constructor() : Test("SchemaReverseObjectMethodsTest", "1.0", \ARGV) {
+%ifdef NoSqlite3
+        addTestCase("sqlite3 unavailable", sub () { testSkip("requires sqlite3"); });
+%else
+        addTestCase("AbstractReverseObject::hasDatabaseMethod", \testHasDatabaseMethod());
+        addTestCase("AbstractReverseObject::exportName", \testExportName());
+        addTestCase("AbstractReverseObject::withPartitions", \testWithPartitions());
+        addTestCase("TableReverse::columnToQore", \testColumnToQore());
+%endif
+        set_return_value(main());
+    }
+
+%ifndef NoSqlite3
+    globalSetUp() {
+        tmp_dir = new TmpDir();
+        db_path = tmp_dir.path + "/schema_reverse_methods.db";
+        ds = new Datasource({"type": "sqlite3", "db": db_path});
+        ds.open();
+        on_error ds.rollback();
+        on_success ds.commit();
+        ds.execRaw("create table rev_tbl (id integer primary key, label text not null)");
+    }
+
+    globalTearDown() {
+        if (ds) {
+            if (ds.inTransaction()) {
+                ds.rollback();
+            }
+            ds.close();
+            remove ds;
+        }
+        remove tmp_dir;
+    }
+
+    testHasDatabaseMethod() {
+        TableReverse tr(ds, "rev_tbl");
+        assertTrue(tr.hasDatabaseMethod("listTables"));
+        assertTrue(tr.hasDatabaseMethod("requiresScale"));
+        assertFalse(tr.hasDatabaseMethod("nonExistentDatabaseMethodXYZ"));
+    }
+
+    testExportName() {
+        TableReverse tr(ds, "rev_tbl");
+        assertEq("rev_tbl", tr.exportName());
+
+        CustomExportTableReverse custom_default(ds, "rev_tbl");
+        assertEq("rev_tbl", custom_default.exportName());
+
+        CustomExportTableReverse custom_renamed(ds, "rev_tbl", "exported_rev_tbl");
+        assertEq("exported_rev_tbl", custom_renamed.exportName());
+    }
+
+    testWithPartitions() {
+        TableReverse tr_default(ds, "rev_tbl");
+        assertFalse(tr_default.withPartitions());
+
+        TableReverse tr_false(ds, "rev_tbl", {"with_partitions": False});
+        assertFalse(tr_false.withPartitions());
+
+        TableReverse tr_true(ds, "rev_tbl", {"with_partitions": True});
+        assertTrue(tr_true.withPartitions());
+    }
+
+    testColumnToQore() {
+        TableReverse tr(ds, "rev_tbl");
+
+        # varchar / varchar2
+        Sqlite3Column c_vc("c1", "varchar", Type::String, False);
+        c_vc.size = 64;
+        c_vc.comment = "vc comment";
+        hash<auto> r_vc = tr.columnToQore(c_vc);
+        assertEq(c_varchar(64, True, "vc comment"), r_vc);
+
+        Sqlite3Column c_vc2("c2", "varchar2", Type::String, True);
+        c_vc2.size = 32;
+        hash<auto> r_vc2 = tr.columnToQore(c_vc2);
+        assertEq("string", r_vc2.qore_type);
+        assertEq(32, r_vc2.size);
+        assertFalse(r_vc2.notnull);
+        assertFalse(r_vc2.hasKey("comment"));
+
+        # char
+        Sqlite3Column c_ch("c3", "char", Type::String, False);
+        c_ch.size = 8;
+        c_ch.comment = "fixed";
+        assertEq(c_char(8, True, "fixed"), tr.columnToQore(c_ch));
+
+        # date
+        Sqlite3Column c_dt("c4", "date", Type::Date, False);
+        c_dt.comment = "d";
+        assertEq(c_date(True, "d"), tr.columnToQore(c_dt));
+
+        # timestamp and timestamp with time zone
+        Sqlite3Column c_ts("c5", "timestamp", Type::Date, True);
+        hash<auto> r_ts = tr.columnToQore(c_ts);
+        assertEq(c_timestamp(False) - "comment", r_ts);
+
+        Sqlite3Column c_tstz("c6", "timestamp with time zone", Type::Date, False);
+        c_tstz.comment = "tz";
+        assertEq(c_timestamp(True, "tz"), tr.columnToQore(c_tstz));
+
+        # number / numeric / decimal
+        Sqlite3Column c_num("c7", "numeric", Type::Number, False);
+        c_num.size = 12;
+        c_num.scale = 3;
+        c_num.comment = "amt";
+        assertEq(c_number(12, 3, True, "amt"), tr.columnToQore(c_num));
+
+        Sqlite3Column c_dec("c8", "decimal", Type::Number, True);
+        c_dec.size = 10;
+        hash<auto> r_dec = tr.columnToQore(c_dec);
+        assertEq(c_number(10, 0, False) - ("comment", "scale"), r_dec);
+
+        # clob / blob
+        Sqlite3Column c_clob("c9", "clob", Type::String, False);
+        c_clob.comment = "big text";
+        assertEq({"qore_type": SQL::CLOB, "comment": "big text", "notnull": True}, tr.columnToQore(c_clob));
+
+        Sqlite3Column c_blob("c10", "blob", Type::Binary, True);
+        assertEq({"qore_type": SQL::BLOB, "notnull": False}, tr.columnToQore(c_blob));
+
+        # pgvector extension types (vector, halfvec, sparsevec)
+        foreach string vtype in ("vector", "halfvec", "sparsevec") {
+            Sqlite3Column c_vec("v", vtype, NOTHING, False);
+            c_vec.size = 1536;
+            c_vec.comment = "emb";
+            assertEq({
+                "driver": {"sqlite3": {"native_type": vtype, "size": 1536, "notnull": True}},
+                "comment": "emb",
+            }, tr.columnToQore(c_vec));
+        }
+
+        # Default fallback (e.g. integer / custom native_type)
+        Sqlite3Column c_def("c11", "integer", Type::Int, False);
+        c_def.comment = "pk";
+        assertEq({
+            "driver": {"sqlite3": {"native_type": "integer", "notnull": True}},
+            "comment": "pk",
+        }, tr.columnToQore(c_def));
+    }
+%endif
+}
