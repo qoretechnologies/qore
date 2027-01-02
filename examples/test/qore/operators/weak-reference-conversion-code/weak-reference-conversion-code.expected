@@ -2,7 +2,7 @@ assignment: {k: [{a: 1, n: 1}]} runs: 1 ["read 9"]
 assignment of a new key in a new list: [{a: 2, n: 1}, {a: 3, n: 2}] runs: 2 ["read 9", "read 9"]
 += to a list in the hash: RUNTIME-TYPE-ERROR: <list element assignment> expects type 'hash<Info>', but got type 'hash<string, int>' instead (while converting types for list<hash<Info>> subtype) runs: 0 null result: [{a: 1, n: 1}]
 += of a hash: {m: [{a: 5, n: 1}], n: [{a: 6, n: 2}]} runs: 2 ["read 9", "read 9"]
-+= to no value: RUNTIME-TYPE-ERROR: <list element assignment> expects type 'hash<Info>', but got type 'hash<string, int>' instead (while converting types for list<hash<Info>> subtype) runs: 0 null result: []
++= to no value: RUNTIME-TYPE-ERROR: <list element assignment> expects type 'hash<Info>', but got type 'hash<string, int>' instead (while converting types for list<hash<Info>> subtype) runs: 0 null result: null
 list assignment: {p: [{a: 8, n: 1}], q: [{a: 9, n: 2}]} runs: 2 ["read 9", "read 9"]
 push: [[{a: 10, n: 1}]] runs: 1 ["read 9"]
 unshift: [[{a: 11, n: 1}], [{a: 10, n: 1}]] runs: 1 ["read 9"]
