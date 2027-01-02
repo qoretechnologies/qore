@@ -361,8 +361,9 @@ nothing SQLStatement::bindArgs(softlist<auto> arguments) [flags=NAMED_ARGS] {
 
     @par Example:
     @code{.py}
-stmt.prepare("begin select sysdate into :sd from dual", Type::Date); end;
+stmt.prepare("begin select sysdate into :sd from dual; end;", Type::Date);
 stmt.bindPlaceholders(Type::Date);
+stmt.exec();
 date d = stmt.getOutput().sd;
     @endcode
 
@@ -390,9 +391,10 @@ nothing SQLStatement::bindPlaceholders(...) {
 
     @par Example:
     @code{.py}
-stmt.prepare("begin select sysdate into :sd from dual", Type::Date); end;
-list<auto> l = list(Type::Date);
+stmt.prepare("begin select sysdate into :sd from dual; end;", Type::Date);
+list<auto> l = (Type::Date,);
 stmt.bindPlaceholdersArgs(l);
+stmt.exec();
 date d = stmt.getOutput().sd;
     @endcode
 
