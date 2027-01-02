@@ -13,7 +13,7 @@
 class ReferenceGraph {
     private {
         hash<string, hash<auto>> calls;
-        hash<string, list<string>> catches;
+        hash<string, list<hash<auto>>> catches;
         hash<string, bool> roots;
         AstParser parser();
     }
@@ -89,7 +89,7 @@ class ReferenceGraph {
                 hash<auto> block = n.children[-1];
                 # A conditional rethrow alone still swallows errors on the other path.
                 if (!propagates(block.children) && !documented(n, lines)) {
-                    push catches{method}, sprintf("%s:%d %s", file, n.loc.start_line + 1, method);
+                    push catches{method}, {"site": file + ":" + method, "line": n.loc.start_line + 1};
                 }
             }
             if (n.children) {
@@ -102,7 +102,7 @@ class ReferenceGraph {
         inspect(parser.parseString(src).getNodesInfo(), "", file, src.split("\n"));
     }
 
-    list<string> violations() {
+    list<string> violations(*CatchExceptions exceptions) {
         list<string> todo = keys roots ?? ();
         hash<string, bool> seen;
         list<string> rv = ();
@@ -112,15 +112,52 @@ class ReferenceGraph {
                 continue;
             }
             seen{id} = True;
-            rv += catches{id} ?? ();
+            foreach auto hit in (catches{id}) {
+                if (!exceptions || !exceptions.matches(hit.site)) {
+                    push rv, sprintf("%s (line %d)", hit.site, hit.line);
+                }
+            }
             todo += (keys calls{id}) ?? ();
         }
         return rv;
     }
 }
 
+#! Only a reachable catch can account for an entry, even when its module is still pending.
+class CatchExceptions {
+    private {
+        hash<auto> reasons;
+        hash<auto> unused;
+    }
+
+    constructor(hash<auto> reasons) {
+        self.reasons = unused = reasons;
+    }
+
+    bool matches(string site) {
+        if (!reasons{site}) {
+            return False;
+        }
+        remove unused{site};
+        return True;
+    }
+
+    list<string> stale() {
+        return sort(keys unused);
+    }
+}
+
 class ReferenceDataCatchGuard inherits QUnit::Test {
     private {
+        const NonReferenceCatches = {
+            "RestSchemaActions/RestSchemaHostRouter.qc:checkResolvedHost":
+                "An unreadable address is refused with REST-SCHEMA-HOST-ERROR.",
+            "GoogleCloudStorageDataProvider/GoogleCloudStorageDataProviderBase.qc:getApiErrorDesc":
+                "Only parsing the error text can fail here and the caller still throws the API error.",
+            "ShipStationDataProvider/ShipStationDateDataType.qc:parse":
+                "A failed date conversion results in TYPE-VALUE-ERROR.",
+        };
+
         # Remove a module with its last fix. Equality below also rejects stale entries.
         const Pending = (
             "AnthropicDataProvider",
@@ -156,7 +193,6 @@ class ReferenceDataCatchGuard inherits QUnit::Test {
             "MailgunDataProvider",
             "OneDriveDataProvider",
             "PdfCoDataProvider",
-            "RestSchemaActions",
             "SegmentDataProvider",
             "SendCloudDataProvider",
             "SharePointDataProvider",
@@ -195,6 +231,12 @@ class ReferenceDataCatchGuard inherits QUnit::Test {
         helpers.add("module.qc", "class Provider { getReferenceDataImpl() { return getReferenceRows(); } "
             + "getReferenceRows() { try {} catch () {} } }");
         assertEq(1, helpers.violations().size());
+        CatchExceptions exceptions({"Sample/module.qc:getReferenceRows": "Example exception."});
+        assertEq(1, helpers.violations(exceptions).size());
+        assertEq(("Sample/module.qc:getReferenceRows",), exceptions.stale());
+        helpers.add("Sample/module.qc", "class Other { getReferenceRows() { try {} catch () {} } }");
+        assertEq(1, helpers.violations(exceptions).size());
+        assertEq((), exceptions.stale());
         assertEq(1, checkHandler("catch () {}").size());
         assertEq(1, checkHandler("catch (hash<ExceptionInfo> ex) { if (x) rethrow; }").size());
         assertEq(1, checkHandler("catch () { if (x) return; rethrow; }").size());
@@ -210,6 +252,7 @@ class ReferenceDataCatchGuard inherits QUnit::Test {
 
     private scan() {
         string root = normalize_dir(get_script_dir() + "/../../../../qlib");
+        CatchExceptions exceptions(NonReferenceCatches);
         list<string> found = ();
         foreach string dir in (glob(root + "/*")) {
             if (!is_dir(dir)) {
@@ -229,9 +272,9 @@ class ReferenceDataCatchGuard inherits QUnit::Test {
             }
             ReferenceGraph graph();
             foreach auto item in (files.pairIterator()) {
-                graph.add(item.key, item.value);
+                graph.add(basename(dir) + "/" + item.key, item.value);
             }
-            list<string> bad = graph.violations();
+            list<string> bad = graph.violations(exceptions);
             if (bad) {
                 push found, basename(dir);
                 if (!inlist(basename(dir), Pending)) {
@@ -239,6 +282,7 @@ class ReferenceDataCatchGuard inherits QUnit::Test {
                 }
             }
         }
+        assertEq((), exceptions.stale(), "Unmatched non-reference catches");
         assertEq(Pending, sort(found));
     }
 }
