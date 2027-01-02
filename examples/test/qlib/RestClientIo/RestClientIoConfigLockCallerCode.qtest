@@ -1,0 +1,363 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+
+/*
+    Copyright (C) 2026 Qore Technologies, s.r.o., all rights reserved
+
+    Permission is hereby granted, free of charge, to any person obtaining a
+    copy of this software and associated documentation files (the "Software"),
+    to deal in the Software without restriction, including without limitation
+    the rights to use, copy, modify, merge, publish, distribute, sublicense,
+    and/or sell copies of the Software, and to permit persons to whom the
+    Software is furnished to do so, subject to the following conditions:
+
+    The above copyright notice and this permission notice shall be included in
+    all copies or substantial portions of the Software.
+
+    THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+    IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+    FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+    AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+    LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING
+    FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
+    DEALINGS IN THE SOFTWARE.
+
+    The code of the caller that RestClientIo calls while it prepares a request (a schema validator, an override of
+    prepareRequestPath(), the client assertion provider of a non-blocking token request) runs without the lock of the
+    configuration of the client: it can change the configuration, the running request uses the configuration that
+    was read before, and the next request the new one (qoretechnologies/qore#10243)
+*/
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+%requires Mime
+%requires Logger
+%requires HttpServerUtil
+%requires HttpServer
+%requires RestSchemaValidator
+%requires RestClient
+%requires RestClientIo
+%requires json
+
+%exec-class RestClientIoConfigLockCallerCodeTest
+
+#! A server that answers with the target and the X-State header of each request
+class EchoPeer inherits AbstractHttpRequestHandler {
+    hash<HttpResponseInfo> handleRequest(hash<auto> cx, hash<auto> hdr, *data body) {
+        if (hdr.path =~ /token/) {
+            return makeResponse({"Content-Type": MimeTypeJson}, 200, make_json({
+                "access_token": "made-up-token",
+                "token_type": "Bearer",
+            }));
+        }
+        return makeResponse({"Content-Type": MimeTypeJson}, 200, make_json({
+            "path": hdr.path,
+            "state": hdr."x-state",
+        }));
+    }
+}
+
+#! A client whose prepareRequestPath() changes the configuration of the client once
+class PathChangingClient inherits RestClientIo::RestClientIo {
+    public {
+        bool armed = False;
+    }
+
+    constructor(hash<auto> opts) : RestClientIo(opts) {
+    }
+
+    private string prepareRequestPath(string method, string path) {
+        if (armed) {
+            armed = False;
+            setConnectionPath("/new");
+            addDefaultHeaders({"X-State": "new"});
+        }
+        return path;
+    }
+}
+
+#! A validator that manages the URI path and changes the configuration of its client once
+class ConfigChangingValidator inherits RestSchemaValidator::NullRestSchemaValidator {
+    public {
+        *RestClientIo::RestClientIo client;
+        bool armed = False;
+        string base_path = "/base";
+    }
+
+    bool managesUriPath() {
+        if (armed) {
+            armed = False;
+            client.setConnectionPath("/new");
+            client.addDefaultHeaders({"X-State": "new"});
+            base_path = "/base2";
+        }
+        return True;
+    }
+
+    private string getBasePathImpl() {
+        return base_path;
+    }
+}
+
+#! A connection manager whose methods change the configuration of their client once each
+class ConfigChangingManager inherits HttpClientIo::HttpClientConnectionManager {
+    public {
+        *RestClientIo::RestClientIo client;
+        bool timeout_armed = False;
+        bool proxy_armed = False;
+    }
+
+    timeout getRequestTimeout() {
+        if (timeout_armed) {
+            timeout_armed = False;
+            client.addDefaultHeaders({"X-State": "timeout"});
+        }
+        return HttpClientConnectionManager::getRequestTimeout();
+    }
+
+    bool hasRemoteProxy() {
+        if (proxy_armed) {
+            proxy_armed = False;
+            client.addDefaultHeaders({"X-State": "proxy"});
+        }
+        return HttpClientConnectionManager::hasRemoteProxy();
+    }
+}
+
+#! A logger whose destructor changes the configuration of a client
+class ConfigChangingLogger inherits Logger::Logger {
+    public {
+        *RestClientIo::RestClientIo client;
+        *string error;
+    }
+
+    constructor() : Logger("config-changing", LoggerLevel::getLevelInfo()) {
+    }
+
+    destructor() {
+        if (client) {
+            try {
+                client.addDefaultHeaders({"X-State": "destructor"});
+            } catch (hash<ExceptionInfo> ex) {
+                error = ex.err;
+            }
+        }
+    }
+}
+
+#! An object captured by an oauth2_client_assertion_provider closure whose destructor changes a client when replaced in
+#! takeStateIntern(); the target client is held in a static member (cleared in on_exit) so there is no reference cycle
+class StateDestructorHolder {
+    public {
+        string tag = "holder";
+        static *RestClientIo::RestClientIo target;
+        static int destroyed = 0;
+        static *string error;
+    }
+
+    destructor() {
+        ++destroyed;
+        if (target) {
+            try {
+                target.addDefaultHeaders({"X-State": "take-state"});
+            } catch (hash<ExceptionInfo> ex) {
+                error = ex.err;
+            }
+        }
+    }
+}
+
+#! A RestClientIo subclass that sets oauth2_client_assertion_provider (in ChangeableState) on the copy during
+#! construction when armed, so takeStateIntern() replaces and releases it
+class ProviderOnInitClient inherits RestClientIo::RestClientIo {
+    public {
+        static bool arm_provider = False;
+    }
+
+    constructor(hash<auto> opts, *HttpClientIo::HttpClientConnectionManager mgr) : RestClientIo(opts, mgr) {
+        if (arm_provider) {
+            arm_provider = False;
+            StateDestructorHolder::target = self;
+            StateDestructorHolder h();
+            oauth2_client_assertion_provider = string sub () {
+                return h.tag;
+            };
+        }
+    }
+}
+
+class RestClientIoConfigLockCallerCodeTest inherits QUnit::Test {
+    private {
+        HttpServer server;
+        string url;
+    }
+
+    constructor() : Test("RestClientIoConfigLockCallerCodeTest", "1.0", \ARGV) {
+        server = new HttpServer(<HttpServerOptionInfo>{});
+        server.setDefaultHandler("peer", new EchoPeer());
+        url = sprintf("http://127.0.0.1:%d", server.addListener(<HttpListenerOptionInfo>{"node": "127.0.0.1",
+            "service": 0}).port);
+
+        addTestCase("prepareRequestPath() changes the configuration", \prepareRequestPathTest());
+        addTestCase("a validator changes the configuration", \validatorTest());
+        addTestCase("resolveRequestTarget() with a validator that changes the configuration",
+            \resolveRequestTargetTest());
+        addTestCase("the client assertion provider of a non-blocking token request changes the configuration",
+            \assertionProviderTest());
+        addTestCase("the timeout of a connection manager of the caller changes the configuration",
+            \managerTimeoutTest());
+        addTestCase("the proxy check of a connection manager of the caller changes the configuration",
+            \managerProxyTest());
+        addTestCase("the destructor of a replaced logger changes the configuration", \loggerDestructorTest());
+        addTestCase("the destructor of state replaced in takeStateIntern() changes the configuration",
+            \takeStateDestructorTest());
+        set_return_value(main());
+    }
+
+    globalTearDown() {
+        delete server;
+    }
+
+    #! INVARIANT: the running request uses the configuration read before the caller's code ran, the next one the new
+    prepareRequestPathTest() {
+        foreach string way in (("restGet", "restDoRequestAsync")) {
+            PathChangingClient rest({"url": url + "/old", "data": "json",
+                "headers": {"X-State": "old"}});
+            rest.armed = True;
+            hash<auto> h = request(rest, way);
+            assertEq({"path": "old/x", "state": "old"}, h.body, way + ": the running request");
+            h = request(rest, way);
+            assertEq({"path": "new/x", "state": "new"}, h.body, way + ": the next request");
+        }
+    }
+
+    validatorTest() {
+        foreach string way in (("restGet", "restDoRequestAsync")) {
+            ConfigChangingValidator v();
+            RestClientIo rest({"url": url + "/old", "data": "json", "validator": v,
+                "headers": {"X-State": "old"}});
+            v.client = rest;
+            v.armed = True;
+            hash<auto> h = request(rest, way);
+            assertEq({"path": "base2/x", "state": "old"}, h.body, way + ": the running request");
+            assertEq("/new", rest.getConnectionPath(), way);
+            h = request(rest, way);
+            assertEq({"path": "base2/x", "state": "new"}, h.body, way + ": the next request");
+        }
+    }
+
+    resolveRequestTargetTest() {
+        ConfigChangingValidator v();
+        RestClientIo rest({"url": url + "/old", "data": "json", "validator": v});
+        v.client = rest;
+        v.armed = True;
+        hash<RestClient::RestRequestContext> cx = rest.resolveRequestTarget(<RestClient::RestRequestTarget>{
+            "path": "x",
+        });
+        assertEq("/base2/x", cx.path);
+        assertEq("/new", rest.getConnectionPath());
+    }
+
+    #! the provider sets the timeout of the client, which takes the lock of the configuration for writing
+    assertionProviderTest() {
+        RestClientIo rest;
+        int calls = 0;
+        rest = new RestClientIo({
+            "url": url,
+            "data": "json",
+            "skip_login": True,
+            "oauth2_grant_type": "client_credentials",
+            "oauth2_client_id": "made-up-id",
+            "oauth2_client_assertion_type": "urn:ietf:params:oauth:client-assertion-type:jwt-bearer",
+            "oauth2_client_assertion_provider": string sub () {
+                ++calls;
+                rest.setTimeout(12345);
+                return "made-up-assertion";
+            },
+            "oauth2_token_url": url + "/token",
+        });
+        hash<auto> req = rest.startOAuth2PollRefreshToken();
+        assertEq("/token", req.path);
+        assertRegex("client_assertion=made-up-assertion", req.body);
+        assertEq(1, calls);
+        assertEq(12345, rest.getTimeout());
+    }
+
+    #! the methods of a manager that the caller gave run without the lock
+    managerTimeoutTest() {
+        ConfigChangingManager mgr();
+        RestClientIo rest({"url": url, "data": "json"}, mgr);
+        mgr.client = rest;
+        mgr.timeout_armed = True;
+        int t = rest.getTimeout();
+        assertFalse(mgr.timeout_armed, "the manager was asked");
+        assertEq(mgr.getRequestTimeout(), t);
+        assertEq({"path": "x", "state": "timeout"}, rest.restGet("x").body);
+    }
+
+    #! the token request of a login and the non-blocking token request ask the manager without the lock
+    managerProxyTest() {
+        foreach string way in (("blocking", "non-blocking")) {
+            ConfigChangingManager m();
+            RestClientIo c({
+                "url": url,
+                "data": "json",
+                "skip_login": True,
+                "oauth2_grant_type": "client_credentials",
+                "oauth2_client_id": "made-up-id",
+                "oauth2_client_secret": "made-up-secret",
+                "oauth2_token_url": url + "/token",
+            }, m);
+            m.client = c;
+            m.proxy_armed = True;
+            if (way == "blocking") {
+                c.getNewToken();
+            } else {
+                assertEq("/token", c.startOAuth2PollRefreshToken().path, way);
+            }
+            assertFalse(m.proxy_armed, way + ": the manager was asked");
+            assertEq({"path": "x", "state": "proxy"}, c.restGet("x").body, way);
+        }
+    }
+
+    #! a logger that the client holds alone is released after the lock
+    loggerDestructorTest() {
+        RestClientIo rest({"url": url, "data": "json"});
+        {
+            ConfigChangingLogger l();
+            l.client = rest;
+            rest.setLogger(l);
+        }
+        rest.setLogger(new Logger("next", LoggerLevel::getLevelInfo()));
+        assertEq({"path": "x", "state": "destructor"}, rest.restGet("x").body);
+    }
+
+    #! state replaced in takeStateIntern() during copyWithValidator() is released after config_lock
+    takeStateDestructorTest() {
+        StateDestructorHolder::destroyed = 0;
+        remove StateDestructorHolder::error;
+        remove StateDestructorHolder::target;
+        ProviderOnInitClient::arm_provider = False;
+        on_exit {
+            ProviderOnInitClient::arm_provider = False;
+            remove StateDestructorHolder::target;
+        }
+        ProviderOnInitClient orig({"url": url, "data": "json"});
+        # arm only for the copy constructed inside copyWithValidator() so orig has no provider and takeStateIntern()
+        # clears the copy's provider (and releases the captured StateDestructorHolder after config_lock)
+        ProviderOnInitClient::arm_provider = True;
+        RestClientIo copy = cast<RestClientIo>(
+            orig.copyWithValidator(new RestSchemaValidator::NullRestSchemaValidator()));
+        assertEq(1, StateDestructorHolder::destroyed,
+            "copy's initial oauth2_client_assertion_provider was released by takeStateIntern()");
+        assertNothing(StateDestructorHolder::error, "destructor ran without config_lock held");
+        assertEq({"path": "x", "state": "take-state"}, copy.restGet("x").body);
+    }
+
+    private hash<auto> request(RestClientIo rest, string way) {
+        if (way == "restGet") {
+            return rest.restGet("x");
+        }
+        return rest.restDoRequestAsync("GET", "x").get(30s);
+    }
+}

@@ -628,6 +628,15 @@ const HAVE_SANDBOX_NETWORK_LEASE = bool(true);
 */
 const HAVE_SANDBOX_GOVERNED_OBJECT_QUERY = bool(true);
 
+//! Indicates that @ref Qore::SandboxManager::hasSandboxOwner() "SandboxManager::hasSandboxOwner()" is available
+/** It tells whether a sandbox owns an object, and did not only govern its creation.
+
+    The parse define of the same name is set as well, so that code can test for it with @ref ifdef "%ifdef".
+
+    @since %Qore 3.0
+*/
+const HAVE_SANDBOX_OBJECT_OWNER_QUERY = bool(true);
+
 //! Indicates that @ref Qore::SandboxManager::isCallerOrGovernedRestricted() "SandboxManager::isCallerOrGovernedRestricted()" is available
 /** The parse define of the same name is set as well, so that code can test for it with @ref ifdef "%ifdef".
 

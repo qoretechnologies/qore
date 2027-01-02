@@ -877,10 +877,10 @@
     <a href="https://github.com/qoretechnologies/qore/issues/9161">issue 9161</a>).
 
     @par Whether an Object Was Created Under a Sandbox
-    @ref Qore::SandboxManager::isGovernedObject() "SandboxManager::isGovernedObject()" tells whether an object itself
-    was created while a sandbox governed its creating code, without looking at its members or its class, and fails
-    closed (see @ref Qore::Option::HAVE_SANDBOX_GOVERNED_OBJECT_QUERY "HAVE_SANDBOX_GOVERNED_OBJECT_QUERY";
-    <a href="https://github.com/qoretechnologies/qore/issues/9328">issue 9328</a>).
+    @ref Qore::SandboxManager::isGovernedObject() "SandboxManager::isGovernedObject()" tells whether a sandbox governed
+    the creation of an object, @ref Qore::SandboxManager::hasSandboxOwner() "hasSandboxOwner()" whether one owns it
+    (see @ref sandbox_governed_object_query "Sandboxing"; issues
+    <a href="https://github.com/qoretechnologies/qore/issues/9328">9328</a>, <a href="https://github.com/qoretechnologies/qore/issues/10247">10247</a>).
 
     @par Finding Out Whether Trusted Code Raised an Error
     @ref Qore::SandboxManager::createExceptionOriginCall() "SandboxManager::createExceptionOriginCall()" gives a fixed

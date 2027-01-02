@@ -171,7 +171,8 @@ public class BedrockEndpointRestClientIo inherits AwsRestClient::AwsRestClientIo
     */
     setUrlPathMask(*code<string(string)> mask) {
         if (control) {
-            control.setUrlPathMask(mask);
+            # with host authority where the host changes this client (qore#10247)
+            setHeldUrlPathMask(control, mask);
         }
         AwsRestClient::AwsRestClientIo::setUrlPathMask(mask);
     }
@@ -210,7 +211,8 @@ public class BedrockEndpointRestClientIo inherits AwsRestClient::AwsRestClientIo
             return;
         }
         try {
-            control.inheritUrlPathMaskFrom(self);
+            # with host authority where the host copies this client (qore#10247)
+            inheritHeldUrlPathMask(control);
         } catch (hash<ExceptionInfo> ex) {
             if (ex.err != "PERMISSION-DENIED" && ex.err != "SANDBOX-OBJECT-ACCESS-ERROR") {
                 rethrow;
