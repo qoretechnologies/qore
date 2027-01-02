@@ -34,7 +34,10 @@ references. Each value held by a node is an edge: an object's members, a contain
 variables, a reference's variable and the values of Pattern B private data. The scan is Tarjan's strongly connected
 components algorithm with an explicit stack, so a chain of objects or containers of any length is scanned without
 recursion. Each node is visited once, and each of its edges is followed once, so a scan takes time linear in the size
-of the reachable graph.
+of the reachable graph. The commit keeps that bound: a member is added to its new set, and to the list of the members
+of a replaced set, without a search (`rset_t`), as the scan has one node for each object, and the replaced sets, which
+can be as many as the objects, are kept in a hash table (`rs_set_t`)
+(`examples/test/qore/misc/dgc-set-scaling.qtest`).
 
 A strongly connected component with a cycle — more than one node, or a node that references itself — is a recursive set
 if at least one of its nodes is an object or a closure-bound variable. A component that has only lists, hashes,
