@@ -1,0 +1,137 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright 2026 Qore Technologies, s.r.o.
+
+%modern
+%prepend-module-path "${SCRIPT_DIR}/../../../qlib"
+%requires QUnit
+%requires ZohoInvoiceRestClient
+%requires ZohoBooksRestClient
+%requires ZohoInventoryRestClient
+%requires CustomerIoRestClient
+%requires SegmentRestClient
+%requires MailgunRestClient
+%requires LemlistRestClient
+
+%exec-class ClientPathHelpersTest
+
+public class ClientPathHelpersTest inherits QUnit::Test {
+    constructor() : Test("ClientPathHelpers", "1.0") {
+        addTestCase("Zoho service roots and custom paths", \roots());
+        addTestCase("organization query placement and exclusions", \organization());
+        addTestCase("organization header replacement and encoding", \headers());
+        addTestCase("region selection and fallback", \regions());
+        addTestCase("Mailgun rejects unknown regions", \mailgun());
+        addTestCase("versioned resources and verbs", \resources());
+        addTestCase("only the exact version argument suppresses insertion", \version());
+        addTestCase("a fragment stays after the query", \fragment());
+        addTestCase("organization query ends before a fragment", \organizationFragment());
+        addTestCase("fragment text never sets an organization header", \headerFragment());
+        addTestCase("organization ID must be a query field", \queryField());
+        set_return_value(main());
+    }
+
+    roots() {
+        string base = "http://example.invalid";
+        foreach string url in (base, base + "/", base + "/custom/") {
+            bool custom = url == base + "/custom/";
+            assertEq(custom ? url : base + "/invoice/v3", ZohoInvoiceRestClientBase::getApiUrl(url, ".invalid"));
+            assertEq(custom ? url : base + "/books/v3", ZohoBooksRestClientBase::getApiUrl(url, ".invalid"));
+            assertEq(custom ? url : base + "/inventory/v1", ZohoInventoryRestClientBase::getApiUrl(url, ".invalid"));
+        }
+    }
+
+    organization() {
+        assertEq("contacts?organization_id=42", ZohoInvoiceRestClientBase::getOrganizationPath("contacts", "42"));
+        assertEq("contacts?p=2&organization_id=42", ZohoInvoiceRestClientBase::getOrganizationPath("contacts?p=2", "42"));
+        foreach string path in ("organizations", "/v3/organizations?x=1", "items?organization_id=7",
+                "items?p=2&organization_id=7") {
+            assertEq(path, ZohoInvoiceRestClientBase::getOrganizationPath(path, "42"));
+        }
+        assertEq("items", ZohoInvoiceRestClientBase::getOrganizationPath("items", NOTHING));
+        assertEq("items", ZohoInvoiceRestClientBase::getOrganizationPath("items", ""));
+    }
+
+    organizationFragment() {
+        assertEq("items?organization_id=42#top", ZohoInvoiceRestClientBase::getOrganizationPath("items#top", "42"));
+        assertEq("organizations#top", ZohoInvoiceRestClientBase::getOrganizationPath("organizations#top", "42"));
+        assertEq("items?p=1&organization_id=42#top",
+            ZohoInvoiceRestClientBase::getOrganizationPath("items?p=1#top", "42"));
+    }
+
+    headerFragment() {
+        assertEq(NOTHING, ZohoInvoiceRestClientBase::getOrganizationHeaders("items#?organization_id=7", NOTHING));
+        assertEq({"x-com-zoho-invoice-organizationid":"42"},
+            ZohoInvoiceRestClientBase::getOrganizationHeaders("items?organization_id=42#top", NOTHING));
+    }
+
+    queryField() {
+        foreach string path in ("items&organization_id=7", "items?next=abc?organization_id=7") {
+            assertEq(NOTHING, ZohoInvoiceRestClientBase::getOrganizationHeaders(path, NOTHING));
+        }
+        assertEq("items?next=abc?organization_id=7&organization_id=42",
+            ZohoInvoiceRestClientBase::getOrganizationPath("items?next=abc?organization_id=7", "42"));
+        assertEq("items?next=/organizations&organization_id=42",
+            ZohoInvoiceRestClientBase::getOrganizationPath("items?next=/organizations", "42"));
+        assertEq("items?organization_id=", ZohoInvoiceRestClientBase::getOrganizationPath("items?organization_id=", "42"));
+    }
+
+    headers() {
+        hash<auto> old = {"X-Com-Zoho-Invoice-OrganizationId": "old", "other": 1};
+        assertEq("old", ZohoInvoiceRestClientBase::getHeaderOrganizationId(old));
+        assertEq(NOTHING, ZohoInvoiceRestClientBase::getHeaderOrganizationId({}));
+        assertEq(NOTHING, ZohoInvoiceRestClientBase::getOrganizationHeaders("items", NOTHING));
+        assertEq(old, ZohoInvoiceRestClientBase::getOrganizationHeaders("items?organization_id=", old));
+        hash<auto> hdr = ZohoInvoiceRestClientBase::getOrganizationHeaders("items?p=2&organization_id=A%2FB&x=3", old);
+        assertEq({"x-com-zoho-invoice-organizationid":"A/B", "other":1}, hdr);
+        assertEq("A%2FB", ZohoInvoiceRestClientBase::getHeaderOrganizationId(hdr));
+        assertEq("old", ZohoInvoiceRestClientBase::getHeaderOrganizationId(old));
+        assertThrows("ZOHOINVOICE-ERROR", \ZohoInvoiceRestClientBase::getOrganizationHeaders(),
+            ("items?organization_id=A%0AB", NOTHING));
+    }
+
+    regions() {
+        foreach string region in ("eu", "us", "", "unknown") {
+            bool eu = region == "eu";
+            assertEq(eu ? CustomerIoRestClientBase::EuAppApiUrl : CustomerIoRestClientBase::DefaultAppApiUrl,
+                CustomerIoRestClientBase::getAppApiUrl(region));
+            assertEq(eu ? CustomerIoRestClientBase::EuTrackApiUrl : CustomerIoRestClientBase::DefaultTrackApiUrl,
+                CustomerIoRestClientBase::getTrackApiUrl(region));
+            assertEq(eu ? SegmentRestClientBase::EuUrl : SegmentRestClientBase::DefaultUrl,
+                SegmentRestClientBase::getApiUrl(region));
+        }
+    }
+
+    mailgun() {
+        foreach string region in ("US", "EU") {
+            assertEq(MailgunRestClientBase::ApiRegionUrls{region}, MailgunRestClientBase::getApiUrl(region));
+        }
+        foreach string invalid in ("", "unknown") {
+            assertThrows("MAILGUN-ERROR", \MailgunRestClientBase::getApiUrl(), invalid);
+        }
+    }
+
+    resources() {
+        foreach string path in ("team", "/api/activities", "campaigns/", "leads", "/leads/42") {
+            assertEq(path + "?version=v2", LemlistRestClientBase::getVersionedPath("get", path));
+            assertEq(path, LemlistRestClientBase::getVersionedPath("POST", path));
+        }
+        foreach string path in ("/campaigns/42/leads", "campaigns/42/leads/?p=2", "/teams", "leads/a/b") {
+            assertEq(path, LemlistRestClientBase::getVersionedPath("GET", path));
+        }
+    }
+
+    version() {
+        foreach string path in ("team?version=v2", "team?a=1&version=v2&b=2") {
+            assertEq(path, LemlistRestClientBase::addVersion(path));
+        }
+        foreach string path in ("team?p=1", "team?subversion=v2", "team?version=v20", "team?note=version=v2") {
+            assertEq(path + "&version=v2", LemlistRestClientBase::addVersion(path));
+        }
+    }
+
+    fragment() {
+        assertEq("team?version=v2#top", LemlistRestClientBase::getVersionedPath("GET", "team#top"));
+        assertEq("team?p=1&version=v2#version=v2", LemlistRestClientBase::addVersion("team?p=1#version=v2"));
+    }
+}
