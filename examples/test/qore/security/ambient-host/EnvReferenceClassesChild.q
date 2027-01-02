@@ -2,7 +2,7 @@
 # -*- mode: qore; indent-tabs-mode: nil -*-
 # Copyright (C) 2026 Qore Technologies, s.r.o.
 
-# child of env-reference-classes.qtest: prints the result of each row as JSON.  Every way in which a connection makes a
+# child of EnvReferenceClasses.qc: prints the result of each row as JSON.  Every way in which a connection makes a
 # client gives the same result for a path as for a reference to an environment variable that the host permitted
 
 %modern
