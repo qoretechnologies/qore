@@ -15229,6 +15229,8 @@ static QoreCallWalk visit_thread_call_segment(ThreadData* td, const QoreThreadCa
         }
         return true;
     };
+    // true if the barrier that the segment is under hides the Program that was current when the mark was set
+    const bool hidden = end && mib && !mib->build && end->below.pgm_ctx == mib->ctx && end->below.pgm == mib->pgm;
     if (end) {
         mib = nullptr;
     }
@@ -15249,8 +15251,14 @@ static QoreCallWalk visit_thread_call_segment(ThreadData* td, const QoreThreadCa
     }
     // the Programs that the thread has entered: all of them, or those entered since the continued operation or the
     // boundary began.  A Program that was current when the mark was set belongs to the next segment, whose own rule
-    // decides: the initialization of a module can make a governed call without entering a Program
-    if (!(end && top.pgm_ctx == end->below.pgm_ctx && top.pgm == end->below.pgm)
+    // decides: the initialization of a module can make a governed call without entering a Program.
+    //
+    // The walk ends with an operation that is continued in the segment, so there is no next segment for it then.  Code
+    // of the Program that is current already runs without entering it again (thread_program_entry_is_noop()), so this
+    // Program is one of the operation, as visit_thread_sandbox_stack() takes it.  The code that loads a module stays
+    // hidden from the initialization, also if an operation goes on there
+    const bool in_operation = end && continued && !hidden;
+    if (!(end && !in_operation && top.pgm_ctx == end->below.pgm_ctx && top.pgm == end->below.pgm)
         && (!mib || mib->build || top.pgm_ctx != mib->ctx || top.pgm != mib->pgm)
         && !visit_program_sandboxes(top.pgm, visit)) {
         return QoreCallWalk::Ended;
@@ -15258,8 +15266,11 @@ static QoreCallWalk visit_thread_call_segment(ThreadData* td, const QoreThreadCa
     const bool bounded = end || mib;
     const ProgramThreadCountContextHelper* ctx_end = end ? end->below.pgm_ctx : (mib ? mib->ctx : nullptr);
     for (const ProgramThreadCountContextHelper* ch = top.pgm_ctx; ch; ch = ch->getOldContext()) {
+        // the context that was current when the operation began is at the mark or inside of it, so the walk of the
+        // contexts of an operation does not go on below the mark.  The first context entered after the mark left the
+        // Program that was current then
         if ((continued && ch == top.sandbox_context_pgm_ctx)
-            || (bounded && (ch == ctx_end || ch->getOldContext() == ctx_end))) {
+            || (bounded && !in_operation && (ch == ctx_end || ch->getOldContext() == ctx_end))) {
             break;
         }
         if (!visit_program_sandboxes(ch->getOldProgram(), visit)) {
