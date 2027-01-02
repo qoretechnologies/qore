@@ -1,9 +1,10 @@
 #!/usr/bin/env python3
 """The mutexes of the library are ones that a child created with fork() can use.
 
-A thread of the parent can hold the internal mutex of a smart lock (AbstractSmartLock::asl_lock) or of a queue
-(qore_queue_private::l) when another thread calls fork(); it is then never released in the child.  The guards
-qore_smart_lock_guard and qore_queue_private::Locker make the object one of the new process before they take the mutex
+A thread of the parent can hold the internal mutex of a smart lock (AbstractSmartLock::asl_lock), of a queue
+(qore_queue_private::l) or of a channel (QoreChannel::lck) when another thread calls fork(); it is then never released
+in the child.  The guards qore_smart_lock_guard, qore_queue_private::Locker and QoreChannel::Locker make the object one
+of the new process before they take the mutex, and the accounting of stream data returns before it takes its mutex
 (qore#9941, design/fork-handlers.md, "What the child repairs"): code that takes the mutex in another way hangs in such a
 child.  A function-local static with an initializer that runs is a hang of the same kind (the guard of the C++ runtime,
 "One-time initialization" there), so the code that runs calls has none for its constants.
@@ -31,6 +32,15 @@ ASL_LOCK_FILES = {
 # a mutex of the queue taken without qore_queue_private::Locker
 QUEUE_LOCK = re.compile(r"\b(?:AutoLocker|SafeLocker|QoreSafe\w*Locker)\s+\w+\s*\(\s*&?(?:\w+(?:->|\.))?l\b|"
     r"\bl\.(?:lock|trylock)\(")
+
+# the only uses of the mutex of a channel: its declaration, the guard, the waits, which get it held, and the values
+# visitor and the renewal; HttpClientProgressWait::wait() gets the mutex held too, and returns with it held
+CHANNEL_LOCK_USES = re.compile(r"mutable QoreThreadLock lck;|return &c\.lck;|_cond\.waitWithInterrupt\(&lck, wait_ms|"
+    r"\bpw\.wait\(lck, recv_cond,")
+CHANNEL_LOCK_FUNCTIONS = {
+    "renew": re.compile(r"\blck\.(?:trylock|unlock|reinitAfterFork)\(\)"),
+    "getValuesForCheck": re.compile(r"QorePollOperationValueLock l\(lck\)"),
+}
 
 # the constants of calls: a function-local static of a type that is constructed when it is first reached
 CALL_FILES = ("lib/JITRuntime.cpp", "lib/QoreIRInterpreter.cpp", "lib/Function.cpp", "lib/thread.cpp")
@@ -64,6 +74,55 @@ def queue_lock_errors(name, text):
             entered = True
         if QUEUE_LOCK.search(line) and function != "renew" and not (function == "scanMembers" and entered):
             errors.append(f"{name}:{number}: {line.strip()}")
+    return errors
+
+
+def relock_errors(name, text):
+    """a lock taken again after code ran without it, which can have called fork(): enter() comes directly before it"""
+    errors = []
+    before = ""
+    for number, line in code_lines(text):
+        if re.search(r"\b\w+\.lock\(\);", line) and before != "enter();":
+            errors.append(f"{name}:{number}: {line.strip()}")
+        before = line.strip() or before
+    return errors
+
+
+def channel_lock_errors(name, text):
+    """getValuesForCheck() only tries the lock, after enter(); renew() makes it new"""
+    errors = []
+    function = ""
+    entered = False
+    for number, line in code_lines(text):
+        if m := re.match(r"\S.*\bQoreChannel::(\w+)\(", line):
+            function = m.group(1)
+            entered = False
+        if re.search(r"\benter\(\);", line):
+            entered = True
+        if not re.search(r"\blck\b", line) or CHANNEL_LOCK_USES.search(line):
+            continue
+        allowed = CHANNEL_LOCK_FUNCTIONS.get(function)
+        if not (allowed and allowed.search(line) and (function == "renew" or entered)):
+            errors.append(f"{name}:{number}: {line.strip()}")
+    return errors
+
+
+def accounting_lock_errors(name, text):
+    """a function of the accounting of stream data that takes the mutex without the check of the process
+
+    The functions named ...Locked() are called with the mutex held, and those that others call after their own check
+    are named here."""
+    errors = []
+    function = ""
+    checked = False
+    for number, line in code_lines(text):
+        if m := re.match(r"(?:    (?:DLLLOCAL )?(?:\S.*[ *&])?|\S.*\w+::)(~?\w+)\([^;]*\)[\w ]*\{$", line):
+            function = m.group(1)
+            checked = False
+        if "isInherited()" in line:
+            checked = True
+        if re.search(r"\block_guard<std::mutex>", line) and not checked and function not in ("wakeIo", "retry"):
+            errors.append(f"{name}:{number}: {function}(): {line.strip()}")
     return errors
 
 
@@ -200,8 +259,30 @@ class ForkObjectMutexes(unittest.TestCase):
         for name in ("lib/QoreQueue.cpp", "include/qore/intern/QoreQueueIntern.h"):
             text = (ROOT / name).read_text(encoding="utf-8")
             self.assertIn("Locker", text)
-            errors += queue_lock_errors(name, text)
+            errors += queue_lock_errors(name, text) + relock_errors(name, text)
         self.assertEqual([], errors, "take the mutex with qore_queue_private::Locker")
+
+    def test_channel_mutex(self):
+        errors = []
+        for name in ("lib/QC_Channel.qpp", "include/qore/intern/QoreChannel.h"):
+            text = (ROOT / name).read_text(encoding="utf-8")
+            self.assertRegex(text, r"\blck\b")
+            errors += channel_lock_errors(name, text) + relock_errors(name, text)
+        self.assertEqual([], errors, "take the mutex with QoreChannel::Locker")
+
+    def test_stream_accounting_mutexes(self):
+        name = "include/qore/intern/HttpStreamConsumeHook.h"
+        text = (ROOT / name).read_text(encoding="utf-8")
+        self.assertEqual(4, len(re.findall(r"std::mutex m;", text)))
+        self.assertEqual(4, len(re.findall(r"private HttpStreamAccountingProcess \{", text)))
+        errors = accounting_lock_errors(name, text)
+        # the functions of these classes are in this part of the file
+        text = (ROOT / "lib/Http2Session.cpp").read_text(encoding="utf-8")
+        text = "\n".join(re.findall(r"^\S[^\n]* (?:HttpStreamAdvanceBudget|QueueItemConsumeHook)::.*?^\}", text,
+            re.S | re.M))
+        self.assertGreater(len(re.findall(r"\block_guard<std::mutex>", text)), 8)
+        errors += accounting_lock_errors("lib/Http2Session.cpp (part)", text)
+        self.assertEqual([], errors, "return first if isInherited()")
 
     def test_constants_of_calls(self):
         errors = []
@@ -284,6 +365,31 @@ class ForkObjectMutexes(unittest.TestCase):
         self.assertEqual([], queue_lock_errors("q",
             "bool qore_queue_private::scanMembers(X& x) {\n    enter();\n    if (l.trylock()) {\n"))
         self.assertEqual([], queue_lock_errors("q", "int qore_queue_private::size() {\n    Locker al(*this);\n"))
+        for text, bad in (
+            ("    DLLLOCAL int size() const {\n        AutoLocker al(&lck);\n", True),
+            ("    DLLLOCAL int size() const {\n        Locker al(*this);\n", False),
+            ("int QoreChannel::getValuesForCheck(L& v) const {\n    QorePollOperationValueLock l(lck);\n", True),
+            ("int QoreChannel::getValuesForCheck(L& v) const {\n    enter();\n    QorePollOperationValueLock l(lck);\n",
+                False),
+            ("void QoreChannel::renew() noexcept {\n    if (!lck.trylock()) {\n", False),
+            ("void QoreChannel::other() {\n    if (!lck.trylock()) {\n", True),
+            ("        return pw.wait(lck, recv_cond, xsink, [this]() { return closed; });\n", False),
+            ("        return pw.wait(lck);\n", True),
+        ):
+            self.assertEqual(bad, bool(channel_lock_errors("c", text)), text)
+        self.assertTrue(relock_errors("c", "    sl.unlock();\n    f();\n    sl.lock();\n"))
+        self.assertEqual([], relock_errors("c", "    f();\n    // why\n    enter();\n    sl.lock();\n"))
+        lock = "        std::lock_guard<std::mutex> lg(m);\n"
+        check = "        if (isInherited()) {\n            return;\n        }\n"
+        for text, bad in (
+            ("    DLLLOCAL void onDelivered(size_t bytes) {\n" + lock, True),
+            ("    DLLLOCAL void onDelivered(size_t bytes) {\n" + check + lock, False),
+            ("    DLLLOCAL void a() {\n" + check + lock + "    }\n    DLLLOCAL bool b() const {\n" + lock, True),
+            ("    DLLLOCAL void a() override {\n" + lock, True),
+            ("size_t QueueItemConsumeHook::measure(const QoreValue& v) const {\n" + lock, True),
+            ("size_t QueueItemConsumeHook::measure(const QoreValue& v) const {\n" + check + lock, False),
+        ):
+            self.assertEqual(bad, bool(accounting_lock_errors("h", text)), text)
         for line in ("    static const std::string& name = *new std::string;",
                 "        static const std::vector<LocalVar*>& v = *new std::vector<LocalVar*>;",
                 "    static const QoreParseOptions restricting = QoreParseOptions(QDOM_ALL)",

@@ -44,6 +44,25 @@
 DLLLOCAL void qore_dbg_ws_advance_budget_waited();
 #endif
 
+//! Returns the number of the process among those that fork() made of each other; see QoreForkHandlers.h
+DLLLOCAL unsigned qore_fork_get_generation();
+
+//! Notes the process in which the accounting of stream data was made
+/** The connection whose data is accounted is that of the process that made it.  In a child process created with fork(),
+    a thread of the parent that was in the accounting does not exist, so its mutex may never be free and its data can be
+    half changed: each function that takes the mutex returns before that if the accounting is inherited
+*/
+class HttpStreamAccountingProcess {
+public:
+    //! Returns true if a process that this one descends from made the object
+    DLLLOCAL bool isInherited() const {
+        return fork_generation != qore_fork_get_generation();
+    }
+
+private:
+    const unsigned fork_generation = qore_fork_get_generation();
+};
+
 //! Returns the size of the response body data that a value delivered for a client stream carries
 /** The values are the hashes that the client's poll operations deliver (a partial response with a \c body key, or
     the final response); anything else carries no body data.  Takes no lock.
@@ -168,9 +187,14 @@ private:
     release() and endClient() are called from code that must not throw (the hook's consumed(), closeItem(),
     endStream() and destructor), so the list of messages in progress has room for every client that was added, and
     the waiting clients are asked again one at a time, only if any wait.
+
+    In a child process created with fork(), an inherited budget grants nothing.  A session that the child goes on with
+    makes a new one for the streams of the child (Http2Session::getWebSocketAdvanceBudget(), for example).
 */
-class HttpStreamAdvanceBudget {
+class HttpStreamAdvanceBudget : private HttpStreamAccountingProcess {
 public:
+    using HttpStreamAccountingProcess::isInherited;
+
     //! A message in progress that can wait for the budget
     class Client {
     public:
@@ -183,6 +207,16 @@ public:
     DLLLOCAL explicit HttpStreamAdvanceBudget(size_t limit) : budget(limit * 2) {
     }
 
+    //! The messages in progress of an inherited budget can be half changed: they stay allocated
+    DLLLOCAL ~HttpStreamAdvanceBudget() {
+        if (isInherited()) {
+            new (&in_progress) std::vector<Entry>();
+        }
+    }
+
+    HttpStreamAdvanceBudget(const HttpStreamAdvanceBudget&) = delete;
+    HttpStreamAdvanceBudget& operator=(const HttpStreamAdvanceBudget&) = delete;
+
     //! Raises the budget for a stream whose message limit is larger
     DLLLOCAL void noteLimit(size_t limit);
 
@@ -194,7 +228,7 @@ public:
     //! Asks for an advance for the message in progress of a client
     /** The client's first request makes it a message in progress of the connection, in the order of the requests.
         @return True if the advance is granted, False if the client must wait (it is then called with
-        retryAdvance() when there may be room)
+        retryAdvance() when there may be room), or if the budget is inherited, whose connection is given no credit
     */
     DLLLOCAL bool request(const std::shared_ptr<Client>& client, size_t bytes);
 
@@ -212,6 +246,9 @@ public:
 
     //! Returns the advance still to be repaid
     DLLLOCAL size_t getAdvanced() const {
+        if (isInherited()) {
+            return 0;
+        }
         std::lock_guard<std::mutex> lg(m);
         return advanced;
     }
@@ -257,6 +294,9 @@ private:
     its session reports nothing; it wakes the controller by the socket's hash instead of a reference to the socket.
     See QoreConsumeHook for the lock order.
 
+    In a child process created with fork(), an inherited hook does nothing: the credit of the stream is granted by the
+    parent for the data that the parent consumes, and the session's lock is not taken.
+
     The hook of a server stream has the advance budget of its connection (HttpStreamAdvanceBudget), which bounds the
     credit that the connection's streams advance for messages in progress; the budget is taken after the hook's own
     mutex and calls the hook (retryAdvance()) with no lock held.
@@ -266,7 +306,8 @@ private:
 */
 template <class Session, typename StreamId>
 class HttpStreamConsumeHook : public QoreConsumeHook, public HttpStreamAdvanceBudget::Client,
-        public std::enable_shared_from_this<HttpStreamConsumeHook<Session, StreamId>> {
+        public std::enable_shared_from_this<HttpStreamConsumeHook<Session, StreamId>>,
+        private HttpStreamAccountingProcess {
 public:
     DLLLOCAL HttpStreamConsumeHook(std::weak_ptr<Session> session, StreamId stream_id, std::string sock_hash,
             std::shared_ptr<HttpStreamAdvanceBudget> budget = nullptr)
@@ -293,6 +334,9 @@ public:
         repaid, the data of the item in progress is credited in advance, if the budget of the connection allows it.
     */
     DLLLOCAL void consumed(size_t bytes) override {
+        if (isInherited()) {
+            return;
+        }
         size_t credit;
         size_t repay;
         {
@@ -322,6 +366,9 @@ public:
         advances of all of its streams are bounded by its budget, except that of its oldest message in progress.
     */
     DLLLOCAL void progress(size_t bytes) override {
+        if (isInherited()) {
+            return;
+        }
         size_t credit = 0;
         {
             std::lock_guard<std::mutex> lg(m);
@@ -336,6 +383,9 @@ public:
     }
 
     DLLLOCAL void closeItem() override {
+        if (isInherited()) {
+            return;
+        }
         {
             std::lock_guard<std::mutex> lg(m);
             // the data of the item is reported again when it is consumed; what was not credited in advance is credited
@@ -352,6 +402,9 @@ public:
 
     //! The stream has ended: the item in progress is never completed, so its advance is given back to the budget
     DLLLOCAL void endStream() override {
+        if (isInherited()) {
+            return;
+        }
         size_t bytes;
         {
             std::lock_guard<std::mutex> lg(m);
@@ -367,6 +420,9 @@ public:
 
     //! Never throws
     DLLLOCAL void retryAdvance() override {
+        if (isInherited()) {
+            return;
+        }
         size_t credit = 0;
         {
             std::lock_guard<std::mutex> lg(m);
@@ -450,9 +506,26 @@ private:
     measure() moves the entries of the items taken into a list of the calling thread, and consumed(), which the
     Queue calls on the same thread after its lock is released, reports them to their streams.  The item sizes are
     kept under a leaf mutex, which no other lock is taken under.
+
+    In a child process created with fork(), an inherited hook does nothing; a stream of the child that pushes to an
+    inherited Queue gets a hook of the child (see qore_queue_private::getItemConsumeHook()).
 */
-class QueueItemConsumeHook : public QoreConsumeHook {
+class QueueItemConsumeHook : public QoreConsumeHook, private HttpStreamAccountingProcess {
 public:
+    using HttpStreamAccountingProcess::isInherited;
+
+    DLLLOCAL QueueItemConsumeHook() = default;
+
+    //! The items of an inherited hook can be half changed: they stay allocated
+    DLLLOCAL ~QueueItemConsumeHook() override {
+        if (isInherited()) {
+            new (&sizes) decltype(sizes)();
+        }
+    }
+
+    QueueItemConsumeHook(const QueueItemConsumeHook&) = delete;
+    QueueItemConsumeHook& operator=(const QueueItemConsumeHook&) = delete;
+
     //! Records the data that an item was made from, for the given stream; called before the item is pushed
     DLLLOCAL void record(const void* item, const std::shared_ptr<QoreConsumeHook>& stream_hook, size_t bytes);
 
@@ -480,8 +553,11 @@ DLLLOCAL bool qore_http_action_set_consume_hook(AbstractAsyncAction* action,
     @ref Http1StreamConsumeHook.  Once unread bytes reach @ref HIGH_WATER, the HTTP/1.1 poll operation stops
     reading from the socket (letting TCP flow control apply backpressure) without busy-looping; once the reader
     drains unread bytes below @ref LOW_WATER, the consume hook wakes the I/O thread to resume reading.
+
+    In a child process created with fork(), the inherited accounting does nothing: the parent's I/O thread reads the
+    connection, as fast as the parent's reader takes the data.
 */
-class Http1RecvBackpressure {
+class Http1RecvBackpressure : private HttpStreamAccountingProcess {
 public:
     //! Pause socket reads once unread buffered bytes reach 1 MiB (matching HTTP/2's initial stream window)
     static constexpr size_t HIGH_WATER = 1024 * 1024;
@@ -494,12 +570,18 @@ public:
 
     //! Records bytes delivered to the streaming action on the I/O thread (called before action->execute())
     DLLLOCAL void onDelivered(size_t bytes) {
+        if (isInherited()) {
+            return;
+        }
         std::lock_guard<std::mutex> lg(m);
         unread_bytes += bytes;
     }
 
     //! Checks whether socket reads should pause; called on the I/O thread before advancing a body receive state
     DLLLOCAL bool checkPause() {
+        if (isInherited()) {
+            return false;
+        }
         std::lock_guard<std::mutex> lg(m);
         if (deactivated) {
             return false;
@@ -514,12 +596,18 @@ public:
 
     //! Returns true while socket reads are paused for backpressure
     DLLLOCAL bool isPaused() const {
+        if (isInherited()) {
+            return false;
+        }
         std::lock_guard<std::mutex> lg(m);
         return paused && !deactivated;
     }
 
     //! Deactivates wake-ups when the stream completes, cancels, or fails
     DLLLOCAL void deactivate() {
+        if (isInherited()) {
+            return;
+        }
         std::lock_guard<std::mutex> lg(m);
         deactivated = true;
         paused = false;
@@ -530,6 +618,9 @@ public:
         reported once more when the parser emits their event; unread_bytes clamps at 0 without stalling.
     */
     DLLLOCAL void onConsumed(size_t bytes) {
+        if (isInherited()) {
+            return;
+        }
         bool wake = false;
         {
             std::lock_guard<std::mutex> lg(m);
@@ -554,6 +645,9 @@ public:
 
     //! Reports bytes parsed into an in-progress SSE/event-stream item so items larger than HIGH_WATER do not stall
     DLLLOCAL void onProgress(size_t bytes) {
+        if (isInherited()) {
+            return;
+        }
         bool wake = false;
         {
             std::lock_guard<std::mutex> lg(m);
@@ -574,6 +668,9 @@ public:
     }
 
     DLLLOCAL void onCloseItem() {
+        if (isInherited()) {
+            return;
+        }
         std::lock_guard<std::mutex> lg(m);
         closed_advance += open_advance;
         open_advance = 0;
@@ -581,6 +678,9 @@ public:
     }
 
     DLLLOCAL void onEndStream() {
+        if (isInherited()) {
+            return;
+        }
         std::lock_guard<std::mutex> lg(m);
         open_advance = 0;
         open_pending = 0;

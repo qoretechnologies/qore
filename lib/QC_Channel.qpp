@@ -36,18 +36,80 @@
 #include "qore/intern/QC_Channel.h"
 #include "qore/intern/QC_ChannelIterator.h"
 #include "qore/intern/QorePollOperationValues.h"
+#include "qore/intern/QoreProgramObjectLockOps.h"
 #include "qore/intern/QoreSandboxProvenance.h"
 #include "qore/intern/SqlMutationContext.h"
 
+#include <mutex>
 #include <new>
 
+void QoreChannel::renew() noexcept {
+    std::lock_guard<std::mutex> lg(qore_condition_ops::getRenewLock());
+    if (process_generation.load(std::memory_order_relaxed) == qore_fork_get_generation()) {
+        // another thread of this process used the channel at the same time
+        return;
+    }
+    // Whether a thread of the parent was inside a method is decided here, without waiting: the lock is only tried.  Each
+    // thread of this process comes through this function before it takes the lock, and this function runs once, under
+    // the renew lock, so if the lock is not free, its holder is a thread that does not exist here.  A thread that waited
+    // on one of the conditions had released the lock, and left the channel whole
+    const bool whole = !lck.trylock();
+    if (whole) {
+        // The state is changed without the lock: no thread of this process takes it before this function has ended, and
+        // no fork() can copy a half changed channel, as fork() acquires the renew lock (see QoreCondition.cpp)
+        lck.unlock();
+        if (unbuffered_has_value) {
+            // the sender that waited for its value to be taken does not exist here, so nobody can receive the value.
+            // It is released with the channel, as the destructor of a value can run any code; the buffer of an
+            // unbuffered channel is not used otherwise.  Memory can be allocated with the renew lock held, as
+            // fork() acquires that lock before those of the allocator
+            try {
+                buffer->push_back(unbuffered_value);
+            } catch (const std::bad_alloc&) {
+                // the value stays allocated
+            }
+            unbuffered_value = QoreValue();
+            unbuffered_has_value = false;
+        }
+        // the calls of channel_select() of vanished threads: such a thread, or one that was waking it, can hold the
+        // waiter's own lock, so a waiter is not touched and keeps the reference.  A call in which the calling thread
+        // itself ran code that called fork() registers a new waiter
+        external_waiters.clear();
+    } else {
+        // nothing of the old state is read, released or destroyed, and nothing is allocated
+        new (&buffer) std::optional<std::deque<QoreValue>>();
+        // the memory of the old buffer stays allocated, and so charged
+        new (&sb) QoreSandboxChargeRecord();
+        new (&failure) QoreValue();
+        new (&unbuffered_value) QoreValue();
+        unbuffered_has_value = false;
+        new (&external_waiters) std::vector<SelectWaiter*>();
+        new (&consume_hook) std::shared_ptr<QoreConsumeHook>();
+        // for good: no method opens a channel again.  The values of a response end before the response
+        closed = true;
+        given_up = true;
+        cut = true;
+        lck.reinitAfterFork();
+    }
+    send_waiting = 0;
+    recv_waiting = 0;
+    handoff_waiting = false;
+    qore_condition_ops(send_cond).reinitAfterFork();
+    qore_condition_ops(recv_cond).reinitAfterFork();
+    // marks the channel as one of this process, so it comes last: another thread that sees it does not come here
+    process_generation.store(qore_fork_get_generation(), std::memory_order_release);
+}
+
 int QoreChannel::getValuesForCheck(QoreListNode& values) const {
+    enter();
     QorePollOperationValueLock l(lck);
     if (!l) {
         return -1;
     }
-    for (const QoreValue& v : buffer) {
-        values.push(v.refSelf(), nullptr);
+    if (!lostLocked()) {
+        for (const QoreValue& v : *buffer) {
+            values.push(v.refSelf(), nullptr);
+        }
     }
     if (unbuffered_has_value) {
         values.push(unbuffered_value.refSelf(), nullptr);
@@ -244,6 +306,13 @@ foreach auto result in (result_ch.iterator()) {
     @see @ref channel_select()
     @see @ref Qore::Thread::Queue "Queue"
 
+    @note
+    In a child process created with @ref Qore::fork() "fork()" while another thread was inside a method of the Channel,
+    other than in a wait, the values are lost and the channel is closed: send(), recv() and the iterator raise a
+    \c CHANNEL-ERROR exception, and trySend() and tryRecv() give nothing.  Unlike a
+    @ref Qore::Thread::Queue "Queue", which Queue::clearError() makes usable again, such a channel stays closed: create
+    a new Channel in the child process.
+
     @note This class is not available with the @ref PO_NO_THREAD_CLASSES parse option.
 
     @since %Qore 3.0
@@ -308,7 +377,8 @@ ch.send(42);
     @endcode
 
     @throw CHANNEL-CLOSED channel is closed
-    @throw CHANNEL-ERROR channel deleted in another thread
+    @throw CHANNEL-ERROR channel deleted in another thread, or the process was forked while a thread was using the
+    channel (see @ref Qore::fork() "fork()")
     @throw CHANNEL-TIMEOUT timed out waiting to send
     @throw PROGRAM-INTERRUPTED interrupted by SandboxManager
     @throw SANDBOX-REGISTRATION-ERROR a process-wide registration accepted the channel (see
@@ -332,7 +402,8 @@ nothing Channel::send(T value, timeout timeout_ms = 0) [flags=NAMED_ARGS] {
 int val = ch.recv();
     @endcode
 
-    @throw CHANNEL-ERROR channel deleted in another thread
+    @throw CHANNEL-ERROR channel deleted in another thread, or the process was forked while a thread was using the
+    channel (see @ref Qore::fork() "fork()")
     @throw CHANNEL-TIMEOUT timed out waiting to receive
     @throw PROGRAM-INTERRUPTED interrupted by SandboxManager
  */

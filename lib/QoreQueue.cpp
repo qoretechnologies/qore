@@ -42,6 +42,7 @@
 #include <mutex>
 #include <new>
 #include <sys/time.h>
+#include <utility>
 
 void Queue::deref(ExceptionSink* xsink) {
     if (ROdereference()) {
@@ -78,7 +79,8 @@ bool qore_queue_private::renew() {
         scan_holder = nullptr;
         if (getLenIntern() != Queue_Deleted) {
             setLenIntern(0);
-            // short enough to be stored in the string itself: no memory is allocated with the renew lock held
+            // short enough to be stored in the string itself, so this cannot fail.  Memory could be allocated with the
+            // renew lock held, as QoreChannel::renew() does
             err = "QUEUE-ERROR";
         }
         l.reinitAfterFork();
@@ -162,13 +164,17 @@ void qore_queue_private::setConsumeHook(std::shared_ptr<QoreConsumeHook> hook) {
 }
 
 std::shared_ptr<QueueItemConsumeHook> qore_queue_private::getItemConsumeHook() {
+    // released after the lock
+    std::shared_ptr<QoreConsumeHook> inherited;
     Locker al(*this);
     std::shared_ptr<QueueItemConsumeHook> rv = std::dynamic_pointer_cast<QueueItemConsumeHook>(consume_hook);
-    if (!rv) {
-        // a queue whose items no stream reports yet; any other hook would not know the items
-        assert(!consume_hook);
+    // a queue whose items no stream reports yet; any other hook would not know the items
+    assert(rv || !consume_hook);
+    if (!rv || rv->isInherited()) {
+        // the hook of a parent process does nothing in this one: the streams of this process have one of their own, and
+        // the items of the parent's streams are reported to nobody here
         rv = std::make_shared<QueueItemConsumeHook>();
-        consume_hook = rv;
+        inherited = std::exchange(consume_hook, rv);
     }
     return rv;
 }
@@ -330,6 +336,9 @@ int qore_queue_private::waitToStoreIntern(SafeLocker& sl, ExceptionSink* xsink, 
         if (check && check->neededLocked()) [[unlikely]] {
             sl.unlock();
             int rc = check->run(xsink);
+            // the check releases values, whose destructors can run code that calls fork(): the lock can be one of
+            // another process
+            enter();
             sl.lock();
             if (rc) {
                 // the wake-up of an entry that became free can have woken this thread: it is for the next one then

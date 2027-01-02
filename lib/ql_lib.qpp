@@ -1275,6 +1275,15 @@ if (pid = fork()) {
       @ref Qore::Thread::Queue::clearError() "Queue::clearError()" is called.  The threads of the parent that
       waited for it do not exist in the child, and a thread of the child that waits for a value that only a thread of
       the parent would have pushed waits for ever, or until its timeout
+    - a @ref Qore::Thread::Channel "Channel" can be used in the child in the same way: the child has its own copy of
+      the buffered values, and nothing that it does with the channel changes that of the parent.  A value that a thread
+      was handing over through an unbuffered channel is not received in the child.  If another thread was inside one of
+      the methods of the channel at that moment, other than in a wait, the channel has lost its values in the child and
+      is closed there: \c send(), \c recv() and the iterator raise \c CHANNEL-ERROR, and \c trySend() and
+      \c tryRecv() give nothing; unlike a @ref Qore::Thread::Queue "Queue", which
+      @ref Qore::Thread::Queue::clearError() "Queue::clearError()" makes usable again, it stays closed, so the child
+      must create a new channel.  A streamed HTTP response that the parent was reading ends in the child after the data
+      that had been received at that moment: a wait for more lasts for ever, or until its timeout
     - in a child process created while another thread was compiling code to native code, code is not compiled to
       native code and runs in the IR tier
     - the database connections of the parent (of @ref Qore::SQL::Datasource "Datasource",
@@ -1287,7 +1296,9 @@ if (pid = fork()) {
       The connection or listener goes on in the parent, the peer is told nothing (no end of the stream and no TLS
       \c close_notify alert), and the file of a UNIX domain socket is not removed; a connection ends when every
       process has closed it.  @ref Qore::Socket::shutdown() "Socket::shutdown()" ends it for every process.  Only one
-      of the processes should send and receive data on a connection.  A client that says goodbye in its own protocol
+      of the processes should send and receive data on a connection.  A child that goes on with an HTTP connection can
+      make and serve new requests on it, but a streamed response or a WebSocket that was in progress cannot be
+      continued there.  A client that says goodbye in its own protocol
       when it disconnects or is destroyed still does so in the child, which ends the session of the parent: for example
       the \c Pop3Client class (\c QUIT, which also makes deletions final, unless its \c noquit flag is set) and the
       \c ImapClient class (\c LOGOUT)
