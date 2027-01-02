@@ -1947,7 +1947,8 @@ size_t Http2Session::setStreamCreditByHook(int32_t stream_id) {
 
 std::shared_ptr<HttpStreamAdvanceBudget> Http2Session::getWebSocketAdvanceBudget() {
     std::lock_guard<std::recursive_mutex> lg(m);
-    if (!ws_advance_budget) {
+    // one of a parent process grants nothing in this one, so the streams of this process have a budget of their own
+    if (!ws_advance_budget || ws_advance_budget->isInherited()) {
         ws_advance_budget = std::make_shared<HttpStreamAdvanceBudget>(WS_DEFAULT_MAX_FRAME_SIZE);
     }
     return ws_advance_budget;

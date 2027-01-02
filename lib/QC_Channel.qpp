@@ -55,11 +55,14 @@ void QoreChannel::renew() noexcept {
     // on one of the conditions had released the lock, and left the channel whole
     const bool whole = !lck.trylock();
     if (whole) {
+        // The state is changed without the lock: no thread of this process takes it before this function has ended, and
+        // no fork() can copy a half changed channel, as fork() acquires the renew lock (see QoreCondition.cpp)
         lck.unlock();
         if (unbuffered_has_value) {
             // the sender that waited for its value to be taken does not exist here, so nobody can receive the value.
             // It is released with the channel, as the destructor of a value can run any code; the buffer of an
-            // unbuffered channel is not used otherwise
+            // unbuffered channel is not used otherwise.  Memory can be allocated with the renew lock held, as
+            // fork() acquires that lock before those of the allocator
             try {
                 buffer->push_back(unbuffered_value);
             } catch (const std::bad_alloc&) {

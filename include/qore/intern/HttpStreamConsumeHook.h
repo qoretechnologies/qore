@@ -187,9 +187,14 @@ private:
     release() and endClient() are called from code that must not throw (the hook's consumed(), closeItem(),
     endStream() and destructor), so the list of messages in progress has room for every client that was added, and
     the waiting clients are asked again one at a time, only if any wait.
+
+    In a child process created with fork(), an inherited budget grants nothing.  A session that the child goes on with
+    makes a new one for the streams of the child (Http2Session::getWebSocketAdvanceBudget(), for example).
 */
 class HttpStreamAdvanceBudget : private HttpStreamAccountingProcess {
 public:
+    using HttpStreamAccountingProcess::isInherited;
+
     //! A message in progress that can wait for the budget
     class Client {
     public:

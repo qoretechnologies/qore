@@ -1296,7 +1296,9 @@ if (pid = fork()) {
       The connection or listener goes on in the parent, the peer is told nothing (no end of the stream and no TLS
       \c close_notify alert), and the file of a UNIX domain socket is not removed; a connection ends when every
       process has closed it.  @ref Qore::Socket::shutdown() "Socket::shutdown()" ends it for every process.  Only one
-      of the processes should send and receive data on a connection.  A client that says goodbye in its own protocol
+      of the processes should send and receive data on a connection.  A child that goes on with an HTTP connection can
+      make and serve new requests on it, but a streamed response or a WebSocket that was in progress cannot be
+      continued there.  A client that says goodbye in its own protocol
       when it disconnects or is destroyed still does so in the child, which ends the session of the parent: for example
       the \c Pop3Client class (\c QUIT, which also makes deletions final, unless its \c noquit flag is set) and the
       \c ImapClient class (\c LOGOUT)

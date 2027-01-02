@@ -723,7 +723,11 @@ Besides the locks:
   which it was made, and in another process its functions return before they take its mutex
   (`HttpStreamAccountingProcess`), and so before the session is credited with its own lock
   (`Http2Session::creditConsumedStreamData()`, `QuicSession::creditConsumedStreamData()`).  A stream of the child that
-  delivers to an inherited queue gets a hook of the child (`qore_queue_private::getItemConsumeHook()`).
+  delivers to an inherited queue gets a hook of the child (`qore_queue_private::getItemConsumeHook()`).  The budget of
+  the WebSocket messages in progress is kept by the session: an inherited server session makes a new one for the first
+  new WebSocket stream of the child, as the old one grants nothing there.  The streams that were in progress at the
+  `fork()` get no credit in the child.
+  `examples/test/qore/classes/Socket/fork-inherited-websocket.qtest` opens such streams on inherited sessions.
 
   The generation is written last, so that another thread of the child that finds it current uses a finished object.
   `examples/test/qore/threads/lock-internal-fork.qtest` forks while another thread is inside each kind of object, with

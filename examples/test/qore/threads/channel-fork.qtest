@@ -113,15 +113,19 @@ class ChannelForkTest inherits QUnit::Test {
 
     #! Returns what is wrong with a channel that a thread of the parent was using at the fork, or nothing
     private static *string checkLost(Channel ch) {
-        foreach hash<auto> i in ({
-            "recv": sub () { ch.recv(ChildTimeout); },
-            "send": sub () { ch.send(1, ChildTimeout); },
-            "iterator": sub () { map $1, ch.iterator(); },
-        }.pairIterator()) {
-            string rv = runCode(i.value);
+        list<string> errors;
+        foreach hash<auto> i in (
+            {"name": "recv", "code": sub () { ch.recv(ChildTimeout); }},
+            {"name": "send", "code": sub () { ch.send(1, ChildTimeout); }},
+            {"name": "iterator", "code": sub () { map $1, ch.iterator(); }},
+        ) {
+            string rv = runCode(i.code);
             if (!regex(rv, Lost)) {
-                return sprintf("%s: %s", i.key, rv);
+                errors += sprintf("%s: %s", i.name, rv);
             }
+        }
+        if (errors) {
+            return errors.join("; ");
         }
         if (!ch.isClosed() || ch.trySend(1) || ch.tryRecv() || ch.size() || !ch.empty()) {
             return sprintf("closed: %y size: %y", ch.isClosed(), ch.size());

@@ -79,7 +79,8 @@ bool qore_queue_private::renew() {
         scan_holder = nullptr;
         if (getLenIntern() != Queue_Deleted) {
             setLenIntern(0);
-            // short enough to be stored in the string itself: no memory is allocated with the renew lock held
+            // short enough to be stored in the string itself, so this cannot fail.  Memory could be allocated with the
+            // renew lock held, as QoreChannel::renew() does
             err = "QUEUE-ERROR";
         }
         l.reinitAfterFork();

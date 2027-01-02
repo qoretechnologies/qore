@@ -5905,7 +5905,8 @@ std::string QuicSession::registerConnectStreamFrameStateIntern(int64_t stream_id
     // when a message is taken (and in advance for a message in progress, within the connection's budget); installed
     // before any data is fed
     if (is_server_) {
-        if (!ws_advance_budget_) {
+        // one of a parent process grants nothing in this one, so the streams of this process have a budget of their own
+        if (!ws_advance_budget_ || ws_advance_budget_->isInherited()) {
             ws_advance_budget_ = std::make_shared<HttpStreamAdvanceBudget>(WS_DEFAULT_MAX_FRAME_SIZE);
         }
         frame_state->setConsumeHook(std::make_shared<HttpStreamConsumeHook<QuicSession, int64_t>>(weak_from_this(),

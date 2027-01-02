@@ -955,7 +955,8 @@ private:
     QoreCondition recv_cond;
     //! the values sent and not yet received; none if the channel was given up in a child process (see lostLocked())
     /** In a child process, also the values that senders of the parent had put into the slot of an unbuffered channel,
-        which nothing receives and which are released with the channel (see renew())
+        which nothing receives and which are released with the channel; renew() is the only place where the buffer of
+        an unbuffered channel is used
     */
     std::optional<std::deque<QoreValue>> buffer{std::in_place};
     //! the sandbox memory charge of the buffer's places; see syncChargeLocked()
